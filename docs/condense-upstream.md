@@ -137,7 +137,7 @@ On preserved-thinking models there is a second cost that the formula above leave
 
 1. Mask, do not summarize. Replace condensed outputs with a fixed placeholder that names the tool, its input in one line, the size and the `tN` ref, plus at most one deterministic outcome line (exit code, last line of a test run). Keep `ContextTreeQuery`, and give it `grep`/`offset` like `cm_recall`. Evidence: masking matched summary solve rates at equal or lower cost (Complexity Trap Table 1), summary calls cost up to 7.2% (Table 2), and condensed-milk's masking returned about 3 tokens per extra write against the agent's 1.16. Effect for the agent: R becomes nearly the whole output instead of output minus summary, the Haiku calls go away, and the background thread with them.
 2. One cutoff, advanced rarely, over all old outputs at once. Move the cutoff when the cache is cold (the pending change) or when the context crosses a pressure point, and then mask every unprotected output older than the newest N turns in one rewrite, not "all but the newest summary". Fold duplicate and superseded reads into the same rewrite (Cline, pi-condense, SWE-agent `closed_window`). Effect: R / W rises from about 0.2 to 0.5 or more, so a warm rewrite pays off in about 11 requests instead of 42.
-3. On Anthropic with a preserved-thinking model, prefer `clear_tool_uses_20250919` with `exclude_tools` set to the protected tools, a large `clear_at_least` (for example 40k) and a `keep` that matches item 2. Recovery still works: the agent keeps the originals, and the `tool_use` ids stay visible unless `clear_tool_inputs` is set. Effect: the same cache cost as a client rewrite, without losing the thinking of every later turn. Not verified: how the server keeps the cleared set stable between activations (whether a request below `clear_at_least` un-clears), which needs a live run that logs `cache_read_input_tokens`, `cache_creation_input_tokens` and `applied_edits` across consecutive requests before it replaces item 2 on that provider.
+3. Withdrawn on 2026-11-30, see [Server-side clearing does not hold still](#server-side-clearing-does-not-hold-still). On Anthropic with a preserved-thinking model, prefer `clear_tool_uses_20250919` with `exclude_tools` set to the protected tools, a large `clear_at_least` (for example 40k) and a `keep` that matches item 2. Recovery still works: the agent keeps the originals, and the `tool_use` ids stay visible unless `clear_tool_inputs` is set. Effect: the same cache cost as a client rewrite, without losing the thinking of every later turn. Not verified: how the server keeps the cleared set stable between activations (whether a request below `clear_at_least` un-clears), which needs a live run that logs `cache_read_input_tokens`, `cache_creation_input_tokens` and `applied_edits` across consecutive requests before it replaces item 2 on that provider.
 4. Compaction: request the summary from the main model with the unchanged conversation plus the prompt, so the input is read from the cache (Codex, opencode, Claude Code); start it in the background within about 60k tokens of the limit while at least 30 s of the cache lifetime remain, and swap it in when compaction is due or the cache goes cold (opencode, Claude Code's idle compaction). On Anthropic, on-demand compaction (`compact-2026-09-04`) does the same and keeps the kept turns' thinking valid. Effect: the agent now sends a serialized transcript uncached to Haiku (`agent/compaction.rs`, `summarize`); whether the cached main-model read is cheaper depends on the two models' prices, but the precompute removes the wait at the threshold.
 5. Shrink at landing, which costs no cache at all: Codex truncates every output to 10,000 bytes when it is recorded, against the agent's 50 KB and 2,000 lines (`source/src/tools/mod.rs:30-31`); pi-condense spills single results over 65,536 chars to a file with a head preview and a ref.
 
@@ -146,6 +146,8 @@ What to drop from the current design: the per-turn Haiku batch summary and every
 Not checked: whether masking keeps the solve rate on Opus-class models in the agent's own tasks (the Complexity Trap's strongest model was Qwen3-Coder 480B); Claude Code's tool-result clearing rules; the secondary numbers quoted from condensed-milk's research note.
 
 ## Measured on the live API
+
+Superseded on 2026-11-30: the bullets below that say a `keep` rule holds the cleared set still are wrong for real sessions. See [Server-side clearing does not hold still](#server-side-clearing-does-not-hold-still).
 
 Run on 2026-11-26 with `claude-haiku-5-5`, a fixture of small text files read one `Read` call per request, and the usage the session journal logs (`cleared` is `cleared_input_tokens` from `context_management.applied_edits`).
 
@@ -170,3 +172,75 @@ Run on 2026-11-26 with `claude-haiku-5-5`, two runs per cell. The fixture is 36 
 - Moves near compaction lost money: with the newest 10 results kept, the context climbed back past 3/4 of the compaction point within about 7 requests, and each move rewrote about 84k tokens to free about 56k. So the cut moves only on a cold cache.
 - After the break, clearing wrote 99k tokens where off wrote the whole conversation, and the context stayed under the compaction point, so off paid a compaction there and clearing did not: 8 to 10% less than off, 26 to 38% less than old.
 - The warm runs use a second process for the questions (`agent -c`). Before the resume read the last reply's time from the session journal, that resume counted as a cold cache, cleared 45k tokens and cost 838; now it waits, as the cache is still warm.
+
+## Server-side clearing does not hold still
+
+Checked 2026-11-30. Result: no `keep` rule the agent shipped keeps Anthropic's cleared set the same from one request to the next, so the agent now clears the results itself on every provider (`api::request::clear_tool_uses`) and sends no `context_management`.
+
+In the session journals, with `claude-opus-5-5` and less than 290 s since the last reply (a warm cache), a miss is a prompt over 40k tokens that read less than 30% of itself from the cache:
+
+| Requests | Period | Misses |
+| :- | :- | -: |
+| With a clearing edit, `keep` raised by one for each call | 2026-11-26 12:30 to 2026-11-27 11:00 | 1,287 of 4,168 |
+| With a clearing edit, `keep` fixed during a turn (`2fe51bd`) | sessions started from 2026-11-28 | 1,752 of 2,879 |
+| Without a clearing edit | sessions started from 2026-11-28 | 24 of 42,561 |
+
+The misses of the second row were 22% of the cost of those sessions, in input-token equivalents (input + 0.1 cache read + 1.25 cache write + 5 output).
+
+Replayed against the API on the OAuth account the sessions used. `cleared_tool_uses` is from `context_management.applied_edits`:
+
+- 20 tool uses before the turn in progress, results of about 2,600 tokens, one more call for each request, `claude-haiku-5-5`. With `keep` fixed at 10 the server cleared 10, 11, 12, 13 and 14 uses, and each request read 0 tokens from the cache. With `keep` raised by one for each call it cleared 10 every time and the cache read grew from 27,158 to 34,984. So in this fixture `keep` counts the calls of the turn in progress, the opposite of what was measured on 2026-11-27.
+- The same with a model that writes its own thinking blocks, on `claude-haiku-5-5` and on `claude-opus-5-5`: 14 uses before the turn, `keep` fixed at 10, cleared 4 to 12 uses over 9 requests, 0 tokens read in each.
+- A request from a real session (`0ae3c064`: 102 unprotected uses, 20 of them in the turn in progress): `keep` 0, 10, 30 and 60 cleared 72, 62, 60 and 30 uses. That is not 102 less `keep`. With every result replaced by the same 1,080 characters, `keep` 10 cleared 92. With each result under 2,000 characters made longer, it cleared 78. Two calls later in that session, after a user message that holds a tool result and a text block, it cleared 82 where the two requests before cleared 62.
+
+The rule the server follows was not found. It depends on the content of the results, so a client that only counts tool uses cannot predict the cleared set.
+
+Clearing on the client, with the same note in place of each result and no `context_management`:
+
+- `claude-haiku-5-5`, 14 uses with thinking blocks between them, the 4 oldest results cleared: one request wrote 27,454 tokens, and the next 6 read the whole prompt before them, 27,454 to 40,692.
+- The requests of session `0ae3c064`, all but the newest 10 results cleared, `claude-opus-5-5`: 6 of 7 requests that followed another one read its whole prompt (49,516 then 52,636; 52,076 to 54,954). One read 0 for a reason not found; the same request sent again read 49,516.
+
+What this gives up: after the cut moves, the thinking blocks after it no longer match their prefix and `drop_block` removes them from every later request. The cut moves only on a cold cache. The cause is the API's prefix check: each thinking signature records a fingerprint of everything before the block. A server-side edit changes only what the model reads, so the check passes. A client-side edit changes what the client sends, so the check fails (platform.claude.com, "Prefix checks on thinking blocks", read 2026-11-30). No client-side edit keeps both the cache and the thinking after it.
+
+### What the dropped thinking costs
+
+Measured 2026-11-30 against the API. Fixture: the model reads a one-time token, then follows a chain of 16 files, each about 1,200 tokens, where each file changes a running value and names the next file. It replies READY. A second user message then needs the earlier work. The same history goes to three arms:
+
+- K: nothing cleared.
+- S: the 7 oldest results cleared by Anthropic's edit, so the thinking stays.
+- C: the same 7 results cleared by the client, so the thinking after the first of them is dropped.
+
+The arms differ as intended. In the first trial of each run, the first prompt of C was within 34 tokens of the same request with its thinking blocks removed by hand, and the first prompt of S was 44 to 571 tokens larger than that of C.
+
+`claude-opus-5-5`, effort medium, no text between tool calls (in a week of sessions the model wrote 4 characters of text and 349 of thinking for each reply with a tool call). The second message: continue the chain for 2 more files from the value you ended with. 6 trials:
+
+| Arm | Final value correct | Tool calls in each trial | Output tokens, mean |
+| :- | -: | :- | -: |
+| K | 6 of 6 | 2, 2, 2, 2, 2, 2 | 213 |
+| S | 6 of 6 | 2, 2, 2, 2, 2, 2 | 260 |
+| C | 6 of 6 | 8, 2, 2, 8, 7, 8 | 760 |
+
+In the 4 trials where the model kept the running value in thinking, C read the cleared files again: 5 or 6 more calls, sent together in one request, so the number of requests stayed at 3. In the 2 trials where the model wrote the value as text, C made no more calls than S.
+
+`claude-haiku-5-5`, effort medium. The second message: give the running value after the 2nd and after the 5th file, and the token. 10 trials:
+
+| Arm | Both values correct | Token correct | Tool calls, total | Output tokens, mean |
+| :- | -: | -: | -: | -: |
+| K | 10 of 10 | 10 of 10 | 0 | 552 |
+| S | 10 of 10 | 1 of 10 | 24 | 890 |
+| C | 10 of 10 | 1 of 10 | 49 | 1,525 |
+
+So the answers did not get worse. The cost is the calls the model runs again when the follow-up needs a conclusion that lived only in thinking: about 6 calls in this fixture, once for each move of the cut.
+
+The token row is the cost of clearing itself, the same in S and C: a result that cannot be produced again is lost unless the model wrote it down.
+
+The question of the second table cannot be asked of `claude-opus-5-5`: in the 6 of 12 trials where the model had written the values in thinking and not as text, the API ended the reply with `stop_reason: refusal`, category `reasoning_extraction`, in K and S and never in C. The first table uses a continuation task for that reason.
+
+Limits: one fixture, where the follow-up needs exactly the cleared results. A session whose later work does not need them pays nothing.
+
+The turn in progress is no longer left out of the cut. That rule existed for the server's count.
+
+Two rules follow from the measurement above:
+
+- The cut does not move while a tool call is open, that is, when the last message holds tool results. A tool that runs past the cache TTL would otherwise make the move drop the reasoning behind the call in progress. Anthropic's thinking docs ask for that turn's thinking to go back while the call is open.
+- Results under 500 chars are never cleared. In a week of sessions (65,225 results) they were 37% of all results and 2.5% of the result text. They hold what a rerun cannot bring back, such as the one-time token above, an id or an exit status.

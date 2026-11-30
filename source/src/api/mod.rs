@@ -20,7 +20,7 @@ mod request;
 mod stream;
 mod thread;
 
-pub use request::{plain_request, request, turn_start};
+pub use request::{plain_request, request};
 pub use thread::MessageThread;
 
 use catalog::fetch_models;
@@ -38,7 +38,6 @@ const RETRY_DELAYS_SECS: [u64; 4] = [2, 5, 15, 30];
 const RETRY_DELAYS_SECS: [u64; 4] = [0; 4];
 const THINKING_BETA: &str = "thinking-binding-controls-2026-08-01";
 const MESSAGE_THREADS_BETA: &str = "message-threads-2026-08-12";
-const CONTEXT_MANAGEMENT_BETA: &str = "context-management-2025-06-27";
 const ANTHROPIC_API: &str = "https://api.anthropic.com";
 /// pi-ai sends OAuth requests as Claude Code: this user agent, its beta flags and its identity as the first system block.
 pub const CLAUDE_CODE_USER_AGENT: &str = "claude-cli/2.1.321";
@@ -107,8 +106,6 @@ pub struct Reply {
     pub model: String,
     /// Tool calls whose arguments were not valid JSON; their `input` in `message` is `{}` and they must not run.
     pub bad_tool_inputs: Vec<BadToolInput>,
-    /// Input tokens Anthropic's context editing cleared from this request before the model read it.
-    pub cleared_tokens: u64,
 }
 
 pub struct BadToolInput {
@@ -246,7 +243,7 @@ impl Client {
     }
 
     fn send_on_account(&self, request: &Value, thread: Option<&mut MessageThread>, abort: &AtomicBool, on_delta: &mut dyn FnMut(Delta), shown: bool) -> Result<Reply, String> {
-        // A create with a clear_tool_uses edit fails with thread_unsupported_request.
+        // shortcut: a turn that clears goes without a thread, as it did under Anthropic's own edit; a thread over a cleared history is untested.
         let mut thread = thread.filter(|_| request.get("context_management").is_none());
         let mut request = request.clone();
         let mut fell_back = false;
@@ -552,7 +549,7 @@ impl Client {
             &without_google_thoughts
         };
         let cleared_here;
-        let request = if account.provider == "anthropic" || request.get("context_management").is_none() {
+        let request = if request.get("context_management").is_none() {
             request
         } else {
             cleared_here = request::clear_tool_uses(request);
@@ -587,10 +584,7 @@ impl Client {
                     body["speed"] = json!("fast");
                 }
                 // Every request of a thread names its beta; the API compares the set with the create's.
-                let mut betas = if body.get("thread").is_some() { format!(",{MESSAGE_THREADS_BETA}") } else { String::new() };
-                if body.get("context_management").is_some() {
-                    betas.push_str(&format!(",{CONTEXT_MANAGEMENT_BETA}"));
-                }
+                let betas = if body.get("thread").is_some() { format!(",{MESSAGE_THREADS_BETA}") } else { String::new() };
                 match secret {
                     Secret::ApiKey(key) => (call.header("x-api-key", key).header("anthropic-beta", format!("{THINKING_BETA}{betas}")), body, Parser::Messages),
                     Secret::OAuth(tokens) => {

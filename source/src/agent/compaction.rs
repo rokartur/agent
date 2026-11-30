@@ -52,7 +52,9 @@ impl Agent {
         let clearable = condense::clearable(messages);
         let ttl = Duration::from_secs(if self.cache_ttl == "1h" { 3600 } else { 300 });
         let cache_cold = self.last_reply_at.is_none_or(|at| at.elapsed() >= ttl);
-        self.cleared_through = condense::advance(self.cleared_through.as_deref(), &clearable, cache_cold);
+        // A move drops the thinking after it (`drop_block`), so it waits while a tool call's reasoning is still in use.
+        let call_open = messages.last().is_some_and(|last| last["content"].as_array().is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "tool_result")));
+        self.cleared_through = condense::advance(self.cleared_through.as_deref(), &clearable, cache_cold && !call_open);
         condense::edits(self.cleared_through.as_deref(), &clearable)
     }
 

@@ -2,31 +2,51 @@ use super::thread::THREAD_IDLE;
 use super::*;
 
 #[test]
-fn a_clear_tool_uses_edit_is_applied_here_to_the_oldest_unexcluded_results_before_the_turn_in_progress() {
+fn a_clearing_edit_replaces_all_but_the_newest_unexcluded_and_short_results() {
     let prompt = |text: &str| json!({"role": "user", "content": text});
     let call = |id: &str, name: &str| json!({"role": "assistant", "content": [{"type": "tool_use", "id": id, "name": name, "input": {}}]});
-    let result = |id: &str| json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "output"}]});
+    let output = "output\n".repeat(100);
+    let result = |id: &str, content: &str| json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": content}]});
     let request = json!({
-        "messages": [prompt("go"), call("a", "Read"), result("a"), call("b", "Todo"), result("b"), call("c", "Bash"), result("c"), call("d", "Bash"), result("d"), json!({"role": "assistant", "content": "done"}), prompt("next"), call("e", "Bash"), result("e")],
-        "context_management": {"edits": [{"type": "clear_tool_uses_20250919", "keep": {"type": "tool_uses", "value": 1}, "exclude_tools": ["Todo"]}]},
+        "messages": [prompt("go"), call("a", "Read"), result("a", &output), call("b", "Todo"), result("b", &output), call("c", "Bash"), result("c", "token 7f3a"), call("d", "Bash"), result("d", &output), json!({"role": "assistant", "content": "done"}), prompt("next"), call("e", "Bash"), result("e", &output)],
+        "context_management": {"edits": [{"keep": {"type": "tool_uses", "value": 1}, "exclude_tools": ["Todo"]}]},
     });
     let cleared = request::clear_tool_uses(&request);
     let results: Vec<&str> = cleared["messages"].as_array().unwrap().iter().filter_map(|m| m["content"][0]["content"].as_str()).collect();
     let [a, b, c, d, e] = results[..] else { panic!("{results:?}") };
-    assert!(a.starts_with("[Old tool result cleared") && c.starts_with("[Old tool result cleared"));
-    assert_eq!([b, d, e], ["output"; 3]);
+    assert!([a, d].iter().all(|result| result.starts_with("[Old tool result cleared")), "{results:?}");
+    assert_eq!([b, c, e], [output.as_str(), "token 7f3a", output.as_str()]);
     assert!(cleared.get("context_management").is_none());
 }
 
 #[test]
-fn a_note_after_a_tool_result_continues_the_turn_as_the_api_merges_it() {
-    let user = |content: Value| json!({"role": "user", "content": content});
-    let call = |id: &str| json!({"role": "assistant", "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {}}]});
-    let result = |id: &str| user(json!([{"type": "tool_result", "tool_use_id": id, "content": "x"}]));
-    let mut messages = vec![user(json!("go")), call("a"), result("a"), user(json!("queued")), call("b"), result("b")];
-    assert_eq!(turn_start(&messages), 0);
-    messages.extend([json!({"role": "assistant", "content": "done"}), user(json!("next")), user(json!("more"))]);
-    assert_eq!(turn_start(&messages), 7);
+fn a_request_that_clears_reaches_anthropic_with_the_results_replaced_and_the_same_prefix_each_call() {
+    let home = std::env::temp_dir().join(format!("agent-clear-wire-{}", std::process::id()));
+    let (client, requests) = threaded_client(&home, &[(200, &ended_turn("msg_1"))]);
+    let call = |id: &str| json!({"role": "assistant", "content": [{"type": "tool_use", "id": id, "name": "Read", "input": {}}]});
+    let output = "output\n".repeat(100);
+    let result = |id: &str| json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": output}]});
+    let send = |history: &[Value], keep: u64| {
+        let mut request = turn(history);
+        request["context_management"] = json!({"edits": [{"keep": {"type": "tool_uses", "value": keep}, "exclude_tools": []}]});
+        client.send_in_thread(&request, &mut MessageThread::default(), &AtomicBool::new(false), false, &mut |_| {}).unwrap();
+        requests.recv().unwrap()
+    };
+
+    let mut history = vec![user("go"), call("a"), result("a"), call("b"), result("b"), json!({"role": "assistant", "content": [{"type": "text", "text": "done"}]}), user("next")];
+    let first = send(&history, 1);
+    history.extend([call("c"), result("c")]);
+    let second = send(&history, 2);
+    std::fs::remove_dir_all(&home).ok();
+
+    for sent in [&first, &second] {
+        assert!(sent.get("context_management").is_none() && sent.get("thread").is_none(), "{sent}");
+        assert_eq!(sent["anthropic-beta"], THINKING_BETA);
+        assert!(sent["messages"][2]["content"][0]["content"].as_str().unwrap().starts_with("[Old tool result cleared"), "{sent}");
+        assert_eq!(sent["messages"][4]["content"][0]["content"], output);
+    }
+    // Anthropic's own edit cleared a set that moved between calls of one turn, and each move rewrote the cache (2026-11-30).
+    assert_eq!(second["messages"].as_array().unwrap()[..6], first["messages"].as_array().unwrap()[..6]);
 }
 
 #[test]
@@ -182,18 +202,6 @@ fn server_tool_iterations_bill_their_sum_but_the_context_is_one_request() {
     let reply = parse_stream(&mut body.as_bytes(), &AtomicBool::new(false), &mut |_| {}).ok().unwrap();
     assert_eq!((reply.usage.input, reply.usage.cache_read, reply.usage.cache_write), (641, 2769, 2769));
     assert_eq!(reply.context_tokens, 4 + 2769 + 211);
-}
-
-#[test]
-fn tokens_context_editing_cleared_reach_the_reply() {
-    let events = [
-        r#"{"type":"message_start","message":{"id":"msg_1","usage":{"input_tokens":4}}}"#,
-        r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7},"context_management":{"applied_edits":[{"type":"clear_tool_uses_20250919","cleared_tool_uses":8,"cleared_input_tokens":50000}]}}"#,
-        r#"{"type":"message_stop"}"#,
-    ];
-    let body: String = events.iter().map(|e| format!("data: {e}\n\n")).collect();
-    let reply = parse_stream(&mut body.as_bytes(), &AtomicBool::new(false), &mut |_| {}).ok().unwrap();
-    assert_eq!(reply.cleared_tokens, 50000);
 }
 
 #[test]

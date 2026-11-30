@@ -218,7 +218,7 @@ fn resuming_a_compaction_past_the_saved_messages_fails_instead_of_panicking() {
 }
 
 #[test]
-fn a_resume_clears_old_tool_results_only_once_the_prompt_cache_has_expired() {
+fn a_resume_clears_old_tool_results_only_once_the_prompt_cache_has_expired_and_no_tool_call_is_open() {
     let home = std::env::temp_dir().join(format!("agent-resume-clearing-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
     let settings = crate::settings::load(&home).unwrap();
@@ -230,14 +230,16 @@ fn a_resume_clears_old_tool_results_only_once_the_prompt_cache_has_expired() {
         messages.push(json!({"role": "assistant", "content": [{"type": "tool_use", "id": id, "name": "Read", "input": {}}]}));
         messages.push(json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "x"}]}));
     }
-    messages.extend([json!({"role": "assistant", "content": "done"}), json!({"role": "user", "content": "next"})]);
-    let mut resume = |minutes_ago: u64| {
-        agent.load(Saved { history: History { messages: messages.clone(), ..History::default() }, last_reply_ms: Some(now_ms() - minutes_ago * 60_000), ..Saved::default() });
+    let mut resume = |messages: &[Value], minutes_ago: u64| {
+        agent.load(Saved { history: History { messages: messages.to_vec(), ..History::default() }, last_reply_ms: Some(now_ms() - minutes_ago * 60_000), ..Saved::default() });
         agent.advance_clearing(&agent.provider_view())
     };
-    let warm = resume(1);
-    let cold = resume(6);
+    let open_call = resume(&messages, 6);
+    messages.extend([json!({"role": "assistant", "content": "done"}), json!({"role": "user", "content": "next"})]);
+    let warm = resume(&messages, 1);
+    let cold = resume(&messages, 6);
     std::fs::remove_dir_all(&home).unwrap();
+    assert_eq!(open_call, None, "a move would drop the thinking behind the call whose result just came back");
     assert_eq!(warm, None);
     assert_eq!(cold.unwrap()["edits"][0]["keep"]["value"], 10);
 }
