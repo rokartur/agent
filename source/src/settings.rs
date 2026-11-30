@@ -44,7 +44,7 @@ pub struct Settings {
     pub footer_cost: bool,
     /// The name of the account the current model's provider uses, before the model in the footer.
     pub footer_account: bool,
-    /// Old tool results are cleared: by Anthropic's context editing, elsewhere by a placeholder.
+    /// Old tool results are cleared: a note takes the place of each.
     pub condense: bool,
     pub subagent_concurrency: usize,
     /// The effort the swarm prompt tells the model to pass for implementation children.

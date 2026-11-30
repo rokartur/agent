@@ -145,7 +145,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": { "type": "boolean", "default": true, "description": "Clear old tool results: Anthropic's context editing, elsewhere a placeholder. The model runs a call again for a result it needs." }
+        "enabled": { "type": "boolean", "default": true, "description": "Clear old tool results: a note takes the place of each. The model runs a call again for a result it needs." }
       }
     },
     "subagents": {

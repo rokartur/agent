@@ -43,7 +43,7 @@ The split rule: the worker thread mutates conversation state, the UI thread read
 2. `run_turns` loops:
    - Auto-compact when `last_context_tokens` passed `context_window - reserve_tokens`.
    - `provider_view` is what the model sees: compaction summaries in place of the originals.
-   - `advance_clearing` moves the cut of cleared tool results and adds its context edit to the request.
+   - `advance_clearing` moves the cut of cleared tool results and adds its clearing edit to the request; `Client::send` applies it.
    - `api::request` builds the Anthropic-shaped request with cache breakpoints; `Client::send` picks an account, translates for the provider and streams deltas back as `Event::Text`, `Event::Thinking`, `Event::Notice`.
    - No tool calls: deliver queued steering messages if any, else run the edit hooks for every file edited this prompt and either return or push the hook report and loop.
    - Tool calls: each goes through `permissions::request_for` (ask, reviewer model, or allowed), a file snapshot around it, the tool itself, plugin `tool_call`/`tool_result` events, and a `tool_time` journal entry. Results go back as one user message with `tool_result` blocks.
