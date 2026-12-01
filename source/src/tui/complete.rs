@@ -17,11 +17,7 @@ impl App {
                     .map(|skill| {
                         let name = if commands.iter().any(|(command, _)| *command == skill.name) { format!("skill:{}", skill.name) } else { skill.name.clone() };
                         let description = skill.description.split_whitespace().collect::<Vec<_>>().join(" ");
-                        let description = match &skill.argument_hint {
-                            Some(hint) => format!("{hint} {description}"),
-                            None => description,
-                        };
-                        (name, description)
+                        (name, with_hint(&skill.argument_hint, description))
                     })
                     .collect();
                 if let Some(word) = self.skill_query() {
@@ -35,7 +31,7 @@ impl App {
 
     pub(super) fn commands_without_skills(&self) -> Vec<(String, String)> {
         let mut commands = self.slash_commands.clone();
-        commands.extend(self.templates.iter().map(|template| (format!("prompt:{}", template.name), template.description.clone())));
+        commands.extend(self.templates.iter().map(|template| (format!("prompt:{}", template.name), with_hint(&template.argument_hint, template.description.clone()))));
         commands.extend(self.settings.skill_profiles.keys().map(|profile| {
             let action = if self.settings.active_profiles.contains(profile) { "turn off" } else { "turn on" };
             (format!("profile:{profile}"), format!("{action} {}", self.profile_skills(profile)))
@@ -196,6 +192,13 @@ pub(super) fn as_skill_command(text: String, is_skill: impl Fn(&str) -> bool) ->
     let Some(rest) = text.trim_start().strip_prefix('/') else { return text };
     let name = rest.split_once(char::is_whitespace).map_or(rest, |(name, _)| name);
     if is_skill(name) { format!("/skill:{rest}") } else { text }
+}
+
+fn with_hint(hint: &Option<String>, description: String) -> String {
+    match hint {
+        Some(hint) => format!("{hint} {description}"),
+        None => description,
+    }
 }
 
 /// Commands matching a typed `/name`: prefix matches first, then names containing it. Past the name, its known arguments.

@@ -395,6 +395,7 @@ fn skill_label(skill: &Skill) -> String {
 pub struct Template {
     pub name: String,
     pub description: String,
+    pub argument_hint: Option<String>,
     pub path: PathBuf,
     /// The same-named template on the other side (project or global) this one won over.
     pub shadows: Option<PathBuf>,
@@ -415,7 +416,8 @@ pub fn load_templates(agent_dir: &Path, cwd: &Path, trusted: bool, prefer_global
                 None => {
                     let fields = read_text(&path).and_then(|text| frontmatter(&text)).unwrap_or_default();
                     let description = field(&fields, "description").unwrap_or_default().to_string();
-                    found.push((Template { name, description, path, shadows: None }, global));
+                    let argument_hint = field(&fields, "argument-hint").filter(|h| !h.is_empty()).map(String::from);
+                    found.push((Template { name, description, argument_hint, path, shadows: None }, global));
                 }
             }
         }
@@ -686,12 +688,13 @@ mod tests {
         std::fs::create_dir_all(root.join("home/prompts")).unwrap();
         std::fs::create_dir_all(root.join("repo/.agents/prompts")).unwrap();
         std::fs::write(root.join("home/prompts/review.md"), "global").unwrap();
-        std::fs::write(root.join("home/prompts/commit.md"), "---\ndescription: Commit\n---\nCommit. Context: $ARGUMENTS").unwrap();
+        std::fs::write(root.join("home/prompts/commit.md"), "---\ndescription: Commit\nargument-hint: \"[base ref]\"\n---\nCommit. Context: $ARGUMENTS").unwrap();
         std::fs::write(root.join("repo/.agents/prompts/review.md"), "Review $ARGUMENTS").unwrap();
         let templates = load_templates(&root.join("home"), &root.join("repo"), true, false);
-        let expanded: Vec<(String, String, String)> = templates.iter().map(|t| (t.name.clone(), t.description.clone(), expand_template(t, "HEAD~2").unwrap())).collect();
+        let expanded: Vec<(String, String, Option<String>, String)> =
+            templates.iter().map(|t| (t.name.clone(), t.description.clone(), t.argument_hint.clone(), expand_template(t, "HEAD~2").unwrap())).collect();
         std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!(expanded, [("commit".into(), "Commit".into(), "Commit. Context: HEAD~2".into()), ("review".into(), String::new(), "Review HEAD~2".into())]);
+        assert_eq!(expanded, [("commit".into(), "Commit".into(), Some("[base ref]".into()), "Commit. Context: HEAD~2".into()), ("review".into(), String::new(), None, "Review HEAD~2".into())]);
     }
 
     #[test]
