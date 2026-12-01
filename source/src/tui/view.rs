@@ -254,7 +254,7 @@ impl App {
         let mut chunks: Vec<Vec<Line>> = Vec::new();
         let mut count = 0;
         let mut prompts = Vec::new();
-        // Nearest rendered entry below; empty ones (collapsed thinking) must not split tool or log runs.
+        // Nearest rendered entry below; empty ones (a reply of only whitespace) must not split tool or log runs.
         let mut below = None;
         for index in (0..self.entries.len()).rev() {
             let gap = below.is_some_and(|below: usize| blank_between(&self.entries[index].item, &self.entries[below].item));

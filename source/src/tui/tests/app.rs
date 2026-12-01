@@ -76,17 +76,17 @@ fn edit_hooks_show_a_count_and_their_commands_and_failures_only_when_expanded() 
 }
 
 #[test]
-fn ctrl_o_shows_thinking_only_when_the_setting_allows() {
+fn ctrl_o_shows_all_thinking_only_when_the_setting_allows() {
     let home = std::env::temp_dir().join(format!("agent-tui-thinking-{}", std::process::id()));
     let mut app = test_app(&home);
     std::fs::remove_dir_all(&home).ok();
-    app.agent_event(Event::Thinking("pondering".into()));
+    app.agent_event(Event::Thinking("pondering\nweighing\ndeciding".into()));
     app.agent_event(Event::Text("answer".into()));
     app.expanded = true;
-    let shows_thinking = |app: &mut App| app.transcript_tail(80, 1000).0.iter().map(text).any(|row| row.contains("pondering"));
-    assert!(shows_thinking(&mut app));
+    let shows = |app: &mut App, word: &str| app.transcript_tail(80, 1000).0.iter().map(text).any(|row| row.contains(word));
+    assert!(shows(&mut app, "deciding"));
     app.settings.expand_thinking = false;
-    assert!(!shows_thinking(&mut app));
+    assert!(shows(&mut app, "pondering") && !shows(&mut app, "deciding"));
 }
 
 #[test]
