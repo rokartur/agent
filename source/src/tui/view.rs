@@ -20,6 +20,8 @@ pub(super) struct Layout {
     /// Screen row of the open panel's first row.
     pub panel_top: usize,
     pub panel_lines: Vec<Line>,
+    /// Screen row of the jump pill: the last transcript row, or the one above the indicator pills.
+    pub jump_row: usize,
 }
 
 impl Layout {
@@ -38,11 +40,11 @@ impl Layout {
         Point { line: self.input_below + self.input_rows - 1 - row, column: column as usize }
     }
 
-    /// The pill sits centered on the last transcript row while the view is scrolled up.
+    /// The pill sits centered on `jump_row` while the view is scrolled up.
     pub fn on_jump_pill(&self, scroll: usize, row: usize, column: usize) -> bool {
         let pill = line_width(&vec![span(jump_pill(), PLAIN)]);
         let start = self.content_width.saturating_sub(pill) / 2;
-        scroll > 0 && self.transcript_rows > 0 && row == self.transcript_rows - 1 && (start..start + pill).contains(&column)
+        scroll > 0 && self.transcript_rows > 0 && row == self.jump_row && (start..start + pill).contains(&column)
     }
 
     pub fn panel_line(&self, row: usize) -> Option<&Line> {
@@ -200,9 +202,6 @@ impl App {
         if let (Some((hint, _)), Some(first)) = (&self.hint, rows.first_mut()) {
             *first = overlay_right(first, vec![span(format!(" {hint} "), Style { selected: true, ..PLAIN })], content_width);
         }
-        if let (true, Some(last)) = (self.scroll > 0, rows.last_mut()) {
-            *last = overlay_center(last, vec![span(jump_pill(), BRIGHT.on(240))], content_width);
-        }
         // Padded first so a short transcript still puts the pill row right above the editor.
         rows.resize(room, Vec::new());
         let indicators = self.indicators();
@@ -215,6 +214,12 @@ impl App {
             } else if let Some(last) = rows.last_mut() {
                 *last = overlay_right(last, indicator_pills(&indicators), content_width);
             }
+        }
+        // Above the indicator pills, which would cover or cut it on the last row.
+        let pills_on_last = !indicators.is_empty() && self.settings.indicators != "box";
+        let jump_row = rows.len().saturating_sub(1 + usize::from(pills_on_last));
+        if let (true, Some(row)) = (self.scroll > 0, rows.get_mut(jump_row)) {
+            *row = overlay_center(row, vec![span(jump_pill(), BRIGHT.on(240))], content_width);
         }
         for (row, glyph) in scrollbar(total, visible, self.scroll).into_iter().enumerate() {
             let pad = content_width.saturating_sub(line_width(&rows[row]));
@@ -232,6 +237,7 @@ impl App {
             editor_first,
             panel_top: rows.len() + panel_top,
             panel_lines,
+            jump_row,
         };
         let cursor_y = rows.len() + cursor.1;
         rows.extend(bottom);
