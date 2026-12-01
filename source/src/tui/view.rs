@@ -700,28 +700,81 @@ pub(super) fn shimmer_line(label: &str, tick: usize, animation: &str) -> Line {
         distance @ 0..=2 => 255 - 4 * distance as u8,
         _ => 245,
     };
-    let mark = match frames(animation) {
-        Some((frames, frame_ms, _)) => {
-            let (glyph, gray) = frames[tick * 80 / frame_ms % frames.len()];
-            span(glyph, Style::fg(gray))
-        }
-        // The star is lit only while the shimmer band passes over it.
-        None => match head.unsigned_abs() {
-            distance @ 0..=2 => span("✦", Style::fg(255 - 4 * distance as u8)),
-            _ => span("✧", DIM),
-        },
-    };
-    let mut line = vec![span(" ", PLAIN), mark, span(" ", PLAIN)];
+    let mut line = vec![span(" ", PLAIN)];
+    line.extend(working_mark(animation, tick, head));
+    line.push(span(" ", PLAIN));
     for (index, letter) in label.chars().enumerate() {
-        line.push(span(letter.to_string(), Style::fg(level(index + 2))));
+        let style = if animation == "rainbow" { Style::rgb(pastel(tick * 6 + index * 28 + 28)) } else { Style::fg(level(index + 2)) };
+        line.push(span(letter.to_string(), style));
     }
     line
 }
 
+/// The glyphs before the working label; `head` is where the shimmer band is, which lights the star.
+fn working_mark(animation: &str, tick: usize, head: isize) -> Vec<Span> {
+    if let Some((frames, frame_ms, _)) = frames(animation) {
+        let (glyph, gray) = frames[tick * 80 / frame_ms % frames.len()];
+        return vec![span(glyph, Style::fg(gray))];
+    }
+    match animation {
+        // OpenCode's scanner: a lit cell bounces across six with a two-cell fading trail.
+        "scanner" => {
+            const CELLS: usize = 6;
+            let step = tick * 80 / 90 % (2 * CELLS - 2);
+            let (at, forward) = if step < CELLS { (step, true) } else { (2 * CELLS - 2 - step, false) };
+            (0..CELLS)
+                .map(|cell| {
+                    let behind = if forward { at as isize - cell as isize } else { cell as isize - at as isize };
+                    match behind {
+                        0 => span("■", Style::fg(255)),
+                        1 => span("■", Style::fg(249)),
+                        2 => span("■", Style::fg(244)),
+                        _ => span("·", Style::fg(239)),
+                    }
+                })
+                .collect()
+        }
+        "equalizer" => (0..3)
+            .map(|bar| {
+                let height = (((tick as f32 * 0.35 + bar as f32 * 1.9).sin() + 1.0) / 2.0 * 7.0).round() as usize;
+                span(["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"][height], Style::fg(241 + 2 * height as u8))
+            })
+            .collect(),
+        "rainbow" => vec![span(["✦", "✧", "✦", "✶"][tick / 4 % 4], Style::rgb(pastel(tick * 6)))],
+        // The star is lit only while the shimmer band passes over it.
+        _ => vec![match head.unsigned_abs() {
+            distance @ 0..=2 => span("✦", Style::fg(255 - 4 * distance as u8)),
+            _ => span("✧", DIM),
+        }],
+    }
+}
+
+/// A light color at `degrees` around the hue wheel, for the rainbow animation.
+fn pastel(degrees: usize) -> u32 {
+    let sector = (degrees % 360) as f32 / 60.0;
+    let rising = 1.0 - (sector % 2.0 - 1.0).abs();
+    let (r, g, b) = match sector as u32 {
+        0 => (1.0, rising, 0.0),
+        1 => (rising, 1.0, 0.0),
+        2 => (0.0, 1.0, rising),
+        3 => (0.0, rising, 1.0),
+        4 => (rising, 0.0, 1.0),
+        _ => (1.0, 0.0, rising),
+    };
+    let channel = |c: f32| (150.0 + 105.0 * c) as u32;
+    channel(r) << 16 | channel(g) << 8 | channel(b)
+}
+
 /// The done row's glyph: bright as the turn ends, then fading to its resting gray within DONE_FLASH. The star only rests.
 pub(super) fn done_mark(animation: &str, since_end: Duration) -> Span {
-    let Some((_, _, [opening, resting])) = frames(animation) else {
-        return span("✧", DIM);
+    let [opening, resting] = match animation {
+        "scanner" => ["■", "■"],
+        "equalizer" => ["█", "▅"],
+        "rainbow" => ["✦", "✦"],
+        _ => match frames(animation) {
+            Some((_, _, done)) => done,
+            None => return span("✧", DIM),
+        },
     };
     match since_end.as_millis() / 100 {
         0 => span(opening, Style::fg(255)),
@@ -737,6 +790,9 @@ type Frames = (&'static [(&'static str, u8)], usize, [&'static str; 2]);
 /// An animation's working frames as (glyph, 256-color gray), the ms each one shows, and the done row's opening and resting glyphs.
 fn frames(animation: &str) -> Option<Frames> {
     Some(match animation {
+        // Claude Code's star growing and turning.
+        "flower" => (&[("·", 243), ("✢", 246), ("✳", 249), ("✶", 252), ("✻", 255), ("✽", 255), ("✻", 253), ("✶", 250), ("✳", 247), ("✢", 245)], 120, ["✽", "✻"]),
+        "braille" => (&[("⠋", 255), ("⠙", 255), ("⠹", 255), ("⠸", 255), ("⠼", 255), ("⠴", 255), ("⠦", 255), ("⠧", 255), ("⠇", 255), ("⠏", 255)], 80, ["⣿", "⠿"]),
         "fill" => {
             (&[("⡀", 241), ("⣀", 243), ("⣄", 245), ("⣤", 247), ("⣦", 249), ("⣶", 251), ("⣷", 253), ("⣿", 255), ("⣷", 253), ("⣶", 251), ("⣦", 249), ("⣤", 247), ("⣄", 245), ("⣀", 243)], 90, ["⣿", "⣿"])
         }

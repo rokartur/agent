@@ -187,7 +187,7 @@ pub const PRUNE_SESSIONS: [&str; 6] = ["never", "24h", "3d", "7d", "14d", "30d"]
 pub const PROVIDER_SORTS: [&str; 3] = ["default", "alphabetical", "manual"];
 pub const CONFLICT_PRIORITIES: [&str; 2] = ["project", "global"];
 pub const MID_TURN: [&str; 2] = ["steering", "queued"];
-pub const WORKING_ANIMATIONS: [&str; 5] = ["star", "fill", "radar", "arc", "diamond"];
+pub const WORKING_ANIMATIONS: [&str; 10] = ["star", "fill", "radar", "arc", "diamond", "flower", "scanner", "braille", "equalizer", "rainbow"];
 pub const INDICATORS: [&str; 2] = ["bar", "box"];
 /// "agent" on a phone keypad.
 pub const DEFAULT_TAILNET_PORT: u16 = 24368;
