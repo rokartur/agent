@@ -66,6 +66,7 @@ pub(super) fn parse_stream(reader: &mut dyn BufRead, abort: &AtomicBool, on_delt
     let mut id = String::new();
     // message_delta sums the input of every server tool iteration (tool_search); message_start holds the first request's.
     let mut prompt_tokens = 0;
+    let mut first_iteration = Usage::default();
     let mut line = String::new();
     let cut_off = |what: &str| ApiError::retryable(format!("Stream ended {what}."));
     loop {
@@ -91,6 +92,7 @@ pub(super) fn parse_stream(reader: &mut dyn BufRead, abort: &AtomicBool, on_delt
                 id = event["message"]["id"].as_str().unwrap_or_default().to_string();
                 read_usage(&event["message"]["usage"], &mut usage, &mut cache_write_1h);
                 prompt_tokens = usage.input + usage.cache_read + usage.cache_write;
+                first_iteration = usage;
             }
             "content_block_start" => {
                 blocks.push(event["content_block"].clone());
@@ -141,7 +143,18 @@ pub(super) fn parse_stream(reader: &mut dyn BufRead, abort: &AtomicBool, on_delt
             _ => {}
         }
     }
-    Ok(Reply { message: json!({"role": "assistant", "content": blocks}), stop_reason, context_tokens: prompt_tokens + usage.output, usage, cache_write_1h, id, bad_tool_inputs, ..Reply::default() })
+    let first_iteration = (usage.input + usage.cache_read + usage.cache_write != prompt_tokens).then_some(first_iteration);
+    Ok(Reply {
+        message: json!({"role": "assistant", "content": blocks}),
+        stop_reason,
+        context_tokens: prompt_tokens + usage.output,
+        usage,
+        cache_write_1h,
+        first_iteration,
+        id,
+        bad_tool_inputs,
+        ..Reply::default()
+    })
 }
 
 pub(super) fn append(field: &mut Value, text: &str) {

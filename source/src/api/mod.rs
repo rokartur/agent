@@ -98,6 +98,10 @@ pub struct Reply {
     pub billed: Option<f64>,
     /// Tokens the next request starts from. Differs from `usage`, which sums the iterations of a server tool loop.
     pub context_tokens: u64,
+    /// The usage of the first iteration when a server tool loop ran more; None for a single iteration.
+    pub first_iteration: Option<Usage>,
+    /// "create" or "continue" when the request went in a message thread.
+    pub thread: Option<&'static str>,
     /// The API's id for this response: Anthropic's `msg_…`, Codex's `resp_…`.
     pub id: String,
     /// Who served it, set by `Client::send`: an account switch or fallback can move a request off the asked-for account and model.
@@ -503,7 +507,7 @@ impl Client {
         let error = match self.try_send(account, &body, abort, on_delta) {
             Ok(reply) => {
                 thread.record(owner, request, &reply);
-                return Ok(reply);
+                return Ok(Reply { thread: Some(if continued { "continue" } else { "create" }), ..reply });
             }
             Err(error) => error,
         };
