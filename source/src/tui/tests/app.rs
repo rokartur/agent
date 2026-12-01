@@ -622,3 +622,28 @@ fn back_moves_the_terminal_to_the_session_that_started_this_one() {
     assert!(lines.try_iter().any(|line| line == attach));
     assert!(app.clients.is_empty());
 }
+
+#[test]
+fn the_slash_menu_names_skills_skill_colon_name_at_the_start_and_mid_text() {
+    let home = std::env::temp_dir().join(format!("agent-tui-skill-menu-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    app.skills = vec![Skill {
+        name: "code-review".into(),
+        description: "Review".into(),
+        path: home.join("SKILL.md"),
+        model_invocable: true,
+        shadows: None,
+        source: None,
+        arguments: Vec::new(),
+        argument_hint: None,
+    }];
+    let names = |app: &App| app.menu_matches().into_iter().map(|m| m.0).filter(|name| name.contains("code-review")).collect::<Vec<_>>();
+
+    app.editor.set("/skill:co");
+    assert_eq!(names(&app), ["skill:code-review"]);
+    app.editor.set("fix the bug /co");
+    assert_eq!(names(&app), ["skill:code-review"]);
+    app.accept_skill("skill:code-review");
+    assert_eq!(app.editor.text(), "/skill:code-review fix the bug ");
+}
