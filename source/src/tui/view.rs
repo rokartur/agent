@@ -327,9 +327,10 @@ impl App {
                 // "turn" folds the answer's thinking too: the live preview showed it as it streamed, ctrl+o shows it whole.
                 None if turn && !expanded => match &self.entries[index].item {
                     Item::Assistant { thinking: reasoning, .. } if !reasoning.trim().is_empty() => {
-                        let above = thinking_lines(reasoning, width, false).len() + 1;
                         let lines = self.entries[index].lines(width, expanded, thinking, &self.cwd);
-                        Cow::Borrowed(&lines[above.min(lines.len())..])
+                        // Thinking rows always carry their indent, so the first empty row is the gap before the answer; rewrapping the thinking every frame cost 9 ms at 300 turns.
+                        let above = lines.iter().position(Vec::is_empty).map_or(lines.len(), |gap| gap + 1);
+                        Cow::Borrowed(&lines[above..])
                     }
                     _ => Cow::Borrowed(self.entries[index].lines(width, expanded, thinking, &self.cwd).as_slice()),
                 },

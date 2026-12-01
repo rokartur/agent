@@ -248,6 +248,10 @@ fn group_tools_turn_draws_the_status_in_its_row_and_gives_it_the_done_line() {
     answer.cache = None;
     assert_eq!(tail(&mut app, 2), ["", "  Done."], "blank thinking cuts no answer row");
     let answer = app.entries.last_mut().unwrap();
+    answer.item = Item::Assistant { text: "Done.".into(), thinking: "one\n\ntwo\nthree\nfour".into() };
+    answer.cache = None;
+    assert_eq!(tail(&mut app, 3)[1..], ["", "  Done."], "a blank thinking paragraph and the more-lines row stay folded");
+    let answer = app.entries.last_mut().unwrap();
     answer.item = Item::Assistant { text: "Done.".into(), thinking: "**Checking the wait**\nwhy".into() };
     answer.cache = None;
     app.push(Item::Done { took: Duration::from_secs(41), usage: Usage { input: 1200, output: 300, ..Usage::default() }, total: Duration::from_secs(600) });
