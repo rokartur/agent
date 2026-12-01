@@ -1,0 +1,76 @@
+# Features
+
+The long form of the README's feature list.
+
+## In detail
+
+- **Plugins in any language**: a plugin is a folder with `plugin.json` and a program that speaks JSON-RPC over stdin. It can add tools for the model, `/` commands and its own settings. `agent plugin install ./my-plugin` ([docs](../plugins/README.md)).
+- **All your accounts, one agent**: add several Claude and ChatGPT accounts, Anthropic keys and OpenRouter keys. When one hits its limit, the agent moves to the next. `/usage` shows what is left.
+- **One folder, nothing else**: settings, accounts, sessions, skills, plugins, MCP servers and prompts all live in `~/.agents`. A project can add its own `.agents` next to its code, with a `settings.json` for the model and approval rules its team shares; it loads, and its edit hooks run, only after you `/trust` the project. Copy the folder and your whole setup moves with it.
+- **Edits that cannot go stale**: the agent edits by line anchors. If the file changed since it last read it, the edit is refused.
+- **It checks its own work**: after each edit, your language server reports new errors and the checks in `.agents/edit-hooks.json` run. The agent fixes what they find.
+- **Fewer tokens through headroom**: turn on `headroom` in `/settings` and model requests go through a `headroom proxy`. The agent installs and syncs a local one, or set `headroom_url` and `headroom_token` to use your own server.
+- **Long loops stop resending history**: on Anthropic accounts, turns go in message threads (an Anthropic beta). The API keeps the conversation, so each turn sends only its new messages. Headroom or `ANTHROPIC_BASE_URL` turn it off, and so does "Message threads" in `/settings`.
+- **Rewind anything**: press Esc twice to go back to an earlier prompt. Your files go back with it.
+- **Subagents**: it splits big work into parallel child agents. You tune how in a plain Markdown prompt, `.agents/swarm-prompt.md`.
+- **Sessions that run sessions**: for work that takes many turns, a session starts whole sessions with `StartSession`, each in its own git worktree when it changes files, here or on another of your computers. Their answers come back to it as messages, it reviews and merges their branches, and you open any of them with `agent attach`. They run in auto mode, or in full access only when the session that started them has it, and only you approve what they ask for.
+- **Many tool calls in one step** (experimental): turn on "Code mode" in `/settings` and the model can write a JavaScript script that makes its tool calls, uses one result in the next and returns only the part it needs to read. Each call in the script passes the same rules, hooks and prompts as a direct one; in auto mode the reviewer judges the whole script once. A script that waits on a long build can run in the background for up to 2 hours while you keep talking.
+- **MCP and skills**: connect MCP servers, OAuth included. Drop in skills and see which ones you never use with `/skill-usage`.
+- **Web built in**: search through Exa, Brave, Tavily or Perplexity. Fetch pages as Markdown. Give it a GitHub URL and it clones the repo to read.
+- **It watches videos**: give it an mp4 or a YouTube link and it reads the title, description and chapters, sees a frame per scene, and reads what is said around each frame: the creator's subtitles, else a transcript made on your machine. Needs `ffmpeg`, `whisper-cpp`, the `/voice` model and the Silero VAD model (the first transcript names the download); links also need `yt-dlp`, and the last 2 GB of downloads stay in `~/.agents/cache/videos`.
+- **It reads PDFs**: `Read` returns a PDF's text, 20 pages at a time. Needs `pdftotext` from poppler.
+- **It draws**: with a ChatGPT or Antigravity login, any session can ask for an image, a logo or an edit of a screenshot. The `ImageGenerate` tool writes it with `gpt-image-2` on the ChatGPT login, else an Antigravity image model, and shows the model the result. `image_model` in `~/.agents/settings.json` picks another one.
+- **It shows pages**: when a report, chart, form or a choice between UI mocks reads better in a browser, the `Page` tool opens it there. When the call waits, a form or a mock pick answers back to the agent. Pages are served only to you and cannot load anything from the network.
+- **It draws in the terminal**: for a quick look, a reply can hold a `ui` block of JSON that the terminal draws in place: stats, progress bars, stacked column and bar charts and Markdown, side by side or stacked.
+- **You choose how much it does alone**: ask before every change, let a reviewer model approve, or `--yolo`.
+- **Sessions outlive the terminal**: close it mid-turn and the turn finishes anyway. `agent attach` picks the session up again in any terminal, and two terminals on one session see the same screen.
+
+## Switch computers with /env
+
+Run a session on another of your computers over Tailscale: its files, its shell, its accounts. No cloud relay, no pairing.
+
+1. `agent service install` on the other computer, or `agent service install --on <computer_name>` from this one.
+2. `/env <computer_name>` here. A new session starts there, in this terminal, and the session you leave keeps running.
+
+`/env` alone lists your environments. `agent --on <computer_name>` starts a session there from the shell, and `agent --on auto` picks the least loaded computer. [Setup](remote-sessions.md).
+
+## Scripts and CI
+
+```sh
+agent -p "Why is this test flaky?"       # print the answer and exit
+agent --headless "Fix the lint"          # JSONL events
+agent -p --tools Read,Grep "Map the API" # offer only these tools
+agent acp                                # Agent Client Protocol for Zed and other editors
+agent -p --trust "Fix the lint"          # load this project's .agents and run its edit hooks
+```
+
+## Editors
+
+`agent acp` speaks the Agent Client Protocol. In Zed's settings:
+
+```json
+"agent_servers": {"agent": {"type": "custom", "command": "agent", "args": ["acp"]}}
+```
+
+Each thread runs in its own process, in its own directory. The editor shows diffs, the task list and permission requests, offers skills and saved workflows after `/`, and picks the permission mode, model and effort per thread. Saved sessions open from its history with the mode, model and effort they last ran with. A new thread waits up to 5 s for MCP servers; a slower one joins later, and the editor says so. When the editor supports them, reads and edits of the project's files go through its buffers, Bash runs in its terminal, questions and plan approval come as forms, and a missing account opens `/login` in a terminal.
+
+## Other providers
+
+Any OpenAI- or Anthropic-compatible server works, local ones included:
+
+```json
+"custom_providers": [{"name": "ollama"}, {"name": "groq"}]
+```
+
+Their models show in `/model` as `<name>/<model id>`. For an unknown server, set `base_url` and, if it needs a key, `api_key_env`. For an Anthropic Messages endpoint, add `"api": "anthropic"`.
+
+<details>
+<summary>Known names fill in the URL and the key variable</summary>
+
+`ollama`, `lmstudio`, `groq`, `cerebras`, `mistral`, `xai`, `deepseek`, `together`, `fireworks`, `deepinfra`, `novita`, `perplexity`, `huggingface`, `nvidia`, `baseten`, `nebius`, `scaleway`, `stackit`, `chutes`, `cortecs`, `fpt`, `firmware`, `302ai`, `conifer`, `celeris`, `orcarouter`, `vercel-ai-gateway`, `opencode`, `opencode-go`, `moonshotai`, `moonshotai-cn`, `kimi-coding`, `zai`, `zai-coding-cn`, `minimax`, `minimax-cn`, `alibaba-coding-plan`, `qwen-token-plan`, `xiaomi`, `ant-ling`.
+
+</details>
+
+## Windows
+
+Windows 10 1803 or later: `install.ps1` puts `agent.exe` in `%LOCALAPPDATA%\Programs\agent` and adds that folder to your user `PATH`. Windows runs a tool such as `git.exe` from the agent's folder before `PATH`. Install [Git for Windows](https://git-scm.com/download/win), whose bash runs the shell tools. `agent service` is macOS and Linux only; run `agent serve --tailnet` instead, or `agent service install --on <host>` to set it up on a Mac or Linux host. `/voice` does not work on Windows yet. The Windows console reports a paste as typed keys, so each line of pasted text sends on its own; paste one line at a time. A sign-in link opens in your browser. If no browser is running yet and the terminal runs the agent in a job object its children cannot leave, the browser the agent starts closes when the agent exits; open your browser first.
