@@ -424,6 +424,26 @@ fn a_click_on_the_jump_pill_returns_to_the_bottom() {
 }
 
 #[test]
+fn the_jump_pill_moves_above_the_indicator_pills_whole_and_clickable() {
+    let home = std::env::temp_dir().join(format!("agent-tui-pill-indicators-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let _ = std::fs::remove_dir_all(&home);
+    for _ in 0..30 {
+        app.handle(Msg::ModesFetched(Err("offline".into())));
+    }
+    app.settings.code_mode = true;
+    app.scroll = 5;
+    let rows: Vec<String> = app.frame(80, 20).0.iter().map(text).collect();
+    let pill = jump_pill();
+    let row = rows.iter().position(|row| row.contains(&pill)).expect("the whole pill is drawn");
+    assert!(rows[row + 1].contains("code") && !rows[row].contains("code"), "{rows:#?}");
+    let column = width(&rows[row][..rows[row].find(&pill).unwrap()]);
+    app.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), row: row as u16, column: column as u16, modifiers: KeyModifiers::NONE });
+    app.mouse(MouseEvent { kind: MouseEventKind::Up(MouseButton::Left), row: row as u16, column: column as u16, modifiers: KeyModifiers::NONE });
+    assert_eq!(app.scroll, 0);
+}
+
+#[test]
 fn a_click_on_a_shown_editor_row_moves_the_cursor_there() {
     let home = std::env::temp_dir().join(format!("agent-tui-editor-click-{}", std::process::id()));
     let mut app = test_app(&home);
