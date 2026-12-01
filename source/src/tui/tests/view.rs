@@ -154,12 +154,15 @@ fn star_fills_only_while_the_band_passes_it() {
 }
 
 #[test]
-fn every_working_animation_but_the_star_cycles_one_cell_frames() {
+fn every_working_animation_but_the_star_moves_at_a_steady_width() {
     for animation in WORKING_ANIMATIONS.iter().filter(|name| **name != "star") {
-        let marks: Vec<Span> = (0..40).map(|tick| shimmer_line(WORKING, tick, animation).remove(1)).collect();
-        assert!(marks.iter().all(|mark| line_width(&vec![mark.clone()]) == 1), "{animation}");
-        assert!(marks.iter().any(|mark| mark.text != marks[0].text), "{animation} never moves");
+        let lines: Vec<Line> = (0..40).map(|tick| shimmer_line(WORKING, tick, animation)).collect();
+        assert!(lines.iter().all(|line| line_width(line) == line_width(&lines[0])), "{animation} changes width");
+        assert!(lines.iter().any(|line| text(line) != text(&lines[0])), "{animation} never moves");
+        assert!(line_width(&lines[0]) <= WORKING.len() + 9, "{animation} is too wide");
     }
+    assert_eq!(text(&shimmer_line(WORKING, 0, "scanner")), " ■····· Working");
+    assert_eq!(text(&shimmer_line(WORKING, 3, "scanner")), " ■■■··· Working");
     // 110 ms frames on an 80 ms tick: tick 7 is 560 ms in, the sixth frame.
     assert_eq!(text(&shimmer_line(WORKING, 7, "radar")), " ● Working");
 }
