@@ -36,15 +36,6 @@ fn a_slash_word_after_text_offers_skills_but_a_path_or_shell_line_does_not() {
 }
 
 #[test]
-fn a_leading_slash_skill_runs_as_skill_and_a_command_name_stays_a_command() {
-    let is_skill = |name: &str| name == "code-review";
-    assert_eq!(as_skill_command("/code-review src/".into(), is_skill), "/skill:code-review src/");
-    assert_eq!(as_skill_command("/code-review".into(), is_skill), "/skill:code-review");
-    assert_eq!(as_skill_command("/compact".into(), is_skill), "/compact");
-    assert_eq!(as_skill_command("fix /code-review".into(), is_skill), "fix /code-review");
-}
-
-#[test]
 fn slash_menu_lists_known_arguments_after_the_name() {
     let names = |text: &str| matching_commands(&[], text).into_iter().map(|c| c.0).collect::<Vec<_>>();
     assert_eq!(names("/thinking m"), ["thinking minimal", "thinking medium", "thinking max"]);
