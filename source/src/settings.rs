@@ -38,7 +38,7 @@ pub struct Settings {
     pub reserve_tokens: u64,
     pub keep_recent_tokens: u64,
     pub expand_tools: bool,
-    /// Ctrl+O shows thinking along with tool output.
+    /// Ctrl+O shows all of the thinking, not only its first lines.
     pub expand_thinking: bool,
     /// The session's cost after the context tokens in the footer.
     pub footer_cost: bool,

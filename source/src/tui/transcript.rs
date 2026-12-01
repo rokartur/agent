@@ -57,12 +57,9 @@ pub(super) fn render_item(item: &Item, width: usize, expanded: bool, thinking_sh
         Item::User(text) => prompt_rows(text, BRIGHT, width).into_iter().map(|row| band(row, width)).collect(),
         Item::Images(tags) => tags.iter().map(|tag| image_row(tag)).collect(),
         Item::Assistant { text, thinking } => {
-            let mut lines = Vec::new();
-            if thinking_shown && !thinking.trim().is_empty() {
-                lines.extend(wrap(&[span(thinking.trim(), MUTED.italic())], width, &vec![span(" ", PLAIN)]));
-                if !text.trim().is_empty() {
-                    lines.push(Vec::new());
-                }
+            let mut lines = thinking_lines(thinking, width, thinking_shown);
+            if !lines.is_empty() && !text.trim().is_empty() {
+                lines.push(Vec::new());
             }
             // One column of margin, matching the thinking text above.
             for line in markdown::render(&crate::agent::without_reminders(text), width.saturating_sub(1)) {
@@ -90,6 +87,26 @@ pub(super) fn render_item(item: &Item, width: usize, expanded: bool, thinking_sh
             vec![vec![done_mark("star", DONE_FLASH), span(format!(" {}", duration(*took)), MUTED), span(stats, DIM)]]
         }
     }
+}
+
+/// `∴` and the thinking, cut to PREVIEW_LINES rows unless `full`.
+pub(super) fn thinking_lines(thinking: &str, width: usize, full: bool) -> Vec<Line> {
+    let thinking = thinking.trim();
+    if thinking.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = wrap(&[span(thinking, MUTED.italic())], width, &vec![span("  ", PLAIN)]);
+    rows[0][0] = span("∴ ", MUTED);
+    let hidden = rows.len().saturating_sub(PREVIEW_LINES);
+    if !full && hidden > 0 {
+        rows.truncate(PREVIEW_LINES);
+        rows.push(more_lines(hidden));
+    }
+    rows
+}
+
+fn more_lines(hidden: usize) -> Line {
+    vec![span(format!("  … {hidden} more lines · ctrl+o"), MUTED)]
 }
 
 pub(super) fn image_row(tag: &str) -> Line {
@@ -172,6 +189,9 @@ pub(super) fn render_tool(name: &str, input: &Value, result: Option<&(String, bo
         return vec![vec![span("•", MUTED), span(" Update Todos", TOOL_NAME)]];
     }
     let edits_lines = matches!(name, "ReplaceLines" | "Edit" | "InsertLines");
+    // Collapsed, a multi-line success shows its first rows; one line fits the header, an edit has its diff stat, a failure its last line.
+    let multi_line = result.is_some_and(|(output, is_error)| !is_error && output.lines().filter(|line| !line.trim().is_empty()).nth(1).is_some());
+    let preview = !expanded && multi_line && !edits_lines && skill_name(name, input).is_none();
     let (icon, icon_style) = match result {
         None => ("•", MUTED),
         Some((_, false)) => ("✓", OK),
@@ -204,14 +224,18 @@ pub(super) fn render_tool(name: &str, input: &Value, result: Option<&(String, bo
             {
                 header.push(span(" ", PLAIN));
                 header.extend(diff_stat(output.split("\n\n").next().unwrap_or_default()));
-            } else if !expanded {
+            } else if !expanded && !preview {
                 header.extend(result_note(result));
             }
             header
         }
     };
     if !expanded {
-        return vec![truncate(&header, width)];
+        let mut lines = vec![truncate(&header, width)];
+        if let Some((output, _)) = result.filter(|_| preview) {
+            lines.extend(output_lines(output.trim_matches('\n'), TOOL_ARGS, false, PREVIEW_LINES, width));
+        }
+        return lines;
     }
     let mut lines = vec![header];
     if name == "Code" {
@@ -225,11 +249,16 @@ pub(super) fn render_tool(name: &str, input: &Value, result: Option<&(String, bo
     }
     let Some((output, is_error)) = result else { return lines };
     let style = if *is_error { ERROR } else { TOOL_ARGS };
+    lines.extend(output_lines(output, style, !is_error && edits_lines, TOOL_OUTPUT_LINES, width));
+    lines
+}
+
+/// The first `limit` rows of a tool's output under `└`, then how many more there are.
+fn output_lines(output: &str, style: Style, is_diff: bool, limit: usize, width: usize) -> Vec<Line> {
     let pretty = serde_json::from_str::<Value>(output).ok().filter(|v| v.is_object() || v.is_array()).and_then(|v| serde_json::to_string_pretty(&v).ok());
     let output = pretty.as_deref().unwrap_or(output);
-    let shown = output.lines().take(TOOL_OUTPUT_LINES).map(|line| line.replace('\t', "    "));
-    let is_diff = !is_error && edits_lines;
-    for (index, line) in shown.enumerate() {
+    let mut lines = Vec::new();
+    for (index, line) in output.lines().take(limit).map(|line| line.replace('\t', "    ")).enumerate() {
         let lead = if index == 0 { "└ " } else { "  " };
         let style = match line.chars().next() {
             Some('+') if is_diff => OK,
@@ -238,8 +267,10 @@ pub(super) fn render_tool(name: &str, input: &Value, result: Option<&(String, bo
         };
         lines.push(truncate(&vec![span(lead, MUTED), span(line, style)], width));
     }
-    let hidden = output.lines().count().saturating_sub(TOOL_OUTPUT_LINES);
-    if hidden > 0 {
+    let hidden = output.lines().count().saturating_sub(limit);
+    if hidden > 0 && limit < TOOL_OUTPUT_LINES {
+        lines.push(more_lines(hidden));
+    } else if hidden > 0 {
         lines.push(vec![span(format!("  … {hidden} more lines"), MUTED)]);
     }
     lines

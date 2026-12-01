@@ -46,8 +46,8 @@ fn user_prompt_sits_on_a_full_width_band() {
 }
 
 #[test]
-fn collapsed_tool_call_is_one_line_even_for_long_bash_and_errors() {
-    let ok = ("total 1\na.txt  6B\n".to_string(), false);
+fn collapsed_tool_header_is_one_line_even_for_long_bash_and_errors() {
+    let ok = ("total 1\n".to_string(), false);
     let long = json!({"command": "echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"});
     let rows: Vec<String> = render_tool("Bash", &long, Some(&ok), 20, false, Path::new("/repo")).iter().map(text).collect();
     assert_eq!(rows.len(), 1);
@@ -59,8 +59,8 @@ fn collapsed_tool_call_is_one_line_even_for_long_bash_and_errors() {
 #[test]
 fn collapsed_tool_row_ends_with_its_result_and_keeps_its_arguments_gray() {
     let row = |name: &str, input: Value, output: &str, failed: bool| render_tool(name, &input, Some(&(output.to_string(), failed)), 80, false, Path::new("/repo")).remove(0);
-    let read = row("Read", json!({"file_path": "/repo/src/a.rs"}), "1\n2\n3\n", false);
-    assert_eq!(text(&read), "✓ Read src/a.rs · 3 lines");
+    let read = row("Read", json!({"file_path": "/repo/src/a.rs"}), "1\n", false);
+    assert_eq!(text(&read), "✓ Read src/a.rs · 1");
     assert_eq!(read[2].style, TOOL_ARGS);
     let failed = row("Bash", json!({"command": "cargo test"}), "running\ntest x ... FAILED\n\n", true);
     assert_eq!(text(&failed), "✗ Bash cargo test · test x ... FAILED");
@@ -69,6 +69,21 @@ fn collapsed_tool_row_ends_with_its_result_and_keeps_its_arguments_gray() {
     assert_eq!(text(&row("Bash", json!({"command": "true"}), "", false)), "✓ Bash true");
     assert!(running_seconds(Some(Instant::now())).is_empty());
     assert_eq!(text(&running_seconds(Instant::now().checked_sub(Duration::from_secs(4)))), " · 4s");
+}
+
+#[test]
+fn collapsed_multi_line_output_shows_its_first_two_rows_and_how_many_more() {
+    let rows = |output: &str| render_tool("Read", &json!({"file_path": "/repo/a.rs"}), Some(&(output.to_string(), false)), 80, false, Path::new("/repo")).iter().map(text).collect::<Vec<_>>();
+    assert_eq!(rows("\n1\n2\n3\n"), ["✓ Read a.rs", "└ 1", "  2", "  … 1 more lines · ctrl+o"]);
+    assert_eq!(rows("1\n2"), ["✓ Read a.rs", "└ 1", "  2"]);
+}
+
+#[test]
+fn thinking_shows_two_rows_under_a_mark_until_ctrl_o_shows_it_all() {
+    let reply = Item::Assistant { text: "Done.".into(), thinking: "one\ntwo\nthree".into() };
+    let rows = |full| render_item(&reply, 40, false, full, Path::new("/repo")).iter().map(text).collect::<Vec<_>>();
+    assert_eq!(rows(false), ["∴ one", "  two", "  … 1 more lines · ctrl+o", "", "  Done."]);
+    assert_eq!(rows(true), ["∴ one", "  two", "  three", "", "  Done."]);
 }
 
 #[test]

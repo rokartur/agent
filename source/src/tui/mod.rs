@@ -99,6 +99,8 @@ const EXIT_HINT: &str = "Press Ctrl+C again to exit";
 const REWIND_HINT: &str = "Press Esc again to rewind";
 const MODELS_STILL_LOADING: &str = "The model lists are still loading.";
 const TOOL_OUTPUT_LINES: usize = 20;
+/// Rows of thinking and of a tool's output the collapsed transcript shows.
+const PREVIEW_LINES: usize = 2;
 /// One line per tick while a selection drag rests on the transcript edge.
 const ANIMATION_TICK: Duration = Duration::from_millis(80);
 const DONE_FLASH: Duration = Duration::from_millis(400);
