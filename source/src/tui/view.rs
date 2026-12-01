@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 
 /// Where the last frame put each part of the screen, so mouse and keys hit what is drawn.
 #[derive(Default)]
@@ -117,17 +118,15 @@ impl App {
         if bottom.is_empty() {
             bottom.push(Vec::new());
         }
-        if let Some(started) = self.working {
+        // shortcut: about 4 chars per token for the request still streaming; tool inputs are not counted until its usage arrives.
+        self.shown_output = count_toward(self.shown_output, self.prompt_usage.output + self.streamed_chars as u64 / 4);
+        // "turn" draws this status in the transcript, as the row the turn folds to.
+        let live = if self.settings.group_tools == "turn" { None } else { self.live_status(working_label(self.entries.last().map(|e| &e.item))) };
+        if let Some((mut status, stats)) = live {
             if bottom.last().is_some_and(|line| !line.is_empty()) {
                 bottom.push(Vec::new());
             }
-            let tick = (started.elapsed().as_millis() / 80) as usize;
-            // Without the margin shimmer_line leads with, so the status lines up with the transcript.
-            let mut status = shimmer_line(working_label(self.entries.last().map(|e| &e.item)), tick, &self.settings.working_animation).split_off(1);
-            // shortcut: about 4 chars per token for the request still streaming; tool inputs are not counted until its usage arrives.
-            let output = self.prompt_usage.output + self.streamed_chars as u64 / 4;
-            self.shown_output = count_toward(self.shown_output, output);
-            status.push(span(format!(" {} · ↓ {} tokens", duration(started.elapsed()), tokens(self.shown_output)), DIM));
+            status.push(span(format!(" · {stats}"), DIM));
             bottom.push(status);
             bottom.push(Vec::new());
         }
@@ -256,16 +255,80 @@ impl App {
         let mut prompts = Vec::new();
         // Nearest rendered entry below; empty ones (a reply of only whitespace) must not split tool or log runs.
         let mut below = None;
+        let runs = if expanded {
+            Vec::new()
+        } else {
+            let drawn: Vec<bool> = self.entries.iter_mut().map(|entry| !entry.lines(width, expanded, thinking, &self.cwd).is_empty()).collect();
+            folded_runs(&self.entries.iter().map(|entry| &entry.item).zip(drawn).collect::<Vec<_>>(), &self.settings.group_tools)
+        };
+        let mut folded_into = vec![None; self.entries.len()];
+        for (run, members) in runs.iter().enumerate() {
+            for &member in members {
+                folded_into[member] = Some(run);
+            }
+        }
+        let turn = self.settings.group_tools == "turn";
+        let current_turn = self.entries.iter().rposition(|entry| matches!(entry.item, Item::User(_))).unwrap_or(0);
+        // "turn" moves a turn's Done line into the row its run folds to.
+        let mut turn_end = vec![None; runs.len()];
+        let mut moved = vec![false; self.entries.len()];
+        let mut live = if turn { self.live_status(WORKING).map(|status| (status, self.live_preview(width))) } else { None };
+        // Until the turn has a run to fold, its status row stands alone under the transcript.
+        if live.is_some() && !runs.iter().any(|members| members[0] >= current_turn) {
+            let ((mut row, stats), preview) = live.take().unwrap();
+            row.push(span(format!(" · {stats}"), DIM));
+            let rows: Vec<Line> = [Some(Vec::new()), Some(row), preview].into_iter().flatten().collect();
+            if count < needed {
+                chunks.push(rows.clone());
+            }
+            count += rows.len();
+        }
+        for (run, members) in runs.iter().enumerate().filter(|_| turn) {
+            let last = members[members.len() - 1];
+            let end = self.entries[last..].iter().position(|entry| matches!(entry.item, Item::User(_) | Item::Done { .. })).map(|offset| last + offset);
+            turn_end[run] = end.filter(|&at| matches!(self.entries[at].item, Item::Done { .. }));
+            if let Some(at) = turn_end[run] {
+                moved[at] = true;
+            }
+        }
         for index in (0..self.entries.len()).rev() {
+            if moved[index] {
+                continue;
+            }
             let gap = below.is_some_and(|below: usize| blank_between(&self.entries[index].item, &self.entries[below].item));
             let is_prompt = matches!(self.entries[index].item, Item::User(_));
-            let running = match &self.entries[index].item {
-                Item::Tool { result: None, started, .. } => Some(*started),
+            let running = match (&self.entries[index].item, folded_into[index]) {
+                (Item::Tool { result: None, started, .. }, None) => Some(*started),
                 _ => None,
             };
             let last = index == self.entries.len() - 1;
             let done_for = matches!(self.entries[index].item, Item::Done { .. }).then(|| self.turn_ended.filter(|_| last).map_or(DONE_FLASH, |ended| ended.elapsed()));
-            let lines = self.entries[index].lines(width, expanded, thinking, &self.cwd);
+            let lines = match folded_into[index] {
+                Some(run) if runs[run][0] != index => continue,
+                Some(run) => {
+                    let mut preview = None;
+                    let state = turn.then(|| match turn_end[run] {
+                        None if runs[run][0] >= current_turn && live.is_some() => {
+                            let (status, below) = live.take().unwrap();
+                            preview = below;
+                            TurnState::Running(status)
+                        }
+                        end => TurnState::Ended(end.map(|at| &self.entries[at].item)),
+                    });
+                    let summary = folded_summary(runs[run].iter().map(|&member| &self.entries[member].item), state, width);
+                    Cow::Owned([Some(summary), preview].into_iter().flatten().collect())
+                }
+                // "turn" folds the answer's thinking too: the live preview showed it as it streamed, ctrl+o shows it whole.
+                None if turn && !expanded => match &self.entries[index].item {
+                    Item::Assistant { thinking: reasoning, .. } if !reasoning.trim().is_empty() => {
+                        let above = thinking_lines(reasoning, width, false).len() + 1;
+                        let lines = self.entries[index].lines(width, expanded, thinking, &self.cwd);
+                        Cow::Owned(lines[above.min(lines.len())..].to_vec())
+                    }
+                    _ => Cow::Borrowed(self.entries[index].lines(width, expanded, thinking, &self.cwd)),
+                },
+                None => Cow::Borrowed(self.entries[index].lines(width, expanded, thinking, &self.cwd)),
+            };
             if lines.is_empty() {
                 continue;
             }
@@ -276,7 +339,7 @@ impl App {
                 count += 1;
             }
             if count < needed {
-                let mut lines = lines.clone();
+                let mut lines = lines.to_vec();
                 // Rows are cached, so the running tool's icon turns here, on every frame.
                 if let (Some(started), Some(frame)) = (running, spinner) {
                     lines[0][0] = span(frame, MUTED);
@@ -676,6 +739,33 @@ pub(super) fn age(time: SystemTime) -> String {
         s if s < 3600 => format!("{}m", s / 60),
         s if s < 86_400 => format!("{}h", s / 3600),
         s => format!("{}d", s / 86_400),
+    }
+}
+
+impl App {
+    /// While working: `label` shimmering, and its `12s · ↓ 3k tokens`.
+    fn live_status(&self, label: &str) -> Option<(Line, String)> {
+        let started = self.working?;
+        let tick = (started.elapsed().as_millis() / 80) as usize;
+        // Without the margin shimmer_line leads with, so the status lines up with the transcript.
+        let status = shimmer_line(label, tick, &self.settings.working_animation).split_off(1);
+        Some((status, format!("{} · ↓ {} tokens", duration(started.elapsed()), tokens(self.shown_output))))
+    }
+
+    /// The one row under "turn"'s live status, as in Claude Code: `└ Bash cargo test · <its last progress>`, or the
+    /// thinking still streaming; None while nothing runs, as when the answer streams.
+    fn live_preview(&self, width: usize) -> Option<Line> {
+        let last = self.entries.last().map(|e| &e.item);
+        let now = match last {
+            Some(Item::Tool { name, input, result: None, .. }) => format!("{name} {}", tool_args(name, input, &self.cwd)),
+            Some(Item::Assistant { text, thinking }) if text.is_empty() => thinking.lines().map(|line| line.trim().trim_matches('*')).find(|line| !line.is_empty())?.to_string(),
+            _ => return None,
+        };
+        let mut row = vec![span("└ ", MUTED), span(now, MUTED)];
+        if let Some(Item::Tool { progress: Some(progress), .. }) = last {
+            row.push(span(format!(" · {progress}"), DIM));
+        }
+        Some(truncate(&row, width))
     }
 }
 
