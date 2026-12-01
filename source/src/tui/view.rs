@@ -316,18 +316,18 @@ impl App {
                         end => TurnState::Ended(end.map(|at| &self.entries[at].item)),
                     });
                     let summary = folded_summary(runs[run].iter().map(|&member| &self.entries[member].item), state, width);
-                    Cow::Owned([Some(summary), preview].into_iter().flatten().collect())
+                    Cow::Owned([Some(summary), preview].into_iter().flatten().collect::<Vec<_>>())
                 }
                 // "turn" folds the answer's thinking too: the live preview showed it as it streamed, ctrl+o shows it whole.
                 None if turn && !expanded => match &self.entries[index].item {
                     Item::Assistant { thinking: reasoning, .. } if !reasoning.trim().is_empty() => {
                         let above = thinking_lines(reasoning, width, false).len() + 1;
                         let lines = self.entries[index].lines(width, expanded, thinking, &self.cwd);
-                        Cow::Owned(lines[above.min(lines.len())..].to_vec())
+                        Cow::Borrowed(&lines[above.min(lines.len())..])
                     }
-                    _ => Cow::Borrowed(self.entries[index].lines(width, expanded, thinking, &self.cwd)),
+                    _ => Cow::Borrowed(self.entries[index].lines(width, expanded, thinking, &self.cwd).as_slice()),
                 },
-                None => Cow::Borrowed(self.entries[index].lines(width, expanded, thinking, &self.cwd)),
+                None => Cow::Borrowed(self.entries[index].lines(width, expanded, thinking, &self.cwd).as_slice()),
             };
             if lines.is_empty() {
                 continue;
