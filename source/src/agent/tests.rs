@@ -245,6 +245,47 @@ fn a_resume_clears_old_tool_results_only_once_the_prompt_cache_has_expired_and_n
 }
 
 #[test]
+fn a_request_that_clears_records_the_cut_in_its_usage_entry() {
+    let home = std::env::temp_dir().join(format!("agent-usage-cut-{}", std::process::id()));
+    let cwd = home.join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let answer = [
+        r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_1"}}"#,
+        r#"{"type":"response.output_text.delta","output_index":0,"delta":"ok"}"#,
+        r#"{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":1,"output_tokens":1}}}"#,
+    ];
+    let body: String = answer.iter().map(|event| format!("event: x\ndata: {event}\n\n")).collect();
+    let (client, _) = crate::api::images::tests::fake_codex_client(&home, &[(200, &body), (200, &body)]);
+    let model = Model { provider: "openai-codex".into(), id: "openai-codex/gpt-5.5".into(), ..Default::default() };
+    std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+    std::fs::write(home.join(".agents/cache/models.json"), crate::api::models::to_cache(&[model])).unwrap();
+    assert!(client.load_cached_catalog("openai-codex/gpt-5.5"));
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(client, &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    agent.model = "openai-codex/gpt-5.5".into();
+    agent.auto_compact = false;
+    let mut messages = vec![json!({"role": "user", "content": "read"})];
+    for n in 0..12 {
+        let id = format!("r{n}");
+        messages.push(json!({"role": "assistant", "content": [{"type": "tool_use", "id": id, "name": "Read", "input": {}}]}));
+        messages.push(json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "x"}]}));
+    }
+    messages.push(json!({"role": "assistant", "content": "done"}));
+    let last_usage = |agent: &mut Agent, minutes_ago: u64| {
+        agent.load(Saved { history: History { messages: messages.clone(), ..History::default() }, last_reply_ms: Some(now_ms() - minutes_ago * 60_000), ..Saved::default() });
+        agent.prompt("next", &mut |_| {}).unwrap();
+        let text = std::fs::read_to_string(agent.session.path.as_ref().unwrap()).unwrap();
+        text.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).rfind(|entry| entry["type"] == "usage").unwrap()
+    };
+    let warm = last_usage(&mut agent, 1);
+    let cold = last_usage(&mut agent, 6);
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!(warm.get("cleared_through"), None);
+    assert_eq!(cold["cleared_through"], "r1", "{cold}");
+}
+
+#[test]
 fn a_live_session_and_its_resume_hold_the_same_history() {
     let home = std::env::temp_dir().join(format!("agent-live-resume-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();

@@ -27,6 +27,12 @@ pub fn reply_entry(reply: &Reply, timestamp: u64) -> Value {
     if let Some(billed) = reply.billed {
         entry["billed"] = json!(billed);
     }
+    if let Some(first) = reply.first_iteration {
+        entry["first_iteration"] = json!({"input": first.input, "cache_read": first.cache_read, "cache_write": first.cache_write});
+    }
+    if let Some(kind) = reply.thread {
+        entry["thread"] = json!(kind);
+    }
     entry
 }
 
@@ -248,6 +254,15 @@ mod tests {
         assert_eq!(all[1].usage(), Usage { input: 70, output: 3, cache_read: 6, cache_write: 9 });
         assert_eq!(days.values().sum::<u64>(), 99);
         assert_eq!(days[&local_day((now - 1000) / 1000)], 27);
+    }
+
+    #[test]
+    fn a_reply_entry_names_its_thread_and_first_iteration_only_when_it_had_them() {
+        let first = Usage { input: 4, output: 2, cache_read: 0, cache_write: 2769 };
+        let looped = reply_entry(&Reply { first_iteration: Some(first), thread: Some("continue"), ..Reply::default() }, 1);
+        let plain = reply_entry(&Reply::default(), 1);
+        assert_eq!((&looped["first_iteration"], &looped["thread"]), (&json!({"input": 4, "cache_read": 0, "cache_write": 2769}), &json!("continue")));
+        assert_eq!((plain.get("first_iteration"), plain.get("thread")), (None, None));
     }
 
     const OPUS: Rates = Rates { input: 4e-6, output: 20e-6, cache_read: 0.2e-6, cache_write: 5e-6 };
