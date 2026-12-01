@@ -390,6 +390,119 @@ pub(super) fn plain_json(value: &Value) -> String {
     }
 }
 
+/// The entries the collapsed transcript folds into one summary row, per run, by index.
+/// An item not `drawn` (a hidden detail, an empty reply) neither folds nor splits a run. A question and anything
+/// not a call split it. "run" folds two or more finished calls in a row; "turn" folds everything a turn did before
+/// its last reply, running and failed calls too, from the first item on, so rows do not appear and then vanish.
+pub(super) fn folded_runs(items: &[(&Item, bool)], mode: &str) -> Vec<Vec<usize>> {
+    let turn = mode == "turn";
+    let mut foldable = vec![false; items.len()];
+    let mut answer_below = false;
+    for (index, (item, _)) in items.iter().enumerate().rev() {
+        foldable[index] = match item {
+            Item::User(_) => {
+                answer_below = false;
+                false
+            }
+            Item::Tool { name, .. } if name == "AskUserQuestion" => false,
+            Item::Tool { result: Some((_, false)), .. } => true,
+            Item::Tool { .. } => turn,
+            Item::Assistant { text, .. } if turn => {
+                let answer = !answer_below && !text.trim().is_empty();
+                answer_below |= answer;
+                !answer
+            }
+            _ => false,
+        };
+    }
+    let shortest = if turn { 1 } else { 2 };
+    let mut runs = Vec::new();
+    let mut run = Vec::new();
+    for (index, (_, drawn)) in items.iter().enumerate() {
+        if !drawn {
+            continue;
+        }
+        if foldable[index] {
+            run.push(index);
+            continue;
+        }
+        if run.len() >= shortest {
+            runs.push(std::mem::take(&mut run));
+        }
+        run.clear();
+    }
+    if run.len() >= shortest {
+        runs.push(run);
+    }
+    runs
+}
+
+/// How the turn of a run folded by "turn" stands; `Ended` holds the turn's Done item when it has one.
+pub(super) enum TurnState<'a> {
+    /// The live status row and its time and tokens.
+    Running((Line, String)),
+    Ended(Option<&'a Item>),
+}
+
+/// What a folded run did, in the order it first did it: `✓ Read 4 files, edited 2 files · ctrl+o`, or with a turn
+/// the live status `✦ Bash cargo test · read 4 files · 12s · ↓ 3k tokens · ctrl+o` and once it ends `✓ Worked for 41s · read 4 files, 1 failed · ↑18k ↓1.2k · ctrl+o`.
+pub(super) fn folded_summary<'a>(items: impl Iterator<Item = &'a Item>, turn: Option<TurnState>, width: usize) -> Line {
+    let mut counts: Vec<(&str, &str, usize)> = Vec::new();
+    let mut edited = Vec::new();
+    let mut failed = 0;
+    for item in items {
+        let Item::Tool { name, input, result, .. } = item else { continue };
+        failed += usize::from(matches!(result, Some((_, true))));
+        let (verb, noun, n) = match name.as_str() {
+            "Read" => ("read", "file", input["paths"].as_array().map_or(1, Vec::len)),
+            "Grep" => ("searched", "pattern", 1),
+            "Bash" => ("ran", "command", 1),
+            "Code" => ("ran", "script", 1),
+            "Edit" | "ReplaceLines" | "InsertLines" | "Write" => {
+                let path = input["file_path"].as_str();
+                let new = !edited.contains(&path);
+                edited.push(path);
+                ("edited", "file", usize::from(new))
+            }
+            _ => ("called", "other tool", 1),
+        };
+        match counts.iter_mut().find(|(v, o, _)| (*v, *o) == (verb, noun)) {
+            Some(count) => count.2 += n,
+            None => counts.push((verb, noun, n)),
+        }
+    }
+    let mut parts: Vec<String> = counts.iter().map(|(verb, noun, n)| format!("{verb} {n} {noun}{}", if *n == 1 { "" } else { "s" })).collect();
+    if failed > 0 {
+        parts.push(format!("{failed} failed"));
+    }
+    let mut text = parts.join(", ");
+    let mut stats = String::new();
+    let icon = span("✓", OK);
+    match turn {
+        None => {
+            if let Some(first) = text.get(..1) {
+                text.replace_range(..1, &first.to_uppercase());
+            }
+        }
+        Some(state) => {
+            let label = match state {
+                TurnState::Running((mut row, live_stats)) => {
+                    let done = if text.is_empty() { String::new() } else { format!(" · {text}") };
+                    row.push(span(format!("{done} · {live_stats} · ctrl+o"), DIM));
+                    return truncate(&row, width);
+                }
+                TurnState::Ended(Some(Item::Done { took, usage, .. })) => {
+                    stats = format!(" · ↑{} ↓{}", tokens(usage.input), tokens(usage.output));
+                    format!("Worked for {}", duration(*took))
+                }
+                TurnState::Ended(_) => "Worked".to_string(),
+            };
+            text = if text.is_empty() { label } else { format!("{label} · {text}") };
+        }
+    }
+    truncate(&vec![icon, span(format!(" {text}"), TOOL_NAME), span(format!("{stats} · ctrl+o"), DIM)], width)
+}
+
 /// Consecutive items of the same run render without a blank line between them, and image tags stay under their prompt.
 pub(super) fn blank_between(item: &Item, below: &Item) -> bool {
     let run = transcript_run(item);

@@ -157,15 +157,102 @@ fn a_running_tool_shows_its_progress_under_its_row_until_it_ends() {
 }
 
 #[test]
-fn the_collapsed_transcript_shows_each_tool_call_on_its_own_row() {
+fn the_collapsed_transcript_folds_a_run_of_finished_calls_into_one_row() {
     let home = std::env::temp_dir().join(format!("agent-tui-calls-{}", std::process::id()));
     let mut app = test_app(&home);
     std::fs::remove_dir_all(&home).ok();
-    for path in ["a.rs", "b.rs"] {
-        app.push(Item::Tool { id: path.into(), name: "Read".into(), input: json!({"file_path": path}), result: Some(("ok".into(), false)), progress: None, started: None, calls: Vec::new() });
-    }
-    let tail = app.transcript_tail(80, 2).0.iter().map(text).collect::<Vec<_>>();
-    assert_eq!(tail, ["✓ Read a.rs · ok", "✓ Read b.rs · ok"]);
+    let call = |name: &str, input: Value, result: Option<(&str, bool)>| Item::Tool {
+        id: String::new(),
+        name: name.into(),
+        input,
+        result: result.map(|(out, error)| (out.into(), error)),
+        progress: None,
+        started: None,
+        calls: Vec::new(),
+    };
+    app.push(call("Read", json!({"file_path": "a.rs"}), Some(("ok", false))));
+    app.push(call("Read", json!({"paths": ["b.rs", "c.rs"]}), Some(("ok", false))));
+    app.push(call("Grep", json!({"pattern": "x"}), Some(("ok", false))));
+    app.push(call("Edit", json!({"file_path": "a.rs"}), Some(("ok", false))));
+    app.push(call("Edit", json!({"file_path": "a.rs"}), Some(("ok", false))));
+    app.push(call("Bash", json!({"command": "false"}), Some(("boom", true))));
+    app.push(call("Bash", json!({"command": "ls"}), None));
+    let tail = |app: &mut App, rows: usize| {
+        let all = app.transcript_tail(80, 100).0.iter().map(text).collect::<Vec<_>>();
+        all[all.len() - rows..].to_vec()
+    };
+    assert_eq!(tail(&mut app, 3), ["✓ Read 3 files, searched 1 pattern, edited 1 file · ctrl+o", "✗ Bash false · boom", "• Bash ls"]);
+    app.expanded = true;
+    assert_eq!(tail(&mut app, 13)[..4], ["✓ Read a.rs", "└ ok", "✓ Read b.rs, c.rs", "└ ok"]);
+}
+
+#[test]
+fn group_tools_turn_folds_everything_before_the_answer() {
+    let home = std::env::temp_dir().join(format!("agent-tui-turn-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let call = |name: &str, input: Value| Item::Tool { id: String::new(), name: name.into(), input, result: Some(("ok".into(), false)), progress: None, started: None, calls: Vec::new() };
+    let reply = |text: &str, thinking: &str| Item::Assistant { text: text.into(), thinking: thinking.into() };
+    app.push(Item::User("go".into()));
+    app.push(reply("", "plan"));
+    app.push(call("Read", json!({"file_path": "a.rs"})));
+    app.push(reply("checking", ""));
+    app.push(call("Bash", json!({"command": "ls"})));
+    app.push(reply("Done.", ""));
+    let tail = |app: &mut App, rows: usize| {
+        let all = app.transcript_tail(80, 100).0.iter().map(text).collect::<Vec<_>>();
+        all[all.len() - rows..].to_vec()
+    };
+    assert_eq!(tail(&mut app, 9), ["∴ plan", "", "✓ Read a.rs · ok", "", "  checking", "", "✓ Bash ls · ok", "", "  Done."], "run folds only calls in a row");
+    app.settings.group_tools = "turn".into();
+    assert_eq!(tail(&mut app, 4), ["", "✓ Worked · read 1 file, ran 1 command · ctrl+o", "", "  Done."]);
+}
+
+#[test]
+fn group_tools_turn_draws_the_status_in_its_row_and_gives_it_the_done_line() {
+    let home = std::env::temp_dir().join(format!("agent-tui-live-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    app.settings.group_tools = "turn".into();
+    app.working = Some(Instant::now());
+    let tail = |app: &mut App, rows: usize| {
+        let all = app.transcript_tail(80, 100).0.iter().map(text).collect::<Vec<_>>();
+        all[all.len() - rows..].to_vec()
+    };
+    // The animated glyph changes from frame to frame.
+    let live = |app: &mut App| tail(app, 1)[0].chars().skip(1).collect::<String>();
+    app.push(Item::User("go".into()));
+    assert_eq!(tail(&mut app, 2)[0], "");
+    assert_eq!(live(&mut app), " Working · 0s · ↓ 0 tokens");
+    app.push(Item::Assistant { text: String::new(), thinking: "plan".into() });
+    assert_eq!(tail(&mut app, 1), ["└ plan"]);
+    assert_eq!(tail(&mut app, 2)[0].chars().skip(1).collect::<String>(), " Working · 0s · ↓ 0 tokens · ctrl+o");
+    let bash = |result: Option<(String, bool)>| Item::Tool { id: String::new(), name: "Bash".into(), input: json!({"command": "ls"}), result, progress: None, started: None, calls: Vec::new() };
+    app.push(bash(None));
+    app.entries.last_mut().unwrap().item =
+        Item::Tool { id: String::new(), name: "Bash".into(), input: json!({"command": "ls"}), result: None, progress: Some("12 files".into()), started: None, calls: Vec::new() };
+    assert_eq!(tail(&mut app, 1), ["└ Bash ls · 12 files"]);
+    assert_eq!(tail(&mut app, 2)[0].chars().skip(1).collect::<String>(), " Working · ran 1 command · 0s · ↓ 0 tokens · ctrl+o");
+    let screen = app.frame(80, 30).0.iter().map(text).collect::<Vec<_>>();
+    assert_eq!(screen.iter().filter(|row| row.contains("tokens")).count(), 1, "{screen:#?}");
+    app.entries.last_mut().unwrap().item = bash(Some(("ok".into(), false)));
+    app.push(Item::Assistant { text: String::new(), thinking: "**Checking the wait**\nwhy".into() });
+    assert_eq!(tail(&mut app, 1), ["└ Checking the wait"]);
+    let answer = app.entries.last_mut().unwrap();
+    answer.item = Item::Assistant { text: "Done.".into(), thinking: "**Checking the wait**\nwhy".into() };
+    answer.cache = None;
+    let rows = tail(&mut app, 3);
+    assert_eq!(rows[1..], ["", "  Done."], "the answer's thinking stays folded");
+    let answer = app.entries.last_mut().unwrap();
+    answer.item = Item::Assistant { text: "Done.".into(), thinking: " \n".into() };
+    answer.cache = None;
+    assert_eq!(tail(&mut app, 2), ["", "  Done."], "blank thinking cuts no answer row");
+    let answer = app.entries.last_mut().unwrap();
+    answer.item = Item::Assistant { text: "Done.".into(), thinking: "**Checking the wait**\nwhy".into() };
+    answer.cache = None;
+    app.push(Item::Done { took: Duration::from_secs(41), usage: Usage { input: 1200, output: 300, ..Usage::default() }, total: Duration::from_secs(600) });
+    app.working = None;
+    assert_eq!(tail(&mut app, 3), ["✓ Worked for 41s · ran 1 command · ↑1k ↓300 · ctrl+o", "", "  Done."]);
 }
 
 #[test]
