@@ -182,6 +182,7 @@ fn stream_builds_text_thinking_and_tool_blocks() {
     let reply = parse_stream(&mut body.as_bytes(), &AtomicBool::new(false), on_delta).ok().unwrap();
     assert_eq!(streamed, "[hm]Hi");
     assert_eq!(reply.stop_reason, "tool_use");
+    assert_eq!(reply.first_iteration, None, "a single iteration");
     assert_eq!((reply.usage.input, reply.usage.output, reply.usage.cache_read), (10, 7, 5));
     assert_eq!(reply.id, "msg_1");
     let content = &reply.message["content"];
@@ -202,6 +203,7 @@ fn server_tool_iterations_bill_their_sum_but_the_context_is_one_request() {
     let reply = parse_stream(&mut body.as_bytes(), &AtomicBool::new(false), &mut |_| {}).ok().unwrap();
     assert_eq!((reply.usage.input, reply.usage.cache_read, reply.usage.cache_write), (641, 2769, 2769));
     assert_eq!(reply.context_tokens, 4 + 2769 + 211);
+    assert_eq!(reply.first_iteration, Some(Usage { input: 4, output: 2, cache_read: 0, cache_write: 2769 }));
 }
 
 #[test]
@@ -684,11 +686,13 @@ fn a_turn_in_a_thread_sends_only_the_messages_after_the_last_reply() {
 
     let mut history = vec![user("ls")];
     let first = client.send_in_thread(&turn(&history), &mut thread, &AtomicBool::new(false), true, &mut |_| {}).unwrap();
+    let first_thread = first.thread;
     history.extend([first.message, user("and pwd")]);
     let second = client.send_in_thread(&turn(&history), &mut thread, &AtomicBool::new(false), true, &mut |_| {});
     std::fs::remove_dir_all(&home).ok();
 
-    assert!(second.is_ok(), "{:?}", second.err());
+    let second = second.unwrap();
+    assert_eq!((first_thread, second.thread), (Some("create"), Some("continue")));
     let create = requests.recv().unwrap();
     assert_eq!(create["thread"], json!({"type": "create"}));
     assert_eq!(create["anthropic-beta"], format!("{THINKING_BETA},{MESSAGE_THREADS_BETA}"));
@@ -762,8 +766,10 @@ fn a_lost_thread_is_replayed_and_turns_go_without_one_once_a_replay_is_lost() {
     let mut thread = MessageThread::default();
 
     let mut history = vec![user("ls")];
+    let mut kinds = Vec::new();
     for text in ["and pwd", "and date", "and whoami"] {
         let reply = client.send_in_thread(&turn(&history), &mut thread, &AtomicBool::new(false), true, &mut |_| {}).unwrap();
+        kinds.push(reply.thread);
         history.extend([reply.message, user(text)]);
     }
     let last = client.send_in_thread(&turn(&history), &mut thread, &AtomicBool::new(false), true, &mut |_| {});
@@ -775,6 +781,7 @@ fn a_lost_thread_is_replayed_and_turns_go_without_one_once_a_replay_is_lost() {
     let create = json!({"type": "create"});
     let continue_from = |id: &str| json!({"type": "continue", "previous_message_id": id});
     assert_eq!(threads, [create.clone(), continue_from("msg_1"), create, continue_from("msg_2"), Value::Null, Value::Null]);
+    assert_eq!(kinds, [Some("create"), Some("create"), None], "a replay is a create; a lost replay goes without a thread");
     // The replay carries the whole conversation; a request outside a thread names only the thinking beta.
     assert_eq!(sent[2]["messages"].as_array().unwrap().len(), 3);
     assert_eq!(sent[4]["anthropic-beta"], THINKING_BETA);
