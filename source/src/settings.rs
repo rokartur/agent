@@ -40,9 +40,9 @@ pub struct Settings {
     pub expand_tools: bool,
     /// Ctrl+O shows all of the thinking, not only its first lines.
     pub expand_thinking: bool,
-    /// The session's cost after the context tokens in the footer.
+    /// The session's cost after the context tokens in the top-right corner.
     pub footer_cost: bool,
-    /// The name of the account the current model's provider uses, before the model in the footer.
+    /// The name of the account the current model's provider uses, after the model in the top-right corner.
     pub footer_account: bool,
     /// Old tool results are cleared: a note takes the place of each.
     pub condense: bool,

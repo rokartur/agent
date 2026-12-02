@@ -65,7 +65,7 @@ fn settings_rows_keep_their_labels() {
         ("Update channel", |s| s.update_channel.to_string()),
         ("Speed", |s| s.speed.to_string()),
         ("Prompt cache TTL", |s| s.cache_ttl.to_string()),
-        ("Cost in footer", |s| s.footer_cost.to_string()),
+        ("Cost in corner", |s| s.footer_cost.to_string()),
         ("Message threads", |s| s.message_threads.to_string()),
         ("Output style", |s| s.output_style.to_string()),
     ];
