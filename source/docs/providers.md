@@ -48,4 +48,4 @@ A continue that fails with a code in `THREAD_LOST`, or with a 400 that names no 
 
 ## Cost
 
-`agent/usage.rs`. OpenRouter replies carry what was billed and that amount wins; other providers are priced at list prices from the catalog. The footer shows the exact figure, never an estimate.
+`agent/usage.rs`. OpenRouter replies carry what was billed and that amount wins; other providers are priced at list prices from the catalog. The top-right corner shows the exact figure, never an estimate.
