@@ -215,10 +215,9 @@ impl App {
         // Padded first so a short transcript still puts the pill row right above the editor.
         rows.resize(room, Vec::new());
         // shortcut: clicks and selection under the corner hit the transcript text it covers.
-        let corner = self.corner();
+        let corner = framed(self.corner(), content_width.saturating_sub(1));
         for (row, line) in rows.iter_mut().zip(&corner) {
-            let line = truncate(&[vec![span(" ", PLAIN)], line.clone()].concat(), content_width);
-            *row = overlay_right(row, line, content_width);
+            *row = overlay_right(row, [vec![span(" ", PLAIN)], line.clone()].concat(), content_width);
         }
         // Floats over the transcript top, under the corner, so a hint appearing or expiring does not shift the layout.
         if let (Some((hint, _)), Some(row)) = (&self.hint, rows.get_mut(corner.len())) {

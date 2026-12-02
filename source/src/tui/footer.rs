@@ -119,6 +119,19 @@ impl App {
     }
 }
 
+/// `rows` in a rounded border, every row padded to the widest so the box covers the transcript under it evenly.
+pub(super) fn framed(rows: Vec<Line>, width: usize) -> Vec<Line> {
+    let inner = rows.iter().map(line_width).max().unwrap_or(0).min(width.saturating_sub(4));
+    let mut boxed = vec![vec![span(format!("╭{}╮", "─".repeat(inner + 2)), DIM)]];
+    for row in rows {
+        let row = truncate(&row, inner);
+        let pad = " ".repeat(inner - line_width(&row));
+        boxed.push([vec![span("│ ", DIM)], row, vec![span(format!("{pad} "), PLAIN), span("│", DIM)]].concat());
+    }
+    boxed.push(vec![span(format!("╰{}╯", "─".repeat(inner + 2)), DIM)]);
+    boxed
+}
+
 fn joined(parts: Vec<Line>, separator: Span) -> Line {
     let mut line = Vec::new();
     for (index, part) in parts.into_iter().enumerate() {
