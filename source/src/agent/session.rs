@@ -232,10 +232,17 @@ pub struct SessionInfo {
     pub title: String,
     pub turns: usize,
     pub modified: std::time::SystemTime,
+    /// The session whose subagent this is.
+    pub parent: Option<String>,
+    /// The first prompt, cut to `PROMPT_CHARS`.
+    pub prompt: String,
+    /// From the last config entry; None when the session never saved one.
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 impl SessionInfo {
-    /// None for the null summary of a session /resume leaves out.
+    /// None for the null summary of a session without a prompt yet.
     fn from_summary(id: &str, summary: &Value, modified: std::time::SystemTime) -> Option<SessionInfo> {
         Some(SessionInfo {
             id: id.to_string(),
@@ -244,6 +251,10 @@ impl SessionInfo {
             title: summary["title"].as_str()?.to_string(),
             turns: summary["turns"].as_u64()? as usize,
             modified,
+            parent: summary["parent"].as_str().map(String::from),
+            prompt: summary["prompt"].as_str().unwrap_or_default().to_string(),
+            model: summary["model"].as_str().map(String::from),
+            effort: summary["effort"].as_str().map(String::from),
         })
     }
 }
@@ -361,9 +372,14 @@ impl Session {
         Ok(saved)
     }
 
-    /// Saved sessions in `dir`, newest first. Unreadable files are skipped.
-    /// Reads only the files changed since the last list; `dir/index.json` keeps the summary of the rest by size and mtime.
+    /// Saved sessions in `dir`, newest first, without subagents' sessions. Unreadable files are skipped.
     pub fn list(dir: &Path) -> Vec<SessionInfo> {
+        Session::list_all(dir).into_iter().filter(|s| s.parent.is_none()).collect()
+    }
+
+    /// Saved sessions in `dir` with subagents' sessions, newest first.
+    /// Reads only the files changed since the last list; `dir/index.json` keeps the summary of the rest by size and mtime.
+    pub fn list_all(dir: &Path) -> Vec<SessionInfo> {
         let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
         let index_path = dir.join("index.json");
         let old_index = read_session_index(&index_path);
@@ -400,7 +416,7 @@ impl Session {
         let id = path.file_name()?.to_str()?.strip_suffix(".jsonl")?;
         let text = std::fs::read_to_string(path).ok()?;
         let modified = path.metadata().and_then(|m| m.modified()).ok()?;
-        SessionInfo::from_summary(id, &summarize(&text), modified)
+        SessionInfo::from_summary(id, &summarize(&text), modified).filter(|s| s.parent.is_none())
     }
 
     /// Deletes saved sessions untouched for longer than `max_age`. A session open in any process, this one included, holds its lock and stays.
@@ -477,32 +493,38 @@ fn write_new_private(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// Bump when `summarize` changes what it keeps, so `Session::list` reads every file again instead of trusting an older index.
-const SESSION_INDEX_VERSION: u64 = 1;
+const SESSION_INDEX_VERSION: u64 = 3;
 
-/// What /resume shows of one session file; null for a subagent's session or one without a prompt yet.
+/// What /resume and the sessions screen show of one session file; null for one without a prompt yet.
 fn summarize(text: &str) -> Value {
     let (mut cwd, mut name, mut title, mut turns) = (String::new(), None, String::new(), 0);
-    let mut subagent = false;
+    let (mut parent, mut prompt, mut model, mut effort) = (None, String::new(), None, None);
     for entry in text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
         match entry["type"].as_str() {
             Some("session") => cwd = entry["cwd"].as_str().unwrap_or_default().to_string(),
             Some("session_info") => name = entry["name"].as_str().map(String::from),
-            // Subagent sessions stay out of /resume and --continue; /tasks opens them.
-            Some("parent") => subagent = true,
+            // `Session::list` leaves subagent sessions out of /resume and --continue; /tasks and the sessions screen open them.
+            Some("parent") => parent = Some(entry["session"].as_str().unwrap_or_default().to_string()),
+            Some("config") => (model, effort) = (entry["model"].as_str().map(String::from), entry["effort"].as_str().map(String::from)),
             Some("message") if entry["message"]["role"] == "user" && entry["message"]["content"][0]["type"] == "text" => {
                 turns += 1;
-                if title.is_empty() {
-                    title = entry["message"]["content"][0]["text"].as_str().unwrap_or_default().lines().next().unwrap_or_default().to_string();
+                if turns == 1 {
+                    let text = entry["message"]["content"][0]["text"].as_str().unwrap_or_default();
+                    title = text.lines().next().unwrap_or_default().to_string();
+                    // Capped: the index keeps it for every session.
+                    prompt = text.chars().take(PROMPT_CHARS).collect();
                 }
             }
             _ => {}
         }
     }
-    if turns == 0 || subagent {
+    if turns == 0 {
         return Value::Null;
     }
-    json!({"cwd": cwd, "name": name, "title": title, "turns": turns})
+    json!({"cwd": cwd, "name": name, "title": title, "turns": turns, "parent": parent, "prompt": prompt, "model": model, "effort": effort})
 }
+
+const PROMPT_CHARS: usize = 600;
 
 /// The summaries `Session::list` saved by session id; empty when missing, unreadable or from another index version.
 fn read_session_index(path: &Path) -> serde_json::Map<String, Value> {

@@ -164,6 +164,12 @@ pub(super) enum Panel {
         files: Vec<FileChange>,
         index: usize,
     },
+    /// Every saved session as a tree, filling the screen; ← on an empty prompt opens it. `index` counts the rows `filter` shows.
+    Sessions {
+        filter: usize,
+        index: usize,
+        rows: Vec<SessionRow>,
+    },
     /// One /changes file's diff filling the screen; Esc goes back to the list.
     Diff {
         files: Vec<FileChange>,
@@ -222,6 +228,7 @@ impl App {
             Panel::ProfileSkills { .. } => self.profile_skills_key(key),
             Panel::Headroom { .. } => self.headroom_key(key),
             Panel::Diff { .. } => self.diff_key(key.code),
+            Panel::Sessions { .. } => self.sessions_key(key.code),
             Panel::Terminal { .. } => self.terminal_key(key.code),
             Panel::Workflows { .. } | Panel::WorkflowRun { .. } | Panel::WorkflowSave { .. } => self.workflow_key(key.code),
             Panel::PluginSettings { .. } => self.plugin_settings_key(key),
@@ -389,7 +396,7 @@ impl App {
                 width,
             ),
             Panel::Workflows { .. } | Panel::WorkflowRun { .. } | Panel::WorkflowSave { .. } => self.workflow_panel(width),
-            Panel::Terminal { .. } | Panel::Diff { .. } => unreachable!("frame draws the full-screen view instead of a panel"),
+            Panel::Terminal { .. } | Panel::Diff { .. } | Panel::Sessions { .. } => unreachable!("frame draws the full-screen view instead of a panel"),
             Panel::Btw => self.btw.as_ref().expect("the btw panel opens with a thread").render(width),
             Panel::Trust { root, files, .. } => self.trust_panel(root, files, width),
             Panel::Worktrees(worktrees) => self.worktrees_panel(worktrees, width),

@@ -115,7 +115,7 @@ impl App {
                 list::frame(head, rows.len(), *index, hint, columns, PANEL_ROWS, |row| {
                     let (left, right) = &rows[row];
                     let style = if row == *index { BRIGHT.bold() } else { PLAIN };
-                    vec![span(format!("{left}{}    ", " ".repeat(left_width - width(left))), style), span(right, DIM)]
+                    (vec![span(format!("{left}{}    ", " ".repeat(left_width - width(left))), style)], vec![span(right, DIM)])
                 })
             }
             Some(Panel::WorkflowSave { id, personal }) => {
