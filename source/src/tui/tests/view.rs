@@ -134,13 +134,13 @@ fn short_path_cuts_every_folder_but_the_last() {
 }
 
 #[test]
-fn prompt_box_puts_the_model_on_top_the_place_below_and_wraps_both_to_fit() {
+fn prompt_box_puts_the_editor_first_then_the_model_and_the_place_and_wraps_both_to_fit() {
     let boxed = |width| {
-        let (lines, top_rows) = prompt_box(vec![span("profile a, b · opus 12%", MUTED)], vec![vec![span("❯ hi", PLAIN)]], vec![span("~/r/app main", PLAIN)], vec![span("? keys", DIM)], width);
-        (lines.iter().map(|line| text(line).trim_end().to_string()).collect::<Vec<_>>(), top_rows)
+        let lines = prompt_box(vec![vec![span("❯ hi", PLAIN)]], vec![span("profile a, b · opus 12%", MUTED)], vec![span("~/r/app main", PLAIN)], vec![span("? keys", DIM)], width);
+        lines.iter().map(|line| text(line).trim_end().to_string()).collect::<Vec<_>>()
     };
-    assert_eq!(boxed(24), (vec!["profile a, b · opus 12%".to_string(), "❯ hi              ? keys".into(), "~/r/app main".into()], 1));
-    assert_eq!(boxed(13), (vec!["profile a, b".to_string(), "· opus 12%".into(), "❯ hi   ? keys".into(), "~/r/app main".into()], 2));
+    assert_eq!(boxed(24), ["❯ hi              ? keys", "profile a, b · opus 12%", "~/r/app main"]);
+    assert_eq!(boxed(13), ["❯ hi   ? keys", "profile a, b", "· opus 12%", "~/r/app main"]);
 }
 
 #[test]
