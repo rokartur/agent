@@ -127,7 +127,8 @@ impl Agent {
         let mut blocks = Vec::new();
         let mut ran = Vec::new();
         loop {
-            context.with(|ctx| while ctx.execute_pending_job() {});
+            // drain_jobs stops at a job that throws; the next call runs the rest of the queue.
+            context.with(|ctx| while ctx.drain_jobs().is_err() {});
             if self.abort.load(Ordering::Relaxed) {
                 return Err(ABORTED.into());
             }
