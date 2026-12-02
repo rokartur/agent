@@ -7,6 +7,14 @@ fn plan_file_name_comes_from_the_first_heading() {
 }
 
 #[test]
+fn corner_frame_pads_rows_to_the_widest_and_truncates_to_the_screen() {
+    let rows = vec![vec![span("~/dev", PLAIN)], vec![span("main +4 wt", PLAIN)]];
+    let boxed: Vec<String> = framed(rows.clone(), 80).iter().map(text).collect();
+    assert_eq!(boxed, ["╭────────────╮", "│ ~/dev      │", "│ main +4 wt │", "╰────────────╯"]);
+    assert!(framed(rows, 8).iter().all(|row| line_width(row) == 8));
+}
+
+#[test]
 fn token_counter_counts_up_through_a_jump_and_drops_with_the_estimate() {
     let mut shown = 0;
     let mut frames = Vec::new();

@@ -108,7 +108,7 @@ fn code_mode_and_the_parent_show_under_the_editor() {
     app.git.changed = 3;
     app.git.ahead = 1;
     let rows = screen(&mut app);
-    assert!(rows[1].trim_end().ends_with(" fix → main  3 changed ↑1"), "{rows:#?}");
+    assert!(rows[2].contains("│ fix → main  3 changed ↑1 "), "{rows:#?}");
 
     app.submit("/code-mode".into(), false);
     std::fs::remove_dir_all(&home).ok();
