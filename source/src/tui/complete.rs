@@ -124,7 +124,7 @@ impl App {
         }
     }
 
-    pub(super) fn menu(&self) -> Vec<Line> {
+    pub(super) fn menu(&self, width: usize) -> Vec<Line> {
         let matches = self.menu_matches();
         if matches.is_empty() {
             return Vec::new();
@@ -134,12 +134,9 @@ impl App {
         let first = (selected + 1).saturating_sub(menu_rows);
         let mut rows = vec![Vec::new()];
         for (index, (name, description)) in matches.iter().enumerate().skip(first).take(menu_rows) {
-            let label = format!("{name:<31} {description}");
-            if index == selected {
-                rows.push(vec![span("→", OK), span(format!(" {label}"), TOOL_NAME)]);
-            } else {
-                rows.push(vec![span(format!("  {label}"), TOOL_ARGS)]);
-            }
+            let (marker, style) = if index == selected { ("→ ", TOOL_NAME) } else { ("  ", TOOL_ARGS) };
+            let row = vec![span(marker, if index == selected { OK } else { TOOL_ARGS }), span(format!("{name:<31} "), style), span(description.lines().next().unwrap_or_default(), style)];
+            rows.push(truncate(&row, width));
         }
         if matches.len() > menu_rows {
             rows.extend([Vec::new(), vec![span(format!("  {}/{}", selected + 1, matches.len()), DIM)]]);

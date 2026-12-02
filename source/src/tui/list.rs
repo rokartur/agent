@@ -1,5 +1,5 @@
 use super::OK;
-use super::render::{ACTIVE_TAB, BRIGHT, DIM, Line, MUTED, PLAIN, span, truncate, width};
+use super::render::{ACTIVE_TAB, BRIGHT, DIM, Line, MUTED, PLAIN, line_width, span, width, wrap};
 
 pub struct Row {
     pub left: String,
@@ -39,7 +39,7 @@ pub struct List<'a> {
 
 impl List<'_> {
     pub fn render(&self, columns: usize, max_rows: usize) -> Vec<Line> {
-        let mut head = vec![header(&self.title, self.tabs, self.tab)];
+        let mut head = wrap(&header(&self.title, self.tabs, self.tab), columns, &Vec::new());
         if let Some(search) = &self.search {
             head.push(vec![span(format!("> {search}"), BRIGHT.bold())]);
         }
@@ -53,9 +53,7 @@ impl List<'_> {
             let row = &self.rows[index];
             let style = if index == selected { BRIGHT.bold() } else { MUTED };
             let pad = " ".repeat(left_width - width(&row.left));
-            let mut line = vec![span(format!("{}{pad}", row.left), style), span("    ", PLAIN)];
-            line.extend(row.right.iter().cloned());
-            line
+            (vec![span(format!("{}{pad}", row.left), style), span("    ", PLAIN)], row.right.clone())
         })
     }
 }
@@ -71,20 +69,30 @@ pub fn header(title: &str, tabs: &[&str], active: usize) -> Line {
 }
 
 /// A panel around rows the caller styles: a blank line, `head`, the `max_rows` rows around `selected` behind a `→`, `n/len` when they scroll, key hints.
-pub fn frame(head: Vec<Line>, len: usize, selected: usize, hint: &str, columns: usize, max_rows: usize, row: impl Fn(usize) -> Line) -> Vec<Line> {
+/// `row` gives a left column and the rest; the rest wraps to `columns`, its next lines indented under its start.
+pub fn frame(head: Vec<Line>, len: usize, selected: usize, hint: &str, columns: usize, max_rows: usize, row: impl Fn(usize) -> (Line, Line)) -> Vec<Line> {
     let mut lines = vec![Vec::new()];
     lines.extend(head);
     let first = (selected + 1).saturating_sub(max_rows);
     for index in first..len.min(first + max_rows) {
         let marker = if index == selected { "→ " } else { "  " };
-        let mut line = vec![span(marker, OK)];
-        line.extend(row(index));
-        lines.push(truncate(&line, columns));
+        let (left, rest) = row(index);
+        let mut prefix = vec![span(marker, OK)];
+        prefix.extend(left);
+        lines.extend(hang(prefix, &rest, columns));
     }
     if len > max_rows {
         lines.extend([Vec::new(), vec![span(format!("  {}/{len}", selected + 1), DIM)]]);
     }
-    lines.extend([Vec::new(), vec![span(hint, MUTED)]]);
+    lines.push(Vec::new());
+    lines.extend(wrap(&[span(hint, MUTED)], columns, &Vec::new()));
+    lines
+}
+
+/// `prefix` then `rest` wrapped to `columns`, its next lines indented to the width of `prefix`.
+pub fn hang(prefix: Line, rest: &Line, columns: usize) -> Vec<Line> {
+    let mut lines = wrap(rest, columns, &vec![span(" ".repeat(line_width(&prefix)), PLAIN)]);
+    lines[0].splice(..1, prefix);
     lines
 }
 
@@ -100,7 +108,7 @@ mod tests {
     fn rows_align_and_the_selected_one_is_marked_and_bright() {
         let rows = [Row { left: "a".into(), right: vec![span("x", MUTED)] }, Row { left: "abc".into(), right: vec![span("y", MUTED)] }];
         let panel = List { title: "Sessions 2".into(), tabs: &["One", "Two"], tab: 0, search: None, rows: &rows, selected: 1, empty: "", hint: "esc close" };
-        let lines = panel.render(20, 5);
+        let lines = panel.render(30, 5);
         assert_eq!(text(&lines[1]), "Sessions 2   One   Two");
         assert_eq!(lines[1][2].style, ACTIVE_TAB);
         assert_eq!(text(&lines[2]), "  a      x");
@@ -108,6 +116,14 @@ mod tests {
         assert_eq!(lines[3][0].style, OK);
         assert_eq!(lines[3][1].style, BRIGHT.bold());
         assert_eq!(text(&lines[5]), "esc close");
+    }
+
+    #[test]
+    fn a_long_row_wraps_under_its_right_column() {
+        let rows = [Row { left: "Speed".into(), right: vec![span("standard fast ultrafast", MUTED)] }];
+        let panel = List { title: "Settings".into(), tabs: &[], tab: 0, search: None, rows: &rows, selected: 0, empty: "", hint: "" };
+        let lines: Vec<String> = panel.render(25, 5).iter().map(text).collect();
+        assert_eq!(lines[2..4], ["→ Speed    standard fast ", "           ultrafast"]);
     }
 
     #[test]

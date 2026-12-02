@@ -21,7 +21,7 @@ pub(super) struct Layout {
     /// Screen row of the open panel's first row.
     pub panel_top: usize,
     pub panel_lines: Vec<Line>,
-    /// Screen row of the jump pill: the last transcript row, or the one above the indicator pills.
+    /// Screen row of the jump pill: the last transcript row.
     pub jump_row: usize,
 }
 
@@ -38,7 +38,8 @@ impl Layout {
     /// Editor point under screen `row`, counted up from the last editor row; a row outside the editor clamps to its edge row.
     pub fn input_point(&self, row: usize, column: u16) -> Point {
         let row = row.clamp(self.input_top, self.input_top + self.input_rows - 1) - self.input_top;
-        Point { line: self.input_below + self.input_rows - 1 - row, column: column as usize }
+        // The prompt box's left edge takes 2 columns.
+        Point { line: self.input_below + self.input_rows - 1 - row, column: (column as usize).saturating_sub(2) }
     }
 
     /// The pill sits centered on `jump_row` while the view is scrolled up.
@@ -61,6 +62,9 @@ impl App {
         }
         if matches!(self.panel, Some(Panel::Terminal { .. })) {
             return (self.terminal_view(width, height), (0, height.saturating_sub(1) as u16));
+        }
+        if matches!(self.panel, Some(Panel::Sessions { .. })) {
+            return (self.sessions_view(width, height), (0, height.saturating_sub(1) as u16));
         }
         let mut bottom: Vec<Line> = Vec::new();
         let steering: Vec<String> = self.steering.lock().unwrap().iter().map(|(text, _)| text.clone()).collect();
@@ -108,7 +112,7 @@ impl App {
                 bottom.push(Vec::new());
             }
             None => {
-                let menu = self.menu();
+                let menu = self.menu(width);
                 // Todos keep one blank line above the editor; the menu brings its own.
                 if has_todos && menu.is_empty() {
                     bottom.push(Vec::new());
@@ -136,11 +140,16 @@ impl App {
             // The selection counts wrapped rows, which a new width renumbers; input_line would index past them.
             self.input_selection = Selection::default();
         }
-        let (mut editor_rows, (cursor_x, cursor_row)) = self.editor.render(width);
-        if self.editor.text().is_empty() {
+        // The prompt box takes 2 columns on each side.
+        let (mut editor_rows, (cursor_x, cursor_row)) = self.editor.render(width.saturating_sub(4));
+        let hint = if self.editor.text().is_empty() {
             editor_rows[0].push(span("Ask, /command, @file", DIM));
-        }
-        let editor_top = bottom.len();
+            vec![span("←", MUTED), span(" sessions · ", DIM), span("?", MUTED), span(" shortcuts", DIM)]
+        } else {
+            Vec::new()
+        };
+        let box_top = bottom.len();
+        let editor_top = box_top + 1;
         let shown = editor_rows.len().min(EDITOR_ROWS);
         let editor_first = self.layout.editor_first.clamp((cursor_row + 1).saturating_sub(shown), cursor_row).min(editor_rows.len() - shown);
         let below = editor_rows.len() - editor_first - shown;
@@ -151,9 +160,9 @@ impl App {
                 *line = select(line, from, to);
             }
         }
-        bottom.extend(editor_rows);
-        let cursor = panel_cursor.unwrap_or((cursor_x, editor_top + cursor_row - editor_first));
-        bottom.extend(self.footer(width));
+        let (place, model) = self.footer();
+        bottom.extend(prompt_box(model, editor_rows, place, hint, width));
+        let cursor = panel_cursor.unwrap_or((cursor_x + 2, editor_top + cursor_row - editor_first));
         let focus = match self.panel {
             Some(Panel::Agents { row }) => Some(row.min(pills + workflows.len())),
             _ => None,
@@ -162,6 +171,16 @@ impl App {
         bottom.extend(background_rows(shells, agents, sessions, scheduled, self.viewed.as_ref().map(|view| view.run.label.as_str()), pill_focus, width));
         let workflow_focus = focus.and_then(|row| row.checked_sub(1 + pills));
         bottom.extend(workflow_rows(&workflows, workflow_focus, width));
+        // Settings take the bottom alone: no editor, footer or background rows under them.
+        let input_rows = if matches!(self.panel, Some(Panel::Settings { .. })) {
+            bottom.truncate(box_top);
+            while bottom.last().is_some_and(Vec::is_empty) {
+                bottom.pop();
+            }
+            0
+        } else {
+            shown
+        };
 
         let room = height.saturating_sub(bottom.len());
         // The last two columns are kept for a gap and the scrollbar, so text does not rewrap when it appears.
@@ -203,20 +222,15 @@ impl App {
         }
         // Padded first so a short transcript still puts the pill row right above the editor.
         rows.resize(room, Vec::new());
-        let indicators = self.indicators();
-        if !indicators.is_empty() {
-            if self.settings.indicators == "box" {
-                let below_hint = usize::from(self.hint.is_some());
-                for (line, framed) in rows.iter_mut().skip(below_hint).zip(indicator_box(&indicators)) {
-                    *line = overlay_right(line, framed, content_width);
-                }
-            } else if let Some(last) = rows.last_mut() {
-                *last = overlay_right(last, indicator_pills(&indicators), content_width);
+        // Startup notices are entries too, so the chat counts as empty until the first prompt; the logo goes under them.
+        if self.viewed.is_none() && !self.entries.iter().any(|entry| matches!(entry.item, Item::User(_))) {
+            let art = logo_art(content_width, room - visible);
+            let top = visible + (room - visible - art.len()) / 2;
+            for (row, art_row) in rows[top..].iter_mut().zip(art) {
+                *row = overlay_center(row, art_row, content_width);
             }
         }
-        // Above the indicator pills, which would cover or cut it on the last row.
-        let pills_on_last = !indicators.is_empty() && self.settings.indicators != "box";
-        let jump_row = rows.len().saturating_sub(1 + usize::from(pills_on_last));
+        let jump_row = rows.len().saturating_sub(1);
         if let (true, Some(row)) = (self.scroll > 0, rows.get_mut(jump_row)) {
             *row = overlay_center(row, vec![span(jump_pill(), BRIGHT.on(240))], content_width);
         }
@@ -231,7 +245,7 @@ impl App {
             transcript_rows: visible,
             transcript_total: total,
             input_top: rows.len() + editor_top,
-            input_rows: shown,
+            input_rows,
             input_below: below,
             editor_first,
             panel_top: rows.len() + panel_top,
@@ -369,6 +383,39 @@ impl App {
 
 pub(super) const TODO_ROWS: usize = 5;
 pub(super) const PINNED_PROMPT_ROWS: usize = 3;
+
+/// The site/favicon.svg logo as a dim dot grid, for the empty chat; none when `width` x `height` is too small for it.
+/// One dot per two columns and one per row, so the dots stay square in a 1:2 terminal cell.
+pub(super) fn logo_art(width: usize, height: usize) -> Vec<Line> {
+    // Four bars of 3 dots brightening to the right, a 1-dot gap, then a triangle 6 dots deep; 11 rows keep its tip on a row.
+    const ROWS: usize = 11;
+    const DOTS: usize = 19;
+    if ROWS + 2 > height || DOTS * 2 + 4 > width {
+        return Vec::new();
+    }
+    let mut art = Vec::new();
+    for row in 0..ROWS {
+        let triangle = 6 - row.abs_diff(ROWS / 2);
+        let mut line = Vec::new();
+        for dot in 0..DOTS {
+            let grey = match dot {
+                0..12 => 235 + 2 * (dot / 3) as u8,
+                12 => 0,
+                _ if dot - 13 < triangle => 241,
+                _ => 0,
+            };
+            if grey == 0 {
+                line.push(span("  ", PLAIN));
+                continue;
+            }
+            // A fixed one-step grey jitter per dot, like the dithered mock.
+            let jitter = ((row * 7919) ^ (dot * 104_729)) % 3;
+            line.push(span("▪ ", Style::fg(grey + jitter as u8)));
+        }
+        art.push(line);
+    }
+    art
+}
 
 /// Draws a prompt over the top transcript rows, cut to three rows with "…".
 pub(super) fn pin_prompt(rows: &mut [Line], prompt: &[Line], width: usize) {
