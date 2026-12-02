@@ -944,12 +944,15 @@ fn session_info_titles_one_file_by_its_name_then_first_prompt() {
         std::fs::write(&path, lines.join("\n")).unwrap();
         path
     };
-    let titled = write("a", &[json!({"type": "session", "cwd": "/w"}).to_string(), prompt("fix login\nmore"), prompt("again")]);
+    let config = json!({"type": "config", "model": "gpt-5", "effort": "high"}).to_string();
+    let titled = write("a", &[json!({"type": "session", "cwd": "/w"}).to_string(), prompt("fix login\nmore"), config, prompt("again")]);
     let named = write("b", &[prompt("x"), json!({"type": "session_info", "name": "Login fix"}).to_string()]);
     let child = write("c", &[json!({"type": "parent"}).to_string(), prompt("x")]);
     let empty = write("d", &[]);
     let infos = [&titled, &named, &child, &empty].map(|path| Session::info(path).map(|s| (s.title, s.name, s.turns)));
+    let details = Session::info(&titled).map(|s| (s.prompt, s.model, s.effort));
     std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(details, Some(("fix login\nmore".into(), Some("gpt-5".into()), Some("high".into()))));
     assert_eq!(infos, [Some(("fix login".into(), None, 2)), Some(("x".into(), Some("Login fix".into()), 1)), None, None]);
 }
 

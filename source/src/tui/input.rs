@@ -4,7 +4,7 @@ impl App {
     /// pj's mouse selection over the transcript: release copies, a drag past its top or bottom scrolls.
     pub(super) fn mouse(&mut self, mouse: MouseEvent) {
         // frame draws no transcript under these, so the layout it left is not on screen.
-        if matches!(self.panel, Some(Panel::Diff { .. } | Panel::Terminal { .. })) {
+        if matches!(self.panel, Some(Panel::Diff { .. } | Panel::Terminal { .. } | Panel::Sessions { .. })) {
             return;
         }
         let visible = self.layout.transcript_rows;
@@ -327,6 +327,8 @@ impl App {
                 self.panel = Some(Panel::Agents { row: 1 });
             }
             KeyCode::Down => self.editor.down(self.layout.width),
+            KeyCode::Left if self.editor.is_empty() && self.viewed.is_none() => self.open_sessions_screen(),
+            KeyCode::Char('?') if self.editor.is_empty() => self.push(Item::Lines(hotkeys_lines())),
             KeyCode::Char('v') if ctrl => self.ask_terminal(json!({"paste_image": true})),
             _ => _ = self.editor.edit_key(key),
         }

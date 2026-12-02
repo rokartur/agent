@@ -134,11 +134,11 @@ fn short_path_cuts_every_folder_but_the_last() {
 }
 
 #[test]
-fn footer_wraps_by_word_when_the_row_is_full() {
-    let rows = |width| footer_rows(vec![span("~/r/app-pr detached → main ~/r/app", PLAIN)], vec![span("opus 12%", MUTED)], width).iter().map(text).collect::<Vec<_>>();
-    assert_eq!(rows(44), ["~/r/app-pr detached → main ~/r/app  opus 12%"]);
-    assert_eq!(rows(30), ["~/r/app-pr detached → main ", "~/r/app               opus 12%"]);
-    assert_eq!(rows(15), ["~/r/app-pr ", "detached → main", "~/r/app", "       opus 12%"]);
+fn prompt_box_puts_the_model_on_top_the_place_below_and_cuts_both_to_fit() {
+    let boxed =
+        |width| prompt_box(vec![span("opus 12%", MUTED)], vec![vec![span("❯ hi", PLAIN)]], vec![span("~/r/app main", PLAIN)], vec![span("? keys", DIM)], width).iter().map(text).collect::<Vec<_>>();
+    assert_eq!(boxed(20), ["opus 12%", "❯ hi          ? keys", "~/r/app main"]);
+    assert_eq!(boxed(11), ["opus 12%", "❯ hi ? keys", "~/r/app ma…"]);
 }
 
 #[test]
@@ -299,4 +299,15 @@ fn full_screen_starts_short_output_under_the_header() {
 fn screen_header_shows_the_position_only_among_several() {
     assert_eq!(text(&screen_header(vec![span("ls", PLAIN)], 1, 3)), "ls · 2/3");
     assert_eq!(text(&screen_header(vec![span("ls", PLAIN)], 0, 1)), "ls");
+}
+
+#[test]
+fn logo_art_fits_its_box_and_skips_a_small_one() {
+    for (width, height) in [(80, 30), (200, 60), (56, 16)] {
+        let art = logo_art(width, height);
+        assert!(!art.is_empty() && art.len() <= height, "{width}x{height}");
+        assert!(art.iter().all(|line| line_width(line) == line_width(&art[0]) && line_width(line) <= width), "{width}x{height}");
+    }
+    assert!(logo_art(40, 30).is_empty());
+    assert!(logo_art(80, 10).is_empty());
 }
