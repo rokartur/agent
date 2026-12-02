@@ -270,6 +270,12 @@ fn left_opens_the_sessions_screen_only_on_an_empty_prompt() {
     assert!(shown.starts_with("Sessions\n") && shown.ends_with("esc back"), "{shown}");
     app.key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none());
+    let (commands, sent) = mpsc::channel();
+    app.commands = commands;
+    app.key(KeyEvent::from(KeyCode::Left));
+    app.key(KeyEvent::from(KeyCode::Char('n')));
+    assert!(app.panel.is_none() && sent.try_iter().any(|command| matches!(command, Command::Clear)), "n starts a new session");
+    app.working = None;
     app.key(KeyEvent::from(KeyCode::Char('?')));
     assert!(app.editor.is_empty() && matches!(app.entries.last().map(|entry| &entry.item), Some(Item::Lines(_))), "? on an empty prompt lists the shortcuts");
     app.key(KeyEvent::from(KeyCode::Char('a')));

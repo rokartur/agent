@@ -98,12 +98,14 @@ impl App {
     }
 }
 
-/// Editor `rows` between `top` and `bottom` cut to `width`, with `hint` at the right of its first row.
-pub(super) fn prompt_box(top: Line, mut rows: Vec<Line>, bottom: Line, hint: Line, width: usize) -> Vec<Line> {
+/// Editor `rows` between `top` and `bottom` wrapped to `width`, with `hint` at the right of its first row; also how many rows `top` took.
+pub(super) fn prompt_box(top: Line, mut rows: Vec<Line>, bottom: Line, hint: Line, width: usize) -> (Vec<Line>, usize) {
     if let Some(first) = rows.first_mut().filter(|_| !hint.is_empty()) {
         *first = overlay_right(first, hint, width);
     }
-    [vec![truncate(&top, width)], rows, vec![truncate(&bottom, width)]].concat()
+    let top = wrap(&top, width, &Vec::new());
+    let top_rows = top.len();
+    ([top, rows, wrap(&bottom, width, &Vec::new())].concat(), top_rows)
 }
 /// Running subagents counted in the footer pill; workflow agents show on their workflow's line instead.
 pub(super) fn footer_agents(runs: &Runs) -> usize {
