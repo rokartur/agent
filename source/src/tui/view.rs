@@ -139,7 +139,6 @@ impl App {
             // The selection counts wrapped rows, which a new width renumbers; input_line would index past them.
             self.input_selection = Selection::default();
         }
-        // The prompt box takes 2 columns on each side.
         let (mut editor_rows, (cursor_x, cursor_row)) = self.editor.render(width);
         let hint = if self.editor.text().is_empty() {
             editor_rows[0].push(span("Ask, /command, @file", DIM));
@@ -148,7 +147,6 @@ impl App {
             Vec::new()
         };
         let box_top = bottom.len();
-        let editor_top = box_top + 1;
         let shown = editor_rows.len().min(EDITOR_ROWS);
         let editor_first = self.layout.editor_first.clamp((cursor_row + 1).saturating_sub(shown), cursor_row).min(editor_rows.len() - shown);
         let below = editor_rows.len() - editor_first - shown;
@@ -160,7 +158,9 @@ impl App {
             }
         }
         let (place, model) = self.footer();
-        bottom.extend(prompt_box(model, editor_rows, place, hint, width));
+        let (prompt, top_rows) = prompt_box(model, editor_rows, place, hint, width);
+        bottom.extend(prompt);
+        let editor_top = box_top + top_rows;
         let cursor = panel_cursor.unwrap_or((cursor_x, editor_top + cursor_row - editor_first));
         let focus = match self.panel {
             Some(Panel::Agents { row }) => Some(row.min(pills + workflows.len())),
