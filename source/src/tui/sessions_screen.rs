@@ -142,6 +142,10 @@ impl App {
             KeyCode::Down => *index = (*index + 1).min(shown.saturating_sub(1)),
             KeyCode::Tab => (*filter, *index) = ((*filter + 1) % FILTERS.len(), 0),
             KeyCode::BackTab => (*filter, *index) = ((*filter + FILTERS.len() - 1) % FILTERS.len(), 0),
+            KeyCode::Char('n') => {
+                self.panel = None;
+                self.submit("/clear".into(), false);
+            }
             KeyCode::Enter if shown > 0 => {
                 let open = rows.iter().filter(|row| FILTERS[*filter].is_none_or(|wanted| row.activity == wanted)).nth(*index).expect("index stays below shown").open.clone();
                 self.panel = None;
@@ -235,7 +239,7 @@ impl App {
                 line.extend(detail);
             }
         }
-        lines.push(vec![span("↑↓ move     enter open     tab filter     esc back", MUTED)]);
+        lines.push(vec![span("↑↓ move     enter open     n new     tab filter     esc back", MUTED)]);
         lines
     }
 }
