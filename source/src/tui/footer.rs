@@ -1,8 +1,9 @@
 use super::*;
 
 impl App {
-    /// The prompt box's edges: where you are (folder, git or worktree, goal, plan) for the bottom one; the model and effort, plugin usage, context, then code mode, profiles, parent for the top one.
-    pub(super) fn footer(&self) -> (Line, Line) {
+    /// The rows drawn right-aligned in the screen's top-right corner: where you are (host and folder, then git and extra
+    /// folders), the model, then context, plugin usage and cost. Rows with nothing to show are left out.
+    pub(super) fn corner(&self) -> Vec<Line> {
         let home = std::env::var("HOME").unwrap_or_default();
         let tilde = |path: &Path| {
             let path = path.display().to_string();
@@ -11,60 +12,65 @@ impl App {
                 _ => short_path(&path),
             }
         };
-        let mut left = Vec::new();
+        let mut rows = Vec::new();
+        let mut place = Vec::new();
         // Every remote client names the same host, the computer this session server runs on.
         if let Some(host) = self.clients.iter().map(|client| &client.place.environment).find(|environment| *environment != crate::tailnet::LOCAL) {
-            left.push(span(host, SYSTEM.bold()));
-            left.push(span(FOOTER_SEPARATOR, DIM));
+            place.push(span(format!("{host} "), SYSTEM.bold()));
         }
-        left.push(span(tilde(&self.cwd), PLAIN.bold()));
+        place.push(span(tilde(&self.cwd), PLAIN.bold()));
+        rows.push(place);
+
+        let mut git = Vec::new();
         match (&self.git.main, &self.git.branch) {
-            (Some(main), branch) => left.push(span(format!(" {} → {}", branch.as_deref().unwrap_or("detached"), main.branch), Style::fg(222))),
-            (None, Some(branch)) => left.extend([span(" ", PLAIN), span(branch, MUTED)]),
+            (Some(main), branch) => git.push(vec![span(format!("{} → {}", branch.as_deref().unwrap_or("detached"), main.branch), Style::fg(222))]),
+            (None, Some(branch)) => git.push(vec![span(branch, MUTED)]),
             (None, None) => {}
         }
+        let mut changes = Vec::new();
         if self.git.changed > 0 {
-            left.push(span(" ", PLAIN));
-            left.push(span(format!("{} changed", self.git.changed), WARN));
+            changes.push(format!("{} changed", self.git.changed));
         }
         if self.git.ahead > 0 {
-            left.push(span(format!(" ↑{} to push", self.git.ahead), WARN));
+            changes.push(format!("↑{}", self.git.ahead));
         }
         if self.git.behind > 0 {
-            left.push(span(format!(" ↓{} to pull", self.git.behind), WARN));
+            changes.push(format!("↓{}", self.git.behind));
+        }
+        if !changes.is_empty() {
+            git.push(vec![span(changes.join(" "), WARN)]);
         }
         if self.git.others > 0 {
-            left.push(span(format!(" +{} wt", self.git.others), MUTED));
+            git.push(vec![span(format!("+{} wt", self.git.others), MUTED)]);
         }
         for dir in &self.extra_dirs {
             let name = dir.file_name().map_or(dir.display().to_string(), |name| name.to_string_lossy().into_owned());
-            left.push(span(format!(" + {name}"), MUTED));
+            git.push(vec![span(format!("+ {name}"), MUTED)]);
         }
-        if let Some(goal) = self.goal.lock().unwrap().as_ref() {
-            left.push(span(FOOTER_SEPARATOR, DIM));
-            left.push(span(format!("goal {}", goal.status.as_str()), MUTED));
+        if !git.is_empty() {
+            rows.push(joined(git, span("  ", PLAIN)));
         }
-        match *self.plan.lock().unwrap() {
-            Plan::Off => {}
-            Plan::Drafting => left.extend([span(FOOTER_SEPARATOR, DIM), span("plan", WARN)]),
-            Plan::Ready(_) => left.extend([span(FOOTER_SEPARATOR, DIM), span("plan ready", WARN)]),
+
+        let mut model =
+            vec![span(self.model().as_ref().map_or(LOADING_MODELS.into(), models::short_label), MUTED), span(" ", PLAIN), span(&self.settings.thinking, thinking_style(&self.settings.thinking))];
+        // Fast tiers bill up to 6x, so the corner names the one in use.
+        if self.settings.speed != "standard" {
+            model.push(span(format!(" {}", self.settings.speed), WARN));
         }
-        let percent = (self.context_tokens * 100).checked_div(self.context_window()).unwrap_or(0);
-        let mut right = Line::default();
         if self.settings.footer_account
             && let Some((name, _)) = self.model().and_then(|m| self.client.account(&m.provider))
         {
-            right.push(span(format!("{name} "), MUTED));
+            model.push(span(format!("{FOOTER_SEPARATOR}{name}"), DIM));
         }
-        right.push(span(self.model().as_ref().map_or(LOADING_MODELS.into(), models::short_label), MUTED));
-        right.push(span(" ", PLAIN));
-        right.push(span(&self.settings.thinking, thinking_style(&self.settings.thinking)));
-        // Fast tiers bill up to 6x, so the footer names the one in use.
-        if self.settings.speed != "standard" {
-            right.push(span(format!(" {}", self.settings.speed), WARN));
+        rows.push(model);
+
+        let mut spend = Vec::new();
+        if self.context_tokens > 0 {
+            let percent = (self.context_tokens * 100).checked_div(self.context_window()).unwrap_or(0);
+            spend.push(vec![span(format!("ctx {} {percent}%", tokens(self.context_tokens)), context_style(percent))]);
         }
         for status in self.plugins.statuses() {
-            right.push(span(FOOTER_SEPARATOR, DIM));
+            let mut line = Vec::new();
             for (text, tone) in status {
                 let style = match tone.as_deref() {
                     Some("ok") => OK,
@@ -72,39 +78,70 @@ impl App {
                     Some("error") => ERROR,
                     _ => MUTED,
                 };
-                right.push(span(text, style));
+                line.push(span(text, style));
             }
-        }
-        if self.context_tokens > 0 {
-            right.push(span(FOOTER_SEPARATOR, DIM));
-            right.push(span(format!("{} {percent}%", tokens(self.context_tokens)), context_style(percent)));
+            spend.push(line);
         }
         if self.settings.footer_cost
             && let Some(cost) = usage::total_cost(&self.session_usage, &self.client.catalog())
         {
-            right.push(span(format!(" {}", usage::dollars(cost)), MUTED));
+            spend.push(vec![span(usage::dollars(cost), MUTED)]);
         }
+        if !spend.is_empty() {
+            rows.push(joined(spend, span(FOOTER_SEPARATOR, DIM)));
+        }
+        rows
+    }
+
+    /// The row under the editor: the modes that change what the next prompt does, as code mode, plan, goal, profiles and parent.
+    pub(super) fn modes(&self) -> Line {
+        let mut modes = Vec::new();
         if self.settings.code_mode {
-            right.extend([span(FOOTER_SEPARATOR, DIM), span("code mode", Style::fg(183))]);
+            modes.push("code".to_string());
+        }
+        match *self.plan.lock().unwrap() {
+            Plan::Off => {}
+            Plan::Drafting => modes.push("plan".into()),
+            Plan::Ready(_) => modes.push("plan ready".into()),
+        }
+        if let Some(goal) = self.goal.lock().unwrap().as_ref() {
+            modes.push(format!("goal {}", goal.status.as_str()));
         }
         let profiles: Vec<&str> = self.settings.active_profiles.iter().filter(|profile| self.settings.skill_profiles.contains_key(*profile)).map(String::as_str).collect();
         if !profiles.is_empty() {
-            right.extend([span(FOOTER_SEPARATOR, DIM), span(format!("profile {}", profiles.join(", ")), Style::fg(153))]);
+            modes.push(format!("profile {}", profiles.join(", ")));
         }
         // StartSession's child; /back moves to the parent.
         if let Some(parent) = &self.started_by {
-            right.extend([span(FOOTER_SEPARATOR, DIM), span(format!("parent {parent}"), Style::fg(151))]);
+            modes.push(format!("parent {parent}"));
         }
-        (left, right)
+        joined(modes.into_iter().map(|mode| vec![span(mode, Style::fg(183))]).collect(), span(FOOTER_SEPARATOR, DIM))
     }
 }
 
-/// Editor `rows`, then `model` and `place` wrapped to `width`, with `hint` at the right of the first editor row.
-pub(super) fn prompt_box(mut rows: Vec<Line>, model: Line, place: Line, hint: Line, width: usize) -> Vec<Line> {
-    if let Some(first) = rows.first_mut().filter(|_| !hint.is_empty()) {
-        *first = overlay_right(first, hint, width);
+fn joined(parts: Vec<Line>, separator: Span) -> Line {
+    let mut line = Vec::new();
+    for (index, part) in parts.into_iter().enumerate() {
+        if index > 0 {
+            line.push(separator.clone());
+        }
+        line.extend(part);
     }
-    [rows, wrap(&model, width, &Vec::new()), wrap(&place, width, &Vec::new())].concat()
+    line
+}
+
+/// Editor `rows`, then `modes` wrapped beside `hint`, which sits at the right of their first row. The modes row is
+/// always drawn, so typing the first character, which hides the hint, does not move the editor.
+pub(super) fn prompt_box(rows: Vec<Line>, modes: Line, hint: Line, width: usize) -> Vec<Line> {
+    let room = if hint.is_empty() { width } else { width.saturating_sub(line_width(&hint) + 1) };
+    let mut below = wrap(&modes, room, &Vec::new());
+    if below.is_empty() {
+        below.push(Vec::new());
+    }
+    if !hint.is_empty() {
+        below[0] = overlay_right(&below[0], hint, width);
+    }
+    [rows, below].concat()
 }
 /// Running subagents counted in the footer pill; workflow agents show on their workflow's line instead.
 pub(super) fn footer_agents(runs: &Runs) -> usize {

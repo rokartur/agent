@@ -94,23 +94,26 @@ fn code_mode_and_the_parent_show_under_the_editor() {
     let home = std::env::temp_dir().join(format!("agent-tui-code-mode-{}", std::process::id()));
     let mut app = test_app(&home);
     let screen = |app: &mut App| app.frame(80, 20).0.iter().map(text).collect::<Vec<_>>();
-    assert!(!screen(&mut app).concat().contains("code mode"));
+    assert!(text(&app.modes()).is_empty());
 
     app.submit("/code-mode".into(), false);
     assert!(app.settings.code_mode);
     app.started_by = Some("122d9a8d".into());
     let rows = screen(&mut app);
     let editor = rows.iter().position(|row| row.contains("Ask, /command")).unwrap();
-    assert!(rows[editor + 1].ends_with(" · code mode · parent 122d9a8d"), "{rows:#?}");
+    assert!(rows[editor + 1].starts_with("code · parent 122d9a8d ") && rows[editor + 1].ends_with("? shortcuts"), "{rows:#?}");
     app.started_by = None;
     app.git.branch = Some("fix".into());
     app.git.main = Some(crate::worktree::Worktree { path: app.cwd.clone(), branch: "main".into() });
-    assert!(text(&app.footer().0).contains(" fix → main"));
+    app.git.changed = 3;
+    app.git.ahead = 1;
+    let rows = screen(&mut app);
+    assert!(rows[1].trim_end().ends_with(" fix → main  3 changed ↑1"), "{rows:#?}");
 
     app.submit("/code-mode".into(), false);
     std::fs::remove_dir_all(&home).ok();
     assert!(!app.settings.code_mode);
-    assert!(!screen(&mut app).concat().contains("code mode"));
+    assert!(text(&app.modes()).is_empty());
 }
 
 #[test]
