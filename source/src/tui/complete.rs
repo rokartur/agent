@@ -11,21 +11,15 @@ impl App {
                 // A closed menu forgets its listing, so typing `@` again sees files created since.
                 self.path_matches.take();
                 let mut commands = self.commands_without_skills();
-                // A skill named like a command stays reachable as `/skill:name`.
                 let skills: Vec<_> = self
                     .enabled_skills()
                     .map(|skill| {
-                        let name = if commands.iter().any(|(command, _)| *command == skill.name) { format!("skill:{}", skill.name) } else { skill.name.clone() };
                         let description = skill.description.split_whitespace().collect::<Vec<_>>().join(" ");
-                        let description = match &skill.argument_hint {
-                            Some(hint) => format!("{hint} {description}"),
-                            None => description,
-                        };
-                        (name, description)
+                        (format!("skill:{}", skill.name), with_hint(&skill.argument_hint, description))
                     })
                     .collect();
                 if let Some(word) = self.skill_query() {
-                    return matching_commands(&skills, &format!("/{word}"));
+                    return matching_commands(&skills, &format!("/skill:{}", word.strip_prefix("skill:").unwrap_or(word)));
                 }
                 commands.extend(skills);
                 matching_commands(&commands, slash_query(&self.editor.text(), self.editor.before_cursor()))
@@ -35,7 +29,7 @@ impl App {
 
     pub(super) fn commands_without_skills(&self) -> Vec<(String, String)> {
         let mut commands = self.slash_commands.clone();
-        commands.extend(self.templates.iter().map(|template| (format!("prompt:{}", template.name), template.description.clone())));
+        commands.extend(self.templates.iter().map(|template| (format!("prompt:{}", template.name), with_hint(&template.argument_hint, template.description.clone()))));
         commands.extend(self.settings.skill_profiles.keys().map(|profile| {
             let action = if self.settings.active_profiles.contains(profile) { "turn off" } else { "turn on" };
             (format!("profile:{profile}"), format!("{action} {}", self.profile_skills(profile)))
@@ -85,12 +79,6 @@ impl App {
         mid_text_skill(self.editor.before_cursor())
     }
 
-    /// A leading `/name` of an enabled skill that no command takes becomes the `/skill:name` command.
-    pub(super) fn skill_command(&self, text: String) -> String {
-        let commands = self.commands_without_skills();
-        as_skill_command(text, |name| self.enabled_skills().any(|skill| skill.name == name) && !commands.iter().any(|(command, _)| command == name))
-    }
-
     pub(super) fn accept_skill(&mut self, name: &str) {
         let typed = self.skill_query().map_or(0, |word| word.chars().count() + 1);
         for _ in 0..typed {
@@ -123,7 +111,6 @@ impl App {
         let takes_args = matches!(name.as_str(), "thinking" | "effort" | "rename-title" | "btw" | "goal" | "import" | "workspace add" | "workspace remove")
             || name.starts_with("prompt:")
             || name.starts_with("skill:")
-            || self.skill_command(format!("/{name}")).starts_with("/skill:")
             || self.saved_workflows.iter().any(|saved| saved.meta.name == name);
         let text = self.editor.text();
         let rest = text[slash_query(&text, self.editor.before_cursor()).len()..].trim().to_string();
@@ -137,7 +124,7 @@ impl App {
         }
     }
 
-    pub(super) fn menu(&self) -> Vec<Line> {
+    pub(super) fn menu(&self, width: usize) -> Vec<Line> {
         let matches = self.menu_matches();
         if matches.is_empty() {
             return Vec::new();
@@ -147,12 +134,9 @@ impl App {
         let first = (selected + 1).saturating_sub(menu_rows);
         let mut rows = vec![Vec::new()];
         for (index, (name, description)) in matches.iter().enumerate().skip(first).take(menu_rows) {
-            let label = format!("{name:<31} {description}");
-            if index == selected {
-                rows.push(vec![span("→", OK), span(format!(" {label}"), TOOL_NAME)]);
-            } else {
-                rows.push(vec![span(format!("  {label}"), TOOL_ARGS)]);
-            }
+            let (marker, style) = if index == selected { ("→ ", TOOL_NAME) } else { ("  ", TOOL_ARGS) };
+            let row = vec![span(marker, if index == selected { OK } else { TOOL_ARGS }), span(format!("{name:<31} "), style), span(description.lines().next().unwrap_or_default(), style)];
+            rows.push(truncate(&row, width));
         }
         if matches.len() > menu_rows {
             rows.extend([Vec::new(), vec![span(format!("  {}/{}", selected + 1, matches.len()), DIM)]]);
@@ -191,11 +175,11 @@ pub(super) fn mid_text_skill(before: &str) -> Option<&str> {
     (!in_front.is_empty() && !before.starts_with('!') && !name.contains('/')).then_some(name)
 }
 
-/// `/name args` becomes `/skill:name args` when `is_skill(name)`.
-pub(super) fn as_skill_command(text: String, is_skill: impl Fn(&str) -> bool) -> String {
-    let Some(rest) = text.trim_start().strip_prefix('/') else { return text };
-    let name = rest.split_once(char::is_whitespace).map_or(rest, |(name, _)| name);
-    if is_skill(name) { format!("/skill:{rest}") } else { text }
+fn with_hint(hint: &Option<String>, description: String) -> String {
+    match hint {
+        Some(hint) => format!("{hint} {description}"),
+        None => description,
+    }
 }
 
 /// Commands matching a typed `/name`: prefix matches first, then names containing it. Past the name, its known arguments.

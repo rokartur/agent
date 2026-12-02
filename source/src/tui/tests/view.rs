@@ -134,11 +134,13 @@ fn short_path_cuts_every_folder_but_the_last() {
 }
 
 #[test]
-fn footer_wraps_by_word_when_the_row_is_full() {
-    let rows = |width| footer_rows(vec![span("~/r/app-pr detached → main ~/r/app", PLAIN)], vec![span("opus 12%", MUTED)], width).iter().map(text).collect::<Vec<_>>();
-    assert_eq!(rows(44), ["~/r/app-pr detached → main ~/r/app  opus 12%"]);
-    assert_eq!(rows(30), ["~/r/app-pr detached → main ", "~/r/app               opus 12%"]);
-    assert_eq!(rows(15), ["~/r/app-pr ", "detached → main", "~/r/app", "       opus 12%"]);
+fn prompt_box_puts_the_model_on_top_the_place_below_and_wraps_both_to_fit() {
+    let boxed = |width| {
+        let (lines, top_rows) = prompt_box(vec![span("profile a, b · opus 12%", MUTED)], vec![vec![span("❯ hi", PLAIN)]], vec![span("~/r/app main", PLAIN)], vec![span("? keys", DIM)], width);
+        (lines.iter().map(|line| text(line).trim_end().to_string()).collect::<Vec<_>>(), top_rows)
+    };
+    assert_eq!(boxed(24), (vec!["profile a, b · opus 12%".to_string(), "❯ hi              ? keys".into(), "~/r/app main".into()], 1));
+    assert_eq!(boxed(13), (vec!["profile a, b".to_string(), "· opus 12%".into(), "❯ hi   ? keys".into(), "~/r/app main".into()], 2));
 }
 
 #[test]
@@ -154,12 +156,15 @@ fn star_fills_only_while_the_band_passes_it() {
 }
 
 #[test]
-fn every_working_animation_but_the_star_cycles_one_cell_frames() {
+fn every_working_animation_but_the_star_moves_at_a_steady_width() {
     for animation in WORKING_ANIMATIONS.iter().filter(|name| **name != "star") {
-        let marks: Vec<Span> = (0..40).map(|tick| shimmer_line(WORKING, tick, animation).remove(1)).collect();
-        assert!(marks.iter().all(|mark| line_width(&vec![mark.clone()]) == 1), "{animation}");
-        assert!(marks.iter().any(|mark| mark.text != marks[0].text), "{animation} never moves");
+        let lines: Vec<Line> = (0..40).map(|tick| shimmer_line(WORKING, tick, animation)).collect();
+        assert!(lines.iter().all(|line| line_width(line) == line_width(&lines[0])), "{animation} changes width");
+        assert!(lines.iter().any(|line| text(line) != text(&lines[0])), "{animation} never moves");
+        assert!(line_width(&lines[0]) <= WORKING.len() + 9, "{animation} is too wide");
     }
+    assert_eq!(text(&shimmer_line(WORKING, 0, "scanner")), " ■····· Working");
+    assert_eq!(text(&shimmer_line(WORKING, 3, "scanner")), " ■■■··· Working");
     // 110 ms frames on an 80 ms tick: tick 7 is 560 ms in, the sixth frame.
     assert_eq!(text(&shimmer_line(WORKING, 7, "radar")), " ● Working");
 }
@@ -296,4 +301,15 @@ fn full_screen_starts_short_output_under_the_header() {
 fn screen_header_shows_the_position_only_among_several() {
     assert_eq!(text(&screen_header(vec![span("ls", PLAIN)], 1, 3)), "ls · 2/3");
     assert_eq!(text(&screen_header(vec![span("ls", PLAIN)], 0, 1)), "ls");
+}
+
+#[test]
+fn logo_art_fits_its_box_and_skips_a_small_one() {
+    for (width, height) in [(80, 30), (200, 60), (56, 16)] {
+        let art = logo_art(width, height);
+        assert!(!art.is_empty() && art.len() <= height, "{width}x{height}");
+        assert!(art.iter().all(|line| line_width(line) == line_width(&art[0]) && line_width(line) <= width), "{width}x{height}");
+    }
+    assert!(logo_art(40, 30).is_empty());
+    assert!(logo_art(80, 10).is_empty());
 }

@@ -21,6 +21,7 @@ mod screens;
 mod selection;
 mod server;
 mod session_panels;
+mod sessions_screen;
 mod settings_panels;
 mod skills;
 mod transcript;
@@ -67,7 +68,7 @@ use crate::api::models::{self, Model};
 use crate::api::oauth::Tokens;
 use crate::api::{AccountStatus, AccountView, Client, Usage};
 use crate::settings::THINKING_LEVELS;
-use crate::settings::{self, CACHE_TTLS, CONFLICT_PRIORITIES, INDICATORS, MID_TURN, PROVIDER_SORTS, PRUNE_SESSIONS, SPEEDS, Settings, WORKING_ANIMATIONS, model_key};
+use crate::settings::{self, CACHE_TTLS, CONFLICT_PRIORITIES, GROUP_TOOLS, MID_TURN, PROVIDER_SORTS, PRUNE_SESSIONS, SPEEDS, Settings, WORKING_ANIMATIONS, model_key};
 use crate::tools::bg::{Status as TerminalStatus, Terminal, Terminals};
 use crate::tools::goal::{Goal, Status as GoalStatus};
 use crate::tools::plan::Plan;
@@ -83,6 +84,7 @@ use render::{ACTIVE_TAB, BRIGHT, DIM, Line, MUTED, PLAIN, Span, Style, line_widt
 use screens::*;
 use selection::{Point, Selection};
 use session_panels::*;
+use sessions_screen::*;
 use settings_panels::*;
 use transcript::*;
 use view::*;
@@ -99,6 +101,8 @@ const EXIT_HINT: &str = "Press Ctrl+C again to exit";
 const REWIND_HINT: &str = "Press Esc again to rewind";
 const MODELS_STILL_LOADING: &str = "The model lists are still loading.";
 const TOOL_OUTPUT_LINES: usize = 20;
+/// Rows of thinking and of a tool's output the collapsed transcript shows.
+const PREVIEW_LINES: usize = 2;
 /// One line per tick while a selection drag rests on the transcript edge.
 const ANIMATION_TICK: Duration = Duration::from_millis(80);
 const DONE_FLASH: Duration = Duration::from_millis(400);

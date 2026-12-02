@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use super::permissions::{self, Mode};
 use super::subagent::{self, Launch};
-use super::{ABORTED, Agent, Event, Plan, prompt};
+use super::{ABORTED, Agent, Event, Plan, edit_hooks, prompt};
 use crate::tools::{self, conflicts, rtk::Rtk};
 
 const HARNESS: &str = include_str!("code-harness.js");
@@ -19,6 +19,10 @@ const TIME_LIMIT: Duration = Duration::from_secs(600);
 const BACKGROUND_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 /// How many of a script's Bash calls run at the same time.
 const BASH_AT_ONCE: usize = 8;
+/// A failed script reports this many of its calls, the last ones, each cut to `SUBJECT_CHARS`: a loop can make thousands.
+const LISTED_CALLS: usize = 30;
+const SUBJECT_CHARS: usize = 100;
+const FAILED: &str = " (failed)";
 
 /// A `tool()` call the script made: promise id, tool name, input.
 type Call = (u32, String, Value);
@@ -121,7 +125,7 @@ impl Agent {
         let inbox = Rc::new(RefCell::new(Inbox::default()));
         context.with(|ctx| install(&ctx, &inbox, code))?;
         let mut blocks = Vec::new();
-        let mut ran = 0;
+        let mut ran = Vec::new();
         loop {
             context.with(|ctx| while ctx.execute_pending_job() {});
             if self.abort.load(Ordering::Relaxed) {
@@ -129,14 +133,14 @@ impl Agent {
             }
             if Instant::now() > *deadline.lock().unwrap() {
                 let hint = if limit == TIME_LIMIT { " `run_in_background` gives a script 2 hours." } else { "" };
-                return Err(format!("The script ran past {} minutes and was stopped after {ran} tool calls.{hint}", limit.as_secs() / 60));
+                return Err(format!("The script ran past {} minutes and was stopped after {} tool calls.{hint}", limit.as_secs() / 60, ran.len()));
             }
             if let Some(outcome) = inbox.borrow_mut().outcome.take() {
                 // Images and frames the script's calls returned go to the model with the script's value.
                 self.result_blocks = blocks;
                 return match outcome {
                     Ok(value) => Ok(tools::truncate_head(value, "code")),
-                    Err(error) => Err(format!("{error}\n\n{ran} tool calls ran before the script failed.")),
+                    Err(error) => Err(format!("{error}\n\n{}", ran_before_failure(&ran))),
                 };
             }
             // Every call the script made before it next awaited one: `Promise.all` puts its calls here together.
@@ -161,18 +165,22 @@ impl Agent {
     }
 
     /// One call of the script, run as a call from the model runs. `blocks` collects the images and frames it returned.
-    fn script_call(&mut self, id: &str, ran: &mut usize, name: &str, input: &Value, blocks: &mut Vec<Value>, emit: &mut dyn FnMut(Event)) -> Result<Result<String, String>, String> {
+    fn script_call(&mut self, id: &str, ran: &mut Vec<String>, name: &str, input: &Value, blocks: &mut Vec<Value>, emit: &mut dyn FnMut(Event)) -> Result<Result<String, String>, String> {
         if !self.offers_to_script(name) {
             return Ok(Err(format!("No tool named {name} is offered to this script.")));
         }
-        *ran += 1;
+        ran.push(self.call_line(name, input));
+        let number = ran.len();
         // The script parses what Bash prints, so the command runs as written: rtk turns the `total` row of `wc -l` into `Σ 9`.
         let rtk = std::mem::replace(&mut self.rtk, Rtk::SCRIPT);
         self.in_script = true;
-        let call = self.run_call(&format!("{id}-{ran}"), name, input, None, emit);
+        let call = self.run_call(&format!("{id}-{number}"), name, input, None, emit);
         self.in_script = false;
         self.rtk = rtk;
         let (content, output, is_error) = call?;
+        if is_error {
+            ran[number - 1].push_str(FAILED);
+        }
         blocks.extend(content.as_array().into_iter().flatten().filter(|block| block["type"] != "text").cloned());
         Ok(if is_error { Err(output) } else { Ok(output) })
     }
@@ -189,11 +197,12 @@ impl Agent {
 
     /// Bash calls the script made together. Each one is checked in turn, as `run_tool` checks it, because a check can ask the user;
     /// then the ones let through run at the same time, between one pair of rewind snapshots.
-    fn bash_together(&mut self, id: &str, ran: &mut usize, group: &[Call], emit: &mut dyn FnMut(Event)) -> Result<Vec<Result<String, String>>, String> {
+    fn bash_together(&mut self, id: &str, ran: &mut Vec<String>, group: &[Call], emit: &mut dyn FnMut(Event)) -> Result<Vec<Result<String, String>>, String> {
+        let first = ran.len();
         let mut calls = Vec::new();
         for (_, _, input) in group {
-            *ran += 1;
-            let call = format!("{id}-{ran}");
+            ran.push(self.call_line("Bash", input));
+            let call = format!("{id}-{}", ran.len());
             let started = self.start_call(&call, "Bash", input, &[], emit);
             let refusal = self.stopped("Bash", input).or_else(|| self.refusal(&call, "Bash", input, &[], emit));
             calls.push((call, input, started, refusal));
@@ -201,7 +210,7 @@ impl Agent {
         let allowed: Vec<&Value> = calls.iter().filter(|(.., refusal)| refusal.is_none()).map(|(_, input, ..)| *input).collect();
         let mut results = self.checkpointed("Bash", &[], emit, |agent, _| bash_at_once(&allowed, &agent.cwd, &agent.abort))?.into_iter();
         let mut outcomes = Vec::new();
-        for (call, input, started, refusal) in calls {
+        for (line, (call, input, started, refusal)) in ran[first..].iter_mut().zip(calls) {
             let outcome = match refusal {
                 Some(reason) => Err(reason),
                 None => {
@@ -216,9 +225,21 @@ impl Agent {
             // The script gets the whole output; the row gets the tail, as `end_call` gives `script_call`'s Bash.
             let shown = tools::shown_tail(output.clone());
             self.end_call(&call, "Bash", started, &shown, outcome.is_err(), emit)?;
+            if outcome.is_err() {
+                line.push_str(FAILED);
+            }
             outcomes.push(outcome);
         }
         Ok(outcomes)
+    }
+
+    /// A call's line in a failed script's report: the tool, then the file it edits or the first line of its command.
+    fn call_line(&self, name: &str, input: &Value) -> String {
+        let subject = match edit_hooks::edited_files(name, input, &self.cwd, &self.anchors).first() {
+            Some(file) => file.strip_prefix(&self.cwd).unwrap_or(file).display().to_string(),
+            None => ["command", "file_path"].iter().find_map(|key| input[*key].as_str()).and_then(|text| text.lines().next()).unwrap_or_default().chars().take(SUBJECT_CHARS).collect(),
+        };
+        format!("{name} {subject}")
     }
 
     /// A script calls only what the model may call directly, so --tools and a subagent's narrower list hold inside it.
@@ -227,6 +248,21 @@ impl Agent {
         let (_, offered) = self.system_and_tools();
         !["Code", "StartSession"].contains(&name) && offered.as_array().is_some_and(|tools| tools.iter().any(|tool| tool["name"] == name))
     }
+}
+
+/// What a failed script already did, so the next one repeats none of it: the last `LISTED_CALLS` calls, each with its number in the script.
+fn ran_before_failure(ran: &[String]) -> String {
+    let skipped = ran.len().saturating_sub(LISTED_CALLS);
+    let mut report = format!("{} tool calls ran before the script failed", ran.len());
+    report.push_str(match (ran.len(), skipped) {
+        (0, _) => ".",
+        (_, 0) => ":",
+        _ => ", the last of them:",
+    });
+    for (index, line) in ran.iter().enumerate().skip(skipped) {
+        report.push_str(&format!("\n{}. {line}", index + 1));
+    }
+    report
 }
 
 /// The results of `inputs` in their order, `BASH_AT_ONCE` commands running at a time, as written and whole.
@@ -394,7 +430,7 @@ mod tests {
         let stuck = run(&mut agent, "await new Promise(() => {});").unwrap_err();
         let silent = run(&mut agent, "await $`true`;").unwrap();
         std::fs::remove_dir_all(&home).unwrap();
-        assert!(thrown.starts_with("Error: boom") && thrown.ends_with("1 tool calls ran before the script failed."), "{thrown}");
+        assert!(thrown.starts_with("Error: boom") && thrown.ends_with("1 tool calls ran before the script failed:\n1. Bash true"), "{thrown}");
         assert!(syntax.starts_with("The script failed:"), "{syntax}");
         assert_eq!(stuck, "The script is awaiting something that never settles.");
         assert_eq!(silent, "The script returned no value.");
@@ -412,6 +448,24 @@ mod tests {
         std::fs::remove_dir_all(&home).unwrap();
         assert_eq!(name.unwrap(), "x");
         assert_eq!(denied.unwrap(), "Denied by the permission rule \"Read(.env*)\" in settings.json.");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_script_lists_the_calls_that_ran() {
+        let (mut agent, home) = agent("listed");
+        let code = r#"
+            await tool("Write", { file_path: "a.txt", content: "one" });
+            await Promise.all([$`true`, $`false`.nothrow()]);
+            await tool("Read", { file_path: "missing.txt" });
+        "#;
+        let failed = run(&mut agent, code).unwrap_err();
+        let none = run(&mut agent, "throw new Error('boom');").unwrap_err();
+        let many = run(&mut agent, "for (let i = 0; i < 32; i++) await $`true`; throw new Error('boom');").unwrap_err();
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(failed.ends_with("4 tool calls ran before the script failed:\n1. Write a.txt\n2. Bash true\n3. Bash false (failed)\n4. Read missing.txt (failed)"), "{failed}");
+        assert!(none.ends_with("0 tool calls ran before the script failed."), "{none}");
+        assert!(many.contains("32 tool calls ran before the script failed, the last of them:\n3. Bash true\n") && many.ends_with("\n32. Bash true"), "{many}");
     }
 
     #[test]

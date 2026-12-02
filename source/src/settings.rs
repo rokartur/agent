@@ -38,7 +38,7 @@ pub struct Settings {
     pub reserve_tokens: u64,
     pub keep_recent_tokens: u64,
     pub expand_tools: bool,
-    /// Ctrl+O shows thinking along with tool output.
+    /// Ctrl+O shows all of the thinking, not only its first lines.
     pub expand_thinking: bool,
     /// The session's cost after the context tokens in the footer.
     pub footer_cost: bool,
@@ -134,8 +134,8 @@ pub struct Settings {
     pub mid_turn: String,
     /// One of `WORKING_ANIMATIONS`: the glyph beside the working label and on a turn's done row.
     pub working_animation: String,
-    /// One of `INDICATORS`: code mode, profiles and worktree float as a pill row over the transcript bottom or a framed box in its top right.
-    pub indicators: String,
+    /// One of `GROUP_TOOLS`: the collapsed transcript folds each run of finished tool calls, or the whole turn before its answer, into one row.
+    pub group_tools: String,
     /// Shell commands the TUI runs in the background at start, e.g. a global tool update.
     pub on_start: Vec<String>,
     /// Commands that run before a matching tool call; one that fails refuses the call.
@@ -187,8 +187,8 @@ pub const PRUNE_SESSIONS: [&str; 6] = ["never", "24h", "3d", "7d", "14d", "30d"]
 pub const PROVIDER_SORTS: [&str; 3] = ["default", "alphabetical", "manual"];
 pub const CONFLICT_PRIORITIES: [&str; 2] = ["project", "global"];
 pub const MID_TURN: [&str; 2] = ["steering", "queued"];
-pub const WORKING_ANIMATIONS: [&str; 5] = ["star", "fill", "radar", "arc", "diamond"];
-pub const INDICATORS: [&str; 2] = ["bar", "box"];
+pub const WORKING_ANIMATIONS: [&str; 10] = ["star", "fill", "radar", "arc", "diamond", "flower", "scanner", "braille", "equalizer", "rainbow"];
+pub const GROUP_TOOLS: [&str; 2] = ["run", "turn"];
 /// "agent" on a phone keypad.
 pub const DEFAULT_TAILNET_PORT: u16 = 24368;
 
@@ -569,7 +569,7 @@ fn from_json(own: &Value) -> Settings {
         default_environment: own["default_environment"].as_str().filter(|name| !name.is_empty()).unwrap_or(crate::tailnet::LOCAL).to_string(),
         mid_turn: level(&own["mid_turn"], &MID_TURN, "steering"),
         working_animation: level(&own["working_animation"], &WORKING_ANIMATIONS, "star"),
-        indicators: level(&own["indicators"], &INDICATORS, "bar"),
+        group_tools: level(&own["group_tools"], &GROUP_TOOLS, "run"),
         on_start: string_list(&own["on_start"]),
         // An entry without its strings is kept empty, so load refuses it.
         before_tool: own["before_tool"]
@@ -714,7 +714,7 @@ fn to_json(settings: &Settings) -> Value {
         "default_environment": settings.default_environment,
         "mid_turn": settings.mid_turn,
         "working_animation": settings.working_animation,
-        "indicators": settings.indicators,
+        "group_tools": settings.group_tools,
         "on_start": settings.on_start,
         "before_tool": settings.before_tool.iter().map(|hook| json!({"match": hook.matches, "command": hook.command})).collect::<Vec<_>>(),
         "custom_providers": settings.custom_providers.iter().map(|p| json!({

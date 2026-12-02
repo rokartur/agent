@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 
 /// Where the last frame put each part of the screen, so mouse and keys hit what is drawn.
 #[derive(Default)]
@@ -20,6 +21,8 @@ pub(super) struct Layout {
     /// Screen row of the open panel's first row.
     pub panel_top: usize,
     pub panel_lines: Vec<Line>,
+    /// Screen row of the jump pill: the last transcript row.
+    pub jump_row: usize,
 }
 
 impl Layout {
@@ -38,11 +41,11 @@ impl Layout {
         Point { line: self.input_below + self.input_rows - 1 - row, column: column as usize }
     }
 
-    /// The pill sits centered on the last transcript row while the view is scrolled up.
+    /// The pill sits centered on `jump_row` while the view is scrolled up.
     pub fn on_jump_pill(&self, scroll: usize, row: usize, column: usize) -> bool {
         let pill = line_width(&vec![span(jump_pill(), PLAIN)]);
         let start = self.content_width.saturating_sub(pill) / 2;
-        scroll > 0 && self.transcript_rows > 0 && row == self.transcript_rows - 1 && (start..start + pill).contains(&column)
+        scroll > 0 && self.transcript_rows > 0 && row == self.jump_row && (start..start + pill).contains(&column)
     }
 
     pub fn panel_line(&self, row: usize) -> Option<&Line> {
@@ -58,6 +61,9 @@ impl App {
         }
         if matches!(self.panel, Some(Panel::Terminal { .. })) {
             return (self.terminal_view(width, height), (0, height.saturating_sub(1) as u16));
+        }
+        if matches!(self.panel, Some(Panel::Sessions { .. })) {
+            return (self.sessions_view(width, height), (0, height.saturating_sub(1) as u16));
         }
         let mut bottom: Vec<Line> = Vec::new();
         let steering: Vec<String> = self.steering.lock().unwrap().iter().map(|(text, _)| text.clone()).collect();
@@ -105,7 +111,7 @@ impl App {
                 bottom.push(Vec::new());
             }
             None => {
-                let menu = self.menu();
+                let menu = self.menu(width);
                 // Todos keep one blank line above the editor; the menu brings its own.
                 if has_todos && menu.is_empty() {
                     bottom.push(Vec::new());
@@ -117,17 +123,15 @@ impl App {
         if bottom.is_empty() {
             bottom.push(Vec::new());
         }
-        if let Some(started) = self.working {
+        // shortcut: about 4 chars per token for the request still streaming; tool inputs are not counted until its usage arrives.
+        self.shown_output = count_toward(self.shown_output, self.prompt_usage.output + self.streamed_chars as u64 / 4);
+        // "turn" draws this status in the transcript, as the row the turn folds to.
+        let live = if self.settings.group_tools == "turn" { None } else { self.live_status(working_label(self.entries.last().map(|e| &e.item))) };
+        if let Some((mut status, stats)) = live {
             if bottom.last().is_some_and(|line| !line.is_empty()) {
                 bottom.push(Vec::new());
             }
-            let tick = (started.elapsed().as_millis() / 80) as usize;
-            // Without the margin shimmer_line leads with, so the status lines up with the transcript.
-            let mut status = shimmer_line(working_label(self.entries.last().map(|e| &e.item)), tick, &self.settings.working_animation).split_off(1);
-            // shortcut: about 4 chars per token for the request still streaming; tool inputs are not counted until its usage arrives.
-            let output = self.prompt_usage.output + self.streamed_chars as u64 / 4;
-            self.shown_output = count_toward(self.shown_output, output);
-            status.push(span(format!(" {} · ↓ {} tokens", duration(started.elapsed()), tokens(self.shown_output)), DIM));
+            status.push(span(format!(" · {stats}"), DIM));
             bottom.push(status);
             bottom.push(Vec::new());
         }
@@ -136,10 +140,13 @@ impl App {
             self.input_selection = Selection::default();
         }
         let (mut editor_rows, (cursor_x, cursor_row)) = self.editor.render(width);
-        if self.editor.text().is_empty() {
+        let hint = if self.editor.text().is_empty() {
             editor_rows[0].push(span("Ask, /command, @file", DIM));
-        }
-        let editor_top = bottom.len();
+            vec![span("←", MUTED), span(" sessions · ", DIM), span("?", MUTED), span(" shortcuts", DIM)]
+        } else {
+            Vec::new()
+        };
+        let box_top = bottom.len();
         let shown = editor_rows.len().min(EDITOR_ROWS);
         let editor_first = self.layout.editor_first.clamp((cursor_row + 1).saturating_sub(shown), cursor_row).min(editor_rows.len() - shown);
         let below = editor_rows.len() - editor_first - shown;
@@ -150,9 +157,11 @@ impl App {
                 *line = select(line, from, to);
             }
         }
-        bottom.extend(editor_rows);
+        let (place, model) = self.footer();
+        let (prompt, top_rows) = prompt_box(model, editor_rows, place, hint, width);
+        bottom.extend(prompt);
+        let editor_top = box_top + top_rows;
         let cursor = panel_cursor.unwrap_or((cursor_x, editor_top + cursor_row - editor_first));
-        bottom.extend(self.footer(width));
         let focus = match self.panel {
             Some(Panel::Agents { row }) => Some(row.min(pills + workflows.len())),
             _ => None,
@@ -161,6 +170,16 @@ impl App {
         bottom.extend(background_rows(shells, agents, sessions, scheduled, self.viewed.as_ref().map(|view| view.run.label.as_str()), pill_focus, width));
         let workflow_focus = focus.and_then(|row| row.checked_sub(1 + pills));
         bottom.extend(workflow_rows(&workflows, workflow_focus, width));
+        // Settings take the bottom alone: no editor, footer or background rows under them.
+        let input_rows = if matches!(self.panel, Some(Panel::Settings { .. })) {
+            bottom.truncate(box_top);
+            while bottom.last().is_some_and(Vec::is_empty) {
+                bottom.pop();
+            }
+            0
+        } else {
+            shown
+        };
 
         let room = height.saturating_sub(bottom.len());
         // The last two columns are kept for a gap and the scrollbar, so text does not rewrap when it appears.
@@ -200,21 +219,19 @@ impl App {
         if let (Some((hint, _)), Some(first)) = (&self.hint, rows.first_mut()) {
             *first = overlay_right(first, vec![span(format!(" {hint} "), Style { selected: true, ..PLAIN })], content_width);
         }
-        if let (true, Some(last)) = (self.scroll > 0, rows.last_mut()) {
-            *last = overlay_center(last, vec![span(jump_pill(), BRIGHT.on(240))], content_width);
-        }
         // Padded first so a short transcript still puts the pill row right above the editor.
         rows.resize(room, Vec::new());
-        let indicators = self.indicators();
-        if !indicators.is_empty() {
-            if self.settings.indicators == "box" {
-                let below_hint = usize::from(self.hint.is_some());
-                for (line, framed) in rows.iter_mut().skip(below_hint).zip(indicator_box(&indicators)) {
-                    *line = overlay_right(line, framed, content_width);
-                }
-            } else if let Some(last) = rows.last_mut() {
-                *last = overlay_right(last, indicator_pills(&indicators), content_width);
+        // Startup notices are entries too, so the chat counts as empty until the first prompt; the logo goes under them.
+        if self.viewed.is_none() && !self.entries.iter().any(|entry| matches!(entry.item, Item::User(_))) {
+            let art = logo_art(content_width, room - visible);
+            let top = visible + (room - visible - art.len()) / 2;
+            for (row, art_row) in rows[top..].iter_mut().zip(art) {
+                *row = overlay_center(row, art_row, content_width);
             }
+        }
+        let jump_row = rows.len().saturating_sub(1);
+        if let (true, Some(row)) = (self.scroll > 0, rows.get_mut(jump_row)) {
+            *row = overlay_center(row, vec![span(jump_pill(), BRIGHT.on(240))], content_width);
         }
         for (row, glyph) in scrollbar(total, visible, self.scroll).into_iter().enumerate() {
             let pad = content_width.saturating_sub(line_width(&rows[row]));
@@ -227,11 +244,12 @@ impl App {
             transcript_rows: visible,
             transcript_total: total,
             input_top: rows.len() + editor_top,
-            input_rows: shown,
+            input_rows,
             input_below: below,
             editor_first,
             panel_top: rows.len() + panel_top,
             panel_lines,
+            jump_row,
         };
         let cursor_y = rows.len() + cursor.1;
         rows.extend(bottom);
@@ -254,18 +272,83 @@ impl App {
         let mut chunks: Vec<Vec<Line>> = Vec::new();
         let mut count = 0;
         let mut prompts = Vec::new();
-        // Nearest rendered entry below; empty ones (collapsed thinking) must not split tool or log runs.
+        // Nearest rendered entry below; empty ones (a reply of only whitespace) must not split tool or log runs.
         let mut below = None;
+        let runs = if expanded {
+            Vec::new()
+        } else {
+            let drawn: Vec<bool> = self.entries.iter_mut().map(|entry| !entry.lines(width, expanded, thinking, &self.cwd).is_empty()).collect();
+            folded_runs(&self.entries.iter().map(|entry| &entry.item).zip(drawn).collect::<Vec<_>>(), &self.settings.group_tools)
+        };
+        let mut folded_into = vec![None; self.entries.len()];
+        for (run, members) in runs.iter().enumerate() {
+            for &member in members {
+                folded_into[member] = Some(run);
+            }
+        }
+        let turn = self.settings.group_tools == "turn";
+        let current_turn = self.entries.iter().rposition(|entry| matches!(entry.item, Item::User(_))).unwrap_or(0);
+        // "turn" moves a turn's Done line into the row its run folds to.
+        let mut turn_end = vec![None; runs.len()];
+        let mut moved = vec![false; self.entries.len()];
+        let mut live = if turn { self.live_status(WORKING).map(|status| (status, self.live_preview(width))) } else { None };
+        // Until the turn has a run to fold, its status row stands alone under the transcript.
+        if live.is_some() && !runs.iter().any(|members| members[0] >= current_turn) {
+            let ((mut row, stats), preview) = live.take().unwrap();
+            row.push(span(format!(" · {stats}"), DIM));
+            let rows: Vec<Line> = [Some(Vec::new()), Some(row), preview].into_iter().flatten().collect();
+            if count < needed {
+                chunks.push(rows.clone());
+            }
+            count += rows.len();
+        }
+        for (run, members) in runs.iter().enumerate().filter(|_| turn) {
+            let last = members[members.len() - 1];
+            let end = self.entries[last..].iter().position(|entry| matches!(entry.item, Item::User(_) | Item::Done { .. })).map(|offset| last + offset);
+            turn_end[run] = end.filter(|&at| matches!(self.entries[at].item, Item::Done { .. }));
+            if let Some(at) = turn_end[run] {
+                moved[at] = true;
+            }
+        }
         for index in (0..self.entries.len()).rev() {
+            if moved[index] {
+                continue;
+            }
             let gap = below.is_some_and(|below: usize| blank_between(&self.entries[index].item, &self.entries[below].item));
             let is_prompt = matches!(self.entries[index].item, Item::User(_));
-            let running = match &self.entries[index].item {
-                Item::Tool { result: None, started, .. } => Some(*started),
+            let running = match (&self.entries[index].item, folded_into[index]) {
+                (Item::Tool { result: None, started, .. }, None) => Some(*started),
                 _ => None,
             };
             let last = index == self.entries.len() - 1;
             let done_for = matches!(self.entries[index].item, Item::Done { .. }).then(|| self.turn_ended.filter(|_| last).map_or(DONE_FLASH, |ended| ended.elapsed()));
-            let lines = self.entries[index].lines(width, expanded, thinking, &self.cwd);
+            let lines = match folded_into[index] {
+                Some(run) if runs[run][0] != index => continue,
+                Some(run) => {
+                    let mut preview = None;
+                    let state = turn.then(|| match turn_end[run] {
+                        None if runs[run][0] >= current_turn && live.is_some() => {
+                            let (status, below) = live.take().unwrap();
+                            preview = below;
+                            TurnState::Running(status)
+                        }
+                        end => TurnState::Ended(end.map(|at| &self.entries[at].item)),
+                    });
+                    let summary = folded_summary(runs[run].iter().map(|&member| &self.entries[member].item), state, width);
+                    Cow::Owned([Some(summary), preview].into_iter().flatten().collect::<Vec<_>>())
+                }
+                // "turn" folds the answer's thinking too: the live preview showed it as it streamed, ctrl+o shows it whole.
+                None if turn && !expanded => match &self.entries[index].item {
+                    Item::Assistant { thinking: reasoning, .. } if !reasoning.trim().is_empty() => {
+                        let lines = self.entries[index].lines(width, expanded, thinking, &self.cwd);
+                        // Thinking rows always carry their indent, so the first empty row is the gap before the answer; rewrapping the thinking every frame cost 9 ms at 300 turns.
+                        let above = lines.iter().position(Vec::is_empty).map_or(lines.len(), |gap| gap + 1);
+                        Cow::Borrowed(&lines[above..])
+                    }
+                    _ => Cow::Borrowed(self.entries[index].lines(width, expanded, thinking, &self.cwd).as_slice()),
+                },
+                None => Cow::Borrowed(self.entries[index].lines(width, expanded, thinking, &self.cwd).as_slice()),
+            };
             if lines.is_empty() {
                 continue;
             }
@@ -276,7 +359,7 @@ impl App {
                 count += 1;
             }
             if count < needed {
-                let mut lines = lines.clone();
+                let mut lines = lines.to_vec();
                 // Rows are cached, so the running tool's icon turns here, on every frame.
                 if let (Some(started), Some(frame)) = (running, spinner) {
                     lines[0][0] = span(frame, MUTED);
@@ -300,6 +383,39 @@ impl App {
 
 pub(super) const TODO_ROWS: usize = 5;
 pub(super) const PINNED_PROMPT_ROWS: usize = 3;
+
+/// The site/favicon.svg logo as a dim dot grid, for the empty chat; none when `width` x `height` is too small for it.
+/// One dot per two columns and one per row, so the dots stay square in a 1:2 terminal cell.
+pub(super) fn logo_art(width: usize, height: usize) -> Vec<Line> {
+    // Four bars of 3 dots brightening to the right, a 1-dot gap, then a triangle 6 dots deep; 11 rows keep its tip on a row.
+    const ROWS: usize = 11;
+    const DOTS: usize = 19;
+    if ROWS + 2 > height || DOTS * 2 + 4 > width {
+        return Vec::new();
+    }
+    let mut art = Vec::new();
+    for row in 0..ROWS {
+        let triangle = 6 - row.abs_diff(ROWS / 2);
+        let mut line = Vec::new();
+        for dot in 0..DOTS {
+            let grey = match dot {
+                0..12 => 235 + 2 * (dot / 3) as u8,
+                12 => 0,
+                _ if dot - 13 < triangle => 241,
+                _ => 0,
+            };
+            if grey == 0 {
+                line.push(span("  ", PLAIN));
+                continue;
+            }
+            // A fixed one-step grey jitter per dot, like the dithered mock.
+            let jitter = ((row * 7919) ^ (dot * 104_729)) % 3;
+            line.push(span("▪ ", Style::fg(grey + jitter as u8)));
+        }
+        art.push(line);
+    }
+    art
+}
 
 /// Draws a prompt over the top transcript rows, cut to three rows with "…".
 pub(super) fn pin_prompt(rows: &mut [Line], prompt: &[Line], width: usize) {
@@ -679,6 +795,33 @@ pub(super) fn age(time: SystemTime) -> String {
     }
 }
 
+impl App {
+    /// While working: `label` shimmering, and its `12s · ↓ 3k tokens`.
+    fn live_status(&self, label: &str) -> Option<(Line, String)> {
+        let started = self.working?;
+        let tick = (started.elapsed().as_millis() / 80) as usize;
+        // Without the margin shimmer_line leads with, so the status lines up with the transcript.
+        let status = shimmer_line(label, tick, &self.settings.working_animation).split_off(1);
+        Some((status, format!("{} · ↓ {} tokens", duration(started.elapsed()), tokens(self.shown_output))))
+    }
+
+    /// The one row under "turn"'s live status, as in Claude Code: `└ Bash cargo test · <its last progress>`, or the
+    /// thinking still streaming; None while nothing runs, as when the answer streams.
+    fn live_preview(&self, width: usize) -> Option<Line> {
+        let last = self.entries.last().map(|e| &e.item);
+        let now = match last {
+            Some(Item::Tool { name, input, result: None, .. }) => format!("{name} {}", tool_args(name, input, &self.cwd)),
+            Some(Item::Assistant { text, thinking }) if text.is_empty() => thinking.lines().map(|line| line.trim().trim_matches('*')).find(|line| !line.is_empty())?.to_string(),
+            _ => return None,
+        };
+        let mut row = vec![span("└ ", MUTED), span(now, MUTED)];
+        if let Some(Item::Tool { progress: Some(progress), .. }) = last {
+            row.push(span(format!(" · {progress}"), DIM));
+        }
+        Some(truncate(&row, width))
+    }
+}
+
 /// Thinking only while reasoning streams, before the answer text or a tool call starts.
 pub(super) fn working_label(last: Option<&Item>) -> &'static str {
     match last {
@@ -694,28 +837,81 @@ pub(super) fn shimmer_line(label: &str, tick: usize, animation: &str) -> Line {
         distance @ 0..=2 => 255 - 4 * distance as u8,
         _ => 245,
     };
-    let mark = match frames(animation) {
-        Some((frames, frame_ms, _)) => {
-            let (glyph, gray) = frames[tick * 80 / frame_ms % frames.len()];
-            span(glyph, Style::fg(gray))
-        }
-        // The star is lit only while the shimmer band passes over it.
-        None => match head.unsigned_abs() {
-            distance @ 0..=2 => span("✦", Style::fg(255 - 4 * distance as u8)),
-            _ => span("✧", DIM),
-        },
-    };
-    let mut line = vec![span(" ", PLAIN), mark, span(" ", PLAIN)];
+    let mut line = vec![span(" ", PLAIN)];
+    line.extend(working_mark(animation, tick, head));
+    line.push(span(" ", PLAIN));
     for (index, letter) in label.chars().enumerate() {
-        line.push(span(letter.to_string(), Style::fg(level(index + 2))));
+        let style = if animation == "rainbow" { Style::rgb(pastel(tick * 6 + index * 28 + 28)) } else { Style::fg(level(index + 2)) };
+        line.push(span(letter.to_string(), style));
     }
     line
 }
 
+/// The glyphs before the working label; `head` is where the shimmer band is, which lights the star.
+fn working_mark(animation: &str, tick: usize, head: isize) -> Vec<Span> {
+    if let Some((frames, frame_ms, _)) = frames(animation) {
+        let (glyph, gray) = frames[tick * 80 / frame_ms % frames.len()];
+        return vec![span(glyph, Style::fg(gray))];
+    }
+    match animation {
+        // OpenCode's scanner: a lit cell bounces across six with a two-cell fading trail.
+        "scanner" => {
+            const CELLS: usize = 6;
+            let step = tick * 80 / 90 % (2 * CELLS - 2);
+            let (at, forward) = if step < CELLS { (step, true) } else { (2 * CELLS - 2 - step, false) };
+            (0..CELLS)
+                .map(|cell| {
+                    let behind = if forward { at as isize - cell as isize } else { cell as isize - at as isize };
+                    match behind {
+                        0 => span("■", Style::fg(255)),
+                        1 => span("■", Style::fg(249)),
+                        2 => span("■", Style::fg(244)),
+                        _ => span("·", Style::fg(239)),
+                    }
+                })
+                .collect()
+        }
+        "equalizer" => (0..3)
+            .map(|bar| {
+                let height = (((tick as f32 * 0.35 + bar as f32 * 1.9).sin() + 1.0) / 2.0 * 7.0).round() as usize;
+                span(["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"][height], Style::fg(241 + 2 * height as u8))
+            })
+            .collect(),
+        "rainbow" => vec![span(["✦", "✧", "✦", "✶"][tick / 4 % 4], Style::rgb(pastel(tick * 6)))],
+        // The star is lit only while the shimmer band passes over it.
+        _ => vec![match head.unsigned_abs() {
+            distance @ 0..=2 => span("✦", Style::fg(255 - 4 * distance as u8)),
+            _ => span("✧", DIM),
+        }],
+    }
+}
+
+/// A light color at `degrees` around the hue wheel, for the rainbow animation.
+fn pastel(degrees: usize) -> u32 {
+    let sector = (degrees % 360) as f32 / 60.0;
+    let rising = 1.0 - (sector % 2.0 - 1.0).abs();
+    let (r, g, b) = match sector as u32 {
+        0 => (1.0, rising, 0.0),
+        1 => (rising, 1.0, 0.0),
+        2 => (0.0, 1.0, rising),
+        3 => (0.0, rising, 1.0),
+        4 => (rising, 0.0, 1.0),
+        _ => (1.0, 0.0, rising),
+    };
+    let channel = |c: f32| (150.0 + 105.0 * c) as u32;
+    channel(r) << 16 | channel(g) << 8 | channel(b)
+}
+
 /// The done row's glyph: bright as the turn ends, then fading to its resting gray within DONE_FLASH. The star only rests.
 pub(super) fn done_mark(animation: &str, since_end: Duration) -> Span {
-    let Some((_, _, [opening, resting])) = frames(animation) else {
-        return span("✧", DIM);
+    let [opening, resting] = match animation {
+        "scanner" => ["■", "■"],
+        "equalizer" => ["█", "▅"],
+        "rainbow" => ["✦", "✦"],
+        _ => match frames(animation) {
+            Some((_, _, done)) => done,
+            None => return span("✧", DIM),
+        },
     };
     match since_end.as_millis() / 100 {
         0 => span(opening, Style::fg(255)),
@@ -731,6 +927,9 @@ type Frames = (&'static [(&'static str, u8)], usize, [&'static str; 2]);
 /// An animation's working frames as (glyph, 256-color gray), the ms each one shows, and the done row's opening and resting glyphs.
 fn frames(animation: &str) -> Option<Frames> {
     Some(match animation {
+        // Claude Code's star growing and turning.
+        "flower" => (&[("·", 243), ("✢", 246), ("✳", 249), ("✶", 252), ("✻", 255), ("✽", 255), ("✻", 253), ("✶", 250), ("✳", 247), ("✢", 245)], 120, ["✽", "✻"]),
+        "braille" => (&[("⠋", 255), ("⠙", 255), ("⠹", 255), ("⠸", 255), ("⠼", 255), ("⠴", 255), ("⠦", 255), ("⠧", 255), ("⠇", 255), ("⠏", 255)], 80, ["⣿", "⠿"]),
         "fill" => {
             (&[("⡀", 241), ("⣀", 243), ("⣄", 245), ("⣤", 247), ("⣦", 249), ("⣶", 251), ("⣷", 253), ("⣿", 255), ("⣷", 253), ("⣶", 251), ("⣦", 249), ("⣤", 247), ("⣄", 245), ("⣀", 243)], 90, ["⣿", "⣿"])
         }

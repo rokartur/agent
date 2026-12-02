@@ -57,12 +57,9 @@ pub(super) fn render_item(item: &Item, width: usize, expanded: bool, thinking_sh
         Item::User(text) => prompt_rows(text, BRIGHT, width).into_iter().map(|row| band(row, width)).collect(),
         Item::Images(tags) => tags.iter().map(|tag| image_row(tag)).collect(),
         Item::Assistant { text, thinking } => {
-            let mut lines = Vec::new();
-            if thinking_shown && !thinking.trim().is_empty() {
-                lines.extend(wrap(&[span(thinking.trim(), MUTED.italic())], width, &vec![span(" ", PLAIN)]));
-                if !text.trim().is_empty() {
-                    lines.push(Vec::new());
-                }
+            let mut lines = thinking_lines(thinking, width, thinking_shown);
+            if !lines.is_empty() && !text.trim().is_empty() {
+                lines.push(Vec::new());
             }
             // One column of margin, matching the thinking text above.
             for line in markdown::render(&crate::agent::without_reminders(text), width.saturating_sub(1)) {
@@ -90,6 +87,26 @@ pub(super) fn render_item(item: &Item, width: usize, expanded: bool, thinking_sh
             vec![vec![done_mark("star", DONE_FLASH), span(format!(" {}", duration(*took)), MUTED), span(stats, DIM)]]
         }
     }
+}
+
+/// `∴` and the thinking, cut to PREVIEW_LINES rows unless `full`.
+pub(super) fn thinking_lines(thinking: &str, width: usize, full: bool) -> Vec<Line> {
+    let thinking = thinking.trim();
+    if thinking.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = wrap(&[span(thinking, MUTED.italic())], width, &vec![span("  ", PLAIN)]);
+    rows[0][0] = span("∴ ", MUTED);
+    let hidden = rows.len().saturating_sub(PREVIEW_LINES);
+    if !full && hidden > 0 {
+        rows.truncate(PREVIEW_LINES);
+        rows.push(more_lines(hidden));
+    }
+    rows
+}
+
+fn more_lines(hidden: usize) -> Line {
+    vec![span(format!("  … {hidden} more lines · ctrl+o"), MUTED)]
 }
 
 pub(super) fn image_row(tag: &str) -> Line {
@@ -172,6 +189,9 @@ pub(super) fn render_tool(name: &str, input: &Value, result: Option<&(String, bo
         return vec![vec![span("•", MUTED), span(" Update Todos", TOOL_NAME)]];
     }
     let edits_lines = matches!(name, "ReplaceLines" | "Edit" | "InsertLines");
+    // Collapsed, a multi-line success shows its first rows; one line fits the header, an edit has its diff stat, a failure its last line.
+    let multi_line = result.is_some_and(|(output, is_error)| !is_error && output.lines().filter(|line| !line.trim().is_empty()).nth(1).is_some());
+    let preview = !expanded && multi_line && !edits_lines && skill_name(name, input).is_none();
     let (icon, icon_style) = match result {
         None => ("•", MUTED),
         Some((_, false)) => ("✓", OK),
@@ -204,14 +224,18 @@ pub(super) fn render_tool(name: &str, input: &Value, result: Option<&(String, bo
             {
                 header.push(span(" ", PLAIN));
                 header.extend(diff_stat(output.split("\n\n").next().unwrap_or_default()));
-            } else if !expanded {
+            } else if !expanded && !preview {
                 header.extend(result_note(result));
             }
             header
         }
     };
     if !expanded {
-        return vec![truncate(&header, width)];
+        let mut lines = vec![truncate(&header, width)];
+        if let Some((output, _)) = result.filter(|_| preview) {
+            lines.extend(output_lines(output.trim_matches('\n'), TOOL_ARGS, false, PREVIEW_LINES, width));
+        }
+        return lines;
     }
     let mut lines = vec![header];
     if name == "Code" {
@@ -225,11 +249,16 @@ pub(super) fn render_tool(name: &str, input: &Value, result: Option<&(String, bo
     }
     let Some((output, is_error)) = result else { return lines };
     let style = if *is_error { ERROR } else { TOOL_ARGS };
+    lines.extend(output_lines(output, style, !is_error && edits_lines, TOOL_OUTPUT_LINES, width));
+    lines
+}
+
+/// The first `limit` rows of a tool's output under `└`, then how many more there are.
+fn output_lines(output: &str, style: Style, is_diff: bool, limit: usize, width: usize) -> Vec<Line> {
     let pretty = serde_json::from_str::<Value>(output).ok().filter(|v| v.is_object() || v.is_array()).and_then(|v| serde_json::to_string_pretty(&v).ok());
     let output = pretty.as_deref().unwrap_or(output);
-    let shown = output.lines().take(TOOL_OUTPUT_LINES).map(|line| line.replace('\t', "    "));
-    let is_diff = !is_error && edits_lines;
-    for (index, line) in shown.enumerate() {
+    let mut lines = Vec::new();
+    for (index, line) in output.lines().take(limit).map(|line| line.replace('\t', "    ")).enumerate() {
         let lead = if index == 0 { "└ " } else { "  " };
         let style = match line.chars().next() {
             Some('+') if is_diff => OK,
@@ -238,8 +267,10 @@ pub(super) fn render_tool(name: &str, input: &Value, result: Option<&(String, bo
         };
         lines.push(truncate(&vec![span(lead, MUTED), span(line, style)], width));
     }
-    let hidden = output.lines().count().saturating_sub(TOOL_OUTPUT_LINES);
-    if hidden > 0 {
+    let hidden = output.lines().count().saturating_sub(limit);
+    if hidden > 0 && limit < TOOL_OUTPUT_LINES {
+        lines.push(more_lines(hidden));
+    } else if hidden > 0 {
         lines.push(vec![span(format!("  … {hidden} more lines"), MUTED)]);
     }
     lines
@@ -357,6 +388,119 @@ pub(super) fn plain_json(value: &Value) -> String {
         Value::Object(map) => format!("{{{}}}", map.iter().map(|(k, v)| format!("{k}: {}", plain_json(v))).collect::<Vec<_>>().join(", ")),
         other => other.to_string(),
     }
+}
+
+/// The entries the collapsed transcript folds into one summary row, per run, by index.
+/// An item not `drawn` (a hidden detail, an empty reply) neither folds nor splits a run. A question and anything
+/// not a call split it. "run" folds two or more finished calls in a row; "turn" folds everything a turn did before
+/// its last reply, running and failed calls too, from the first item on, so rows do not appear and then vanish.
+pub(super) fn folded_runs(items: &[(&Item, bool)], mode: &str) -> Vec<Vec<usize>> {
+    let turn = mode == "turn";
+    let mut foldable = vec![false; items.len()];
+    let mut answer_below = false;
+    for (index, (item, _)) in items.iter().enumerate().rev() {
+        foldable[index] = match item {
+            Item::User(_) => {
+                answer_below = false;
+                false
+            }
+            Item::Tool { name, .. } if name == "AskUserQuestion" => false,
+            Item::Tool { result: Some((_, false)), .. } => true,
+            Item::Tool { .. } => turn,
+            Item::Assistant { text, .. } if turn => {
+                let answer = !answer_below && !text.trim().is_empty();
+                answer_below |= answer;
+                !answer
+            }
+            _ => false,
+        };
+    }
+    let shortest = if turn { 1 } else { 2 };
+    let mut runs = Vec::new();
+    let mut run = Vec::new();
+    for (index, (_, drawn)) in items.iter().enumerate() {
+        if !drawn {
+            continue;
+        }
+        if foldable[index] {
+            run.push(index);
+            continue;
+        }
+        if run.len() >= shortest {
+            runs.push(std::mem::take(&mut run));
+        }
+        run.clear();
+    }
+    if run.len() >= shortest {
+        runs.push(run);
+    }
+    runs
+}
+
+/// How the turn of a run folded by "turn" stands; `Ended` holds the turn's Done item when it has one.
+pub(super) enum TurnState<'a> {
+    /// The live status row and its time and tokens.
+    Running((Line, String)),
+    Ended(Option<&'a Item>),
+}
+
+/// What a folded run did, in the order it first did it: `✓ Read 4 files, edited 2 files · ctrl+o`, or with a turn
+/// the live status `✦ Bash cargo test · read 4 files · 12s · ↓ 3k tokens · ctrl+o` and once it ends `✓ Worked for 41s · read 4 files, 1 failed · ↑18k ↓1.2k · ctrl+o`.
+pub(super) fn folded_summary<'a>(items: impl Iterator<Item = &'a Item>, turn: Option<TurnState>, width: usize) -> Line {
+    let mut counts: Vec<(&str, &str, usize)> = Vec::new();
+    let mut edited = Vec::new();
+    let mut failed = 0;
+    for item in items {
+        let Item::Tool { name, input, result, .. } = item else { continue };
+        failed += usize::from(matches!(result, Some((_, true))));
+        let (verb, noun, n) = match name.as_str() {
+            "Read" => ("read", "file", input["paths"].as_array().map_or(1, Vec::len)),
+            "Grep" => ("searched", "pattern", 1),
+            "Bash" => ("ran", "command", 1),
+            "Code" => ("ran", "script", 1),
+            "Edit" | "ReplaceLines" | "InsertLines" | "Write" => {
+                let path = input["file_path"].as_str();
+                let new = !edited.contains(&path);
+                edited.push(path);
+                ("edited", "file", usize::from(new))
+            }
+            _ => ("called", "other tool", 1),
+        };
+        match counts.iter_mut().find(|(v, o, _)| (*v, *o) == (verb, noun)) {
+            Some(count) => count.2 += n,
+            None => counts.push((verb, noun, n)),
+        }
+    }
+    let mut parts: Vec<String> = counts.iter().map(|(verb, noun, n)| format!("{verb} {n} {noun}{}", if *n == 1 { "" } else { "s" })).collect();
+    if failed > 0 {
+        parts.push(format!("{failed} failed"));
+    }
+    let mut text = parts.join(", ");
+    let mut stats = String::new();
+    let icon = span("✓", OK);
+    match turn {
+        None => {
+            if let Some(first) = text.get(..1) {
+                text.replace_range(..1, &first.to_uppercase());
+            }
+        }
+        Some(state) => {
+            let label = match state {
+                TurnState::Running((mut row, live_stats)) => {
+                    let done = if text.is_empty() { String::new() } else { format!(" · {text}") };
+                    row.push(span(format!("{done} · {live_stats} · ctrl+o"), DIM));
+                    return truncate(&row, width);
+                }
+                TurnState::Ended(Some(Item::Done { took, usage, .. })) => {
+                    stats = format!(" · ↑{} ↓{}", tokens(usage.input), tokens(usage.output));
+                    format!("Worked for {}", duration(*took))
+                }
+                TurnState::Ended(_) => "Worked".to_string(),
+            };
+            text = if text.is_empty() { label } else { format!("{label} · {text}") };
+        }
+    }
+    truncate(&vec![icon, span(format!(" {text}"), TOOL_NAME), span(format!("{stats} · ctrl+o"), DIM)], width)
 }
 
 /// Consecutive items of the same run render without a blank line between them, and image tags stay under their prompt.

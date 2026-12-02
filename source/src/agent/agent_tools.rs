@@ -18,8 +18,10 @@ impl Agent {
         {
             // The UI reads the terminals while this waits, so the lock is released first.
             let terminal = self.terminals.lock().unwrap().find(id)?;
-            let timeout = Duration::from_millis(input["timeout"].as_u64().unwrap_or(30_000).min(600_000));
-            bg::wait_for_exit(&terminal, timeout, &self.abort)?;
+            bg::wait_for_exit(&terminal, bg::block_timeout(input), &self.abort)?;
+            let status = self.terminals.lock().unwrap().status_of(input, &self.follow_ups)?;
+            let running = terminal.status() == bg::Status::Running;
+            return Ok(if running { format!("{status}\n\nStill running: call TaskOutput with `block` again to keep waiting.") } else { status });
         }
         self.terminals.lock().unwrap().status_of(input, &self.follow_ups)
     }

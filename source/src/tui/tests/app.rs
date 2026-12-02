@@ -76,21 +76,21 @@ fn edit_hooks_show_a_count_and_their_commands_and_failures_only_when_expanded() 
 }
 
 #[test]
-fn ctrl_o_shows_thinking_only_when_the_setting_allows() {
+fn ctrl_o_shows_all_thinking_only_when_the_setting_allows() {
     let home = std::env::temp_dir().join(format!("agent-tui-thinking-{}", std::process::id()));
     let mut app = test_app(&home);
     std::fs::remove_dir_all(&home).ok();
-    app.agent_event(Event::Thinking("pondering".into()));
+    app.agent_event(Event::Thinking("pondering\nweighing\ndeciding".into()));
     app.agent_event(Event::Text("answer".into()));
     app.expanded = true;
-    let shows_thinking = |app: &mut App| app.transcript_tail(80, 1000).0.iter().map(text).any(|row| row.contains("pondering"));
-    assert!(shows_thinking(&mut app));
+    let shows = |app: &mut App, word: &str| app.transcript_tail(80, 1000).0.iter().map(text).any(|row| row.contains(word));
+    assert!(shows(&mut app, "deciding"));
     app.settings.expand_thinking = false;
-    assert!(!shows_thinking(&mut app));
+    assert!(shows(&mut app, "pondering") && !shows(&mut app, "deciding"));
 }
 
 #[test]
-fn code_mode_toggles_with_its_command_and_floats_over_the_transcript() {
+fn code_mode_and_the_parent_show_on_the_prompt_box_top_edge() {
     let home = std::env::temp_dir().join(format!("agent-tui-code-mode-{}", std::process::id()));
     let mut app = test_app(&home);
     let screen = |app: &mut App| app.frame(80, 20).0.iter().map(text).collect::<Vec<_>>();
@@ -98,23 +98,19 @@ fn code_mode_toggles_with_its_command_and_floats_over_the_transcript() {
 
     app.submit("/code-mode".into(), false);
     assert!(app.settings.code_mode);
-    assert!(!app.footer(200).iter().map(text).collect::<String>().contains("code mode"));
+    app.started_by = Some("122d9a8d".into());
     let rows = screen(&mut app);
     let editor = rows.iter().position(|row| row.contains("Ask, /command")).unwrap();
-    assert!(rows[editor - 2].trim_end().ends_with("code mode"), "{rows:#?}");
-
-    app.settings.indicators = "box".into();
-    let rows = screen(&mut app);
-    assert!(rows[0].trim_end().ends_with("╮") && rows[1].contains("│ mode      code │"), "{rows:#?}");
-
-    app.started_by = Some("122d9a8d".into());
-    assert!(screen(&mut app).iter().any(|row| row.contains("│ parent    122d9a8d │")));
+    assert!(rows[editor - 1].starts_with("code mode · parent 122d9a8d · "), "{rows:#?}");
     app.started_by = None;
+    app.git.branch = Some("fix".into());
+    app.git.main = Some(crate::worktree::Worktree { path: app.cwd.clone(), branch: "main".into() });
+    assert!(text(&app.footer().0).contains(" fix → main"));
 
     app.submit("/code-mode".into(), false);
     std::fs::remove_dir_all(&home).ok();
     assert!(!app.settings.code_mode);
-    assert!(!screen(&mut app).concat().contains("mode      code"));
+    assert!(!screen(&mut app).concat().contains("code mode"));
 }
 
 #[test]
@@ -257,6 +253,48 @@ fn ctrl_c_on_context_windows_goes_back_to_its_settings_row() {
     app.panel = Some(Panel::ContextWindows { tab: 0, query: Editor::new(), index: 0 });
     app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::ContextWindow, .. })));
+}
+
+#[test]
+fn left_opens_the_sessions_screen_only_on_an_empty_prompt() {
+    let home = std::env::temp_dir().join(format!("agent-tui-sessions-screen-{}", std::process::id()));
+    let mut app = test_app(&home);
+    app.editor.set("ab");
+    app.key(KeyEvent::from(KeyCode::Left));
+    assert!(app.panel.is_none());
+    app.editor.set("");
+    app.key(KeyEvent::from(KeyCode::Left));
+    let shown = app.frame(80, 20).0.iter().map(text).collect::<Vec<_>>().join("\n");
+    std::fs::remove_dir_all(&home).ok();
+    assert!(matches!(app.panel, Some(Panel::Sessions { .. })));
+    assert!(shown.starts_with("Sessions\n") && shown.ends_with("esc back"), "{shown}");
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert!(app.panel.is_none());
+    let (commands, sent) = mpsc::channel();
+    app.commands = commands;
+    app.key(KeyEvent::from(KeyCode::Left));
+    app.key(KeyEvent::from(KeyCode::Char('n')));
+    assert!(app.panel.is_none() && sent.try_iter().any(|command| matches!(command, Command::Clear)), "n starts a new session");
+    app.working = None;
+    app.key(KeyEvent::from(KeyCode::Char('?')));
+    assert!(app.editor.is_empty() && matches!(app.entries.last().map(|entry| &entry.item), Some(Item::Lines(_))), "? on an empty prompt lists the shortcuts");
+    app.key(KeyEvent::from(KeyCode::Char('a')));
+    app.key(KeyEvent::from(KeyCode::Char('?')));
+    assert_eq!(app.editor.text(), "a?");
+}
+
+#[test]
+fn settings_hide_the_editor_and_the_footer() {
+    let home = std::env::temp_dir().join(format!("agent-tui-settings-alone-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let screen = |app: &mut App| app.frame(80, 40).0.iter().map(text).collect::<Vec<_>>().join("\n");
+    assert!(screen(&mut app).contains("Ask, /command, @file"));
+    app.panel = Some(Panel::Settings { row: Setting::Model, query: Editor::new() });
+    let shown = screen(&mut app);
+    assert!(shown.contains("Settings") && !shown.contains("Ask, /command, @file"), "{shown}");
+    assert!(shown.ends_with("esc close"), "{shown}");
+    assert!(!app.layout.on_input(app.layout.input_top));
 }
 
 #[test]
@@ -448,7 +486,7 @@ fn open_todos_keep_a_blank_row_above_the_editor() {
     let rows: Vec<String> = app.frame(80, 20).0.iter().map(text).collect();
     let todo = rows.iter().position(|row| row.contains("ship it")).expect("todo is shown");
     assert_eq!(rows[todo + 1].trim(), "", "{rows:?}");
-    assert!(rows[todo + 2].contains("Ask, /command"), "{rows:?}");
+    assert!(rows[todo + 3].contains("Ask, /command"), "{rows:?}");
 }
 
 #[test]
@@ -621,4 +659,29 @@ fn back_moves_the_terminal_to_the_session_that_started_this_one() {
     let attach = json!({"attach": starter}).to_string();
     assert!(lines.try_iter().any(|line| line == attach));
     assert!(app.clients.is_empty());
+}
+
+#[test]
+fn the_slash_menu_names_skills_skill_colon_name_at_the_start_and_mid_text() {
+    let home = std::env::temp_dir().join(format!("agent-tui-skill-menu-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    app.skills = vec![Skill {
+        name: "code-review".into(),
+        description: "Review".into(),
+        path: home.join("SKILL.md"),
+        model_invocable: true,
+        shadows: None,
+        source: None,
+        arguments: Vec::new(),
+        argument_hint: None,
+    }];
+    let names = |app: &App| app.menu_matches().into_iter().map(|m| m.0).filter(|name| name.contains("code-review")).collect::<Vec<_>>();
+
+    app.editor.set("/skill:co");
+    assert_eq!(names(&app), ["skill:code-review"]);
+    app.editor.set("fix the bug /co");
+    assert_eq!(names(&app), ["skill:code-review"]);
+    app.accept_skill("skill:code-review");
+    assert_eq!(app.editor.text(), "/skill:code-review fix the bug ");
 }

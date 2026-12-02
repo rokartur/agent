@@ -695,8 +695,10 @@ impl Agent {
             if self.speed != "standard" {
                 request["speed"] = json!(self.speed);
             }
+            let mut cleared_through = None;
             if let Some(edits) = self.advance_clearing(&messages) {
                 request["context_management"] = edits;
+                cleared_through = self.cleared_through.clone();
             }
             let sent = self.client.send_in_thread(&request, &mut self.message_thread, &self.abort, self.text_to_stdout, &mut |delta| match delta {
                 Delta::Text(text) => emit(Event::Text(text.to_string())),
@@ -717,7 +719,12 @@ impl Agent {
             drop_reminders(&mut reply.message);
             self.turns += 1;
             self.usage.add(reply.usage);
-            self.session.append(&usage::reply_entry(&reply, now_ms()))?;
+            let mut entry = usage::reply_entry(&reply, now_ms());
+            // The cut moved when this differs from the previous record's: cache misses are measured against it.
+            if let Some(id) = cleared_through {
+                entry["cleared_through"] = json!(id);
+            }
+            self.session.append(&entry)?;
             if let Some(goal) = self.goal.lock().unwrap().as_mut().filter(|g| g.status == GoalStatus::Active) {
                 // Cache reads are left out: they re-read context an earlier request already paid for.
                 goal.tokens_used += reply.usage.input + reply.usage.cache_write + reply.usage.output;

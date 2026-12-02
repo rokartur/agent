@@ -70,7 +70,6 @@ impl App {
     /// `flip` sends a mid-turn message the other way than `mid_turn` says.
     pub(super) fn submit(&mut self, text: String, flip: bool) {
         self.scroll = 0;
-        let text = self.skill_command(text);
         // A side question and /goal pause work mid-turn, so they skip the steering queue.
         if let Some(question) = command_args(&text, "/btw") {
             self.open_btw(question);
@@ -296,7 +295,7 @@ impl App {
             "hotkeys" => self.push(Item::Lines(hotkeys_lines())),
             "help" => {
                 let mut lines: Vec<String> = self.slash_commands.iter().map(|(name, description)| format!("/{name:<14}\t{description}")).collect();
-                lines.push(format!("/{:<14}\trun a skill ({} loaded)", "<skill>", self.enabled_skills().count()));
+                lines.push(format!("/{:<14}\trun a skill ({} loaded)", "skill:<name>", self.enabled_skills().count()));
                 lines.push(format!("/{:<14}\trun a prompt ({} loaded)", "prompt:<name>", self.templates.len()));
                 lines.push(format!("/{:<14}\tturn a skill profile on or off ({} defined)", "profile:<name>", self.settings.skill_profiles.len()));
                 self.system("help", format!("{} commands\n{}", lines.len(), lines.join("\n")));

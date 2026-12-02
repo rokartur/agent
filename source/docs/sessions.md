@@ -10,7 +10,7 @@ A session is one JSONL file, `~/.agents/sessions/<id>.jsonl`, appended to as the
 `session_info` | `/rename-title` and the auto title | `name` |
 `parent` | a subagent | hides the session from `/resume` and `--continue` |
 `message` | every user and assistant message, Anthropic block shape | pushed to `messages` |
-`usage` | every reply: tokens, cost, `provider`, `account` | last account per provider, so a resume keeps it |
+`usage` | every reply: tokens, cost, `provider`, `account`; for cache analysis `thread` ("create"/"continue"), `cleared_through` (the cut's tool use id), `first_iteration` (usage before a server tool loop) | last account per provider, so a resume keeps it |
 `spent` | per user command: input, output, ms | footer totals survive a resume |
 `tool_time` | per tool call: `id`, `name`, `ms` | ignored |
 `bad_tool_input` | a tool call whose JSON input did not parse | ignored |

@@ -41,7 +41,7 @@ pub(super) enum Setting {
     HeadroomToken,
     MidTurn,
     WorkingAnimation,
-    Indicators,
+    GroupTools,
     MessageThreads,
     SmallModel,
     OutputStyle,
@@ -90,7 +90,7 @@ impl Setting {
             Setting::HeadroomToken => "Headroom token",
             Setting::MidTurn => "Messages while working",
             Setting::WorkingAnimation => "Working animation",
-            Setting::Indicators => "Indicators",
+            Setting::GroupTools => "Group tool calls",
             Setting::MessageThreads => "Message threads",
             Setting::SmallModel => "Small model",
             Setting::OutputStyle => "Output style",
@@ -113,6 +113,7 @@ pub(super) const SETTING_SECTIONS: [(&str, &[Setting]); 5] = {
             &[
                 ExpandTools,
                 ExpandThinking,
+                GroupTools,
                 FooterCost,
                 FooterAccount,
                 Notifications,
@@ -124,7 +125,6 @@ pub(super) const SETTING_SECTIONS: [(&str, &[Setting]); 5] = {
                 PruneSessions,
                 MidTurn,
                 WorkingAnimation,
-                Indicators,
             ],
         ),
     ]
@@ -233,7 +233,7 @@ impl App {
             ProgressBar => s.progress_bar = !s.progress_bar,
             MidTurn => s.mid_turn = step(&MID_TURN, &s.mid_turn.as_str(), forward).to_string(),
             WorkingAnimation => s.working_animation = step(&WORKING_ANIMATIONS, &s.working_animation.as_str(), forward).to_string(),
-            Indicators => s.indicators = step(&INDICATORS, &s.indicators.as_str(), forward).to_string(),
+            GroupTools => s.group_tools = step(&GROUP_TOOLS, &s.group_tools.as_str(), forward).to_string(),
             MessageThreads => s.message_threads = !s.message_threads,
             OutputStyle => s.output_style = step(&OUTPUT_STYLES, &s.output_style.as_str(), forward).to_string(),
             MaxSubagents => s.max_subagents = step(&MAX_SUBAGENTS, &s.max_subagents, forward),
@@ -300,7 +300,7 @@ impl App {
             Setting::HeadroomToken => vec![span(if s.headroom_token.is_empty() { "none" } else { "set" }, BRIGHT.bold()), span("   enter edit", MUTED)],
             Setting::MidTurn => choices(MID_TURN.map(String::from), &s.mid_turn),
             Setting::WorkingAnimation => choices(WORKING_ANIMATIONS.map(String::from), &s.working_animation),
-            Setting::Indicators => choices(INDICATORS.map(String::from), &s.indicators),
+            Setting::GroupTools => choices(GROUP_TOOLS.map(String::from), &s.group_tools),
             Setting::MessageThreads => {
                 if s.message_threads && !self.client.message_threads() {
                     [on_off_choices(true), vec![span("  unused behind headroom or ANTHROPIC_BASE_URL", MUTED)]].concat()
@@ -765,10 +765,10 @@ pub(super) fn choices(options: impl IntoIterator<Item = String>, current: &str) 
             line.push(span("  ", PLAIN));
         }
         listed |= option == current;
-        line.push(if option == current { span(format!("✓ {option}"), BRIGHT.bold()) } else { span(option, MUTED) });
+        line.push(if option == current { span(format!("✓\u{a0}{option}"), BRIGHT.bold()) } else { span(option, MUTED) });
     }
     if !listed {
-        line.push(span(format!("  ✓ {current}"), BRIGHT.bold()));
+        line.push(span(format!("  ✓\u{a0}{current}"), BRIGHT.bold()));
     }
     line
 }
