@@ -158,10 +158,8 @@ impl App {
             }
         }
         let (place, model) = self.footer();
-        let (prompt, top_rows) = prompt_box(model, editor_rows, place, hint, width);
-        bottom.extend(prompt);
-        let editor_top = box_top + top_rows;
-        let cursor = panel_cursor.unwrap_or((cursor_x, editor_top + cursor_row - editor_first));
+        bottom.extend(prompt_box(editor_rows, model, place, hint, width));
+        let cursor = panel_cursor.unwrap_or((cursor_x, box_top + cursor_row - editor_first));
         let focus = match self.panel {
             Some(Panel::Agents { row }) => Some(row.min(pills + workflows.len())),
             _ => None,
@@ -243,7 +241,7 @@ impl App {
             content_width,
             transcript_rows: visible,
             transcript_total: total,
-            input_top: rows.len() + editor_top,
+            input_top: rows.len() + box_top,
             input_rows,
             input_below: below,
             editor_first,

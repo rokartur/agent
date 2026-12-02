@@ -90,7 +90,7 @@ fn ctrl_o_shows_all_thinking_only_when_the_setting_allows() {
 }
 
 #[test]
-fn code_mode_and_the_parent_show_on_the_prompt_box_top_edge() {
+fn code_mode_and_the_parent_show_under_the_editor() {
     let home = std::env::temp_dir().join(format!("agent-tui-code-mode-{}", std::process::id()));
     let mut app = test_app(&home);
     let screen = |app: &mut App| app.frame(80, 20).0.iter().map(text).collect::<Vec<_>>();
@@ -101,7 +101,7 @@ fn code_mode_and_the_parent_show_on_the_prompt_box_top_edge() {
     app.started_by = Some("122d9a8d".into());
     let rows = screen(&mut app);
     let editor = rows.iter().position(|row| row.contains("Ask, /command")).unwrap();
-    assert!(rows[editor - 1].starts_with("code mode · parent 122d9a8d · "), "{rows:#?}");
+    assert!(rows[editor + 1].starts_with("code mode · parent 122d9a8d · "), "{rows:#?}");
     app.started_by = None;
     app.git.branch = Some("fix".into());
     app.git.main = Some(crate::worktree::Worktree { path: app.cwd.clone(), branch: "main".into() });
@@ -486,7 +486,7 @@ fn open_todos_keep_a_blank_row_above_the_editor() {
     let rows: Vec<String> = app.frame(80, 20).0.iter().map(text).collect();
     let todo = rows.iter().position(|row| row.contains("ship it")).expect("todo is shown");
     assert_eq!(rows[todo + 1].trim(), "", "{rows:?}");
-    assert!(rows[todo + 3].contains("Ask, /command"), "{rows:?}");
+    assert!(rows[todo + 2].contains("Ask, /command"), "{rows:?}");
 }
 
 #[test]
