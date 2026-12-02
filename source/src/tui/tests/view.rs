@@ -137,8 +137,8 @@ fn short_path_cuts_every_folder_but_the_last() {
 fn prompt_box_puts_the_model_on_top_the_place_below_and_cuts_both_to_fit() {
     let boxed =
         |width| prompt_box(vec![span("opus 12%", MUTED)], vec![vec![span("❯ hi", PLAIN)]], vec![span("~/r/app main", PLAIN)], vec![span("? keys", DIM)], width).iter().map(text).collect::<Vec<_>>();
-    assert_eq!(boxed(24), ["  opus 12%", "  ❯ hi          ? keys", "  ~/r/app main"]);
-    assert_eq!(boxed(15), ["  opus 12%", "  ❯ hi ? keys", "  ~/r/app ma…"]);
+    assert_eq!(boxed(20), ["opus 12%", "❯ hi          ? keys", "~/r/app main"]);
+    assert_eq!(boxed(11), ["opus 12%", "❯ hi ? keys", "~/r/app ma…"]);
 }
 
 #[test]

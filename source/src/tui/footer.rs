@@ -98,17 +98,12 @@ impl App {
     }
 }
 
-/// Editor `rows` rendered `width` - 4 wide and indented 2 columns, between `top` and `bottom` cut to fit, with `hint` at the right of its first row.
-pub(super) fn prompt_box(top: Line, rows: Vec<Line>, bottom: Line, hint: Line, width: usize) -> Vec<Line> {
-    let inner = width.saturating_sub(4);
-    let edge = |info: Line| [vec![span("  ", PLAIN)], truncate(&info, inner)].concat();
-    let mut lines = vec![edge(top)];
-    for (index, row) in rows.into_iter().enumerate() {
-        let row = if index == 0 && !hint.is_empty() { overlay_right(&row, hint.clone(), inner) } else { row };
-        lines.push([vec![span("  ", PLAIN)], row].concat());
+/// Editor `rows` between `top` and `bottom` cut to `width`, with `hint` at the right of its first row.
+pub(super) fn prompt_box(top: Line, mut rows: Vec<Line>, bottom: Line, hint: Line, width: usize) -> Vec<Line> {
+    if let Some(first) = rows.first_mut().filter(|_| !hint.is_empty()) {
+        *first = overlay_right(first, hint, width);
     }
-    lines.push(edge(bottom));
-    lines
+    [vec![truncate(&top, width)], rows, vec![truncate(&bottom, width)]].concat()
 }
 /// Running subagents counted in the footer pill; workflow agents show on their workflow's line instead.
 pub(super) fn footer_agents(runs: &Runs) -> usize {

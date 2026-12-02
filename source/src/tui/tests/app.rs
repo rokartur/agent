@@ -101,7 +101,7 @@ fn code_mode_and_the_parent_show_on_the_prompt_box_top_edge() {
     app.started_by = Some("122d9a8d".into());
     let rows = screen(&mut app);
     let editor = rows.iter().position(|row| row.contains("Ask, /command")).unwrap();
-    assert!(rows[editor - 1].starts_with("  code mode · parent 122d9a8d · "), "{rows:#?}");
+    assert!(rows[editor - 1].starts_with("code mode · parent 122d9a8d · "), "{rows:#?}");
     app.started_by = None;
     app.git.branch = Some("fix".into());
     app.git.main = Some(crate::worktree::Worktree { path: app.cwd.clone(), branch: "main".into() });
@@ -463,10 +463,10 @@ fn a_click_on_a_shown_editor_row_moves_the_cursor_there() {
     let draft: Vec<String> = (1..=12).map(|n| format!("l{n}")).collect();
     app.editor.set(&draft.join("\n"));
     let rows: Vec<String> = app.frame(80, 30).0.iter().map(text).collect();
-    assert!(!rows.iter().any(|row| row.trim_end() == "    l1"), "12 rows do not fit in the editor: {rows:?}");
-    let row = rows.iter().position(|row| row.trim_end() == "    l5").expect("l5 is shown") as u16;
-    app.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), row, column: 6, modifiers: KeyModifiers::NONE });
-    app.mouse(MouseEvent { kind: MouseEventKind::Up(MouseButton::Left), row, column: 6, modifiers: KeyModifiers::NONE });
+    assert!(!rows.iter().any(|row| row.trim_end() == "  l1"), "12 rows do not fit in the editor: {rows:?}");
+    let row = rows.iter().position(|row| row.trim_end() == "  l5").expect("l5 is shown") as u16;
+    app.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), row, column: 4, modifiers: KeyModifiers::NONE });
+    app.mouse(MouseEvent { kind: MouseEventKind::Up(MouseButton::Left), row, column: 4, modifiers: KeyModifiers::NONE });
     app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
     assert!(app.editor.text().contains("\nl5x\n"), "{}", app.editor.text());
 }
@@ -486,9 +486,9 @@ fn open_todos_keep_a_blank_row_above_the_editor() {
 #[test]
 fn a_drag_outside_the_editor_clamps_to_its_edge_row() {
     let layout = Layout { input_top: 20, input_rows: 3, input_below: 2, ..Layout::default() };
-    assert_eq!(layout.input_point(0, 7), Point { line: 4, column: 5 }, "above the editor: its first shown row");
-    assert_eq!(layout.input_point(22, 7), Point { line: 2, column: 5 }, "the box's left edge is 2 columns");
-    assert_eq!(layout.input_point(40, 7), Point { line: 2, column: 5 }, "below the editor: its last shown row");
+    assert_eq!(layout.input_point(0, 7), Point { line: 4, column: 7 }, "above the editor: its first shown row");
+    assert_eq!(layout.input_point(22, 7), Point { line: 2, column: 7 });
+    assert_eq!(layout.input_point(40, 7), Point { line: 2, column: 7 }, "below the editor: its last shown row");
 }
 
 #[test]

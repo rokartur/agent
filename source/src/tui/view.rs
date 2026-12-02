@@ -38,8 +38,7 @@ impl Layout {
     /// Editor point under screen `row`, counted up from the last editor row; a row outside the editor clamps to its edge row.
     pub fn input_point(&self, row: usize, column: u16) -> Point {
         let row = row.clamp(self.input_top, self.input_top + self.input_rows - 1) - self.input_top;
-        // The prompt box's left edge takes 2 columns.
-        Point { line: self.input_below + self.input_rows - 1 - row, column: (column as usize).saturating_sub(2) }
+        Point { line: self.input_below + self.input_rows - 1 - row, column: column as usize }
     }
 
     /// The pill sits centered on `jump_row` while the view is scrolled up.
@@ -141,7 +140,7 @@ impl App {
             self.input_selection = Selection::default();
         }
         // The prompt box takes 2 columns on each side.
-        let (mut editor_rows, (cursor_x, cursor_row)) = self.editor.render(width.saturating_sub(4));
+        let (mut editor_rows, (cursor_x, cursor_row)) = self.editor.render(width);
         let hint = if self.editor.text().is_empty() {
             editor_rows[0].push(span("Ask, /command, @file", DIM));
             vec![span("←", MUTED), span(" sessions · ", DIM), span("?", MUTED), span(" shortcuts", DIM)]
@@ -162,7 +161,7 @@ impl App {
         }
         let (place, model) = self.footer();
         bottom.extend(prompt_box(model, editor_rows, place, hint, width));
-        let cursor = panel_cursor.unwrap_or((cursor_x + 2, editor_top + cursor_row - editor_first));
+        let cursor = panel_cursor.unwrap_or((cursor_x, editor_top + cursor_row - editor_first));
         let focus = match self.panel {
             Some(Panel::Agents { row }) => Some(row.min(pills + workflows.len())),
             _ => None,
