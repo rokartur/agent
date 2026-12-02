@@ -383,25 +383,32 @@ impl Session {
         let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
         let index_path = dir.join("index.json");
         let old_index = read_session_index(&index_path);
-        let mut index = serde_json::Map::new();
-        let mut sessions = Vec::new();
-        for path in entries.filter_map(|e| e.ok()).map(|e| e.path()) {
-            let Some(id) = path.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_suffix(".jsonl")) else { continue };
+        let read = |path: &PathBuf| {
+            let id = path.file_name()?.to_str()?.strip_suffix(".jsonl")?;
             // Stat before reading: a file that grows in between is read again next time instead of kept stale.
-            let Ok(metadata) = path.metadata() else { continue };
-            let Ok(modified) = metadata.modified() else { continue };
+            let metadata = path.metadata().ok()?;
+            let modified = metadata.modified().ok()?;
             let stamp = json!([metadata.len(), modified.duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos() as u64)]);
             let summary = match old_index.get(id) {
                 Some(cached) if cached["stamp"] == stamp => cached["summary"].clone(),
-                _ => match std::fs::read_to_string(&path) {
-                    Ok(text) => summarize(&text),
-                    Err(_) => continue,
-                },
+                _ => summarize(&std::fs::read_to_string(path).ok()?),
             };
-            if let Some(info) = SessionInfo::from_summary(id, &summary, modified) {
+            Some((id.to_string(), stamp, summary, modified))
+        };
+        let paths: Vec<PathBuf> = entries.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+        // Without an index every file is read: one thread per core cut 670 sessions from 6.5 s.
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let read_files: Vec<_> = std::thread::scope(|scope| {
+            let workers: Vec<_> = paths.chunks(paths.len().div_ceil(threads).max(1)).map(|chunk| scope.spawn(|| chunk.iter().filter_map(read).collect::<Vec<_>>())).collect();
+            workers.into_iter().flat_map(|worker| worker.join().unwrap()).collect()
+        });
+        let mut index = serde_json::Map::new();
+        let mut sessions = Vec::new();
+        for (id, stamp, summary, modified) in read_files {
+            if let Some(info) = SessionInfo::from_summary(&id, &summary, modified) {
                 sessions.push(info);
             }
-            index.insert(id.to_string(), json!({"stamp": stamp, "summary": summary}));
+            index.insert(id, json!({"stamp": stamp, "summary": summary}));
         }
         if index != old_index {
             // Only a cache: when it cannot be written, the next list reads the files again.
@@ -499,7 +506,9 @@ const SESSION_INDEX_VERSION: u64 = 3;
 fn summarize(text: &str) -> Value {
     let (mut cwd, mut name, mut title, mut turns) = (String::new(), None, String::new(), 0);
     let (mut parent, mut prompt, mut model, mut effort) = (None, String::new(), None, None);
-    for entry in text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+    // Tool results and replies are about 95% of the bytes and never count here: skipped before parsing, the first list of 1.3 GB took 13 s.
+    let kept = text.lines().filter(|line| !line.contains(r#""type":"tool_result""#) && !line.contains(r#""role":"assistant""#));
+    for entry in kept.filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
         match entry["type"].as_str() {
             Some("session") => cwd = entry["cwd"].as_str().unwrap_or_default().to_string(),
             Some("session_info") => name = entry["name"].as_str().map(String::from),
