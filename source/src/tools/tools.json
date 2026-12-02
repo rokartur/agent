@@ -371,7 +371,7 @@
       "properties": {
         "task_id": { "type": "string", "description": "Task id, e.g. \"bt-1\"" },
         "block": { "type": "boolean", "description": "Wait for the task to exit. Default false" },
-        "timeout": { "type": "number", "description": "Milliseconds `block` waits at most. Default 30000, max 600000" }
+        "timeout": { "type": "number", "description": "Milliseconds `block` waits at most. Default 30000, max 270000" }
       }
     }
   },
