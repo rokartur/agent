@@ -423,13 +423,9 @@ fn execute(workflow: &Arc<Workflow>, args: &Value, prior: HashMap<(String, usize
     let mut live: Vec<Live> = Vec::new();
     let limit = std::thread::available_parallelism().map_or(MAX_CONCURRENT, |cpus| cpus.get().min(MAX_CONCURRENT));
     loop {
-        let mut progressed = context.with(|ctx| {
-            let mut ran = false;
-            while ctx.execute_pending_job() {
-                ran = true;
-            }
-            ran
-        });
+        let mut progressed = runtime.is_job_pending();
+        // drain_jobs stops at a job that throws; the next call runs the rest of the queue.
+        context.with(|ctx| while ctx.drain_jobs().is_err() {});
         if workflow.stop.load(Ordering::Relaxed) {
             return Err("Stopped.".into());
         }
