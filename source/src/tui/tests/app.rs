@@ -101,7 +101,7 @@ fn code_mode_and_the_parent_show_under_the_editor() {
     app.started_by = Some("122d9a8d".into());
     let rows = screen(&mut app);
     let editor = rows.iter().position(|row| row.contains("Ask, /command")).unwrap();
-    assert!(rows[editor + 1].starts_with("code mode · parent 122d9a8d · "), "{rows:#?}");
+    assert!(rows[editor + 1].ends_with(" · code mode · parent 122d9a8d"), "{rows:#?}");
     app.started_by = None;
     app.git.branch = Some("fix".into());
     app.git.main = Some(crate::worktree::Worktree { path: app.cwd.clone(), branch: "main".into() });

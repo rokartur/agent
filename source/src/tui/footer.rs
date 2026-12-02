@@ -1,7 +1,7 @@
 use super::*;
 
 impl App {
-    /// The prompt box's edges: where you are (folder, git or worktree, goal, plan) for the bottom one; code mode, profiles, parent, the model and its usage for the top one.
+    /// The prompt box's edges: where you are (folder, git or worktree, goal, plan) for the bottom one; the model and effort, plugin usage, context, then code mode, profiles, parent for the top one.
     pub(super) fn footer(&self) -> (Line, Line) {
         let home = std::env::var("HOME").unwrap_or_default();
         let tilde = |path: &Path| {
@@ -51,29 +51,6 @@ impl App {
         }
         let percent = (self.context_tokens * 100).checked_div(self.context_window()).unwrap_or(0);
         let mut right = Line::default();
-        if self.settings.code_mode {
-            right.extend([span("code mode", Style::fg(183)), span(FOOTER_SEPARATOR, DIM)]);
-        }
-        let profiles: Vec<&str> = self.settings.active_profiles.iter().filter(|profile| self.settings.skill_profiles.contains_key(*profile)).map(String::as_str).collect();
-        if !profiles.is_empty() {
-            right.extend([span(format!("profile {}", profiles.join(", ")), Style::fg(153)), span(FOOTER_SEPARATOR, DIM)]);
-        }
-        // StartSession's child; /back moves to the parent.
-        if let Some(parent) = &self.started_by {
-            right.extend([span(format!("parent {parent}"), Style::fg(151)), span(FOOTER_SEPARATOR, DIM)]);
-        }
-        for status in self.plugins.statuses() {
-            for (text, tone) in status {
-                let style = match tone.as_deref() {
-                    Some("ok") => OK,
-                    Some("warn") => WARN,
-                    Some("error") => ERROR,
-                    _ => MUTED,
-                };
-                right.push(span(text, style));
-            }
-            right.push(span("  ", MUTED));
-        }
         if self.settings.footer_account
             && let Some((name, _)) = self.model().and_then(|m| self.client.account(&m.provider))
         {
@@ -86,13 +63,37 @@ impl App {
         if self.settings.speed != "standard" {
             right.push(span(format!(" {}", self.settings.speed), WARN));
         }
+        for status in self.plugins.statuses() {
+            right.push(span(FOOTER_SEPARATOR, DIM));
+            for (text, tone) in status {
+                let style = match tone.as_deref() {
+                    Some("ok") => OK,
+                    Some("warn") => WARN,
+                    Some("error") => ERROR,
+                    _ => MUTED,
+                };
+                right.push(span(text, style));
+            }
+        }
         if self.context_tokens > 0 {
-            right.push(span(format!(" {} {percent}%", tokens(self.context_tokens)), context_style(percent)));
+            right.push(span(FOOTER_SEPARATOR, DIM));
+            right.push(span(format!("{} {percent}%", tokens(self.context_tokens)), context_style(percent)));
         }
         if self.settings.footer_cost
             && let Some(cost) = usage::total_cost(&self.session_usage, &self.client.catalog())
         {
             right.push(span(format!(" {}", usage::dollars(cost)), MUTED));
+        }
+        if self.settings.code_mode {
+            right.extend([span(FOOTER_SEPARATOR, DIM), span("code mode", Style::fg(183))]);
+        }
+        let profiles: Vec<&str> = self.settings.active_profiles.iter().filter(|profile| self.settings.skill_profiles.contains_key(*profile)).map(String::as_str).collect();
+        if !profiles.is_empty() {
+            right.extend([span(FOOTER_SEPARATOR, DIM), span(format!("profile {}", profiles.join(", ")), Style::fg(153))]);
+        }
+        // StartSession's child; /back moves to the parent.
+        if let Some(parent) = &self.started_by {
+            right.extend([span(FOOTER_SEPARATOR, DIM), span(format!("parent {parent}"), Style::fg(151))]);
         }
         (left, right)
     }
