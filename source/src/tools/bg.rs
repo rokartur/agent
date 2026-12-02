@@ -227,6 +227,14 @@ pub fn kill(terminals: &[Arc<Terminal>], follow_ups: &Arc<Mutex<Vec<FollowUp>>>,
     lines.join("\n")
 }
 
+/// The prompt cache and a message thread end 5 minutes after the last reply: a wait past that makes the next request pay for the whole context again.
+const BLOCK_AT_MOST: Duration = Duration::from_secs(270);
+
+/// How long TaskOutput's `block` waits: the `timeout` asked for, `BLOCK_AT_MOST` at most.
+pub fn block_timeout(input: &Value) -> Duration {
+    Duration::from_millis(input["timeout"].as_u64().unwrap_or(30_000)).min(BLOCK_AT_MOST)
+}
+
 /// TaskOutput with `block`: returns once the terminal exits, `timeout` passes or the user aborts.
 pub fn wait_for_exit(terminal: &Terminal, timeout: Duration, abort: &AtomicBool) -> Result<(), String> {
     let deadline = Instant::now() + timeout;
@@ -425,6 +433,13 @@ mod tests {
         assert!(slow.status() == Status::Running && started.elapsed() < Duration::from_secs(5));
         assert_eq!(wait_for_exit(&slow, Duration::from_secs(10), &AtomicBool::new(true)).unwrap_err(), crate::agent::ABORTED);
         kill(&[slow], &follow_ups, &not_aborted);
+    }
+
+    #[test]
+    fn a_blocking_wait_asks_for_less_than_the_prompt_cache_lives() {
+        assert_eq!(block_timeout(&json!({"timeout": 600_000})), Duration::from_secs(270));
+        assert_eq!(block_timeout(&json!({"timeout": 5_000})), Duration::from_secs(5));
+        assert_eq!(block_timeout(&json!({})), Duration::from_secs(30));
     }
 
     #[test]
