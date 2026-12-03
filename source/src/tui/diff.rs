@@ -12,11 +12,13 @@ static THEME: LazyLock<Theme> = LazyLock::new(|| two_face::theme::extra().get(tw
 /// 256-color backgrounds of added and removed lines.
 const ADDED_BG: u8 = 22;
 const REMOVED_BG: u8 = 52;
+/// Longer diffs, lockfiles mostly, show uncolored: highlighting them would hold the UI thread for a visible moment.
+const HIGHLIGHTED_LINES: usize = 5000;
 
 /// `file`'s hunks, each line as "old new ±code". Removed lines are highlighted as the old file reads and the others
 /// as the new one, so a string or comment opened on one side does not color the other.
 pub(super) fn diff_lines(file: &FileChange) -> Vec<Line> {
-    let syntax = syntax_for(&file.path);
+    let syntax = if file.diff.lines().count() > HIGHLIGHTED_LINES { SYNTAXES.find_syntax_plain_text() } else { syntax_for(&file.path) };
     // No line number passes the last hunk's start plus the diff's length.
     let last = file.diff.lines().filter_map(hunk_start).map(|(old, new)| old.max(new)).max().unwrap_or(0) + file.diff.lines().count();
     let digits = last.to_string().len() + 1;
@@ -69,7 +71,7 @@ pub(super) fn diff_lines(file: &FileChange) -> Vec<Line> {
         lines.push(row);
     }
     if lines.is_empty() {
-        lines.push(vec![span("  No text changes: a binary file or a mode change.", MUTED)]);
+        lines.push(vec![span("  No text diff: a binary file, a mode change or an untracked directory.", MUTED)]);
     }
     lines
 }
@@ -122,6 +124,14 @@ mod tests {
         let keyword = lines[1].iter().find(|piece| piece.text == "let").expect("`let` is its own piece");
         assert_ne!(keyword.style.fg, PLAIN.fg, "Rust is highlighted");
         assert!(lines[3].iter().skip(2).all(|piece| piece.style.bg == Some(ADDED_BG)));
+    }
+
+    #[test]
+    fn a_diff_past_the_limit_stays_uncolored() {
+        let diff = format!("@@ -0,0 +1,{0} @@\n{1}", HIGHLIGHTED_LINES, "+let a = 1;\n".repeat(HIGHLIGHTED_LINES));
+        let lines = diff_lines(&FileChange { path: "m.rs".into(), diff });
+        let colors: HashSet<_> = lines[1].iter().skip(2).map(|piece| format!("{:?}", piece.style.fg)).collect();
+        assert_eq!(colors.len(), 1, "{:?}", lines[1]);
     }
 
     #[test]
