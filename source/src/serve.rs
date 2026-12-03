@@ -70,7 +70,7 @@ fn shown_path(home: &Path, pid: u32) -> PathBuf {
     dir(home).join(format!("{pid}.json"))
 }
 
-/// What the sessions sidebar shows of a running session; its server writes it to `~/.agents/serve/<pid>.json`.
+/// What the sessions screen shows of a running session; its server writes it to `~/.agents/serve/<pid>.json`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
     pub state: State,
@@ -107,7 +107,7 @@ impl Shown {
         json!({"state": state, "detail": self.detail, "unseen": self.unseen, "added": self.added, "removed": self.removed, "since": self.since})
     }
 
-    /// Default for a server older than the sidebar, or one that has not written it yet.
+    /// Default for a server older than `Shown`, or one that has not written it yet.
     pub fn from_json(value: &Value) -> Shown {
         let state = match value["state"].as_str() {
             Some("working") => State::Working,
@@ -160,11 +160,6 @@ pub fn remove_files(home: &Path) {
 /// the message from it as `agent` always did. `user_device` names the computer of a remote start's terminal.
 pub fn start(home: &Path, args: &[String], cwd: &Path, piped: bool, user_device: Option<&str>) -> Result<local_socket::Stream, String> {
     launch(home, args, cwd, piped, user_device).map(|(_, stream)| stream)
-}
-
-/// Starts `agent serve <args>` in `cwd` for a terminal to attach to later, and returns its pid once it listens.
-pub fn start_detached(home: &Path, args: &[String], cwd: &Path) -> Result<u32, String> {
-    launch(home, args, cwd, false, None).map(|(pid, _)| pid)
 }
 
 /// A session to start for another session, which then gets each of its answers (ADR 0004).

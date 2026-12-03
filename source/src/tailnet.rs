@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::agent::{Session, SessionInfo, peers};
+use crate::agent::{Session, peers};
 use crate::serve::{self, Listed, Stream};
 use crate::settings::Settings;
 use crate::tui::{PROTOCOL, SILENCE};
@@ -179,49 +179,6 @@ fn start_failure(environment: &str, refusal: String) -> String {
 pub fn stop(settings: &Settings, environment: &str, session: &str, by: &str) -> Result<(), String> {
     let body = json!({"stop": {"session": session, "by": by}});
     request(settings, environment, body, REQUEST_TIMEOUT).map(|_| ()).map_err(|refusal| too_old(environment, refusal, "sessions another session starts"))
-}
-
-/// The sidebar's stop of session `session` on `environment`, whoever started it.
-pub fn end(settings: &Settings, environment: &str, session: &str) -> Result<(), String> {
-    request(settings, environment, json!({"stop": {"session": session}}), REQUEST_TIMEOUT).map(|_| ())
-}
-
-/// The sidebar's rename of the saved session `session` on `environment`.
-pub fn rename(settings: &Settings, environment: &str, session: &str, name: &str) -> Result<(), String> {
-    request(settings, environment, json!({"rename": {"session": session, "name": name}}), REQUEST_TIMEOUT).map(|_| ())
-}
-
-/// The newest saved sessions on each of the user's other computers that answer, with the computer's name.
-pub fn saved_listing(settings: &Settings) -> Vec<(String, SessionInfo)> {
-    let remote = &environments(settings)[1..];
-    let answers: Vec<(&String, Result<Value, String>)> = std::thread::scope(|scope| {
-        let asked: Vec<_> =
-            remote.iter().map(|environment| (environment, scope.spawn(move || request(settings, environment, json!({"saved": true}), LIST_TIMEOUT).map(|(_, _, reply)| reply)))).collect();
-        asked.into_iter().map(|(environment, answer)| (environment, answer.join().expect("the listing thread"))).collect()
-    });
-    let mut saved = Vec::new();
-    for (environment, answer) in answers {
-        let Ok(reply) = answer else { continue };
-        for session in reply["saved"].as_array().into_iter().flatten() {
-            let text = |key: &str| session[key].as_str().unwrap_or_default().to_string();
-            let Some(id) = session["session"].as_str() else { continue };
-            let modified = std::time::UNIX_EPOCH + Duration::from_millis(session["modified"].as_u64().unwrap_or(0));
-            let info = SessionInfo {
-                id: id.into(),
-                cwd: text("cwd"),
-                name: session["name"].as_str().map(String::from),
-                title: text("title"),
-                turns: 0,
-                modified,
-                parent: None,
-                prompt: String::new(),
-                model: None,
-                effort: None,
-            };
-            saved.push((environment.clone(), info));
-        }
-    }
-    saved
 }
 
 /// Copies `dir` to `environment` when it is missing there and lies in a git project, except from Windows.
@@ -617,7 +574,7 @@ fn session_here(home: &Path, device: &str, session: &Value) -> Result<Value, Str
     Ok(json!({"ok": true, "session": peer.session, "cwd": peer.cwd}))
 }
 
-/// A TaskStop from session `by` on `device`, for a session here that it started, or without `by` the sidebar's stop
+/// A TaskStop from session `by` on `device`, for a session here that it started, or without `by` 0.1.113's sidebar stop
 /// of any session here: only the owner's devices get this far, and they could attach and quit it anyway.
 fn stop_here(home: &Path, device: &str, stop: &Value) -> Result<Value, String> {
     let session = stop["session"].as_str().filter(|session| !session.is_empty()).ok_or("The stop names no session.")?;
@@ -630,7 +587,7 @@ fn stop_here(home: &Path, device: &str, stop: &Value) -> Result<Value, String> {
     Ok(json!({"ok": true}))
 }
 
-/// The newest saved sessions here that no server runs, for the sidebars on the owner's other computers.
+/// The newest saved sessions here that no server runs, for 0.1.113's sidebar on the owner's other computers.
 fn saved_here(home: &Path) -> Vec<Value> {
     let running: Vec<String> = serve::live(home).into_iter().map(|peer| peer.session).collect();
     // shortcut: the newest 200 only, so the reply stays small every 10 s; page through them once someone has more.
@@ -960,8 +917,8 @@ mod tests {
         std::fs::write(serve::socket(&home, parent), "").unwrap();
         let stop = |device: &str, by: &str| answer(&home, device, &json!({"protocol": PROTOCOL, "stop": {"session": "abc", "by": by}})).err().unwrap();
         assert_eq!(stop("laptop", ""), "The stop names no starting session.");
-        let sidebar_stop = answer(&home, "desktop", &json!({"protocol": PROTOCOL, "stop": {"session": "abc"}})).err().unwrap();
-        assert!(sidebar_stop.starts_with("Cannot reach session server"), "without a starter any of the owner's devices stops it: {sidebar_stop}");
+        let owner_stop = answer(&home, "desktop", &json!({"protocol": PROTOCOL, "stop": {"session": "abc"}})).err().unwrap();
+        assert!(owner_stop.starts_with("Cannot reach session server"), "without a starter any of the owner's devices stops it: {owner_stop}");
         for (device, by) in [("laptop", "other"), ("desktop", "def456")] {
             assert_eq!(stop(device, by), "Session abc123 was not started by this session, so TaskStop leaves it alone.", "{device}:{by}");
         }
