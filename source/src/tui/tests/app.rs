@@ -800,7 +800,7 @@ fn slash_git_opens_a_sidebar_that_takes_the_keys_and_shows_a_file_diff() {
 
     let file = git_sidebar::Changed { path: "src/main.rs".into(), status: " M".into(), lines: Some((4, 1)) };
     let checkout = |branch: &str, files: Vec<git_sidebar::Changed>| git_sidebar::Checkout { repo: "app".into(), branch: branch.into(), path: home.clone(), linked: branch != "main", files };
-    app.git_sidebar_read(vec![checkout("main", vec![file]), checkout("feat", Vec::new())]);
+    app.git_sidebar_read(vec![checkout("main", vec![file.clone()]), checkout("feat", Vec::new())]);
     let lines: Vec<String> = app.git_sidebar_view(6).iter().map(text).collect();
     assert!(lines[1].contains("app main") && lines[1].trim_end().ends_with('1'), "{lines:?}");
     assert!(lines[2].contains("M src/main.rs") && lines[2].contains("+4 -1"), "{lines:?}");
@@ -808,10 +808,20 @@ fn slash_git_opens_a_sidebar_that_takes_the_keys_and_shows_a_file_diff() {
 
     key(&mut app, KeyCode::Down);
     key(&mut app, KeyCode::Enter);
+    let change = |diff: &str| FileChange { path: "src/main.rs".into(), diff: diff.into() };
+    app.git_diff_drawn(home.clone(), change("@@ -1 +1 @@\n-a\n+b\n"), Vec::new());
     assert!(matches!(&app.panel, Some(Panel::Diff { files, .. }) if files[0].path == "src/main.rs"));
+    if let Some(Panel::Diff { scroll, .. }) = app.panel.as_mut() {
+        *scroll = 1;
+    }
+    app.git_diff_drawn(home.clone(), change("@@ -1 +1 @@\n-a\n+c\n"), Vec::new());
+    assert!(matches!(&app.panel, Some(Panel::Diff { files, scroll: 1, .. }) if files[0].diff.contains("+c")), "a refresh keeps the scroll");
+    let other = git_sidebar::Changed { path: "README.md".into(), status: "??".into(), lines: None };
+    app.git_sidebar_read(vec![checkout("main", vec![other, file.clone()]), checkout("feat", Vec::new())]);
+    assert_eq!(app.git_sidebar.index, 2, "the selection follows its file to its new row");
     key(&mut app, KeyCode::Esc);
     assert!(app.panel.is_none() && app.git_sidebar.focused, "Esc closes the diff first");
-    key(&mut app, KeyCode::Up);
+    key(&mut app, KeyCode::Home);
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.git_sidebar_view(6).iter().map(text).filter(|line| line.contains("src/main.rs")).count(), 0, "Enter folds a checkout");
     key(&mut app, KeyCode::Esc);

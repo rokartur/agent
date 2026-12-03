@@ -13,11 +13,15 @@ const SKIPPED_DIRS: [&str; 3] = ["node_modules", "target", "vendor"];
 const COUNTED_BYTES: u64 = 1 << 20;
 /// The sidebar runs git in repositories the user never opened, so their config must not start a program.
 const GIT_GUARDS: [&str; 3] = ["-c", "core.fsmonitor=false", "--literal-pathspecs"];
+/// Checkouts read at once: each runs two git processes that walk its tree.
+const PARALLEL_READS: usize = 8;
 
 #[derive(Default)]
 pub(super) struct GitSidebar {
     pub open: bool,
     pub focused: bool,
+    /// When to read the checkouts again; None while a read runs or the sidebar is closed.
+    pub due: Option<Instant>,
     pub index: usize,
     /// None until the first read after opening.
     pub checkouts: Option<Vec<Checkout>>,
@@ -69,9 +73,21 @@ pub(super) fn read_checkouts(cwd: &Path) -> Vec<Checkout> {
             if checkouts.iter().any(|checkout| checkout.path == worktree.path) || !worktree.path.is_dir() {
                 continue;
             }
-            let files = changed_files(&worktree.path);
-            checkouts.push(Checkout { repo: repo.clone(), branch: worktree.branch, path: worktree.path, linked: n > 0, files });
+            checkouts.push(Checkout { repo: repo.clone(), branch: worktree.branch, path: worktree.path, linked: n > 0, files: Vec::new() });
         }
+    }
+    for batch in checkouts.chunks_mut(PARALLEL_READS) {
+        std::thread::scope(|scope| {
+            for checkout in batch {
+                scope.spawn(|| checkout.files = changed_files(&checkout.path));
+            }
+        });
+    }
+    // A worktree or repository inside a checkout shows there as an untracked directory, often a parent such as
+    // `.agents/`; it has its own rows.
+    let paths: Vec<PathBuf> = checkouts.iter().map(|checkout| checkout.path.clone()).collect();
+    for checkout in &mut checkouts {
+        checkout.files.retain(|file| !file.path.ends_with('/') || !paths.iter().any(|path| path.starts_with(checkout.path.join(&file.path))));
     }
     checkouts
 }
@@ -96,10 +112,11 @@ fn nested_repos(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
 }
 
 fn changed_files(checkout: &Path) -> Vec<Changed> {
-    let status = git_output(checkout, &["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]).unwrap_or_default();
+    // An untracked directory stays one row, so an unignored build folder does not list thousands of files.
+    let status = git_output(checkout, &["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal"]).unwrap_or_default();
     let numstat = git_output(checkout, &["diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "--no-renames", "HEAD"]).unwrap_or_default();
     let mut files = parse_status(&status, &numstat);
-    for file in files.iter_mut().filter(|file| file.status == "??") {
+    for file in files.iter_mut().filter(|file| file.status == "??" && !file.path.ends_with('/')) {
         let path = checkout.join(&file.path);
         if std::fs::metadata(&path).is_ok_and(|meta| meta.len() <= COUNTED_BYTES) {
             file.lines = std::fs::read(&path).ok().filter(|bytes| !bytes.contains(&0)).map(|bytes| (bytes.iter().filter(|&&b| b == b'\n').count() as u64, 0));
@@ -119,10 +136,6 @@ pub(super) fn parse_status(status: &str, numstat: &str) -> Vec<Changed> {
     let mut files = Vec::new();
     for entry in status.split('\0').filter(|entry| entry.len() > 3) {
         let (code, path) = entry.split_at(3);
-        // A nested repository or worktree shows as one untracked directory; it gets its own checkout rows.
-        if path.ends_with('/') {
-            continue;
-        }
         let lines = counts.get(path).copied().flatten();
         files.push(Changed { path: path.to_string(), status: code.trim_end().to_string(), lines });
     }
@@ -203,7 +216,7 @@ impl App {
     pub(super) fn open_git_sidebar(&mut self) {
         if !self.git_sidebar.open {
             self.git_sidebar.checkouts = None;
-            self.git_due = Some(Instant::now());
+            self.git_sidebar.due = Some(Instant::now());
         }
         self.git_sidebar.open = true;
         self.git_sidebar.focused = true;
@@ -223,19 +236,52 @@ impl App {
         }
     }
 
-    /// A new read of the checkouts; an open diff is read again, keeping its scroll.
+    /// A new read of the checkouts: the selection stays on its checkout or file, and an open diff is read again.
     pub(super) fn git_sidebar_read(&mut self, checkouts: Vec<Checkout>) {
+        let selected = self.git_sidebar_rows().get(self.git_sidebar.index).map(|row| self.git_row_key(*row));
         self.git_sidebar.checkouts = Some(checkouts);
-        let last = rows(self.git_sidebar.checkouts.as_deref().unwrap_or_default(), &self.git_sidebar.collapsed).len().saturating_sub(1);
-        self.git_sidebar.index = self.git_sidebar.index.min(last);
-        if let Some((checkout, file)) = &self.git_sidebar.showing
-            && let Some(Panel::Diff { files, lines, .. }) = self.panel.as_mut()
-        {
-            let diff = file_diff(checkout, file);
-            if diff.diff != files[0].diff {
-                *lines = diff::diff_lines(&diff);
-                files[0] = diff;
+        let rows = self.git_sidebar_rows();
+        let kept = selected.and_then(|key| rows.iter().position(|row| self.git_row_key(*row) == key));
+        self.git_sidebar.index = kept.unwrap_or(self.git_sidebar.index).min(rows.len().saturating_sub(1));
+        if let Some((checkout, file)) = self.git_sidebar.showing.clone() {
+            self.request_git_diff(checkout, file);
+        }
+    }
+
+    /// What a row stands for, which outlives its position: the checkout's path and the file's path in it.
+    fn git_row_key(&self, row: Row) -> (PathBuf, Option<String>) {
+        let checkouts = self.git_sidebar.checkouts.as_deref().unwrap_or_default();
+        match row {
+            Row::Checkout(n) => (checkouts[n].path.clone(), None),
+            Row::File(n, file) => (checkouts[n].path.clone(), Some(checkouts[n].files[file].path.clone())),
+        }
+    }
+
+    /// Reads and draws `file`'s diff off the UI thread: a lockfile's diff takes git and the highlighter a while.
+    fn request_git_diff(&mut self, checkout: PathBuf, file: Changed) {
+        self.git_sidebar.showing = Some((checkout.clone(), file.clone()));
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let change = file_diff(&checkout, &file);
+            let lines = diff::diff_lines(&change);
+            let _ = events.send(Msg::GitDiff { checkout, change, lines });
+        });
+    }
+
+    /// A diff drawn off the UI thread: shown when it is still the selected file and nothing else took the main area.
+    pub(super) fn git_diff_drawn(&mut self, checkout: PathBuf, change: FileChange, lines: Vec<Line>) {
+        let Some((showing, file)) = &self.git_sidebar.showing else { return };
+        if *showing != checkout || file.path != change.path {
+            return;
+        }
+        match self.panel.as_mut() {
+            Some(Panel::Diff { files, lines: shown, .. }) if files[0].path == change.path => {
+                if files[0].diff != change.diff {
+                    (files[0], *shown) = (change, lines);
+                }
             }
+            Some(Panel::Diff { .. }) | None => self.panel = Some(Panel::Diff { files: vec![change], index: 0, scroll: DIFF_TOP, lines }),
+            Some(_) => {}
         }
     }
 
@@ -376,10 +422,7 @@ impl App {
         let Row::File(n, file) = row else { return };
         let checkout = &self.git_sidebar.checkouts.as_ref().expect("rows come from the checkouts")[n];
         let (path, file) = (checkout.path.clone(), checkout.files[file].clone());
-        let diff = file_diff(&path, &file);
-        self.git_sidebar.showing = Some((path, file));
-        let lines = diff::diff_lines(&diff);
-        self.panel = Some(Panel::Diff { files: vec![diff], index: 0, scroll: DIFF_TOP, lines });
+        self.request_git_diff(path, file);
     }
 
     /// A click or wheel in the sidebar, `mouse.row` counted from its top: focuses it and picks the row.
@@ -413,7 +456,16 @@ mod tests {
         let numstat = "3\t1\tsrc/a.rs\x000\t9\told.rs\0-\t-\tlogo.png\0";
         let files = parse_status(status, numstat);
         let changed = |path: &str, status: &str, lines| Changed { path: path.into(), status: status.into(), lines };
-        assert_eq!(files, [changed("src/a.rs", " M", Some((3, 1))), changed("old.rs", "D", Some((0, 9))), changed("new file.txt", "??", None), changed("logo.png", "M", None)]);
+        assert_eq!(
+            files,
+            [
+                changed("src/a.rs", " M", Some((3, 1))),
+                changed("old.rs", "D", Some((0, 9))),
+                changed("new file.txt", "??", None),
+                changed("logo.png", "M", None),
+                changed(".agents/worktrees/feat/", "??", None)
+            ]
+        );
     }
 
     #[test]
@@ -437,15 +489,18 @@ mod tests {
         }
         std::fs::write(root.join("api/a.txt"), "one\ntwo\n").unwrap();
         std::fs::write(root.join("api/b.txt"), "new\n").unwrap();
-        git(&root.join("api"), &["worktree", "add", "-q", "-b", "feat", "../api-feat"]);
+        std::fs::create_dir_all(root.join("api/dist")).unwrap();
+        std::fs::write(root.join("api/dist/x.js"), "x\n").unwrap();
+        std::fs::write(root.join("api/dist/y.js"), "y\n").unwrap();
+        git(&root.join("api"), &["worktree", "add", "-q", "-b", "feat", "trees/feat"]);
         std::fs::create_dir_all(root.join("node_modules/dep/.git")).unwrap();
 
         let checkouts = read_checkouts(&root);
         std::fs::remove_dir_all(&root).ok();
 
         let summary: Vec<(&str, &str, bool, usize)> = checkouts.iter().map(|c| (c.repo.as_str(), c.branch.as_str(), c.linked, c.files.len())).collect();
-        assert_eq!(summary, [("api", "main", false, 2), ("api", "feat", true, 0), ("web", "main", false, 0)]);
-        assert_eq!(checkouts[0].files[0], Changed { path: "a.txt".into(), status: " M".into(), lines: Some((1, 0)) });
-        assert_eq!(checkouts[0].files[1], Changed { path: "b.txt".into(), status: "??".into(), lines: Some((1, 0)) });
+        assert_eq!(summary, [("api", "main", false, 3), ("api", "feat", true, 0), ("web", "main", false, 0)], "the worktree inside api is no file of api");
+        let changed = |path: &str, status: &str, lines| Changed { path: path.into(), status: status.into(), lines };
+        assert_eq!(checkouts[0].files, [changed("a.txt", " M", Some((1, 0))), changed("b.txt", "??", Some((1, 0))), changed("dist/", "??", None)], "an untracked directory is one row");
     }
 }
