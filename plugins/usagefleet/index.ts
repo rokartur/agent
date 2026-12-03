@@ -216,8 +216,11 @@ async function collectorAccount(): Promise<string | null> {
 	return null;
 }
 
-async function fetchServerLimits(token: string): Promise<unknown> {
-	const response = await fetch(SERVER_LIMITS_URL, { headers: { "x-api-key": token }, signal: AbortSignal.timeout(4_000) });
+/** Names the session's account: the device token's last report may be another account the machine runs, like pi's or Claude Code's. */
+export const limitsUrl = (account: string) => `${SERVER_LIMITS_URL}?account=${encodeURIComponent(account)}`;
+
+async function fetchServerLimits(token: string, account: string): Promise<unknown> {
+	const response = await fetch(limitsUrl(account), { headers: { "x-api-key": token }, signal: AbortSignal.timeout(4_000) });
 	return response.ok ? response.json() : null;
 }
 
@@ -227,7 +230,7 @@ async function status(context: Context): Promise<StatusPart[] | null> {
 	const config = await readJson(CONFIG_PATH);
 	const token = resolveToken(config, account);
 	// Offline or rejected hides the group numbers rather than freezing old ones.
-	const view = token ? await fetchServerLimits(token).catch(() => null) : null;
+	const view = token ? await fetchServerLimits(token, account).catch(() => null) : null;
 	// The group budget is what blocks prompts, so it replaces the account's own numbers.
 	// The watcher reads limits for one account; a session on another account would show the wrong numbers.
 	const ownReading = account === (await collectorAccount()) ? config : null;
@@ -257,7 +260,7 @@ async function blockedView(context: Context): Promise<unknown> {
 	if (!account) return null;
 	const token = resolveToken(await readJson(CONFIG_PATH), account);
 	if (!token) return null;
-	return fetchServerLimits(token).catch(() => null);
+	return fetchServerLimits(token, account).catch(() => null);
 }
 
 const send = (message: object) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);

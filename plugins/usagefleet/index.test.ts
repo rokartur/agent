@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { accountLabels, assignToken, blockMessage, claudeAccount, formatGroupLimits, footer, formatLimits, hasFiveHourWindow, inheritToken, inputAnswer, resolveToken, tokenReport, type Context } from "./index.ts";
+import { accountLabels, assignToken, blockMessage, claudeAccount, formatGroupLimits, footer, formatLimits, hasFiveHourWindow, inheritToken, inputAnswer, limitsUrl, resolveToken, tokenReport, type Context } from "./index.ts";
 
 const now = Date.parse("2026-10-15T12:00:00Z");
 const context: Context = { provider: "anthropic", model: "claude-opus-5-5", accountId: "uuid-2", accountName: "home", cwd: "/", sessionId: "s", settings: { showGroupName: false } };
@@ -86,6 +86,10 @@ describe("usagefleet", () => {
 		expect(tokenReport(config, "uuid-2", "home", {})).toStartWith("Account home has no token of its own and uses uf_shar….");
 		expect(tokenReport({ token: "uf_firsttoken", accountTokens: { "uuid-1": "uf_firsttoken" } }, "uuid-2", "home", {})).toStartWith("Account home has no usagefleet token.");
 		expect(tokenReport({}, "uuid-2", "home", {})).toStartWith("Account home has no usagefleet token.");
+	});
+
+	test("asks the server about the session's account", () => {
+		expect(limitsUrl("uuid-2")).toBe("https://usagefleet.com/api/v1/limits?account=uuid-2");
 	});
 
 	test("guards only Claude subscription accounts", () => {
