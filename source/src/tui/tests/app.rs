@@ -270,9 +270,16 @@ fn left_opens_the_sessions_screen_only_on_an_empty_prompt() {
     let shown = app.frame(80, 20).0.iter().map(text).collect::<Vec<_>>().join("\n");
     std::fs::remove_dir_all(&home).ok();
     assert!(matches!(app.panel, Some(Panel::Sessions { .. })));
-    assert!(shown.starts_with("Sessions\n") && shown.ends_with("esc back"), "{shown}");
+    assert!(shown.starts_with("Sessions  today\n") && shown.ends_with("esc back"), "{shown}");
     app.key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none());
+    for key in [KeyCode::Left, KeyCode::Char('/'), KeyCode::Char('n')] {
+        app.key(KeyEvent::from(key));
+    }
+    assert!(matches!(&app.panel, Some(Panel::Sessions { search: Some(query), .. }) if query == "n"), "n types into the search");
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert!(matches!(&app.panel, Some(Panel::Sessions { search: None, .. })), "Esc leaves the search, not the screen");
+    app.key(KeyEvent::from(KeyCode::Esc));
     let (commands, sent) = mpsc::channel();
     app.commands = commands;
     app.key(KeyEvent::from(KeyCode::Left));
@@ -297,7 +304,7 @@ fn n_on_the_sessions_screen_starts_the_new_session_in_the_selected_rows_folder()
         name: None,
         title: id.into(),
         turns: 1,
-        modified: SystemTime::UNIX_EPOCH,
+        modified: SystemTime::now(),
         parent: None,
         prompt: String::new(),
         model: None,
@@ -309,7 +316,7 @@ fn n_on_the_sessions_screen_starts_the_new_session_in_the_selected_rows_folder()
         app.commands = commands;
         app.working = None;
         app.deferred_commands.clear();
-        app.panel = Some(Panel::Sessions { filter: 0, index, rows: sessions_screen::session_rows(&saved, &[], "", &crate::serve::Shown::default(), &[]) });
+        app.panel = Some(Panel::Sessions { filter: 0, index, rows: sessions_screen::session_rows(&saved, &[], "", &crate::serve::Shown::default(), &[]), search: None });
         app.key(KeyEvent::from(KeyCode::Char('n')));
         assert!(sent.try_iter().any(|command| matches!(command, Command::Clear)));
         let deferred: Vec<_> = app.deferred_commands.iter().map(|command| if let Command::Worktree(path) = command { Some(path.clone()) } else { None }).collect();

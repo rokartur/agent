@@ -63,7 +63,9 @@ impl App {
             return (self.terminal_view(width, height), (0, height.saturating_sub(1) as u16));
         }
         if matches!(self.panel, Some(Panel::Sessions { .. })) {
-            return (self.sessions_view(width, height), (0, height.saturating_sub(1) as u16));
+            let mut lines = self.sessions_view(width, height);
+            let cursor = take_cursor(&mut lines).unwrap_or((0, height.saturating_sub(1)));
+            return (lines, (cursor.0 as u16, cursor.1 as u16));
         }
         let mut bottom: Vec<Line> = Vec::new();
         let steering: Vec<String> = self.steering.lock().unwrap().iter().map(|(text, _)| text.clone()).collect();
