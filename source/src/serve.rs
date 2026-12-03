@@ -71,9 +71,11 @@ fn shown_path(home: &Path, pid: u32) -> PathBuf {
 }
 
 /// What the sessions sidebar shows of a running session; its server writes it to `~/.agents/serve/<pid>.json`.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
     pub state: State,
+    /// What `Waiting` asks or what `Background` runs; empty otherwise.
+    pub detail: String,
     /// A turn ended while no terminal was attached.
     pub unseen: bool,
     /// Lines added and removed in the session's directory against HEAD, as of its last turn.
@@ -90,16 +92,19 @@ pub enum State {
     Working,
     /// A permission prompt or a question waits for the user.
     Waiting,
+    /// The turn ended while a background shell, subagent or workflow still runs.
+    Background,
 }
 
 impl Shown {
-    pub fn to_json(self) -> Value {
+    pub fn to_json(&self) -> Value {
         let state = match self.state {
             State::Ready => "ready",
             State::Working => "working",
             State::Waiting => "waiting",
+            State::Background => "background",
         };
-        json!({"state": state, "unseen": self.unseen, "added": self.added, "removed": self.removed, "since": self.since})
+        json!({"state": state, "detail": self.detail, "unseen": self.unseen, "added": self.added, "removed": self.removed, "since": self.since})
     }
 
     /// Default for a server older than the sidebar, or one that has not written it yet.
@@ -107,14 +112,16 @@ impl Shown {
         let state = match value["state"].as_str() {
             Some("working") => State::Working,
             Some("waiting") => State::Waiting,
+            Some("background") => State::Background,
             _ => State::Ready,
         };
         let number = |key: &str| value[key].as_u64().unwrap_or(0);
-        Shown { state, unseen: value["unseen"] == true, added: number("added"), removed: number("removed"), since: number("since") }
+        let detail = value["detail"].as_str().unwrap_or_default().to_string();
+        Shown { state, detail, unseen: value["unseen"] == true, added: number("added"), removed: number("removed"), since: number("since") }
     }
 }
 
-pub fn write_shown(home: &Path, shown: Shown) {
+pub fn write_shown(home: &Path, shown: &Shown) {
     let _ = std::fs::write(shown_path(home, std::process::id()), shown.to_json().to_string());
 }
 
