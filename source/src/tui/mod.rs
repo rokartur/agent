@@ -5,10 +5,12 @@ mod client;
 mod cmux;
 mod commands;
 mod complete;
+mod diff;
 mod editor;
 mod events;
 mod extension_panels;
 mod footer;
+mod git_sidebar;
 mod history;
 mod input;
 mod list;
@@ -181,8 +183,9 @@ enum Msg {
     /// Account usage arrived for /account.
     UsageFetched,
     WorktreeRemoved(PathBuf, Result<(), String>),
-    /// The footer's git state, read off the UI thread in this cwd, and how long the read took.
-    Git(PathBuf, Git, Duration),
+    /// The footer's git state, read off the UI thread in this cwd, the git sidebar's checkouts while it is open, and
+    /// how long the read took.
+    Git(PathBuf, Git, Option<Vec<git_sidebar::Checkout>>, Duration),
     /// The rules of a newly picked ponytail or caveman level finished downloading.
     ModesFetched(Result<(), String>),
     /// A plugin set its status or exited: redraw the footer and /plugins.
@@ -441,6 +444,9 @@ struct App {
     git: Git,
     /// When the next background git read starts; None while one runs.
     git_due: Option<Instant>,
+    git_sidebar: git_sidebar::GitSidebar,
+    /// Columns the git sidebar took in the last frame, its separator included.
+    git_sidebar_shown: usize,
     plugins: crate::plugins::Plugins,
     mcp: crate::mcp::Mcp,
     steering: crate::agent::Steering,
@@ -701,11 +707,12 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
         }
         if !app.clients.is_empty() && app.git_due.is_some_and(|due| Instant::now() >= due) {
             app.git_due = None;
-            let (cwd, events) = (app.cwd.clone(), app.events.clone());
+            let (cwd, events, sidebar) = (app.cwd.clone(), app.events.clone(), app.git_sidebar.open);
             std::thread::spawn(move || {
                 let started = Instant::now();
                 let git = git_info(&cwd);
-                let _ = events.send(Msg::Git(cwd, git, started.elapsed()));
+                let checkouts = sidebar.then(|| git_sidebar::read_checkouts(&cwd));
+                let _ = events.send(Msg::Git(cwd, git, checkouts, started.elapsed()));
             });
         }
         if app.hint.as_ref().is_some_and(|(_, at)| at.elapsed() > HINT_LIFETIME) {
@@ -770,6 +777,8 @@ impl App {
             session_usage_read: Default::default(),
             git: Git::default(),
             git_due: Some(Instant::now()),
+            git_sidebar: git_sidebar::GitSidebar::default(),
+            git_sidebar_shown: 0,
             plugins: agent.plugins.clone(),
             mcp: agent.mcp.clone(),
             cwd: agent.cwd.clone(),

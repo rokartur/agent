@@ -113,11 +113,14 @@ impl App {
                 self.login_action(action);
             }
             Msg::UsageFetched | Msg::McpChanged => {}
-            Msg::Git(cwd, git, took) => {
+            Msg::Git(cwd, git, checkouts, took) => {
                 // git status walks the tree: a slow repo is polled less, so git takes at most ~5% of a core.
                 self.git_due = Some(Instant::now() + GIT_REFRESH.max(took * 20));
                 if cwd == self.cwd {
                     self.git = git;
+                    if let Some(checkouts) = checkouts.filter(|_| self.git_sidebar.open) {
+                        self.git_sidebar_read(checkouts);
+                    }
                 }
             }
             Msg::WorktreeRemoved(path, result) => match result {

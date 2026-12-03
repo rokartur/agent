@@ -177,6 +177,8 @@ pub(super) enum Panel {
         files: Vec<FileChange>,
         index: usize,
         scroll: usize,
+        /// `files[index]` highlighted, built once: highlighting every frame would cost milliseconds per redraw.
+        lines: Vec<Line>,
     },
     /// What to do with the plan from plan_mode_complete, opened when its turn ends or by /plan.
     Plan {
