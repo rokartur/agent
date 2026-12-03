@@ -567,8 +567,8 @@ fn numstat_counts_sums_lines_and_skips_binary_files() {
 }
 
 #[test]
-fn the_sidebar_takes_ctrl_b_shows_this_session_and_marks_a_turn_that_ended_unseen() {
-    let home = std::env::temp_dir().join(format!("agent-tui-sidebar-{}", std::process::id()));
+fn shown_marks_a_turn_that_ended_unseen_and_a_watched_background_task() {
+    let home = std::env::temp_dir().join(format!("agent-tui-shown-{}", std::process::id()));
     let cwd = home.join("project");
     std::fs::create_dir_all(&cwd).unwrap();
     let (client, _) = crate::api::images::tests::fake_codex_client(&home, &[]);
@@ -577,32 +577,6 @@ fn the_sidebar_takes_ctrl_b_shows_this_session_and_marks_a_turn_that_ended_unsee
     let agent = Agent::new(client, &settings, home.clone(), cwd.clone(), session, home.join("sessions"), None);
     let setup = Setup { home: home.clone(), settings, prompt: None, pick_session: false, modes_error: None, plugin_updates: Vec::new(), missing_cwd: None, placed: None };
     let mut app = App::new(&agent, setup, mpsc::channel().0, mpsc::channel().0);
-    let ctrl_b = KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
-
-    assert_eq!(app.sidebar_columns(200), 0, "off by default");
-    app.key(ctrl_b);
-    assert!(app.sidebar.open && app.sidebar.focused);
-    assert_eq!(app.sidebar_columns(200), 33);
-    assert_eq!(app.sidebar_columns(100), 0, "a narrow terminal keeps its columns for the session");
-
-    let me = Peer {
-        pid: 1,
-        session: app.session_id.clone(),
-        title: "fix login".into(),
-        cwd: cwd.display().to_string(),
-        busy: false,
-        started_by: String::new(),
-        first_session: String::new(),
-        socket: PathBuf::new(),
-    };
-    app.sidebar.local = vec![(me, crate::serve::Shown { added: 12, removed: 3, ..Default::default() })];
-    let lines: Vec<String> = app.sidebar_view(32, 6).iter().map(text).collect();
-    assert!(lines[1].starts_with(" project ") && lines[1].trim_end().ends_with('+'), "{lines:?}");
-    assert!(lines[2].starts_with(" ▌● fix login") && lines[2].contains("+12 -3"), "{lines:?}");
-    assert!(lines[5].contains("n new"), "{lines:?}");
-    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    assert!(!app.sidebar.focused && app.editor.text().is_empty(), "keys went to the sidebar, not the editor");
 
     app.working = Some(Instant::now());
     app.publish_shown();

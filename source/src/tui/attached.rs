@@ -39,12 +39,8 @@ impl App {
                 }
                 self.invalidate_screens();
             }
-            Input::Mouse(mouse) if usize::from(mouse.column) < self.sidebar_shown && usize::from(mouse.row) < self.size.1 => self.sidebar_mouse(mouse),
             // A terminal larger than the shared frame reports clicks outside it.
-            Input::Mouse(mut mouse) if usize::from(mouse.column) < self.sidebar_shown + self.size.0 && usize::from(mouse.row) < self.size.1 => {
-                mouse.column -= self.sidebar_shown as u16;
-                self.mouse(mouse);
-            }
+            Input::Mouse(mouse) if usize::from(mouse.column) < self.size.0 && usize::from(mouse.row) < self.size.1 => self.mouse(mouse),
             Input::FocusGained => self.set_focus(id, true),
             Input::FocusLost => self.set_focus(id, false),
             _ => {}
@@ -109,28 +105,8 @@ impl App {
     pub(super) fn draw(&mut self) {
         let Some(width) = self.clients.iter().map(|client| client.size.0).min() else { return };
         let height = self.clients.iter().map(|client| client.size.1).min().expect("a width means a client");
-        self.sidebar_shown = self.sidebar_columns(width);
-        if self.sidebar_shown == 0 {
-            self.sidebar.focused = false;
-        }
-        self.size = (width - self.sidebar_shown, height);
-        let (mut rows, mut cursor) = self.frame(self.size.0, height);
-        if self.sidebar_shown > 0 {
-            let mut side = self.sidebar_view(self.sidebar_shown - 1, height);
-            if self.sidebar.focused
-                && let Some((column, row)) = take_cursor(&mut side)
-            {
-                cursor = (column as u16, row as u16);
-            } else {
-                cursor.0 += self.sidebar_shown as u16;
-            }
-            for (row, mut left) in rows.iter_mut().zip(side) {
-                left.push(span(" ".repeat((self.sidebar_shown - 1).saturating_sub(line_width(&left))), PLAIN));
-                left.push(span("│", DIM));
-                left.append(row);
-                *row = left;
-            }
-        }
+        self.size = (width, height);
+        let (rows, cursor) = self.frame(width, height);
         for client in &mut self.clients {
             client.draw(rows.clone(), cursor);
         }

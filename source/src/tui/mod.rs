@@ -23,7 +23,6 @@ mod server;
 mod session_panels;
 mod sessions_screen;
 mod settings_panels;
-mod sidebar;
 mod skills;
 mod transcript;
 mod ui_block;
@@ -182,13 +181,6 @@ enum Msg {
     /// Account usage arrived for /account.
     UsageFetched,
     WorktreeRemoved(PathBuf, Result<(), String>),
-    /// The sidebar's sessions on other computers and saved ones, read off the UI thread.
-    Sidebar {
-        remote: Vec<crate::serve::Listed>,
-        saved: Vec<(String, SessionInfo)>,
-    },
-    /// A sidebar action that ran off the UI thread: a server it started here, or why it failed.
-    SidebarDone(Result<Option<u32>, String>),
     /// The footer's git state, read off the UI thread in this cwd, and how long the read took.
     Git(PathBuf, Git, Duration),
     /// The rules of a newly picked ponytail or caveman level finished downloading.
@@ -303,10 +295,6 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 4] = [
             ("Ctrl+O", "expand tool output and thinking"),
             ("Shift+Tab", "cycle thinking level"),
             ("Ctrl+P", "cycle the models pinned with Tab in /model"),
-            ("Ctrl+B", "focus the sessions sidebar, opening it; again to leave it"),
-            ("Ctrl+G", "search every session in the sidebar"),
-            ("Ctrl+Up, Ctrl+Down", "the previous or next session in the sidebar"),
-            (if cfg!(target_os = "macos") { "Option+1..9" } else { "Alt+1..9" }, "the sidebar's first to ninth session"),
             ("PageUp, PageDown", "scroll the transcript"),
             (if cfg!(target_os = "macos") { "Option+Down" } else { "Alt+Down" }, "jump to the latest message"),
             ("Down", "walk the shells and agents pills (Left/Right between them) and workflows, Enter opens one (empty editor)"),
@@ -392,7 +380,7 @@ struct Git {
     main: Option<Worktree>,
     /// Worktrees of this repository besides the one the session runs in.
     others: usize,
-    /// Lines added and removed in tracked files against HEAD, for the sidebar.
+    /// Lines added and removed in tracked files against HEAD, for this session's `Shown`.
     added: u64,
     removed: u64,
 }
@@ -486,10 +474,7 @@ struct App {
     started_by: Option<String>,
     /// The running sessions on this computer that this one started, read again each second.
     started_sessions: Vec<Peer>,
-    sidebar: sidebar::Sidebar,
-    /// Columns the sidebar took in the last frame, its separator included.
-    sidebar_shown: usize,
-    /// This session's row in the sidebars, as last written.
+    /// This session's `Shown`, as last written.
     shown: crate::serve::Shown,
     session_path: Option<String>,
     sessions_dir: PathBuf,
@@ -669,11 +654,7 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
         app.report_to_rex();
         if !app.clients.is_empty() && sessions_read.is_none_or(|read| read.elapsed() >= Duration::from_secs(1)) {
             sessions_read = Some(Instant::now());
-            let live = crate::serve::live(&app.home);
-            if app.sidebar.open {
-                app.refresh_sidebar(&live);
-            }
-            app.started_sessions = live.into_iter().filter(|peer| peer.started_by == app.first_session).collect();
+            app.started_sessions = crate::serve::live(&app.home).into_iter().filter(|peer| peer.started_by == app.first_session).collect();
         }
         app.publish_shown();
         app.draw();
@@ -718,9 +699,7 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
         {
             app.mouse(mouse);
         }
-        // Unattended, git runs only while a turn edits and once after it, for the diff in the sidebars.
-        let diff_moves = app.working.is_some() || app.turn_ended.is_some_and(|ended| ended.elapsed() < DONE_FLASH);
-        if (!app.clients.is_empty() || diff_moves) && app.git_due.is_some_and(|due| Instant::now() >= due) {
+        if !app.clients.is_empty() && app.git_due.is_some_and(|due| Instant::now() >= due) {
             app.git_due = None;
             let (cwd, events) = (app.cwd.clone(), app.events.clone());
             std::thread::spawn(move || {
@@ -760,7 +739,6 @@ impl App {
         let mut recent_prompts: Vec<String> = history::load(&home.join(".agents")).into_iter().map(|entry| entry.prompt).collect();
         recent_prompts.drain(..recent_prompts.len().saturating_sub(100));
         let slash_commands: Vec<(String, String)> = BUILTIN_COMMANDS.iter().map(|(name, _, description)| (name.to_string(), description.to_string())).collect();
-        let sidebar = sidebar::Sidebar { open: settings.sidebar, ..Default::default() };
         let mut app = App {
             entries: Vec::new(),
             editor: Editor::with_history(recent_prompts),
@@ -816,8 +794,6 @@ impl App {
             first_session: agent.first_session.clone(),
             started_by: agent.started_by.clone(),
             started_sessions: Vec::new(),
-            sidebar,
-            sidebar_shown: 0,
             shown: crate::serve::Shown::default(),
             session_path: agent.session.display_path(),
             sessions_dir: agent.sessions_dir.clone(),

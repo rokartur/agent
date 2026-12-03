@@ -25,12 +25,6 @@ The long form of the README's feature list.
 - **You choose how much it does alone**: ask before every change, let a reviewer model approve, or `--yolo`.
 - **Sessions outlive the terminal**: close it mid-turn and the turn finishes anyway. `agent attach` picks the session up again in any terminal, and two terminals on one session see the same screen.
 
-## Many sessions in one terminal
-
-`"sidebar": true` in `~/.agents/settings.json`, or Ctrl+B, shows a sidebar of your sessions: the ones running or saved here and on your other computers, the three newest saved ones per folder. Each row shows whether the session works, waits for your answer, or finished while you were away, its lines added and removed, and how long ago it changed. Sessions you leave keep running.
-
-Ctrl+B moves the keys into the sidebar: Up, Down and Enter switch, `n` starts a session in the folder, `r` renames, `x` twice stops, `/` searches, `h` hides it, Esc goes back. Ctrl+G searches every session, Ctrl+Up and Ctrl+Down step through them, Alt+1 to 9 jump to one, and a click picks a row or a folder's `+`. `sidebar_width` sets its width (32); a terminal under 80 columns plus that hides it.
-
 ## Switch computers with /env
 
 Run a session on another of your computers over Tailscale: its files, its shell, its accounts. No cloud relay, no pairing.

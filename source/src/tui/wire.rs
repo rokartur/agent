@@ -3,7 +3,7 @@
 //! client that loses its connection can reattach, then `{"output": ..}` with terminal bytes, `{"ping": true}` after
 //! `PING_EVERY` without another line, and at the end `{"exit": ..}` with the text to print after leaving the screen,
 //! `{"switch": environment}` when /env moves the terminal to a new session there, `{"attach": pid}` or
-//! `{"goto": {"environment", "session" and/or "cwd", "resume"}}` when /attach or the sidebar moves it to another session, or `{"error": ..}`.
+//! `{"goto": {"environment", "session" and/or "cwd", "resume"}}` when /attach or 0.1.113's sidebar moves it to another session, or `{"error": ..}`.
 //! The terminal's computer may not be the session's, so the server asks the terminal to `{"copy": text}`,
 //! `{"open": url}` or `{"paste_image": true}`; the terminal answers `{"copied": true}`, `{"image": ..}` or
 //! `{"failed": error}`, and sends a dropped image file's bytes in the `image` of its paste. /env asks it to
