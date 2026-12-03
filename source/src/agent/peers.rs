@@ -24,6 +24,7 @@ pub struct Inbox {
 }
 
 /// Another session as its card describes it.
+#[derive(Clone)]
 pub struct Peer {
     pub pid: u32,
     pub session: String,

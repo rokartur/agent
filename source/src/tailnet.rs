@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::agent::peers;
+use crate::agent::{Session, SessionInfo, peers};
 use crate::serve::{self, Listed, Stream};
 use crate::settings::Settings;
 use crate::tui::{PROTOCOL, SILENCE};
@@ -181,6 +181,49 @@ pub fn stop(settings: &Settings, environment: &str, session: &str, by: &str) -> 
     request(settings, environment, body, REQUEST_TIMEOUT).map(|_| ()).map_err(|refusal| too_old(environment, refusal, "sessions another session starts"))
 }
 
+/// The sidebar's stop of session `session` on `environment`, whoever started it.
+pub fn end(settings: &Settings, environment: &str, session: &str) -> Result<(), String> {
+    request(settings, environment, json!({"stop": {"session": session}}), REQUEST_TIMEOUT).map(|_| ())
+}
+
+/// The sidebar's rename of the saved session `session` on `environment`.
+pub fn rename(settings: &Settings, environment: &str, session: &str, name: &str) -> Result<(), String> {
+    request(settings, environment, json!({"rename": {"session": session, "name": name}}), REQUEST_TIMEOUT).map(|_| ())
+}
+
+/// The newest saved sessions on each of the user's other computers that answer, with the computer's name.
+pub fn saved_listing(settings: &Settings) -> Vec<(String, SessionInfo)> {
+    let remote = &environments(settings)[1..];
+    let answers: Vec<(&String, Result<Value, String>)> = std::thread::scope(|scope| {
+        let asked: Vec<_> =
+            remote.iter().map(|environment| (environment, scope.spawn(move || request(settings, environment, json!({"saved": true}), LIST_TIMEOUT).map(|(_, _, reply)| reply)))).collect();
+        asked.into_iter().map(|(environment, answer)| (environment, answer.join().expect("the listing thread"))).collect()
+    });
+    let mut saved = Vec::new();
+    for (environment, answer) in answers {
+        let Ok(reply) = answer else { continue };
+        for session in reply["saved"].as_array().into_iter().flatten() {
+            let text = |key: &str| session[key].as_str().unwrap_or_default().to_string();
+            let Some(id) = session["session"].as_str() else { continue };
+            let modified = std::time::UNIX_EPOCH + Duration::from_millis(session["modified"].as_u64().unwrap_or(0));
+            let info = SessionInfo {
+                id: id.into(),
+                cwd: text("cwd"),
+                name: session["name"].as_str().map(String::from),
+                title: text("title"),
+                turns: 0,
+                modified,
+                parent: None,
+                prompt: String::new(),
+                model: None,
+                effort: None,
+            };
+            saved.push((environment.clone(), info));
+        }
+    }
+    saved
+}
+
 /// Copies `dir` to `environment` when it is missing there and lies in a git project, except from Windows.
 fn copy_missing_project(settings: &Settings, environment: &str, dir: &Path) -> Result<(), String> {
     let (_, _, listed) = request(settings, environment, json!({"list": true, "cwd": dir}), LIST_TIMEOUT)?;
@@ -336,6 +379,7 @@ fn entry(environment: &str, session: &Value, reachable: bool) -> Option<Listed> 
         busy: session["busy"].as_bool().unwrap_or(false),
         reachable,
         started_by: text("started_by"),
+        shown: serve::Shown::from_json(&session["shown"]),
     })
 }
 
@@ -504,13 +548,21 @@ fn answer(home: &Path, device: &str, request: &Value) -> Result<Answer, String> 
         return Err(format!("This computer runs agent v{VERSION}, which cannot talk to agent v{}.", request["version"].as_str().unwrap_or("unknown")));
     }
     if request["list"] == true {
-        let sessions: Vec<Value> =
-            serve::live(home).into_iter().map(|peer| json!({"session": peer.session, "title": peer.title, "cwd": peer.cwd, "busy": peer.busy, "started_by": peer.started_by})).collect();
+        let sessions: Vec<Value> = serve::live(home)
+            .into_iter()
+            .map(|peer| json!({"session": peer.session, "title": peer.title, "cwd": peer.cwd, "busy": peer.busy, "started_by": peer.started_by, "shown": serve::shown(home, peer.pid).to_json()}))
+            .collect();
         let mut listed = json!({"sessions": sessions, "load": load()});
         if let Some(cwd) = request["cwd"].as_str() {
             listed["has_cwd"] = json!(usable_cwd(Path::new(cwd)));
         }
         return Ok(Answer::Reply(listed));
+    }
+    if request["saved"] == true {
+        return Ok(Answer::Reply(json!({"saved": saved_here(home)})));
+    }
+    if request["rename"].is_object() {
+        return rename_here(home, &request["rename"]).map(Answer::Reply);
     }
     if let Some(prefix) = request["attach"].as_str() {
         let peer = serve::find(home, prefix)?.ok_or_else(|| format!("No session {prefix} runs here."))?;
@@ -565,12 +617,40 @@ fn session_here(home: &Path, device: &str, session: &Value) -> Result<Value, Str
     Ok(json!({"ok": true, "session": peer.session, "cwd": peer.cwd}))
 }
 
-/// A TaskStop from session `by` on `device`, for a session here that it started.
+/// A TaskStop from session `by` on `device`, for a session here that it started, or without `by` the sidebar's stop
+/// of any session here: only the owner's devices get this far, and they could attach and quit it anyway.
 fn stop_here(home: &Path, device: &str, stop: &Value) -> Result<Value, String> {
     let session = stop["session"].as_str().filter(|session| !session.is_empty()).ok_or("The stop names no session.")?;
-    let by = stop["by"].as_str().filter(|by| !by.is_empty()).ok_or("The stop names no starting session.")?;
-    let peer = serve::find_managed(home, session, &format!("{device}:{by}"))?;
+    let peer = match stop["by"].as_str() {
+        Some("") => return Err("The stop names no starting session.".into()),
+        Some(by) => serve::find_managed(home, session, &format!("{device}:{by}"))?,
+        None => serve::find(home, session)?.ok_or_else(|| format!("No session {session} runs here."))?,
+    };
     serve::stop(home, peer.pid)?;
+    Ok(json!({"ok": true}))
+}
+
+/// The newest saved sessions here that no server runs, for the sidebars on the owner's other computers.
+fn saved_here(home: &Path) -> Vec<Value> {
+    let running: Vec<String> = serve::live(home).into_iter().map(|peer| peer.session).collect();
+    // shortcut: the newest 200 only, so the reply stays small every 10 s; page through them once someone has more.
+    let saved = Session::list(&home.join(".agents/sessions")).into_iter().filter(|info| !running.contains(&info.id)).take(200);
+    saved
+        .map(|info| {
+            let modified = info.modified.duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64);
+            json!({"session": info.id, "cwd": info.cwd, "name": info.name, "title": info.title, "modified": modified})
+        })
+        .collect()
+}
+
+fn rename_here(home: &Path, rename: &Value) -> Result<Value, String> {
+    let session = rename["session"].as_str().unwrap_or_default();
+    let name = rename["name"].as_str().filter(|name| !name.trim().is_empty()).ok_or("The rename names no name.")?;
+    // The id becomes a file name.
+    if session.is_empty() || !session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(format!("{session:?} is no session id."));
+    }
+    Session::rename_at(home.join(".agents/sessions").join(format!("{session}.jsonl")), name)?;
     Ok(json!({"ok": true}))
 }
 
@@ -742,6 +822,12 @@ fn owned_by(whois: &Value, owner: u64) -> Result<(), String> {
     }
 }
 
+/// This computer's name on the tailnet, the first label of its MagicDNS name, as the other computers name it.
+pub fn own_name() -> Option<String> {
+    let status = tailscale(&["status", "--json"]).ok()?;
+    status["Self"]["DNSName"].as_str()?.split('.').next().filter(|name| !name.is_empty()).map(String::from)
+}
+
 fn tailscale(args: &[&str]) -> Result<Value, String> {
     let program = if crate::process::installed("tailscale") || !Path::new(MACOS_APP_CLI).exists() { "tailscale" } else { MACOS_APP_CLI };
     // Without TERM, as under launchd, the app's binary starts its GUI instead unless TAILSCALE_BE_CLI is set.
@@ -874,6 +960,8 @@ mod tests {
         std::fs::write(serve::socket(&home, parent), "").unwrap();
         let stop = |device: &str, by: &str| answer(&home, device, &json!({"protocol": PROTOCOL, "stop": {"session": "abc", "by": by}})).err().unwrap();
         assert_eq!(stop("laptop", ""), "The stop names no starting session.");
+        let sidebar_stop = answer(&home, "desktop", &json!({"protocol": PROTOCOL, "stop": {"session": "abc"}})).err().unwrap();
+        assert!(sidebar_stop.starts_with("Cannot reach session server"), "without a starter any of the owner's devices stops it: {sidebar_stop}");
         for (device, by) in [("laptop", "other"), ("desktop", "def456")] {
             assert_eq!(stop(device, by), "Session abc123 was not started by this session, so TaskStop leaves it alone.", "{device}:{by}");
         }
@@ -1037,8 +1125,34 @@ mod tests {
         settings.tailnet_port = 1;
         std::fs::write(home.join(".agents/environments.json"), json!({"127.0.0.1": [{"session": "abc", "title": "t", "cwd": "/p", "busy": true}]}).to_string()).unwrap();
         let (listed, failures) = listing_of(&home, &settings, &settings.environments);
-        assert_eq!(listed, [Listed { environment: "127.0.0.1".into(), session: "abc".into(), title: "t".into(), cwd: "/p".into(), busy: true, reachable: false, started_by: String::new() }]);
+        assert_eq!(
+            listed,
+            [Listed {
+                environment: "127.0.0.1".into(),
+                session: "abc".into(),
+                title: "t".into(),
+                cwd: "/p".into(),
+                busy: true,
+                reachable: false,
+                started_by: String::new(),
+                shown: Default::default()
+            }]
+        );
         assert_eq!(failures.len(), 1);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_rename_from_another_computer_names_only_a_saved_session_by_a_plain_id() {
+        let home = std::env::temp_dir().join(format!("agent-tailnet-rename-{}", std::process::id()));
+        let dir = home.join(".agents/sessions");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ab-12.jsonl"), "").unwrap();
+        assert!(rename_here(&home, &json!({"session": "../ab-12", "name": "x"})).is_err());
+        assert!(rename_here(&home, &json!({"session": "missing", "name": "x"})).is_err(), "no file is created");
+        assert!(!dir.join("missing.jsonl").exists());
+        assert_eq!(rename_here(&home, &json!({"session": "ab-12", "name": "fix login"})), Ok(json!({"ok": true})));
+        assert!(std::fs::read_to_string(dir.join("ab-12.jsonl")).unwrap().contains("fix login"));
         std::fs::remove_dir_all(&home).unwrap();
     }
 
