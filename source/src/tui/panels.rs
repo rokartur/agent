@@ -164,11 +164,13 @@ pub(super) enum Panel {
         files: Vec<FileChange>,
         index: usize,
     },
-    /// Every saved session as a tree, filling the screen; ← on an empty prompt opens it. `index` counts the rows `filter` shows.
+    /// Every saved session as a tree, filling the screen; ← on an empty prompt opens it. Today's unless `search` is set;
+    /// `index` counts the rows `visible` gives.
     Sessions {
         filter: usize,
         index: usize,
         rows: Vec<SessionRow>,
+        search: Option<String>,
     },
     /// One /changes file's diff filling the screen; Esc goes back to the list.
     Diff {

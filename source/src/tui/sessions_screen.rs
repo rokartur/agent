@@ -1,3 +1,4 @@
+use super::render::CURSOR;
 use super::*;
 use crate::serve::{Shown, State};
 
@@ -98,6 +99,49 @@ pub(super) struct SessionRow {
     pub(super) detail: String,
     /// The session the user last left, to return to.
     pub(super) left: bool,
+    /// Changed today, running, or the one just left: shown without a search.
+    pub(super) recent: bool,
+}
+
+/// The rows the screen lists: whole trees with a recent row, or with `search` set every tree with a row whose title,
+/// prompt, folder or id holds it; then only the rows of activity `FILTERS[filter]`.
+pub(super) fn visible<'a>(rows: &'a [SessionRow], filter: usize, search: Option<&str>) -> Vec<&'a SessionRow> {
+    let query = search.map(str::to_lowercase);
+    let wanted = |row: &&SessionRow| match &query {
+        None => row.recent,
+        Some(query) => [&row.title, &row.prompt, &row.cwd, &row.id].iter().any(|text| text.to_lowercase().contains(query.as_str())),
+    };
+    let mut shown = Vec::new();
+    let mut start = 0;
+    for end in 1..=rows.len() {
+        if end < rows.len() && rows[end].depth > 0 {
+            continue;
+        }
+        let tree = &rows[start..end];
+        if tree.iter().any(|row| wanted(&row)) {
+            shown.extend(tree.iter().filter(|row| FILTERS[filter].is_none_or(|activity| row.activity == activity)));
+        }
+        start = end;
+    }
+    shown
+}
+
+/// Local midnight, for what "today" lists.
+fn start_of_today() -> SystemTime {
+    let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
+    let seconds = now as libc::time_t;
+    // SAFETY: tm is plain data, filled by the call from a valid time_t.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    #[cfg(unix)]
+    unsafe {
+        libc::localtime_r(&seconds, &mut tm)
+    };
+    #[cfg(windows)]
+    unsafe {
+        libc::localtime_s(&mut tm, &seconds)
+    };
+    let into_day = (tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec) as u64;
+    std::time::UNIX_EPOCH + Duration::from_secs(now.saturating_sub(into_day))
 }
 
 /// Every saved session as a tree: grouped by folder, newest first, each followed by the sessions it started and its subagents.
@@ -118,11 +162,12 @@ pub(super) fn session_rows(saved: &[SessionInfo], live: &[(Peer, Shown)], curren
             folders.push(&info.cwd);
         }
     }
+    let today = start_of_today();
     let mut rows = Vec::new();
     for folder in folders {
         for (index, info) in saved.iter().enumerate() {
             if parents[index].is_none() && info.cwd == folder {
-                push_tree(&mut rows, saved, &parents, index, 0, &Open::Here, live, current, current_shown, runs);
+                push_tree(&mut rows, saved, &parents, index, 0, &Open::Here, live, current, current_shown, runs, today);
             }
         }
     }
@@ -141,6 +186,7 @@ fn push_tree(
     current: &str,
     current_shown: &Shown,
     runs: &[Arc<Run>],
+    today: SystemTime,
 ) {
     let info = &saved[index];
     let run = runs.iter().find(|run| run.state.lock().unwrap().session.as_deref().is_some_and(|path| Path::new(path).file_stem().is_some_and(|stem| *stem == *info.id)));
@@ -173,11 +219,12 @@ fn push_tree(
         model: info.model.as_deref().map(printable),
         effort: info.effort.as_deref().map(printable),
         left: false,
+        recent: info.modified >= today || activity != Activity::Inactive,
         detail: shown.filter(|_| matches!(activity, Activity::NeedsYou | Activity::Background)).map_or_else(String::new, |shown| printable(&shown.detail)),
     });
     for child in 0..saved.len() {
         if parents[child].as_deref() == Some(info.id.as_str()) {
-            push_tree(rows, saved, parents, child, depth + 1, &open, live, current, current_shown, runs);
+            push_tree(rows, saved, parents, child, depth + 1, &open, live, current, current_shown, runs, today);
         }
     }
 }
@@ -197,10 +244,12 @@ impl App {
         let left = std::fs::read_to_string(self.sessions_dir.join(LEFT_FILE)).unwrap_or_default();
         for row in rows.iter_mut().filter(|row| row.id == left.trim() && row.id != self.session_id) {
             row.left = true;
+            row.recent = true;
         }
+        let shown = visible(&rows, 0, None);
         // A fresh session has no row yet, so the cursor starts on the one just left.
-        let index = rows.iter().position(|row| row.id == self.session_id).or_else(|| rows.iter().position(|row| row.left)).unwrap_or(0);
-        self.panel = Some(Panel::Sessions { filter: 0, index, rows });
+        let index = shown.iter().position(|row| row.id == self.session_id).or_else(|| shown.iter().position(|row| row.left)).unwrap_or(0);
+        self.panel = Some(Panel::Sessions { filter: 0, index, rows, search: None });
     }
 
     /// Saves this session as the one the user left, for the sessions screen to mark; an empty session is not worth returning to.
@@ -237,16 +286,34 @@ impl App {
         }
     }
     pub(super) fn sessions_key(&mut self, code: KeyCode) {
-        let Some(Panel::Sessions { filter, index, rows }) = self.panel.as_mut() else { unreachable!("panel_key checks the panel") };
-        let shown = rows.iter().filter(|row| FILTERS[*filter].is_none_or(|wanted| row.activity == wanted)).count();
+        let Some(Panel::Sessions { filter, index, rows, search }) = self.panel.as_mut() else { unreachable!("panel_key checks the panel") };
+        let shown = visible(rows, *filter, search.as_deref());
+        let count = shown.len();
+        let selected = shown.get(*index).map(|row| (PathBuf::from(&row.cwd), row.open.clone()));
+        // While searching, keys type the query and Esc goes back to today.
+        let next_search = match (code, search.as_deref()) {
+            (KeyCode::Char('/'), None) => Some(Some(String::new())),
+            (KeyCode::Char(c), Some(query)) => Some(Some(format!("{query}{c}"))),
+            (KeyCode::Backspace, Some(query)) => {
+                let mut query = query.to_string();
+                query.pop();
+                Some(Some(query))
+            }
+            (KeyCode::Esc, Some(_)) => Some(None),
+            _ => None,
+        };
+        if let Some(next) = next_search {
+            (*search, *index) = (next, 0);
+            return;
+        }
         match code {
             KeyCode::Esc | KeyCode::Right => self.panel = None,
             KeyCode::Up => *index = index.saturating_sub(1),
-            KeyCode::Down => *index = (*index + 1).min(shown.saturating_sub(1)),
+            KeyCode::Down => *index = (*index + 1).min(count.saturating_sub(1)),
             KeyCode::Tab => (*filter, *index) = ((*filter + 1) % FILTERS.len(), 0),
             KeyCode::BackTab => (*filter, *index) = ((*filter + FILTERS.len() - 1) % FILTERS.len(), 0),
             KeyCode::Char('n') => {
-                let folder = rows.iter().filter(|row| FILTERS[*filter].is_none_or(|wanted| row.activity == wanted)).nth(*index).map(|row| PathBuf::from(&row.cwd));
+                let folder = selected.map(|(folder, _)| folder);
                 self.panel = None;
                 self.remember_left();
                 self.submit("/clear".into(), false);
@@ -255,8 +322,8 @@ impl App {
                     self.start(Command::Worktree(folder));
                 }
             }
-            KeyCode::Enter if shown > 0 => {
-                let open = rows.iter().filter(|row| FILTERS[*filter].is_none_or(|wanted| row.activity == wanted)).nth(*index).expect("index stays below shown").open.clone();
+            KeyCode::Enter => {
+                let Some((_, open)) = selected else { return };
                 self.panel = None;
                 if !matches!(open, Open::Here) {
                     self.remember_left();
@@ -274,10 +341,10 @@ impl App {
 
     /// The sessions screen: filter tabs with counts, then the session tree by folder with status and age, the selected row on a band.
     pub(super) fn sessions_view(&self, width: usize, height: usize) -> Vec<Line> {
-        let Some(Panel::Sessions { filter, index, rows }) = &self.panel else { unreachable!("frame checks the panel") };
+        let Some(Panel::Sessions { filter, index, rows, search }) = &self.panel else { unreachable!("frame checks the panel") };
         let mut tabs = Vec::new();
         for (tab, wanted) in FILTERS.iter().enumerate() {
-            let count = rows.iter().filter(|row| wanted.is_none_or(|wanted| row.activity == wanted)).count();
+            let count = visible(rows, tab, search.as_deref()).len();
             let label = match wanted {
                 Some(activity) => format!("{} {} {count}", activity.glyph(), activity.label()),
                 None => format!("All {count}"),
@@ -289,7 +356,11 @@ impl App {
             });
             tabs.push(span("  ", PLAIN));
         }
-        let mut lines = vec![vec![span("Sessions", BRIGHT.bold())], overlay_right(&tabs, vec![span("tab", BRIGHT.bold()), span(" filter", MUTED)], width), vec![span("─".repeat(width), DIM)]];
+        let heading = match search {
+            Some(query) => vec![span("Sessions", BRIGHT.bold()), span("  / ", DIM), span(format!("{query}{CURSOR}"), BRIGHT)],
+            None => vec![span("Sessions", BRIGHT.bold()), span("  today", MUTED)],
+        };
+        let mut lines = vec![heading, overlay_right(&tabs, vec![span("tab", BRIGHT.bold()), span(" filter", MUTED)], width), vec![span("─".repeat(width), DIM)]];
         // The details pane opens right of the list from 100 columns: " │ " and 40% of the width.
         let list_width = if width >= 100 { width * 3 / 5 } else { width };
         let (status_width, age_width) = (15, 9);
@@ -300,11 +371,11 @@ impl App {
         let mut selected_row = None;
         let mut folder = None;
         let home = self.home.display().to_string();
-        let shown = rows.iter().filter(|row| FILTERS[*filter].is_none_or(|wanted| row.activity == wanted));
-        for (position, row) in shown.enumerate() {
+        let shown = visible(rows, *filter, search.as_deref());
+        for (position, row) in shown.iter().enumerate() {
             if row.depth == 0 && folder != Some(&row.cwd) {
                 folder = Some(&row.cwd);
-                let count = rows.iter().filter(|other| other.depth == 0 && other.cwd == row.cwd).count();
+                let count = shown.iter().filter(|other| other.depth == 0 && other.cwd == row.cwd).count();
                 body.push(vec![span(row.cwd.replacen(&home, "~", 1), MUTED), span(format!("  {count}"), DIM)]);
             }
             let branch = if row.depth == 0 { String::new() } else { format!("{}└ ", "  ".repeat(row.depth - 1)) };
@@ -352,7 +423,7 @@ impl App {
             }
         }
         if body.is_empty() {
-            body.push(vec![span("  No sessions.", MUTED)]);
+            body.push(vec![span(if search.is_some() { "  No sessions match." } else { "  No sessions today. / searches all of them." }, MUTED)]);
         }
         let room = height.saturating_sub(lines.len() + 2);
         let first = selected_end.saturating_sub(room);
@@ -367,7 +438,14 @@ impl App {
                 line.extend(detail);
             }
         }
-        lines.push(vec![span("↑↓ move     enter open     n new     tab filter     esc back", MUTED)]);
+        lines.push(vec![span(
+            if search.is_some() {
+                "type a title, prompt or folder     enter open     tab filter     esc today"
+            } else {
+                "↑↓ move     enter open     n new     / search all     tab filter     esc back"
+            },
+            MUTED,
+        )]);
         lines
     }
 }
@@ -440,6 +518,25 @@ mod tests {
         assert!(matches!(rows[1].open, Open::Attach(7)), "another session's subagent opens that session");
         assert!(matches!(rows[3].open, Open::Here));
         assert!(matches!(&rows[4].open, Open::Resume(id) if id == "b"));
+    }
+
+    #[test]
+    fn the_screen_lists_todays_and_running_trees_and_a_search_reaches_every_session_by_folder() {
+        let today = |id: &str, cwd: &str, parent: Option<&str>| SessionInfo { modified: SystemTime::now(), ..info(id, cwd, parent) };
+        let saved = [
+            today("fresh", "/one", None),
+            info("old", "/one", None),
+            info("old-sub", "/one", Some("old")),
+            info("running", "/two", None),
+            info("older", "/three", None),
+            today("today-sub", "/two", Some("running")),
+        ];
+        let rows = session_rows(&saved, &[peer("running", true, "")], "", &Shown::default(), &[]);
+        let ids = |search: Option<&str>| visible(&rows, 0, search).iter().map(|row| row.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(ids(None), ["fresh", "running", "today-sub"], "older days stay out unless running");
+        assert_eq!(ids(Some("")), ["fresh", "old", "old-sub", "running", "today-sub", "older"], "an empty search lists every session");
+        assert_eq!(ids(Some("THREE")), ["older"], "a search matches the folder");
+        assert_eq!(visible(&rows, 1, None).iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["running"], "the Working tab inside today");
     }
 
     #[test]
