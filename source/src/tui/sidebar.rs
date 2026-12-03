@@ -63,7 +63,7 @@ pub(super) fn rows(local: &[(Peer, Shown)], remote: &[Listed], saved: &[(String,
     let mut items = Vec::new();
     for (peer, shown) in local {
         let title = name_of(&peer.session).filter(|name| !name.is_empty()).unwrap_or_else(|| peer.title.clone());
-        items.push(SessionRow { environment: LOCAL.into(), id: peer.session.clone(), title, cwd: peer.cwd.clone(), pid: Some(peer.pid), shown: Some(*shown), reachable: true, at: shown.since });
+        items.push(SessionRow { environment: LOCAL.into(), id: peer.session.clone(), title, cwd: peer.cwd.clone(), pid: Some(peer.pid), shown: Some(shown.clone()), reachable: true, at: shown.since });
     }
     for listed in remote {
         items.push(SessionRow {
@@ -72,7 +72,7 @@ pub(super) fn rows(local: &[(Peer, Shown)], remote: &[Listed], saved: &[(String,
             title: listed.title.clone(),
             cwd: listed.cwd.clone(),
             pid: None,
-            shown: Some(listed.shown),
+            shown: Some(listed.shown.clone()),
             reachable: listed.reachable,
             at: listed.shown.since,
         });
@@ -177,7 +177,7 @@ impl App {
             first_session: self.first_session.clone(),
             socket: PathBuf::new(),
         };
-        self.sidebar.local.push((here, self.shown));
+        self.sidebar.local.push((here, self.shown.clone()));
         if self.sidebar.slow_read.is_some_and(|read| read.elapsed() < SLOW_REFRESH) {
             return;
         }
@@ -249,6 +249,7 @@ impl App {
                     Some(_) if !item.reachable => ("○", DIM),
                     Some(Shown { state: State::Waiting, .. }) => ("?", WARN),
                     Some(Shown { state: State::Working, .. }) => ("●", WARN),
+                    Some(Shown { state: State::Background, .. }) => ("◐", WARN),
                     Some(Shown { unseen: true, .. }) => ("●", SYSTEM),
                     Some(_) => ("●", OK),
                 };
@@ -265,7 +266,7 @@ impl App {
                     MUTED
                 };
                 let mut right = Vec::new();
-                if let Some(shown) = item.shown.filter(|shown| shown.added + shown.removed > 0) {
+                if let Some(shown) = item.shown.as_ref().filter(|shown| shown.added + shown.removed > 0) {
                     right.push(span(format!("+{}", shown.added), OK));
                     right.push(span(format!(" -{} ", shown.removed), ERROR));
                 }
@@ -509,24 +510,27 @@ impl App {
 
     /// What this session's row shows in every sidebar, written when it changes.
     pub(super) fn publish_shown(&mut self) {
-        let state = if matches!(self.panel, Some(Panel::Permission { .. } | Panel::Ask(_))) {
-            State::Waiting
-        } else if self.working.is_some() {
-            State::Working
-        } else {
-            State::Ready
+        let (state, detail) = match &self.panel {
+            // Not request.detail: the command can carry a token, and Shown travels to the other computers.
+            Some(Panel::Permission { request, .. }) => (State::Waiting, request.question.to_string()),
+            Some(Panel::Ask(ask)) => (State::Waiting, ask.first_question().to_string()),
+            _ if self.working.is_some() => (State::Working, String::new()),
+            _ => match self.background_task() {
+                Some(task) => (State::Background, task),
+                None => (State::Ready, String::new()),
+            },
         };
-        let last = self.shown;
+        let last = &self.shown;
         let seen = self.clients.iter().any(|client| client.focused != Some(false));
         let unseen = match (last.state, state) {
-            (State::Working | State::Waiting, State::Ready) => !seen,
+            (State::Working | State::Waiting, State::Ready | State::Background) => !seen,
             _ => last.unseen && !seen,
         };
         let since = if state == last.state && last.since > 0 { last.since } else { now_ms() };
-        let shown = Shown { state, unseen, added: self.git.added, removed: self.git.removed, since };
-        if shown != last {
+        let shown = Shown { state, detail, unseen, added: self.git.added, removed: self.git.removed, since };
+        if shown != *last {
+            crate::serve::write_shown(&self.home, &shown);
             self.shown = shown;
-            crate::serve::write_shown(&self.home, shown);
         }
     }
 }
@@ -594,7 +598,7 @@ mod tests {
         let rows = rows(&[running("l1", "/a")], &[remote], &saved, &HashSet::new(), None);
         assert_eq!(names(&rows), ["# local", "> /a", "l1", "l2", "# studio", "> /a", "r1", "> /b", "r2"]);
         let Row::Session(r2) = &rows[8] else { panic!() };
-        assert_eq!((r2.environment.as_str(), r2.shown), ("studio", None), "a saved session there resumes there");
+        assert_eq!((r2.environment.as_str(), r2.shown.clone()), ("studio", None), "a saved session there resumes there");
     }
 
     #[test]
