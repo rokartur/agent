@@ -69,8 +69,6 @@
     },
     "notifications": { "type": "boolean", "default": true },
     "progress_bar": { "type": "boolean", "default": true, "description": "Show the terminal's busy indicator (OSC 9;4) while the agent works." },
-    "sidebar": { "type": "boolean", "default": false, "description": "Show the sessions sidebar: every running and recent session, grouped by computer and folder. Ctrl+B focuses it, Ctrl+G searches it." },
-    "sidebar_width": { "type": "integer", "minimum": 20, "maximum": 80, "default": 32, "description": "Columns the sessions sidebar takes. It hides while the terminal is narrower than this plus 80." },
     "scroll_lines": { "type": "integer", "minimum": 1, "default": 3 },
     "menu_rows": { "type": "integer", "minimum": 1, "default": 6 },
     "copy_on_select": { "type": "boolean", "default": true },

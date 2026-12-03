@@ -144,10 +144,6 @@ _Avoid_: Server, remote, target
 A host as the TUI offers it when starting a session: `local`, a computer named in settings, or one of the user's computers found online on the tailnet, by its Tailscale name.
 _Avoid_: Machine, remote, target
 
-**Sidebar**:
-The column left of a session that lists the sessions running on this host and on the user's other computers, and the recent saved ones, by computer and folder, each with its live state. Picking one attaches the terminal to it.
-_Avoid_: Session list, tabs, switcher
-
 **Listener**:
 `agent serve --tailnet`: the one process on a host that accepts its owner's other computers over Tailscale and hands each connection to a session server there.
 _Avoid_: Daemon, gateway, relay

@@ -25,7 +25,7 @@ pub enum Ending {
     Switch(String),
     /// /attach picked another running session, by its server's pid on the same computer as this one.
     Attach(u32),
-    /// The sidebar picked a session on another computer than the session's, which names that computer
+    /// 0.1.113's sidebar picked a session on another computer than the session's, which names that computer
     /// `environment`. `from` is the server this terminal showed, to return to when the other one cannot be reached.
     Goto { environment: String, target: Target, from: Option<u32> },
     /// The connection closed, failed or went silent with no goodbye: the server crashed or dropped this terminal for
