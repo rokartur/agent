@@ -183,9 +183,16 @@ enum Msg {
     /// Account usage arrived for /account.
     UsageFetched,
     WorktreeRemoved(PathBuf, Result<(), String>),
-    /// The footer's git state, read off the UI thread in this cwd, the git sidebar's checkouts while it is open, and
-    /// how long the read took.
-    Git(PathBuf, Git, Option<Vec<git_sidebar::Checkout>>, Duration),
+    /// The footer's git state, read off the UI thread in this cwd, and how long the read took.
+    Git(PathBuf, Git, Duration),
+    /// The git sidebar's checkouts, read off the UI thread in this cwd, and how long the read took.
+    GitSidebar(PathBuf, Vec<git_sidebar::Checkout>, Duration),
+    /// A diff the git sidebar asked for, with its lines drawn off the UI thread.
+    GitDiff {
+        checkout: PathBuf,
+        change: FileChange,
+        lines: Vec<Line>,
+    },
     /// The rules of a newly picked ponytail or caveman level finished downloading.
     ModesFetched(Result<(), String>),
     /// A plugin set its status or exited: redraw the footer and /plugins.
@@ -707,12 +714,20 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
         }
         if !app.clients.is_empty() && app.git_due.is_some_and(|due| Instant::now() >= due) {
             app.git_due = None;
-            let (cwd, events, sidebar) = (app.cwd.clone(), app.events.clone(), app.git_sidebar.open);
+            let (cwd, events) = (app.cwd.clone(), app.events.clone());
             std::thread::spawn(move || {
                 let started = Instant::now();
                 let git = git_info(&cwd);
-                let checkouts = sidebar.then(|| git_sidebar::read_checkouts(&cwd));
-                let _ = events.send(Msg::Git(cwd, git, checkouts, started.elapsed()));
+                let _ = events.send(Msg::Git(cwd, git, started.elapsed()));
+            });
+        }
+        if !app.clients.is_empty() && app.git_sidebar.due.is_some_and(|due| Instant::now() >= due) {
+            app.git_sidebar.due = None;
+            let (cwd, events) = (app.cwd.clone(), app.events.clone());
+            std::thread::spawn(move || {
+                let started = Instant::now();
+                let checkouts = git_sidebar::read_checkouts(&cwd);
+                let _ = events.send(Msg::GitSidebar(cwd, checkouts, started.elapsed()));
             });
         }
         if app.hint.as_ref().is_some_and(|(_, at)| at.elapsed() > HINT_LIFETIME) {
