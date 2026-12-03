@@ -23,6 +23,7 @@ The long form of the README's feature list.
 - **It shows pages**: when a report, chart, form or a choice between UI mocks reads better in a browser, the `Page` tool opens it there. When the call waits, a form or a mock pick answers back to the agent. Pages are served only to you and cannot load anything from the network.
 - **It draws in the terminal**: for a quick look, a reply can hold a `ui` block of JSON that the terminal draws in place: stats, progress bars, stacked column and bar charts and Markdown, side by side or stacked.
 - **You choose how much it does alone**: ask before every change, let a reviewer model approve, or `--yolo`.
+- **Every change in view**: `/git` opens a column right of the session with each repository in the folder and up to two levels below it, each of their worktrees, and the files changed in each against HEAD, by you or by the agent. Up and Down walk the files, Enter shows a diff with old and new line numbers, highlighted by language, that follows the selection, Enter on a repository folds it, Esc gives the keys back, `q` closes it. It needs a terminal 113 columns wide.
 - **Sessions outlive the terminal**: close it mid-turn and the turn finishes anyway. `agent attach` picks the session up again in any terminal, and two terminals on one session see the same screen.
 
 ## Switch computers with /env

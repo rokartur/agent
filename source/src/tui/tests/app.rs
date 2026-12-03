@@ -122,7 +122,7 @@ fn the_mouse_over_a_full_screen_view_leaves_the_hidden_transcript_alone() {
     std::fs::create_dir_all(&home).unwrap();
     let mut app = test_app(&home);
     let wheel = MouseEvent { kind: MouseEventKind::ScrollUp, row: 0, column: 0, modifiers: KeyModifiers::NONE };
-    app.panel = Some(Panel::Diff { files: Vec::new(), index: 0, scroll: 0 });
+    app.panel = Some(Panel::Diff { files: Vec::new(), index: 0, scroll: 0, lines: Vec::new() });
     app.mouse(wheel);
     app.panel = Some(Panel::Terminal { index: 0, scroll: 0, loaded: None, lines: Vec::new() });
     app.mouse(wheel);
@@ -783,4 +783,42 @@ fn the_slash_menu_names_skills_skill_colon_name_at_the_start_and_mid_text() {
     assert_eq!(names(&app), ["skill:code-review"]);
     app.accept_skill("skill:code-review");
     assert_eq!(app.editor.text(), "/skill:code-review fix the bug ");
+}
+
+#[test]
+fn slash_git_opens_a_sidebar_that_takes_the_keys_and_shows_a_file_diff() {
+    let home = std::env::temp_dir().join(format!("agent-tui-git-sidebar-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let key = |app: &mut App, code: KeyCode| app.key(KeyEvent::new(code, KeyModifiers::NONE));
+
+    assert_eq!(app.git_sidebar_columns(200), 0);
+    app.submit("/git".into(), false);
+    assert!(app.git_sidebar.open && app.git_sidebar.focused);
+    assert_eq!(app.git_sidebar_columns(200), 33);
+    assert_eq!(app.git_sidebar_columns(100), 0, "a narrow terminal keeps its columns for the session");
+
+    let file = git_sidebar::Changed { path: "src/main.rs".into(), status: " M".into(), lines: Some((4, 1)) };
+    let checkout = |branch: &str, files: Vec<git_sidebar::Changed>| git_sidebar::Checkout { repo: "app".into(), branch: branch.into(), path: home.clone(), linked: branch != "main", files };
+    app.git_sidebar_read(vec![checkout("main", vec![file]), checkout("feat", Vec::new())]);
+    let lines: Vec<String> = app.git_sidebar_view(6).iter().map(text).collect();
+    assert!(lines[1].contains("app main") && lines[1].trim_end().ends_with('1'), "{lines:?}");
+    assert!(lines[2].contains("M src/main.rs") && lines[2].contains("+4 -1"), "{lines:?}");
+    assert!(lines[3].contains("app feat") && lines[3].contains("clean"), "{lines:?}");
+
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Enter);
+    assert!(matches!(&app.panel, Some(Panel::Diff { files, .. }) if files[0].path == "src/main.rs"));
+    key(&mut app, KeyCode::Esc);
+    assert!(app.panel.is_none() && app.git_sidebar.focused, "Esc closes the diff first");
+    key(&mut app, KeyCode::Up);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.git_sidebar_view(6).iter().map(text).filter(|line| line.contains("src/main.rs")).count(), 0, "Enter folds a checkout");
+    key(&mut app, KeyCode::Esc);
+    assert!(!app.git_sidebar.focused && app.git_sidebar.open);
+    key(&mut app, KeyCode::Char('q'));
+    assert_eq!(app.editor.text(), "q", "an unfocused sidebar leaves the keys to the editor");
+    app.submit("/git".into(), false);
+    key(&mut app, KeyCode::Char('q'));
+    assert!(!app.git_sidebar.open);
 }

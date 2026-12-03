@@ -169,7 +169,8 @@ impl App {
             KeyCode::Down => *index = (*index + 1).min(files.len() - 1),
             KeyCode::Enter => {
                 let (files, index) = (std::mem::take(files), *index);
-                self.panel = Some(Panel::Diff { files, index, scroll: DIFF_TOP });
+                let lines = diff::diff_lines(&files[index]);
+                self.panel = Some(Panel::Diff { files, index, scroll: DIFF_TOP, lines });
             }
             _ => {}
         }

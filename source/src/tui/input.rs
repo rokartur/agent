@@ -192,6 +192,10 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        if self.git_sidebar.focused && !matches!(self.panel, Some(Panel::Permission { .. } | Panel::Ask(_))) {
+            self.git_sidebar_key(key);
+            return;
+        }
         if self.panel.is_some() {
             self.panel_key(key);
             return;

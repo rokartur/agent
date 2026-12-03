@@ -49,6 +49,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("usage", MidTurn::Runs, "Show token usage, cost and subscription limits"),
     ("history", MidTurn::Runs, "Search previous prompts"),
     ("changes", MidTurn::Waits, "List files changed in this session and show their diffs"),
+    ("git", MidTurn::Runs, "Show a sidebar of every repository and worktree here and their uncommitted changes"),
     ("skill-usage", MidTurn::Runs, "Show how often each skill was used, least used first"),
     ("rtk", MidTurn::Runs, "Show rtk token savings"),
     ("tasks", MidTurn::Runs, "Show background shells, subagent runs and scheduled tasks"),
@@ -218,6 +219,7 @@ impl App {
             "reload" => self.reload(),
             "mcp" => self.panel = Some(Panel::Mcp { index: 0, confirm: false }),
             "changes" => _ = self.commands.send(Command::Changes),
+            "git" => self.open_git_sidebar(),
             "context" => _ = self.commands.send(Command::Context),
             "history" => self.open_history(),
             "usage" => {

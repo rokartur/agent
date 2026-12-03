@@ -41,6 +41,10 @@ impl App {
             }
             // A terminal larger than the shared frame reports clicks outside it.
             Input::Mouse(mouse) if usize::from(mouse.column) < self.size.0 && usize::from(mouse.row) < self.size.1 => self.mouse(mouse),
+            // The git sidebar sits right of the frame, past its separator.
+            Input::Mouse(mouse) if (self.size.0 + 1..self.size.0 + self.git_sidebar_shown).contains(&usize::from(mouse.column)) && usize::from(mouse.row) < self.size.1 => {
+                self.git_sidebar_mouse(mouse)
+            }
             Input::FocusGained => self.set_focus(id, true),
             Input::FocusLost => self.set_focus(id, false),
             _ => {}
@@ -105,8 +109,20 @@ impl App {
     pub(super) fn draw(&mut self) {
         let Some(width) = self.clients.iter().map(|client| client.size.0).min() else { return };
         let height = self.clients.iter().map(|client| client.size.1).min().expect("a width means a client");
-        self.size = (width, height);
-        let (rows, cursor) = self.frame(width, height);
+        self.git_sidebar_shown = self.git_sidebar_columns(width);
+        if self.git_sidebar_shown == 0 {
+            self.git_sidebar.focused = false;
+        }
+        self.size = (width - self.git_sidebar_shown, height);
+        let (mut rows, cursor) = self.frame(self.size.0, height);
+        if self.git_sidebar_shown > 0 {
+            for (row, side) in rows.iter_mut().zip(self.git_sidebar_view(height)) {
+                *row = truncate(row, self.size.0);
+                row.push(span(" ".repeat(self.size.0 - line_width(row)), PLAIN));
+                row.push(span("│", DIM));
+                row.extend(side);
+            }
+        }
         for client in &mut self.clients {
             client.draw(rows.clone(), cursor);
         }

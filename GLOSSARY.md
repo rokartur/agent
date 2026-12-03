@@ -122,6 +122,10 @@ _Avoid_: Generative UI, artifact, canvas
 A ```ui fenced block of JSON in a reply that the terminal draws in its place: text, stats, progress bars, sparklines, timelines and charts, stacked or side by side.
 _Avoid_: Widget, generative UI, card
 
+**Git sidebar**:
+The column /git opens right of the session: every repository in the working directory and up to two levels below it, each of their worktrees, and the files each one changed against HEAD, whoever changed them. A file opens its diff beside it.
+_Avoid_: Changes panel (that is /changes, this session's own edits), sidebar
+
 ## Remote sessions
 
 **Session server**:
