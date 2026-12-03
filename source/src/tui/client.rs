@@ -25,10 +25,23 @@ pub enum Ending {
     Switch(String),
     /// /attach picked another running session, by its server's pid on the same computer as this one.
     Attach(u32),
+    /// The sidebar picked a session on another computer than the session's, which names that computer
+    /// `environment`. `from` is the server this terminal showed, to return to when the other one cannot be reached.
+    Goto { environment: String, target: Target, from: Option<u32> },
     /// The connection closed, failed or went silent with no goodbye: the server crashed or dropped this terminal for
     /// not reading, or the network to its computer went. Carries the pid of the session server the client can reattach
     /// to, once it named it.
     Lost(Option<u32>),
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Target {
+    /// A running session, by its id.
+    Session(String),
+    /// A new session in this directory.
+    New(String),
+    /// A saved session no server runs, resumed in its directory.
+    Resume { id: String, cwd: String },
 }
 
 /// The alternate screen attached sessions draw on, kept over /env and reconnects; dropping it gives the terminal back.
@@ -175,6 +188,15 @@ fn show(stream: impl BufRead, out: &mut impl Write, mut requests: impl FnMut(&Va
             return Ok(Ending::Switch(environment.to_string()));
         } else if let Some(pid) = message["attach"].as_u64().and_then(|pid| u32::try_from(pid).ok()) {
             return Ok(Ending::Attach(pid));
+        } else if let Some(environment) = message["goto"]["environment"].as_str() {
+            let goto = &message["goto"];
+            let target = match (goto["session"].as_str(), goto["cwd"].as_str()) {
+                (Some(id), Some(cwd)) if goto["resume"] == true => Target::Resume { id: id.to_string(), cwd: cwd.to_string() },
+                (Some(session), _) => Target::Session(session.to_string()),
+                (None, Some(cwd)) => Target::New(cwd.to_string()),
+                (None, None) => return Err("The session sent a goto without a target.".into()),
+            };
+            return Ok(Ending::Goto { environment: environment.to_string(), target, from: server });
         } else if let Some(error) = message["error"].as_str() {
             return Err(error.to_string());
         } else if let Some(pid) = message["server"].as_u64() {
@@ -289,6 +311,13 @@ mod tests {
         assert_eq!(out, b"a\x1b[2Kbc");
         assert_eq!(show("{\"switch\":\"studio\"}\n".as_bytes(), &mut Vec::new(), |_| {}), Ok(Ending::Switch("studio".into())));
         assert_eq!(show("{\"attach\":42}\n".as_bytes(), &mut Vec::new(), |_| {}), Ok(Ending::Attach(42)));
+        let goto = "{\"server\":7}\n{\"goto\":{\"environment\":\"studio\",\"session\":\"abc\"}}\n";
+        assert_eq!(show(goto.as_bytes(), &mut Vec::new(), |_| {}), Ok(Ending::Goto { environment: "studio".into(), target: Target::Session("abc".into()), from: Some(7) }));
+        let new = "{\"goto\":{\"environment\":\"local\",\"cwd\":\"/p\"}}\n";
+        assert_eq!(show(new.as_bytes(), &mut Vec::new(), |_| {}), Ok(Ending::Goto { environment: "local".into(), target: Target::New("/p".into()), from: None }));
+        let resume = "{\"goto\":{\"environment\":\"pi\",\"session\":\"abc\",\"cwd\":\"/p\",\"resume\":true}}\n";
+        let resumed = Target::Resume { id: "abc".into(), cwd: "/p".into() };
+        assert_eq!(show(resume.as_bytes(), &mut Vec::new(), |_| {}), Ok(Ending::Goto { environment: "pi".into(), target: resumed, from: None }));
     }
 
     #[test]

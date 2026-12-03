@@ -113,6 +113,11 @@ impl App {
                 self.login_action(action);
             }
             Msg::UsageFetched | Msg::McpChanged => {}
+            Msg::Sidebar { remote, saved } => {
+                self.sidebar.remote = remote;
+                self.sidebar.saved = saved;
+            }
+            Msg::SidebarDone(result) => self.sidebar_done(result),
             Msg::Git(cwd, git, took) => {
                 // git status walks the tree: a slow repo is polled less, so git takes at most ~5% of a core.
                 self.git_due = Some(Instant::now() + GIT_REFRESH.max(took * 20));

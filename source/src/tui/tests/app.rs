@@ -508,6 +508,63 @@ fn status_counts_reads_changed_files_and_commits_ahead_and_behind() {
 }
 
 #[test]
+fn numstat_counts_sums_lines_and_skips_binary_files() {
+    assert_eq!(numstat_counts("3\t1\tsrc/a.rs\n-\t-\tlogo.png\n10\t0\tb.rs\n"), (13, 1));
+    assert_eq!(numstat_counts(""), (0, 0));
+}
+
+#[test]
+fn the_sidebar_takes_ctrl_b_shows_this_session_and_marks_a_turn_that_ended_unseen() {
+    let home = std::env::temp_dir().join(format!("agent-tui-sidebar-{}", std::process::id()));
+    let cwd = home.join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let (client, _) = crate::api::images::tests::fake_codex_client(&home, &[]);
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), false, &cwd, "m").unwrap();
+    let agent = Agent::new(client, &settings, home.clone(), cwd.clone(), session, home.join("sessions"), None);
+    let setup = Setup { home: home.clone(), settings, prompt: None, pick_session: false, modes_error: None, plugin_updates: Vec::new(), missing_cwd: None, placed: None };
+    let mut app = App::new(&agent, setup, mpsc::channel().0, mpsc::channel().0);
+    let ctrl_b = KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
+
+    assert_eq!(app.sidebar_columns(200), 0, "off by default");
+    app.key(ctrl_b);
+    assert!(app.sidebar.open && app.sidebar.focused);
+    assert_eq!(app.sidebar_columns(200), 33);
+    assert_eq!(app.sidebar_columns(100), 0, "a narrow terminal keeps its columns for the session");
+
+    let me = Peer {
+        pid: 1,
+        session: app.session_id.clone(),
+        title: "fix login".into(),
+        cwd: cwd.display().to_string(),
+        busy: false,
+        started_by: String::new(),
+        first_session: String::new(),
+        socket: PathBuf::new(),
+    };
+    app.sidebar.local = vec![(me, crate::serve::Shown { added: 12, removed: 3, ..Default::default() })];
+    let lines: Vec<String> = app.sidebar_view(32, 6).iter().map(text).collect();
+    assert!(lines[1].starts_with(" project ") && lines[1].trim_end().ends_with('+'), "{lines:?}");
+    assert!(lines[2].starts_with(" ▌● fix login") && lines[2].contains("+12 -3"), "{lines:?}");
+    assert!(lines[5].contains("n new"), "{lines:?}");
+    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(!app.sidebar.focused && app.editor.text().is_empty(), "keys went to the sidebar, not the editor");
+
+    app.working = Some(Instant::now());
+    app.publish_shown();
+    assert_eq!(app.shown.state, crate::serve::State::Working);
+    app.working = None;
+    app.publish_shown();
+    assert!(app.shown.unseen, "no terminal saw the turn end");
+    let (client, _) = server::Client::fake(1);
+    app.add_client(client);
+    app.publish_shown();
+    assert!(!app.shown.unseen);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
 fn context_window_accepts_100k_to_1m() {
     assert_eq!(parse_context_window("100k"), Some(100_000));
     assert_eq!(parse_context_window("1M"), Some(1_000_000));

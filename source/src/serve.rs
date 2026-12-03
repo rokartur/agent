@@ -8,11 +8,13 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
+
 use crate::agent::peers::{self, Peer};
 use crate::local_socket;
 use crate::settings::Settings;
 use crate::tailnet::{self, LOCAL, Reattach};
-use crate::tui::{Ending, Place};
+use crate::tui::{Ending, Place, Target};
 
 /// Set on a session server a remote start began, and inherited by its subagents: the Tailscale name of the computer
 /// the user's terminal is on.
@@ -36,11 +38,12 @@ pub struct Listed {
     pub reachable: bool,
     /// The address of the session that started it with StartSession, or empty.
     pub started_by: String,
+    pub shown: Shown,
 }
 
 impl Listed {
     fn local(peer: Peer) -> Listed {
-        Listed { environment: LOCAL.into(), session: peer.session, title: peer.title, cwd: peer.cwd, busy: peer.busy, reachable: true, started_by: peer.started_by }
+        Listed { environment: LOCAL.into(), session: peer.session, title: peer.title, cwd: peer.cwd, busy: peer.busy, reachable: true, started_by: peer.started_by, shown: Shown::default() }
     }
 }
 
@@ -63,6 +66,67 @@ fn log(home: &Path, pid: u32) -> PathBuf {
     dir(home).join(format!("{pid}.log"))
 }
 
+fn shown_path(home: &Path, pid: u32) -> PathBuf {
+    dir(home).join(format!("{pid}.json"))
+}
+
+/// What the sessions sidebar shows of a running session; its server writes it to `~/.agents/serve/<pid>.json`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Shown {
+    pub state: State,
+    /// A turn ended while no terminal was attached.
+    pub unseen: bool,
+    /// Lines added and removed in the session's directory against HEAD, as of its last turn.
+    pub added: u64,
+    pub removed: u64,
+    /// When `state` last changed, in ms since the epoch.
+    pub since: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum State {
+    #[default]
+    Ready,
+    Working,
+    /// A permission prompt or a question waits for the user.
+    Waiting,
+}
+
+impl Shown {
+    pub fn to_json(self) -> Value {
+        let state = match self.state {
+            State::Ready => "ready",
+            State::Working => "working",
+            State::Waiting => "waiting",
+        };
+        json!({"state": state, "unseen": self.unseen, "added": self.added, "removed": self.removed, "since": self.since})
+    }
+
+    /// Default for a server older than the sidebar, or one that has not written it yet.
+    pub fn from_json(value: &Value) -> Shown {
+        let state = match value["state"].as_str() {
+            Some("working") => State::Working,
+            Some("waiting") => State::Waiting,
+            _ => State::Ready,
+        };
+        let number = |key: &str| value[key].as_u64().unwrap_or(0);
+        Shown { state, unseen: value["unseen"] == true, added: number("added"), removed: number("removed"), since: number("since") }
+    }
+}
+
+pub fn write_shown(home: &Path, shown: Shown) {
+    let _ = std::fs::write(shown_path(home, std::process::id()), shown.to_json().to_string());
+}
+
+pub fn remove_shown(home: &Path) {
+    let _ = std::fs::remove_file(shown_path(home, std::process::id()));
+}
+
+pub fn shown(home: &Path, pid: u32) -> Shown {
+    let text = std::fs::read_to_string(shown_path(home, pid)).unwrap_or_default();
+    Shown::from_json(&serde_json::from_str(&text).unwrap_or_default())
+}
+
 /// `agent serve`: no terminal reads its output, so stdout and stderr go to its log, which the client that
 /// started it shows when it exits before listening.
 pub fn redirect_output(home: &Path) -> Result<(), String> {
@@ -81,6 +145,7 @@ pub fn remove_log(home: &Path) {
 /// A server ended by a signal leaves neither a socket nor a log; this process has neither when it is no server.
 pub fn remove_files(home: &Path) {
     let _ = std::fs::remove_file(socket(home, std::process::id()));
+    remove_shown(home);
     remove_log(home);
 }
 
@@ -88,6 +153,11 @@ pub fn remove_files(home: &Path) {
 /// the message from it as `agent` always did. `user_device` names the computer of a remote start's terminal.
 pub fn start(home: &Path, args: &[String], cwd: &Path, piped: bool, user_device: Option<&str>) -> Result<local_socket::Stream, String> {
     launch(home, args, cwd, piped, user_device).map(|(_, stream)| stream)
+}
+
+/// Starts `agent serve <args>` in `cwd` for a terminal to attach to later, and returns its pid once it listens.
+pub fn start_detached(home: &Path, args: &[String], cwd: &Path) -> Result<u32, String> {
+    launch(home, args, cwd, false, None).map(|(pid, _)| pid)
 }
 
 /// A session to start for another session, which then gets each of its answers (ADR 0004).
@@ -291,6 +361,29 @@ pub fn show(home: &Path, environment: &str, connect: impl FnOnce() -> Result<Str
                 };
                 continue;
             }
+            Ending::Goto { environment: named, target, from } => {
+                let next = seen_from_here(&named, &environment, tailnet::own_name().as_deref());
+                match goto(home, settings, &next, &target) {
+                    Ok(reached) => {
+                        (environment, stream) = (next, reached);
+                        continue;
+                    }
+                    Err(error) => {
+                        crate::tui::notice(&error)?;
+                        std::thread::sleep(Duration::from_secs(3));
+                        let Some(from) = from else { return Err(error) };
+                        stream = if environment == LOCAL {
+                            Stream::Local(self::connect(home, from)?)
+                        } else {
+                            match tailnet::reattach(settings, &environment, from) {
+                                Reattach::Back(stream) => stream,
+                                Reattach::Refused(reason) | Reattach::NotYet(reason) => return Err(reason),
+                            }
+                        };
+                        continue;
+                    }
+                }
+            }
             // The server drops a terminal that stops reading for 5 s, e.g. behind a locked screen, and runs on.
             Ending::Lost(Some(server)) if environment == LOCAL => {
                 stream = Stream::Local(listening_again(home, server)?);
@@ -312,6 +405,33 @@ pub fn show(home: &Path, environment: &str, connect: impl FnOnce() -> Result<Str
         let cwd = std::env::current_dir().map_err(|e| format!("Cannot read the working directory: {e}"))?;
         stream = if next == LOCAL { Stream::Local(start(home, &[], &cwd, false, None)?) } else { tailnet::start(settings, &next, &cwd, &[])? };
         environment = next;
+    }
+}
+
+/// The computer the session that sent a goto names `named`, as this terminal names it: the session's own `local` is
+/// the one this terminal shows it on, `shown_on`, and this terminal's own computer, `own_name` on the tailnet, is
+/// `local` here.
+fn seen_from_here(named: &str, shown_on: &str, own_name: Option<&str>) -> String {
+    if named == LOCAL {
+        return shown_on.to_string();
+    }
+    if own_name == Some(named) {
+        return LOCAL.to_string();
+    }
+    named.to_string()
+}
+
+fn goto(home: &Path, settings: &Settings, environment: &str, target: &Target) -> Result<Stream, String> {
+    match (environment == LOCAL, target) {
+        (true, Target::Session(id)) => {
+            let peer = find(home, id)?.ok_or_else(|| format!("Session {id} has just ended."))?;
+            Ok(Stream::Local(connect(home, peer.pid)?))
+        }
+        (true, Target::New(cwd)) => Ok(Stream::Local(start(home, &[], Path::new(cwd), false, None)?)),
+        (false, Target::Session(id)) => tailnet::attach(settings, environment, id),
+        (false, Target::New(cwd)) => tailnet::start(settings, environment, Path::new(cwd), &[]),
+        (true, Target::Resume { id, cwd }) => Ok(Stream::Local(start(home, &["--resume".into(), id.clone()], Path::new(cwd), false, None)?)),
+        (false, Target::Resume { id, cwd }) => tailnet::start(settings, environment, Path::new(cwd), &["--resume".into(), id.clone()]),
     }
 }
 
@@ -478,7 +598,7 @@ fn sweep(home: &Path) {
         // A server ended by TerminateProcess or SIGKILL never ran the cleanup that removes its tool outputs.
         let _ = std::fs::remove_dir_all(crate::tools::spill_dir_of(pid));
         let old = path.metadata().and_then(|metadata| metadata.modified()).is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age > CRASH_LOG_AGE));
-        if path.extension().is_some_and(|ext| ext == "sock") || old {
+        if path.extension().is_some_and(|ext| ext == "sock" || ext == "json") || old {
             let _ = std::fs::remove_file(&path);
         }
     }
@@ -489,14 +609,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_goto_names_the_computer_as_this_terminal_sees_it() {
+        assert_eq!(seen_from_here(LOCAL, "studio", Some("macbook")), "studio", "the session's own computer");
+        assert_eq!(seen_from_here("macbook", "studio", Some("macbook")), LOCAL, "this terminal's computer");
+        assert_eq!(seen_from_here("pi", "studio", Some("macbook")), "pi");
+    }
+
+    #[test]
     fn a_dead_server_loses_its_socket_now_and_its_log_after_a_week() {
         let home = std::env::temp_dir().join(format!("agent-serve-sweep-{}", std::process::id()));
         std::fs::create_dir_all(dir(&home)).unwrap();
         // Above every pid_max, so no process has it.
         let dead = 999_999_999;
-        let (socket, log) = (socket(&home, dead), log(&home, dead));
+        let (socket, log, shown) = (socket(&home, dead), log(&home, dead), shown_path(&home, dead));
         let (live_socket, old_log) = (super::socket(&home, std::process::id()), super::log(&home, dead + 1));
-        for path in [&socket, &log, &live_socket, &old_log] {
+        for path in [&socket, &log, &shown, &live_socket, &old_log] {
             std::fs::write(path, "").unwrap();
         }
         std::fs::File::options().write(true).open(&old_log).unwrap().set_modified(std::time::SystemTime::now() - CRASH_LOG_AGE * 2).unwrap();
@@ -504,7 +631,7 @@ mod tests {
         std::fs::create_dir_all(&spills).unwrap();
         std::fs::write(spills.join("out.txt"), "tool output").unwrap();
         sweep(&home);
-        assert_eq!([socket.exists(), log.exists(), live_socket.exists(), old_log.exists(), spills.exists()], [false, true, true, false, false]);
+        assert_eq!([socket.exists(), log.exists(), shown.exists(), live_socket.exists(), old_log.exists(), spills.exists()], [false, true, false, true, false, false]);
         std::fs::remove_dir_all(&home).unwrap();
     }
 
@@ -625,6 +752,7 @@ mod tests {
             busy: false,
             reachable,
             started_by: String::new(),
+            shown: Shown::default(),
         };
         let rows = list(&[listed(LOCAL, "a", true), listed("studio", "b", false), listed("studio", "c", true)]);
         assert_eq!(rows, format!("  1  local   a  idle     /p  t\n{DIM}     studio  b  offline  /p  t{RESET}\n  2  studio  c  idle     /p  t"));

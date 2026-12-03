@@ -192,6 +192,13 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        if self.sidebar_global_key(key) {
+            return;
+        }
+        if self.sidebar.focused {
+            self.sidebar_key(key);
+            return;
+        }
         if self.panel.is_some() {
             self.panel_key(key);
             return;
