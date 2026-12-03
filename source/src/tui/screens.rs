@@ -2,21 +2,23 @@ use super::*;
 
 impl App {
     pub(super) fn diff_view(&mut self, width: usize, height: usize) -> Vec<Line> {
-        let Some(Panel::Diff { files, index, scroll }) = self.panel.as_mut() else { unreachable!("frame checks the panel") };
-        let lines: Vec<Line> = diff_lines(&files[*index]).iter().map(|line| truncate(line, width)).collect();
+        let Some(Panel::Diff { files, index, scroll, lines }) = self.panel.as_mut() else { unreachable!("frame checks the panel") };
+        let lines: Vec<Line> = lines.iter().map(|line| truncate(line, width)).collect();
         let header = screen_header(vec![span(&files[*index].path, BRIGHT.bold())], *index, files.len());
         full_screen(header, &lines, scroll, height, "↑↓ scroll     ←→ file     esc back")
     }
 
     pub(super) fn diff_key(&mut self, code: KeyCode) {
-        let Some(Panel::Diff { files, index, scroll }) = self.panel.as_mut() else { unreachable!("panel_key checks the panel") };
+        let Some(Panel::Diff { files, index, scroll, lines }) = self.panel.as_mut() else { unreachable!("panel_key checks the panel") };
         match code {
             KeyCode::Up => *scroll = scroll.saturating_add(1),
             KeyCode::Down => *scroll = scroll.saturating_sub(1),
             KeyCode::PageUp => *scroll = scroll.saturating_add(10),
             KeyCode::PageDown => *scroll = scroll.saturating_sub(10),
-            KeyCode::Left => (*index, *scroll) = (index.saturating_sub(1), DIFF_TOP),
-            KeyCode::Right => (*index, *scroll) = ((*index + 1).min(files.len() - 1), DIFF_TOP),
+            KeyCode::Left | KeyCode::Right => {
+                let next = if code == KeyCode::Left { index.saturating_sub(1) } else { (*index + 1).min(files.len() - 1) };
+                (*index, *scroll, *lines) = (next, DIFF_TOP, diff::diff_lines(&files[next]));
+            }
             KeyCode::Esc => {
                 let (files, index) = (std::mem::take(files), *index);
                 self.panel = Some(Panel::Changes { files, index });
@@ -100,22 +102,6 @@ pub(super) fn diff_stat(diff: &str) -> Line {
 
 /// `full_screen` counts scroll up from the bottom and clamps it, so this opens a diff at its first line.
 pub(super) const DIFF_TOP: usize = usize::MAX;
-
-/// A file's /changes diff without git's header lines, added lines green and removed red.
-pub(super) fn diff_lines(file: &FileChange) -> Vec<Line> {
-    let mut lines = Vec::new();
-    let hunks = file.diff.lines().skip_while(|line| !line.starts_with("@@"));
-    for line in hunks {
-        let style = match line.chars().next() {
-            Some('+') => OK,
-            Some('-') => ERROR,
-            Some('@') => MUTED,
-            _ => PLAIN,
-        };
-        lines.push(vec![span(format!("  {}", line.replace('\t', "    ")), style)]);
-    }
-    lines
-}
 
 /// A full-screen view's top row: `label`, then "2/3" when there is more than one.
 pub(super) fn screen_header(mut label: Line, index: usize, count: usize) -> Line {
