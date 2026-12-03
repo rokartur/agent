@@ -287,6 +287,59 @@ fn left_opens_the_sessions_screen_only_on_an_empty_prompt() {
 }
 
 #[test]
+fn n_on_the_sessions_screen_starts_the_new_session_in_the_selected_rows_folder() {
+    let home = std::env::temp_dir().join(format!("agent-tui-sessions-new-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let info = |id: &str, cwd: &Path| SessionInfo {
+        id: id.into(),
+        cwd: cwd.display().to_string(),
+        name: None,
+        title: id.into(),
+        turns: 1,
+        modified: SystemTime::UNIX_EPOCH,
+        parent: None,
+        prompt: String::new(),
+        model: None,
+        effort: None,
+    };
+    let saved = [info("here", &app.cwd), info("there", Path::new("/elsewhere"))];
+    for (index, moved) in [(0, None), (1, Some(PathBuf::from("/elsewhere")))] {
+        let (commands, sent) = mpsc::channel();
+        app.commands = commands;
+        app.working = None;
+        app.deferred_commands.clear();
+        app.panel = Some(Panel::Sessions { filter: 0, index, rows: sessions_screen::session_rows(&saved, &[], "", &crate::serve::Shown::default(), &[]) });
+        app.key(KeyEvent::from(KeyCode::Char('n')));
+        assert!(sent.try_iter().any(|command| matches!(command, Command::Clear)));
+        let deferred: Vec<_> = app.deferred_commands.iter().map(|command| if let Command::Worktree(path) = command { Some(path.clone()) } else { None }).collect();
+        assert_eq!(deferred, moved.into_iter().map(Some).collect::<Vec<_>>(), "row {index}");
+    }
+}
+
+#[test]
+fn the_sessions_screen_marks_and_selects_the_session_just_left() {
+    let home = std::env::temp_dir().join(format!("agent-tui-sessions-left-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let saved = |prompt: &str| {
+        let session = Session::start(&home.join("sessions"), true, &app.cwd, "m").unwrap();
+        session.append(&json!({"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}})).unwrap();
+        session
+    };
+    let (left, other) = (saved("fix login"), saved("other"));
+    (app.session_id, app.session_path) = (left.id.clone(), left.display_path());
+    app.open_sessions_screen();
+    app.key(KeyEvent::from(KeyCode::Char('n')));
+    app.session_id = "fresh".into();
+    app.open_sessions_screen();
+    let Some(Panel::Sessions { index, rows, .. }) = &app.panel else { panic!("the sessions screen is open") };
+    let marked: Vec<(&str, bool)> = rows.iter().map(|row| (row.id.as_str(), row.left)).collect();
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!(rows[*index].id, left.id, "the cursor starts on the session just left");
+    assert!(marked.contains(&(left.id.as_str(), true)) && marked.contains(&(other.id.as_str(), false)), "{marked:?}");
+}
+
+#[test]
 fn settings_hide_the_editor_and_the_footer() {
     let home = std::env::temp_dir().join(format!("agent-tui-settings-alone-{}", std::process::id()));
     let mut app = test_app(&home);
@@ -561,6 +614,11 @@ fn the_sidebar_takes_ctrl_b_shows_this_session_and_marks_a_turn_that_ended_unsee
     app.add_client(client);
     app.publish_shown();
     assert!(!app.shown.unseen);
+    let follow_ups = app.follow_ups.clone();
+    app.terminals.lock().unwrap().start(&json!({"command": "sleep 30", "description": "gh pr checks 42 --watch"}), &app.cwd, &follow_ups).unwrap();
+    app.publish_shown();
+    assert_eq!((app.shown.state, app.shown.detail.as_str()), (crate::serve::State::Background, "gh pr checks 42 --watch"), "the turn ended but CI is watched");
+    app.terminals.lock().unwrap().kill_all();
     std::fs::remove_dir_all(&home).ok();
 }
 

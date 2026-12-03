@@ -577,6 +577,7 @@ pub fn run(agent: Agent, setup: Setup, model_lists: JoinHandle<Vec<String>>, soc
     }
     app.offer_trust();
     let result = event_loop(&mut app, &inbox);
+    app.remember_left();
     app.show_progress(false);
     if let Some(cmux) = app.cmux.take() {
         cmux.finish();
@@ -905,6 +906,14 @@ impl App {
 
     fn background_running(&self) -> bool {
         self.terminals.lock().unwrap().running() > 0 || self.subagents.lock().unwrap().running() > 0 || self.workflows.lock().unwrap().iter().any(|run| run.is_running())
+    }
+
+    /// The title of a running background shell, else of a running subagent, else of a running workflow.
+    fn background_task(&self) -> Option<String> {
+        let shell = self.terminals.lock().unwrap().list.iter().rev().find(|terminal| terminal.status() == TerminalStatus::Running).map(|terminal| terminal.title.clone());
+        shell
+            .or_else(|| self.subagents.lock().unwrap().list.iter().rev().find(|run| run.is_running()).map(|run| run.label.clone()))
+            .or_else(|| self.workflows.lock().unwrap().iter().rev().find(|run| run.is_running()).map(|run| run.name.clone()))
     }
 
     /// Changes, saves and applies settings; the agent thread picks them up before its next turn.

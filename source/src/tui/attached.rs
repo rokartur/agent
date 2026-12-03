@@ -96,10 +96,13 @@ impl App {
         let Some(index) = self.clients.iter().position(|client| Some(client.id) == self.typing_client) else { return };
         goodbye(self.clients.remove(index));
         self.invalidate_screens();
-        let talked = self.session_path.as_ref().is_some_and(|path| std::fs::read_to_string(path).is_ok_and(|text| text.contains(r#""type":"message""#)));
-        if !talked && self.clients.is_empty() && self.working.is_none() {
+        if !self.talked() && self.clients.is_empty() && self.working.is_none() {
             self.quit = true;
         }
+    }
+
+    pub(super) fn talked(&self) -> bool {
+        self.session_path.as_ref().is_some_and(|path| std::fs::read_to_string(path).is_ok_and(|text| text.contains(r#""type":"message""#)))
     }
 
     /// One frame at the smallest attached size, sent to every client; a session without clients draws nothing.
