@@ -73,6 +73,17 @@ impl Client {
         self.close();
     }
 
+    /// The sidebar: tells the terminal to show `target` on `environment`, as this session names it, lets go of it.
+    pub fn goto(self, environment: &str, target: &super::Target) {
+        let target = match target {
+            super::Target::Session(id) => json!({"environment": environment, "session": id}),
+            super::Target::New(cwd) => json!({"environment": environment, "cwd": cwd}),
+            super::Target::Resume { id, cwd } => json!({"environment": environment, "session": id, "cwd": cwd, "resume": true}),
+        };
+        self.send(json!({"goto": target}));
+        self.close();
+    }
+
     fn close(self) {
         drop(self.lines);
         let _ = self.writer.join();

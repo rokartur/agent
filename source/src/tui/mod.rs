@@ -23,6 +23,7 @@ mod server;
 mod session_panels;
 mod sessions_screen;
 mod settings_panels;
+mod sidebar;
 mod skills;
 mod transcript;
 mod ui_block;
@@ -32,7 +33,7 @@ mod wire;
 mod worker;
 mod workflow_panels;
 
-pub use client::{Ending, Fullscreen, attach, confirm, ctrl_c_within, notice};
+pub use client::{Ending, Fullscreen, Target, attach, confirm, ctrl_c_within, notice};
 pub use wire::{PROTOCOL, Place, SILENCE};
 
 use crossterm::event::{
@@ -181,6 +182,13 @@ enum Msg {
     /// Account usage arrived for /account.
     UsageFetched,
     WorktreeRemoved(PathBuf, Result<(), String>),
+    /// The sidebar's sessions on other computers and saved ones, read off the UI thread.
+    Sidebar {
+        remote: Vec<crate::serve::Listed>,
+        saved: Vec<(String, SessionInfo)>,
+    },
+    /// A sidebar action that ran off the UI thread: a server it started here, or why it failed.
+    SidebarDone(Result<Option<u32>, String>),
     /// The footer's git state, read off the UI thread in this cwd, and how long the read took.
     Git(PathBuf, Git, Duration),
     /// The rules of a newly picked ponytail or caveman level finished downloading.
@@ -295,6 +303,10 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 4] = [
             ("Ctrl+O", "expand tool output and thinking"),
             ("Shift+Tab", "cycle thinking level"),
             ("Ctrl+P", "cycle the models pinned with Tab in /model"),
+            ("Ctrl+B", "focus the sessions sidebar, opening it; again to leave it"),
+            ("Ctrl+G", "search every session in the sidebar"),
+            ("Ctrl+Up, Ctrl+Down", "the previous or next session in the sidebar"),
+            (if cfg!(target_os = "macos") { "Option+1..9" } else { "Alt+1..9" }, "the sidebar's first to ninth session"),
             ("PageUp, PageDown", "scroll the transcript"),
             (if cfg!(target_os = "macos") { "Option+Down" } else { "Alt+Down" }, "jump to the latest message"),
             ("Down", "walk the shells and agents pills (Left/Right between them) and workflows, Enter opens one (empty editor)"),
@@ -380,6 +392,9 @@ struct Git {
     main: Option<Worktree>,
     /// Worktrees of this repository besides the one the session runs in.
     others: usize,
+    /// Lines added and removed in tracked files against HEAD, for the sidebar.
+    added: u64,
+    removed: u64,
 }
 
 /// How a copy confirms itself: a passing hint, or a transcript line.
@@ -471,6 +486,11 @@ struct App {
     started_by: Option<String>,
     /// The running sessions on this computer that this one started, read again each second.
     started_sessions: Vec<Peer>,
+    sidebar: sidebar::Sidebar,
+    /// Columns the sidebar took in the last frame, its separator included.
+    sidebar_shown: usize,
+    /// This session's row in the sidebars, as last written.
+    shown: crate::serve::Shown,
     session_path: Option<String>,
     sessions_dir: PathBuf,
     panel: Option<Panel>,
@@ -572,6 +592,7 @@ pub fn run(agent: Agent, setup: Setup, model_lists: JoinHandle<Vec<String>>, soc
         recording.cancel();
     }
     let _ = std::fs::remove_file(socket);
+    crate::serve::remove_shown(&app.home);
     // No goodbye: the terminals see the connection drop and reconnect to the same pid once the new server listens.
     if let Some(command) = reload {
         result?;
@@ -647,8 +668,13 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
         app.report_to_rex();
         if !app.clients.is_empty() && sessions_read.is_none_or(|read| read.elapsed() >= Duration::from_secs(1)) {
             sessions_read = Some(Instant::now());
-            app.started_sessions = crate::serve::live(&app.home).into_iter().filter(|peer| peer.started_by == app.first_session).collect();
+            let live = crate::serve::live(&app.home);
+            if app.sidebar.open {
+                app.refresh_sidebar(&live);
+            }
+            app.started_sessions = live.into_iter().filter(|peer| peer.started_by == app.first_session).collect();
         }
+        app.publish_shown();
         app.draw();
         let mut wait = if app.edge_drag.is_some() {
             EDGE_SCROLL
@@ -691,7 +717,9 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
         {
             app.mouse(mouse);
         }
-        if !app.clients.is_empty() && app.git_due.is_some_and(|due| Instant::now() >= due) {
+        // Unattended, git runs only while a turn edits and once after it, for the diff in the sidebars.
+        let diff_moves = app.working.is_some() || app.turn_ended.is_some_and(|ended| ended.elapsed() < DONE_FLASH);
+        if (!app.clients.is_empty() || diff_moves) && app.git_due.is_some_and(|due| Instant::now() >= due) {
             app.git_due = None;
             let (cwd, events) = (app.cwd.clone(), app.events.clone());
             std::thread::spawn(move || {
@@ -731,6 +759,7 @@ impl App {
         let mut recent_prompts: Vec<String> = history::load(&home.join(".agents")).into_iter().map(|entry| entry.prompt).collect();
         recent_prompts.drain(..recent_prompts.len().saturating_sub(100));
         let slash_commands: Vec<(String, String)> = BUILTIN_COMMANDS.iter().map(|(name, _, description)| (name.to_string(), description.to_string())).collect();
+        let sidebar = sidebar::Sidebar { open: settings.sidebar, ..Default::default() };
         let mut app = App {
             entries: Vec::new(),
             editor: Editor::with_history(recent_prompts),
@@ -786,6 +815,9 @@ impl App {
             first_session: agent.first_session.clone(),
             started_by: agent.started_by.clone(),
             started_sessions: Vec::new(),
+            sidebar,
+            sidebar_shown: 0,
+            shown: crate::serve::Shown::default(),
             session_path: agent.session.display_path(),
             sessions_dir: agent.sessions_dir.clone(),
             panel: None,
@@ -1188,7 +1220,20 @@ fn git_info(cwd: &Path) -> Git {
     let (worktrees, current) = worktree::list(cwd).unwrap_or_default();
     let others = worktrees.len().saturating_sub(1);
     let main = worktrees.into_iter().next().filter(|main| main.path != current);
-    Git { branch, changed, ahead, behind, main, others }
+    let numstat = run(&["diff", "--numstat", "HEAD"]).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let (added, removed) = numstat_counts(&numstat);
+    Git { branch, changed, ahead, behind, main, others, added, removed }
+}
+
+/// (added, removed) lines summed over `git diff --numstat`; binary files count `-` and add nothing.
+fn numstat_counts(numstat: &str) -> (u64, u64) {
+    let (mut added, mut removed) = (0, 0);
+    for line in numstat.lines() {
+        let mut columns = line.split('\t');
+        added += columns.next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+        removed += columns.next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+    }
+    (added, removed)
 }
 
 /// (changed files, commits ahead, commits behind) from `git status --porcelain=v2 --branch`.

@@ -463,6 +463,14 @@ impl Session {
         self.append(&json!({"type": "session_info", "name": name}))
     }
 
+    /// Names the saved session at `path`. One appended line, like every entry, so also while another process has it open.
+    pub fn rename_at(path: PathBuf, name: &str) -> Result<(), String> {
+        if !path.exists() {
+            return Err(format!("No saved session {}.", path.display()));
+        }
+        Session { id: String::new(), path: Some(path), forked_from: None, lock: None }.rename(name)
+    }
+
     pub fn append(&self, entry: &Value) -> Result<(), String> {
         let Some(path) = &self.path else { return Ok(()) };
         let mut file = crate::process::private_file().create(true).read(true).append(true).open(path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
