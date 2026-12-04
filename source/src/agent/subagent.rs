@@ -648,18 +648,23 @@ pub fn tasks(input: &Value) -> Result<Vec<Task>, String> {
         let label = item["description"].as_str().filter(|l| !l.trim().is_empty()).ok_or("Each task needs a description.")?;
         let prompt = item["prompt"].as_str().filter(|p| !p.trim().is_empty()).ok_or("Each task needs a prompt.")?;
         let model = item["model"].as_str().filter(|m| *m != "inherit").map(String::from);
-        let effort = item["effort"].as_str().map(String::from);
-        // The child rejects an unknown --thinking before its first JSONL line, so the parent would see no answer.
-        if let Some(effort) = effort.as_deref().filter(|e| !crate::settings::THINKING_LEVELS.contains(e)) {
-            return Err(format!("Unknown effort {effort}; use one of: {}.", crate::settings::THINKING_LEVELS.join(", ")));
-        }
-        Ok(Task { label: label.to_string(), prompt: prompt.to_string(), model, effort, explore: item["explore"].as_bool() == Some(true) })
+        Ok(Task { label: label.to_string(), prompt: prompt.to_string(), model, effort: effort(item)?, explore: item["explore"].as_bool() == Some(true) })
     };
     match input["tasks"].as_array() {
         Some(list) if !list.is_empty() => list.iter().map(one).collect(),
         Some(_) => Err("tasks must not be empty.".into()),
         None => Ok(vec![one(input)?]),
     }
+}
+
+/// The `effort` an Agent task or a StartSession input asks for; None for the caller's.
+pub fn effort(input: &Value) -> Result<Option<String>, String> {
+    let effort = input["effort"].as_str().map(String::from);
+    // The child rejects an unknown --thinking before its first JSONL line, so the parent would see no answer.
+    if let Some(effort) = effort.as_deref().filter(|e| !crate::settings::THINKING_LEVELS.contains(e)) {
+        return Err(format!("Unknown effort {effort}; use one of: {}.", crate::settings::THINKING_LEVELS.join(", ")));
+    }
+    Ok(effort)
 }
 
 #[cfg(test)]
