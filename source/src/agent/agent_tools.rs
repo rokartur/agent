@@ -70,6 +70,13 @@ impl Agent {
         if self.started_by.is_some() {
             return Err("A session that StartSession started starts no sessions itself.".into());
         }
+        let model = input["model"].as_str().filter(|m| *m != "inherit");
+        // A session with an unknown model exits before it lists itself, so reject it here.
+        if let Some(model) = model.filter(|m| !self.client.catalog().iter().any(|c| c.id == *m)) {
+            return Err(format!("Unknown model {model}."));
+        }
+        let model = model.unwrap_or(&self.model).to_string();
+        let thinking = subagent::effort(input)?.unwrap_or_else(|| self.effort.clone());
         if self.inbox.is_none() {
             return Err("Only an interactive session can start sessions: their answers arrive as messages.".into());
         }
@@ -85,8 +92,8 @@ impl Agent {
             cwd: &cwd,
             worktree: text("worktree"),
             title,
-            model: &self.model,
-            thinking: &self.effort,
+            model: &model,
+            thinking: &thinking,
             // The model does not pick it.
             full_access: *self.permission_mode.lock().unwrap() == Mode::FullAccess,
             started_by: &self.first_session,

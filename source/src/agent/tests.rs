@@ -1230,6 +1230,8 @@ fn a_managed_session_reports_its_answers_and_waits_to_its_orchestrator_and_start
     let offered_before = offers_sessions(&agent);
     let start = json!({"title": "t", "prompt": "p"});
     let refused_before = agent.start_session(&start).unwrap_err();
+    let unknown_model = agent.start_session(&json!({"title": "t", "prompt": "p", "model": "nope"})).unwrap_err();
+    let unknown_effort = agent.start_session(&json!({"title": "t", "prompt": "p", "effort": "huge"})).unwrap_err();
     agent.started_by = Some("orch1".into());
     let offered_after = offers_sessions(&agent);
     let refused_after = agent.start_session(&start).unwrap_err();
@@ -1257,6 +1259,8 @@ fn a_managed_session_reports_its_answers_and_waits_to_its_orchestrator_and_start
     result.unwrap();
     assert_eq!((offered_before, offered_after), (true, false), "a managed session starts none itself");
     assert_eq!(refused_before, "Only an interactive session can start sessions: their answers arrive as messages.");
+    assert_eq!(unknown_model, "Unknown model nope.");
+    assert!(unknown_effort.starts_with("Unknown effort huge"), "{unknown_effort}");
     // A model that calls the tool it is not offered starts nothing either.
     assert_eq!(refused_after, "A session that StartSession started starts no sessions itself.");
     assert_eq!(stops, ["No session zz runs here.", "TaskStop needs `task_id`.", "TaskStop needs `task_id`."]);
