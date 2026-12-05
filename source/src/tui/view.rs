@@ -1,6 +1,9 @@
 use super::*;
 use std::borrow::Cow;
 
+/// A long pasted steering or queued message would push the editor off screen; Alt+Up shows it whole.
+const PENDING_LINES: usize = 3;
+
 /// Where the last frame put each part of the screen, so mouse and keys hit what is drawn.
 #[derive(Default)]
 pub(super) struct Layout {
@@ -78,7 +81,14 @@ impl App {
                 }
                 bottom.push(vec![span(format!("  {name}"), TOOL_NAME.bold()), span(format!(" · {when}"), DIM)]);
                 for text in &messages {
-                    bottom.extend(prompt_rows(text, MUTED, width));
+                    let mut rows = prompt_rows(text, MUTED, width);
+                    // One hidden row would cost the same row as its "… more" note.
+                    if rows.len() > PENDING_LINES + 1 {
+                        let hidden = rows.len() - PENDING_LINES;
+                        rows.truncate(PENDING_LINES);
+                        rows.push(vec![span(format!("  … {hidden} more lines"), DIM)]);
+                    }
+                    bottom.extend(rows);
                 }
             }
             bottom.push(vec![span(format!("  {ALT}+Up to edit"), DIM)]);

@@ -434,6 +434,23 @@ fn pending_messages_say_whether_they_steer_or_wait() {
 }
 
 #[test]
+fn long_steering_message_shows_three_rows_and_a_count() {
+    let home = std::env::temp_dir().join(format!("agent-tui-long-steer-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    app.working = Some(Instant::now());
+    app.settings.mid_turn = "steering".into();
+    app.submit("1\n2\n3\n4\n5".into(), false);
+    let rows: Vec<String> = app.frame(40, 30).0.iter().map(text).collect();
+    let start = rows.iter().position(|row| row.starts_with("  Steering")).expect("a steering header");
+    assert_eq!(rows[start + 1..start + 5], ["❯ 1", "  2", "  3", "  … 2 more lines"], "{rows:?}");
+    app.submit("a\nb\nc\nd".into(), false);
+    let rows: Vec<String> = app.frame(40, 30).0.iter().map(text).collect();
+    let start = rows.iter().position(|row| row == "❯ a").expect("the second message");
+    assert_eq!(rows[start..start + 4], ["❯ a", "  b", "  c", "  d"], "{rows:?}");
+}
+
+#[test]
 fn bracketed_notice_prefix_becomes_the_source() {
     assert_eq!(notice_source("[lsp] Cannot read a.rs"), ("lsp", "Cannot read a.rs"));
     assert_eq!(notice_source("Operation aborted"), ("agent", "Operation aborted"));
