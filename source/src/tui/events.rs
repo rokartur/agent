@@ -160,6 +160,8 @@ impl App {
                     Err(e) => self.push(Item::Error(e)),
                 }
             }
+            Msg::VoiceDownload { name, received } => self.voice_download_progress(name, received),
+            Msg::VoiceDownloaded { name, result } => self.voice_download_done(name, result),
             Msg::RewindPoints(points) if points.is_empty() => self.hint = Some(("Nothing to rewind yet".into(), Instant::now())),
             Msg::RewindPoints(points) => self.replace_panel(Panel::Rewind { index: points.len() - 1, points }),
             Msg::Changes(Ok(None)) => self.system("changes", "File snapshots are off outside a git repo."),

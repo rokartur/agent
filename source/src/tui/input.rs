@@ -163,6 +163,7 @@ impl App {
             Some(Panel::Ask(ask)) => ask.paste(&line),
             Some(
                 Panel::Models { query, index, .. }
+                | Panel::VoiceModels { query, index, .. }
                 | Panel::ContextWindows { query, index, .. }
                 | Panel::Accounts { query, index, .. }
                 | Panel::History(HistoryPanel { query, index, .. })

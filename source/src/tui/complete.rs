@@ -212,6 +212,7 @@ pub(super) fn matching_args(name: &str, arg: &str) -> Vec<(String, String)> {
         "thinking" | "effort" => THINKING_LEVELS.iter().map(|level| (*level, "")).collect(),
         "ponytail" => PONYTAIL_LEVELS.iter().map(|level| (*level, "")).collect(),
         "caveman" => CAVEMAN_LEVELS.iter().map(|level| (*level, "")).collect(),
+        "voice" => vec![("settings", "Pick the model and language")],
         "permissions" => MODES.iter().map(|mode| (mode.label(), mode.description())).collect(),
         "goal" => vec![("pause", "Pause the goal"), ("resume", "Resume the goal"), ("stop", "Stop the goal"), ("done", "Mark the goal done")],
         "plan" => vec![

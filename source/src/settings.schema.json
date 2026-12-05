@@ -29,6 +29,7 @@
     "image_model": { "type": "string", "default": "", "description": "Model for ImageGenerate: a Codex image model such as gpt-image-2 (openai-codex/ prefix optional) on a ChatGPT login, or google-antigravity/<model>. Empty means gpt-image-2 when a ChatGPT login exists, else the first image model an Antigravity account lists." },
     "small_model": { "type": "string", "default": "", "description": "Model for small jobs: session titles, long Video descriptions and compaction, and the reviewer when its own is empty. Empty means the provider's small model (Haiku, Luna)." },
     "voice_language": { "type": "string", "default": "auto", "description": "Language code /voice transcribes, such as pl or en. auto detects it, about 0.2 s slower, and can misread a clip of a second or two." },
+    "voice_model": { "type": "string", "default": "large-v3-turbo-q5_0", "description": "whisper.cpp model for /voice and the Video tool, read from ~/.agents/models/ggml-<name>.bin. /voice settings downloads others." },
     "auto_compact": { "type": "boolean", "default": true },
     "reserve_tokens": { "type": "integer", "minimum": 4096, "default": 16384, "description": "Context tokens kept free for the answer; compaction starts before they run out." },
     "keep_recent_tokens": { "type": "integer", "minimum": 0, "default": 20000, "description": "Recent tokens compaction keeps verbatim." },

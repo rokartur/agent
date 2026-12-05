@@ -5,7 +5,7 @@ pub(super) const STREAM_IDLE: Duration = Duration::from_secs(120);
 
 /// `body` read on its own thread, so a stalled stream fails after `idle` and Esc ends it at once.
 /// A read on a stalled body that a caller gives up on stays blocked on that thread until the socket closes.
-pub(super) fn watched_body(mut body: impl std::io::Read + Send + 'static, abort: &AtomicBool, idle: Duration) -> BufReader<WatchedBody<'_>> {
+pub fn watched_body(mut body: impl std::io::Read + Send + 'static, abort: &AtomicBool, idle: Duration) -> BufReader<WatchedBody<'_>> {
     let (send, chunks) = std::sync::mpsc::sync_channel(4);
     std::thread::spawn(move || {
         let mut buffer = [0u8; 16 * 1024];
@@ -20,7 +20,7 @@ pub(super) fn watched_body(mut body: impl std::io::Read + Send + 'static, abort:
     BufReader::new(WatchedBody { chunks, chunk: Vec::new(), read: 0, abort, idle })
 }
 
-pub(super) struct WatchedBody<'a> {
+pub struct WatchedBody<'a> {
     chunks: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
     chunk: Vec<u8>,
     read: usize,

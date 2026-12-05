@@ -652,7 +652,8 @@ impl Agent {
             }
             Ok(summary)
         };
-        let watched = tools::video::watch(input, &self.cwd, &self.agent_dir, &self.abort, &mut progress, summarize);
+        let voice_model = crate::settings::load(&self.home)?.voice_model;
+        let watched = tools::video::watch(input, &self.cwd, &self.agent_dir, &voice_model, &self.abort, &mut progress, summarize);
         if let Some(reply) = spent.lock().unwrap().take() {
             self.usage.add(reply.usage);
             self.session.append(&usage::reply_entry(&reply, now_ms()))?;
