@@ -36,6 +36,8 @@ pub struct Settings {
     pub small_model: String,
     /// whisper's language code for /voice; `auto` detects it, which costs an encoder pass and misreads clips of a second or two.
     pub voice_language: String,
+    /// The whisper.cpp model /voice and the Video tool use, `models/ggml-<voice_model>.bin` in ~/.agents.
+    pub voice_model: String,
     pub auto_compact: bool,
     pub reserve_tokens: u64,
     pub keep_recent_tokens: u64,
@@ -183,6 +185,7 @@ pub struct LspServer {
 }
 
 pub const THINKING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+pub const DEFAULT_VOICE_MODEL: &str = "large-v3-turbo-q5_0";
 pub const CACHE_TTLS: [&str; 2] = ["5m", "1h"];
 pub const SPEEDS: [&str; 3] = ["standard", "fast", "ultrafast"];
 pub const PRUNE_SESSIONS: [&str; 6] = ["never", "24h", "3d", "7d", "14d", "30d"];
@@ -518,6 +521,7 @@ fn from_json(own: &Value) -> Settings {
         image_model: own["image_model"].as_str().unwrap_or_default().to_string(),
         small_model: own["small_model"].as_str().unwrap_or_default().to_string(),
         voice_language: own["voice_language"].as_str().unwrap_or("auto").to_string(),
+        voice_model: own["voice_model"].as_str().unwrap_or(DEFAULT_VOICE_MODEL).to_string(),
         auto_compact: own["auto_compact"].as_bool().unwrap_or(true),
         // Compaction asks for 4/5 of it as max_tokens; 0 is an API error and a few hundred cut the summary off.
         reserve_tokens: own["reserve_tokens"].as_u64().unwrap_or(16_384).max(4_096),
@@ -675,6 +679,7 @@ fn to_json(settings: &Settings) -> Value {
         "image_model": settings.image_model,
         "small_model": settings.small_model,
         "voice_language": settings.voice_language,
+        "voice_model": settings.voice_model,
         "auto_compact": settings.auto_compact,
         "reserve_tokens": settings.reserve_tokens,
         "keep_recent_tokens": settings.keep_recent_tokens,

@@ -19,6 +19,7 @@ unsafe extern "system" {
     fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
     fn SetStdHandle(which: u32, handle: Handle) -> i32;
     fn ReplaceFileW(replaced: *const u16, replacement: *const u16, backup: *const u16, flags: u32, exclude: *const c_void, reserved: *const c_void) -> i32;
+    fn GetDiskFreeSpaceExW(directory: *const u16, available: *mut u64, total: *mut u64, free: *mut u64) -> i32;
 }
 
 const PROCESS_TERMINATE: u32 = 0x0001;
@@ -154,6 +155,16 @@ pub fn replace_with(path: &Path, temp: &Path) -> std::io::Result<()> {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// Bytes this user may still write on the volume holding `dir`.
+pub fn free_space(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let dir: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let mut available = 0;
+    // SAFETY: `dir` is NUL-terminated and the out pointers that may be null are.
+    let ok = unsafe { GetDiskFreeSpaceExW(dir.as_ptr(), &mut available, std::ptr::null_mut(), std::ptr::null_mut()) };
+    (ok != 0).then_some(available)
 }
 
 /// Creates `dir`; it inherits the ACL of the user's profile or temp directory it sits in. An existing one must be a

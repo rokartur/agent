@@ -19,6 +19,11 @@ fn slash_menu_lists_prefix_matches_first_and_closes_after_a_space() {
 }
 
 #[test]
+fn voice_completes_its_settings_argument() {
+    assert_eq!(matching_args("voice", "se"), [("voice settings".to_string(), "Pick the model and language".to_string())]);
+}
+
+#[test]
 fn slash_menu_completes_a_slash_typed_in_front_of_existing_text() {
     assert_eq!(slash_query("/skfix the bug", "/sk"), "/sk");
     assert_eq!(slash_query("/thinking m", "/thinking m"), "/thinking m");

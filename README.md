@@ -63,7 +63,7 @@ Prefer pay as you go? Paste an Anthropic or OpenRouter API key in `/login`, and 
 /skill:<name>   run a skill
 /prompt:<name>  run a saved prompt
 /profile:<name> turn a skill profile on or off
-/voice          talk instead of type (whisper.cpp)
+/voice          talk instead of type (whisper.cpp); /voice settings picks and downloads its model
 /fast           standard, fast, ultrafast: quicker output, higher price
 ```
 

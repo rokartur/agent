@@ -30,6 +30,7 @@ mod transcript;
 mod ui_block;
 mod view;
 mod voice;
+mod voice_models;
 mod wire;
 mod worker;
 mod workflow_panels;
@@ -200,6 +201,15 @@ enum Msg {
     /// An MCP server connected, failed or exited: redraw /mcp.
     McpChanged,
     Transcribed(Result<String, String>),
+    /// Bytes of a whisper model received so far, about once per percent.
+    VoiceDownload {
+        name: &'static str,
+        received: u64,
+    },
+    VoiceDownloaded {
+        name: &'static str,
+        result: Result<(), String>,
+    },
     RewindPoints(Vec<RewindPoint>),
     /// The unanswered prompt Esc took back, now gone from the session.
     Retracted(RewindPoint),
@@ -410,6 +420,8 @@ struct App {
     retract: bool,
     recording: Option<voice::Recording>,
     transcribing: Option<Instant>,
+    /// Whisper models downloading, by name.
+    voice_downloads: HashMap<String, voice_models::VoiceDownload>,
     /// When the last turn ended, for the flash on its done row.
     turn_ended: Option<Instant>,
     /// The attached terminals, each drawn the frame sized to the smallest of them.
@@ -769,6 +781,7 @@ impl App {
             retract: false,
             recording: None,
             transcribing: None,
+            voice_downloads: HashMap::new(),
             turn_ended: None,
             clients: Vec::new(),
             typing_client: None,
@@ -905,7 +918,10 @@ impl App {
     }
 
     fn background_running(&self) -> bool {
-        self.terminals.lock().unwrap().running() > 0 || self.subagents.lock().unwrap().running() > 0 || self.workflows.lock().unwrap().iter().any(|run| run.is_running())
+        self.terminals.lock().unwrap().running() > 0
+            || self.subagents.lock().unwrap().running() > 0
+            || self.workflows.lock().unwrap().iter().any(|run| run.is_running())
+            || !self.voice_downloads.is_empty()
     }
 
     /// The title of a running background shell, else of a running subagent, else of a running workflow.

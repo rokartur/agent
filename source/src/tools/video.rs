@@ -4,8 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
 
-const WHISPER_MODEL: &str = "models/ggml-large-v3-turbo-q5_0.bin";
-const WHISPER_MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin";
+pub const WHISPER_MODELS_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main";
 const VAD_MODEL: &str = "models/ggml-silero-v5.1.2.bin";
 const VAD_MODEL_URL: &str = "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin";
 /// The codes whisper.cpp's `-l` takes, from `g_lang` in its whisper.cpp.
@@ -33,9 +32,14 @@ pub const SUMMARY_MAX_TOKENS: u64 = 2000;
 /// A spoken line: start and end in seconds on the video's clock, and its words.
 type Line = (f64, f64, String);
 
-/// The whisper.cpp model in `agent_dir`, which /voice uses too.
-pub fn whisper_model(agent_dir: &Path) -> Result<PathBuf, String> {
-    model_file(agent_dir, WHISPER_MODEL, WHISPER_MODEL_URL)
+/// The whisper.cpp model `name` (the `voice_model` setting) in `agent_dir`, which /voice uses too.
+pub fn whisper_model(agent_dir: &Path, name: &str) -> Result<PathBuf, String> {
+    model_file(agent_dir, &whisper_model_file(name), &format!("{WHISPER_MODELS_URL}/ggml-{name}.bin")).map_err(|e| format!("{e}\nOr pick and download one in /voice settings."))
+}
+
+/// Where model `name` sits under ~/.agents.
+pub fn whisper_model_file(name: &str) -> String {
+    format!("models/ggml-{name}.bin")
 }
 
 fn model_file(agent_dir: &Path, file: &str, url: &str) -> Result<PathBuf, String> {
@@ -53,6 +57,7 @@ pub fn watch(
     input: &Value,
     cwd: &Path,
     agent_dir: &Path,
+    voice_model: &str,
     abort: &AtomicBool,
     progress: &mut dyn FnMut(String),
     summarize: impl FnOnce(&str) -> Result<String, String> + Send + 'static,
@@ -92,7 +97,7 @@ pub fn watch(
         progress(format!("frame {}/{count}", index + 1));
         frames.push(frame(&video.path, at, width, &scratch.0, abort)?);
     }
-    let transcript = transcript(&video, start, end, agent_dir, &scratch.0, abort, progress);
+    let transcript = transcript(&video, start, end, agent_dir, voice_model, &scratch.0, abort, progress);
     if summary.as_ref().is_some_and(|thread| !thread.is_finished()) {
         progress("summarizing the description".into());
     }
@@ -378,7 +383,8 @@ fn frame(file: &Path, at: f64, width: u32, scratch: &Path, abort: &AtomicBool) -
 
 /// The lines spoken in the span and where they come from: a subtitle track in the spoken language, else whisper.cpp.
 /// A whole-file whisper run is kept in the video cache, so a closer look at a part reads it instead of transcribing again.
-fn transcript(video: &Video, start: f64, end: f64, agent_dir: &Path, scratch: &Path, abort: &AtomicBool, progress: &mut dyn FnMut(String)) -> Result<(Vec<Line>, String), String> {
+#[allow(clippy::too_many_arguments)]
+fn transcript(video: &Video, start: f64, end: f64, agent_dir: &Path, voice_model: &str, scratch: &Path, abort: &AtomicBool, progress: &mut dyn FnMut(String)) -> Result<(Vec<Line>, String), String> {
     let within = |lines: Vec<Line>| -> Vec<Line> { lines.into_iter().filter(|line| line.1 > start && line.0 < end).collect() };
     if let Some((stream, language)) = &video.subtitles {
         progress("reading subtitles".into());
@@ -394,7 +400,7 @@ fn transcript(video: &Video, start: f64, end: f64, agent_dir: &Path, scratch: &P
         let lines = serde_json::from_str(&json).map_err(|e| format!("{} is not a transcript: {e}", kept.display()))?;
         return Ok((within(lines), "whisper.cpp, made earlier".into()));
     }
-    let lines = whisper(video, start, end, agent_dir, scratch, abort, progress)?;
+    let lines = whisper(video, start, end, agent_dir, voice_model, scratch, abort, progress)?;
     if start == 0.0 && end == video.duration {
         std::fs::write(&kept, serde_json::to_string(&lines).expect("lines are plain data")).map_err(|e| format!("Cannot write {}: {e}", kept.display()))?;
     }
@@ -409,8 +415,9 @@ fn kept_transcript(file: &Path, cache: &Path) -> Result<PathBuf, String> {
     Ok(cache.join(format!("transcript-{:016x}.json", hasher.finish())))
 }
 
-fn whisper(video: &Video, start: f64, end: f64, agent_dir: &Path, scratch: &Path, abort: &AtomicBool, progress: &mut dyn FnMut(String)) -> Result<Vec<Line>, String> {
-    let model = whisper_model(agent_dir)?;
+#[allow(clippy::too_many_arguments)]
+fn whisper(video: &Video, start: f64, end: f64, agent_dir: &Path, voice_model: &str, scratch: &Path, abort: &AtomicBool, progress: &mut dyn FnMut(String)) -> Result<Vec<Line>, String> {
+    let model = whisper_model(agent_dir, voice_model)?;
     let vad = model_file(agent_dir, VAD_MODEL, VAD_MODEL_URL)?;
     progress("extracting audio".into());
     let wav = scratch.join("audio.wav");
@@ -636,7 +643,7 @@ mod tests {
         std::fs::write(&kept, serde_json::to_string(&lines).unwrap()).unwrap();
         let video = Video { path: path.clone(), duration: 30.0, has_video: true, has_audio: true, subtitles: None, tags: Value::Null, chapters: Vec::new(), language: None };
         let mut stages = Vec::new();
-        let result = transcript(&video, 10.0, 20.0, &dir, &dir, &AtomicBool::new(false), &mut |stage| stages.push(stage));
+        let result = transcript(&video, 10.0, 20.0, &dir, crate::settings::DEFAULT_VOICE_MODEL, &dir, &AtomicBool::new(false), &mut |stage| stages.push(stage));
         std::fs::remove_dir_all(&dir).unwrap();
         let (lines, from) = result.unwrap();
         assert_eq!(lines, [(9.0, 12.0, "spans the start".to_string()), (15.0, 18.0, "inside".to_string())]);
@@ -687,9 +694,9 @@ mod tests {
 
     #[test]
     fn a_missing_model_names_the_download() {
-        let error = whisper_model(Path::new("/nonexistent/.agents")).unwrap_err();
-        let models = if cfg!(windows) { r"/nonexistent/.agents\models/" } else { "/nonexistent/.agents/models/" };
-        assert!(error.starts_with(&format!("No model at {models}")) && error.contains(WHISPER_MODEL_URL), "{error}");
+        let error = whisper_model(Path::new("/nonexistent/.agents"), "small-q5_1").unwrap_err();
+        let model = if cfg!(windows) { r"/nonexistent/.agents\models/ggml-small-q5_1.bin" } else { "/nonexistent/.agents/models/ggml-small-q5_1.bin" };
+        assert!(error.starts_with(&format!("No model at {model}")) && error.contains(&format!("{WHISPER_MODELS_URL}/ggml-small-q5_1.bin")), "{error}");
     }
 
     /// The whole tool on a clip of macOS `say` speech, with the whisper model /voice uses: whisper once, then the kept
@@ -755,7 +762,7 @@ mod tests {
         let look = |input: Value| {
             let mut stages = Vec::new();
             let summarize = |description: &str| Ok(format!("{}...", &description[..7]));
-            let (text, blocks) = watch(&input, &dir, &agent_dir, &AtomicBool::new(false), &mut |stage| stages.push(stage), summarize).unwrap();
+            let (text, blocks) = watch(&input, &dir, &agent_dir, crate::settings::DEFAULT_VOICE_MODEL, &AtomicBool::new(false), &mut |stage| stages.push(stage), summarize).unwrap();
             let texts: Vec<&str> = blocks.iter().filter_map(|block| block["text"].as_str()).collect();
             (text, texts.join("\n"), blocks.iter().filter(|block| block["type"] == "image").count(), stages)
         };
