@@ -656,6 +656,7 @@ impl Agent {
                 return Err(block.reason);
             }
             emit(Event::Notice(format!("Switched to {}: {}", next.as_str().unwrap_or_default(), block.reason)));
+            self.plugins.event(json!({"type": "account_change", "context": self.plugin_context()}));
         }
     }
 

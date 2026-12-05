@@ -218,6 +218,46 @@ fn resuming_a_compaction_past_the_saved_messages_fails_instead_of_panicking() {
 }
 
 #[test]
+fn a_plugin_block_that_moves_the_session_to_the_next_account_tells_the_plugins() {
+    let home = std::env::temp_dir().join(format!("agent-plugin-switch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let plugin = home.join(".agents/plugins/guard");
+    std::fs::create_dir_all(&plugin).unwrap();
+    std::fs::write(home.join(".agents/accounts.json"), r#"{"anthropic": [{"type": "api_key", "name": "first", "key": "sk"}, {"type": "api_key", "name": "second", "key": "sk"}]}"#).unwrap();
+    std::fs::write(plugin.join("plugin.json"), r#"{"version": "1.0.0", "command": ["sh", "plugin.sh"]}"#).unwrap();
+    std::fs::write(
+        plugin.join("plugin.sh"),
+        r#"while read -r line; do
+  echo "$line" >> seen.log
+  case "$line" in *'"method":"input"'*)
+    id=$(echo "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+    case "$line" in
+      *'"accountName":"first"'*) echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"action":"block","reason":"over budget","accountBlockedUntil":"2099-01-01T00:00:00Z"}}';;
+      *) echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"action":"transform","text":"hi"}}';;
+    esac;;
+  esac
+done"#,
+    )
+    .unwrap();
+    let client = Client::new(&home).unwrap();
+    std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+    std::fs::write(home.join(".agents/cache/models.json"), crate::api::models::to_cache(&[Model { provider: "anthropic".into(), id: "claude".into(), ..Default::default() }])).unwrap();
+    assert!(client.load_cached_catalog("claude"));
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), false, &home, "m").unwrap();
+    let mut agent = Agent::new(client, &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    agent.model = "claude".into();
+    agent.plugins.sync(&[], &json!({}));
+
+    let text = agent.plugin_input("hi", &mut |_| {});
+    let seen = std::fs::read_to_string(plugin.join("seen.log")).unwrap();
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!(text, Ok("hi".into()));
+    let change = seen.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).find(|message| message["params"]["type"] == "account_change");
+    assert_eq!(change.map(|message| message["params"]["context"]["accountName"].clone()), Some(json!("second")), "{seen}");
+}
+
+#[test]
 fn a_resume_clears_old_tool_results_only_once_the_prompt_cache_has_expired_and_no_tool_call_is_open() {
     let home = std::env::temp_dir().join(format!("agent-resume-clearing-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
