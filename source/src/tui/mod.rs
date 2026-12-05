@@ -933,8 +933,11 @@ impl App {
                 let _ = events.send(Msg::ModesFetched(modes::fetch(&home, &ponytail, &caveman, false)));
             });
         }
-        if self.settings.conflict_priority != old.conflict_priority || self.settings.trusted_projects != old.trusted_projects {
+        let sources_changed = self.settings.conflict_priority != old.conflict_priority || self.settings.trusted_projects != old.trusted_projects;
+        if sources_changed || self.settings.active_profiles != old.active_profiles {
             self.load_skills_and_prompts();
+        }
+        if sources_changed {
             self.report_conflicts();
         }
         let _ = self.commands.send(Command::Apply(Box::new(self.settings.clone())));
