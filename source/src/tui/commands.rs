@@ -243,7 +243,7 @@ impl App {
             }
             "workflows" => self.open_workflows(),
             "login" => self.panel = Some(Panel::Login(login::Login::Kind { index: 0 })),
-            "voice" => match voice::start(&self.home) {
+            "voice" => match voice::start(&self.home, &self.settings.voice_language) {
                 Ok(recording) => self.recording = Some(recording),
                 Err(e) => self.push(Item::Error(e)),
             },
