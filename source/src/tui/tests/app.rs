@@ -832,3 +832,26 @@ fn slash_git_opens_a_sidebar_that_takes_the_keys_and_shows_a_file_diff() {
     key(&mut app, KeyCode::Char('q'));
     assert!(!app.git_sidebar.open);
 }
+
+#[test]
+fn turning_a_profile_on_or_off_and_slash_reload_skills_read_skills_from_disk_again() {
+    let home = std::env::temp_dir().join(format!("agent-tui-reload-skills-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let add_skill = |name: &str| {
+        let dir = home.join(".agents/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), format!("---\nname: {name}\ndescription: d\n---\nbody")).unwrap();
+    };
+    let loaded = |app: &App, name: &str| app.skills.iter().any(|skill| skill.name == name);
+    app.settings.skill_profiles.insert("web".into(), vec!["late".into()]);
+
+    add_skill("late");
+    assert!(!loaded(&app, "late"));
+    app.submit("/profile:web".into(), false);
+    assert!(loaded(&app, "late"), "turning a profile on reloads the skills");
+
+    add_skill("later");
+    app.submit("/reload-skills".into(), false);
+    std::fs::remove_dir_all(&home).ok();
+    assert!(loaded(&app, "later"));
+}

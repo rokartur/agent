@@ -54,6 +54,13 @@ impl App {
         self.saved_workflows = workflow::saved(&crate::agent::prompt::project_agents_dirs(&self.cwd, trusted), &agent_dir);
     }
 
+    /// /reload-skills; the agent lists the reloaded skills from its next turn.
+    pub(super) fn reload_skills(&mut self) {
+        self.load_skills_and_prompts();
+        let _ = self.commands.send(Command::Apply(Box::new(self.settings.clone())));
+        self.system("skills", format!("Reloaded: {} skills, {} prompts", self.enabled_skills().count(), self.templates.len()));
+    }
+
     /// Asks whether to trust a project with `.agents` files to load; another open panel gets a notice instead.
     pub(super) fn offer_trust(&mut self) {
         let files = crate::agent::prompt::untrusted_files(&self.home.join(".agents"), &self.cwd);
