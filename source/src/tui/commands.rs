@@ -29,7 +29,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("fast", MidTurn::Runs, "Step speed: standard, fast, ultrafast; quicker output, billed higher, on models that offer it"),
     ("ponytail", MidTurn::Runs, "<off | lite | full | ultra>: Set the ponytail level"),
     ("caveman", MidTurn::Runs, "<off | full | ultra | wenyan>: Set the caveman level"),
-    ("voice", MidTurn::Runs, "Dictate in any language with whisper.cpp, Enter to stop"),
+    ("voice", MidTurn::Runs, "[settings]: Dictate in any language with whisper.cpp, Enter to stop; settings picks the model and language"),
     ("context", MidTurn::Waits, "Show what fills the context window and how well it caches"),
     ("context-window", MidTurn::Runs, "<100k to 1M | auto>: Set this model's context window"),
     ("copy", MidTurn::Runs, "Copy last agent message to clipboard"),
@@ -245,7 +245,8 @@ impl App {
             }
             "workflows" => self.open_workflows(),
             "login" => self.panel = Some(Panel::Login(login::Login::Kind { index: 0 })),
-            "voice" => match voice::start(&self.home, &self.settings.voice_language) {
+            "voice" if args == "settings" => self.panel = Some(Panel::Settings { row: Setting::VoiceModel, query: Editor::new() }),
+            "voice" => match voice::start(&self.home, &self.settings.voice_model, &self.settings.voice_language) {
                 Ok(recording) => self.recording = Some(recording),
                 Err(e) => self.push(Item::Error(e)),
             },

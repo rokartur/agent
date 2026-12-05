@@ -25,12 +25,12 @@ impl Drop for Whisper {
     }
 }
 
-pub fn start(home: &Path, language: &str) -> Result<Recording, String> {
+pub fn start(home: &Path, model: &str, language: &str) -> Result<Recording, String> {
     // ffmpeg's dshow input has no default microphone; it takes a device name.
     if cfg!(windows) {
         return Err("/voice does not work on Windows yet.".into());
     }
-    let model = crate::tools::video::whisper_model(&home.join(".agents"))?;
+    let model = crate::tools::video::whisper_model(&home.join(".agents"), model)?;
     // In a private dir: on Linux a socket in the shared /tmp could be bound first by another user, who would hear the audio.
     let sockets = home.join(".agents/voice");
     crate::process::private_dir(&sockets)?;
@@ -169,7 +169,7 @@ mod tests {
     #[test]
     #[ignore = "needs macOS, ffmpeg, whisper-server and ~/.agents/models; run with --ignored"]
     fn transcribes_speech_through_whisper_server() {
-        let model = crate::tools::video::whisper_model(&PathBuf::from(std::env::var("HOME").unwrap()).join(".agents")).unwrap();
+        let model = crate::tools::video::whisper_model(&PathBuf::from(std::env::var("HOME").unwrap()).join(".agents"), crate::settings::DEFAULT_VOICE_MODEL).unwrap();
         let dir = std::env::temp_dir().join(format!("agent-voice-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (aiff, wav) = (dir.join("v.aiff"), dir.join("v.wav"));

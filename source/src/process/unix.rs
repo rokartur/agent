@@ -89,6 +89,19 @@ pub fn replace_with(path: &Path, temp: &Path) -> std::io::Result<()> {
     std::fs::rename(temp, path)
 }
 
+/// Bytes this user may still write on the file system holding `dir`.
+// The statvfs field types differ between macOS and Linux.
+#[allow(clippy::unnecessary_cast)]
+pub fn free_space(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    // SAFETY: `dir` is NUL-terminated and `stat` is a plain struct statvfs fills.
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: as above.
+    let ok = unsafe { libc::statvfs(dir.as_ptr(), &mut stat) } == 0;
+    ok.then(|| stat.f_bavail as u64 * stat.f_frsize as u64)
+}
+
 /// Sends this process's stdout and stderr to `file` for the rest of its life.
 pub fn redirect_output_to(file: std::fs::File) -> std::io::Result<()> {
     let fd = file.into_raw_fd();

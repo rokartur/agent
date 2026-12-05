@@ -26,7 +26,7 @@ fn changing_a_settings_row_changes_that_row_and_no_other() {
     let all = all_settings();
     use Setting::*;
     // These open their own panel; Ponytail and Caveman would download their rules.
-    let skipped = [Model, FallbackModel, ReviewerModel, SubagentModel, SmallModel, ContextWindow, HeadroomUrl, HeadroomToken, Ponytail, Caveman];
+    let skipped = [Model, FallbackModel, ReviewerModel, SubagentModel, SmallModel, ContextWindow, HeadroomUrl, HeadroomToken, VoiceModel, Ponytail, Caveman];
     let values = |app: &App| all.iter().map(|&row| text(&app.setting_value(row))).collect::<Vec<_>>();
     let mut changed = Vec::new();
     for &row in all.iter().filter(|row| !skipped.contains(row)) {
@@ -51,7 +51,8 @@ fn all_settings() -> Vec<Setting> {
 fn settings_rows_keep_their_labels() {
     let home = std::env::temp_dir().join(format!("agent-settings-labels-{}", std::process::id()));
     type Field = fn(&Settings) -> String;
-    let fields: [(&str, Field); 16] = [
+    let fields: [(&str, Field); 17] = [
+        ("Voice language", |s| s.voice_language.clone()),
         ("Working animation", |s| s.working_animation.to_string()),
         ("Thinking level", |s| s.thinking.to_string()),
         ("Auto-compact", |s| s.auto_compact.to_string()),
@@ -85,11 +86,43 @@ fn settings_rows_keep_their_labels() {
 #[test]
 fn settings_sections_hold_every_row_once_and_search_spans_them() {
     let rows: Vec<usize> = all_settings().into_iter().map(|row| row as usize).collect();
-    assert_eq!(rows, (0..=Setting::MaxSessions as usize).collect::<Vec<_>>());
+    assert_eq!(rows, (0..=Setting::VoiceLanguage as usize).collect::<Vec<_>>());
     assert_eq!(matching_settings(Setting::HeadroomUrl, ""), SETTING_SECTIONS[3].1);
     assert_eq!(matching_settings(Setting::Model, "CONTEXT WIN"), [Setting::ContextWindow]);
     assert_eq!(matching_settings(Setting::Model, "headroom"), [Setting::HeadroomProxy, Setting::HeadroomUrl, Setting::HeadroomToken]);
     assert!(matching_settings(Setting::Model, "no such setting").is_empty());
+}
+
+#[test]
+fn voice_settings_browse_models_with_meters_and_ctrl_d_deletes_on_the_second_press() {
+    let home = std::env::temp_dir().join(format!("agent-tui-voice-models-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let models = home.join(".agents/models");
+    std::fs::create_dir_all(&models).unwrap();
+    for name in ["large-v3-turbo-q5_0", "small-q5_1"] {
+        std::fs::write(models.join(format!("ggml-{name}.bin")), "x").unwrap();
+    }
+    app.submit("/voice settings".into(), false);
+    assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::VoiceModel, .. })));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    let lines: Vec<String> = app.render_panel(app.panel.as_ref().unwrap(), 120).iter().map(text).collect();
+    assert_eq!(lines[3].trim_end(), "→ large-v3-turbo-q5_0    speed ●●●○○  accuracy ●●●●○   574 MB  ✓ in use", "{lines:?}");
+    for key in "small-q5".chars() {
+        app.key(KeyEvent::from(KeyCode::Char(key)));
+    }
+    let lines: Vec<String> = app.render_panel(app.panel.as_ref().unwrap(), 120).iter().map(text).collect();
+    assert!(lines[3].starts_with("→ small-q5_1") && lines[3].ends_with("190 MB  installed"), "{lines:?}");
+    let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
+    app.key(ctrl_d);
+    assert!(models.join("ggml-small-q5_1.bin").exists());
+    app.key(ctrl_d);
+    assert!(!models.join("ggml-small-q5_1.bin").exists());
+    app.panel = Some(Panel::VoiceModels { query: Editor::new(), index: 0, confirm: false });
+    app.key(ctrl_d);
+    app.key(ctrl_d);
+    let in_use = models.join("ggml-large-v3-turbo-q5_0.bin").exists();
+    std::fs::remove_dir_all(&home).unwrap();
+    assert!(in_use, "the model in use survives ctrl+d");
 }
 
 #[test]

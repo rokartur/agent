@@ -22,6 +22,12 @@ pub(super) enum Panel {
         index: usize,
         back: ModelsBack,
     },
+    /// /voice settings' model browser: the whisper.cpp catalog with installed and downloading models; `confirm` arms a delete.
+    VoiceModels {
+        query: Editor,
+        index: usize,
+        confirm: bool,
+    },
     /// Context window overrides, tab 0 per provider, tab 1 per model filtered by `query`.
     ContextWindows {
         tab: usize,
@@ -224,6 +230,7 @@ impl App {
             Panel::Trust { .. } => self.trust_key(key.code),
             Panel::Btw => self.btw_key(key, ctrl_c),
             Panel::Models { .. } => self.models_key(key),
+            Panel::VoiceModels { .. } => self.voice_models_key(key),
             Panel::ContextWindows { .. } => self.context_windows_key(key),
             Panel::ProviderOrder { .. } => self.provider_order_key(key),
             Panel::Profiles { .. } => self.profiles_key(key),
@@ -373,6 +380,7 @@ impl App {
             Panel::Running { index, sessions, confirm } => self.running_panel(index, sessions, confirm, width),
             Panel::Settings { row, query } => self.settings_panel(row, query, width),
             Panel::Models { row, query, index, .. } => self.models_panel(row, query, index, width),
+            Panel::VoiceModels { query, index, confirm } => self.voice_models_panel(query, index, confirm, width),
             Panel::ContextWindows { tab, query, index } => self.context_windows_panel(tab, query, index, width),
             Panel::Headroom { row, input } => self.headroom_panel(row, input, width),
             Panel::ProviderOrder { tab, index } => self.provider_order_panel(tab, index, width),

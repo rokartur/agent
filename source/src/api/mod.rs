@@ -21,11 +21,12 @@ mod stream;
 mod thread;
 
 pub use request::{plain_request, request};
+pub use stream::watched_body;
 pub use thread::MessageThread;
 
 use catalog::fetch_models;
 use request::defer_rare_tools;
-use stream::{STREAM_IDLE, append, parse_stream, parse_tool_input, watched_body};
+use stream::{STREAM_IDLE, append, parse_stream, parse_tool_input};
 use thread::THREAD_LOST;
 
 use crate::settings::{CustomApi, CustomProvider, Settings};

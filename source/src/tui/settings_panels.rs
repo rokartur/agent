@@ -47,6 +47,8 @@ pub(super) enum Setting {
     OutputStyle,
     MaxSubagents,
     MaxSessions,
+    VoiceModel,
+    VoiceLanguage,
 }
 
 impl Setting {
@@ -96,12 +98,14 @@ impl Setting {
             Setting::OutputStyle => "Output style",
             Setting::MaxSubagents => "Max subagents",
             Setting::MaxSessions => "Max sessions",
+            Setting::VoiceModel => "Voice model",
+            Setting::VoiceLanguage => "Voice language",
         }
     }
 }
 
 /// The settings panel's tabs with their rows, in the order it lists them.
-pub(super) const SETTING_SECTIONS: [(&str, &[Setting]); 5] = {
+pub(super) const SETTING_SECTIONS: [(&str, &[Setting]); 6] = {
     use Setting::*;
     [
         ("Model", &[Model, Thinking, Speed, ContextWindow, PermissionMode, SubagentEffort, SubagentModel, MaxSubagents, MaxSessions, ReviewerModel, SmallModel]),
@@ -127,6 +131,7 @@ pub(super) const SETTING_SECTIONS: [(&str, &[Setting]); 5] = {
                 WorkingAnimation,
             ],
         ),
+        ("Voice", &[VoiceModel, VoiceLanguage]),
     ]
 };
 /// The settings tab after `SETTING_SECTIONS`, drawn by `Panel::Profiles`.
@@ -193,6 +198,7 @@ impl App {
         match row {
             Model | FallbackModel | ReviewerModel | SubagentModel | SmallModel => return self.open_models(row, "", ModelsBack::Settings),
             ContextWindow => return self.open_context_windows(),
+            VoiceModel => return self.open_voice_models(),
             HeadroomUrl | HeadroomToken => {
                 let mut input = Editor::new();
                 input.set(if row == HeadroomUrl { &self.settings.headroom_url } else { &self.settings.headroom_token });
@@ -238,7 +244,8 @@ impl App {
             OutputStyle => s.output_style = step(&OUTPUT_STYLES, &s.output_style.as_str(), forward).to_string(),
             MaxSubagents => s.max_subagents = step(&MAX_SUBAGENTS, &s.max_subagents, forward),
             MaxSessions => s.max_sessions = step(&MAX_SESSIONS, &s.max_sessions, forward),
-            Model | FallbackModel | ReviewerModel | SubagentModel | SmallModel | ContextWindow | HeadroomUrl | HeadroomToken => {
+            VoiceLanguage => s.voice_language = step(&voice_models::VOICE_LANGUAGES, &s.voice_language.as_str(), forward).to_string(),
+            Model | FallbackModel | ReviewerModel | SubagentModel | SmallModel | ContextWindow | HeadroomUrl | HeadroomToken | VoiceModel => {
                 unreachable!("{row:?} opens its own panel")
             }
         });
@@ -310,6 +317,17 @@ impl App {
             }
             Setting::SmallModel => auto(&s.small_model),
             Setting::OutputStyle => choices(OUTPUT_STYLES.map(String::from), &s.output_style),
+            Setting::VoiceModel => {
+                let installed = self.home.join(".agents").join(crate::tools::video::whisper_model_file(&s.voice_model)).exists();
+                let model = voice_models::WHISPER_MODELS.iter().find(|model| model.name == s.voice_model);
+                let state = match model.and_then(|model| self.voice_download_state(model.name, model.bytes)) {
+                    _ if installed => span("enter browse and download", MUTED),
+                    Some(state) => state,
+                    None => span("not downloaded, enter to get it", WARN),
+                };
+                vec![span(&s.voice_model, BRIGHT.bold()), span("   ", PLAIN), state]
+            }
+            Setting::VoiceLanguage => choices(voice_models::VOICE_LANGUAGES.map(String::from), &s.voice_language),
         }
     }
 
