@@ -245,10 +245,11 @@ fn download(url: &str, path: &Path, model: &WhisperModel, cancel: &AtomicBool, r
 
 /// The bytes in `part` once the transfer ends, and their SHA-256 in hex.
 fn fetch(url: &str, part: &Path, model: &WhisperModel, cancel: &AtomicBool, report: &dyn Fn(u64)) -> Result<(u64, String), String> {
-    use std::io::{Read, Write};
+    use std::io::{Read, Seek, Write};
     let dir = part.parent().expect("a model path has a directory");
     std::fs::create_dir_all(dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
-    let mut file = std::fs::OpenOptions::new().read(true).append(true).create(true).open(part).map_err(|e| format!("Cannot open {}: {e}", part.display()))?;
+    // Write, not append: Windows refuses set_len on a file opened for appending.
+    let mut file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(part).map_err(|e| format!("Cannot open {}: {e}", part.display()))?;
     let write_error = |e: std::io::Error| format!("Cannot write {}: {e}", part.display());
     let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
     let mut received = 0;
@@ -262,7 +263,7 @@ fn fetch(url: &str, part: &Path, model: &WhisperModel, cancel: &AtomicBool, repo
         received += read as u64;
     }
     if received > model.bytes {
-        file.set_len(0).map_err(write_error)?;
+        file.set_len(0).and_then(|()| file.rewind()).map_err(write_error)?;
         (hash, received) = (ring::digest::Context::new(&ring::digest::SHA256), 0);
     }
     report(received);
@@ -284,7 +285,7 @@ fn fetch(url: &str, part: &Path, model: &WhisperModel, cancel: &AtomicBool, repo
             return Err(format!("{url} answered with the range {content_range}, not from byte {received}"));
         }
         if received > 0 && !resumed {
-            file.set_len(0).map_err(write_error)?;
+            file.set_len(0).and_then(|()| file.rewind()).map_err(write_error)?;
             (hash, received) = (ring::digest::Context::new(&ring::digest::SHA256), 0);
         }
         let body = response.into_body().into_with_config().limit(model.bytes - received).reader();
