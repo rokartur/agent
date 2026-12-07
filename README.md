@@ -1,4 +1,7 @@
-<img src="site/favicon.svg" width="64" height="64" alt="agent">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/icon-dark.png">
+  <img src="site/icon-light.png" width="64" height="64" alt="agent">
+</picture>
 
 A coding agent in one Rust binary. It signs in with the subscription you already pay for, moves to your next account when one hits its limit, and can rewind any change, files included.
 
