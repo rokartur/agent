@@ -508,11 +508,12 @@ impl App {
         }
     }
 
-    /// pi's worktree extension: no name picks from the list, a name opens or creates that worktree.
+    /// pi's worktree extension: no name picks a worktree, or a branch to switch this checkout to; a name opens or creates that worktree.
     pub(super) fn worktree(&mut self, name: &str) -> Result<(), String> {
         let (worktrees, current) = worktree::list(&self.cwd)?;
         if name.is_empty() {
-            self.panel = Some(Panel::Worktrees(WorktreesPanel { confirm: false, index: 0, worktrees, current }));
+            let branches = worktree::free_branches(&self.cwd, &worktrees)?;
+            self.panel = Some(Panel::Worktrees(WorktreesPanel { confirm: false, index: 0, worktrees, branches, current }));
             return Ok(());
         }
         let path = worktree::open(&self.cwd, &worktrees, name)?;

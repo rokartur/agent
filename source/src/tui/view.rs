@@ -57,18 +57,22 @@ impl Layout {
 }
 
 impl App {
-    /// The whole screen: transcript, then status, open panel or slash menu, editor and footer pinned to the last rows.
+    /// The whole screen: the sessions sidebar when it shows, beside `main_frame`.
     pub(super) fn frame(&mut self, width: usize, height: usize) -> (Vec<Line>, (u16, u16)) {
+        if self.sessions.is_some() {
+            return self.sessions_frame(width, height);
+        }
+        self.sessions_columns = 0;
+        self.main_frame(width, height)
+    }
+
+    /// The session: transcript, then status, open panel or slash menu, editor and footer pinned to the last rows.
+    pub(super) fn main_frame(&mut self, width: usize, height: usize) -> (Vec<Line>, (u16, u16)) {
         if matches!(self.panel, Some(Panel::Diff { .. })) {
             return (self.diff_view(width, height), (0, height.saturating_sub(1) as u16));
         }
         if matches!(self.panel, Some(Panel::Terminal { .. })) {
             return (self.terminal_view(width, height), (0, height.saturating_sub(1) as u16));
-        }
-        if matches!(self.panel, Some(Panel::Sessions { .. })) {
-            let mut lines = self.sessions_view(width, height);
-            let cursor = take_cursor(&mut lines).unwrap_or((0, height.saturating_sub(1)));
-            return (lines, (cursor.0 as u16, cursor.1 as u16));
         }
         let mut bottom: Vec<Line> = Vec::new();
         let steering: Vec<String> = self.steering.lock().unwrap().iter().map(|(text, _)| text.clone()).collect();

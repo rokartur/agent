@@ -87,7 +87,6 @@ use render::{ACTIVE_TAB, BRIGHT, DIM, Line, MUTED, PLAIN, Span, Style, line_widt
 use screens::*;
 use selection::{Point, Selection};
 use session_panels::*;
-use sessions_screen::*;
 use settings_panels::*;
 use transcript::*;
 use view::*;
@@ -186,6 +185,10 @@ enum Msg {
     WorktreeRemoved(PathBuf, Result<(), String>),
     /// The footer's git state, read off the UI thread in this cwd, and how long the read took.
     Git(PathBuf, Git, Duration),
+    /// The sessions for the sidebar, read off the UI thread: the saved ones and the running ones with what they show.
+    SessionsRead(Vec<SessionInfo>, Vec<(Peer, crate::serve::Shown)>),
+    /// The state of each pull request on the sessions sidebar by URL, None where `gh` could not read it.
+    SessionPrs(Vec<(String, Option<String>)>),
     /// The git sidebar's checkouts, read off the UI thread in this cwd, and how long the read took.
     GitSidebar(PathBuf, Vec<git_sidebar::Checkout>, Duration),
     /// A diff the git sidebar asked for, with its lines drawn off the UI thread.
@@ -318,6 +321,7 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 4] = [
             ("PageUp, PageDown", "scroll the transcript"),
             (if cfg!(target_os = "macos") { "Option+Down" } else { "Alt+Down" }, "jump to the latest message"),
             ("Down", "walk the shells and agents pills (Left/Right between them) and workflows, Enter opens one (empty editor)"),
+            (if cfg!(target_os = "macos") { "Cmd+Shift+B" } else { "Super+Shift+B" }, "switch the branch, or move the session to another worktree"),
         ],
     ),
     (
@@ -499,6 +503,14 @@ struct App {
     started_by: Option<String>,
     /// The running sessions on this computer that this one started, read again each second.
     started_sessions: Vec<Peer>,
+    /// The sessions sidebar, read once a terminal attaches and shown from then on; ← gives it the keys, Esc gives them back.
+    sessions: Option<sessions_screen::SessionsSidebar>,
+    /// Columns the sessions sidebar took left of the session in the last frame, its separator included.
+    sessions_columns: usize,
+    /// A read for the sessions sidebar runs off the UI thread.
+    sessions_reading: bool,
+    /// `gh`'s state of each pull request URL on the sessions sidebar, as of the last time it opened.
+    session_prs: HashMap<String, String>,
     /// This session's `Shown`, as last written.
     shown: crate::serve::Shown,
     session_path: Option<String>,
@@ -587,7 +599,6 @@ pub fn run(agent: Agent, setup: Setup, model_lists: JoinHandle<Vec<String>>, soc
     }
     app.offer_trust();
     let result = event_loop(&mut app, &inbox);
-    app.remember_left();
     app.show_progress(false);
     if let Some(cmux) = app.cmux.take() {
         cmux.finish();
@@ -680,6 +691,9 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
         if !app.clients.is_empty() && sessions_read.is_none_or(|read| read.elapsed() >= Duration::from_secs(1)) {
             sessions_read = Some(Instant::now());
             app.started_sessions = crate::serve::live(&app.home).into_iter().filter(|peer| peer.started_by == app.first_session).collect();
+            if app.sessions.is_some() {
+                app.request_sessions_read();
+            }
         }
         app.publish_shown();
         app.draw();
@@ -831,6 +845,10 @@ impl App {
             first_session: agent.first_session.clone(),
             started_by: agent.started_by.clone(),
             started_sessions: Vec::new(),
+            sessions: None,
+            sessions_columns: 0,
+            sessions_reading: false,
+            session_prs: HashMap::new(),
             shown: crate::serve::Shown::default(),
             session_path: agent.session.display_path(),
             sessions_dir: agent.sessions_dir.clone(),

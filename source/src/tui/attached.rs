@@ -19,6 +19,10 @@ impl App {
             client.send(json!({"open": url}));
         }
         self.clients.push(client);
+        // Read when a terminal first shows the session: one nobody watches lists nothing.
+        if self.sessions.is_none() {
+            self.show_sessions_sidebar();
+        }
         self.invalidate_screens();
     }
 

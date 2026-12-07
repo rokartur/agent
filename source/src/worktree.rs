@@ -37,6 +37,17 @@ pub fn remove(cwd: &Path, path: &Path) -> Result<(), String> {
     git(cwd, &["worktree", "remove", &path.display().to_string()]).map(|_| ())
 }
 
+/// The local branches no worktree has checked out, the ones `switch` can move a checkout to.
+pub fn free_branches(cwd: &Path, worktrees: &[Worktree]) -> Result<Vec<String>, String> {
+    let names = git(cwd, &["for-each-ref", "--format=%(refname:short)", "refs/heads"])?;
+    Ok(names.lines().filter(|name| !worktrees.iter().any(|w| w.branch == *name)).map(String::from).collect())
+}
+
+/// `git switch`: git refuses when changes in the checkout would be overwritten, and says so.
+pub fn switch(cwd: &Path, branch: &str) -> Result<(), String> {
+    git(cwd, &["switch", "--quiet", branch]).map(|_| ())
+}
+
 /// A worktree EnterWorktree made: its own branch, started at `base`.
 #[derive(Clone, Debug)]
 pub struct Created {
@@ -127,6 +138,26 @@ mod tests {
         let porcelain = "worktree /r/app\0HEAD abc\0branch refs/heads/main\0\0worktree /r/a\npp-feat\0HEAD def\0branch refs/heads/feat/x\0\0worktree /r/app-old\0HEAD 123\0detached\0\0";
         let worktree = |path: &str, branch: &str| Worktree { path: PathBuf::from(path), branch: branch.into() };
         assert_eq!(parse(porcelain), [worktree("/r/app", "main"), worktree("/r/a\npp-feat", "feat/x"), worktree("/r/app-old", "detached")]);
+    }
+
+    #[test]
+    fn a_checkout_switches_only_to_a_branch_no_worktree_holds() {
+        let main = std::env::temp_dir().join(format!("agent-worktree-switch-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&main);
+        std::fs::create_dir_all(&main).unwrap();
+        for args in [&["init", "-q", "-b", "main"][..], &["-c", "user.email=a@b.c", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "a"], &["branch", "feat"]] {
+            git(&main, args).unwrap();
+        }
+        let side = open(&main, &list(&main).unwrap().0, "side").unwrap();
+        let free = free_branches(&main, &list(&main).unwrap().0).unwrap();
+        switch(&main, "feat").unwrap();
+        let held = switch(&main, "side");
+        let branches: Vec<String> = list(&main).unwrap().0.into_iter().map(|w| w.branch).collect();
+        std::fs::remove_dir_all(&side).ok();
+        std::fs::remove_dir_all(&main).unwrap();
+        assert_eq!(free, ["feat"]);
+        assert!(held.is_err(), "git keeps a branch in one worktree");
+        assert_eq!(branches, ["feat", "side"]);
     }
 
     #[test]
