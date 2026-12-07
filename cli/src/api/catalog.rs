@@ -11,7 +11,11 @@ impl Client {
     /// The live catalog and one error per list that failed, saved to the cache when complete; the catalog in use stays as it is.
     pub fn fetch_catalog(&self) -> (Vec<Model>, Vec<String>) {
         let accounts: Vec<Account> = self.state.lock().unwrap().accounts.iter().filter(|a| a.provider != "openrouter").cloned().collect();
-        let custom_providers = self.state.lock().unwrap().custom_providers.clone();
+        let mut custom_providers = self.state.lock().unwrap().custom_providers.clone();
+        let detect_ollama = !custom_providers.iter().any(|p| p.name == OLLAMA);
+        if detect_ollama {
+            custom_providers.push(self.detected_ollama());
+        }
         // One request per account, about 0.3-0.7 s each; in parallel the load waits only for the slowest.
         let (openrouter, listed, custom_listed) = std::thread::scope(|scope| {
             // Public list, so OpenRouter models show in the picker before /login.
@@ -43,6 +47,8 @@ impl Client {
                     catalog.retain(|known| !models.iter().any(|model| model.id == known.id));
                     catalog.extend(models);
                 }
+                // Ollama not running: nothing to list, and the cache is still worth saving.
+                Err(_) if detect_ollama && provider.name == OLLAMA => {}
                 Err(error) => errors.push(format!("{}: {error}", provider.name)),
             }
         }
