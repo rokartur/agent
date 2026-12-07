@@ -339,7 +339,8 @@ fn p_moves_this_session_to_a_project_the_sidebar_lists_also_without_a_session() 
     };
     let (new, moved, screen) = moved_by(&mut app, 1, &[KeyCode::Char('n')]);
     assert!(new && moved == Some(elsewhere.clone()), "n starts a new session in the selected row's folder");
-    assert!(screen.contains("Projects") && screen.contains("~/code/web") && !screen.contains("~/code/api\n"), "web has no session, so it is listed: {screen}");
+    let listed = |folder: &str| screen.contains(&format!("~{}{folder}", std::path::MAIN_SEPARATOR));
+    assert!(screen.contains("Projects") && listed("code/web") && !listed("code/api\n"), "web has no session, so it is listed: {screen}");
     let (new, moved, _) = moved_by(&mut app, 0, &[KeyCode::Char('p'), KeyCode::Char('w'), KeyCode::Char('e'), KeyCode::Enter]);
     assert!(!new && moved == Some(web.clone()), "p moves this session to the folder typed: {moved:?}");
     let (new, moved, _) = moved_by(&mut app, 1, &[KeyCode::Char('p'), KeyCode::Enter]);

@@ -679,7 +679,7 @@ fn picker_view(choices: &[String], query: &str, index: usize, home: &str, width:
 /// `folder` with a leading `home` written `~`; `/private/tmp/h` under home `/tmp/h` stays whole.
 fn tilde(folder: &str, home: &str) -> String {
     match folder.strip_prefix(home) {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("~{rest}"),
+        Some(rest) if rest.is_empty() || rest.starts_with(std::path::is_separator) => format!("~{rest}"),
         _ => folder.to_string(),
     }
 }
