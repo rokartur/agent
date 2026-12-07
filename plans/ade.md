@@ -1,0 +1,648 @@
+# Plan: ADE, a native agent development environment
+
+Status: M0 done (`ade/`), M1 next. Written 2026-12-07.
+
+## What it is
+
+One native window to run many coding agents in parallel, each in its own git worktree, to talk to them in a chat view or in their own terminal UI, and to review what they changed. Rust, `gpui-fast` (retained mode) through `gpui-kit` components. One binary, no Electron, no bundled browser.
+
+It ranks two things above every feature: the smallest download and the fastest start and frame. A feature that breaks a budget in "Budgets" does not ship until it fits.
+
+## Baseline, measured 2026-12-07
+
+All builds: Rust 1.100.0, arm64 macOS, on the Studio (Apple M1 Max), profile `size` (opt-level s, fat LTO, 1 codegen unit, panic abort, strip) unless a row says otherwise.
+
+### The window
+
+Probe: a window with one label and one button, `gpui-kit 0.13.0` with `default-features = false, features = ["gpui-fast", "component"]` (gpui-fast 0.1.22 from crates.io). Source in `~/.cache/ade-probe`.
+
+| Build | Binary | gzip | Clean build |
+| :- | -: | -: | -: |
+| `size` | 9.30 MB | 4.27 MB | 156 s |
+| `size` without the `assets` feature | 9.25 MB | 4.26 MB | 63 s (warm deps) |
+| `speed`: opt-level 3, thin LTO, 16 codegen units, strip | 18.00 MB | 7.14 MB | 89 s (warm deps) |
+
+Run on the MacBook (M1 Max), 3 s after launch, window idle: 93.5 MB RSS, 0.26 s CPU time in total, 6 threads. The dependency graph has 509 crates by the probe's count; `scripts/size.sh` counts 403 (`cargo tree -e normal,build`, unique name and version), and that count is the one the budget uses.
+
+### M0, measured 2026-12-07
+
+`ade/` with the empty three-pane layout (`h_resizable`), `gpui-kit =0.13.0` with `gpui-fast`, `component`, `assets`. Built and run on the Studio (M1 Max, 60 Hz display, logged-in GUI session, screen unlocked). A first run behind the lock screen measured start at 269 to 310 ms for every variant, so a locked screen nearly doubles it; bench with the screen unlocked.
+
+`scripts/size.sh`: binary 9.39 MB, zip of the binary 4.32 MB, 403 crates. With `ADE_MAX_BINARY_MB=10` it exits 0; with `ADE_MAX_BINARY_MB=9` it prints `FAIL binary_mb 9.39 > 9` and exits 1.
+
+`ade --bench-start`: from the kernel's process start time (`proc_pidinfo`) to the frame tick after the first frame is presented, so it includes up to one refresh interval (16.7 ms at 60 Hz). Ten runs after one warm-up run.
+
+`ade --bench-frames`: 500 full frames (`Window::refresh`, then `Window::draw`: render, layout and paint, without GPU submission) of the three panes with 200 rows of text in the thread pane. Three runs each.
+
+| Release variant | Binary | Start, 10 runs | Frame p50 | Frame p95 |
+| :- | -: | -: | -: | -: |
+| all `s` (ships) | 9.39 MB | 147 to 159 ms | 0.55 ms | 0.55 to 0.56 ms |
+| all `3`, fat LTO | 11.58 MB | 146 to 167 ms | 0.45 ms | 0.46 ms |
+| `s`, the six render packages at `3` | 9.88 MB | 141 to 158 ms | 0.48 ms | 0.49 to 0.50 ms |
+
+Every variant holds the 8.3 ms frame budget with more than 7 ms to spare, so the smallest one ships: `[profile.release]` as written in "Build profiles". `opt-level = 3` buys 0.1 ms per frame for 2.2 MB. Start time does not depend on the variant and sits at the 150 ms target; where the time goes is not measured yet.
+
+### The parts added to the window
+
+Probe: a command-line binary that links one part at a time; the cost is the difference to the empty binary (0.289 MB). Source in `~/.cache/ade-probe2`.
+
+| Part | Adds to the binary |
+| :- | -: |
+| Own append-only log store (std only) | 0.02 MB |
+| `redb 5.0.1` | 0.44 MB |
+| `rusqlite 0.43.0`, bundled SQLite | 1.07 MB |
+| `portable-pty 0.9` | 0.08 MB |
+| `libghostty-vt`, Zig `ReleaseSmall`, no kitty graphics | 0.70 MB |
+| `libghostty-vt`, Zig `ReleaseFast`, no kitty graphics | 1.06 MB |
+
+Store bench: 100,000 events of 512 bytes over 50 sessions, written in 1,000 batches of 100, made durable once at the end; then reopen and read one session of 2,000 events. Three runs each.
+
+| Store | Write 100k | Reopen | Read 2,000 | On disk |
+| :- | -: | -: | -: | -: |
+| Own log, one file per session | 375 to 611 ms | 0.02 to 0.03 ms | 1.42 to 4.41 ms | 49.2 MB |
+| redb | 418 to 561 ms | 2.86 to 4.37 ms | 0.65 to 0.69 ms | 136.0 MB |
+| SQLite, WAL, `synchronous=NORMAL` | 494 to 536 ms | 0.43 to 0.46 ms | 0.45 to 0.46 ms | 58.1 MB |
+
+Terminal bench: 64 MB of colored compiler-style output through `Terminal::vt_write`, 120 x 40 cells. `ReleaseSmall`: 245 to 283 MB/s. `ReleaseFast`: 362 to 448 MB/s.
+
+Sum before ADE's own code: 9.30 + 0.02 + 0.70 + 0.08 = 10.10 MB.
+
+### What the others weigh
+
+arm64 macOS download:
+
+| App | Download | Stack |
+| :- | -: | :- |
+| Orca | 254 MB dmg | Electron 45, node-pty, Claude Agent SDK |
+| T3 Code 0.1.14 | 224 MB dmg, 548 MB installed | Electron, Node server, SQLite |
+| Paseo 0.20.0 | 204 MB dmg | Electron 44, Node daemon |
+| Zeron | not measured | Rust, bundled SQLite, Loro, `alacritty_terminal` |
+| ADE probe | 4.27 MB gzip, 9.30 MB installed | gpui-fast |
+
+## Budgets
+
+Each one is a check that fails in CI or in a bench.
+
+| Budget | Limit | How it is measured |
+| :- | -: | :- |
+| Binary, stripped, arm64 | 14 MB | `scripts/size.sh`, fails the build above the limit |
+| Download (zip of the `.app`) | 7 MB | same script |
+| Process start to first frame | 175 ms on M1 Max (measured 147 to 159 ms in M0) | `ade --bench-start` prints the milliseconds and exits |
+| Open a stored thread of 2,000 events, click to painted | one frame, 8.3 ms | store bench plus the frame bench |
+| CPU with every session idle | under 0.1 s of CPU time per 60 s | `ps -o time=` before and after |
+| Frame time while 8 sessions stream, p95 | 8.3 ms | replay bench, see M2 |
+| Frame time while a terminal prints 10 MB/s, p95 | 8.3 ms | terminal bench, see M4 |
+| RSS with 8 sessions of 2,000 events each | 200 MB, agent processes not counted | `ps -o rss=` |
+| Crates in the graph | 540 | `cargo tree -e normal,build` in `scripts/size.sh`, fails above the limit |
+
+The limits for frame and RSS are targets set before the first measurement. M2 and M4 replace each with the measured number plus 10% headroom; M0 did this for start.
+
+The 14 MB and 7 MB limits hold through M8. After M8 there is no fixed ceiling. The goal stays: small for the number of features. A milestone that links a new part (SQLite, `syntect`, the editor, `webview`, `speech`) first measures it the way "The parts added to the window" does, writes the row there, and raises the limit by that number in the same change, so every megabyte has a named feature against it. A part whose cost is out of proportion to its use ships as a cargo feature that is off in the release build.
+
+## Feature inventory: everything the five apps do
+
+Sources: T3 Code `docs/user` and `docs/internals`, Capy `docs.capy.ai`, Zeron `README.md` and `ARCHITECTURE.md`, Paseo `docs/`, Orca `docs/site`. Read 2026-12-07. Every feature found there has a row. The last column is the milestone that builds it, or `No` with the reason in "Not planned".
+
+A row that says "measure" may not ship before its cost is written in "Baseline".
+
+### Sessions and sidebar
+
+| Feature | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Projects with threads under them | T3, Orca, Paseo | Sidebar tree: project > session | M2 |
+| One status glyph per session, readable in one look: spinner working, amber needs you, green done and unread, red failed, gray idle | Orca, Capy, Paseo | One `Status` enum: starting, working, needs you, waiting, done, idle, failed, asleep. One glyph each, the same in sidebar, tab and palette | M2 |
+| "Waiting" status that names the event it waits for ("Waiting on api#212 checks") | Capy | Last line of the thread and the row's subtitle | M10 |
+| Sections Pinned, Working, Active, Settled, Snoozed; drag between them | T3 | Section is a field in the index record | M2 |
+| Group by project, or one flat list sorted by attention | T3, Orca | A sort switch in the sidebar header | M2 |
+| Archive, unarchive, delete; a message unarchives | Capy, Paseo | Archive is a flag in the index; delete unlinks the session log | M2 |
+| Undo toast for 5 s after pin, settle, snooze, archive | T3 | One toast, one stored inverse action | M2 |
+| Auto title from the first prompt; "Regenerate title" | T3, Paseo | Asks the session's own agent in a side turn; no second model setting | M2 |
+| Unread mark per session, cleared on visit; "mark unread" | Orca | A flag in the index | M2 |
+| Scratch thread without a project, "Turn into project" | T3 | Folder under `~/.agents/app/scratch/` | M3 |
+| Move a thread to another project | T3 | Rewrite the session's index record | M3 |
+| Drop files onto a session row to attach them | T3 | Drop target on the row | M7 |
+| Folders for threads | Capy | Covered by sections and projects | No |
+| Session restore: worktrees, splits, scrollback, focused tab | Orca | Layout and focus in `index.log`; scrollback per terminal on disk | M7 |
+| Session history of the provider (Claude, Codex) browsable and resumable | Orca, T3 | Import reads the provider's own session files into a session log | M12 |
+| Hibernate an idle agent, resume the same session on return | Orca, Paseo | See "Mechanics" 7 | M2 |
+| Resume interrupted sessions after a crash | Paseo, Zeron | See "Mechanics" 8 | M2 |
+| Welcome page: verify one agent, import projects | T3 | First-run pane: find agent CLIs on `PATH`, pick a folder | M8 |
+
+### Thread view
+
+| Feature | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Chat-first transcript, virtualized | T3, Zeron, Paseo | kit `message_scroller` and `virtual_list` | M1 |
+| Markdown that streams block by block | Zeron, Paseo | See "Mechanics" 3 | M1 |
+| Activity log: tool calls grouped into one expandable summary per run of calls | T3, Paseo | A group row over consecutive tool events | M1 |
+| Tool call detail: input, status, exit code, live tail of output | T3 | Expands in place; long output keeps the last lines | M1 |
+| Tool calls in chat: show all, hide successful, hide all, zen | T3 | One setting, applied when rows are built | M2 |
+| "Open diff" on a file-change tool call | T3 | Jumps the diff pane to the file | M3 |
+| Plan card and todo card | Paseo, T3 | ACP `plan` update as one card that updates in place | M1 |
+| Expand or collapse keeps the clicked row at the same y | Paseo | See "Mechanics" 10 | M1 |
+| Follow output, with a "scroll to bottom" pill when detached | Paseo | Anchor at the end unless the user scrolled | M1 |
+| Turn footer: elapsed time, loader | Paseo | One row, see "Mechanics" 9 | M1 |
+| Context window meter and token use per thread | Zeron, T3 | From ACP `usage_update`; a ring in the composer | M1 |
+| Find in thread, `mod+f`, step through matches | T3 | Scan of the in-memory events | M2 |
+| Rewind to an earlier message | Paseo | Retires rows, see "Mechanics" 5 | M9 |
+| Select text in a message to fork or open a side chat with the quote | Capy | Selection menu | M9 |
+| Agent questions with choices, custom answer and attachments | T3, Zeron | kit `questionnaire` | M1 |
+| HTML renders and interactive MCP Apps inline | T3, Capy | A webview row | M14, measure |
+| Inline images | Orca, T3 | GPUI image element; decoders are already in the graph | M1 |
+| LaTeX math, Mermaid | Zeron, Orca | Shown as source text | No |
+| Screen reader announcements of turn status; status in the window title | T3 | Accessibility announcements on status change | M7 |
+
+### Composer
+
+| Feature | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Pickers: agent, model, effort, permission mode, workspace mode, branch, each with a shortcut | T3, Zeron, Orca | From ACP `set_mode` and `set_config_option`; `mod+shift+m/e/a/x/g` | M1, M3 |
+| `@` files, `@` threads, `@` pull requests | T3, Capy, Zeron | kit `searchable_list` popover; files by `git ls-files` | M1, M9 |
+| `/` commands and skills from the agent | T3, Orca, Capy | ACP `available_commands_update` | M1 |
+| Attach files and paste images | T3, Zeron | ACP image and resource content blocks | M1 |
+| Draft kept per session | Zeron, Orca | In the index | M2 |
+| While the agent works: steer (Enter), queue (Alt+Enter), interrupt (Cmd+Enter) | Capy, T3, Zeron | See "Mechanics" 15 | M2 |
+| Queued follow-ups shown above the composer, editable until sent | Orca, Capy | A list on the session | M2 |
+| Background start: submit and open the next empty draft | T3 | `mod+alt+enter` | M2 |
+| Send and go to the next thread | T3 | `mod+enter` in an idle thread | M2 |
+| Same prompt to several models: one session and worktree each | T3, Orca | Shift-click in the model picker | M3 |
+| Enter sends or `mod+enter` sends | T3, Capy | One setting | M2 |
+| Prompt links: a URL opens ADE with a prefilled draft | T3 | `agent://new?prompt=` URL scheme in the bundle | M8 |
+| "Needs you" card above the composer | Capy | The open permission request or question, pinned there | M1 |
+| Activity bar above the composer: everything still running, each with a stop button | Capy | Background commands, timers, watches, subagents | M10 |
+| Dictation into the composer | T3, Zeron, Orca | kit `speech` feature: the system recognizer, no model in the binary | M14, measure |
+| Snap shot: capture a window with its accessibility text into the draft | T3, Zeron | `screencapture` plus the accessibility API | M14 |
+| Plan first, wait for go-ahead | Capy | The agent's plan mode through `set_mode` | M1 |
+
+### Permissions
+
+| Feature | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Permission mode per thread: ask, accept edits, auto, full access | T3, Orca | The agent's own modes; ADE only shows them | M1 |
+| Approve once, always for this session, deny | all | ACP `request_permission` options as buttons | M1 |
+| Default mode per agent for new sessions | Orca | A setting per agent | M12 |
+| A subagent never exceeds its parent's mode | T3 | Enforced where a child session starts | M9 |
+| Secrets requested in a private card, kept out of the transcript | T3 | The value goes to the process, the log stores a marker | M12 |
+| Managed policy: an admin file locks settings and caps the mode | T3, Orca | Read-only `/Library/Application Support/Agent/policy.json` | M15 |
+
+### Agents and accounts
+
+| Feature | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Native adapters for Codex and Claude Code | T3, Zeron, Orca | `codex`, `claude` | M5, M6 |
+| One generic ACP adapter; any agent from the ACP Registry or any local command | T3, Paseo, Zeron | `acp` plus a list of known commands | M1, M12 |
+| Any CLI in its own TUI | Orca | `terminal` adapter | M4 |
+| Chat or CLI choice per agent; "Continue in chat" from a terminal session | Orca | Both views over one worktree | M7 |
+| Detect installed agents; offer the install command in a terminal | Orca, T3, Zeron | Scan `PATH`; never installs silently | M12 |
+| Command, arguments and environment per agent; login-shell environment | Orca, Paseo | Settings; environment read once from `$SHELL -lc env` | M12 |
+| Several accounts per agent, one-click switch | Orca, Zeron | One config directory per account (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`) | M12 |
+| Rate limits, reset timers, credits per account | Orca, T3, Zeron | From the adapter where the protocol reports it (`account/*` in Codex) | M12 |
+| Usage page: tokens, cache hits, cost per model over 24 h to 90 d | T3 | Fold over the session logs; kit `chart` | M12 |
+| MCP servers added once, given to every agent | Orca, T3 | Passed in ACP `session/new` `mcpServers` | M12 |
+| Skills list, hide a skill | T3, Capy, Orca | Reads the agent's skill directories | M12 |
+| Hooks and memory files (`AGENTS.md`, `CLAUDE.md`) left to the agent | Orca | Nothing to build; shown in the file tree | M11 |
+| Custom providers and models | Paseo | Belongs to the agent's own config | No |
+| Text-generation model for titles, branch names, commit messages | T3 | The session's own agent, see "Auto title" | M3 |
+
+### Projects and worktrees
+
+| Feature | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| A worktree per session | all | `git worktree add` under `~/.agents/app/worktrees/` | M3 |
+| Workspace mode: new worktree, existing worktree, current checkout | Capy, T3 | Picker in the composer | M3 |
+| Start-from picker: base ref, local branch, commit, remote branch | Orca | Picker; fetch first | M3 |
+| Creation in the background with a progress row | Orca | See "Mechanics" 21 | M3 |
+| Project file in the repo: setup, dev, test and cleanup scripts, default tabs, worktree defaults | T3 `t3.json`, Orca `orca.yaml` | `agent.json` at the repo root; ADE also reads `t3.json` scripts | M3 |
+| Setup script on worktree creation; the agent waits for it | Orca, T3, Capy | `runOnWorktreeCreate` | M3 |
+| Project actions as buttons that run in a terminal | T3 | Script rows in the session toolbar | M4 |
+| Shared directories and copied ignored files (`.worktreeinclude`) | Orca | Symlink and copy after `worktree add` | M3 |
+| Sparse checkout and submodule policy | T3, Orca | Passed to `git` | M3 |
+| Multi-repo project: aligned worktrees, one diff view, PR rollup | T3, Orca | A project holds a list of repos; one worktree each per session | M3 |
+| Branch switch blocked while a thread on that checkout runs | T3 | Guard in `workspace.rs` | M3 |
+| Missing folder recovery: check again, choose folder | T3 | Banner at the end of the thread | M3 |
+| Cleanup: remove worktree and branch, ask first when dirty | Orca | `git worktree remove` | M3 |
+| Branch prefix setting; never push to `main`, `master`, `develop`, `release/*` | Capy | Guard before `git push` | M3 |
+| Environment variables and secrets per project from Keychain or 1Password | Orca, T3 | Keychain through `security`; 1Password through `op` | M12 |
+| Sleep a worktree: stop its processes, keep its state | Orca | Close every session and terminal of the worktree | M2 |
+| Import from another app (Conductor worktrees) | Orca | "Open existing worktree" covers it | No |
+
+### Review, git and pull requests
+
+| Feature | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Diff against the start-from ref, combined over all files | Orca, Zeron, T3 | kit `diff` over `git diff` | M3 |
+| Collapsible unchanged regions, whitespace markers, find in diff | Orca, T3 | Options of the diff view | M3 |
+| Image comparison | Orca | Two images side by side | M3 |
+| Comment on one or several lines; all comments go to the agent as one line-anchored batch | Orca, T3 | Comments held on the session, sent as one prompt | M3 |
+| Attribution: which lines the agent wrote, which a person wrote | Orca | Ranges recorded from `fs/write_text_file` and diff tool events; a gutter mark | M3 |
+| Stage, commit, push, force-push with lease | Orca, T3 | `git` subprocess | M3 |
+| Commit message and PR text written by the agent | Orca, T3 | A side turn | M3 |
+| Git graph | Orca | `git log --graph` in a terminal | No |
+| Conflict resolution | Orca, Capy | The agent resolves; ADE shows the conflicted files | M10 |
+| Open a PR, draft or ready; "Open in ADE" link in the body | Capy, Orca, T3 | `gh pr create`; the link is a prompt link | M3 |
+| PR page: checks, reviews, comments, merge menu (squash, merge, rebase, update branch, auto-merge) | Capy, Orca, T3 | `gh pr view --json`, `gh pr merge` | M10 |
+| Stacked PRs with a "2/3" chip | Capy, Orca | Base branch per layer | M10 |
+| PR owner: the thread that last pushed gets the PR's events | Capy | Session id in the index against the branch | M10 |
+| Review agent: a second agent reviews the diff, the thread triages the findings | Capy | A child session with a review prompt | M9 |
+| Issues: browse and link GitHub, Linear, Jira items to a worktree | Orca, T3 | GitHub through `gh issue`; Linear and Jira through the agent's MCP servers | M10 |
+| Other forges: GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps | T3, Paseo | `glab` where installed | No |
+| Worktree checkpoint: an agent posts a short status onto its card | Orca | `agent status <text>` from inside the worktree | M13 |
+| Edit files next to the diff | T3, Orca | kit editor | M11 |
+
+### Terminal
+
+| Feature | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Terminal per worktree, many per session | all | `terminal.rs` | M4 |
+| Scrollback kept across restarts: 5,000 lines and 8 MiB per terminal | T3, Zeron, Orca | Raw bytes on disk, replayed into `libghostty-vt` on open | M4 |
+| Activity dot on a terminal tab, from agent hooks and the OSC title | Paseo, Orca | See "Mechanics" 11 | M4 |
+| Detach is not close: the process outlives its pane | Zeron | The terminal belongs to the session, not to the pane | M4 |
+| Search, selection, select all, page and jump keys | T3, Paseo | From `libghostty-vt` | M4 |
+| OSC 52 clipboard, kitty keyboard protocol, clickable links and paths | Orca | From `libghostty-vt`; links open the diff, a file or the browser | M4 |
+| Inline images (kitty graphics) | Orca | Costs the feature that M4 leaves off | No |
+| Import a Ghostty theme | Orca | Parse `~/.config/ghostty/config` colors and font | M4 |
+| Quick commands | Orca | The project scripts | M4 |
+| Shell choice | T3 | `$SHELL`, a setting to override | M4 |
+| Port forwarding and local preview discovery | Orca, Zeron | Detect a listening port of the worktree's processes, offer "open" | M14 |
+
+### Layout and keyboard
+
+| Feature | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Tabs hold one thing each: chat, terminal, diff, file, PR, browser | Orca | kit `dock` panels | M7 |
+| Drag a tab to a pane edge to split; move tabs between groups | Orca | kit `dock` | M7 |
+| Right panel: diff, files, overview, subagent and side-chat tabs | T3, Capy | The third pane | M3, M9 |
+| Overview tab: the thread's subagents, PRs, side threads | Capy | A list built from the index | M9 |
+| Jump palette to any session, `mod+j`; command palette, `mod+k` | Orca, Capy, T3 | kit `command` | M7 |
+| Quick open a file, `mod+p` | Orca | Same palette, file source | M11 |
+| Next and previous tab, previous recent tab | Orca | Key bindings | M7 |
+| Every command has an id; rebind in a file and in settings; unassign | T3, Orca, Paseo | `~/.agents/app/keybindings.json` | M7 |
+| Full keyboard focus navigation | T3 | GPUI focus handles on every pane | M7 |
+| Hover card with the full tab title | Orca | kit `tooltip` | M7 |
+| Agent dashboard: kanban of Needs you, Working, Done, Idle | Orca | The sidebar sorted by status does this job | No |
+| Pop-out window | Orca | A second GPUI window on a dock panel | M7 |
+| Themes, light and dark, import VS Code and Ghostty themes | Zeron, T3, Orca | kit themes plus an importer | M15 |
+| Custom CSS, Luau templates that replace the interface | T3, Zeron | Needs a script runtime | No |
+
+### Notifications and activity
+
+| Feature | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| System notification when an agent finishes or needs you; click jumps to the pane | Orca, Paseo, T3, Capy | kit `notification`; the target is resolved at click time | M7 |
+| Dock badge with the unread count | Orca | `NSApp.dockTile` | M7 |
+| Sounds, per category, custom file | Orca | `NSSound`; no audio crate | M7 |
+| Mute per workspace; categories on and off | Orca | Settings | M7 |
+| Bell with unread notifications across sessions | Orca | A popover in the title bar | M7 |
+| Activity inbox: newest-first feed of finished turns, blocked agents, new worktrees, with a preview of the last reply | Orca | A view over the index, no new data | M7 |
+| Multi-select rows, one action for all | Orca | Selection in the sidebar list | M7 |
+| Keep the computer awake while agents work | Capy, T3 | `caffeinate -i` child while any session works | M7 |
+| Mobile push, Live Activities, widgets | T3, Orca, Paseo | Needs a push service | No |
+
+### Many agents together
+
+| Feature | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Provider-native subagents: a card in the thread, a read-only timeline | T3, Orca, Zeron, Paseo | Child events under the parent session | M9 |
+| Delegated subagent on another model, worktree or agent, with its own composer | T3 | A child session; the parent gets its final report | M9 |
+| Side chat: a copy of the conversation in a right-pane tab, does not report back | Capy, Zeron | `session/load` of a copied log; `mod+shift+s` | M9 |
+| Fork: full copy or summary, new worktree | Capy, T3 | Copy the log, or ask for a summary first | M9 |
+| Portable handoff: switch agent mid-thread with a budgeted slice of history | T3 | See "Mechanics" 16 | M9 |
+| Read another thread with `@`; message another thread | Capy | The agent's peer messaging (`agent/peers.rs`) | M9 |
+| Coordinator ("Captain"): a long-lived session that starts crew sessions, reads their reports, and shows you only what needs you | Capy | A session with a coordinator prompt and the ADE tools below | M9 |
+| Promote a thread to coordinator, demote it, move threads into a crew | Capy | A `parent` field in the index | M9 |
+| Coordinator files: its rules, crew rules read every turn, notes, reports | Capy | A folder per coordinator: `AGENTS.md`, `CREW.md`, `NOTES.md`, `reports/` | M9 |
+| Issues tab: each piece of work is an item assigned to one crew session | Capy | Task records, below | M9 |
+| Orchestration model: run, task with dependencies, dispatch, message, decision gate | Orca | Task records in the coordinator's log; a gate is a "needs you" card | M9 |
+| Nested workers to a depth limit; stopping a parent stops its children | Orca, T3 | For `agent` sessions the rules of ADR 0004: one generation, at most 8 managed sessions per orchestrator on one computer | M9 |
+| Tools for agents: start a session, send a message, read a thread, set a status | Orca CLI, T3 "outside agents", Zeron MCP | Already in the agent: `StartSession`, `SendMessage`, `ListAgents`, `TaskStop` (ADR 0004). The window shows what they do | M9 |
+| Bots with a persona and a schedule | Orca | A coordinator plus an automation | M10 |
+
+### Automations and wake events
+
+| Feature | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| A thread sleeps and wakes on an event: CI result, review, merge, conflict, subagent, timer, background command | Capy | One `Wake` record per waiting session | M10 |
+| Per event: react, keep as context, ignore | Capy | A setting per event kind | M10 |
+| Watches with a stop button, with a time limit | Capy | Polls `gh` every 60 s while a watch is open; 30 days at most | M10 |
+| Schedules: cron or RRULE, prechecks, session reuse | Orca, Capy, Paseo | Cron fields only; a timer in the running app | M10 |
+| Loops and heartbeats | Paseo | A schedule that reuses its session | M10 |
+| Workflows: durable scripts that chain agents, steps and approvals | T3 | The coordinator covers the use; no script runtime | No |
+| Triggers from Slack, Linear, webhooks | Capy, Orca, T3, Paseo | Needs a public endpoint | No |
+| Background service that runs without a window | T3, Paseo, Zeron | A session server is no child of the window and outlives it (ADR 0001). A schedule that must fire with the app closed is a `launchd` job that runs `agent -p` | M13 |
+
+### Files and viewers
+
+| Feature | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| File tree with git status colors, live | Orca, Paseo | kit `tree`; see "Mechanics" 14 | M11 |
+| Folder search and quick open | Orca, Zeron | `git ls-files` plus a fuzzy match | M11 |
+| Code editor: autosave, conflict detection, format on save | Orca, T3 | kit editor (`ropey` is already in the graph) | M11, measure |
+| Syntax highlighting | all | kit `syntect`, a reduced syntax set | M11, measure |
+| Inline git blame | Orca | `git blame --porcelain` | M11 |
+| Markdown preview with review annotations | Orca | kit markdown view; comments like diff comments | M11 |
+| Image viewer | Orca | GPUI image | M11 |
+| HTML preview | Orca, T3 | The webview | M14 |
+| PDF, audio, video, CSV tables, notebooks | Orca | Opens in the system app | No |
+| Drag and drop upload into the tree | Orca | Copy into the worktree | M11 |
+
+### Browser and devices
+
+| Feature | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Preview browser beside the thread | T3, Orca, Zeron | kit `webview`: the system WKWebView, no Chromium in the binary | M14, measure |
+| Design mode: click an element, send its DOM, computed CSS, screenshot and a note to the agent | Orca, T3 | One injected script; the result becomes a prompt attachment | M14 |
+| Agent drives the browser | Orca, T3 | The agent's own browser tool | No |
+| Profiles, cookie import, extensions, password manager, default browser | Orca, T3 | A browser product, not an ADE | No |
+| iOS simulator, Android emulator and device streaming | T3 | Needs platform toolchains in the app | No |
+| Computer use | Orca | An agent tool, not a window feature | No |
+
+### Remote and other devices
+
+| Feature | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Headless server; sessions outlive the window | Zeron, Paseo, T3, Orca | Already in the agent: every interactive session is an `agent serve` process (ADR 0001). The window attaches to it | M13 |
+| CLI that scripts the app: sessions, worktrees, terminals, status | Orca, T3, Paseo, Zeron | Subcommands of the existing `agent` binary; `Agent.app` is only the window | M13 |
+| SSH hosts: worktrees and agents on another machine | Orca | A session server on the other machine, reached over the tailnet (ADR 0002) | M13 |
+| Remote access between your own machines | T3, Paseo, Orca | Tailscale only (ADR 0002) | M13 |
+| Paired devices with permissions; additive allows | Paseo | See "Mechanics" 19 | M13 |
+| Move a thread to another machine with branch, commits and uncommitted changes | Capy | `git bundle` plus a patch of the dirty state; refused during a merge or rebase | M13 |
+| Phone or browser client | all | The kit builds for the web (`story-web`); a wasm client served by `agent serve`. Probe first | M13, measure |
+| Native iOS and Android apps | Zeron, Paseo, Orca, T3 | Second and third codebase | No |
+| Hosted relay, E2EE relay, Hub, T3 Connect | Paseo, T3, Zeron | Needs a hosted service | No |
+| Multi-device sync by CRDT | Zeron | One host owns a session; clients attach to it | No |
+| Cloud VMs per thread, machine billing | Capy, Orca | A cloud VM is an SSH host the user starts | No |
+| Organization sharing, roles, guest links | Capy, T3 | Needs accounts and a server | No |
+
+### Settings, extension and upkeep
+
+| Feature | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Settings split: device preferences against project settings | T3 | `settings.json` against `agent.json` | M7 |
+| Inheritance: project override, then settings, then repo file, then default | T3 | One lookup function | M3 |
+| Auto update, release-candidate channel | all | A signed manifest and a swap of the `.app`; no updater framework | M8 |
+| Plugins | Orca, Paseo, Zeron | The extension points are MCP servers, skills, the CLI and `agent.json`; no plugin runtime | No |
+| Diagnostics page; let an agent triage an ADE problem from its logs | T3 | A log file and a "triage" prompt that points the agent at it | M15 |
+| Localization | Zeron, Paseo, T3 | `rust-i18n` is in the kit's graph; English first | M15 |
+| Telemetry | Orca, T3 | None | No |
+| Performance regression checks: one bench per surface, A/B on one machine | T3, Paseo | See "Mechanics" 17 | M0, M2, M4 |
+
+### Not planned, with the reason
+
+- **Anything that needs a hosted service**: relay, Hub, cloud VMs, organization sharing, guest links, mobile push, webhook triggers. ADE is one binary on the user's machines. A cloud machine is reached as an SSH host.
+- **Anything that needs a second runtime in the binary**: plugins, Luau templates, custom CSS, durable workflow scripts, Chromium. Each would cost more than the whole ADE binary. The same needs are met by MCP servers, skills, the `agent` CLI, the coordinator and the system WKWebView.
+- **Other products inside the product**: browser profiles and password manager, device streaming, notebooks, media viewers, a git graph. The system app or a terminal does it.
+- **A second sync model**: CRDT documents. One host owns each session.
+
+Embedded Chromium is the single thing that makes the other apps 200 MB. ADE uses the system WKWebView and opens everything else in the system browser.
+
+## Mechanics taken
+
+Technical approaches from the five codebases, each with the number it came with.
+
+1. **Stream coalescer** (Paseo `agent-stream-performance.md`): leading and trailing throttle, at most one message per 60 ms per agent on its wire. ADE has no wire between agent and UI, so the window is one frame: the first chunk after idle commits at once, a burst commits once per frame.
+2. **Paced reveal** (Paseo): streamed text is revealed at a steady rate, not in the bursts the provider sends. A reveal position per streaming message, advanced by the frame clock.
+3. **Block-level markdown streaming** (Zeron `chat.rs`): appended text goes only to a draft block; finished blocks are never touched again. In retained mode a finished block is laid out once. The kit has `examples/stream-markdown`.
+4. **Bounded items** (Paseo `timeline-sync.md`, Zeron): a tool call holds at most 64 KiB, any other item 256 KiB; longer strings are cut with a `…[truncated 12.3 MB]` marker, strings up to 1 KiB stay whole. A diff is capped at 3 MiB. Applied before an event is stored, so the store bench's record size is a hard limit.
+5. **Owned, append-only history** (Paseo): rewind, import and reload never delete a row. Rewind appends a record that retires a range. This is the log store's native shape.
+6. **Run journal with a sequence number** (Zeron): each event carries `seq`; a crash leaves an `aborted` stamp on the open turn at the next start. A client of `agent serve` resumes from its last `seq`.
+7. **Runtime residency and hibernation** (Paseo, Orca): a session can be closed without being archived. It keeps identity, log, worktree, title and unread state and releases its process. Hibernate when all hold: status done, not visible, no key since done, idle for 30 minutes (1 minute to 24 hours), no child session still working. The next prompt resumes by the agent's session id.
+8. **Resume on startup** (Paseo): off by default. Only sessions recorded as working qualify; ADE reopens them and sends `Resume working.`. No retry loop.
+9. **Running indicators that cost nothing** (Paseo `running-indicators.md`): an indicator is moving, held (not visible: runs nothing, keeps its place) or resting (reduced motion: one still frame). In ADE one clock entity drives every visible indicator, and it stops when none is visible, so a working session in a hidden pane draws no frames. Checked by the idle CPU budget with 8 working sessions and the window hidden.
+10. **Disclosure hold** (Paseo `agent-stream-disclosure.md`): expanding or collapsing a row keeps the clicked trigger at the same y in the first painted frame, with no animation; following the output resumes only if the list is at its end.
+11. **Activity from hooks** (Paseo `terminal-activity.md`, Orca): each terminal gets `AGENT_TERMINAL_ID`, `AGENT_ACTIVITY_TOKEN` and `AGENT_SOCKET`. Agent hooks run `agent hook <agent> <event>`, which maps the event to working or idle and writes it to the socket. The tracker fires only on a change and passes the previous state, so working to idle sets the "done, unread" mark. The socket path is read from a file on every hook call, so a long-lived agent finds ADE again after a restart. The OSC title is the fallback for agents without hooks.
+12. **Terminal output throttle** (Paseo `terminal-performance.md`): leading and trailing, 5 ms. The first chunk after idle flushes at once, so a key echo is never delayed by the window.
+13. **Detach is not close** (Zeron): a terminal keeps a replay buffer (1 MB there, 8 MiB here) and its process when no pane shows it.
+14. **File observation** (Paseo `file-observation.md`): one recursive native watcher per root, ignore rules from `git`, and a canary write that proves the watcher delivers; without it, poll. `notify` is already in the kit's graph.
+15. **Steering mailbox** (Zeron, Capy): a message to a working agent is delivered at the next step boundary (steer), at the end of the turn (queue), or now (interrupt). Where the adapter cannot steer, steer falls back to queue and the composer says so.
+16. **Portable handoff budget** (T3 `portable-handoffs.md`): a new provider session gets a slice of history of at most 16,000 tokens (range 1,024 to 64,000); without a tokenizer, 1 token per UTF-8 byte.
+17. **A/B benches** (T3 `16_performance-regressions.md`): compare two builds on one machine in alternating order (A B, then B A) with an A/A noise floor; a single run on a loaded machine says nothing. `scripts/bench.sh <refA> <refB>` does this for the start, frame and terminal benches.
+18. **Additive formats** (Zeron): every stored or wire field is optional with a serde default; a feature between two ADE versions is gated by a capability list in the handshake.
+19. **Additive permissions** (Paseo `permissions.md`): a paired device holds a set of allows (`read`, `write`, `manage`); a missing allow denies; there is no deny rule and no role.
+20. **Mark before execute** (Zeron): an automation run is recorded before it starts, so a crash does not run it twice.
+21. **Background creation** (Orca): `git fetch` and `git worktree add` run off the UI thread; the session row appears at once with a progress line, and the first prompt is held until setup ends.
+## Agent adapters
+
+One internal event model, four ways in. The model is the set of ACP `session/update` variants, because ACP already names everything the UI draws: message chunk, tool call and its status, diff, plan, permission request, usage. The ACP adapter passes events through; the others translate into the same events.
+
+| Adapter | Talks to | Protocol | Verified here |
+| :- | :- | :- | :- |
+| `acp` | `agent acp` (default), Gemini CLI, OpenCode, Copilot, Cursor | ACP: JSON-RPC 2.0 over stdio | `agent acp` yes (`cli/src/acp.rs`); the others are not installed on this machine |
+| `codex` | `codex app-server` | Codex's own JSON-RPC over stdio: `thread/*`, `turn/*`, `item/*` notifications, approval requests | yes, codex-cli 0.173.0; `codex app-server generate-json-schema` prints the schema |
+| `claude` | `claude` in stream-json mode, the interface the Claude Agent SDK wraps | JSONL over stdio | no, `claude` is not installed here; its flags are the first thing M6 checks |
+| `terminal` | any CLI at all | none: the agent's own TUI in a terminal pane | needs M4 |
+
+The `terminal` adapter is why the list of supported agents is open-ended on day one: an agent with no adapter still runs, in its own TUI, in its own worktree, with the diff pane next to it. A session can show both: chat from a structured adapter and a terminal in the same worktree.
+
+Shape in code: `enum Agent { Acp(..), Codex(..), Claude(..), Terminal(..) }` with four functions that match on it: start, send prompt, cancel, answer a permission request. Each adapter is one file that turns its process's output lines into `Event` values. No trait objects, no registry: a new adapter is one file and one enum arm.
+
+Each adapter is tested the same way: a transcript recorded from the real CLI goes in, the expected list of `Event` values comes out. The test fails when the mapping changes.
+
+## Store
+
+The agents do not share a way to list or replay sessions, and a terminal session has none, so ADE keeps its own copy of every session. That copy also makes ADE faster: a past thread opens from disk without starting an agent process; the agent starts on the first new prompt and resumes by its own session id.
+
+Decision: an append-only log, written by ADE itself, no database library.
+
+Why, from the measurement above:
+
+- Binary: 0.02 MB against 1.07 MB for SQLite and 0.44 MB for redb.
+- Disk: 49.2 MB against 58.1 MB (SQLite) and 136.0 MB (redb) for the same events.
+- Reopen: 0.02 ms against 0.43 ms (SQLite) and 2.86 ms (redb).
+- Write: the three overlap (375 to 611 ms per 100,000 events), so no claim either way.
+- Read: the log is the slowest, 1.42 to 4.41 ms for 2,000 events against 0.45 ms for SQLite. It still fits in one frame and runs off the UI thread.
+
+ADE never runs an ad-hoc query. It needs four operations: append an event, read one session in order, list sessions, save small settings. An ordered file does the first two; a small map in memory does the others.
+
+```
+~/.agents/app/
+  index.log            projects, session metadata, window layout
+  sessions/<id>.log    the events of one session, append only
+```
+
+- Record: `[u32 length][u32 crc32][JSON payload]`. `crc32fast` and `serde_json` are already in the kit's graph, so the store adds no crate.
+- `index.log` holds last-write-wins records keyed by id. It is replayed into a map at start and rewritten (temp file, then rename) when it grows past four times its live size.
+- Appends are coalesced once per frame, the same tick that notifies the UI. `sync_data` runs at the end of a turn and on quit.
+- A crash can tear the last record. On open, reading stops at the first record whose length or checksum fails and the file is truncated there.
+- Delete a session: unlink its file. Archive: a flag in the index.
+
+`shortcut: no search across sessions and one writer process only; move to SQLite (+1.07 MB) when either is needed.` The `Event` JSON is the stable format, so that move is an import, not a redesign.
+
+## Terminal
+
+`libghostty-vt` (Ghostty's terminal core, through `Uzaaft/libghostty-rs`) holds the terminal state: parser, screen, scrollback, selection, search, key and mouse encoding. It does not draw. ADE adds two things:
+
+- A PTY: `portable-pty` (0.08 MB).
+- One GPUI element that paints the cell grid from `RenderState`. It uses the library's dirty tracking, so a frame repaints only the rows that changed, and it notifies only its own entity. The reader thread feeds bytes to `vt_write` and coalesces to one notify per frame.
+
+Build choices, from the measurement:
+
+- Zig `ReleaseSmall`: 0.70 MB and 245 to 283 MB/s. `ReleaseFast` costs 0.36 MB more for 362 to 448 MB/s. A PTY does not come near either number, so `ReleaseSmall` ships. The crate picks it from `opt-level = "s"` by itself.
+- `default-features = false`: no kitty graphics.
+- Pin by git revision. The crates.io release 0.2.2 pins a Ghostty commit that demands Zig 0.15.2 and fails with Zig 0.17.1 (measured). Revision `89a9fb1` builds with Zig 0.17.1, which the MacBook and the Studio both have.
+- The build script downloads the Ghostty source. CI sets `GHOSTTY_SOURCE_DIR` to a fetched checkout so the build needs no network.
+
+The same element serves three uses: the `terminal` adapter, a shell in a session's worktree, and the output of ACP `terminal/*` commands.
+
+## The complexity this plan still removes
+
+1. **One event model.** Four adapters, one `Event` enum, one thread view, one store format.
+2. **No database library.** See "Store".
+3. **No git library.** Worktrees and diffs shell out to `git` (`git worktree add`, `git diff`).
+4. **No async runtime of its own.** The GPUI executor is already in the binary. A background task reads each process's output. No tokio.
+5. **No editor of its own.** The diff view is read-only (the kit's `diff` component, which parses a patch) and "Open in editor" runs the user's editor. M11 turns on the kit's editor component after it measures the cost.
+6. **No terminal renderer stack.** No second GPU pipeline, no font stack of its own: the grid is painted with GPUI's text system.
+7. **No server.** Every feature of the five apps that needs a hosted service is cut or is rebuilt on what the user already has: `git`, `gh`, `ssh`, Tailscale, Keychain, `launchd`.
+8. **No second command.** The app adds no binary to `PATH`. `serve`, `hook`, `status` and every scripting command are subcommands of the existing `agent` binary; `Agent.app` is only the window. The session server (ADR 0001) and the session tools (ADR 0004) already exist there.
+9. **No second multi-agent protocol.** Subagents, crews, side chats and forks are all one thing: a session with a `parent` field.
+
+## Architecture
+
+One crate, one binary, `ade`. It lives in `ade/` in this repo with its own `Cargo.toml` and `Cargo.lock`, not in a workspace with `cli/`, so the agent's lockfile, build and CI stay as they are. Living next to the agent lets one commit change both sides of ACP and lets CI run the `acp` adapter against the real `agent acp`.
+
+```
+ade/
+  Cargo.toml          gpui-kit, serde, serde_json, crc32fast, libghostty-vt, portable-pty
+  rust-toolchain.toml 1.100.0
+  .gitignore          /target and /dist, nothing inherited
+  scripts/size.sh     builds, measures, fails above the budgets
+  src/
+    main.rs           boot, window, key bindings, --bench-start
+    event.rs          the Event enum, shared by adapters, store and UI
+    agents/
+      mod.rs          enum Agent and its four functions
+      rpc.rs          JSON-RPC 2.0 over a child's stdio, used by acp and codex
+      acp.rs
+      codex.rs
+      claude.rs
+    session.rs        Session entity: events, status, the agent or terminal it owns
+    store.rs          the append-only log and the index
+    terminal.rs       PTY, libghostty-vt state, reader thread
+    workspace.rs      projects, worktrees, diffs (git subprocess)
+    ui/
+      sidebar.rs      projects > sessions, a status dot per session
+      thread.rs       event list (message_scroller, virtual_list)
+      composer.rs     prompt input, @ files, agent, model and mode pickers
+      diff.rs         changed files and the patch, inline comments
+      term.rs         the grid element
+      palette.rs      jump to any session or project
+```
+
+Added by later milestones, one file each in `ade/src/`: `wake.rs` (M10, wake records, watches, schedules), `forge.rs` (M10, `gh` subprocess), `attach.rs` (M13, the client of a session server), `ui/files.rs` and `ui/editor.rs` (M11), `ui/usage.rs` (M12), `ui/browser.rs` (M14). Added to the agent in `cli/`: the `hook` subcommand (M4), the `status` subcommand (M9), the event stream on the session server (M13). Child sessions, crews, side chats and forks add no file: they are `session.rs` with a `parent`.
+
+The `acp` adapter in one paragraph: spawn the agent command, send `initialize`, then `session/new`, `session/load` or `session/resume`. Requests carry an id and resolve a oneshot; `session/update` notifications become events. ADE answers the agent's own requests: `session/request_permission` with a dialog, `fs/read_text_file` and `fs/write_text_file` on the worktree, `terminal/create|output|wait_for_exit|kill|release` with a PTY. One agent process per session, the same shape as `cli/src/acp/router.rs`. The method list to cover is the one in `cli/src/acp.rs`, including `session/cancel`, `session/close`, `session/set_mode` and `session/set_config_option`.
+
+Retained mode sets two rules for all UI code (`gpui-fast/docs/retained-mode.md`):
+
+- `cx.notify()` only on the entity whose data changed. A session streaming in the background repaints its sidebar row, not the window.
+- Input is coalesced: a reader appends to its session or terminal and notifies once per frame, not once per chunk.
+
+These two rules keep idle CPU at zero and hold the frame budget with 8 streams. `GPUI_VIEW_RETENTION=0` turns retention off to compare.
+
+## Build profiles
+
+```toml
+[profile.release]            # what ships
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package]        # the list gpui-kit itself raises in dev
+gpui-fast = { opt-level = 3 }
+gpui-fast-platform = { opt-level = 3 }
+taffy = { opt-level = 3 }
+rustybuzz = { opt-level = 3 }
+ttf-parser = { opt-level = 3 }
+resvg = { opt-level = 3 }
+```
+
+`opt-level = 3` doubles the window binary (9.30 to 18.00 MB). This is the one place where the speed and size goals conflict, so M0 measures three release variants on the same frame bench: all `s`, all `3` with fat LTO, and `s` with `opt-level = 3` only for the six render packages above. The smallest one that holds the frame budget ships. Measured in M0: all `s` ships, see "M0, measured". M2 reruns the comparison on its replay bench.
+
+Kit features stay off until a milestone turns one on with its cost written here: `syntect`, `tree-sitter`, `speech`, `webview`, `x11`, `web-threads` (needs nightly), `inspector`. The `assets` feature costs 0.05 MB and stays on.
+
+Build needs: Rust 1.100.0 and Zig 0.17.x. Every build and test run goes to the Studio: `offload 'cargo gc build --release'`.
+
+## Milestones
+
+Each ends with a check that can fail.
+
+**M0. Skeleton and gates.** The crate, the profiles, `scripts/size.sh`, `--bench-start`, a window with the empty three-pane layout (kit `dock` or `resizable`).
+Check: `scripts/size.sh` passes at 10 MB and fails when the limit is set to 9 MB. `ade --bench-start` prints a number; it goes into "Baseline". The three profile variants are measured and one is picked.
+
+**M1. One session over ACP, stored.** `event.rs`, `rpc.rs`, the `acp` adapter, `store.rs`. Spawn `agent acp`, send a prompt, stream the reply into the thread view, cancel, answer a permission request. Quit and reopen: the thread is there before any agent process starts. The thread view has every M1 row of "Thread view", "Composer" and "Permissions": block-level markdown, grouped tool calls, plan card, questions, the "needs you" card, the context meter, the pickers, `@` files, `/` commands, attachments. Mechanics 1 to 6, 9 and 10.
+Check: the adapter test (recorded ACP transcript in, expected events out) fails when the transcript is reordered. The store test writes events, cuts the file in the middle of the last record, reopens and asserts every whole record is back and the torn one is gone. A test feeds one tool call of 1 MB and asserts the stored record is at most 64 KiB and carries the truncation marker. A test expands a row in a list of 2,000 and asserts the trigger's y did not change. One manual run against the real `agent acp`.
+
+**M2. Many sessions.** Sidebar with projects and sessions, the `Status` enum with one glyph each, sessions run in parallel, the index in `index.log`. Sections, pin, snooze, archive, the undo toast, unread marks, auto titles, drafts, steer, queue and interrupt, background start, find in thread, the tool-call visibility setting, hibernation and resume on startup (mechanics 7, 8, 15).
+Check: a bench starts 8 fake agents streaming at 200 chunks per second and reports p95 frame time and RSS against the budgets. After they finish, the idle CPU check passes. The same bench with `GPUI_VIEW_RETENTION=0` must be measurably worse, or the notify rules are not doing their job. With 8 sessions working and the window hidden, the idle CPU check passes (mechanic 9). A test hibernates a done session, asserts its process is gone, sends a prompt and asserts the same agent session id resumes.
+
+**M3. Worktrees and review.** New session creates a worktree and a branch in the background (mechanic 21); workspace mode and start-from pickers; `agent.json` with setup scripts, shared directories and `.worktreeinclude`; multi-repo projects; scratch threads; the same prompt to several models. The diff pane shows `git diff` against the start-from ref with collapsible regions, image comparison and attribution marks; comments on diff lines go to the session as one batch; stage, commit, push and `gh pr create` with the text written by the agent; "merge" and "discard" remove the worktree.
+Check: a test on a temp repo: create session, write a file through `fs/write_text_file`, assert the diff pane model lists it, discard, assert the worktree and branch are gone. Discard asks first when the worktree has uncommitted changes. A test with an `agent.json` setup script asserts the first prompt is sent only after the script exits. A test asserts `git push` to `main` is refused. A test writes two files, one through `fs/write_text_file` and one directly, and asserts only the first carries the agent mark.
+
+**M4. Terminal.** `terminal.rs`, `ui/term.rs`, the `terminal` adapter, a shell per worktree, ACP `terminal/*` on a real PTY. Scrollback of 5,000 lines and 8 MiB kept on disk, detach without close, the activity dot from `agent hook` and the OSC title, the 5 ms throttle, search, links, Ghostty theme import, project scripts as buttons (mechanics 11 to 13).
+Check: a test feeds a recorded byte stream to the terminal state and compares the cell grid to a stored snapshot. The bench prints 10 MB/s into a visible terminal and reports p95 frame time. A bench measures key to painted echo while the terminal is idle and reports p95 against one frame. A test runs `agent hook claude Stop` against a socket and asserts one working-to-idle transition. `vim` and one agent TUI run by hand: keys, mouse, resize, selection, copy. The size gate still passes.
+
+**M5. Codex adapter.** `agents/codex.rs` against `codex app-server`.
+Check: the adapter test with a transcript recorded from codex-cli; the test also validates the recorded requests against the output of `codex app-server generate-json-schema`, so a protocol change in a new Codex fails here and not in use.
+
+**M6. Claude Code adapter.** First verify the stream-json flags and the permission flow on an installed `claude`; if it has no usable stdio interface for permissions, Claude Code stays on the `terminal` adapter and this milestone closes with that written here.
+Check: the adapter test with a recorded transcript.
+
+**M7. Splits, palette, notifications.** Tabs in dock panels, drag to an edge to split, pop-out window, chat and terminal of one session side by side, the jump palette (`mod+j`) and the command palette (`mod+k`), command ids with `keybindings.json`, keyboard focus navigation. System notification, sound, Dock badge, the bell, the activity inbox, mute per workspace, `caffeinate` while agents work, screen reader announcements.
+Check: the layout survives a restart (written to and read from the index). A test rebinds one command in `keybindings.json` and asserts the new key dispatches it and the old key does not. A notification click after its session moved to another pane still focuses that session. The size gate still passes.
+
+**M8. Package.** `.app` bundle, icon, codesign, notarize, zip, release job, the `agent://` URL scheme for prompt links, the first-run pane, auto update from a signed manifest.
+Check: the zip is under 7 MB; the app launches on a Mac without the repo. `open 'agent://new?prompt=hi'` opens a draft with that text and sends nothing. An update test swaps in a build with a wrong signature and asserts it is refused.
+
+**M9. Many agents together.** A `parent` field on the session. Subagent cards and timelines, delegated child sessions, side chat (`mod+shift+s`), fork with a full copy or a summary, rewind, portable handoff (mechanic 16), the review agent, `@` threads, the coordinator with its crew, its folder (`AGENTS.md`, `CREW.md`, `NOTES.md`, `reports/`), task records with dependencies and decision gates, the Overview tab. Sessions of `agent` reach this through the tools they already have, `StartSession`, `SendMessage`, `ListAgents` and `TaskStop` (ADR 0004); other agents through `agent` subcommands that talk to the same sessions.
+Check: a test with fake agents: a coordinator starts two crew sessions, each reports, and the coordinator's log holds both reports and one "needs you" record for the gate. Stopping the coordinator stops both. A child started under mode "ask" cannot be created with "full access". A handoff of a 200,000-token thread sends at most 16,000 tokens.
+
+**M10. Wake events and automations.** The `Wake` record, the "waiting" status with the event it names, the activity bar with stop buttons, the PR page from `gh` (checks, reviews, merge menu, stack chip), PR ownership, react, keep as context or ignore per event kind, schedules with cron fields (mechanic 20), issues from `gh issue`.
+Check: a test with a fake `gh` on `PATH`: a session waits on checks, the fake flips to failed, the session receives one prompt with the failing check. With "ignore" set it receives none. A schedule due during a crash runs once after restart, not twice. Idle CPU with 5 open watches stays under the budget.
+
+**M11. Files and editor.** File tree with live git status (mechanic 14), quick open (`mod+p`), the kit editor with autosave and conflict detection, a reduced `syntect` syntax set for the editor and the diff, blame, markdown preview, image viewer.
+Check: the cost of the editor and of `syntect` is in "Baseline" before either is linked, and the size gate passes at the raised limit. A test changes a file on disk while its buffer is dirty and asserts neither side is lost. The watcher test removes the watched root and asserts a clean close.
+
+**M12. Agents and accounts.** Detection of agent CLIs and the ACP Registry list, command, arguments and environment per agent, accounts with one config directory each, rate limits where the protocol reports them, the usage page, MCP servers passed to every session, the skills list, import of provider session history, secrets from Keychain and `op`.
+Check: a test starts two sessions under two accounts and asserts each process got its own config directory. A secret entered in the private card is absent from the session log (a grep over the file). The usage page totals equal a hand count over a fixture of three session logs.
+
+**M13. Headless, CLI and remote.** The window attaches to sessions that run in `agent serve` (ADR 0001) and resumes by `seq` (mechanic 6), so a session outlives the window. ADR 0001 sends terminal frames, not events: this milestone starts with an ADR for an event stream on the session server's socket, because the structured chat needs events. Then the scripting subcommands of `agent`, sessions on other machines over the tailnet with additive allows (ADR 0002, mechanics 18, 19), and moving a thread between machines with `git bundle`. Probe: the thread view built for wasm from the kit's web target, served by `agent serve`.
+Check: kill the window while a session streams, reopen, and the thread has every event exactly once. A device with only `read` is refused a prompt. A moved thread arrives with the same `git status --porcelain` and the same `HEAD`. The wasm probe's download size is in "Baseline" before any client work starts.
+
+**M14. Browser, design mode, dictation.** The kit's `webview` (system WKWebView) as a tab, preview of a port the worktree's processes listen on, design mode, HTML renders inline, window snap shot into the draft, dictation through the kit's `speech` feature.
+Check: the cost of `webview` and of `speech` is in "Baseline" first. With no browser tab open, RSS and idle CPU equal the numbers without the feature. A design-mode click on a fixture page yields a prompt attachment with the element's selector, computed styles and a screenshot.
+
+**M15. Themes, policy, upkeep.** Light and dark themes, import of VS Code and Ghostty themes, the managed policy file, the diagnostics page and the triage prompt, localization.
+Check: a policy file that caps the mode at "ask" makes the "full access" choice unavailable and a session start with it fail. An imported theme passes a contrast check on text against background.
+
+## Later, each with its measured cost first
+
+- **Search across sessions.** The trigger for the SQLite move named in "Store".
+- **Linux and Windows.** gpui-fast, libghostty-vt and portable-pty support both. macOS arm64 first; each platform gets its own size budget.
+
+Not planned: see "Not planned, with the reason" under "Feature inventory".
+
+## Risks
+
+- **gpui-fast, gpui-kit and libghostty-vt are young** (0.1.22, 0.13.0, and a pre-1.0 C API whose bindings move with a pinned Ghostty commit). Pin exact versions and the git revision, upgrade on purpose, rerun the size and frame gates on every upgrade.
+- **Zig is now a build requirement**, and the version must match the pinned Ghostty commit. A Zig upgrade on the build machine can break the build; the pin and the Zig version change together.
+- **The inventory is 15 milestones.** M1 to M8 are a complete ADE for one machine; M9 to M15 add what the five apps have on top. Each milestone ships alone, and none after M8 may slow the start, the frame or the idle CPU of a user who does not use it: its check reruns those three benches.
+- **Nine parts are not measured yet**: SQLite in the window, the editor, `syntect`, `webview`, `speech`, the wasm client, and the time and memory of M9, M10 and M13. The size of the complete ADE is unknown until they are.
+- **Three protocols that ADE does not own.** Codex's app-server is marked experimental and Claude Code's stream-json is unverified here. The recorded-transcript tests show a break; they do not prevent it. The `terminal` adapter is the fallback for any agent whose protocol moves.
+- **The store is ADE's own code**, so crash safety is ADE's job. The torn-record test in M1 is the guard; the format has no migration tool, so `Event` changes must stay readable by serde defaults.
+- **509 crates come with the kit** whether ADE uses them or not: image decoders, `lsp-types`, `ropey`, `markdown`, `html5ever`, `rust-i18n`, `schemars`, `notify`. LTO drops unused code, and the 9.30 MB baseline already includes what survives. If the budget gets tight, run `cargo bloat` before cutting anything; a fork of the kit is the last resort.
+- **93.5 MB RSS for an empty window** is mostly the renderer and fonts and is outside ADE's control. The 200 MB budget leaves about 100 MB for 8 sessions and their terminals; long threads keep only visible rows laid out (`virtual_list`) and scrollback is capped per terminal.
+
+## Decisions
+
+- Name of the app: Agent (`Agent.app`). The crate stays in `ade/`; M8 names its binary `Agent` inside the bundle.
+- No new binary on `PATH`: `serve`, `hook`, `status` and the scripting commands are subcommands of the existing `agent`. The cost: the app and the CLI release together, and the app checks the `agent` version at start.
+- Store: the own log.
+- Size: no fixed ceiling after M8, see "Budgets".
+
+## Open decisions
+
+1. Location: `ade/` in this repo (this plan, and where M0 is) or its own repository. Now that the app's commands live in the `agent` binary and both release together, its own repository would split one release over two repos; this repo is the default unless decided otherwise.
