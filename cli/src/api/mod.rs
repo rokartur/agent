@@ -48,6 +48,7 @@ const USAGE_TTL: Duration = Duration::from_secs(60);
 const LIMITED_FOR: Duration = Duration::from_secs(60);
 /// `headroom proxy`'s default address; it serves both /v1/messages and /backend-api/codex/responses.
 pub const HEADROOM_URL: &str = "http://127.0.0.1:8787";
+const OLLAMA: &str = "ollama";
 
 /// Talks to Anthropic, Codex and OpenRouter. Clones share the accounts, the usage cache and the current pick.
 #[derive(Clone)]
@@ -57,6 +58,8 @@ pub struct Client {
     anthropic_base: String,
     chatgpt_base: String,
     openrouter_base: String,
+    /// Where a local Ollama no `custom_providers` entry names is looked for.
+    ollama_base: String,
     /// Replaced by each load_catalog; clones share it.
     catalog: Arc<RwLock<Arc<[Model]>>>,
     /// Codex prompt_cache_key; one per process, like pi's session id.
@@ -186,6 +189,7 @@ impl Client {
             anthropic_base: base("ANTHROPIC_BASE_URL", ANTHROPIC_API),
             chatgpt_base: base("CHATGPT_BASE_URL", "https://chatgpt.com/backend-api"),
             openrouter_base: base("OPENROUTER_BASE_URL", "https://openrouter.ai/api"),
+            ollama_base: base("OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1"),
             catalog: Arc::default(),
             cache_key: format!("agent-{}-{}", std::process::id(), crate::process::now_ms()),
             state: Arc::new(Mutex::new(State { threshold: 90.0, ..State::default() })),
@@ -342,7 +346,13 @@ impl Client {
     }
 
     fn custom_provider(&self, name: &str) -> Option<CustomProvider> {
-        self.state.lock().unwrap().custom_providers.iter().find(|p| p.name == name).cloned()
+        let configured = self.state.lock().unwrap().custom_providers.iter().find(|p| p.name == name).cloned();
+        configured.or_else(|| (name == OLLAMA).then(|| self.detected_ollama()))
+    }
+
+    /// The local Ollama, used without a `custom_providers` entry when it answers.
+    fn detected_ollama(&self) -> CustomProvider {
+        CustomProvider { name: OLLAMA.into(), base_url: self.ollama_base.clone(), api_key_env: String::new(), api: CustomApi::OpenAi, models: Vec::new() }
     }
 
     fn model_of(&self, request: &Value) -> Result<Model, String> {
