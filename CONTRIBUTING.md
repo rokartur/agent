@@ -17,7 +17,7 @@ You need a stable Rust toolchain. The tests also run `rg` (ripgrep), `fd` and Im
 - Windows: `choco install ripgrep fd imagemagick.app`
 
 ```sh
-cd source
+cd cli
 cargo test --locked
 cargo clippy --all-targets --locked -- -D warnings
 cargo fmt --check
