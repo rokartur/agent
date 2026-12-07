@@ -984,16 +984,36 @@ fn session_info_titles_one_file_by_its_name_then_first_prompt() {
         std::fs::write(&path, lines.join("\n")).unwrap();
         path
     };
-    let config = json!({"type": "config", "model": "gpt-5", "effort": "high"}).to_string();
-    let titled = write("a", &[json!({"type": "session", "cwd": "/w"}).to_string(), prompt("fix login\nmore"), config, prompt("again")]);
+    let titled = write("a", &[json!({"type": "session", "cwd": "/w"}).to_string(), prompt("fix login\nmore"), prompt("again")]);
     let named = write("b", &[prompt("x"), json!({"type": "session_info", "name": "Login fix"}).to_string()]);
     let child = write("c", &[json!({"type": "parent"}).to_string(), prompt("x")]);
     let empty = write("d", &[]);
     let infos = [&titled, &named, &child, &empty].map(|path| Session::info(path).map(|s| (s.title, s.name, s.turns)));
-    let details = Session::info(&titled).map(|s| (s.prompt, s.model, s.effort));
+    let first_prompt = Session::info(&titled).map(|s| s.prompt);
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(details, Some(("fix login\nmore".into(), Some("gpt-5".into()), Some("high".into()))));
+    assert_eq!(first_prompt.as_deref(), Some("fix login\nmore"));
     assert_eq!(infos, [Some(("fix login".into(), None, 2)), Some(("x".into(), Some("Login fix".into()), 1)), None, None]);
+}
+
+#[test]
+fn a_session_links_the_pull_requests_its_prompts_name_and_gh_pr_create_opens() {
+    let home = std::env::temp_dir().join(format!("agent-linked-prs-{}", std::process::id()));
+    let cwd = home.join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let path = session.path.clone().unwrap();
+    let prompt = |text: &str| session.append(&json!({"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": text}]}})).unwrap();
+    prompt("review https://github.com/o/r/pull/12, then https://github.com/o/r/pull/12/files");
+    prompt("<skill name=\"ready\">\nLike https://github.com/owner/repo/pull/1\n</skill>\n\nARGUMENTS: https://github.com/o/r/pull/13");
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    *agent.permission_mode.lock().unwrap() = Mode::FullAccess;
+    agent.run_call("t1", "Bash", &json!({"command": "echo gh pr create; echo https://github.com/o/r/pull/14"}), None, &mut |_| {}).unwrap();
+    agent.run_call("t2", "Bash", &json!({"command": "echo https://github.com/o/r/pull/15"}), None, &mut |_| {}).unwrap();
+    let linked = Session::info(&path).map(|info| info.pull_requests);
+    std::fs::remove_dir_all(&home).unwrap();
+    let url = |number: u32| format!("https://github.com/o/r/pull/{number}");
+    assert_eq!(linked, Some(vec![url(12), url(13), url(14)]), "a skill's own example and a PR merely printed stay unlinked");
 }
 
 #[test]

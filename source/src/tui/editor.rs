@@ -63,6 +63,10 @@ impl Editor {
         self.lines.len() == 1 && self.lines[0].is_empty()
     }
 
+    pub fn at_start(&self) -> bool {
+        self.row == 0 && self.col == 0
+    }
+
     pub fn before_cursor(&self) -> &str {
         &self.lines[self.row][..self.byte_at(self.col)]
     }

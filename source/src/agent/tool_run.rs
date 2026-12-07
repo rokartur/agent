@@ -98,6 +98,11 @@ impl Agent {
         };
         // Video puts its transcript in text blocks between the frames; the UI and plugins read it too.
         let output = crate::acp::result_text(&content);
+        if name == "Bash" && !is_error && input["command"].as_str().is_some_and(|command| command.contains("gh pr create")) {
+            for url in session::pull_request_urls(&output) {
+                self.session.append(&json!({"type": "pull_request", "url": url}))?;
+            }
+        }
         self.end_call(id, name, started, &output, is_error, emit)?;
         Ok((content, output, is_error))
     }

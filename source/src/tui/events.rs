@@ -120,6 +120,15 @@ impl App {
                     self.git = git;
                 }
             }
+            Msg::SessionsRead(saved, live) => self.sessions_read(&saved, &live),
+            Msg::SessionPrs(prs) => {
+                for (url, state) in prs {
+                    match state {
+                        Some(state) => self.session_prs.insert(url, state),
+                        None => self.session_prs.remove(&url),
+                    };
+                }
+            }
             Msg::GitSidebar(cwd, checkouts, took) => {
                 if self.git_sidebar.open {
                     self.git_sidebar.due = Some(Instant::now() + GIT_REFRESH.max(took * 20));
