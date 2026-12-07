@@ -29,7 +29,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
-        working-directory: source
+        working-directory: cli
         shell: bash
     steps:
       - uses: actions/checkout@v7
@@ -42,7 +42,7 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: source
+          workspaces: cli
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
 
@@ -55,7 +55,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
-        working-directory: source
+        working-directory: cli
         shell: bash
     steps:
       - uses: actions/checkout@v7
@@ -117,7 +117,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: source
+          workspaces: cli
       - run: cargo test --locked --no-run
       # cargo test runs its binaries one after another, and both mostly wait on child processes: run them side by side.
       - run: |

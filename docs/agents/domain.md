@@ -18,7 +18,7 @@ Single-context repo:
 ├── GLOSSARY.md
 ├── docs/adr/
 │   └── 0001-<decision>.md
-└── source/
+└── cli/
 ```
 
 ## Use the glossary's vocabulary

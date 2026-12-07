@@ -659,7 +659,7 @@ fn default_lsp_servers() -> BTreeMap<String, LspServer> {
 }
 
 /// Editors fetch it for completion; `settings_schema_matches_what_save_writes` keeps it in step with `save`.
-const SCHEMA_URL: &str = "https://raw.githubusercontent.com/rokartur/agent/main/source/src/settings.schema.json";
+const SCHEMA_URL: &str = "https://raw.githubusercontent.com/rokartur/agent/main/cli/src/settings.schema.json";
 
 /// Callers hold the file lock; see `save_change`.
 fn save(home: &Path, settings: &Value) -> Result<(), String> {

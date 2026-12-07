@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 15
     defaults:
       run:
-        working-directory: source
+        working-directory: cli
         shell: bash
     steps:
       - uses: actions/checkout@v7
@@ -41,7 +41,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}
-          path: source/${{ matrix.asset }}
+          path: cli/${{ matrix.asset }}
 
   ci:
     uses: ./.github/workflows/ci.yml
