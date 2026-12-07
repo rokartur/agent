@@ -236,9 +236,8 @@ pub struct SessionInfo {
     pub parent: Option<String>,
     /// The first prompt, cut to `PROMPT_CHARS`.
     pub prompt: String,
-    /// From the last config entry; None when the session never saved one.
-    pub model: Option<String>,
-    pub effort: Option<String>,
+    /// The pull requests linked to it, oldest first: from the user's prompts and from `gh pr create`.
+    pub pull_requests: Vec<String>,
 }
 
 impl SessionInfo {
@@ -253,8 +252,7 @@ impl SessionInfo {
             modified,
             parent: summary["parent"].as_str().map(String::from),
             prompt: summary["prompt"].as_str().unwrap_or_default().to_string(),
-            model: summary["model"].as_str().map(String::from),
-            effort: summary["effort"].as_str().map(String::from),
+            pull_requests: summary["pull_requests"].as_array().into_iter().flatten().filter_map(|url| url.as_str().map(String::from)).collect(),
         })
     }
 }
@@ -508,12 +506,17 @@ fn write_new_private(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// Bump when `summarize` changes what it keeps, so `Session::list` reads every file again instead of trusting an older index.
-const SESSION_INDEX_VERSION: u64 = 3;
+const SESSION_INDEX_VERSION: u64 = 4;
 
 /// What /resume and the sessions screen show of one session file; null for one without a prompt yet.
 fn summarize(text: &str) -> Value {
     let (mut cwd, mut name, mut title, mut turns) = (String::new(), None, String::new(), 0);
-    let (mut parent, mut prompt, mut model, mut effort) = (None, String::new(), None, None);
+    let (mut parent, mut prompt, mut pull_requests) = (None, String::new(), Vec::new());
+    let mut link = |url: String| {
+        if !pull_requests.contains(&url) {
+            pull_requests.push(url);
+        }
+    };
     // Tool results and replies are about 95% of the bytes and never count here: skipped before parsing, the first list of 1.3 GB took 13 s.
     let kept = text.lines().filter(|line| !line.contains(r#""type":"tool_result""#) && !line.contains(r#""role":"assistant""#));
     for entry in kept.filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
@@ -522,11 +525,14 @@ fn summarize(text: &str) -> Value {
             Some("session_info") => name = entry["name"].as_str().map(String::from),
             // `Session::list` leaves subagent sessions out of /resume and --continue; /tasks and the sessions screen open them.
             Some("parent") => parent = Some(entry["session"].as_str().unwrap_or_default().to_string()),
-            Some("config") => (model, effort) = (entry["model"].as_str().map(String::from), entry["effort"].as_str().map(String::from)),
+            Some("pull_request") => link(entry["url"].as_str().unwrap_or_default().to_string()),
             Some("message") if entry["message"]["role"] == "user" && entry["message"]["content"][0]["type"] == "text" => {
                 turns += 1;
+                let text = entry["message"]["content"][0]["text"].as_str().unwrap_or_default();
+                // A skill's body can show example links; only its arguments come from the user.
+                let typed = text.rsplit_once("</skill>").map_or(text, |(_, arguments)| arguments);
+                pull_request_urls(typed).into_iter().for_each(&mut link);
                 if turns == 1 {
-                    let text = entry["message"]["content"][0]["text"].as_str().unwrap_or_default();
                     title = text.lines().next().unwrap_or_default().to_string();
                     // Capped: the index keeps it for every session.
                     prompt = text.chars().take(PROMPT_CHARS).collect();
@@ -538,7 +544,24 @@ fn summarize(text: &str) -> Value {
     if turns == 0 {
         return Value::Null;
     }
-    json!({"cwd": cwd, "name": name, "title": title, "turns": turns, "parent": parent, "prompt": prompt, "model": model, "effort": effort})
+    json!({"cwd": cwd, "name": name, "title": title, "turns": turns, "parent": parent, "prompt": prompt, "pull_requests": pull_requests})
+}
+
+/// Each `https://github.com/<owner>/<repo>/pull/<number>` in `text` once, in order, cut after the number.
+pub fn pull_request_urls(text: &str) -> Vec<String> {
+    const GITHUB: &str = "https://github.com/";
+    let name = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    let mut urls = Vec::new();
+    for (start, _) in text.match_indices(GITHUB) {
+        let mut parts = text[start + GITHUB.len()..].split('/');
+        let (Some(owner), Some(repo), Some("pull"), Some(rest)) = (parts.next(), parts.next(), parts.next(), parts.next()) else { continue };
+        let number: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        let url = format!("{GITHUB}{owner}/{repo}/pull/{number}");
+        if name(owner) && name(repo) && !number.is_empty() && !urls.contains(&url) {
+            urls.push(url);
+        }
+    }
+    urls
 }
 
 const PROMPT_CHARS: usize = 600;

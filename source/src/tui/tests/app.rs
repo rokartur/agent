@@ -259,26 +259,33 @@ fn ctrl_c_on_context_windows_goes_back_to_its_settings_row() {
 }
 
 #[test]
-fn left_opens_the_sessions_screen_only_on_an_empty_prompt() {
+fn left_focuses_the_sessions_sidebar_from_the_prompts_start() {
     let home = std::env::temp_dir().join(format!("agent-tui-sessions-screen-{}", std::process::id()));
     let mut app = test_app(&home);
     app.editor.set("ab");
     app.key(KeyEvent::from(KeyCode::Left));
-    assert!(app.panel.is_none());
+    app.key(KeyEvent::from(KeyCode::Left));
+    assert!(app.panel.is_none(), "← walks the cursor through the text first");
+    app.key(KeyEvent::from(KeyCode::Left));
+    assert!(matches!(app.panel, Some(Panel::Sessions)) && app.editor.text() == "ab", "then focuses the sidebar, the message kept");
+    app.panel = None;
     app.editor.set("");
     app.key(KeyEvent::from(KeyCode::Left));
     let shown = app.frame(80, 20).0.iter().map(text).collect::<Vec<_>>().join("\n");
+    let beside = app.frame(120, 20).0.iter().map(text).collect::<Vec<_>>();
     std::fs::remove_dir_all(&home).ok();
-    assert!(matches!(app.panel, Some(Panel::Sessions { .. })));
-    assert!(shown.starts_with("Sessions  today\n") && shown.ends_with("esc back"), "{shown}");
+    assert!(matches!(app.panel, Some(Panel::Sessions)));
+    assert!(shown.starts_with("Sessions  today\n") && shown.ends_with("h subs · esc") && !shown.contains("Ask, /command, @file"), "a narrow terminal shows only the sidebar: {shown}");
+    assert!(beside.iter().all(|line| line.chars().nth(46) == Some('│')), "{beside:#?}");
+    assert!(beside[0].starts_with("Sessions  today") && beside.iter().any(|line| line.contains("Ask, /command, @file")), "the session draws beside the sidebar: {beside:#?}");
     app.key(KeyEvent::from(KeyCode::Esc));
-    assert!(app.panel.is_none());
+    assert!(app.panel.is_none() && app.sessions.is_some(), "Esc gives the keys back, the sidebar stays");
     for key in [KeyCode::Left, KeyCode::Char('/'), KeyCode::Char('n')] {
         app.key(KeyEvent::from(key));
     }
-    assert!(matches!(&app.panel, Some(Panel::Sessions { search: Some(query), .. }) if query == "n"), "n types into the search");
+    assert_eq!(app.sessions.as_ref().and_then(|sidebar| sidebar.search.as_deref()), Some("n"), "n types into the search");
     app.key(KeyEvent::from(KeyCode::Esc));
-    assert!(matches!(&app.panel, Some(Panel::Sessions { search: None, .. })), "Esc leaves the search, not the screen");
+    assert!(matches!(&app.panel, Some(Panel::Sessions)) && app.sessions.as_ref().is_some_and(|sidebar| sidebar.search.is_none()), "Esc leaves the search, not the screen");
     app.key(KeyEvent::from(KeyCode::Esc));
     let (commands, sent) = mpsc::channel();
     app.commands = commands;
@@ -294,10 +301,13 @@ fn left_opens_the_sessions_screen_only_on_an_empty_prompt() {
 }
 
 #[test]
-fn n_on_the_sessions_screen_starts_the_new_session_in_the_selected_rows_folder() {
+fn p_moves_this_session_to_a_project_the_sidebar_lists_also_without_a_session() {
     let home = std::env::temp_dir().join(format!("agent-tui-sessions-new-{}", std::process::id()));
     let mut app = test_app(&home);
-    std::fs::remove_dir_all(&home).ok();
+    let (elsewhere, api, web) = (home.join("elsewhere"), home.join("code/api"), home.join("code/web"));
+    for folder in [&elsewhere, &api, &web] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
     let info = |id: &str, cwd: &Path| SessionInfo {
         id: id.into(),
         cwd: cwd.display().to_string(),
@@ -307,43 +317,200 @@ fn n_on_the_sessions_screen_starts_the_new_session_in_the_selected_rows_folder()
         modified: SystemTime::now(),
         parent: None,
         prompt: String::new(),
-        model: None,
-        effort: None,
+        pull_requests: Vec::new(),
     };
-    let saved = [info("here", &app.cwd), info("there", Path::new("/elsewhere"))];
-    for (index, moved) in [(0, None), (1, Some(PathBuf::from("/elsewhere")))] {
+    let saved = [info("here", &app.cwd), info("there", &elsewhere), info("in api", &api)];
+    let projects = vec![api.display().to_string(), web.display().to_string()];
+    let moved_by = |app: &mut App, index: usize, keys: &[KeyCode]| {
         let (commands, sent) = mpsc::channel();
-        app.commands = commands;
-        app.working = None;
+        (app.commands, app.working) = (commands, None);
         app.deferred_commands.clear();
-        app.panel = Some(Panel::Sessions { filter: 0, index, rows: sessions_screen::session_rows(&saved, &[], "", &crate::serve::Shown::default(), &[]), search: None });
-        app.key(KeyEvent::from(KeyCode::Char('n')));
-        assert!(sent.try_iter().any(|command| matches!(command, Command::Clear)));
-        let deferred: Vec<_> = app.deferred_commands.iter().map(|command| if let Command::Worktree(path) = command { Some(path.clone()) } else { None }).collect();
-        assert_eq!(deferred, moved.into_iter().map(Some).collect::<Vec<_>>(), "row {index}");
-    }
+        let rows = sessions_screen::session_rows(&saved, &[], "", &crate::serve::Shown::default(), &[]);
+        (app.sessions, app.panel) = (Some(sessions_screen::SessionsSidebar { index, rows, projects: projects.clone(), ..Default::default() }), Some(Panel::Sessions));
+        let screen = app.frame(120, 30).0.iter().map(text).collect::<Vec<_>>().join("\n");
+        for key in keys {
+            app.key(KeyEvent::from(*key));
+        }
+        let sent: Vec<Command> = sent.try_iter().collect();
+        let new = sent.iter().any(|command| matches!(command, Command::Clear));
+        // Moving an idle session runs at once; behind /clear it waits its turn.
+        let moved = sent.into_iter().chain(app.deferred_commands.drain(..)).find_map(|command| if let Command::Worktree(path) = command { Some(path) } else { None });
+        (new, moved, screen)
+    };
+    let (new, moved, screen) = moved_by(&mut app, 1, &[KeyCode::Char('n')]);
+    assert!(new && moved == Some(elsewhere.clone()), "n starts a new session in the selected row's folder");
+    let listed = |folder: &str| screen.contains(&format!("~{}{folder}", std::path::MAIN_SEPARATOR));
+    assert!(screen.contains("Projects") && listed("code/web") && !listed("code/api\n"), "web has no session, so it is listed: {screen}");
+    let (new, moved, _) = moved_by(&mut app, 0, &[KeyCode::Char('p'), KeyCode::Char('w'), KeyCode::Char('e'), KeyCode::Enter]);
+    assert!(!new && moved == Some(web.clone()), "p moves this session to the folder typed: {moved:?}");
+    let (new, moved, _) = moved_by(&mut app, 1, &[KeyCode::Char('p'), KeyCode::Enter]);
+    assert!(!new && moved == Some(elsewhere), "the picker starts on the selected row's folder: {moved:?}");
+    let (new, moved, _) = moved_by(&mut app, 3, &[KeyCode::Enter]);
+    assert!(!new && moved == Some(web), "Enter on a project row moves this session there");
+    let (_, moved, _) = moved_by(&mut app, 0, &[KeyCode::Char('p'), KeyCode::Enter]);
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!(moved, None, "the session's own folder needs no move");
 }
 
 #[test]
-fn the_sessions_screen_marks_and_selects_the_session_just_left() {
-    let home = std::env::temp_dir().join(format!("agent-tui-sessions-left-{}", std::process::id()));
+fn a_sidebar_row_is_one_line_with_the_topic_without_the_project() {
+    let home = std::env::temp_dir().join(format!("agent-tui-sessions-topic-{}", std::process::id()));
     let mut app = test_app(&home);
-    let saved = |prompt: &str| {
-        let session = Session::start(&home.join("sessions"), true, &app.cwd, "m").unwrap();
-        session.append(&json!({"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}})).unwrap();
-        session
-    };
-    let (left, other) = (saved("fix login"), saved("other"));
-    (app.session_id, app.session_path) = (left.id.clone(), left.display_path());
-    app.open_sessions_screen();
-    app.key(KeyEvent::from(KeyCode::Char('n')));
-    app.session_id = "fresh".into();
-    app.open_sessions_screen();
-    let Some(Panel::Sessions { index, rows, .. }) = &app.panel else { panic!("the sessions screen is open") };
-    let marked: Vec<(&str, bool)> = rows.iter().map(|row| (row.id.as_str(), row.left)).collect();
     std::fs::remove_dir_all(&home).ok();
-    assert_eq!(rows[*index].id, left.id, "the cursor starts on the session just left");
-    assert!(marked.contains(&(left.id.as_str(), true)) && marked.contains(&(other.id.as_str(), false)), "{marked:?}");
+    let saved = [SessionInfo {
+        id: "a".into(),
+        cwd: "/repo".into(),
+        name: Some("agent｜Fix login".into()),
+        title: "the login form drops the cookie".into(),
+        turns: 1,
+        modified: SystemTime::now(),
+        parent: None,
+        prompt: "the login form drops the cookie".into(),
+        pull_requests: Vec::new(),
+    }];
+    let rows = sessions_screen::session_rows(&saved, &[], "", &crate::serve::Shown::default(), &[]);
+    (app.sessions, app.panel) = (Some(sessions_screen::SessionsSidebar { rows, ..Default::default() }), Some(Panel::Sessions));
+    let screen = app.frame(120, 20).0.iter().map(text).collect::<Vec<_>>().join("\n");
+    assert!(screen.contains("Fix login") && !screen.contains("agent｜"), "{screen}");
+    assert!(!screen.contains("drops the cookie"), "no line under the title: {screen}");
+}
+
+#[test]
+fn a_session_shows_its_newest_pull_request_colored_by_its_state() {
+    let home = std::env::temp_dir().join(format!("agent-tui-sessions-pr-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let url = |number: u32| format!("https://github.com/o/r/pull/{number}");
+    let info = |id: &str, parent: Option<&str>, pull_requests: Vec<String>| SessionInfo {
+        id: id.into(),
+        cwd: "/repo".into(),
+        name: None,
+        title: format!("{id} title"),
+        turns: 1,
+        modified: SystemTime::now(),
+        parent: parent.map(String::from),
+        prompt: String::new(),
+        pull_requests,
+    };
+    let saved = [info("fix", None, vec![url(129), url(130)]), info("sub", Some("fix"), Vec::new())];
+    app.session_prs.insert(url(130), "MERGED".into());
+    (app.sessions, app.panel) =
+        (Some(sessions_screen::SessionsSidebar { index: 0, rows: sessions_screen::session_rows(&saved, &[], "", &crate::serve::Shown::default(), &[]), ..Default::default() }), Some(Panel::Sessions));
+    let shown: Vec<String> = app.frame(120, 20).0.iter().map(text).collect();
+    let row = |title: &str| shown.iter().find(|line| line.contains(title)).cloned().expect("the row shows");
+    assert!(row("fix title").contains("#130+1 now"), "{shown:#?}");
+    assert!(!row("sub title").contains('#'), "a subagent links its own: {shown:#?}");
+    let pill = app.frame(120, 20).0.into_iter().flatten().find(|part| part.text == "#130").expect("the PR span");
+    assert_eq!(pill.style.fg, sessions_screen::BACKGROUND.fg, "merged draws in purple");
+}
+
+#[test]
+fn h_hides_subagents_and_started_sessions_and_keeps_the_cursor_in_their_tree() {
+    let home = std::env::temp_dir().join(format!("agent-tui-sessions-nested-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let info = |id: &str, parent: Option<&str>| SessionInfo {
+        id: id.into(),
+        cwd: "/repo".into(),
+        name: None,
+        title: format!("{id} title"),
+        turns: 1,
+        modified: SystemTime::now(),
+        parent: parent.map(String::from),
+        prompt: String::new(),
+        pull_requests: Vec::new(),
+    };
+    let saved = [info("fix", None), info("sub", Some("fix")), info("other", None)];
+    (app.sessions, app.panel) =
+        (Some(sessions_screen::SessionsSidebar { index: 1, rows: sessions_screen::session_rows(&saved, &[], "", &crate::serve::Shown::default(), &[]), ..Default::default() }), Some(Panel::Sessions));
+    let state = |app: &mut App| {
+        let screen = app.frame(120, 20).0.iter().map(text).collect::<Vec<_>>().join("\n");
+        let sessions_screen::SessionsSidebar { index, rows, .. } = app.sessions.as_ref().expect("the sidebar is open");
+        let shown = sessions_screen::visible(rows, 0, None, app.settings.hide_nested_sessions);
+        (shown.iter().map(|row| row.id.clone()).collect::<Vec<_>>(), shown[*index].id.clone(), screen.contains("subagents hidden"))
+    };
+    app.key(KeyEvent::from(KeyCode::Char('h')));
+    let hidden = state(&mut app);
+    let saved_setting = crate::settings::load(&home).unwrap().hide_nested_sessions;
+    app.key(KeyEvent::from(KeyCode::Char('h')));
+    let shown = state(&mut app);
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!(hidden, (vec!["fix".to_string(), "other".to_string()], "fix".to_string(), true), "the cursor moves from the subagent to its session");
+    assert!(saved_setting, "the choice outlives the session");
+    assert_eq!(shown, (vec!["fix".to_string(), "sub".to_string(), "other".to_string()], "fix".to_string(), false));
+}
+
+#[test]
+fn the_sidebar_stays_beside_the_session_picked_and_shows_for_every_terminal() {
+    let home = std::env::temp_dir().join(format!("agent-tui-sessions-kept-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let info = |id: &str| SessionInfo {
+        id: id.into(),
+        cwd: "/repo".into(),
+        name: None,
+        title: format!("{id} title"),
+        turns: 1,
+        modified: SystemTime::now(),
+        parent: None,
+        prompt: String::new(),
+        pull_requests: Vec::new(),
+    };
+    let saved = [info("here"), info("there")];
+    let peer = Peer { pid: 7, session: "there".into(), title: String::new(), cwd: String::new(), busy: false, started_by: String::new(), first_session: String::new(), socket: PathBuf::new() };
+    let rows = sessions_screen::session_rows(&saved, &[(peer, crate::serve::Shown::default())], "here", &crate::serve::Shown::default(), &[]);
+    (app.sessions, app.panel) = (Some(sessions_screen::SessionsSidebar { index: 0, rows, ..Default::default() }), Some(Panel::Sessions));
+    let (client, lines) = server::Client::fake(1);
+    app.clients.push(client);
+    app.typing_client = Some(1);
+    app.key(KeyEvent::from(KeyCode::Enter));
+    app.key(KeyEvent::from(KeyCode::Char('x')));
+    let (screen, cursor) = app.frame(120, 20);
+    let screen: Vec<String> = screen.iter().map(text).collect();
+    assert!(app.panel.is_none() && app.sessions.is_some(), "Enter gives the keys back to the session and keeps the sidebar");
+    assert_eq!(app.editor.text(), "x");
+    assert!(screen.iter().all(|line| line.chars().nth(46) == Some('│')) && screen[0].starts_with("Sessions"), "{screen:#?}");
+    assert!(cursor.0 > 46, "the editor's cursor sits right of the sidebar: {cursor:?}");
+    app.panel = Some(Panel::Sessions);
+    app.key(KeyEvent::from(KeyCode::Down));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    let attach = json!({"attach": 7}).to_string();
+    assert!(lines.try_iter().any(|line| line == attach));
+    app.panel = Some(Panel::Sessions);
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert!(app.panel.is_none() && app.sessions.is_some(), "Esc gives the keys back and the sidebar stays");
+    app.sessions = None;
+    app.add_client(server::Client::fake(2).0);
+    std::fs::remove_dir_all(&home).ok();
+    assert!(app.sessions.is_some(), "a terminal arriving shows it");
+}
+
+#[test]
+fn a_shown_sidebar_reads_live_states_and_its_cursor_follows_this_session_until_it_has_the_keys() {
+    let home = std::env::temp_dir().join(format!("agent-tui-sessions-read-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let info = |id: &str| SessionInfo {
+        id: id.into(),
+        cwd: "/repo".into(),
+        name: None,
+        title: id.into(),
+        turns: 1,
+        modified: SystemTime::now(),
+        parent: None,
+        prompt: String::new(),
+        pull_requests: Vec::new(),
+    };
+    let peer = Peer { pid: 7, session: "busy".into(), title: String::new(), cwd: String::new(), busy: true, started_by: String::new(), first_session: String::new(), socket: PathBuf::new() };
+    let live = [(peer, crate::serve::Shown::default())];
+    app.session_id = "here".into();
+    app.sessions = Some(sessions_screen::SessionsSidebar { index: 0, rows: Vec::new(), ..Default::default() });
+    app.sessions_read(&[info("busy"), info("here")], &live);
+    let unfocused = app.sessions.as_ref().map(|sidebar| (sidebar.index, sidebar.rows[0].activity == sessions_screen::Activity::Working));
+    app.panel = Some(Panel::Sessions);
+    app.sessions.as_mut().unwrap().index = 0;
+    app.sessions_read(&[info("new"), info("busy"), info("here")], &live);
+    let focused = app.sessions.as_ref().map(|sidebar| sidebar.index);
+    assert_eq!(unfocused, Some((1, true)), "on this session's row, the other one shown working");
+    assert_eq!(focused, Some(1), "the cursor stays on busy while a new row comes above it");
 }
 
 #[test]
@@ -369,8 +536,30 @@ fn esc_closes_an_empty_mcp_list_and_the_worktrees_list() {
     app.key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none());
     let worktrees = vec![crate::worktree::Worktree { path: app.cwd.clone(), branch: "main".into() }];
-    app.panel = Some(Panel::Worktrees(WorktreesPanel { confirm: false, index: 0, worktrees, current: app.cwd.clone() }));
+    app.panel = Some(Panel::Worktrees(WorktreesPanel { confirm: false, index: 0, worktrees, branches: Vec::new(), current: app.cwd.clone() }));
     app.key(KeyEvent::from(KeyCode::Esc));
+    assert!(app.panel.is_none());
+}
+
+#[test]
+fn cmd_shift_b_picks_a_worktree_or_switches_the_checkout_to_a_free_branch() {
+    let home = std::env::temp_dir().join(format!("agent-tui-branches-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let git = |args: &[&str]| assert!(crate::process::command("git").args(args).current_dir(&app.cwd).output().unwrap().status.success(), "git {args:?}");
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.email=a@b.c", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "a"]);
+    git(&["branch", "feat"]);
+    app.key(KeyEvent::new(KeyCode::Char('B'), KeyModifiers::SUPER | KeyModifiers::SHIFT));
+    let branches = match &app.panel {
+        Some(Panel::Worktrees(panel)) => panel.branches.clone(),
+        _ => Vec::new(),
+    };
+    app.key(KeyEvent::from(KeyCode::Down));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    let head = crate::process::command("git").args(["branch", "--show-current"]).current_dir(&app.cwd).output().unwrap();
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!(branches, ["feat"]);
+    assert_eq!(String::from_utf8_lossy(&head.stdout).trim(), "feat");
     assert!(app.panel.is_none());
 }
 

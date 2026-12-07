@@ -13,7 +13,7 @@ pub(super) enum Activity {
     Inactive,
 }
 
-const BACKGROUND: Style = Style::rgb(0xb48cff);
+pub(super) const BACKGROUND: Style = Style::rgb(0xb48cff);
 
 impl Activity {
     fn label(self) -> &'static str {
@@ -46,18 +46,6 @@ impl Activity {
         }
     }
 
-    /// The status column's pill: the activity's color on a dark tint of it.
-    fn pill(self) -> Span {
-        let bg = match self {
-            Activity::Working => 22,
-            Activity::NeedsYou => 58,
-            Activity::Background => 54,
-            Activity::Ready => 17,
-            Activity::Inactive => 235,
-        };
-        span(format!(" {} {} ", self.glyph(), self.label()), self.style().on(bg))
-    }
-
     /// A live session's activity from what its server shows; `busy` covers a server that writes no `Shown`.
     fn of_live(shown: &Shown, busy: bool) -> Activity {
         match shown.state {
@@ -72,6 +60,90 @@ impl Activity {
 
 /// The sessions screen's filter tabs, in order; None shows all.
 const FILTERS: [Option<Activity>; 6] = [None, Some(Activity::Working), Some(Activity::NeedsYou), Some(Activity::Background), Some(Activity::Ready), Some(Activity::Inactive)];
+
+/// `gh`'s OPEN, MERGED or CLOSED for the pull request at `url`; None without `gh` or access to it.
+fn read_pr_state(url: &str) -> Option<String> {
+    let mut gh = crate::process::command("gh");
+    gh.args(["pr", "view", url, "--json", "state", "--jq", ".state"]);
+    let output = crate::process::output_within(&mut gh, Duration::from_secs(15)).ok()??;
+    let state = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !state.is_empty()).then_some(state)
+}
+
+/// A session's newest pull request as `#130`, colored by its state once `gh` told it, then how many older ones it links.
+fn pull_request_spans(row: &SessionRow, states: &HashMap<String, String>) -> Vec<Span> {
+    let Some(url) = row.pull_requests.last() else { return Vec::new() };
+    let style = match states.get(url).map(String::as_str) {
+        Some("OPEN") => OK,
+        Some("MERGED") => BACKGROUND,
+        _ => MUTED,
+    };
+    let number = url.rsplit_once('/').map_or(url.as_str(), |(_, number)| number);
+    let mut spans = vec![span(format!("#{number}"), style)];
+    if row.pull_requests.len() > 1 {
+        spans.push(span(format!("+{}", row.pull_requests.len() - 1), DIM));
+    }
+    spans
+}
+/// The sessions sidebar while it shows; `Panel::Sessions` gives it the keys.
+#[derive(Default)]
+pub(super) struct SessionsSidebar {
+    pub(super) filter: usize,
+    /// Counts the rows `visible` gives, then `extra_projects`.
+    pub(super) index: usize,
+    pub(super) rows: Vec<SessionRow>,
+    /// Today's sessions unless set.
+    pub(super) search: Option<String>,
+    /// The folders in the `projects_dir` setting.
+    pub(super) projects: Vec<String>,
+    /// p's project picker: what is typed, and the cursor in `picker_choices`.
+    pub(super) picking: Option<(String, usize)>,
+}
+
+/// The folders in `projects_dir` (`~` is `home`) by name, hidden ones left out; none when it is empty or unreadable.
+fn project_folders(projects_dir: &str, home: &Path) -> Vec<String> {
+    let dir = match projects_dir {
+        "" => return Vec::new(),
+        "~" => home.to_path_buf(),
+        _ => projects_dir.strip_prefix("~/").map_or_else(|| PathBuf::from(projects_dir), |rest| home.join(rest)),
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut folders: Vec<String> =
+        entries.filter_map(Result::ok).filter(|entry| entry.path().is_dir() && !entry.file_name().to_string_lossy().starts_with('.')).map(|entry| entry.path().display().to_string()).collect();
+    folders.sort();
+    folders
+}
+
+/// The projects listed after the sessions: on the All tab, those without a shown session, matching the search.
+fn extra_projects<'a>(projects: &'a [String], filter: usize, search: Option<&str>, shown: &[&SessionRow]) -> Vec<&'a String> {
+    if filter != 0 {
+        return Vec::new();
+    }
+    let query = search.map(str::to_lowercase);
+    let wanted = |project: &&String| !shown.iter().any(|row| row.cwd == **project) && query.as_ref().is_none_or(|query| project.to_lowercase().contains(query.as_str()));
+    projects.iter().filter(wanted).collect()
+}
+
+/// p's choices: every session's folder that still exists, newest first, then the other projects, holding `query`.
+fn picker_choices(rows: &[SessionRow], projects: &[String], query: &str) -> Vec<String> {
+    let query = query.to_lowercase();
+    let mut folders: Vec<String> = Vec::new();
+    for folder in rows.iter().filter(|row| row.depth == 0).map(|row| &row.cwd).chain(projects) {
+        if !folders.contains(folder) && folder.to_lowercase().contains(&query) && Path::new(folder).is_dir() {
+            folders.push(folder.clone());
+        }
+    }
+    folders
+}
+
+/// Every saved session, and each other running one with what its server shows.
+pub(super) fn read_sessions(home: &Path, sessions_dir: &Path) -> (Vec<SessionInfo>, Vec<(Peer, Shown)>) {
+    let live = crate::serve::live(home).into_iter().map(|peer| {
+        let shown = crate::serve::shown(home, peer.pid);
+        (peer, shown)
+    });
+    (Session::list_all(sessions_dir), live.collect())
+}
 
 /// What Enter on a row does.
 #[derive(Clone)]
@@ -91,21 +163,15 @@ pub(super) struct SessionRow {
     /// 0 for a session, 1 for one it started or its subagent, and so on.
     pub(super) depth: usize,
     pub(super) open: Open,
-    pub(super) turns: usize,
     pub(super) prompt: String,
-    pub(super) model: Option<String>,
-    pub(super) effort: Option<String>,
-    /// What a live session asks or runs in the background; empty otherwise.
-    pub(super) detail: String,
-    /// The session the user last left, to return to.
-    pub(super) left: bool,
-    /// Changed today, running, or the one just left: shown without a search.
+    pub(super) pull_requests: Vec<String>,
+    /// Changed today or running: shown without a search.
     pub(super) recent: bool,
 }
 
 /// The rows the screen lists: whole trees with a recent row, or with `search` set every tree with a row whose title,
-/// prompt, folder or id holds it; then only the rows of activity `FILTERS[filter]`.
-pub(super) fn visible<'a>(rows: &'a [SessionRow], filter: usize, search: Option<&str>) -> Vec<&'a SessionRow> {
+/// prompt, folder or id holds it; then only the rows of activity `FILTERS[filter]`, and with `hide_nested` only the trees' roots.
+pub(super) fn visible<'a>(rows: &'a [SessionRow], filter: usize, search: Option<&str>, hide_nested: bool) -> Vec<&'a SessionRow> {
     let query = search.map(str::to_lowercase);
     let wanted = |row: &&SessionRow| match &query {
         None => row.recent,
@@ -119,7 +185,7 @@ pub(super) fn visible<'a>(rows: &'a [SessionRow], filter: usize, search: Option<
         }
         let tree = &rows[start..end];
         if tree.iter().any(|row| wanted(&row)) {
-            shown.extend(tree.iter().filter(|row| FILTERS[filter].is_none_or(|activity| row.activity == activity)));
+            shown.extend(tree.iter().filter(|row| (row.depth == 0 || !hide_nested) && FILTERS[filter].is_none_or(|activity| row.activity == activity)));
         }
         start = end;
     }
@@ -190,17 +256,17 @@ fn push_tree(
 ) {
     let info = &saved[index];
     let run = runs.iter().find(|run| run.state.lock().unwrap().session.as_deref().is_some_and(|path| Path::new(path).file_stem().is_some_and(|stem| *stem == *info.id)));
-    let (activity, open, shown) = if info.id == current {
-        (Activity::of_live(current_shown, false), Open::Here, Some(current_shown))
+    let (activity, open) = if info.id == current {
+        (Activity::of_live(current_shown, false), Open::Here)
     } else if let Some((peer, shown)) = live.iter().find(|(peer, _)| peer.session == info.id) {
-        (Activity::of_live(shown, peer.busy), Open::Attach(peer.pid), Some(shown))
+        (Activity::of_live(shown, peer.busy), Open::Attach(peer.pid))
     } else if let Some(run) = run {
-        (if run.is_running() { Activity::Working } else { Activity::Inactive }, Open::View(run.clone()), None)
+        (if run.is_running() { Activity::Working } else { Activity::Inactive }, Open::View(run.clone()))
     } else if info.parent.is_some() {
         // Another session's subagent: no run here to view, so Enter opens the session it belongs to.
-        (Activity::Inactive, parent_open.clone(), None)
+        (Activity::Inactive, parent_open.clone())
     } else {
-        (Activity::Inactive, Open::Resume(info.id.clone()), None)
+        (Activity::Inactive, Open::Resume(info.id.clone()))
     };
     // Session files are written by any process of this user, so their text could carry escape codes.
     let printable = |text: &str| -> String { text.chars().filter(|c| !c.is_control()).collect() };
@@ -214,13 +280,9 @@ fn push_tree(
         modified: info.modified,
         depth,
         open: open.clone(),
-        turns: info.turns,
         prompt,
-        model: info.model.as_deref().map(printable),
-        effort: info.effort.as_deref().map(printable),
-        left: false,
+        pull_requests: info.pull_requests.clone(),
         recent: info.modified >= today || activity != Activity::Inactive,
-        detail: shown.filter(|_| matches!(activity, Activity::NeedsYou | Activity::Background)).map_or_else(String::new, |shown| printable(&shown.detail)),
     });
     for child in 0..saved.len() {
         if parents[child].as_deref() == Some(info.id.as_str()) {
@@ -230,33 +292,81 @@ fn push_tree(
 }
 
 impl App {
+    /// ←: shows the sidebar with fresh rows and gives it the keys.
     pub(super) fn open_sessions_screen(&mut self) {
-        let saved = Session::list_all(&self.sessions_dir);
-        let live: Vec<_> = crate::serve::live(&self.home)
-            .into_iter()
-            .map(|peer| {
-                let shown = crate::serve::shown(&self.home, peer.pid);
-                (peer, shown)
-            })
-            .collect();
-        let runs = self.subagents.lock().unwrap().list.clone();
-        let mut rows = session_rows(&saved, &live, &self.session_id, &self.shown, &runs);
-        let left = std::fs::read_to_string(self.sessions_dir.join(LEFT_FILE)).unwrap_or_default();
-        for row in rows.iter_mut().filter(|row| row.id == left.trim() && row.id != self.session_id) {
-            row.left = true;
-            row.recent = true;
-        }
-        let shown = visible(&rows, 0, None);
-        // A fresh session has no row yet, so the cursor starts on the one just left.
-        let index = shown.iter().position(|row| row.id == self.session_id).or_else(|| shown.iter().position(|row| row.left)).unwrap_or(0);
-        self.panel = Some(Panel::Sessions { filter: 0, index, rows, search: None });
+        self.show_sessions_sidebar();
+        self.panel = Some(Panel::Sessions);
     }
 
-    /// Saves this session as the one the user left, for the sessions screen to mark; an empty session is not worth returning to.
-    pub(super) fn remember_left(&self) {
-        if self.talked() {
-            let _ = std::fs::write(self.sessions_dir.join(LEFT_FILE), &self.session_id);
+    /// Shows the sidebar on this session's row; a fresh session has no row yet, so on the first.
+    pub(super) fn show_sessions_sidebar(&mut self) {
+        let (saved, live) = read_sessions(&self.home, &self.sessions_dir);
+        let rows = self.session_rows_of(&saved, &live);
+        self.request_session_prs(&rows);
+        let index = self.current_row(&rows, 0, None);
+        let projects = project_folders(&self.settings.projects_dir, &self.home);
+        self.sessions = Some(SessionsSidebar { index, rows, projects, ..Default::default() });
+    }
+
+    /// Reads the sessions off the UI thread, for `sessions_read`: a working session's file grows each second, and each
+    /// change reads it whole.
+    pub(super) fn request_sessions_read(&mut self) {
+        if std::mem::replace(&mut self.sessions_reading, true) {
+            return;
         }
+        let (home, dir, events) = (self.home.clone(), self.sessions_dir.clone(), self.events.clone());
+        std::thread::spawn(move || {
+            let (saved, live) = read_sessions(&home, &dir);
+            let _ = events.send(Msg::SessionsRead(saved, live));
+        });
+    }
+
+    /// New rows for the live states; the cursor keeps its row while the sidebar has the keys, else follows this session.
+    pub(super) fn sessions_read(&mut self, saved: &[SessionInfo], live: &[(Peer, Shown)]) {
+        self.sessions_reading = false;
+        let rows = self.session_rows_of(saved, live);
+        let focused = matches!(self.panel, Some(Panel::Sessions));
+        let hide_nested = self.settings.hide_nested_sessions;
+        let Some(sidebar) = &self.sessions else { return };
+        let selected = visible(&sidebar.rows, sidebar.filter, sidebar.search.as_deref(), hide_nested).get(sidebar.index).map(|row| row.id.clone());
+        let index = match selected.filter(|_| focused) {
+            Some(id) => visible(&rows, sidebar.filter, sidebar.search.as_deref(), hide_nested).iter().position(|row| row.id == id).unwrap_or(sidebar.index),
+            None => self.current_row(&rows, sidebar.filter, sidebar.search.as_deref()),
+        };
+        let projects = project_folders(&self.settings.projects_dir, &self.home);
+        let sidebar = self.sessions.as_mut().expect("checked above");
+        (sidebar.rows, sidebar.index, sidebar.projects) = (rows, index, projects);
+    }
+
+    fn current_row(&self, rows: &[SessionRow], filter: usize, search: Option<&str>) -> usize {
+        let shown = visible(rows, filter, search, self.settings.hide_nested_sessions);
+        shown.iter().position(|row| row.id == self.session_id).unwrap_or(0)
+    }
+
+    fn session_rows_of(&self, saved: &[SessionInfo], live: &[(Peer, Shown)]) -> Vec<SessionRow> {
+        let runs = self.subagents.lock().unwrap().list.clone();
+        session_rows(saved, live, &self.session_id, &self.shown, &runs)
+    }
+
+    /// Asks `gh` off the UI thread for the state of each recent session's newest pull request; older sessions would cost a request each.
+    fn request_session_prs(&self, rows: &[SessionRow]) {
+        if self.clients.is_empty() {
+            return;
+        }
+        let mut urls: Vec<String> = Vec::new();
+        for url in rows.iter().filter(|row| row.recent).filter_map(|row| row.pull_requests.last()) {
+            if !urls.contains(url) {
+                urls.push(url.clone());
+            }
+        }
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let prs = std::thread::scope(|scope| {
+                let reads: Vec<_> = urls.iter().map(|url| scope.spawn(|| read_pr_state(url))).collect();
+                urls.iter().cloned().zip(reads.into_iter().map(|read| read.join().expect("read_pr_state does not panic"))).collect()
+            });
+            let _ = events.send(Msg::SessionPrs(prs));
+        });
     }
 
     /// What this session's row shows on every sessions screen, written when it changes.
@@ -286,10 +396,19 @@ impl App {
         }
     }
     pub(super) fn sessions_key(&mut self, code: KeyCode) {
-        let Some(Panel::Sessions { filter, index, rows, search }) = self.panel.as_mut() else { unreachable!("panel_key checks the panel") };
-        let shown = visible(rows, *filter, search.as_deref());
-        let count = shown.len();
-        let selected = shown.get(*index).map(|row| (PathBuf::from(&row.cwd), row.open.clone()));
+        if code == KeyCode::Char('h') && self.sessions.as_ref().is_some_and(|sidebar| sidebar.search.is_none()) {
+            self.toggle_nested_sessions();
+            return;
+        }
+        let SessionsSidebar { filter, index, rows, search, projects, picking } = self.sessions.as_mut().expect("Panel::Sessions opens with the sidebar");
+        if picking.is_some() {
+            return self.picker_key(code);
+        }
+        let shown = visible(rows, *filter, search.as_deref(), self.settings.hide_nested_sessions);
+        let extra = extra_projects(projects, *filter, search.as_deref(), &shown);
+        let count = shown.len() + extra.len();
+        let selected = shown.get(*index).map(|row| row.open.clone());
+        let folder = shown.get(*index).map(|row| &row.cwd).or_else(|| extra.get(index.wrapping_sub(shown.len())).copied()).cloned();
         // While searching, keys type the query and Esc goes back to today.
         let next_search = match (code, search.as_deref()) {
             (KeyCode::Char('/'), None) => Some(Some(String::new())),
@@ -312,22 +431,19 @@ impl App {
             KeyCode::Down => *index = (*index + 1).min(count.saturating_sub(1)),
             KeyCode::Tab => (*filter, *index) = ((*filter + 1) % FILTERS.len(), 0),
             KeyCode::BackTab => (*filter, *index) = ((*filter + FILTERS.len() - 1) % FILTERS.len(), 0),
-            KeyCode::Char('n') => {
-                let folder = selected.map(|(folder, _)| folder);
-                self.panel = None;
-                self.remember_left();
-                self.submit("/clear".into(), false);
-                // Deferred behind Clear while it runs, so the fresh session is the one that moves.
-                if let Some(folder) = folder.filter(|folder| *folder != self.cwd) {
-                    self.start(Command::Worktree(folder));
+            KeyCode::Char('n') => self.new_session_in(folder.map_or_else(|| self.cwd.clone(), PathBuf::from)),
+            KeyCode::Char('p') => {
+                let choices = picker_choices(rows, projects, "");
+                *picking = Some((String::new(), choices.iter().position(|choice| Some(choice) == folder.as_ref()).unwrap_or(0)));
+            }
+            KeyCode::Enter if selected.is_none() => {
+                if let Some(folder) = folder {
+                    self.move_session_to(PathBuf::from(folder));
                 }
             }
             KeyCode::Enter => {
-                let Some((_, open)) = selected else { return };
+                let Some(open) = selected else { return };
                 self.panel = None;
-                if !matches!(open, Open::Here) {
-                    self.remember_left();
-                }
                 match open {
                     Open::Here => {}
                     Open::Attach(pid) => self.release_typing_client(|client| client.attach(pid)),
@@ -339,44 +455,126 @@ impl App {
         }
     }
 
-    /// The sessions screen: filter tabs with counts, then the session tree by folder with status and age, the selected row on a band.
-    pub(super) fn sessions_view(&self, width: usize, height: usize) -> Vec<Line> {
-        let Some(Panel::Sessions { filter, index, rows, search }) = &self.panel else { unreachable!("frame checks the panel") };
+    /// The project picker p opened: typing filters it, Enter moves this session to the folder under the cursor.
+    fn picker_key(&mut self, code: KeyCode) {
+        let sidebar = self.sessions.as_mut().expect("sessions_key checks the sidebar");
+        let (query, index) = sidebar.picking.as_mut().expect("sessions_key checks the picker");
+        let choices = picker_choices(&sidebar.rows, &sidebar.projects, query);
+        match code {
+            KeyCode::Esc => sidebar.picking = None,
+            KeyCode::Up => *index = index.saturating_sub(1),
+            KeyCode::Down => *index = (*index + 1).min(choices.len().saturating_sub(1)),
+            KeyCode::Backspace => (_, *index) = (query.pop(), 0),
+            KeyCode::Char(c) => (*query, *index) = (format!("{query}{c}"), 0),
+            KeyCode::Enter => {
+                let folder = choices.get(*index).map(PathBuf::from);
+                sidebar.picking = None;
+                if let Some(folder) = folder {
+                    self.move_session_to(folder);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Moves this session, its conversation with it, to `folder`: started in ~, it goes to the project picked; the sidebar
+    /// stays and gives the keys to it.
+    fn move_session_to(&mut self, folder: PathBuf) {
+        self.panel = None;
+        if folder != self.cwd {
+            self.start(Command::Worktree(folder));
+        }
+    }
+
+    /// Starts a new session in `folder`; the sidebar stays and gives the keys to it.
+    fn new_session_in(&mut self, folder: PathBuf) {
+        self.panel = None;
+        self.submit("/clear".into(), false);
+        // Deferred behind Clear while it runs, so the fresh session is the one that moves.
+        if folder != self.cwd {
+            self.start(Command::Worktree(folder));
+        }
+    }
+
+    /// h: hides or shows subagents and started sessions; the cursor stays on its row, or moves to the session it belongs to.
+    fn toggle_nested_sessions(&mut self) {
+        let SessionsSidebar { filter, index, rows, search, .. } = self.sessions.as_ref().expect("sessions_key checks the sidebar");
+        let shown = visible(rows, *filter, search.as_deref(), self.settings.hide_nested_sessions);
+        let selected = shown.get(*index).map(|row| row.id.clone());
+        let position = rows.iter().position(|row| Some(&row.id) == selected.as_ref());
+        let root = position.and_then(|position| rows[..=position].iter().rev().find(|row| row.depth == 0)).map(|row| row.id.clone());
+        self.update_settings(|settings| settings.hide_nested_sessions = !settings.hide_nested_sessions);
+        let SessionsSidebar { filter, index, rows, search, .. } = self.sessions.as_mut().expect("update_settings keeps the sidebar");
+        let shown = visible(rows, *filter, search.as_deref(), self.settings.hide_nested_sessions);
+        *index = [selected, root].iter().flatten().find_map(|id| shown.iter().position(|row| row.id == *id)).unwrap_or(0);
+    }
+
+    /// The sessions sidebar with this session drawn beside it. A terminal too narrow for both gives the sidebar its whole
+    /// width while it has the keys, and the session its whole width otherwise.
+    pub(super) fn sessions_frame(&mut self, width: usize, height: usize) -> (Vec<Line>, (u16, u16)) {
+        let focused = matches!(self.panel, Some(Panel::Sessions));
+        let fits = width >= SIDEBAR_WIDTH + 1 + MIN_MAIN;
+        self.sessions_columns = 0;
+        if !fits && !focused {
+            return self.main_frame(width, height);
+        }
+        let side = if fits { SIDEBAR_WIDTH } else { width };
+        let mut lines = self.sessions_view(side, height, focused);
+        let side_cursor = take_cursor(&mut lines).unwrap_or((0, height.saturating_sub(1)));
+        let side_cursor = (side_cursor.0 as u16, side_cursor.1 as u16);
+        if side == width {
+            return (lines, side_cursor);
+        }
+        // Panel::Sessions has no view of its own: the session draws as with no panel open.
+        let focus = self.panel.take_if(|panel| matches!(panel, Panel::Sessions));
+        let (main, main_cursor) = self.main_frame(width - side - 1, height);
+        if focus.is_some() {
+            self.panel = focus;
+        }
+        self.sessions_columns = side + 1;
+        for (line, main) in lines.iter_mut().zip(main) {
+            *line = truncate(line, side);
+            line.push(span(" ".repeat(side - line_width(line)), PLAIN));
+            line.push(span("│", if focused { SYSTEM } else { DIM }));
+            line.extend(main);
+        }
+        (lines, if focused { side_cursor } else { (main_cursor.0 + self.sessions_columns as u16, main_cursor.1) })
+    }
+
+    /// The sidebar `width` wide: filter tabs with counts, then the session tree by folder with status and age, the selected
+    /// row on a band, dimmer while the session has the keys.
+    fn sessions_view(&self, width: usize, height: usize, focused: bool) -> Vec<Line> {
+        let SessionsSidebar { filter, index, rows, search, projects, picking } = self.sessions.as_ref().expect("frame checks the sidebar");
+        let home = self.home.display().to_string();
+        if let Some((query, index)) = picking {
+            return picker_view(&picker_choices(rows, projects, query), query, *index, &home, width, height);
+        }
         let mut tabs = Vec::new();
         for (tab, wanted) in FILTERS.iter().enumerate() {
-            let count = visible(rows, tab, search.as_deref()).len();
-            let label = match wanted {
-                Some(activity) => format!("{} {} {count}", activity.glyph(), activity.label()),
-                None => format!("All {count}"),
-            };
+            let count = visible(rows, tab, search.as_deref(), self.settings.hide_nested_sessions).len();
             tabs.push(match wanted {
-                _ if tab == *filter => span(format!(" {label} "), ACTIVE_TAB),
-                Some(activity) => span(format!(" {label} "), activity.style()),
-                None => span(format!(" {label} "), MUTED),
+                _ if tab == *filter => span(format!(" {} {count} ", wanted.map_or("All", Activity::label)), ACTIVE_TAB),
+                Some(activity) => span(format!(" {} {count} ", activity.glyph()), activity.style()),
+                None => span(format!(" All {count} "), MUTED),
             });
-            tabs.push(span("  ", PLAIN));
         }
-        let heading = match search {
+        let mut heading = match search {
             Some(query) => vec![span("Sessions", BRIGHT.bold()), span("  / ", DIM), span(format!("{query}{CURSOR}"), BRIGHT)],
             None => vec![span("Sessions", BRIGHT.bold()), span("  today", MUTED)],
         };
-        let mut lines = vec![heading, overlay_right(&tabs, vec![span("tab", BRIGHT.bold()), span(" filter", MUTED)], width), vec![span("─".repeat(width), DIM)]];
-        // The details pane opens right of the list from 100 columns: " │ " and 40% of the width.
-        let list_width = if width >= 100 { width * 3 / 5 } else { width };
-        let (status_width, age_width) = (15, 9);
-        let title_width = list_width.saturating_sub(status_width + age_width + 4);
-        lines.push(vec![span(format!("    {:<title_width$}{:<status_width$}{:>age_width$}", "Session", "Status", "Updated"), MUTED)]);
+        if self.settings.hide_nested_sessions {
+            heading.push(span("  subagents hidden", DIM));
+        }
+        let mut lines = vec![heading, truncate(&tabs, width), vec![span("─".repeat(width), DIM)]];
         let mut body = Vec::new();
         let mut selected_end = 0;
-        let mut selected_row = None;
         let mut folder = None;
-        let home = self.home.display().to_string();
-        let shown = visible(rows, *filter, search.as_deref());
+        let shown = visible(rows, *filter, search.as_deref(), self.settings.hide_nested_sessions);
         for (position, row) in shown.iter().enumerate() {
             if row.depth == 0 && folder != Some(&row.cwd) {
                 folder = Some(&row.cwd);
                 let count = shown.iter().filter(|other| other.depth == 0 && other.cwd == row.cwd).count();
-                body.push(vec![span(row.cwd.replacen(&home, "~", 1), MUTED), span(format!("  {count}"), DIM)]);
+                body.push(truncate(&vec![span(tilde(&row.cwd, &home), MUTED), span(format!("  {count}"), DIM)], width));
             }
             let branch = if row.depth == 0 { String::new() } else { format!("{}└ ", "  ".repeat(row.depth - 1)) };
             let selected = position == *index;
@@ -387,100 +585,103 @@ impl App {
             } else {
                 PLAIN
             };
-            let lead = vec![
-                span(if selected { "› " } else { "  " }, if selected { BRIGHT.bold() } else { PLAIN }),
-                if row.left { span(format!("↩ {branch}"), WARN) } else { span(format!("  {branch}"), DIM) },
-                span(format!("{} ", row.activity.glyph()), row.activity.style()),
-            ];
-            let mut title = lead.clone();
-            title.push(span(&row.title, style));
-            let title = truncate(&title, title_width + 4 - 1);
-            let mut line = title.clone();
-            line.push(span(" ".repeat((title_width + 4).saturating_sub(line_width(&title))), PLAIN));
             let updated = match row.modified.elapsed().map_or(0, |since| since.as_secs()) {
                 0..60 => "now".to_string(),
-                _ => format!("{} ago", age(row.modified)),
+                _ => age(row.modified),
             };
-            let pill = row.activity.pill();
-            let pad = status_width.saturating_sub(pill.text.chars().count());
-            line.extend([pill, span(format!("{:pad$}{updated:>age_width$}", ""), style)]);
-            let mut row_lines = vec![line];
-            if let Some(description) = description(row) {
-                let indent = 6 + branch.chars().count();
-                let description_style = if row.detail.is_empty() { DIM } else { row.activity.style() };
-                row_lines.push(truncate(&vec![span(" ".repeat(indent), PLAIN), span(description, description_style)], list_width));
-            }
-            for line in row_lines.iter_mut().filter(|_| selected) {
-                line.push(span(" ".repeat(list_width.saturating_sub(line_width(line))), PLAIN));
+            let title = vec![
+                span(if selected && focused { "›" } else { " " }, BRIGHT.bold()),
+                span(format!(" {branch}"), DIM),
+                span(format!("{} ", row.activity.glyph()), row.activity.style()),
+                // `project｜topic` names: the folder heading above already says the project.
+                span(row.title.split_once('｜').map_or(row.title.as_str(), |(_, topic)| topic), style),
+            ];
+            let mut right = pull_request_spans(row, &self.session_prs);
+            right.push(span(format!(" {updated}"), if selected { style } else { DIM }));
+            let mut line = truncate(&title, width.saturating_sub(line_width(&right) + 1));
+            line.push(span(" ".repeat(width.saturating_sub(line_width(&line) + line_width(&right))), PLAIN));
+            line.extend(right);
+            if selected {
+                line.push(span(" ".repeat(width.saturating_sub(line_width(&line))), PLAIN));
                 for part in line.iter_mut() {
-                    part.style.bg.get_or_insert(SELECTED_BG);
+                    part.style.bg.get_or_insert(if focused { SELECTED_BG } else { UNFOCUSED_BG });
                 }
             }
-            body.extend(row_lines);
+            body.push(line);
             if selected {
                 selected_end = body.len();
-                selected_row = Some(row);
             }
         }
-        if body.is_empty() {
-            body.push(vec![span(if search.is_some() { "  No sessions match." } else { "  No sessions today. / searches all of them." }, MUTED)]);
+        let extra = extra_projects(projects, *filter, search.as_deref(), &shown);
+        if !extra.is_empty() {
+            body.push(vec![span("Projects", MUTED)]);
         }
-        let room = height.saturating_sub(lines.len() + 2);
+        for (position, project) in extra.into_iter().enumerate() {
+            let selected = shown.len() + position == *index;
+            let mut line = vec![span(if selected && focused { "›" } else { " " }, BRIGHT.bold()), span(format!("  {}", tilde(project, &home)), if selected { BRIGHT.bold() } else { MUTED })];
+            if selected {
+                line = truncate(&line, width.saturating_sub(12));
+                line.push(span(format!("{:>w$}", "enter: move", w = width.saturating_sub(line_width(&line))), DIM));
+                for part in line.iter_mut() {
+                    part.style.bg.get_or_insert(if focused { SELECTED_BG } else { UNFOCUSED_BG });
+                }
+                selected_end = body.len() + 1;
+            }
+            body.push(truncate(&line, width));
+        }
+        if body.is_empty() {
+            body.push(vec![span(if search.is_some() { "  No sessions match." } else { "  None today. / searches all." }, MUTED)]);
+        }
+        let room = height.saturating_sub(lines.len() + 1);
         let first = selected_end.saturating_sub(room);
         lines.extend(body.into_iter().skip(first).take(room));
         lines.resize(height.saturating_sub(1), Vec::new());
-        if let (true, Some(row)) = (list_width < width, selected_row) {
-            let details = session_details(row, width - list_width - 3, &home);
-            for (line, detail) in lines[3..].iter_mut().zip(details.into_iter().chain(std::iter::repeat_with(Vec::new))) {
-                *line = truncate(line, list_width);
-                line.push(span(" ".repeat(list_width - line_width(line)), PLAIN));
-                line.push(span(" │ ", DIM));
-                line.extend(detail);
-            }
-        }
-        lines.push(vec![span(
-            if search.is_some() {
-                "type a title, prompt or folder     enter open     tab filter     esc today"
-            } else {
-                "↑↓ move     enter open     n new     / search all     tab filter     esc back"
-            },
-            MUTED,
-        )]);
+        let keys = match search {
+            Some(_) => "type to search · enter open · esc today",
+            None if focused => "n new · p move · / find · tab · h subs · esc",
+            None => "← at the prompt's start: sessions",
+        };
+        lines.push(truncate(&vec![span(keys, MUTED)], width));
         lines
     }
 }
 
 const SELECTED_BG: u8 = 24;
+const UNFOCUSED_BG: u8 = 236;
+/// Columns of the sessions sidebar, and the fewest left for the session beside it.
+const SIDEBAR_WIDTH: usize = 46;
+const MIN_MAIN: usize = 50;
 
-/// In the sessions dir: the id of the session the user last left.
-const LEFT_FILE: &str = "left";
-
-/// The line under a session: what it asks or runs in the background, else its first prompt unless the title already
-/// is that prompt. A prompt opening with `<skill name=...>` markup says nothing about the task, so it gets none.
-fn description(row: &SessionRow) -> Option<&str> {
-    if !row.detail.is_empty() {
-        return Some(&row.detail);
+/// p's project picker in place of the session list: what is typed, then the folders holding it, `index` on a band.
+fn picker_view(choices: &[String], query: &str, index: usize, home: &str, width: usize, height: usize) -> Vec<Line> {
+    let mut lines = vec![vec![span("Move session to", BRIGHT.bold()), span("  ", PLAIN), span(format!("{query}{CURSOR}"), BRIGHT)], vec![span("─".repeat(width), DIM)]];
+    let room = height.saturating_sub(lines.len() + 1);
+    let first = (index + 1).saturating_sub(room);
+    for (position, folder) in choices.iter().enumerate().skip(first).take(room) {
+        let selected = position == index;
+        let mut line = truncate(&vec![span(if selected { "› " } else { "  " }, BRIGHT.bold()), span(tilde(folder, home), if selected { BRIGHT.bold() } else { PLAIN })], width);
+        if selected {
+            line.push(span(" ".repeat(width.saturating_sub(line_width(&line))), PLAIN));
+            for part in line.iter_mut() {
+                part.style.bg.get_or_insert(SELECTED_BG);
+            }
+        }
+        lines.push(line);
     }
-    let first = row.prompt.lines().next().unwrap_or_default().trim();
-    (!first.is_empty() && !first.starts_with('<') && first != row.title.trim()).then_some(first)
+    if choices.is_empty() {
+        lines.push(vec![span("  No folder holds that.", MUTED)]);
+    }
+    lines.resize(height.saturating_sub(1), Vec::new());
+    lines.push(truncate(&vec![span("type to filter · enter move · esc back", MUTED)], width));
+    lines
 }
 
-/// The details pane for `row`, `width` wide: title, status, model, folder, id and first prompt, each wrapped.
-fn session_details(row: &SessionRow, width: usize, home: &str) -> Vec<Line> {
-    let mut lines = vec![vec![span("Session details", BRIGHT.bold())], Vec::new()];
-    lines.extend(wrap(&[span(&row.title, BRIGHT.bold())], width, &Vec::new()));
-    let glyph = if row.activity == Activity::Working { span("● ", OK) } else { span("○ ", MUTED) };
-    lines.push(vec![glyph, span(row.activity.label(), PLAIN)]);
-    lines.push(Vec::new());
-    let unknown = "unknown".to_string();
-    for (label, value) in [("Model", row.model.as_ref().unwrap_or(&unknown)), ("Reasoning", row.effort.as_ref().unwrap_or(&unknown)), ("Turns", &row.turns.to_string()), ("Id", &row.id)] {
-        lines.extend(wrap(&[span(format!("{label}: "), MUTED), span(value, PLAIN)], width, &Vec::new()));
+/// `folder` with a leading `home` written `~`; `/private/tmp/h` under home `/tmp/h` stays whole.
+fn tilde(folder: &str, home: &str) -> String {
+    match folder.strip_prefix(home) {
+        Some(rest) if rest.is_empty() || rest.starts_with(std::path::is_separator) => format!("~{rest}"),
+        _ => folder.to_string(),
     }
-    lines.extend([Vec::new(), vec![span("Project", MUTED)]]);
-    lines.extend(wrap(&[span(row.cwd.replacen(home, "~", 1), PLAIN)], width, &Vec::new()));
-    lines.extend([Vec::new(), vec![span("Prompt", MUTED)]]);
-    lines.extend(wrap(&[span(&row.prompt, PLAIN)], width, &Vec::new()));
-    lines
 }
 
 #[cfg(test)]
@@ -497,8 +698,7 @@ mod tests {
             modified: SystemTime::UNIX_EPOCH,
             parent: parent.map(String::from),
             prompt: String::new(),
-            model: None,
-            effort: None,
+            pull_requests: Vec::new(),
         }
     }
 
@@ -532,41 +732,40 @@ mod tests {
             today("today-sub", "/two", Some("running")),
         ];
         let rows = session_rows(&saved, &[peer("running", true, "")], "", &Shown::default(), &[]);
-        let ids = |search: Option<&str>| visible(&rows, 0, search).iter().map(|row| row.id.as_str()).collect::<Vec<_>>();
+        let ids = |search: Option<&str>| visible(&rows, 0, search, false).iter().map(|row| row.id.as_str()).collect::<Vec<_>>();
         assert_eq!(ids(None), ["fresh", "running", "today-sub"], "older days stay out unless running");
         assert_eq!(ids(Some("")), ["fresh", "old", "old-sub", "running", "today-sub", "older"], "an empty search lists every session");
         assert_eq!(ids(Some("THREE")), ["older"], "a search matches the folder");
-        assert_eq!(visible(&rows, 1, None).iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["running"], "the Working tab inside today");
+        assert_eq!(visible(&rows, 1, None, false).iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["running"], "the Working tab inside today");
     }
 
     #[test]
-    fn a_named_session_shows_its_first_prompt_line_under_the_title() {
-        let saved = [
-            SessionInfo { name: Some("agent | Fix login".into()), prompt: "the login form drops the cookie\nmore".into(), ..info("named", "/one", None) },
-            SessionInfo { title: "plain prompt".into(), prompt: "plain prompt".into(), ..info("unnamed", "/one", None) },
-            SessionInfo { name: Some("agent | Audit".into()), prompt: "<skill name=\"security-audit\">\nbody".into(), ..info("skill", "/one", None) },
-        ];
-        let rows = session_rows(&saved, &[], "", &Shown::default(), &[]);
-        assert_eq!(rows.iter().map(description).collect::<Vec<_>>(), [Some("the login form drops the cookie"), None, None]);
+    fn only_a_leading_home_folder_becomes_a_tilde() {
+        assert_eq!([tilde("/tmp/h/code", "/tmp/h"), tilde("/tmp/h", "/tmp/h"), tilde("/private/tmp/h", "/tmp/h"), tilde("/tmp/hx", "/tmp/h")], ["~/code", "~", "/private/tmp/h", "/tmp/hx"]);
     }
 
     #[test]
-    fn a_live_session_waiting_on_the_user_or_on_a_background_task_says_what_for() {
+    fn the_projects_folder_lists_its_folders_by_name_without_hidden_ones() {
+        let home = std::env::temp_dir().join(format!("agent-projects-{}", std::process::id()));
+        for folder in ["code/web", "code/api", "code/.cache"] {
+            std::fs::create_dir_all(home.join(folder)).unwrap();
+        }
+        std::fs::write(home.join("code/notes.md"), "").unwrap();
+        let listed = project_folders("~/code", &home);
+        let absolute = project_folders(&home.join("code").display().to_string(), &home);
+        std::fs::remove_dir_all(&home).unwrap();
+        let code = home.join("code");
+        assert_eq!(listed, [code.join("api").display().to_string(), code.join("web").display().to_string()]);
+        assert_eq!(absolute, listed);
+        assert!(project_folders("", &home).is_empty());
+    }
+
+    #[test]
+    fn a_live_session_waiting_on_the_user_or_on_a_background_task_shows_it() {
         let saved = [info("ci", "/one", None), info("asks", "/one", None), info("here", "/one", None)];
-        let shown = |state, detail: &str| Shown { state, detail: detail.into(), ..Shown::default() };
-        let live = [(peer("ci", false, "").0, shown(State::Background, "gh pr checks 42 --watch\x1b[2J")), (peer("asks", true, "").0, shown(State::Waiting, "Allow Bash? rm -rf build"))];
-        let rows = session_rows(&saved, &live, "here", &shown(State::Ready, "stale"), &[]);
-        let seen: Vec<(Activity, Option<&str>)> = rows.iter().map(|row| (row.activity, description(row))).collect();
-        assert_eq!(seen, [(Activity::Background, Some("gh pr checks 42 --watch[2J")), (Activity::NeedsYou, Some("Allow Bash? rm -rf build")), (Activity::Ready, None)]);
-    }
-
-    #[test]
-    fn details_show_the_model_and_wrap_the_whole_prompt() {
-        let saved = [SessionInfo { prompt: "fix the login\nthen the long logout bug".into(), model: Some("gpt-5".into()), ..info("a", "/home/me/web", None) }];
-        let rows = session_rows(&saved, &[], "other", &Shown::default(), &[]);
-        let details: Vec<String> = session_details(&rows[0], 20, "/home/me").iter().map(|line| line.iter().map(|part| part.text.as_str()).collect::<String>().trim_end().to_string()).collect();
-        assert!(details.contains(&"Model: gpt-5".to_string()) && details.contains(&"Reasoning: unknown".to_string()), "{details:?}");
-        assert!(details.contains(&"~/web".to_string()));
-        assert!(details.ends_with(&["fix the login".to_string(), "then the long logout".to_string(), "bug".to_string()]), "{details:?}");
+        let shown = |state| Shown { state, ..Shown::default() };
+        let live = [(peer("ci", false, "").0, shown(State::Background)), (peer("asks", true, "").0, shown(State::Waiting))];
+        let rows = session_rows(&saved, &live, "here", &shown(State::Ready), &[]);
+        assert_eq!(rows.iter().map(|row| row.activity).collect::<Vec<_>>(), [Activity::Background, Activity::NeedsYou, Activity::Ready]);
     }
 }

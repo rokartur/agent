@@ -57,18 +57,22 @@ impl Layout {
 }
 
 impl App {
-    /// The whole screen: transcript, then status, open panel or slash menu, editor and footer pinned to the last rows.
+    /// The whole screen: the sessions sidebar when it shows, beside `main_frame`.
     pub(super) fn frame(&mut self, width: usize, height: usize) -> (Vec<Line>, (u16, u16)) {
+        if self.sessions.is_some() {
+            return self.sessions_frame(width, height);
+        }
+        self.sessions_columns = 0;
+        self.main_frame(width, height)
+    }
+
+    /// The session: transcript, then status, open panel or slash menu, editor and footer pinned to the last rows.
+    pub(super) fn main_frame(&mut self, width: usize, height: usize) -> (Vec<Line>, (u16, u16)) {
         if matches!(self.panel, Some(Panel::Diff { .. })) {
             return (self.diff_view(width, height), (0, height.saturating_sub(1) as u16));
         }
         if matches!(self.panel, Some(Panel::Terminal { .. })) {
             return (self.terminal_view(width, height), (0, height.saturating_sub(1) as u16));
-        }
-        if matches!(self.panel, Some(Panel::Sessions { .. })) {
-            let mut lines = self.sessions_view(width, height);
-            let cursor = take_cursor(&mut lines).unwrap_or((0, height.saturating_sub(1)));
-            return (lines, (cursor.0 as u16, cursor.1 as u16));
         }
         let mut bottom: Vec<Line> = Vec::new();
         let steering: Vec<String> = self.steering.lock().unwrap().iter().map(|(text, _)| text.clone()).collect();
@@ -237,7 +241,10 @@ impl App {
         }
         // Startup notices are entries too, so the chat counts as empty until the first prompt; the logo goes under them.
         if self.viewed.is_none() && !self.entries.iter().any(|entry| matches!(entry.item, Item::User(_))) {
-            let art = logo_art(content_width, room - visible);
+            let mut art = logo_art(content_width, room - visible);
+            if !art.is_empty() {
+                art.extend([Vec::new(), vec![span(format!("Run /help for commands · v{}", env!("CARGO_PKG_VERSION")), MUTED)]]);
+            }
             let top = visible + (room - visible - art.len()) / 2;
             for (row, art_row) in rows[top..].iter_mut().zip(art) {
                 *row = overlay_center(row, art_row, content_width);
@@ -554,10 +561,6 @@ pub(super) fn hotkeys_lines() -> Vec<Line> {
         }
     }
     lines
-}
-
-pub(super) fn banner() -> Vec<Line> {
-    vec![vec![span("░▒▓", DIM), span("█▶ agent", BRIGHT.bold()), span(format!(" v{} · Run /help for commands", env!("CARGO_PKG_VERSION")), MUTED)]]
 }
 
 /// The id until the model lists load, then the catalog name with its version: "opus 5.5".

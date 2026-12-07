@@ -39,6 +39,7 @@ pub(super) enum Setting {
     ProgressBar,
     HeadroomUrl,
     HeadroomToken,
+    ProjectsDir,
     MidTurn,
     WorkingAnimation,
     GroupTools,
@@ -90,6 +91,7 @@ impl Setting {
             Setting::ProgressBar => "Progress bar",
             Setting::HeadroomUrl => "Headroom URL",
             Setting::HeadroomToken => "Headroom token",
+            Setting::ProjectsDir => "Projects folder",
             Setting::MidTurn => "Messages while working",
             Setting::WorkingAnimation => "Working animation",
             Setting::GroupTools => "Group tool calls",
@@ -125,6 +127,7 @@ pub(super) const SETTING_SECTIONS: [(&str, &[Setting]); 6] = {
                 ScrollLines,
                 MenuRows,
                 CopyOnSelect,
+                ProjectsDir,
                 UpdateChannel,
                 PruneSessions,
                 MidTurn,
@@ -199,9 +202,13 @@ impl App {
             Model | FallbackModel | ReviewerModel | SubagentModel | SmallModel => return self.open_models(row, "", ModelsBack::Settings),
             ContextWindow => return self.open_context_windows(),
             VoiceModel => return self.open_voice_models(),
-            HeadroomUrl | HeadroomToken => {
+            HeadroomUrl | HeadroomToken | ProjectsDir => {
                 let mut input = Editor::new();
-                input.set(if row == HeadroomUrl { &self.settings.headroom_url } else { &self.settings.headroom_token });
+                input.set(match row {
+                    HeadroomUrl => &self.settings.headroom_url,
+                    HeadroomToken => &self.settings.headroom_token,
+                    _ => &self.settings.projects_dir,
+                });
                 self.panel = Some(Panel::Headroom { row, input });
                 return;
             }
@@ -245,7 +252,7 @@ impl App {
             MaxSubagents => s.max_subagents = step(&MAX_SUBAGENTS, &s.max_subagents, forward),
             MaxSessions => s.max_sessions = step(&MAX_SESSIONS, &s.max_sessions, forward),
             VoiceLanguage => s.voice_language = step(&voice_models::VOICE_LANGUAGES, &s.voice_language.as_str(), forward).to_string(),
-            Model | FallbackModel | ReviewerModel | SubagentModel | SmallModel | ContextWindow | HeadroomUrl | HeadroomToken | VoiceModel => {
+            Model | FallbackModel | ReviewerModel | SubagentModel | SmallModel | ContextWindow | HeadroomUrl | HeadroomToken | ProjectsDir | VoiceModel => {
                 unreachable!("{row:?} opens its own panel")
             }
         });
@@ -305,6 +312,7 @@ impl App {
                 url => vec![span(url, BRIGHT.bold()), span("   enter edit", MUTED)],
             },
             Setting::HeadroomToken => vec![span(if s.headroom_token.is_empty() { "none" } else { "set" }, BRIGHT.bold()), span("   enter edit", MUTED)],
+            Setting::ProjectsDir => vec![span(if s.projects_dir.is_empty() { "none" } else { &s.projects_dir }, BRIGHT.bold()), span("   enter edit", MUTED)],
             Setting::MidTurn => choices(MID_TURN.map(String::from), &s.mid_turn),
             Setting::WorkingAnimation => choices(WORKING_ANIMATIONS.map(String::from), &s.working_animation),
             Setting::GroupTools => choices(GROUP_TOOLS.map(String::from), &s.group_tools),
@@ -471,6 +479,10 @@ impl App {
                 let url = input.text().trim().trim_end_matches('/').to_string();
                 self.update_settings(|s| s.headroom_url = url);
             }
+            KeyCode::Enter if row == Setting::ProjectsDir => {
+                let folder = input.text().trim().trim_end_matches('/').to_string();
+                self.update_settings(|s| s.projects_dir = folder);
+            }
             KeyCode::Enter => {
                 let token = input.text().trim().to_string();
                 self.update_settings(|s| s.headroom_token = token);
@@ -492,7 +504,11 @@ impl App {
             search: Some(input.field(token.then_some('•'))),
             rows: &[],
             selected: 0,
-            empty: if token { "The remote headroom's HEADROOM_PROXY_TOKEN, sent as x-headroom-proxy-token." } else { "Empty uses the local headroom." },
+            empty: match row {
+                Setting::HeadroomToken => "The remote headroom's HEADROOM_PROXY_TOKEN, sent as x-headroom-proxy-token.",
+                Setting::ProjectsDir => "Like ~/Developer: the sessions sidebar lists its folders. Empty lists none.",
+                _ => "Empty uses the local headroom.",
+            },
             hint: "enter save     esc back",
         };
         view.render(width, PANEL_ROWS)

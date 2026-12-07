@@ -192,6 +192,16 @@ impl App {
                 self.panel = None;
                 self.start(Command::Worktree(path));
             }
+            WorktreesKey::Switch(branch) => {
+                self.panel = None;
+                match worktree::switch(&self.cwd, &branch) {
+                    Ok(()) => {
+                        self.system("worktree", format!("Switched to {branch}"));
+                        self.git_due = Some(Instant::now());
+                    }
+                    Err(error) => self.push(Item::Error(error)),
+                }
+            }
             WorktreesKey::Remove(path) => {
                 self.panel = None;
                 // Deleting a checkout with node_modules takes seconds, so it runs off the UI thread.
@@ -206,9 +216,9 @@ impl App {
     }
 
     pub(super) fn worktrees_panel(&self, worktrees: &WorktreesPanel, width: usize) -> Vec<Line> {
-        let WorktreesPanel { confirm, index, worktrees, current } = worktrees;
+        let WorktreesPanel { confirm, index, worktrees, branches, current } = worktrees;
         let home = std::env::var("HOME").unwrap_or_default();
-        let rows: Vec<list::Row> = worktrees
+        let mut rows: Vec<list::Row> = worktrees
             .iter()
             .map(|w| {
                 let mark = if w.path == *current { "✓ " } else { "  " };
@@ -216,15 +226,16 @@ impl App {
                 list::Row { left: format!("{mark}{}", w.branch), right: vec![span(path, MUTED)] }
             })
             .collect();
+        rows.extend(branches.iter().map(|branch| list::Row { left: format!("  {branch}"), right: vec![span("branch, switch here", DIM)] }));
         let view = list::List {
-            title: if *confirm { format!("Remove {}? Its ignored files go with it.", worktrees[*index].branch) } else { "Worktrees".into() },
+            title: if *confirm { format!("Remove {}? Its ignored files go with it.", worktrees[*index].branch) } else { "Worktrees and branches".into() },
             tabs: &[],
             tab: 0,
             search: None,
             rows: &rows,
             selected: *index,
             empty: "",
-            hint: if *confirm { "d again removes it, the branch stays     any other key cancels" } else { "↑↓ navigate     enter move session     d remove     esc close" },
+            hint: if *confirm { "d again removes it, the branch stays     any other key cancels" } else { "↑↓ navigate     enter move session or switch branch     d remove     esc close" },
         };
         view.render(width, PANEL_ROWS)
     }
@@ -876,6 +887,8 @@ pub(super) struct WorktreesPanel {
     pub(super) confirm: bool,
     pub(super) index: usize,
     pub(super) worktrees: Vec<Worktree>,
+    /// Listed after the worktrees: local branches no worktree holds, to switch this checkout to.
+    pub(super) branches: Vec<String>,
     pub(super) current: PathBuf,
 }
 
@@ -887,15 +900,23 @@ pub(super) enum WorktreesKey {
     Close,
     Move(PathBuf),
     Remove(PathBuf),
+    Switch(String),
 }
 
 impl WorktreesPanel {
     pub(super) fn key(&mut self, code: KeyCode) -> WorktreesKey {
         let confirmed = std::mem::take(&mut self.confirm);
-        let selected = self.worktrees[self.index].path.clone();
+        if let Some(branch) = self.index.checked_sub(self.worktrees.len()).map(|n| self.branches[n].clone()) {
+            match code {
+                KeyCode::Enter => return WorktreesKey::Switch(branch),
+                KeyCode::Char('d') => return WorktreesKey::Warn("Only a worktree is removed here; the branch stays."),
+                _ => {}
+            }
+        }
+        let selected = self.worktrees.get(self.index).map(|w| w.path.clone()).unwrap_or_default();
         match code {
             KeyCode::Up => self.index = self.index.saturating_sub(1),
-            KeyCode::Down => self.index = (self.index + 1).min(self.worktrees.len() - 1),
+            KeyCode::Down => self.index = (self.index + 1).min(self.worktrees.len() + self.branches.len() - 1),
             KeyCode::Enter if selected == self.current => return WorktreesKey::Close,
             KeyCode::Enter => return WorktreesKey::Move(selected),
             KeyCode::Char('d') if self.index == 0 => return WorktreesKey::Warn("The main worktree cannot be removed."),
@@ -922,8 +943,7 @@ mod tests {
             modified: std::time::SystemTime::UNIX_EPOCH,
             parent: None,
             prompt: String::new(),
-            model: None,
-            effort: None,
+            pull_requests: Vec::new(),
         }
     }
 
@@ -952,7 +972,8 @@ mod tests {
     #[test]
     fn d_refuses_the_main_and_the_current_worktree_and_removes_another_on_the_second_press() {
         let worktree = |path: &str| Worktree { path: PathBuf::from(path), branch: path.into() };
-        let mut panel = WorktreesPanel { confirm: false, index: 0, worktrees: vec![worktree("/main"), worktree("/here"), worktree("/other")], current: PathBuf::from("/here") };
+        let mut panel =
+            WorktreesPanel { confirm: false, index: 0, worktrees: vec![worktree("/main"), worktree("/here"), worktree("/other")], branches: vec!["feat".into()], current: PathBuf::from("/here") };
         let d = KeyCode::Char('d');
         assert_eq!(panel.key(d), WorktreesKey::Warn("The main worktree cannot be removed."));
         panel.current = PathBuf::from("/main");
@@ -970,5 +991,9 @@ mod tests {
         assert!(!panel.confirm, "any other key cancels the pending removal");
         assert_eq!(panel.key(KeyCode::Down), WorktreesKey::Stay);
         assert_eq!(panel.key(KeyCode::Enter), WorktreesKey::Move(PathBuf::from("/other")));
+        panel.key(KeyCode::Down);
+        assert_eq!(panel.key(d), WorktreesKey::Warn("Only a worktree is removed here; the branch stays."));
+        assert_eq!(panel.key(KeyCode::Down), WorktreesKey::Stay, "the branch is the last row");
+        assert_eq!(panel.key(KeyCode::Enter), WorktreesKey::Switch("feat".into()));
     }
 }

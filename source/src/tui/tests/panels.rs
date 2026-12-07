@@ -8,6 +8,22 @@ fn step_wraps_and_starts_over_from_an_unlisted_value() {
 }
 
 #[test]
+fn the_projects_folder_is_typed_in_settings_and_saved() {
+    let home = std::env::temp_dir().join(format!("agent-tui-projects-dir-{}", std::process::id()));
+    let mut app = test_app(&home);
+    app.change_setting(Setting::ProjectsDir, true);
+    for c in "~/Developer/".chars() {
+        app.key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    app.key(KeyEvent::from(KeyCode::Enter));
+    let saved = crate::settings::load(&home).unwrap().projects_dir;
+    let shown = text(&app.setting_value(Setting::ProjectsDir));
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!(saved, "~/Developer");
+    assert!(shown.starts_with("~/Developer"), "{shown}");
+}
+
+#[test]
 fn plugin_rows_keep_the_status_when_a_narrow_terminal_cuts_the_description() {
     let home = std::env::temp_dir().join(format!("agent-tui-plugins-{}", std::process::id()));
     let app = test_app(&home);
@@ -26,7 +42,7 @@ fn changing_a_settings_row_changes_that_row_and_no_other() {
     let all = all_settings();
     use Setting::*;
     // These open their own panel; Ponytail and Caveman would download their rules.
-    let skipped = [Model, FallbackModel, ReviewerModel, SubagentModel, SmallModel, ContextWindow, HeadroomUrl, HeadroomToken, VoiceModel, Ponytail, Caveman];
+    let skipped = [Model, FallbackModel, ReviewerModel, SubagentModel, SmallModel, ContextWindow, HeadroomUrl, HeadroomToken, ProjectsDir, VoiceModel, Ponytail, Caveman];
     let values = |app: &App| all.iter().map(|&row| text(&app.setting_value(row))).collect::<Vec<_>>();
     let mut changed = Vec::new();
     for &row in all.iter().filter(|row| !skipped.contains(row)) {
