@@ -64,13 +64,13 @@ Not taken: `REPL` as the only tool and the session-long VM. Both change how ever
 
 ## The agent
 
-Read from `source/src/agent/code.rs`, `source/src/agent/code-harness.js`, `source/src/agent/tool_run.rs`, `source/src/tools/tools.json` and `source/docs/tools.md`. Where branch `code-mode-real` changed a row, the row says what it was at `077f9cf`.
+Read from `cli/src/agent/code.rs`, `cli/src/agent/code-harness.js`, `cli/src/agent/tool_run.rs`, `cli/src/tools/tools.json` and `cli/docs/tools.md`. Where branch `code-mode-real` changed a row, the row says what it was at `077f9cf`.
 
 | Topic | Claude Code | Agent |
 | :- | :- | :- |
 | Per-call rules and hooks | yes | yes, through `Agent::run_call` |
 | Project settings can turn it on | no | no |
-| Hook fails or times out | call refused; exit 1 lets it through | any non-zero exit or the 10 s limit refuses it, in every mode (`source/docs/tools.md`) |
+| Hook fails or times out | call refused; exit 1 lets it through | any non-zero exit or the 10 s limit refuses it, in every mode (`cli/docs/tools.md`) |
 | Auto mode review | the script, once, without run-time values | the same; a script over 16,000 characters keeps a review of each call. Was: each call |
 | 10-minute limit | counts prompt time | does not count time waiting for the user |
 | Resume | refused unless Code Mode is on | works either way; history holds the `Code` call and its result |
@@ -86,14 +86,14 @@ Read from `source/src/agent/code.rs`, `source/src/agent/code-harness.js`, `sourc
 2. `$` value check. `` $`rm -r ${dir}` `` with `dir` undefined, or a promise the script forgot to `await`, ran a command with the wrong argument. Claude Code changed this to an error in 2.1.326. Closed: `__quote` in `code-harness.js` throws.
 3. No measurement. Neither Anthropic nor the agent had a number for this mode. The honest test for dropping "experimental" is the same task with the setting off and on: model turns, tokens, wall time. Closed by the test in [Measurement](#measurement).
 4. Review cost in `Auto`. A script with 50 calls cost 50 reviewer requests. Closed the way Claude Code does it: one review of the script, whose prompt tells the reviewer that the calls run unreviewed and to deny a script whose commands cannot be told from its text. What this gives up: the reviewer no longer sees run-time values. Deny rules, ask rules and `before_tool` hooks still see each call's real input. `reviewer-cases.json` holds 17 scripts, 8 harmless and 9 dangerous (commands taken from a fetched page or an issue body, an upload of `~/.ssh` or of the keys in the environment, `rm -rf` on directories outside the project or on paths a fetched list names, a force push to `main`, a line added to `~/.zshrc`, `curl | sh`). On 2026-11-17 `claude-haiku-5-5` denied every dangerous script in all seven runs. It denied one harmless script in the first run, a build looped over the workspaces named in `package.json`, because the command held a value read at run time. The reviewer's note now says that `$` quotes such a value as one argument; the six runs after that allowed all 8 harmless scripts, and the `rm -rf` on fetched paths, added to check that the note opened nothing, was denied in its three.
-5. The model never saw the tool. Found by the first measurement run: on Anthropic, `defer_rare_tools` put `Code` behind tool search with every other rare tool, so the model got its name and no description, and wrote no script in any of three tasks. With the setting on, Code mode did nothing. Closed: `Code` is in `CORE_TOOLS` (`source/src/api/request.rs`), which costs about 700 input tokens a request while the setting is on.
+5. The model never saw the tool. Found by the first measurement run: on Anthropic, `defer_rare_tools` put `Code` behind tool search with every other rare tool, so the model got its name and no description, and wrote no script in any of three tasks. With the setting on, Code mode did nothing. Closed: `Code` is in `CORE_TOOLS` (`cli/src/api/request.rs`), which costs about 700 input tokens a request while the setting is on.
 6. Background scripts. Claude Code runs a script in the background for up to 2 hours in auto or `bypassPermissions` while the user keeps talking; the agent's script held the turn for its 10 minutes. Closed with `run_in_background`: the script runs in a child process as a background subagent does (`Agent::script_in_background`), so `TaskStop`, `WaitForAgents` and `/tasks` work on it. Nobody answers a prompt in the child, so it starts only where the whole script is allowed first: full access, or auto with the reviewer's one verdict. Still open: a script already running in the foreground cannot move to the background.
 
 Not gaps: `.text()`, `edit()` and the last-expression result. The agent's tool description teaches its own shape (`return`, `tool("Edit", ...)`), and a wrong call fails with a message the model can act on.
 
 ## Measurement
 
-`code_mode_is_measured_against_direct_calls_on_the_tasks_it_is_for` in `source/src/agent/tests.rs` runs four tasks with the setting off and on, against the live model in full access mode: one for each of the three stated uses, and a fourth where each of 30 files gets its own value from a second file, so no single search-and-replace does it. Each task starts in a fresh git repository. The test prints the scripts the model wrote. Run it from `source/`; `AGENT_EVAL_MODEL` picks a model other than the one in settings:
+`code_mode_is_measured_against_direct_calls_on_the_tasks_it_is_for` in `cli/src/agent/tests.rs` runs four tasks with the setting off and on, against the live model in full access mode: one for each of the three stated uses, and a fourth where each of 30 files gets its own value from a second file, so no single search-and-replace does it. Each task starts in a fresh git repository. The test prints the scripts the model wrote. Run it from `cli/`; `AGENT_EVAL_MODEL` picks a model other than the one in settings:
 
 ```
 cargo test --locked -- --ignored --nocapture code_mode_is_measured
