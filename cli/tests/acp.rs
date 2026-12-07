@@ -184,6 +184,8 @@ impl Editor {
             .env("ANTHROPIC_BASE_URL", &api.base)
             .env("OPENROUTER_BASE_URL", &api.base)
             .env("CHATGPT_BASE_URL", &api.base)
+            // A real Ollama on the test machine would list models and let a session start without an account.
+            .env("OLLAMA_BASE_URL", "http://127.0.0.1:1/v1")
             .env_remove("OPENROUTER_API_KEY")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

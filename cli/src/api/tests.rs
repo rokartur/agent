@@ -570,6 +570,28 @@ fn a_custom_provider_model_goes_to_its_chat_completions_endpoint_without_the_nam
 }
 
 #[test]
+fn a_running_ollama_lists_its_models_without_settings_and_a_stopped_one_is_no_error() {
+    let home = std::env::temp_dir().join(format!("agent-ollama-{}", std::process::id()));
+    let mut client = Client::new(&home).unwrap();
+    let (base, requests) = mock_provider(&[(200, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"pong\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")]);
+    (client.openrouter_base, client.ollama_base) = (base.clone(), format!("{base}/v1"));
+
+    let errors = client.load_catalog();
+    let listed = client.catalog().iter().any(|m| m.provider == "ollama" && m.id == "ollama/claude-haiku-9");
+    let reply = client.send(&plain_request("ollama/claude-haiku-9", "Be brief.", "ping", 10), &AtomicBool::new(false), &mut |_| {});
+    client.ollama_base = "http://127.0.0.1:1/v1".into();
+    let stopped_errors = client.load_catalog();
+    std::fs::remove_dir_all(&home).ok();
+
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(listed);
+    assert_eq!(reply.unwrap().message["content"], json!([{"type": "text", "text": "pong"}]));
+    assert_eq!(requests.recv().unwrap()["model"], "claude-haiku-9");
+    assert!(stopped_errors.is_empty(), "{stopped_errors:?}");
+    assert!(!client.catalog().iter().any(|m| m.provider == "ollama"));
+}
+
+#[test]
 fn an_anthropic_compatible_provider_gets_a_messages_request_without_anthropic_only_fields() {
     let home = std::env::temp_dir().join(format!("agent-custom-anthropic-{}", std::process::id()));
     let client = Client::new(&home).unwrap();
