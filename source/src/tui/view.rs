@@ -237,7 +237,10 @@ impl App {
         }
         // Startup notices are entries too, so the chat counts as empty until the first prompt; the logo goes under them.
         if self.viewed.is_none() && !self.entries.iter().any(|entry| matches!(entry.item, Item::User(_))) {
-            let art = logo_art(content_width, room - visible);
+            let mut art = logo_art(content_width, room - visible);
+            if !art.is_empty() {
+                art.extend([Vec::new(), vec![span(format!("Run /help for commands · v{}", env!("CARGO_PKG_VERSION")), MUTED)]]);
+            }
             let top = visible + (room - visible - art.len()) / 2;
             for (row, art_row) in rows[top..].iter_mut().zip(art) {
                 *row = overlay_center(row, art_row, content_width);
@@ -554,10 +557,6 @@ pub(super) fn hotkeys_lines() -> Vec<Line> {
         }
     }
     lines
-}
-
-pub(super) fn banner() -> Vec<Line> {
-    vec![vec![span("░▒▓", DIM), span("█▶ agent", BRIGHT.bold()), span(format!(" v{} · Run /help for commands", env!("CARGO_PKG_VERSION")), MUTED)]]
 }
 
 /// The id until the model lists load, then the catalog name with its version: "opus 5.5".

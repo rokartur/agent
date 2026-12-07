@@ -621,7 +621,7 @@ pub fn run(agent: Agent, setup: Setup, model_lists: JoinHandle<Vec<String>>, soc
     result.map(|()| None)
 }
 
-/// Printed to the normal screen after the TUI leaves, so it stays in the scrollback; mirrors `banner`.
+/// Printed to the normal screen after the TUI leaves, so it stays in the scrollback.
 fn exit_summary(app: &App, session_path: &Path) -> String {
     const DIM: &str = "\x1b[38;5;240m";
     const MUTED: &str = "\x1b[38;5;245m";
@@ -854,7 +854,6 @@ impl App {
             events,
             btw: None,
         };
-        app.push(Item::Lines(banner()));
         app.load_skills_and_prompts();
         app.system("skills", format!("{} loaded", app.enabled_skills().count()));
         app.report_conflicts();
