@@ -109,6 +109,13 @@ Probe: a command-line binary that links one part at a time; the cost is the diff
 | `libghostty-vt`, Zig `ReleaseSmall`, no kitty graphics | 0.70 MB |
 | `libghostty-vt`, Zig `ReleaseFast`, no kitty graphics | 1.06 MB |
 | kit `speech` with its mic button in the composer, measured on `ade` itself (13,197,136 to 13,314,672 bytes) | 0.11 MB |
+| kit `syntect` with bat's full set of 199 syntaxes, which the feature hardwires, measured on `ade` itself (13,480,368 to 14,653,392 bytes) | 1.12 MB |
+| `syntect 5.3` with a reduced set of 29 syntaxes from 18 Sublime packages (a 123 KB dump), one parse from `main`, measured on `ade` itself (to 13,811,200 bytes) | 0.32 MB |
+| kit editor (`Editor` on an `EditorState` with `language("rust")`) in the window, no highlighter, measured on `ade` itself (to 13,513,520 bytes); `Input` already links most of it | 0.03 MB |
+| `wry 0.58` child webview (system WKWebView) in the window, measured on `ade` itself (to 13,581,888 bytes); the kit has no `webview` feature at 0.13.0 | 0.10 MB |
+| `rusqlite 0.43.0`, bundled SQLite, one in-memory query, measured on `ade` itself (to 14,566,256 bytes) | 1.04 MB |
+
+The `ade` rows from 13,480,368 bytes were measured on d50d577 (`speech` on), one release build per part on the Studio, 2026-12-08. Wasm probe of the thread view (`MessageScroller` of markdown `TextView` rows, `Input`, `Button`, `Alert`, `Clipboard`, context menu) on the kit's web target with `gpui-fast`: 14.83 MB `.wasm` after `wasm-bindgen 0.2.130`, 4.98 MB gzip, 3.37 MB brotli, without `wasm-opt`; icons load on demand. It builds; it was not run in a browser.
 
 Store bench: 100,000 events of 512 bytes over 50 sessions, written in 1,000 batches of 100, made durable once at the end; then reopen and read one session of 2,000 events. Three runs each.
 
@@ -404,7 +411,7 @@ A row that says "measure" may not ship before its cost is written in "Baseline".
 
 | Feature | Seen in | In ADE | Where |
 | :- | :- | :- | :- |
-| Preview browser beside the thread | T3, Orca, Zeron | kit `webview`: the system WKWebView, no Chromium in the binary | M14, measure |
+| Preview browser beside the thread | T3, Orca, Zeron | `wry` (the kit has no `webview` feature at 0.13.0): the system WKWebView, no Chromium in the binary | M14, measure |
 | Design mode: click an element, send its DOM, computed CSS, screenshot and a note to the agent | Orca, T3 | One injected script; the result becomes a prompt attachment | M14 |
 | Agent drives the browser | Orca, T3 | The agent's own browser tool | No |
 | Profiles, cookie import, extensions, password manager, default browser | Orca, T3 | A browser product, not an ADE | No |
@@ -653,7 +660,7 @@ Read from the component trees on 2026-12-07: T3 Code `apps/web/src/components`, 
 | Code editor with folds and find | Zeron `code_editor` `code_folds` | kit editor | M11 |
 | Viewers: markdown, large text, image | T3 `files/*`, Zeron `file_viewer` | Three viewers | M11 |
 | Viewers: PDF, office, EPUB, fonts, notebooks, audio, video, tables | T3 `files/*`, Orca | Opens in the system app | No |
-| Preview panel: URL row, back, reload, zoom, find, local-server cards, recent URLs, an unreachable state | T3 `preview/*` | kit `webview` | M14 |
+| Preview panel: URL row, back, reload, zoom, find, local-server cards, recent URLs, an unreachable state | T3 `preview/*` | `wry` | M14 |
 | Preview mini player that stays visible while the thread scrolls | T3 `ThreadPreviewMiniPlayer` | Webview in a floating panel | M14 |
 | Agent cursor drawn on the preview | T3 `AgentBrowserCursor` | Agent does not drive the browser | No |
 | Device streaming views | T3 `device/*` | See "Browser and devices" | No |
@@ -836,7 +843,7 @@ resvg = { opt-level = 3 }
 
 `opt-level = 3` doubles the window binary (9.30 to 18.00 MB). This is the one place where the speed and size goals conflict, so M0 measures three release variants on the same frame bench: all `s`, all `3` with fat LTO, and `s` with `opt-level = 3` only for the six render packages above. The smallest one that holds the frame budget ships. Measured in M0: all `s` ships, see "M0, measured". M2 reruns the comparison on its replay bench.
 
-Kit features stay off until a milestone turns one on with its cost written here: `syntect`, `tree-sitter`, `speech`, `webview`, `x11`, `web-threads` (needs nightly), `inspector`. The `assets` feature costs 0.05 MB and stays on.
+Kit features stay off until a milestone turns one on with its cost written here: `syntect`, `tree-sitter`, `speech`, `x11`, `web-threads` (needs nightly), `inspector`. The `assets` feature costs 0.05 MB and stays on.
 
 Build needs: Rust 1.100.0 and Zig 0.17.x. Every build and test run goes to the Studio: `offload 'cargo gc build --release'`.
 
@@ -912,8 +919,8 @@ Check: a test starts two sessions under two accounts and asserts each process go
 **M13. Headless, CLI and remote.** The window attaches to sessions that run in `agent serve` (ADR 0001) and resumes by `seq` (mechanic 6), so a session outlives the window. ADR 0001 sends terminal frames, not events: this milestone starts with an ADR for an event stream on the session server's socket, because the structured chat needs events. Then the scripting subcommands of `agent`, sessions on other machines over the tailnet with additive allows (ADR 0002, mechanics 18, 19), and moving a thread between machines with `git bundle`. Probe: the thread view built for wasm from the kit's web target, served by `agent serve`.
 Check: kill the window while a session streams, reopen, and the thread has every event exactly once. A device with only `read` is refused a prompt. A moved thread arrives with the same `git status --porcelain` and the same `HEAD`. The wasm probe's download size is in "Baseline" before any client work starts.
 
-**M14. Browser, design mode, dictation.** The kit's `webview` (system WKWebView) as a tab, preview of a port the worktree's processes listen on, design mode, HTML renders inline, window snap shot into the draft, dictation through the kit's `speech` feature.
-Check: the cost of `webview` and of `speech` is in "Baseline" first. With no browser tab open, RSS and idle CPU equal the numbers without the feature. A design-mode click on a fixture page yields a prompt attachment with the element's selector, computed styles and a screenshot.
+**M14. Browser, design mode, dictation.** `wry` (system WKWebView, 0.10 MB; the kit has no `webview` feature at 0.13.0) as a tab, preview of a port the worktree's processes listen on, design mode, HTML renders inline, window snap shot into the draft, dictation through the kit's `speech` feature.
+Check: the cost of `wry` and of `speech` is in "Baseline" first. With no browser tab open, RSS and idle CPU equal the numbers without the feature. A design-mode click on a fixture page yields a prompt attachment with the element's selector, computed styles and a screenshot.
 
 **M15. Themes, policy, upkeep.** Light and dark themes, import of VS Code and Ghostty themes, the managed policy file, the diagnostics page and the triage prompt, localization.
 Check: a policy file that caps the mode at "ask" makes the "full access" choice unavailable and a session start with it fail. An imported theme passes a contrast check on text against background.
@@ -936,6 +943,8 @@ Each risk has a plan and a check that can fail. Ordered by what it costs if it f
 3. **The frame budget has no headroom and retention does not pay.** M2 measured p95 7.84 to 8.46 ms against 8.3 ms, and retention on is slower than off. Plan: build `scripts/bench.sh <refA> <refB>` (mechanic 17) first, then profile `--bench-streams` with retention on (Instruments Time Profiler on the Studio) and fix the top cost; if retention stays slower after that, turn it off and write the numbers here. Check: `scripts/bench.sh` A/A shows the noise floor; the M2 check (p95 under budget with 10% margin, retention on better than off) passes. Closes M2.
    Done 2026-12-08: the top cost was views that read a session in `render` (see "M2, measured"); `scripts/bench.sh` A/A and on against off are in "M2, closed". Retention stays on.
 4. **Nine parts are not measured yet**: SQLite in the window, the editor, `syntect`, `webview`, `speech`, the wasm client, and the time and memory of M9, M10 and M13. Plan: six of them are a binary delta and cost one Studio session now: build `ade` once per kit feature (`syntect`, `webview`, `speech`, the editor component), once with `rusqlite`, and the wasm probe, and write the rows into "The parts added to the window". The time and memory of M9, M10 and M13 can only be measured when they exist; each milestone's check already reruns the benches. Check: the table has the six rows and the sum against the post-M8 goal. Before M3.
+   Done 2026-12-08: SQLite in the window, the editor, `syntect`, `webview` (as `wry`), `speech` and the wasm client are measured, see "The parts added to the window". After M8 the size goal has no number ("Budgets": no ceiling, small for the number of features). The planned set (reduced `syntect`, editor, `wry`; `speech` is already on) takes the window from 12.86 to 13.30 MB; `rusqlite` would add 1.04 MB to 14.34 MB, past the lifted 14 MB limit. Deltas were measured one at a time, not together. Per the rule in "Budgets": reduced `syntect` ships on (editor and diff use it daily); the kit's full set does not ship, so M11 needs its own highlighter or a kit option for the set. The editor ships on. `wry` ships on, 0.10 MB. `rusqlite` stays out while the store is the own log; added later, it goes behind an off-by-default feature. The wasm client is not in the window binary: no feature, but at 4.98 MB gzip it is a separate download, not embedded in `agent`.
+   Left: the time and memory of M9, M10 and M13.
 5. **Three protocols that ADE does not own.** Codex's app-server is marked experimental and Claude Code has no stdio protocol of its own, only stream-json. Zed publishes ACP bridges for both (`@zed-industries/codex-acp` 0.16.0, `@agentclientprotocol/claude-agent-acp` 0.115.1 on npm, 2026-12-08), which turns both agents into the `acp` adapter ADE already has. Plan: M5 and M6 start by running each bridge through the `acp` adapter; a native adapter is written only for what the bridge lacks (Codex `account/*` rate limits for M12), and the bridge's Node runtime is weighed against that. A weekly scheduled CI job runs `codex app-server generate-json-schema` from the newest Codex and diffs it against the committed schema. Check: the weekly job fails on a changed schema; the recorded-transcript tests stay. The `terminal` adapter remains the fallback. M5 outcome: the Codex bridge fails every turn and starts in 1.7 to 2.7 s against 0.13 s, so Codex stays native; see "M5 state". M6 outcome: the Claude Code bridge works through the `acp` adapter, so Claude Code needs no native adapter; see "M6 state".
 6. **gpui-fast, gpui-kit and libghostty-vt are young** (0.1.22, 0.13.0, and a pre-1.0 C API whose bindings move with a pinned Ghostty commit), maintained by Longbridge and Uzaaft. Plan: `gpui-kit = "=0.13.0"`, the git revision for libghostty-rs, `--locked` everywhere. An upgrade is its own PR that changes only the version, with `scripts/size.sh` and `scripts/bench.sh main HEAD` output in its description. A fix ADE needs upstream goes as an upstream PR plus a `[patch]` to a fork until it lands; a fork that lives past one release is a decision for this file. Check: the CI job's `--locked` fails on a lockfile drift.
 7. **Zig must match the pinned Ghostty commit.** Homebrew's `zig` (0.17.1 on the MacBook) moves with `brew upgrade`. Plan: `brew pin zig` on the MacBook and the Studio; CI installs the exact version (`mlugg/setup-zig` with `version: 0.17.1`); `scripts/size.sh` fails when `zig version` differs from the version written next to the libghostty-rs revision in `Cargo.toml`. The `ZIG` variable of `libghostty-vt-sys` points a build at another Zig without touching `PATH`. Check: `ZIG=/bin/echo scripts/size.sh` fails with the version message. M4.
