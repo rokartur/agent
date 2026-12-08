@@ -125,7 +125,7 @@ Each one is a check that fails in CI or in a bench.
 | Budget | Limit | How it is measured |
 | :- | -: | :- |
 | Binary, stripped, arm64 | 14 MB | `scripts/size.sh`, fails the build above the limit |
-| Download (zip of the `.app`) | 7 MB | same script |
+| Download (zip of the `.app`) | 8 MB, 1.3 MB of it the icon's `Assets.car` | same script |
 | Process start to first frame | 175 ms on M1 Max (measured 147 to 159 ms in M0) | `ade --bench-start` prints the milliseconds and exits |
 | Open a stored thread of 2,000 events, click to painted | one frame, 8.3 ms | store bench plus the frame bench |
 | CPU with every session idle | under 0.1 s of CPU time per 60 s | `ps -o time=` before and after |
