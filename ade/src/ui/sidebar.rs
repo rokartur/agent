@@ -22,7 +22,13 @@ pub enum SidebarEvent {
     Open(String),
     /// A new session in this directory.
     New(String),
+    /// A new scratch session, in a folder of its own outside any project.
+    NewScratch,
+    /// Show the projects page.
+    Projects,
     Delete(String),
+    /// Delete on a session in an ADE worktree: Discard it first, then delete the session.
+    DiscardAndDelete(String),
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -30,9 +36,9 @@ impl EventEmitter<SidebarEvent> for Sidebar {}
 pub struct Sidebar {
     store: Rc<RefCell<Store>>,
     open: HashMap<String, Entity<Session>>,
-    /// Each open session's status, title and current tool, copied when it notifies: the list reads these, never the
-    /// sessions, since a view that reads an entity is drawn again whenever it changes, and a stream changes it each frame.
-    shown: HashMap<String, (Status, String, Option<String>)>,
+    /// Each open session's status, title, current tool and setup notice, copied when it notifies: the list reads these,
+    /// never the sessions, since a view that reads an entity is drawn again whenever it changes, and a stream changes it each frame.
+    shown: HashMap<String, (Status, String, Option<String>, Option<String>)>,
     pub current: String,
     pub by_project: bool,
     /// The first-run pane shows: it is the one way to start, so the list does not point at mod+n.
@@ -103,12 +109,12 @@ impl Sidebar {
     /// Follows an open session's status, title and current tool from now on.
     pub fn track(&mut self, session: &Entity<Session>, cx: &mut Context<Sidebar>) {
         let read = session.read(cx);
-        let (id, row) = (read.meta.id.clone(), (read.status(), read.meta.title.clone(), read.doing()));
+        let (id, row) = (read.meta.id.clone(), (read.status(), title(&read.meta), read.doing(), read.setup_notice()));
         self.shown.insert(id.clone(), row);
         self.open.insert(id, session.clone());
         let observation = cx.observe(session, |this, session, cx| {
             let session = session.read(cx);
-            let row = (session.status(), session.meta.title.clone(), session.doing());
+            let row = (session.status(), title(&session.meta), session.doing(), session.setup_notice());
             if this.shown.get(&session.meta.id) != Some(&row) {
                 this.shown.insert(session.meta.id.clone(), row);
                 cx.notify();
@@ -135,10 +141,16 @@ impl Sidebar {
         self.groups().into_iter().flat_map(|group| group.rows).map(|(meta, _)| meta.id).collect()
     }
 
+    #[cfg(test)]
+    pub fn project_titles(&self) -> Vec<String> {
+        self.groups().into_iter().filter(|group| matches!(group.kind, Kind::Project { .. })).map(|group| group.title).collect()
+    }
+
     /// Titled groups of rows: drafts, then projects with their sessions or the sections sorted by attention, then the
     /// hidden projects and the archive when they are shown.
     fn groups(&self) -> Vec<Group> {
-        let settings = self.store.borrow().settings.clone();
+        let settings = self.store.borrow().settings(None);
+        let (added, added_hidden): (Vec<String>, Vec<String>) = self.store.borrow().projects().into_iter().map(|project| project.path).partition(|path| !settings.hidden_projects.contains(path));
         let (mut rows, mut drafts, mut hidden, mut archived) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for meta in self.store.borrow().sessions() {
             let status = self.status(&meta);
@@ -146,7 +158,7 @@ impl Sidebar {
                 archived.push((meta, status));
             } else if meta.title.is_empty() && !meta.draft.is_empty() {
                 drafts.push((meta, status));
-            } else if settings.hidden_projects.contains(&meta.cwd) {
+            } else if settings.hidden_projects.iter().any(|project| project == meta.project()) {
                 hidden.push((meta, status));
             } else {
                 rows.push((meta, status));
@@ -157,7 +169,7 @@ impl Sidebar {
             groups.push(Group { title: "Drafts".into(), kind: Kind::Drafts, rows: drafts });
         }
         if self.by_project {
-            groups.extend(projects(rows, &settings));
+            groups.extend(projects(rows, &added, &settings));
         } else {
             for (title, wanted) in [("Pinned", Some(Section::Pinned)), ("Working", None), ("Active", Some(Section::Active)), ("Settled", Some(Section::Settled)), ("Snoozed", Some(Section::Snoozed))] {
                 let mut group: Vec<(SessionMeta, Status)> = rows
@@ -182,7 +194,7 @@ impl Sidebar {
             }
         }
         if self.show_hidden {
-            groups.extend(projects(hidden, &settings));
+            groups.extend(projects(hidden, &added_hidden, &settings));
         }
         if self.show_archived && !archived.is_empty() {
             groups.push(Group { title: "Archived".into(), kind: Kind::Archived, rows: archived });
@@ -204,10 +216,34 @@ impl Sidebar {
         cx.notify();
     }
 
+    /// Moves a session to `project`: its index record names the project's folder, and an open session's agent
+    /// restarts there.
+    pub fn move_to_project(&mut self, id: &str, project: &str, cx: &mut Context<Sidebar>) {
+        match self.open.get(id) {
+            Some(session) => session.update(cx, |session, cx| {
+                session.meta.project.clear();
+                session.move_to(project.to_string(), cx);
+            }),
+            None => self.change(id, |meta| (meta.cwd, meta.project) = (project.to_string(), String::new()), cx),
+        }
+        cx.notify();
+    }
+
+    /// Makes a scratch session's folder a project of its own: a git repository, listed under its own name.
+    pub fn turn_into_project(&mut self, meta: &SessionMeta, cx: &mut Context<Sidebar>) {
+        let (id, cwd) = (meta.id.clone(), meta.cwd.clone());
+        let init = cx.background_spawn(async move { crate::workspace::git(Path::new(&cwd), &["init", "--quiet"]) });
+        cx.spawn(async move |this, cx| match init.await {
+            Ok(_) => {
+                let _ = this.update(cx, |this, cx| this.change(&id, |meta| meta.project.clear(), cx));
+            }
+            Err(error) => eprintln!("ade: {error}"),
+        })
+        .detach();
+    }
+
     fn change_settings(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Sidebar>) {
-        let mut settings = self.store.borrow().settings.clone();
-        change(&mut settings);
-        if let Err(error) = self.store.borrow_mut().save_settings(settings) {
+        if let Err(error) = self.store.borrow_mut().change_settings(None, change) {
             eprintln!("ade: {error}");
         }
         cx.notify();
@@ -233,7 +269,7 @@ impl Sidebar {
     /// Puts the dragged session just above `target`; a drop in another section of the attention list files it there too.
     fn drop_on(&mut self, dragged: &str, target: &str, section: Option<Section>, cx: &mut Context<Sidebar>) {
         let (Some(moved), Some(target)) = (self.store.borrow().session(dragged), self.store.borrow().session(target)) else { return };
-        if moved.id == target.id || (self.by_project && moved.cwd != target.cwd) {
+        if moved.id == target.id || (self.by_project && moved.project() != target.project()) {
             return;
         }
         let order = place(&target) - 1;
@@ -250,10 +286,28 @@ impl Sidebar {
     /// Every open session of the project releases its agent now; each resumes on its next prompt.
     fn sleep_project(&mut self, cwd: &str, cx: &mut Context<Sidebar>) {
         for session in self.open.values() {
-            if session.read(cx).meta.cwd == cwd {
+            if session.read(cx).meta.project() == cwd {
                 session.update(cx, |session, cx| session.hibernate(cx));
             }
         }
+    }
+
+    /// A session in a worktree ADE made goes through Discard first, so its worktree is not left behind; any other asks
+    /// to confirm.
+    pub fn delete(&self, meta: &SessionMeta, window: &mut Window, cx: &mut Context<Sidebar>) {
+        if !in_worktree(meta, &self.store.borrow().root) {
+            return self.confirm_delete(meta, window, cx);
+        }
+        let (cwd, meta) = (PathBuf::from(&meta.cwd), meta.clone());
+        let read = cx.background_spawn(async move { crate::workspace::Worktree::of(&cwd).is_ok_and(|worktree| worktree.made_by_ade()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let owned = read.await;
+            let _ = this.update_in(cx, |this, window, cx| match owned {
+                true => cx.emit(SidebarEvent::DiscardAndDelete(meta.id.clone())),
+                false => this.confirm_delete(&meta, window, cx),
+            });
+        })
+        .detach();
     }
 
     fn confirm_delete(&self, meta: &SessionMeta, window: &mut Window, cx: &mut Context<Sidebar>) {
@@ -276,8 +330,10 @@ impl Sidebar {
         let id = meta.id.clone();
         let sidebar = cx.entity().downgrade();
         let menu_meta = meta.clone();
-        let doing = self.shown.get(&meta.id).filter(|_| self.open.contains_key(&meta.id)).and_then(|(_, _, doing)| doing.clone());
+        let doing = self.shown.get(&meta.id).filter(|_| self.open.contains_key(&meta.id)).and_then(|(_, _, doing, _)| doing.clone());
         let regenerate = self.open.get(&meta.id).cloned();
+        let root = self.store.borrow().root.clone();
+        let store = self.store.clone();
         let dragged = Dragged { id: meta.id.clone(), title: title(&meta) };
         // Rows take a drop where the drop has a meaning: within a project, or into a stored section.
         let drop_section = match kind {
@@ -322,11 +378,34 @@ impl Sidebar {
                         let _ = sidebar.update(cx, |this, cx| this.change(&id, |meta| meta.unread = true, cx));
                     })
                 };
+                let scratch = (meta.project == crate::workspace::scratch_root(&root).to_string_lossy()).then(|| {
+                    let (sidebar, meta) = (sidebar.clone(), meta.clone());
+                    PopupMenuItem::new("Turn into project").on_click(move |_, _, cx| {
+                        let _ = sidebar.update(cx, |this, cx| this.turn_into_project(&meta, cx));
+                    })
+                });
+                let scratch_root = crate::workspace::scratch_root(&root).to_string_lossy().into_owned();
+                let added = store.borrow().projects().into_iter().map(|project| project.path);
+                let mut projects: Vec<String> = store.borrow().sessions().iter().map(|meta| meta.project().to_string()).chain(added).filter(|project| *project != scratch_root).collect();
+                projects.sort();
+                projects.dedup();
+                // A session in a worktree moved away would leave the worktree behind, owned by no session.
+                let movable = !in_worktree(&meta, &root);
+                let moves: Vec<PopupMenuItem> = projects
+                    .iter()
+                    .filter(|project| movable && **project != meta.project())
+                    .map(|project| {
+                        let (sidebar, id, project) = (sidebar.clone(), meta.id.clone(), project.clone());
+                        PopupMenuItem::new(format!("Move to {}", crate::ui::projects::name_of(&project))).on_click(move |_, _, cx| {
+                            let _ = sidebar.update(cx, |this, cx| this.move_to_project(&id, &project, cx));
+                        })
+                    })
+                    .collect();
                 let regenerate = regenerate.clone().map(|session| PopupMenuItem::new("Regenerate title").on_click(move |_, _, cx| session.update(cx, |session, cx| session.regenerate_title(cx))));
                 let delete = {
                     let (sidebar, meta) = (sidebar.clone(), meta.clone());
                     PopupMenuItem::new("Delete").on_click(move |_, window, cx| {
-                        let _ = sidebar.update(cx, |this, cx| this.confirm_delete(&meta, window, cx));
+                        let _ = sidebar.update(cx, |this, cx| this.delete(&meta, window, cx));
                     })
                 };
                 let section = |label, section| (meta.section != section || meta.archived).then(|| item(label, section, false));
@@ -337,6 +416,8 @@ impl Sidebar {
                     .separator()
                     .item(unread)
                     .when_some(regenerate, |menu, item| menu.item(item))
+                    .when_some(scratch, |menu, item| menu.item(item))
+                    .when(!moves.is_empty(), |menu| moves.into_iter().fold(menu.separator(), |menu, item| menu.item(item)))
                     .item(if meta.archived { item("Unarchive", meta.section, false) } else { item("Archive", meta.section, true) })
                     .separator()
                     .item(delete)
@@ -360,7 +441,7 @@ impl Sidebar {
         let folded = self.folded.contains(&cwd);
         let working = group.rows.iter().any(|(_, status)| matches!(status, Status::Working | Status::Starting));
         let icon = self.project_icon(&cwd, working, cx);
-        let name = cwd.rsplit('/').find(|part| !part.is_empty()).unwrap_or("/").to_string();
+        let name = self.store.borrow().project(&cwd).map(|project| project.name).filter(|name| !name.is_empty()).unwrap_or_else(|| crate::ui::projects::name_of(&cwd));
         let sidebar = cx.entity().downgrade();
         let (fold, new_in) = (cwd.clone(), cwd.clone());
         heading
@@ -410,6 +491,37 @@ impl Sidebar {
             .into_any_element()
     }
 
+    /// One callout over the list for open sessions whose worktree is being set up or whose folder is gone.
+    /// shortcut: sessions not opened in this run are not checked; stat every listed folder if missing ones go unnoticed.
+    fn render_callout(&self, cx: &mut Context<Sidebar>) -> Option<impl IntoElement + use<>> {
+        let mut notices: Vec<(String, String)> = Vec::new();
+        for (id, (_, title, _, notice)) in &self.shown {
+            if let Some(notice) = notice.as_ref().filter(|_| self.open.contains_key(id)) {
+                notices.push((id.clone(), format!("{title}: {notice}")));
+            }
+        }
+        if notices.is_empty() {
+            return None;
+        }
+        notices.sort();
+        let theme = cx.theme();
+        let mut callout = v_flex().id("sidebar-callout").mx_1().mb_1().px_2().py_1().gap_0p5().rounded(theme.radius).bg(theme.warning.opacity(0.12)).text_xs();
+        for (id, text) in notices {
+            let open = id.clone();
+            callout = callout.child(
+                div()
+                    .id(SharedString::from(format!("callout-{id}")))
+                    .test_support()
+                    .min_w_0()
+                    .truncate()
+                    .cursor_pointer()
+                    .child(text)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(SidebarEvent::Open(open.clone())))),
+            );
+        }
+        Some(callout)
+    }
+
     /// The repo's favicon, else its first letter; a ring around it while any of its sessions works (mechanic 9: still).
     fn project_icon(&mut self, cwd: &str, working: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
@@ -429,9 +541,17 @@ impl Render for Sidebar {
         let (archived, hidden) = {
             let store = self.store.borrow();
             let sessions = store.sessions();
-            let hidden: HashSet<&String> = sessions.iter().filter(|meta| !meta.archived && store.settings.hidden_projects.contains(&meta.cwd)).map(|meta| &meta.cwd).collect();
+            let hidden_projects = store.settings(None).hidden_projects;
+            let hidden: HashSet<&str> = sessions.iter().filter(|meta| !meta.archived && hidden_projects.iter().any(|project| project == meta.project())).map(|meta| meta.project()).collect();
             (sessions.iter().filter(|meta| meta.archived).count(), hidden.len())
         };
+        let scratch = Button::new("new-scratch")
+            .small()
+            .ghost()
+            .icon(IconName::FileText)
+            .tooltip("New scratch session, outside any project")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::NewScratch)));
+        let projects = Button::new("projects").small().ghost().icon(IconName::LayoutDashboard).tooltip("Projects").on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::Projects)));
         let sort = Button::new("sort")
             .small()
             .ghost()
@@ -441,7 +561,7 @@ impl Render for Sidebar {
                 this.by_project = !this.by_project;
                 cx.notify();
             }));
-        let header = h_flex().px_2().py_1().text_xs().font_medium().text_color(theme.muted_foreground).child(div().flex_1().child("Sessions")).child(sort);
+        let header = h_flex().px_2().py_1().text_xs().font_medium().text_color(theme.muted_foreground).child(div().flex_1().child("Sessions")).child(projects).child(scratch).child(sort);
         let mut list = v_flex().id("sessions").flex_1().min_h_0().overflow_y_scroll().gap_0p5();
         let groups = self.groups();
         if groups.is_empty() && !self.welcome {
@@ -470,21 +590,29 @@ impl Render for Sidebar {
             let label = if self.show_archived { "Hide archived".to_string() } else { format!("Archived ({archived})") };
             list = list.child(toggle("toggle-archived", label, |this| this.show_archived = !this.show_archived));
         }
-        v_flex().size_full().px_2().child(header).child(list)
+        v_flex().size_full().px_2().child(header).children(self.render_callout(cx)).child(list)
     }
 }
 
-/// Rows grouped by project directory: pinned projects first, then the one with the newest session.
-fn projects(rows: Vec<(SessionMeta, Status)>, settings: &Settings) -> Vec<Group> {
+/// Rows grouped by project directory, with a group for each added project that has no session: pinned projects
+/// first, then the one with the newest session.
+fn projects(rows: Vec<(SessionMeta, Status)>, added: &[String], settings: &Settings) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
     // Newest first already, so each project lands where its latest session is.
     for row in rows {
-        match groups.iter_mut().find(|group| group.title == row.0.cwd) {
+        match groups.iter_mut().find(|group| group.title == row.0.project()) {
             Some(group) => group.rows.push(row),
             None => {
-                let kind = Kind::Project { pinned: settings.pinned_projects.contains(&row.0.cwd), hidden: settings.hidden_projects.contains(&row.0.cwd) };
-                groups.push(Group { title: row.0.cwd.clone(), kind, rows: vec![row] })
+                let project = row.0.project().to_string();
+                let kind = Kind::Project { pinned: settings.pinned_projects.contains(&project), hidden: settings.hidden_projects.contains(&project) };
+                groups.push(Group { title: project, kind, rows: vec![row] })
             }
+        }
+    }
+    for path in added {
+        if !groups.iter().any(|group| group.title == *path) {
+            let kind = Kind::Project { pinned: settings.pinned_projects.contains(path), hidden: settings.hidden_projects.contains(path) };
+            groups.push(Group { title: path.clone(), kind, rows: Vec::new() });
         }
     }
     for group in &mut groups {
@@ -495,6 +623,11 @@ fn projects(rows: Vec<(SessionMeta, Status)>, settings: &Settings) -> Vec<Group>
 }
 
 /// The sort key within a group: the place a drag gave, else newest first.
+/// A session in a worktree, not in its project's own folder; a scratch session's folder is no worktree.
+fn in_worktree(meta: &SessionMeta, root: &Path) -> bool {
+    meta.cwd != meta.project() && meta.project() != crate::workspace::scratch_root(root).to_string_lossy()
+}
+
 fn place(meta: &SessionMeta) -> i64 {
     meta.order.unwrap_or(-(meta.updated as i64))
 }
@@ -547,6 +680,7 @@ mod tests {
     use gpui_kit::AppContext as _;
 
     use super::Sidebar;
+    use crate::session::Session;
     use crate::store::{SessionMeta, Store};
 
     #[gpui_kit::test]
@@ -567,5 +701,17 @@ mod tests {
         assert_eq!(order(cx), ["e", "d", "a", "c", "b"], "a drop into another project does nothing");
         sidebar.update(cx, |sidebar, cx| sidebar.change_settings(|settings| settings.hidden_projects.push("/q".into()), cx));
         assert_eq!(order(cx), ["e", "a", "c", "b"]);
+    }
+
+    #[gpui_kit::test]
+    fn an_untitled_session_is_named_in_the_callout_as_in_its_row(cx: &mut gpui_kit::TestAppContext) {
+        let root = std::env::temp_dir().join(format!("ade-sidebar-callout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta("/p", Vec::new());
+        let session = cx.new(|cx| Session::open(store.clone(), meta.clone(), cx).unwrap());
+        let sidebar = cx.new(|_| Sidebar::new(store.clone(), String::new()));
+        sidebar.update(cx, |sidebar, cx| sidebar.track(&session, cx));
+        assert_eq!(sidebar.read_with(cx, |sidebar, _| sidebar.shown[&meta.id].1.clone()), "New session");
     }
 }
