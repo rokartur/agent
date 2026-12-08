@@ -348,7 +348,7 @@ fn main() {
     let meta = latest.unwrap_or_else(|| Session::new_meta(&cwd, session::default_command()));
     let store = Rc::new(RefCell::new(store));
 
-    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
+    gpui_kit::application().with_assets(ui::icons::Icons).run(move |cx| {
         gpui_kit::init(cx);
         cx.bind_keys([
             KeyBinding::new("cmd-n", NewSession, None),
