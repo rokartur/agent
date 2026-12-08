@@ -38,6 +38,9 @@ pub struct Session {
     /// The Stop button ended the turn, so the queue waits instead of sending its next prompt.
     stopping: bool,
     hibernation: Option<Task<()>>,
+    /// A `terminal` agent's TUI works: its prompts end at once, so its turns show only in its hooks or title.
+    tui_working: bool,
+    _tui_watch: Option<Task<()>>,
     store: Rc<RefCell<Store>>,
     log: Log,
     agent: Option<Rc<Agent>>,
@@ -132,6 +135,8 @@ impl Session {
             visible: false,
             stopping: false,
             hibernation: None,
+            tui_working: false,
+            _tui_watch: None,
             store,
             log,
             agent: None,
@@ -212,7 +217,7 @@ impl Session {
             Status::NeedsYou
         } else if self.starting() {
             Status::Starting
-        } else if self.working() {
+        } else if self.working() || self.tui_working {
             Status::Working
         } else {
             Status::of(&self.meta)
@@ -252,7 +257,7 @@ impl Session {
 
     /// Mechanic 7: a done session that is not shown releases its agent once `hibernate_minutes` pass.
     fn schedule_hibernation(&mut self, cx: &mut Context<Session>) {
-        if self.visible || self.agent.is_none() || self.working() {
+        if self.visible || self.agent.is_none() || self.working() || self.tui_working {
             self.hibernation = None;
             return;
         }
@@ -265,7 +270,7 @@ impl Session {
 
     /// Releases the agent process; the next prompt resumes the agent's session by its id.
     pub fn hibernate(&mut self, cx: &mut Context<Session>) {
-        if self.visible || self.working() {
+        if self.visible || self.working() || self.tui_working {
             return;
         }
         let Some(agent) = self.agent.take() else { return };
@@ -346,6 +351,32 @@ impl Session {
     pub fn busy_elsewhere(&self) -> Vec<std::path::PathBuf> {
         let sessions = self.store.borrow().sessions();
         sessions.into_iter().filter(|meta| meta.working && meta.id != self.meta.id).map(|meta| meta.cwd.into()).collect()
+    }
+
+    fn watch_tui(&mut self, cx: &mut Context<Session>) {
+        let changes = crate::terminal::watch(&self.meta.cwd);
+        self._tui_watch = Some(cx.spawn(async move |this, cx| {
+            while changes.recv().await.is_ok() {
+                if this.update(cx, |session, cx| session.on_tui_activity(cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// A TUI that stops working ends a turn: unread when hidden, and the hibernation clock starts.
+    fn on_tui_activity(&mut self, cx: &mut Context<Session>) {
+        let working = self.agent.as_ref().and_then(|agent| agent.tui_working()).unwrap_or(false);
+        if working == self.tui_working {
+            return;
+        }
+        self.tui_working = working;
+        if !working && !self.visible {
+            self.meta.unread = true;
+            self.save_meta();
+            self.schedule_hibernation(cx);
+        }
+        cx.notify();
     }
 
     /// Whether the agent process is starting, so the composer can say so.
@@ -729,6 +760,10 @@ impl Session {
 /// A side turn: `ask` goes to a second process of `command` in `cwd`, so the session's thread gets no extra turn; the
 /// reply's text comes back. Nobody answers its requests, so each is turned down; once `deadline` ends, it is stopped.
 pub async fn side_turn(command: &[String], cwd: &str, ask: String, deadline: impl Future<Output = ()>) -> Result<String, String> {
+    // A TUI agent's prompt ends at once with no text, and a second one would share the session TUI's scrollback.
+    if command.first().is_some_and(|program| program == "terminal") {
+        return Err("A terminal agent answers only in its terminal.".into());
+    }
     let mut deadline = std::pin::pin!(deadline);
     let timed_out = || format!("The side turn ran past {} s and was stopped.", SIDE_TURN_LIMIT.as_secs());
     let (events, replies) = async_channel::unbounded();
@@ -838,6 +873,9 @@ async fn agent(this: WeakEntity<Session>, cx: &mut AsyncApp) -> Result<Rc<Agent>
             let moved = session.meta.cwd != meta.cwd;
             if !moved {
                 session.agent = started.as_ref().ok().cloned();
+                if session.agent.as_ref().is_some_and(|agent| agent.tui_working().is_some()) {
+                    session.watch_tui(cx);
+                }
             }
             cx.notify();
             moved
@@ -1046,5 +1084,43 @@ cat > /dev/null
             let _ = end.recv().await;
         }));
         assert!(stopped.unwrap_err().contains("ran past"));
+    }
+
+    #[gpui_kit::test]
+    fn a_side_turn_of_a_terminal_agent_starts_no_second_tui(cx: &mut gpui_kit::TestAppContext) {
+        let cwd = std::env::temp_dir().join(format!("ade-side-tui-{}", std::process::id())).to_string_lossy().into_owned();
+        let command = vec!["terminal".to_string(), "cat".to_string()];
+        let reply = cx.foreground_executor().block_test(side_turn(&command, &cwd, "go".into(), std::future::pending()));
+        assert!(reply.unwrap_err().contains("terminal"));
+        assert!(crate::terminal::in_dir(&cwd).is_empty(), "the side turn started a TUI");
+    }
+
+    #[gpui_kit::test]
+    fn a_terminal_agent_shows_its_tui_working_and_a_finished_turn_while_hidden_as_unread(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        // The TUI's PTY reader and its hooks report from their own threads.
+        cx.executor().allow_parking();
+        let root = std::env::temp_dir().join(format!("ade-tui-status-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let cwd = root.to_string_lossy().into_owned();
+        let meta = Session::new_meta(&cwd, vec!["terminal".into(), "cat".into()]);
+        let session = cx.new(|cx| Session::open(store.clone(), meta, cx).unwrap());
+        session.update(cx, |session, cx| session.warm(cx));
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(session.read(cx).status(), Status::Idle));
+        let tui = crate::terminal::in_dir(&cwd).into_iter().find(|terminal| terminal.name == "agent").expect("the TUI runs");
+
+        tui.report(true, true);
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(session.read(cx).status(), Status::Working));
+        session.update(cx, |session, cx| session.hibernate(cx));
+        cx.update(|cx| assert!(session.read(cx).agent.is_some(), "a working TUI is not hibernated"));
+
+        tui.report(false, true);
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(session.read(cx).status(), Status::Done));
+        assert!(store.borrow().session(&cx.update(|cx| session.read(cx).meta.id.clone())).unwrap().unread);
+        session.update(cx, |session, cx| _ = session.close(cx));
     }
 }

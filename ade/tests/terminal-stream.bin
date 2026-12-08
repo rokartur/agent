@@ -1,0 +1,15 @@
+^D]0;recorded title$ cargo build
+   [1;32mCompiling[0m ade v0.0.0
+[1;33mwarning[0m: unused variable: `x`
+  [1;34m-->[0m src/main.rs:12:5
+[##                  ]  10%[########            ]  40%[##############      ]  70%[####################] 100%
+[38;2;255;100;0mtruecolor[0m [7minverse[0m [4munderline[0m [9mstrike[0m
+你好 wide | 🚀 rocket
+doomed line
+placed[1A[2Kerased line above[1B
+Applications
+bin
+cores
+dev
+etc
+[48;5;236m bg run [0m
