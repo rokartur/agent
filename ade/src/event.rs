@@ -41,6 +41,10 @@ pub enum Event {
         input: Value,
         #[serde(default)]
         content: Vec<Value>,
+        /// ACP's `locations`: the files the call touches, each `{path, line}`. Stored only: no milestone of the plan
+        /// shows them yet, and `input` names the same file.
+        #[serde(default)]
+        locations: Vec<Value>,
     },
     /// Only the fields the agent sent; the thread view merges it into its call.
     ToolUpdate {
@@ -54,6 +58,9 @@ pub enum Event {
         content: Option<Vec<Value>>,
         #[serde(default)]
         output: Option<Value>,
+        /// ACP's `rawInput`, which some agents (claude-agent-acp) send only here, after an empty one in the call.
+        #[serde(default)]
+        input: Option<Value>,
     },
     Plan {
         #[serde(default)]
@@ -104,6 +111,11 @@ pub enum Event {
     Config {
         #[serde(default)]
         options: Vec<ConfigOption>,
+    },
+    /// ACP's `current_mode_update`: the agent switched its own mode, as on leaving plan mode.
+    Mode {
+        #[serde(default)]
+        id: String,
     },
     Title {
         #[serde(default)]
@@ -185,6 +197,9 @@ pub struct Command {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// ACP's `input.hint`: what to type after the command; empty for a command that takes no input.
+    #[serde(default)]
+    pub hint: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -203,6 +218,15 @@ pub struct ConfigOption {
     /// Built from the agent's session modes, so it is set with `session/set_mode`.
     #[serde(default)]
     pub via_mode: bool,
+}
+
+/// `options` with the mode picker on `mode`, after the agent switched its own mode.
+pub fn with_mode(options: &[ConfigOption], mode: &str) -> Vec<ConfigOption> {
+    let mut options = options.to_vec();
+    for option in options.iter_mut().filter(|option| option.category == "mode") {
+        option.current = mode.to_string();
+    }
+    options
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -296,6 +320,7 @@ mod tests {
             status: "completed".into(),
             input: json!({"command": "ls"}),
             content: vec![json!({"type": "content", "content": {"type": "text", "text": output}})],
+            locations: Vec::new(),
         };
         let stored = bound(call);
         let bytes = serde_json::to_vec(&stored).unwrap();
@@ -308,7 +333,7 @@ mod tests {
     #[test]
     fn strings_up_to_one_kib_stay_whole() {
         let fields: Vec<String> = (0..400).map(|i| format!("{i:01024}")).collect();
-        let stored = bound(Event::ToolCall { id: "t".into(), title: String::new(), kind: String::new(), status: String::new(), input: json!(fields), content: Vec::new() });
+        let stored = bound(Event::ToolCall { id: "t".into(), title: String::new(), kind: String::new(), status: String::new(), input: json!(fields), content: Vec::new(), locations: Vec::new() });
         let Event::ToolCall { input, .. } = stored else { panic!() };
         assert!(input.as_array().unwrap().iter().all(|field| field.as_str().unwrap().len() == 1024));
     }

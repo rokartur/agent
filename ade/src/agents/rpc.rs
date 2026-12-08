@@ -17,6 +17,8 @@ pub struct Rpc {
     child: Mutex<Child>,
     next_id: AtomicU64,
     killed: AtomicBool,
+    /// The agent was asked to exit by itself, as `session/close` may make it.
+    exit_expected: AtomicBool,
     pending: Mutex<HashMap<u64, async_channel::Sender<Result<Value, String>>>>,
 }
 
@@ -37,7 +39,10 @@ impl Rpc {
             .map_err(|error| format!("Cannot start {}: {error}", command.join(" ")))?;
         let stdin = child.stdin.take().expect("stdin is piped");
         let stdout = child.stdout.take().expect("stdout is piped");
-        Ok((Rpc { stdin: Mutex::new(stdin), child: Mutex::new(child), next_id: AtomicU64::new(1), killed: AtomicBool::new(false), pending: Mutex::default() }, stdout))
+        Ok((
+            Rpc { stdin: Mutex::new(stdin), child: Mutex::new(child), next_id: AtomicU64::new(1), killed: AtomicBool::new(false), exit_expected: AtomicBool::new(false), pending: Mutex::default() },
+            stdout,
+        ))
     }
 
     /// Sends a request; the returned receiver gets its result or its error message.
@@ -82,9 +87,9 @@ impl Rpc {
         self.pending.lock().unwrap().clear();
     }
 
-    /// True once `kill` ran, so the agent's exit was asked for.
+    /// True once `kill` or `expect_exit` ran, so the agent's exit was asked for.
     pub fn killed(&self) -> bool {
-        self.killed.load(Ordering::Relaxed)
+        self.killed.load(Ordering::Relaxed) || self.exit_expected.load(Ordering::Relaxed)
     }
 
     #[cfg(test)]
@@ -92,23 +97,29 @@ impl Rpc {
         self.child.lock().unwrap().id()
     }
 
+    /// The agent's coming exit is asked for, so `killed` reports it before `kill` runs.
+    pub fn expect_exit(&self) {
+        self.exit_expected.store(true, Ordering::Relaxed);
+    }
+
     /// Ends the agent and, on Unix, its whole process group: a launcher's binary, a shell's children. Returns at once;
-    /// a thread waits for the group, so a close on the UI thread does not.
-    pub fn kill(&self) {
+    /// the returned thread waits for the group, so a close on the UI thread does not, and a quit can.
+    pub fn kill(&self) -> std::thread::JoinHandle<()> {
         if self.killed.swap(true, Ordering::Relaxed) {
-            return;
+            return std::thread::spawn(|| {});
         }
         #[cfg(unix)]
         {
             let pid = self.child.lock().unwrap().id() as i32;
             unsafe { libc::kill(-pid, libc::SIGTERM) };
-            std::thread::spawn(move || end_group(pid));
+            std::thread::spawn(move || end_group(pid))
         }
         #[cfg(not(unix))]
         {
             let mut child = self.child.lock().unwrap();
             let _ = child.kill();
             let _ = child.wait();
+            std::thread::spawn(|| {})
         }
     }
 

@@ -243,7 +243,7 @@ impl ThreadView {
                 let Some(format) = ImageFormat::from_mime_type(&mime) else { return };
                 self.push(Row::Image { image: Arc::new(Image::from_bytes(format, bytes)) }, cx);
             }
-            Event::ToolCall { id, title, kind, status, input, content } => {
+            Event::ToolCall { id, title, kind, status, input, content, .. } => {
                 let call = Call { id, title, kind, status, input, content, output: None, open: false };
                 match last.map(|last| &mut self.rows[last]) {
                     Some(Row::Tools { calls, .. }) => {
@@ -253,13 +253,15 @@ impl ThreadView {
                     _ => self.push(Row::Tools { calls: vec![call], open: false }, cx),
                 }
             }
-            Event::ToolUpdate { id, status, title, content, output } => {
+            Event::ToolUpdate { id, status, title, content, output, input } => {
                 let found = self.rows.iter_mut().enumerate().rev().find_map(|(ix, row)| match row {
                     Row::Tools { calls, .. } => calls.iter_mut().find(|call| call.id == id).map(|call| (ix, call)),
                     _ => None,
                 });
+                // `agent acp` closes an edit hook's check with an update of no call; its permission card has the answer.
                 let Some((ix, call)) = found else { return };
                 call.status = status.unwrap_or(std::mem::take(&mut call.status));
+                call.input = input.unwrap_or(std::mem::take(&mut call.input));
                 call.title = title.unwrap_or(std::mem::take(&mut call.title));
                 call.content = content.unwrap_or(std::mem::take(&mut call.content));
                 call.output = output.or(call.output.take());
@@ -299,6 +301,10 @@ impl ThreadView {
             Event::Error { text } => {
                 let rate_limit = is_rate_limit(&text);
                 self.push(Row::Banner { text: text.into(), rate_limit }, cx);
+            }
+            Event::Mode { id } => {
+                let options = crate::event::with_mode(&self.config, &id);
+                self.apply(at, Event::Config { options }, live, cx);
             }
             Event::Config { options } => {
                 for text in config_changes(&self.config, &options) {
@@ -1304,7 +1310,15 @@ mod tests {
                     Event::AgentText { text: format!("Step {i}") }
                 } else {
                     let output = json!({"type": "content", "content": {"type": "text", "text": "line\n".repeat(30)}});
-                    Event::ToolCall { id: format!("t{i}"), title: format!("Bash step {i}"), kind: "execute".into(), status: "completed".into(), input: json!({"command": "ls"}), content: vec![output] }
+                    Event::ToolCall {
+                        id: format!("t{i}"),
+                        title: format!("Bash step {i}"),
+                        kind: "execute".into(),
+                        status: "completed".into(),
+                        input: json!({"command": "ls"}),
+                        content: vec![output],
+                        locations: Vec::new(),
+                    }
                 };
                 Record { seq: i, at: 0, event }
             })
@@ -1352,6 +1366,40 @@ mod tests {
             assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("Step 1998"));
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_late_input_and_the_agents_own_mode_change_reach_the_call_and_the_picker(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-thread-late-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut store = Store::open(&root).unwrap();
+        let meta = Session::new_meta("/", Vec::new());
+        let (mut log, _) = store.open_session(&meta.id).unwrap();
+        let choices = ["plan", "ask"].map(|value| crate::event::Choice { value: value.into(), name: value.into() }).to_vec();
+        let mode = crate::event::ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: "plan".into(), choices, via_mode: true };
+        let events = [
+            Event::Config { options: vec![mode] },
+            Event::ToolCall { id: "t1".into(), title: "Bash".into(), kind: "execute".into(), status: "pending".into(), input: json!({}), content: Vec::new(), locations: Vec::new() },
+            Event::ToolUpdate { id: "t1".into(), status: None, title: None, content: None, output: None, input: Some(json!({"command": "ls"})) },
+            Event::Mode { id: "ask".into() },
+        ];
+        let records: Vec<Record> = (0..).zip(events).map(|(seq, event)| Record { seq, at: 0, event }).collect();
+        log.append(&records).unwrap();
+        store.save_session(meta.clone()).unwrap();
+        let session = cx.new(|cx| Session::open(Rc::new(RefCell::new(store)), meta, cx).unwrap());
+        cx.update(|cx| assert_eq!(session.read(cx).config[0].current, "ask"));
+        let window = cx.add_window(|window, cx| ThreadView::new(session, ToolCalls::All, window, cx));
+        window
+            .update(cx, |view, _, _| {
+                let input = view.rows.iter().find_map(|row| match row {
+                    Row::Tools { calls, .. } => Some(calls[0].input.clone()),
+                    _ => None,
+                });
+                assert_eq!(input, Some(json!({"command": "ls"})));
+                assert_eq!(view.config[0].current, "ask");
+            })
+            .unwrap();
     }
 
     #[gpui_kit::test]
