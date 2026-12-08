@@ -92,7 +92,7 @@ mod tests {
         let cx = cx.add_empty_window();
         cx.update(|window, cx| {
             super::install_palette(0x00ff00, cx);
-            for (mode, background) in [(ThemeMode::Light, 0xf9f9fa), (ThemeMode::Dark, 0x121213)] {
+            for (mode, background) in [(ThemeMode::Light, 0xf9f9fa), (ThemeMode::Dark, 0x111213)] {
                 Theme::change(mode, Some(window), cx);
                 assert_eq!(cx.theme().background, gpui_kit::rgb(background).into());
                 assert_eq!(cx.theme().primary, gpui_kit::rgb(0x00ff00).into());

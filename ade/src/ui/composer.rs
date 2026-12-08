@@ -26,6 +26,7 @@ use serde_json::{Map, Value, json};
 
 use crate::event::{ConfigOption, Event};
 use crate::session::{Session, default_command, image_mime};
+use crate::ui::linear::{self, CONTROL, CONTROL_SMALL, MENU_ROW, TEXT};
 
 /// How many matches the `@` and `/` menu shows.
 const MENU_ROWS: usize = 8;
@@ -391,7 +392,7 @@ impl Composer {
     /// starting, an installed agent newer than the running one.
     fn render_banners(&self, starting: bool, working: bool, usage: Option<(u64, u64)>, cx: &mut Context<Composer>) -> Vec<AnyElement> {
         let theme = cx.theme();
-        let banner = || h_flex().gap_2().px_3().py_2().rounded(px(14.)).border_1().border_color(theme.border).bg(theme.popover).text_sm();
+        let banner = || linear::hairline(h_flex().gap_2().px_3().py_2().rounded(theme.radius).border_color(theme.border).bg(theme.popover).text_size(TEXT));
         let mut banners = Vec::new();
         if self.held {
             let cancel = Button::new("cancel-held").xsmall().ghost().label("Cancel").on_click(cx.listener(|this, _, _, cx| {
@@ -422,7 +423,7 @@ impl Composer {
 
     fn render_needs_you(&self, cx: &mut Context<Composer>) -> Option<AnyElement> {
         let theme = cx.theme();
-        let card = v_flex().gap_2p5().p_4().rounded(px(20.)).border_1().border_color(theme.ring).bg(theme.popover).shadow_md();
+        let card = linear::hairline(v_flex().gap_2p5().p_4().rounded(theme.radius_lg).border_color(theme.ring).bg(theme.popover).shadow(linear::popover_shadow()));
         match self.session.read(cx).needs_you()? {
             Event::Permission { request, title, options, .. } => {
                 let buttons = options.iter().enumerate().map(|(ix, option)| {
@@ -438,7 +439,7 @@ impl Composer {
                         _ => button.outline(),
                     }
                 });
-                Some(card.child(div().text_sm().font_medium().child(title.clone())).child(h_flex().gap_1().justify_end().children(buttons)).into_any_element())
+                Some(card.child(div().text_size(TEXT).font_medium().child(title.clone())).child(h_flex().gap_1().justify_end().children(buttons)).into_any_element())
             }
             Event::Question { request, message, .. } => {
                 let (_, state, layout) = self.question.as_ref()?;
@@ -447,7 +448,7 @@ impl Composer {
                     let request = request.clone();
                     this.session.update(cx, |session, cx| session.answer(request, json!({"action": "decline"}), cx));
                 }));
-                Some(card.child(div().text_sm().font_medium().child(message.clone())).child(render_questionnaire(state, layout)).child(h_flex().justify_end().child(decline)).into_any_element())
+                Some(card.child(div().text_size(TEXT).font_medium().child(message.clone())).child(render_questionnaire(state, layout)).child(h_flex().justify_end().child(decline)).into_any_element())
             }
             _ => None,
         }
@@ -468,24 +469,28 @@ impl Render for Composer {
         let banners = self.render_banners(starting, working, usage, cx);
 
         let menu = self.menu.as_ref().map(|menu| {
-            v_flex().id("menu").test_support().p_1().rounded(px(14.)).border_1().border_color(theme.border).bg(theme.popover).shadow_lg().children(
-                menu.items
-                    .iter()
-                    .enumerate()
-                    .map(|(ix, item)| div().px_2p5().py_1p5().rounded(px(10.)).text_sm().truncate().when(ix == menu.selected, |this| this.bg(theme.muted)).child(item.label.clone())),
+            linear::hairline(v_flex().id("menu").test_support().p_1().rounded(theme.radius_lg).border_color(theme.border).bg(theme.popover).shadow(linear::popover_shadow())).children(
+                menu.items.iter().enumerate().map(|(ix, item)| {
+                    h_flex()
+                        .h(MENU_ROW)
+                        .px_2p5()
+                        .rounded(theme.radius)
+                        .text_size(TEXT)
+                        .when(ix == menu.selected, |this| this.bg(theme.secondary_hover))
+                        .child(div().min_w_0().truncate().child(item.label.clone()))
+                }),
             )
         });
         let attachments = h_flex().gap_1p5().flex_wrap().px_2p5().pt_2p5().children(self.attachments.iter().enumerate().map(|(ix, path)| {
             let name = std::path::Path::new(path).file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let thumbnail = image_mime(path).map(|_| img(PathBuf::from(path)).size(px(22.)).rounded(px(6.)).object_fit(ObjectFit::Cover));
-            let remove = Button::new(("remove-attachment", ix)).xsmall().ghost().rounded(px(9.)).icon(IconName::Close).accessibility_label(format!("Remove {name}"));
-            h_flex()
-                .h(px(30.))
+            let thumbnail = image_mime(path).map(|_| img(PathBuf::from(path)).size(px(20.)).rounded(px(10.)).object_fit(ObjectFit::Cover));
+            let remove = Button::new(("remove-attachment", ix)).xsmall().ghost().rounded(px(10.)).icon(IconName::Close).accessibility_label(format!("Remove {name}"));
+            linear::hairline(h_flex())
+                .h(CONTROL)
                 .gap_1()
                 .pl(if thumbnail.is_some() { px(4.) } else { px(10.) })
-                .pr_0p5()
-                .rounded(px(11.))
-                .border_1()
+                .pr_1()
+                .rounded(CONTROL / 2.)
                 .border_color(theme.border)
                 .text_xs()
                 .text_color(theme.muted_foreground)
@@ -498,7 +503,7 @@ impl Render for Composer {
         }));
         let meter = usage.filter(|(_, size)| *size > 0).map(|(used, size)| {
             let percent = used as f32 * 100. / size as f32;
-            let trigger = Button::new("context").ghost().small().rounded(px(14.)).child(
+            let trigger = Button::new("context").ghost().small().h(CONTROL_SMALL).rounded(CONTROL_SMALL / 2.).child(
                 h_flex()
                     .gap_1()
                     .text_xs()
@@ -514,7 +519,7 @@ impl Render for Composer {
                     .test_support()
                     .w(px(240.))
                     .gap_1()
-                    .text_sm()
+                    .text_size(TEXT)
                     .child(div().font_semibold().child("Context window"))
                     .child(line("Used", format!("{used} tokens ({percent:.0}%)")))
                     .child(line("Left", format!("{} tokens", size.saturating_sub(used))))
@@ -526,18 +531,18 @@ impl Render for Composer {
         });
         let action = if working {
             Button::new("stop")
-                .primary()
-                .rounded(px(18.))
-                .with_size(px(36.))
+                .bg(theme.secondary_hover)
+                .rounded(CONTROL_SMALL / 2.)
+                .with_size(CONTROL_SMALL)
                 .icon(IconName::Square)
                 .accessibility_label("Stop")
                 .on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.cancel(cx))))
                 .into_any_element()
         } else {
             Button::new("send")
-                .primary()
-                .rounded(px(18.))
-                .with_size(px(36.))
+                .bg(theme.secondary_hover)
+                .rounded(CONTROL_SMALL / 2.)
+                .with_size(CONTROL_SMALL)
                 .icon(IconName::ArrowUp)
                 .accessibility_label("Send")
                 .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
@@ -570,18 +575,24 @@ impl Render for Composer {
             .relative()
             .gap_2()
             .px_2()
-            .pt_1p5()
+            .pt_1()
             .pb_2()
             .child(measure)
             .child(
-                Button::new("attach").ghost().rounded(px(18.)).with_size(px(36.)).icon(IconName::Plus).accessibility_label("Attach files").on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
+                Button::new("attach")
+                    .ghost()
+                    .rounded(CONTROL_SMALL / 2.)
+                    .with_size(CONTROL_SMALL)
+                    .icon(IconName::Plus)
+                    .accessibility_label("Attach files")
+                    .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
             )
             .map(|this| {
                 if !narrow {
                     let (agent, pickers) = controls(px(150.));
                     return this.child(agent).children(pickers);
                 }
-                let trigger = Button::new("options").ghost().small().rounded(px(14.)).icon(IconName::Settings2).accessibility_label("Agent, model and mode");
+                let trigger = Button::new("options").ghost().rounded(CONTROL_SMALL / 2.).with_size(CONTROL_SMALL).icon(IconName::Settings2).accessibility_label("Agent, model and mode");
                 this.child(Popover::new("folded-pickers").anchor(Anchor::BottomLeft).trigger(trigger).content(move |_, _, _| {
                     let (agent, pickers) = controls(px(220.));
                     v_flex().gap_1().child(agent).children(pickers)
@@ -590,14 +601,14 @@ impl Render for Composer {
             .child(div().flex_1())
             .children(meter)
             .child(action);
-        let form = v_flex()
-            .rounded(px(22.))
-            .border_1()
+        let form = linear::hairline(v_flex())
+            .rounded(px(7.))
+            .shadow(linear::card_shadow())
             .border_color(if focused { theme.ring } else { theme.border })
             .hover(|this| this.border_color(theme.input))
             .bg(theme.secondary)
             .when(!self.attachments.is_empty(), |this| this.child(attachments))
-            .child(div().px(px(18.)).pt(px(14.)).pb_1().child(Textarea::new(&self.input).appearance(false)))
+            .child(div().px(px(10.)).pt_2().pb_1().text_size(TEXT).child(Textarea::new(&self.input).appearance(false)))
             .child(toolbar);
 
         v_flex()
