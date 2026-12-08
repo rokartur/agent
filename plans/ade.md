@@ -93,6 +93,7 @@ Probe: a command-line binary that links one part at a time; the cost is the diff
 | `portable-pty 0.9` | 0.08 MB |
 | `libghostty-vt`, Zig `ReleaseSmall`, no kitty graphics | 0.70 MB |
 | `libghostty-vt`, Zig `ReleaseFast`, no kitty graphics | 1.06 MB |
+| kit `speech` with its mic button in the composer, measured on `ade` itself (13,197,136 to 13,314,672 bytes) | 0.11 MB |
 
 Store bench: 100,000 events of 512 bytes over 50 sessions, written in 1,000 batches of 100, made durable once at the end; then reopen and read one session of 2,000 events. Three runs each.
 
@@ -209,7 +210,7 @@ A row that says "measure" may not ship before its cost is written in "Baseline".
 | Prompt links: a URL opens ADE with a prefilled draft | T3 | `agent://new?prompt=` URL scheme in the bundle | M8 |
 | "Needs you" card above the composer | Capy | The open permission request or question, pinned there | M1 |
 | Activity bar above the composer: everything still running, each with a stop button | Capy | Background commands, timers, watches, subagents | M10 |
-| Dictation into the composer | T3, Zeron, Orca | kit `speech` feature: the system recognizer, no model in the binary | M14, measure |
+| Dictation into the composer | T3, Zeron, Orca | kit `speech` feature: the system recognizer, no model in the binary; the mic button is built | M14, measured |
 | Snap shot: capture a window with its accessibility text into the draft | T3, Zeron | `screencapture` plus the accessibility API | M14 |
 | Plan first, wait for go-ahead | Capy | The agent's plan mode through `set_mode` | M1 |
 
