@@ -1,12 +1,16 @@
-//! JSON-RPC 2.0 over a child's stdin and stdout, one message per line. Used by the `acp` adapter.
+//! JSON-RPC 2.0 over a child's stdin and stdout, one message per line. Used by the `acp` and `codex` adapters.
 
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use serde_json::{Value, json};
+
+use crate::event::Event;
+
+pub const METHOD_NOT_FOUND: i64 = -32601;
 
 pub struct Rpc {
     stdin: Mutex<ChildStdin>,
@@ -20,7 +24,10 @@ impl Rpc {
     /// Starts `command` in `cwd`; the caller reads the returned stdout and passes each message to `route`.
     pub fn spawn(command: &[String], cwd: &str) -> Result<(Rpc, ChildStdout), String> {
         let (program, args) = command.split_first().ok_or("The agent command is empty.")?;
-        let mut child = Command::new(program)
+        let mut command_line = Command::new(program);
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command_line, 0);
+        let mut child = command_line
             .args(args)
             .current_dir(cwd)
             .stdin(Stdio::piped())
@@ -85,11 +92,24 @@ impl Rpc {
         self.child.lock().unwrap().id()
     }
 
+    /// Ends the agent and, on Unix, its whole process group: a launcher's binary, a shell's children. Returns at once;
+    /// a thread waits for the group, so a close on the UI thread does not.
     pub fn kill(&self) {
-        self.killed.store(true, Ordering::Relaxed);
-        let mut child = self.child.lock().unwrap();
-        let _ = child.kill();
-        let _ = child.wait();
+        if self.killed.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        #[cfg(unix)]
+        {
+            let pid = self.child.lock().unwrap().id() as i32;
+            unsafe { libc::kill(-pid, libc::SIGTERM) };
+            std::thread::spawn(move || end_group(pid));
+        }
+        #[cfg(not(unix))]
+        {
+            let mut child = self.child.lock().unwrap();
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 
     fn write(&self, message: &Value) -> Result<(), String> {
@@ -97,6 +117,43 @@ impl Rpc {
         line.push(b'\n');
         let mut stdin = self.stdin.lock().unwrap();
         stdin.write_all(&line).and_then(|()| stdin.flush()).map_err(|error| format!("The agent is gone: {error}"))
+    }
+}
+
+/// Reads the agent's `stdout` until it closes: responses resolve their requests, each other message goes to `handle`,
+/// and the events it returns go to `events`. Blocks, so an adapter runs it on its own thread.
+pub fn read(rpc: &Rpc, stdout: ChildStdout, events: &async_channel::Sender<Event>, mut handle: impl FnMut(&Value) -> Option<Event>) {
+    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
+        let Some(incoming) = rpc.route(message) else { continue };
+        if let Some(event) = handle(&incoming)
+            && events.send_blocking(event).is_err()
+        {
+            break;
+        }
+    }
+    rpc.closed();
+    if !rpc.killed() {
+        let _ = events.send_blocking(Event::Error { text: "The agent exited.".into() });
+    }
+}
+
+/// Waits up to 300 ms after `kill`'s SIGTERM for the agent `pid`, SIGKILLs its group, and reaps it. The poll does not
+/// reap: until `waitpid` the pid, and so the group id, cannot go to a new process such as another agent's group.
+#[cfg(unix)]
+fn end_group(pid: i32) {
+    let exited = || {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
+        info.si_signo == libc::SIGCHLD
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+    while !exited() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    unsafe {
+        libc::kill(-pid, libc::SIGKILL);
+        libc::waitpid(pid, std::ptr::null_mut(), 0);
     }
 }
 

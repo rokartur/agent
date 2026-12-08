@@ -1,0 +1,61 @@
+{"type":"agent_text","text":"I"}
+{"type":"agent_text","text":"’ll"}
+{"type":"agent_text","text":" add"}
+{"type":"agent_text","text":" the"}
+{"type":"agent_text","text":" two"}
+{"type":"agent_text","text":"-step"}
+{"type":"agent_text","text":" plan"}
+{"type":"agent_text","text":" first"}
+{"type":"agent_text","text":","}
+{"type":"agent_text","text":" then"}
+{"type":"agent_text","text":" make"}
+{"type":"agent_text","text":" the"}
+{"type":"agent_text","text":" requested"}
+{"type":"agent_text","text":" file"}
+{"type":"agent_text","text":" edits"}
+{"type":"agent_text","text":" and"}
+{"type":"agent_text","text":" request"}
+{"type":"agent_text","text":" shell"}
+{"type":"agent_text","text":" escalation"}
+{"type":"agent_text","text":" for"}
+{"type":"agent_text","text":" `"}
+{"type":"agent_text","text":"touch"}
+{"type":"agent_text","text":"`."}
+{"type":"usage","used":20658,"size":258400,"cost":null}
+{"type":"agent_text","text":"There"}
+{"type":"agent_text","text":"’s"}
+{"type":"agent_text","text":" no"}
+{"type":"agent_text","text":" `"}
+{"type":"agent_text","text":"update"}
+{"type":"agent_text","text":"_plan"}
+{"type":"agent_text","text":"`"}
+{"type":"agent_text","text":" tool"}
+{"type":"agent_text","text":" available"}
+{"type":"agent_text","text":" in"}
+{"type":"agent_text","text":" this"}
+{"type":"agent_text","text":" session"}
+{"type":"agent_text","text":","}
+{"type":"agent_text","text":" so"}
+{"type":"agent_text","text":" I"}
+{"type":"agent_text","text":"’ll"}
+{"type":"agent_text","text":" proceed"}
+{"type":"agent_text","text":" with"}
+{"type":"agent_text","text":" the"}
+{"type":"agent_text","text":" file"}
+{"type":"agent_text","text":" operations"}
+{"type":"agent_text","text":" directly"}
+{"type":"agent_text","text":"."}
+{"type":"tool_call","id":"exec-a1be8f31-93bb-43e8-ba55-1e3b7718c33a","title":"Edit /tmp/ade-codex-record/note.txt","kind":"edit","status":"in_progress","input":null,"content":[{"type":"diff","path":"/tmp/ade-codex-record/note.txt","oldText":"","newText":"hello\n"}]}
+{"type":"permission","request":0,"title":"Edit /tmp/ade-codex-record/note.txt","options":[{"id":"accept","name":"Allow","kind":"allow_once"},{"id":"acceptForSession","name":"Allow these files for the session","kind":"allow_always"},{"id":"decline","name":"Deny","kind":"reject_once"}],"tool":{"toolCallId":"exec-a1be8f31-93bb-43e8-ba55-1e3b7718c33a","content":[{"type":"diff","path":"/tmp/ade-codex-record/note.txt","oldText":"","newText":"hello\n"}]}}
+{"type":"tool_update","id":"exec-a1be8f31-93bb-43e8-ba55-1e3b7718c33a","status":"completed","title":null,"content":null,"output":null}
+{"type":"usage","used":20855,"size":258400,"cost":null}
+{"type":"tool_call","id":"exec-cd0e2093-d4f1-4283-a3df-797479d078ee","title":"Edit /tmp/ade-codex-record/note.txt","kind":"edit","status":"in_progress","input":null,"content":[{"type":"diff","path":"/tmp/ade-codex-record/note.txt","oldText":"hello\n","newText":"bye\n"}]}
+{"type":"permission","request":1,"title":"Edit /tmp/ade-codex-record/note.txt","options":[{"id":"accept","name":"Allow","kind":"allow_once"},{"id":"acceptForSession","name":"Allow these files for the session","kind":"allow_always"},{"id":"decline","name":"Deny","kind":"reject_once"}],"tool":{"toolCallId":"exec-cd0e2093-d4f1-4283-a3df-797479d078ee","content":[{"type":"diff","path":"/tmp/ade-codex-record/note.txt","oldText":"hello\n","newText":"bye\n"}]}}
+{"type":"tool_update","id":"exec-cd0e2093-d4f1-4283-a3df-797479d078ee","status":"completed","title":null,"content":null,"output":null}
+{"type":"usage","used":20923,"size":258400,"cost":null}
+{"type":"tool_call","id":"exec-86fa60d6-691d-477c-bbf0-948d010dc0be","title":"/bin/zsh -lc 'touch shell.txt'","kind":"execute","status":"in_progress","input":{"command":"/bin/zsh -lc 'touch shell.txt'"},"content":[]}
+{"type":"permission","request":2,"title":"May I run `touch shell.txt` with escalated permissions because the sandbox is read-only?","options":[{"id":"accept","name":"Allow","kind":"allow_once"},{"id":"acceptForSession","name":"Allow this command for the session","kind":"allow_always"},{"id":"decline","name":"Deny","kind":"reject_once"}],"tool":{"toolCallId":"exec-86fa60d6-691d-477c-bbf0-948d010dc0be","rawInput":{"command":"/bin/zsh -lc 'touch shell.txt'"}}}
+{"type":"tool_update","id":"exec-86fa60d6-691d-477c-bbf0-948d010dc0be","status":"completed","title":null,"content":null,"output":{"exitCode":0}}
+{"type":"usage","used":21031,"size":258400,"cost":null}
+{"type":"agent_text","text":"done"}
+{"type":"usage","used":21092,"size":258400,"cost":null}

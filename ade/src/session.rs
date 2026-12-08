@@ -502,6 +502,14 @@ impl Session {
         {
             self.push(vec![Event::Error { text: error }], cx);
         }
+        let schema = self.records.iter().rev().find_map(|record| match &record.event {
+            Event::Question { request: asked, schema, .. } if *asked == request => Some(schema),
+            _ => None,
+        });
+        let answer = match schema {
+            Some(schema) => event::without_secrets(schema, answer),
+            None => answer,
+        };
         self.push(vec![Event::Answered { request, answer }], cx);
     }
 
@@ -677,6 +685,10 @@ mod tests {
         cx.executor().advance_clock(after);
         cx.run_until_parked();
         cx.update(|cx| assert!(session.read(cx).agent.is_none() && session.read(cx).meta.asleep));
+        let gone = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while unsafe { libc::kill(pid, 0) } == 0 && std::time::Instant::now() < gone {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "the agent process is gone");
 
         session.update(cx, |session, cx| session.send("again".into(), Vec::new(), cx));

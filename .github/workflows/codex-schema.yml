@@ -1,0 +1,24 @@
+name: codex-schema
+
+# codex app-server is experimental: a new Codex can change the protocol ade/src/agents/codex.rs speaks.
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diff:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          npx --yes @openai/codex@latest --version
+          npx --yes @openai/codex@latest app-server generate-json-schema --experimental --out "$RUNNER_TEMP/schema"
+          if ! diff -u ade/tests/codex-schema.json "$RUNNER_TEMP/schema/codex_app_server_protocol.schemas.json"; then
+            echo "::error::The newest Codex prints another app-server schema: copy codex_app_server_protocol.schemas.json over ade/tests/codex-schema.json and run cargo test in ade/"
+            exit 1
+          fi
