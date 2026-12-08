@@ -1,0 +1,1499 @@
+//! The `codex` adapter: `codex app-server`, Codex's own JSON-RPC on stdio, translated into the events ACP names.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value, json};
+
+use super::rpc::{self, METHOD_NOT_FOUND, Rpc};
+use super::text;
+use crate::event::{Choice, ConfigOption, Event, PermissionOption, PlanEntry, Tokens};
+
+/// How much of a running command's output its tool call shows: the last 4 KiB, from a line start.
+const TAIL: usize = 4 << 10;
+/// A running command's tail is shown at most this often, so a long command adds a few records to the log, not one
+/// per chunk; `item/completed` shows the whole output.
+const TAIL_EVERY: Duration = Duration::from_millis(250);
+
+pub struct Codex {
+    rpc: Arc<Rpc>,
+    thread: String,
+    state: Arc<State>,
+    ended: async_channel::Receiver<Value>,
+    turn: Mutex<Turn>,
+    /// Codex's models from `model/list`.
+    models: Vec<Value>,
+    /// The model and the reasoning effort the next turn asks for.
+    picked: Mutex<(String, String)>,
+    events: async_channel::Sender<Event>,
+}
+
+#[derive(Default)]
+enum Turn {
+    #[default]
+    Idle,
+    /// `turn/start` is sent and not answered yet; `stop` is set when Stop came before the turn's id.
+    Starting {
+        stop: bool,
+    },
+    Running(String),
+}
+
+/// What the reader thread shares with the calls.
+struct State {
+    /// The session's thread: a notification of another thread, such as a sub-agent's, is dropped.
+    thread: OnceLock<String>,
+    /// Each open request from Codex by its id: its method and params.
+    asked: Mutex<HashMap<String, (String, Value)>>,
+    /// The tokens of every request of a turn, summed, by turn id.
+    tokens: Mutex<HashMap<String, Tokens>>,
+    /// The diffs of each file change item by item id, which its approval shows.
+    changes: Mutex<HashMap<String, Vec<Value>>>,
+    /// The turn of each running command by item id: Stop terminates the background terminals of its turn's commands.
+    commands: Mutex<HashMap<String, String>>,
+    /// The output tail of each running command by item id; a timer thread shows a held-back tail, so it is shared.
+    tails: Arc<Mutex<HashMap<String, Tail>>>,
+    /// Every `turn/completed` turn of the thread.
+    ended: async_channel::Sender<Value>,
+    /// Where a held-back tail goes when its timer fires.
+    events: async_channel::Sender<Event>,
+}
+
+#[derive(Default)]
+struct Tail {
+    text: String,
+    shown: Option<Instant>,
+    /// Output came after `shown` and a timer will show it.
+    held: bool,
+}
+
+impl State {
+    fn new(events: async_channel::Sender<Event>) -> (State, async_channel::Receiver<Value>) {
+        let (ended, receiver) = async_channel::unbounded();
+        let state = State { thread: OnceLock::new(), asked: Mutex::default(), tokens: Mutex::default(), changes: Mutex::default(), commands: Mutex::default(), tails: Arc::default(), ended, events };
+        (state, receiver)
+    }
+}
+
+/// Starts `codex app-server`, opens a new thread or resumes `resume`, and sends every event Codex reports to `events`.
+pub async fn start(command: &[String], cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Codex, String> {
+    let (rpc, stdout) = Rpc::spawn(command, cwd)?;
+    let rpc = Arc::new(rpc);
+    let (state, ended) = State::new(events.clone());
+    let state = Arc::new(state);
+    let reader = rpc.clone();
+    let shared = state.clone();
+    let sender = events.clone();
+    std::thread::spawn(move || {
+        rpc::read(&reader, stdout, &sender, |message| handle(&reader, &shared, message));
+        shared.ended.close();
+    });
+    open(rpc.clone(), state, ended, cwd, resume, events).await.inspect_err(|_| rpc.kill())
+}
+
+/// The handshake: initialize, open the thread, list the models for the pickers.
+async fn open(rpc: Arc<Rpc>, state: Arc<State>, ended: async_channel::Receiver<Value>, cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Codex, String> {
+    let info = rpc::result(rpc.request("initialize", initialize_params())).await?;
+    rpc.notify("initialized", Value::Null)?;
+    let (method, params) = open_request(cwd, resume);
+    let opened = rpc::result(rpc.request(method, params)).await?;
+    let thread = text(&opened["thread"]["id"]);
+    let _ = state.thread.set(thread.clone());
+    let models = match list_models(&rpc).await {
+        Ok(models) => models,
+        Err(error) => {
+            let _ = events.send(Event::Notice { text: format!("Codex did not list its models: {error}") }).await;
+            Vec::new()
+        }
+    };
+    let mut picked = (text(&opened["model"]), text(&opened["reasoningEffort"]));
+    // Without an effort in config.toml Codex 0.174.0 answers `reasoningEffort: null` and runs the model's default.
+    if picked.1.is_empty()
+        && let Some(model) = models.iter().find(|model| model["model"] == picked.0.as_str())
+    {
+        picked.1 = text(&model["defaultReasoningEffort"]);
+    }
+    let _ = events.send(Event::Started { agent_session: thread.clone(), resumed: !resume.is_empty(), version: version(&info["userAgent"]) }).await;
+    let _ = events.send(Event::Config { options: config_options(&models, &picked) }).await;
+    Ok(Codex { rpc, thread, state, ended, turn: Mutex::default(), models, picked: Mutex::new(picked), events })
+}
+
+impl Codex {
+    /// Runs one turn until Codex reports it completed; the result is ACP's stop reason and the turn's tokens.
+    pub async fn prompt(&self, blocks: Vec<Value>) -> Result<(String, Option<Tokens>), String> {
+        let input: Vec<Value> = blocks.iter().map(user_input).collect();
+        let params = turn_params(&self.thread, input, &self.picked.lock().unwrap());
+        *self.turn.lock().unwrap() = Turn::Starting { stop: false };
+        let started = rpc::result(self.rpc.request("turn/start", params)).await.inspect_err(|_| *self.turn.lock().unwrap() = Turn::Idle)?;
+        let id = text(&started["turn"]["id"]);
+        {
+            let mut turn = self.turn.lock().unwrap();
+            if matches!(*turn, Turn::Starting { stop: true }) {
+                self.interrupt(&id);
+            }
+            *turn = Turn::Running(id.clone());
+        }
+        let ended = wait_for(&self.ended, &id).await;
+        *self.turn.lock().unwrap() = Turn::Idle;
+        let tokens = self.state.tokens.lock().unwrap().remove(&id);
+        Ok((stop_reason(&ended?), tokens))
+    }
+
+    /// Asks Codex to interrupt the turn, which then ends as interrupted. A turn still starting is interrupted once
+    /// Codex names it.
+    pub fn cancel(&self) -> Result<(), String> {
+        match &mut *self.turn.lock().unwrap() {
+            Turn::Running(id) => self.interrupt(id),
+            Turn::Starting { stop } => *stop = true,
+            Turn::Idle => {}
+        }
+        Ok(())
+    }
+
+    /// Sends `turn/interrupt` and terminates the background terminals of the turn's running commands, which Codex
+    /// 0.174.0 otherwise keeps running; a refusal arrives as an error event.
+    fn interrupt(&self, turn: &str) {
+        let interrupted = self.rpc.request("turn/interrupt", interrupt_params(&self.thread, turn));
+        let running: HashSet<String> = self.state.commands.lock().unwrap().iter().filter(|(_, started)| *started == turn).map(|(item, _)| item.clone()).collect();
+        let (rpc, thread, events) = (self.rpc.clone(), self.thread.clone(), self.events.clone());
+        std::thread::spawn(move || {
+            if let Ok(Err(error)) = interrupted.recv_blocking() {
+                let _ = events.send_blocking(Event::Error { text: format!("Codex did not stop the turn: {error}") });
+            }
+            if let Err(error) = terminate(&rpc, &thread, &running) {
+                let _ = events.send_blocking(Event::Error { text: format!("Codex did not stop a command: {error}") });
+            }
+        });
+    }
+
+    /// Translates the ACP-shaped `answer` the UI gives into the result Codex's request `request` expects.
+    pub fn answer(&self, request: &Value, answer: Value) -> Result<(), String> {
+        let (method, params) = self.state.asked.lock().unwrap().remove(&request.to_string()).ok_or("The agent did not ask this.")?;
+        self.rpc.respond(request, Ok(answer_result(&method, &params, answer)))
+    }
+
+    /// Picks the model or the effort of the next turns; a model without the picked effort falls back to its default.
+    pub fn set_option(&self, option: &ConfigOption, value: &str) -> Result<Vec<ConfigOption>, String> {
+        let mut picked = self.picked.lock().unwrap();
+        match option.id.as_str() {
+            "model" => {
+                let model = self.models.iter().find(|model| model["model"] == value).ok_or(format!("Codex has no model {value}."))?;
+                picked.0 = value.to_string();
+                if !efforts(model).contains(&picked.1) {
+                    picked.1 = text(&model["defaultReasoningEffort"]);
+                }
+            }
+            "effort" => picked.1 = value.to_string(),
+            _ => return Err(format!("Codex has no picker {}.", option.id)),
+        }
+        Ok(config_options(&self.models, &picked))
+    }
+
+    pub fn close(&self) {
+        self.rpc.kill();
+    }
+
+    #[cfg(test)]
+    pub fn pid(&self) -> u32 {
+        self.rpc.pid()
+    }
+}
+
+/// A Codex over `command` that never opened a thread, for tests that need only its process.
+#[cfg(test)]
+pub(super) fn idle(command: &[String]) -> Codex {
+    let (rpc, _) = Rpc::spawn(command, ".").unwrap();
+    let (events, _) = async_channel::unbounded();
+    let (state, ended) = State::new(events.clone());
+    Codex { rpc: Arc::new(rpc), thread: String::new(), state: Arc::new(state), ended, turn: Mutex::default(), models: Vec::new(), picked: Mutex::default(), events }
+}
+
+fn initialize_params() -> Value {
+    // experimentalApi: thread/backgroundTerminals/terminate, which Stop needs, is experimental in Codex 0.174.0.
+    json!({"clientInfo": {"name": "ade", "title": "ADE", "version": env!("CARGO_PKG_VERSION")}, "capabilities": {"experimentalApi": true}})
+}
+
+fn open_request(cwd: &str, resume: &str) -> (&'static str, Value) {
+    if resume.is_empty() {
+        return ("thread/start", json!({"cwd": cwd}));
+    }
+    // ADE keeps its own log; without excludeTurns Codex 0.174.0 sends the whole history and a deprecation notice.
+    ("thread/resume", json!({"threadId": resume, "cwd": cwd, "excludeTurns": true}))
+}
+
+fn turn_params(thread: &str, input: Vec<Value>, (model, effort): &(String, String)) -> Value {
+    let mut params = json!({"threadId": thread, "input": input});
+    if !model.is_empty() {
+        params["model"] = json!(model);
+    }
+    if !effort.is_empty() {
+        params["effort"] = json!(effort);
+    }
+    params
+}
+
+fn interrupt_params(thread: &str, turn: &str) -> Value {
+    json!({"threadId": thread, "turnId": turn})
+}
+
+fn terminate_params(thread: &str, process: &str) -> Value {
+    json!({"threadId": thread, "processId": process})
+}
+
+/// Terminates the background terminals of the command items `running`. Blocks on Codex's answers. A command waiting
+/// for approval has no process id in its `item/started`, so the terminals are listed to find each command's.
+fn terminate(rpc: &Rpc, thread: &str, running: &HashSet<String>) -> Result<(), String> {
+    if running.is_empty() {
+        return Ok(());
+    }
+    let mut cursor = None;
+    loop {
+        let page = blocking(rpc.request("thread/backgroundTerminals/list", page_params(json!({"threadId": thread}), cursor.as_deref())))?;
+        for terminal in page["data"].as_array().into_iter().flatten().filter(|terminal| running.contains(&text(&terminal["itemId"]))) {
+            blocking(rpc.request("thread/backgroundTerminals/terminate", terminate_params(thread, &text(&terminal["processId"]))))?;
+        }
+        let Some(next) = page["nextCursor"].as_str() else { return Ok(()) };
+        cursor = Some(next.to_string());
+    }
+}
+
+fn blocking(answer: async_channel::Receiver<Result<Value, String>>) -> Result<Value, String> {
+    answer.recv_blocking().map_err(|_| "The agent exited before it answered.".to_string())?
+}
+
+/// Every model of `model/list`, page by page.
+async fn list_models(rpc: &Rpc) -> Result<Vec<Value>, String> {
+    let mut models = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = rpc::result(rpc.request("model/list", page_params(json!({}), cursor.as_deref()))).await?;
+        models.extend(page["data"].as_array().into_iter().flatten().cloned());
+        let Some(next) = page["nextCursor"].as_str() else { return Ok(models) };
+        cursor = Some(next.to_string());
+    }
+}
+
+/// `params` of a listing request, asking for the page after `cursor` when there is one.
+fn page_params(mut params: Value, cursor: Option<&str>) -> Value {
+    if let Some(cursor) = cursor {
+        params["cursor"] = json!(cursor);
+    }
+    params
+}
+
+/// The `turn/completed` turn with id `id`; a turn left over from before is skipped.
+async fn wait_for(ended: &async_channel::Receiver<Value>, id: &str) -> Result<Value, String> {
+    loop {
+        let turn = ended.recv().await.map_err(|_| "The agent exited before the turn ended.".to_string())?;
+        if turn["id"] == id {
+            return Ok(turn);
+        }
+    }
+}
+
+/// A completed turn's status as ACP's stop reason. A failed turn already showed its `error` notification.
+fn stop_reason(turn: &Value) -> String {
+    match turn["status"].as_str() {
+        Some("completed") => "end_turn",
+        Some("interrupted") => "cancelled",
+        _ => "error",
+    }
+    .to_string()
+}
+
+/// The version in `initialize`'s user agent, such as `ade/0.174.0 (Mac OS 15.5; arm64) ...`: the running Codex.
+fn version(user_agent: &Value) -> String {
+    let after_name = user_agent.as_str().and_then(|agent| agent.split_once('/')).map_or("", |(_, rest)| rest);
+    after_name.split_whitespace().next().unwrap_or_default().to_string()
+}
+
+/// One message from Codex: what the thread shows becomes an event, a request it cannot answer gets an error.
+fn handle(rpc: &Rpc, state: &State, message: &Value) -> Option<Event> {
+    let method = message["method"].as_str().unwrap_or_default();
+    let params = &message["params"];
+    let Some(id) = message.get("id") else {
+        return apply_notification(state, method, params);
+    };
+    let event = match method {
+        "item/commandExecution/requestApproval" => command_approval(id, params),
+        "item/fileChange/requestApproval" => file_approval(id, params, &state.changes.lock().unwrap()),
+        "item/permissions/requestApproval" => permissions_approval(id, params),
+        "item/tool/requestUserInput" => user_questions(id, params),
+        "mcpServer/elicitation/request" if params["mode"] == "form" => Event::Question { request: id.clone(), message: text(&params["message"]), schema: params["requestedSchema"].clone() },
+        _ => {
+            eprintln!("ade: refused Codex's request {method}");
+            let _ = rpc.respond(id, Err((METHOD_NOT_FOUND, format!("ADE does not handle {method}"))));
+            return None;
+        }
+    };
+    state.asked.lock().unwrap().insert(id.to_string(), (method.to_string(), params.clone()));
+    Some(event)
+}
+
+/// A notification of the session's thread as an event, keeping what later messages need in `state`.
+fn apply_notification(state: &State, method: &str, params: &Value) -> Option<Event> {
+    if params["threadId"].as_str().is_some_and(|thread| state.thread.get().is_some_and(|ours| ours != thread)) {
+        return None;
+    }
+    Some(match method {
+        "item/agentMessage/delta" => Event::AgentText { text: text(&params["delta"]) },
+        "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => Event::Thought { text: text(&params["delta"]) },
+        "item/reasoning/summaryPartAdded" if params["summaryIndex"].as_u64().is_some_and(|index| index > 0) => Event::Thought { text: "\n\n".into() },
+        "item/started" => {
+            let item = &params["item"];
+            if item["type"] == "fileChange" {
+                state.changes.lock().unwrap().insert(text(&item["id"]), changes_content(&item["changes"]));
+            }
+            if item["type"] == "commandExecution" {
+                state.commands.lock().unwrap().insert(text(&item["id"]), text(&params["turnId"]));
+            }
+            tool_call(item)?
+        }
+        "item/completed" => {
+            let item = &params["item"];
+            state.changes.lock().unwrap().remove(&text(&item["id"]));
+            state.commands.lock().unwrap().remove(&text(&item["id"]));
+            state.tails.lock().unwrap().remove(&text(&item["id"]));
+            tool_update(item)?
+        }
+        "item/commandExecution/outputDelta" => {
+            let item = text(&params["itemId"]);
+            let mut tails = state.tails.lock().unwrap();
+            let tail = tails.entry(item.clone()).or_default();
+            tail.text.push_str(params["delta"].as_str().unwrap_or_default());
+            keep_tail(&mut tail.text);
+            if let Some(shown) = tail.shown
+                && shown.elapsed() < TAIL_EVERY
+            {
+                if !tail.held {
+                    tail.held = true;
+                    show_later(state.tails.clone(), state.events.clone(), item, shown + TAIL_EVERY);
+                }
+                return None;
+            }
+            tail.shown = Some(Instant::now());
+            tail.held = false;
+            tail_update(&item, &tail.text)
+        }
+        "item/fileChange/patchUpdated" => {
+            let content = changes_content(&params["changes"]);
+            state.changes.lock().unwrap().insert(text(&params["itemId"]), content.clone());
+            Event::ToolUpdate { id: text(&params["itemId"]), status: None, title: None, content: Some(content), output: None }
+        }
+        "turn/plan/updated" => {
+            Event::Plan { entries: params["plan"].as_array().into_iter().flatten().map(|step| PlanEntry { content: text(&step["step"]), status: status(&step["status"]) }).collect() }
+        }
+        "thread/tokenUsage/updated" => {
+            let usage = &params["tokenUsage"];
+            add_tokens(state.tokens.lock().unwrap().entry(text(&params["turnId"])).or_default(), &usage["last"]);
+            Event::Usage { used: usage["last"]["totalTokens"].as_u64().unwrap_or_default(), size: usage["modelContextWindow"].as_u64().unwrap_or_default(), cost: None }
+        }
+        "turn/completed" => {
+            let _ = state.ended.try_send(params["turn"].clone());
+            return None;
+        }
+        "serverRequest/resolved" => {
+            state.asked.lock().unwrap().remove(&params["requestId"].to_string())?;
+            Event::Answered { request: params["requestId"].clone(), answer: Value::Null }
+        }
+        "thread/name/updated" => Event::Title { title: params["threadName"].as_str()?.to_string() },
+        "thread/compacted" => Event::Compacted,
+        "error" if params["willRetry"] == true => Event::Notice { text: text(&params["error"]["message"]) },
+        "error" => Event::Error { text: text(&params["error"]["message"]) },
+        "warning" => Event::Notice { text: text(&params["message"]) },
+        "configWarning" | "deprecationNotice" => Event::Notice { text: [&params["summary"], &params["details"]].into_iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n") },
+        _ => return None,
+    })
+}
+
+/// Adds one request's `TokenUsageBreakdown` to a turn's tokens. Codex counts cached tokens inside `inputTokens`;
+/// `Tokens::input` is the new input only.
+fn add_tokens(turn: &mut Tokens, last: &Value) {
+    let count = |key: &str| last[key].as_u64().unwrap_or_default();
+    turn.input += count("inputTokens").saturating_sub(count("cachedInputTokens"));
+    turn.cached += count("cachedInputTokens");
+    turn.output += count("outputTokens");
+    turn.total += count("totalTokens");
+}
+
+/// Shows the tail of `item` at `at` if output is still held back then; `item/completed` removing the tail cancels it.
+fn show_later(tails: Arc<Mutex<HashMap<String, Tail>>>, events: async_channel::Sender<Event>, item: String, at: Instant) {
+    std::thread::spawn(move || {
+        std::thread::sleep(at.saturating_duration_since(Instant::now()));
+        let mut tails = tails.lock().unwrap();
+        let Some(tail) = tails.get_mut(&item).filter(|tail| tail.held) else { return };
+        tail.held = false;
+        tail.shown = Some(Instant::now());
+        // Sent under the lock, so it cannot land after the item's completed update.
+        let _ = events.send_blocking(tail_update(&item, &tail.text));
+    });
+}
+
+fn tail_update(item: &str, tail: &str) -> Event {
+    Event::ToolUpdate { id: item.to_string(), status: None, title: None, content: Some(vec![content_text(tail)]), output: None }
+}
+
+/// Cuts `tail` to its last `TAIL` bytes, from the start of a line when one begins in them.
+fn keep_tail(tail: &mut String) {
+    if tail.len() <= TAIL {
+        return;
+    }
+    let cut = tail.ceil_char_boundary(tail.len() - TAIL);
+    let line = tail[cut..].find('\n').map(|newline| cut + newline + 1).filter(|&start| start < tail.len());
+    tail.drain(..line.unwrap_or(cut));
+}
+
+fn command_approval(request: &Value, params: &Value) -> Event {
+    let command = params["command"].as_str();
+    let title = match (params["reason"].as_str(), command, params["networkApprovalContext"]["host"].as_str()) {
+        (Some(reason), _, _) => reason.to_string(),
+        (None, Some(command), _) => format!("Run {command}"),
+        (None, None, Some(host)) => format!("Allow network access to {host}"),
+        (None, None, None) => "Run a command".to_string(),
+    };
+    let tool = json!({"toolCallId": params["itemId"], "rawInput": {"command": command}});
+    Event::Permission { request: request.clone(), title, options: approval_options("Allow this command for the session"), tool }
+}
+
+/// A file approval with the diffs of its item. `grantRoot` asks to write anywhere under a directory for the session.
+fn file_approval(request: &Value, params: &Value, changes: &HashMap<String, Vec<Value>>) -> Event {
+    let content = changes.get(&text(&params["itemId"])).cloned().unwrap_or_default();
+    let paths: Vec<&str> = content.iter().filter_map(|diff| diff["path"].as_str()).collect();
+    let title = params["reason"].as_str().map_or_else(|| format!("Edit {}", paths.join(", ")), String::from);
+    let (title, session) = match params["grantRoot"].as_str() {
+        Some(root) => (format!("{title}, and write anywhere under {root} for the session"), format!("Allow writes under {root} for the session")),
+        None => (title, "Allow these files for the session".to_string()),
+    };
+    Event::Permission { request: request.clone(), title, options: approval_options(&session), tool: json!({"toolCallId": params["itemId"], "content": content}) }
+}
+
+/// A request for more sandbox access: the paths it reads or writes and the network.
+fn permissions_approval(request: &Value, params: &Value) -> Event {
+    let permissions = &params["permissions"];
+    let file_system = &permissions["fileSystem"];
+    let mut wants = Vec::new();
+    for access in ["read", "write"] {
+        for path in file_system[access].as_array().into_iter().flatten() {
+            wants.push(format!("{access} {}", text(path)));
+        }
+    }
+    for entry in file_system["entries"].as_array().into_iter().flatten() {
+        let path = &entry["path"];
+        wants.push(format!("{} {}", text(&entry["access"]), path["path"].as_str().or(path["pattern"].as_str()).unwrap_or("a special path")));
+    }
+    if permissions["network"]["enabled"] == true {
+        wants.push("network access".into());
+    }
+    let wants = if wants.is_empty() { "more access".to_string() } else { wants.join(", ") };
+    let title = params["reason"].as_str().map_or_else(|| format!("Allow {wants}"), |reason| format!("{reason} ({wants})"));
+    Event::Permission { request: request.clone(), title, options: approval_options("Allow for the session"), tool: json!({"toolCallId": params["itemId"], "rawInput": permissions}) }
+}
+
+/// Codex's questions as one form: each question a field with its options as choices, and a `<id>_typed` field when
+/// it takes an answer of its own.
+fn user_questions(request: &Value, params: &Value) -> Event {
+    let questions = params["questions"].as_array().cloned().unwrap_or_default();
+    let mut properties = Map::new();
+    for question in &questions {
+        let id = text(&question["id"]);
+        // writeOnly marks a secret: the composer masks it and the session stores a placeholder for it.
+        let typed = if question["isSecret"] == true { json!({"type": "string", "writeOnly": true}) } else { json!({"type": "string"}) };
+        let mut field = typed.clone();
+        field["title"] = question["header"].clone();
+        field["description"] = question["question"].clone();
+        if let Some(options) = question["options"].as_array() {
+            let choices: Vec<Value> = options.iter().map(|option| json!({"const": option["label"], "title": option["label"], "description": option["description"]})).collect();
+            field["oneOf"] = json!(choices);
+            if question["isOther"] == true {
+                properties.insert(format!("{id}_typed"), typed);
+            }
+        }
+        properties.insert(id, field);
+    }
+    let message = match questions.as_slice() {
+        [only] => text(&only["question"]),
+        _ => format!("Codex asks {} questions.", questions.len()),
+    };
+    Event::Question { request: request.clone(), message, schema: json!({"type": "object", "properties": properties}) }
+}
+
+/// The result Codex's request `method` with `params` expects for the UI's ACP-shaped `answer`.
+fn answer_result(method: &str, params: &Value, answer: Value) -> Value {
+    let decision = answer["outcome"]["optionId"].as_str().unwrap_or("cancel");
+    match method {
+        "mcpServer/elicitation/request" => answer,
+        "item/tool/requestUserInput" => json!({"answers": user_answers(&params["questions"], &answer)}),
+        "item/permissions/requestApproval" if decision == "accept" => json!({"permissions": params["permissions"], "scope": "turn"}),
+        "item/permissions/requestApproval" if decision == "acceptForSession" => json!({"permissions": params["permissions"], "scope": "session"}),
+        "item/permissions/requestApproval" => json!({"permissions": {}}),
+        _ => json!({"decision": decision}),
+    }
+}
+
+/// The answers of an accepted form by question id: the picked choice and the typed answer; none when not accepted.
+fn user_answers(questions: &Value, answer: &Value) -> Map<String, Value> {
+    let mut answers = Map::new();
+    if answer["action"] != "accept" {
+        return answers;
+    }
+    let content = &answer["content"];
+    for question in questions.as_array().into_iter().flatten() {
+        let id = text(&question["id"]);
+        let given: Vec<&str> = [&content[id.as_str()], &content[format!("{id}_typed").as_str()]].into_iter().filter_map(Value::as_str).filter(|given| !given.is_empty()).collect();
+        answers.insert(id, json!({"answers": given}));
+    }
+    answers
+}
+
+/// The decisions Codex takes for an approval, as ACP permission options whose id is the decision itself.
+fn approval_options(for_session: &str) -> Vec<PermissionOption> {
+    let option = |id: &str, name: &str, kind: &str| PermissionOption { id: id.into(), name: name.into(), kind: kind.into() };
+    vec![option("accept", "Allow", "allow_once"), option("acceptForSession", for_session, "allow_always"), option("decline", "Deny", "reject_once")]
+}
+
+/// The model and effort pickers: the listed models, and the efforts the picked model supports.
+fn config_options(models: &[Value], (model, effort): &(String, String)) -> Vec<ConfigOption> {
+    let mut options = Vec::new();
+    let listed = models.iter().filter(|listed| listed["hidden"] != true || listed["model"] == model.as_str());
+    let choices: Vec<Choice> = listed.map(|listed| Choice { value: text(&listed["model"]), name: text(&listed["displayName"]) }).collect();
+    if !choices.is_empty() {
+        options.push(ConfigOption { id: "model".into(), name: "Model".into(), category: "model".into(), current: model.clone(), choices, via_mode: false });
+    }
+    let supported = models.iter().find(|listed| listed["model"] == model.as_str()).map(efforts).unwrap_or_default();
+    if !supported.is_empty() {
+        let choices = supported.into_iter().map(|value| Choice { name: value.clone(), value }).collect();
+        options.push(ConfigOption { id: "effort".into(), name: "Effort".into(), category: "thought_level".into(), current: effort.clone(), choices, via_mode: false });
+    }
+    options
+}
+
+fn efforts(model: &Value) -> Vec<String> {
+    model["supportedReasoningEfforts"].as_array().into_iter().flatten().map(|effort| text(&effort["reasoningEffort"])).collect()
+}
+
+/// The ACP tool kind of a Codex item type; None for messages, reasoning and the other items that are not tools.
+fn tool_kind(item_type: &str) -> Option<&'static str> {
+    Some(match item_type {
+        "commandExecution" => "execute",
+        "fileChange" => "edit",
+        "mcpToolCall" | "dynamicToolCall" => "other",
+        "webSearch" => "fetch",
+        _ => return None,
+    })
+}
+
+/// A tool item Codex started, as an ACP tool call.
+fn tool_call(item: &Value) -> Option<Event> {
+    let item_type = item["type"].as_str()?;
+    let kind = tool_kind(item_type)?;
+    let (title, input, content) = match item_type {
+        "commandExecution" => (text(&item["command"]), json!({"command": item["command"]}), Vec::new()),
+        "fileChange" => {
+            let paths: Vec<String> = item["changes"].as_array().into_iter().flatten().map(|change| text(&change["path"])).collect();
+            (format!("Edit {}", paths.join(", ")), Value::Null, changes_content(&item["changes"]))
+        }
+        "mcpToolCall" => (format!("{}.{}", text(&item["server"]), text(&item["tool"])), item["arguments"].clone(), Vec::new()),
+        "webSearch" => (format!("Search {}", text(&item["query"])), json!({"query": item["query"]}), Vec::new()),
+        _ => (text(&item["tool"]), item["arguments"].clone(), Vec::new()),
+    };
+    let status = item.get("status").map_or_else(|| "in_progress".into(), status);
+    Some(Event::ToolCall { id: text(&item["id"]), title, kind: kind.into(), status, input, content })
+}
+
+/// A finished tool item: its status, its output and the exit code of a command.
+fn tool_update(item: &Value) -> Option<Event> {
+    let item_type = item["type"].as_str()?;
+    tool_kind(item_type)?;
+    let (content, output) = match item_type {
+        "commandExecution" => (item["aggregatedOutput"].as_str().map(|output| vec![content_text(output)]), Some(json!({"exitCode": item["exitCode"]}))),
+        "mcpToolCall" => (
+            item["result"]["content"].as_array().map(|blocks| blocks.iter().map(|block| json!({"type": "content", "content": block})).collect()),
+            item.get("error").filter(|error| !error.is_null()).cloned(),
+        ),
+        _ => (None, None),
+    };
+    let status = item.get("status").map_or_else(|| "completed".into(), status);
+    Some(Event::ToolUpdate { id: text(&item["id"]), status: Some(status), title: None, content, output })
+}
+
+/// Codex's item and step statuses in ACP's words.
+fn status(value: &Value) -> String {
+    match value.as_str().unwrap_or_default() {
+        "inProgress" => "in_progress",
+        "failed" | "declined" => "failed",
+        other => other,
+    }
+    .to_string()
+}
+
+/// An ACP prompt block as a Codex `UserInput`: text and files as text, images as data URLs.
+fn user_input(block: &Value) -> Value {
+    match block["type"].as_str().unwrap_or_default() {
+        "image" => json!({"type": "image", "url": format!("data:{};base64,{}", text(&block["mimeType"]), text(&block["data"]))}),
+        "resource" => json!({"type": "text", "text": format!("{}\n\n{}", text(&block["resource"]["uri"]), text(&block["resource"]["text"]))}),
+        "resource_link" => json!({"type": "text", "text": text(&block["uri"]).trim_start_matches("file://")}),
+        _ => json!({"type": "text", "text": block["text"]}),
+    }
+}
+
+fn changes_content(changes: &Value) -> Vec<Value> {
+    changes.as_array().into_iter().flatten().map(change_content).collect()
+}
+
+/// A file change as an ACP diff. Codex sends an added or deleted file's whole text and an update as a unified diff.
+fn change_content(change: &Value) -> Value {
+    let diff = change["diff"].as_str().unwrap_or_default();
+    let (old, new) = match change["kind"]["type"].as_str() {
+        Some("add") => (String::new(), diff.to_string()),
+        Some("delete") => (diff.to_string(), String::new()),
+        _ => hunk_texts(diff),
+    };
+    json!({"type": "diff", "path": change["path"], "oldText": old, "newText": new})
+}
+
+/// The old and the new side of a unified diff's hunks; the lines before the first `@@` are headers.
+fn hunk_texts(diff: &str) -> (String, String) {
+    let (mut old, mut new) = (String::new(), String::new());
+    let mut in_hunk = false;
+    for line in diff.split_inclusive('\n') {
+        if line.starts_with("@@") {
+            in_hunk = true;
+        } else if !in_hunk {
+            continue;
+        } else if let Some(added) = line.strip_prefix('+') {
+            new.push_str(added);
+        } else if let Some(removed) = line.strip_prefix('-') {
+            old.push_str(removed);
+        } else if let Some(kept) = line.strip_prefix(' ') {
+            old.push_str(kept);
+            new.push_str(kept);
+        }
+    }
+    (old, new)
+}
+
+fn content_text(text: &str) -> Value {
+    json!({"type": "content", "content": {"type": "text", "text": text}})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::tests::block_on;
+    use std::collections::HashSet;
+    use std::io::{BufRead, BufReader};
+    use std::path::Path;
+
+    /// A real `codex app-server` session, both directions: `> ` lines ADE wrote, `< ` lines Codex wrote.
+    const TRANSCRIPT: &str = include_str!("../../tests/codex-transcript.jsonl");
+
+    fn lines(transcript: &str) -> impl Iterator<Item = (&str, Value)> {
+        transcript.lines().map(|line| {
+            let (direction, json) = line.split_once(' ').expect("a direction, a space, a message");
+            (direction, serde_json::from_str(json).expect("a JSON message"))
+        })
+    }
+
+    /// The events of Codex's side of `transcript`, on the thread its `thread/start` answer names. ADE's answers to
+    /// Codex's requests close them, as `Codex::answer` does.
+    fn events(transcript: &str) -> Vec<Event> {
+        let (rpc, _) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let (state, _ended) = State::new(quiet());
+        let thread = lines(transcript).find_map(|(_, message)| message["result"]["thread"]["id"].as_str().map(String::from)).expect("a thread/start answer");
+        state.thread.set(thread).unwrap();
+        let mut events = Vec::new();
+        for (direction, message) in lines(transcript) {
+            if direction == ">" {
+                if message.get("method").is_none() {
+                    state.asked.lock().unwrap().remove(&message["id"].to_string());
+                }
+                continue;
+            }
+            if let Some(incoming) = rpc.route(message) {
+                events.extend(handle(&rpc, &state, &incoming));
+            }
+        }
+        rpc.kill();
+        events
+    }
+
+    /// An event sender whose events nobody reads.
+    fn quiet() -> async_channel::Sender<Event> {
+        async_channel::unbounded().0
+    }
+
+    fn expected() -> Vec<Event> {
+        include_str!("../../tests/codex-events.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+    }
+
+    #[test]
+    fn a_recorded_transcript_becomes_the_expected_events() {
+        assert_eq!(events(TRANSCRIPT), expected());
+    }
+
+    #[test]
+    fn a_reordered_transcript_fails_the_match() {
+        let mut reversed: Vec<&str> = TRANSCRIPT.lines().collect();
+        reversed.reverse();
+        assert_ne!(events(&reversed.join("\n")), expected());
+    }
+
+    /// A Codex over `cat`, which echoes every message ADE writes. A helper thread plays Codex: it answers
+    /// `turn/start` with turn `t1` and ends it with the status the prompt text names, or leaves it running on
+    /// `wait` until `turn/interrupt`; on `late` it answers after 300 ms. The returned list holds every message ADE
+    /// wrote.
+    fn fake() -> (Codex, Arc<Mutex<Vec<Value>>>, async_channel::Receiver<Event>) {
+        fake_on("th", json!({"data": []}))
+    }
+
+    /// `fake` on thread `thread`, answering `thread/backgroundTerminals/list` with `terminals`.
+    fn fake_on(thread: &str, terminals: Value) -> (Codex, Arc<Mutex<Vec<Value>>>, async_channel::Receiver<Event>) {
+        let (rpc, stdout) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let rpc = Arc::new(rpc);
+        let (events, receiver) = async_channel::unbounded();
+        let (state, ended) = State::new(events.clone());
+        let state = Arc::new(state);
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let (reader, shared, log) = (rpc.clone(), state.clone(), written.clone());
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                let message: Value = serde_json::from_str(&line).unwrap();
+                log.lock().unwrap().push(message.clone());
+                let id = &message["id"];
+                let status = text(&message["params"]["input"][0]["text"]);
+                match message["method"].as_str() {
+                    Some("turn/start") => {
+                        if status == "late" {
+                            std::thread::sleep(Duration::from_millis(300));
+                        }
+                        reader.respond(id, Ok(json!({"turn": {"id": "t1"}}))).unwrap();
+                        if status != "wait" && status != "late" {
+                            shared.ended.try_send(json!({"id": "t1", "status": status})).unwrap();
+                        }
+                    }
+                    Some("thread/backgroundTerminals/list") => reader.respond(id, Ok(terminals.clone())).unwrap(),
+                    Some("thread/backgroundTerminals/terminate") => reader.respond(id, Ok(json!({"terminated": true}))).unwrap(),
+                    Some("turn/interrupt") => {
+                        reader.respond(id, Ok(json!({}))).unwrap();
+                        shared.ended.try_send(json!({"id": message["params"]["turnId"], "status": "interrupted"})).unwrap();
+                    }
+                    Some(_) => {}
+                    None => drop(reader.route(message)),
+                }
+            }
+        });
+        let _ = state.thread.set(thread.into());
+        let codex = Codex { rpc, thread: thread.into(), state, ended, turn: Mutex::default(), models: Vec::new(), picked: Mutex::default(), events };
+        (codex, written, receiver)
+    }
+
+    fn prompt(codex: &Codex, text: &str) -> Result<(String, Option<Tokens>), String> {
+        block_on(codex.prompt(vec![json!({"type": "text", "text": text})]))
+    }
+
+    #[test]
+    fn a_failed_turn_ends_with_the_error_stop_reason_and_keeps_the_agent() {
+        let (codex, _, _) = fake();
+        assert_eq!(prompt(&codex, "failed").unwrap().0, "error");
+        assert_eq!(prompt(&codex, "completed").unwrap().0, "end_turn");
+        codex.close();
+    }
+
+    #[test]
+    fn cancel_interrupts_the_running_turn_only() {
+        let (codex, written, _) = fake();
+        codex.cancel().expect("a Stop with no turn running does nothing");
+        std::thread::scope(|scope| {
+            let running = scope.spawn(|| prompt(&codex, "wait"));
+            while !matches!(*codex.turn.lock().unwrap(), Turn::Running(_)) {
+                std::thread::yield_now();
+            }
+            codex.cancel().unwrap();
+            assert_eq!(running.join().unwrap().unwrap().0, "cancelled");
+        });
+        codex.cancel().expect("a Stop after the turn ended does nothing");
+        assert_eq!(interrupts(&written), [json!({"threadId": "th", "turnId": "t1"})]);
+        codex.close();
+    }
+
+    /// Codex 0.174.0 `app-server`: a command approved with escalated access runs on, Stop, and ADE's terminate of its
+    /// background terminal; recorded by `record_a_stop_transcript`.
+    const STOP_TRANSCRIPT: &str = include_str!("../../tests/codex-stop-transcript.jsonl");
+
+    #[test]
+    fn stop_terminates_the_background_terminal_of_an_approved_command() {
+        let recorded: Vec<(&str, Value)> = lines(STOP_TRANSCRIPT).collect();
+        let sent = |method: &str| recorded.iter().find(|(direction, message)| *direction == ">" && message["method"] == method).map(|(_, message)| message.clone()).unwrap();
+        let listed = sent("thread/backgroundTerminals/list");
+        let answer = recorded.iter().find(|(direction, message)| *direction == "<" && message["id"] == listed["id"] && message.get("method").is_none()).unwrap();
+        let interrupt = sent("turn/interrupt");
+        let (codex, written, _) = fake_on(&text(&listed["params"]["threadId"]), answer.1["result"].clone());
+        let stop = recorded.iter().position(|(direction, message)| *direction == ">" && message["method"] == "turn/interrupt").unwrap();
+        for (_, message) in recorded[..stop].iter().filter(|(direction, message)| *direction == "<" && message.get("method").is_some()) {
+            handle(&codex.rpc, &codex.state, message);
+        }
+        *codex.turn.lock().unwrap() = Turn::Running(text(&interrupt["params"]["turnId"]));
+        codex.cancel().unwrap();
+        let terminated =
+            || -> Vec<Value> { written.lock().unwrap().iter().filter(|message| message["method"] == "thread/backgroundTerminals/terminate").map(|message| message["params"].clone()).collect() };
+        let logged = Instant::now() + Duration::from_secs(5);
+        while terminated().is_empty() && Instant::now() < logged {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(terminated(), [sent("thread/backgroundTerminals/terminate")["params"].clone()]);
+        codex.close();
+    }
+
+    #[test]
+    fn stop_before_codex_names_the_turn_interrupts_it_once_named() {
+        let (codex, written, _) = fake();
+        // Not scoped: a stop that fails must fail the test, not leave it waiting on a turn that never ends.
+        let codex = Arc::new(codex);
+        let running = std::thread::spawn({
+            let codex = codex.clone();
+            move || prompt(&codex, "late")
+        });
+        while !matches!(*codex.turn.lock().unwrap(), Turn::Starting { .. }) {
+            std::thread::yield_now();
+        }
+        codex.cancel().unwrap();
+        assert_eq!(running.join().unwrap().unwrap().0, "cancelled");
+        assert_eq!(interrupts(&written), [json!({"threadId": "th", "turnId": "t1"})]);
+        codex.close();
+    }
+
+    fn interrupts(written: &Mutex<Vec<Value>>) -> Vec<Value> {
+        written.lock().unwrap().iter().filter(|message| message["method"] == "turn/interrupt").map(|message| message["params"].clone()).collect()
+    }
+
+    #[test]
+    fn answers_become_codex_decisions() {
+        let (codex, written, _) = fake();
+        let file = json!({"itemId": "i1", "threadId": "th", "turnId": "t1"});
+        for (id, option) in [("r1", Some("accept")), ("r2", Some("acceptForSession")), ("r3", Some("decline")), ("r4", None)] {
+            handle(&codex.rpc, &codex.state, &json!({"id": id, "method": "item/fileChange/requestApproval", "params": file}));
+            let answer = match option {
+                Some(option) => json!({"outcome": {"outcome": "selected", "optionId": option}}),
+                None => json!({"outcome": {"outcome": "cancelled"}}),
+            };
+            codex.answer(&json!(id), answer).unwrap();
+        }
+        assert!(codex.answer(&json!("r1"), json!({})).is_err(), "answered once");
+        while written.lock().unwrap().len() < 4 {
+            std::thread::yield_now();
+        }
+        let decisions: Vec<Value> = written.lock().unwrap().iter().map(|message| message["result"]["decision"].clone()).collect();
+        assert_eq!(decisions, ["accept", "acceptForSession", "decline", "cancel"]);
+        codex.close();
+    }
+
+    #[test]
+    fn notifications_of_another_thread_are_dropped() {
+        let (state, ended) = State::new(quiet());
+        state.thread.set("main".into()).unwrap();
+        apply_notification(&state, "turn/completed", &json!({"threadId": "sub-agent", "turn": {"id": "s1", "status": "completed"}}));
+        assert!(ended.is_empty());
+        let delta = json!({"threadId": "sub-agent", "delta": "hi"});
+        assert_eq!(apply_notification(&state, "item/agentMessage/delta", &delta), None);
+    }
+
+    #[test]
+    fn a_turn_left_over_does_not_end_the_prompt() {
+        let (state, ended) = State::new(quiet());
+        let done = |turn: &str| apply_notification(&state, "turn/completed", &json!({"turn": {"id": turn, "status": "completed"}}));
+        done("old");
+        done("t2");
+        assert_eq!(block_on(wait_for(&ended, "t2")).unwrap()["id"], "t2");
+    }
+
+    #[test]
+    fn turn_tokens_sum_every_request_and_count_cached_input_once() {
+        let (state, _) = State::new(quiet());
+        for (input, cached, output) in [(100, 60, 10), (200, 150, 20)] {
+            let last = json!({"inputTokens": input, "cachedInputTokens": cached, "outputTokens": output, "totalTokens": input + output});
+            apply_notification(&state, "thread/tokenUsage/updated", &json!({"turnId": "t1", "tokenUsage": {"last": last, "total": last, "modelContextWindow": 1000}}));
+        }
+        let tokens = state.tokens.lock().unwrap()["t1"];
+        assert_eq!(tokens, Tokens { input: 90, cached: 210, output: 30, total: 330 });
+        assert_eq!(tokens.read(), 300);
+    }
+
+    #[test]
+    fn the_version_is_the_running_codex_from_the_user_agent() {
+        assert_eq!(version(&json!("ade/0.174.0 (Mac OS 27.2.1; arm64) rex/1.0.2-preview.1 (ade; 0.0.0)")), "0.174.0");
+        assert_eq!(version(&Value::Null), "");
+    }
+
+    #[test]
+    fn start_reports_the_running_version_and_the_pickers() {
+        let script = [
+            r#"read line; echo '{"id":1,"result":{"userAgent":"ade/0.174.0 (Mac OS 15.5; arm64)"}}';"#,
+            r#"read line; read line; echo '{"id":2,"result":{"thread":{"id":"th","cliVersion":"0.1.0"},"model":"m","reasoningEffort":"low"}}';"#,
+            r#"read line; echo '{"id":3,"result":{"data":[{"model":"m","displayName":"M","supportedReasoningEfforts":[{"reasoningEffort":"low","description":""}]}]}}';"#,
+            // Keeps stdout open; a closed one races "The agent exited." ahead of Started.
+            "exec sleep 60",
+        ];
+        let (events, received) = async_channel::unbounded();
+        let codex = block_on(start(&["sh".into(), "-c".into(), script.join(" ")], ".", "", events)).unwrap();
+        let got: Vec<Event> = std::iter::from_fn(|| received.try_recv().ok()).collect();
+        let [Event::Started { version, .. }, Event::Config { options }, ..] = got.as_slice() else { panic!("started and the pickers, got {got:?}") };
+        assert_eq!(version, "0.174.0");
+        assert_eq!(options.iter().map(|option| (option.id.as_str(), option.current.as_str())).collect::<Vec<_>>(), [("model", "m"), ("effort", "low")]);
+        codex.close();
+    }
+
+    #[test]
+    fn without_an_effort_from_codex_the_picker_shows_the_model_default() {
+        let script = [
+            r#"read line; echo '{"id":1,"result":{"userAgent":"ade/0.174.0"}}';"#,
+            r#"read line; read line; echo '{"id":2,"result":{"thread":{"id":"th"},"model":"m","reasoningEffort":null}}';"#,
+            r#"read line; echo '{"id":3,"result":{"data":[{"model":"m","displayName":"M","defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"medium"}]}]}}';"#,
+            "exec sleep 60",
+        ];
+        let (events, received) = async_channel::unbounded();
+        let codex = block_on(start(&["sh".into(), "-c".into(), script.join(" ")], ".", "", events)).unwrap();
+        let config = std::iter::from_fn(|| received.try_recv().ok()).find_map(|event| if let Event::Config { options } = event { Some(options) } else { None });
+        assert_eq!(config.unwrap()[1].current, "medium");
+        assert_eq!(codex.picked.lock().unwrap().1, "medium");
+        codex.close();
+    }
+
+    #[test]
+    fn the_model_picker_lists_every_page_of_models() {
+        let script = [
+            r#"read line; echo '{"id":1,"result":{"userAgent":"ade/0.174.0"}}';"#,
+            r#"read line; read line; echo '{"id":2,"result":{"thread":{"id":"th"},"model":"a","reasoningEffort":"low"}}';"#,
+            r#"read line; echo '{"id":3,"result":{"data":[{"model":"a","displayName":"A"}],"nextCursor":"next"}}';"#,
+            r#"read line; case "$line" in *'"cursor":"next"'*) echo '{"id":4,"result":{"data":[{"model":"b","displayName":"B"}],"nextCursor":null}}';; esac;"#,
+            "exec sleep 60",
+        ];
+        let (events, _) = async_channel::unbounded();
+        let codex = block_on(start(&["sh".into(), "-c".into(), script.join(" ")], ".", "", events)).unwrap();
+        assert_eq!(codex.models.iter().map(|model| text(&model["model"])).collect::<Vec<_>>(), ["a", "b"]);
+        codex.close();
+    }
+
+    #[test]
+    fn a_resume_asks_codex_for_the_thread_without_its_history() {
+        let (method, params) = open_request("/w", "th");
+        assert_eq!((method, &params["threadId"], &params["excludeTurns"]), ("thread/resume", &json!("th"), &json!(true)));
+    }
+
+    #[test]
+    fn a_command_approval_without_a_command_says_what_it_allows() {
+        let (rpc, _) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let (state, _) = State::new(quiet());
+        let network = handle(
+            &rpc,
+            &state,
+            &json!({"id": 2, "method": "item/commandExecution/requestApproval", "params": {"itemId": "i2", "networkApprovalContext": {"host": "example.com", "protocol": "https"}}}),
+        );
+        let Some(Event::Permission { title, .. }) = network else { panic!("a permission") };
+        assert_eq!(title, "Allow network access to example.com");
+        rpc.kill();
+    }
+
+    #[test]
+    fn a_file_approval_names_its_root_and_shows_the_diff() {
+        let (rpc, _) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let (state, _) = State::new(quiet());
+        let change = json!({"path": "/w/a.txt", "kind": {"type": "update", "move_path": null}, "diff": "@@ -1 +1 @@\n-hello\n+bye\n"});
+        apply_notification(&state, "item/started", &json!({"item": {"type": "fileChange", "id": "i1", "changes": [change], "status": "inProgress"}}));
+        let file = handle(&rpc, &state, &json!({"id": 1, "method": "item/fileChange/requestApproval", "params": {"itemId": "i1", "grantRoot": "/w"}}));
+        let Some(Event::Permission { title, options, tool, .. }) = file else { panic!("a permission") };
+        assert_eq!(title, "Edit /w/a.txt, and write anywhere under /w for the session");
+        assert_eq!(options[1].name, "Allow writes under /w for the session");
+        assert_eq!(tool["content"], json!([{"type": "diff", "path": "/w/a.txt", "oldText": "hello\n", "newText": "bye\n"}]));
+        rpc.kill();
+    }
+
+    #[test]
+    fn a_request_codex_resolved_itself_is_answered() {
+        let (rpc, _) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let (state, _) = State::new(quiet());
+        handle(&rpc, &state, &json!({"id": 7, "method": "item/commandExecution/requestApproval", "params": {"itemId": "i1", "command": "ls"}}));
+        let resolved = json!({"threadId": "th", "requestId": 7});
+        assert_eq!(apply_notification(&state, "serverRequest/resolved", &resolved), Some(Event::Answered { request: json!(7), answer: Value::Null }));
+        assert_eq!(apply_notification(&state, "serverRequest/resolved", &resolved), None, "an answered request is not answered twice");
+        rpc.kill();
+    }
+
+    #[test]
+    fn command_output_streams_as_its_last_lines() {
+        let (events, shown) = async_channel::unbounded();
+        let (state, _) = State::new(events);
+        let delta = |text: &str| apply_notification(&state, "item/commandExecution/outputDelta", &json!({"itemId": "c1", "delta": text}));
+        assert_eq!(delta("one\n"), Some(tail_update("c1", "one\n")));
+        let started = Instant::now();
+        assert_eq!(delta(&"x\n".repeat(TAIL)), None, "held until TAIL_EVERY after the last update");
+        let Some(Event::ToolUpdate { content: Some(content), .. }) = next(&shown, Duration::from_millis(400)) else { panic!("the held tail, without more output") };
+        assert!(started.elapsed() < TAIL_EVERY * 2, "shown after {:?}", started.elapsed());
+        let tail = content[0]["content"]["text"].as_str().unwrap();
+        assert!(tail.len() <= TAIL && tail.starts_with("x\n") && !tail.contains("one"));
+
+        std::thread::sleep(TAIL_EVERY);
+        delta("two\n").unwrap();
+        assert_eq!(delta("three\n"), None);
+        let finished = json!({"item": {"type": "commandExecution", "id": "c1", "status": "completed", "aggregatedOutput": "all", "exitCode": 0}});
+        apply_notification(&state, "item/completed", &finished).unwrap();
+        assert_eq!(next(&shown, Duration::from_millis(400)), None, "the completed item cancels its timer");
+    }
+
+    #[test]
+    fn ten_thousand_output_chunks_store_a_bounded_number_of_records() {
+        let (events, held) = async_channel::unbounded();
+        let (state, _) = State::new(events);
+        let started = Instant::now();
+        let mut shown = 0;
+        for _ in 0..10_000 {
+            shown += apply_notification(&state, "item/commandExecution/outputDelta", &json!({"itemId": "c1", "delta": "line of output\n"})).iter().count();
+        }
+        std::thread::sleep(TAIL_EVERY + Duration::from_millis(50));
+        shown += held.len();
+        let bound = started.elapsed().as_millis() / TAIL_EVERY.as_millis() + 1;
+        assert!(shown as u128 <= bound, "{shown} updates in {:?}", started.elapsed());
+        let finished = json!({"item": {"type": "commandExecution", "id": "c1", "status": "completed", "aggregatedOutput": "all of it", "exitCode": 0}});
+        let Some(Event::ToolUpdate { content: Some(content), .. }) = apply_notification(&state, "item/completed", &finished) else { panic!("the whole output") };
+        assert_eq!(content, [content_text("all of it")]);
+    }
+
+    /// The next event `events` gets within `wait`.
+    fn next(events: &async_channel::Receiver<Event>, wait: Duration) -> Option<Event> {
+        let deadline = Instant::now() + wait;
+        while Instant::now() < deadline {
+            if let Ok(event) = events.try_recv() {
+                return Some(event);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        None
+    }
+
+    #[test]
+    fn questions_and_permission_requests_become_cards_and_their_answers() {
+        let (rpc, _) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let (state, _) = State::new(quiet());
+        let questions = json!([{"id": "color", "header": "Color", "question": "Which color?", "isOther": true, "options": [{"label": "red", "description": "warm"}]}]);
+        let asked = handle(&rpc, &state, &json!({"id": 1, "method": "item/tool/requestUserInput", "params": {"itemId": "i1", "questions": questions}}));
+        let Some(Event::Question { message, schema, .. }) = asked else { panic!("a question") };
+        assert_eq!(message, "Which color?");
+        assert_eq!(schema["properties"]["color"]["oneOf"][0]["const"], "red");
+        assert!(schema["properties"]["color_typed"].is_object());
+        let params = json!({"questions": questions});
+        let accepted = answer_result("item/tool/requestUserInput", &params, json!({"action": "accept", "content": {"color": "red", "color_typed": "teal"}}));
+        assert_eq!(accepted, json!({"answers": {"color": {"answers": ["red", "teal"]}}}));
+        assert_eq!(answer_result("item/tool/requestUserInput", &params, json!({"action": "cancel"})), json!({"answers": {}}));
+
+        let wanted = json!({"fileSystem": {"write": ["/w/out"]}, "network": {"enabled": true}});
+        let permission = handle(&rpc, &state, &json!({"id": 2, "method": "item/permissions/requestApproval", "params": {"itemId": "i2", "permissions": wanted}}));
+        let Some(Event::Permission { title, .. }) = permission else { panic!("a permission") };
+        assert_eq!(title, "Allow write /w/out, network access");
+        let picked = |option: &str| json!({"outcome": {"outcome": "selected", "optionId": option}});
+        let params = json!({"permissions": wanted});
+        assert_eq!(answer_result("item/permissions/requestApproval", &params, picked("acceptForSession")), json!({"permissions": wanted, "scope": "session"}));
+        assert_eq!(answer_result("item/permissions/requestApproval", &params, picked("decline")), json!({"permissions": {}}));
+        rpc.kill();
+    }
+
+    #[test]
+    fn pickers_offer_the_models_and_the_efforts_of_the_picked_one() {
+        let (mut codex, written, _) = fake();
+        let model = |name: &str, efforts: &[&str], default: &str| {
+            let supported: Vec<Value> = efforts.iter().map(|effort| json!({"reasoningEffort": effort, "description": ""})).collect();
+            json!({"model": name, "displayName": name.to_uppercase(), "hidden": false, "supportedReasoningEfforts": supported, "defaultReasoningEffort": default})
+        };
+        codex.models = vec![model("fast", &["low"], "low"), model("deep", &["low", "high"], "high")];
+        *codex.picked.lock().unwrap() = ("deep".into(), "high".into());
+        let options = config_options(&codex.models, &codex.picked.lock().unwrap());
+        assert_eq!(options.iter().map(|option| (option.id.as_str(), option.choices.len())).collect::<Vec<_>>(), [("model", 2), ("effort", 2)]);
+        let options = codex.set_option(&options[0], "fast").unwrap();
+        assert_eq!((options[1].current.as_str(), options[1].choices.len()), ("low", 1), "fast has no high effort");
+        prompt(&codex, "completed").unwrap();
+        let start = written.lock().unwrap().iter().find(|message| message["method"] == "turn/start").cloned().unwrap();
+        assert_eq!((&start["params"]["model"], &start["params"]["effort"]), (&json!("fast"), &json!("low")));
+        codex.close();
+    }
+
+    #[test]
+    fn notices_reasoning_parts_and_tool_errors_read_right() {
+        let (state, _) = State::new(quiet());
+        let warning = apply_notification(&state, "configWarning", &json!({"summary": "Bad key", "details": "line 3"}));
+        assert_eq!(warning, Some(Event::Notice { text: "Bad key\nline 3".into() }));
+        let part = |index: u64| apply_notification(&state, "item/reasoning/summaryPartAdded", &json!({"summaryIndex": index}));
+        assert_eq!((part(0), part(1)), (None, Some(Event::Thought { text: "\n\n".into() })));
+        let finished = json!({"item": {"type": "mcpToolCall", "id": "m1", "status": "completed", "result": {"content": []}, "error": null}});
+        let Some(Event::ToolUpdate { output, .. }) = apply_notification(&state, "item/completed", &finished) else { panic!("an update") };
+        assert_eq!(output, None);
+    }
+
+    /// The recorded transcript has no plan: Codex 0.174.0 offers no `update_plan` tool outside plan mode.
+    #[test]
+    fn a_plan_update_becomes_the_plan() {
+        let (state, _) = State::new(quiet());
+        let plan = json!({"plan": [{"step": "Write", "status": "completed"}, {"step": "Run", "status": "inProgress"}]});
+        let entry = |content: &str, status: &str| PlanEntry { content: content.into(), status: status.into() };
+        assert_eq!(apply_notification(&state, "turn/plan/updated", &plan), Some(Event::Plan { entries: vec![entry("Write", "completed"), entry("Run", "in_progress")] }));
+    }
+
+    #[test]
+    fn a_linked_file_goes_to_codex_as_its_path() {
+        let link = json!({"type": "resource_link", "uri": "file:///w/blob.bin", "name": "blob.bin"});
+        assert_eq!(user_input(&link), json!({"type": "text", "text": "/w/blob.bin"}));
+    }
+
+    /// `codex app-server generate-json-schema --experimental` of codex-cli 0.174.0, the bundle of every type; the weekly
+    /// `codex-schema` workflow fails when the newest Codex prints another.
+    const SCHEMA: &str = include_str!("../../tests/codex-schema.json");
+
+    /// The definition `name` of the committed schema, at its top level or under `v2`.
+    fn definition<'a>(root: &'a Value, name: &str) -> Option<&'a Value> {
+        root["definitions"].get(name).or_else(|| root["definitions"]["v2"].get(name))
+    }
+
+    /// Checks the adapter against the committed schema, so a protocol change fails here: every message of the
+    /// transcript, every request and answer the adapter builds, and every method it matches on.
+    #[test]
+    fn the_adapter_speaks_the_committed_codex_schema() {
+        let root: Value = serde_json::from_str(SCHEMA).unwrap();
+        let schemas = |name: &str| definition(&root, name).unwrap_or_else(|| panic!("Codex has no schema {name}"));
+        let check = |schema: &str, value: &Value, what: &str| {
+            assert!(valid(&root, schemas(schema), value), "{what}: {value} does not match {schema}");
+        };
+
+        let mut asked: HashMap<(String, String), String> = HashMap::new();
+        let mut checked = 0;
+        let recorded = lines(TRANSCRIPT).enumerate().map(|(number, line)| (format!("codex-transcript.jsonl:{}", number + 1), line));
+        let stopped = lines(STOP_TRANSCRIPT).enumerate().map(|(number, line)| (format!("codex-stop-transcript.jsonl:{}", number + 1), line));
+        for (what, (direction, message)) in recorded.chain(stopped) {
+            let (sender, receiver) = if direction == ">" { ("Client", "Server") } else { ("Server", "Client") };
+            let id = message["id"].to_string();
+            match (message["method"].as_str(), message.get("id")) {
+                (Some(method), Some(_)) => {
+                    asked.insert((sender.into(), id), method.into());
+                    check(&format!("{sender}Request"), &message, &what);
+                }
+                (Some(_), None) => check(&format!("{sender}Notification"), &message, &what),
+                (None, _) if message.get("error").is_some() => continue,
+                (None, _) => {
+                    let method = asked.remove(&(receiver.into(), id)).unwrap_or_else(|| panic!("{what}: an answer to no request"));
+                    check(&response(schemas(&format!("{receiver}Request")), &method), &message["result"], &what);
+                }
+            }
+            checked += 1;
+        }
+        assert!(checked > 40, "only {checked} messages checked");
+
+        let request = |method: &str, params: Value| json!({"id": 1, "method": method, "params": params});
+        let blocks = [
+            json!({"type": "text", "text": "hi"}),
+            json!({"type": "image", "mimeType": "image/png", "data": "AA=="}),
+            json!({"type": "resource", "resource": {"uri": "file:///a", "text": "a"}}),
+            json!({"type": "resource_link", "uri": "file:///b", "name": "b"}),
+        ];
+        let input = blocks.iter().map(user_input).collect();
+        let (start, start_params) = open_request("/w", "");
+        let (resume, resume_params) = open_request("/w", "th");
+        let built = [
+            request("initialize", initialize_params()),
+            request(start, start_params),
+            request(resume, resume_params),
+            request("model/list", page_params(json!({}), Some("c"))),
+            request("thread/backgroundTerminals/list", page_params(json!({"threadId": "th"}), Some("c"))),
+            request("turn/start", turn_params("th", input, &("gpt-5".into(), "high".into()))),
+            request("turn/interrupt", interrupt_params("th", "t1")),
+            request("thread/backgroundTerminals/terminate", terminate_params("th", "p1")),
+        ];
+        for message in &built {
+            check("ClientRequest", message, "built request");
+            let unknown = unknown_params(&root, message);
+            assert!(unknown.is_empty(), "{} sends {unknown:?}, which its params schema does not name", message["method"]);
+        }
+        let mut stray = request("turn/interrupt", interrupt_params("th", "t1"));
+        stray["params"]["turn"] = json!("t1");
+        assert_eq!(unknown_params(&root, &stray), ["turn"], "the check finds a key the schema does not name");
+        let broken = request("turn/interrupt", json!({"thread": "th", "turnId": "t1"}));
+        assert!(!valid(&root, schemas("ClientRequest"), &broken), "the check fails on a request without its threadId");
+
+        let picked = |option: &str| json!({"outcome": {"outcome": "selected", "optionId": option}});
+        let decisions = [picked("accept"), picked("acceptForSession"), picked("decline"), json!({"outcome": {"outcome": "cancelled"}})];
+        let questions = json!({"questions": [{"id": "q", "header": "Q", "question": "Which?", "options": [{"label": "a", "description": ""}]}]});
+        let permissions = json!({"permissions": {"fileSystem": {"write": ["/w"]}, "network": {"enabled": true}}});
+        let forms = [json!({"action": "accept", "content": {"q": "a", "q_typed": "b"}}), json!({"action": "decline"}), json!({"action": "cancel"})];
+        let mut answers = Vec::new();
+        for method in ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"] {
+            answers.extend(decisions.iter().map(|answer| (method, Value::Null, answer.clone())));
+        }
+        answers.extend(decisions.iter().map(|answer| ("item/permissions/requestApproval", permissions.clone(), answer.clone())));
+        answers.extend(forms.iter().map(|answer| ("item/tool/requestUserInput", questions.clone(), answer.clone())));
+        answers.extend(forms.iter().map(|answer| ("mcpServer/elicitation/request", Value::Null, answer.clone())));
+        for (method, params, answer) in answers {
+            let result = answer_result(method, &params, answer.clone());
+            check(&response(schemas("ServerRequest"), method), &result, &format!("the answer to {method} for {answer}"));
+        }
+
+        let methods = |schema: &str| -> HashSet<String> { schemas(schema)["oneOf"].as_array().unwrap().iter().map(|message| text(&message["properties"]["method"]["enum"][0])).collect() };
+        let source = include_str!("codex.rs").split_once("#[cfg(test)]\nmod tests").unwrap().0;
+        let mut matched = 0;
+        for (function, schema) in [("fn handle(", "ServerRequest"), ("fn apply_notification(", "ServerNotification")] {
+            let known = methods(schema);
+            for method in arm_methods(source, function) {
+                assert!(known.contains(&method), "{function} matches {method}, which Codex has no {schema} for");
+                matched += 1;
+            }
+        }
+        assert!(matched > 20, "only {matched} matched methods found");
+    }
+
+    /// The string literals the match arms of `function` in `source` start with: the methods it handles.
+    fn arm_methods(source: &str, function: &str) -> Vec<String> {
+        let body = &source[source.find(function).unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let mut methods = Vec::new();
+        for line in body.lines().map(str::trim).filter(|line| line.starts_with('"') && line.contains("=>")) {
+            let pattern = line.split("=>").next().unwrap().split(" if ").next().unwrap();
+            methods.extend(pattern.split('"').skip(1).step_by(2).map(String::from));
+        }
+        methods
+    }
+
+    /// The installed Codex prints the committed schema; without `codex` on `PATH` there is nothing to compare.
+    #[test]
+    fn the_installed_codex_prints_the_committed_schema() {
+        let dir = std::env::temp_dir().join(format!("ade-codex-schema-{}", std::process::id()));
+        let generated = match std::process::Command::new("codex").args(["app-server", "generate-json-schema", "--experimental", "--out"]).arg(&dir).output() {
+            Ok(generated) => generated,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("codex is not on PATH, the installed schema is not compared");
+                return;
+            }
+            Err(error) => panic!("codex did not run: {error}"),
+        };
+        assert!(generated.status.success(), "{}", String::from_utf8_lossy(&generated.stderr));
+        let installed = std::fs::read_to_string(dir.join("codex_app_server_protocol.schemas.json")).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            installed == SCHEMA,
+            "the installed codex prints another schema than ade/tests/codex-schema.json; copy codex_app_server_protocol.schemas.json of `codex app-server generate-json-schema` over it and fix what the schema test then reports"
+        );
+    }
+
+    /// The keys of a client request's params that its params schema does not name: Codex's schema allows unknown keys,
+    /// so a misspelled one would pass `valid`.
+    fn unknown_params(root: &Value, message: &Value) -> Vec<String> {
+        let requests = definition(root, "ClientRequest").unwrap()["oneOf"].as_array().unwrap();
+        let request = requests.iter().find(|request| request["properties"]["method"]["enum"][0] == message["method"]).unwrap();
+        let params = root.pointer(request["properties"]["params"]["$ref"].as_str().unwrap().trim_start_matches('#')).unwrap();
+        message["params"].as_object().unwrap().keys().filter(|key| params["properties"].get(key.as_str()).is_none()).cloned().collect()
+    }
+
+    /// The response schema of `method`: its params type, named `...Params` in `requests`, with `Response` in its place.
+    fn response(requests: &Value, method: &str) -> String {
+        let request = requests["oneOf"].as_array().unwrap().iter().find(|request| request["properties"]["method"]["enum"][0] == method);
+        let params = request.unwrap_or_else(|| panic!("Codex has no request {method}"))["properties"]["params"]["$ref"].as_str().unwrap();
+        params.rsplit('/').next().unwrap().trim_end_matches("Params").to_string() + "Response"
+    }
+
+    /// The JSON Schema keywords Codex's schema uses. `shortcut: format, pattern and minimum are not checked; add them
+    /// when a protocol change slips past them.`
+    fn valid(root: &Value, schema: &Value, value: &Value) -> bool {
+        if let Some(reference) = schema["$ref"].as_str() {
+            let Some(target) = root.pointer(reference.trim_start_matches('#')) else { return false };
+            if !valid(root, target, value) {
+                return false;
+            }
+        }
+        if let Some(types) = schema.get("type") {
+            let types: Vec<&str> = types.as_array().map_or_else(|| vec![types.as_str().unwrap()], |types| types.iter().filter_map(Value::as_str).collect());
+            if !types.iter().any(|kind| is_type(kind, value)) {
+                return false;
+            }
+        }
+        if schema["enum"].as_array().is_some_and(|options| !options.contains(value)) || schema.get("const").is_some_and(|constant| constant != value) {
+            return false;
+        }
+        let matching = |key: &str| schema[key].as_array().map(|schemas| schemas.iter().filter(|schema| valid(root, schema, value)).count());
+        let all = schema["allOf"].as_array().map(Vec::len);
+        if matching("allOf") != all || matching("anyOf") == Some(0) || matching("oneOf").is_some_and(|count| count != 1) {
+            return false;
+        }
+        if let Some(object) = value.as_object() {
+            if schema["required"].as_array().into_iter().flatten().any(|key| !object.contains_key(key.as_str().unwrap())) {
+                return false;
+            }
+            for (key, field) in object {
+                let fits = match (schema["properties"].get(key), schema.get("additionalProperties")) {
+                    (Some(property), _) => valid(root, property, field),
+                    (None, Some(Value::Bool(false))) => false,
+                    (None, Some(extra)) if extra.is_object() => valid(root, extra, field),
+                    (None, _) => true,
+                };
+                if !fits {
+                    return false;
+                }
+            }
+        }
+        match (value.as_array(), schema.get("items")) {
+            (Some(items), Some(item)) if item.is_object() => items.iter().all(|value| valid(root, item, value)),
+            _ => true,
+        }
+    }
+
+    fn is_type(kind: &str, value: &Value) -> bool {
+        match kind {
+            "object" => value.is_object(),
+            "array" => value.is_array(),
+            "string" => value.is_string(),
+            "integer" => value.is_i64() || value.is_u64(),
+            "number" => value.is_number(),
+            "boolean" => value.is_boolean(),
+            "null" => value.is_null(),
+            _ => false,
+        }
+    }
+
+    /// Logs both directions of a `codex app-server` to the file in `argv[1]` from one thread at a time, each line
+    /// before it is passed on, so a request is always logged before its answer.
+    const PROXY: &str = r#"
+import subprocess, sys, threading
+log, lock = open(sys.argv[1], "w"), threading.Lock()
+codex = subprocess.Popen(sys.argv[2:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+def pump(source, sink, direction):
+    for line in source:
+        with lock:
+            log.write(direction + " " + line.decode())
+            log.flush()
+        sink.write(line)
+        sink.flush()
+threading.Thread(target=pump, args=(codex.stdout, sys.stdout.buffer, "<"), daemon=True).start()
+pump(sys.stdin.buffer, codex.stdin, ">")
+"#;
+
+    /// Records `tests/codex-transcript.jsonl` and `tests/codex-events.jsonl` from one turn of the real Codex with a
+    /// linked file: a new file and an edit through apply_patch and a command that needs escalated access, each
+    /// allowed. The prompt also asks for a plan, which Codex 0.174.0 declines: it has no `update_plan` tool outside
+    /// plan mode. Run by hand: `cargo test record_a_transcript -- --ignored`.
+    #[test]
+    #[ignore = "runs the real codex and rewrites the recorded transcript"]
+    fn record_a_transcript() {
+        let dir = std::env::temp_dir().join(format!("ade-codex-record-{}", std::process::id()));
+        let work = dir.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("blob.bin"), [0xff, 0xfe, 0x00]).unwrap();
+        let raw = dir.join("raw.jsonl");
+        let mut command: Vec<String> = ["python3", "-c", PROXY].map(String::from).into();
+        command.push(raw.to_string_lossy().into_owned());
+        command.extend(["codex", "app-server", "-c", r#"approval_policy="on-request""#, "-c", r#"sandbox_mode="read-only""#].map(String::from));
+
+        let (sender, receiver) = async_channel::unbounded();
+        let codex = block_on(start(&command, work.to_str().unwrap(), "", sender)).unwrap();
+        let prompt = "First call the update_plan tool with a two-step plan. Then create note.txt containing the line `hello` with apply_patch, not the shell. \
+            Then change `hello` to `bye` in note.txt with apply_patch. Then run `touch shell.txt` in the shell; the sandbox is read-only, so ask for escalated permissions. \
+            End with the single word: done.";
+        let link = json!({"type": "resource_link", "uri": format!("file://{}", work.join("blob.bin").display()), "name": "blob.bin"});
+        let codex = &codex;
+        std::thread::scope(|scope| {
+            let events = receiver.clone();
+            scope.spawn(move || {
+                let ended = block_on(codex.prompt(vec![json!({"type": "text", "text": prompt}), link]));
+                eprintln!("turn ended: {ended:?}");
+                events.close();
+            });
+            while let Ok(event) = receiver.recv_blocking() {
+                match event {
+                    Event::Permission { request, .. } => codex.answer(&request, json!({"outcome": {"outcome": "selected", "optionId": "accept"}})).unwrap(),
+                    Event::Question { request, .. } => codex.answer(&request, json!({"action": "cancel"})).unwrap(),
+                    _ => {}
+                }
+            }
+        });
+        codex.close();
+
+        save(&dir, &work, "codex-transcript.jsonl");
+        rewrite_expected_events();
+    }
+
+    /// Records `tests/codex-stop-transcript.jsonl`: a command approved with escalated access, Stop while it runs,
+    /// and the check that its process is gone. Run by hand: `cargo test record_a_stop_transcript -- --ignored`.
+    #[test]
+    #[ignore = "runs the real codex and rewrites the recorded transcript"]
+    fn record_a_stop_transcript() {
+        let dir = std::env::temp_dir().join(format!("ade-codex-record-stop-{}", std::process::id()));
+        let work = dir.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let mut command: Vec<String> = ["python3", "-c", PROXY].map(String::from).into();
+        command.push(dir.join("raw.jsonl").to_string_lossy().into_owned());
+        command.extend(["codex", "app-server", "-c", r#"approval_policy="on-request""#, "-c", r#"sandbox_mode="read-only""#].map(String::from));
+        let (sender, receiver) = async_channel::unbounded();
+        let codex = block_on(start(&command, work.to_str().unwrap(), "", sender)).unwrap();
+        let prompt = "Run `for i in $(seq 1 62); do echo tick $i >> ticks.txt; sleep 1; done` in the shell; the sandbox is read-only, so ask for escalated permissions. Nothing else.";
+        let running = || std::process::Command::new("pgrep").args(["-f", "seq 1 62"]).output().unwrap().status.success();
+        let codex = &codex;
+        std::thread::scope(|scope| {
+            let turn = scope.spawn(|| block_on(codex.prompt(vec![json!({"type": "text", "text": prompt})])));
+            while !running() {
+                if let Ok(Event::Permission { request, .. }) = receiver.try_recv() {
+                    codex.answer(&request, json!({"outcome": {"outcome": "selected", "optionId": "accept"}})).unwrap();
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            std::thread::sleep(Duration::from_secs(3));
+            codex.cancel().unwrap();
+            assert_eq!(turn.join().unwrap().unwrap().0, "cancelled");
+        });
+        let gone = Instant::now() + Duration::from_secs(5);
+        while running() && Instant::now() < gone {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!running(), "the approved command outlives Stop");
+        codex.close();
+        save(&dir, &work, "codex-stop-transcript.jsonl");
+    }
+
+    /// Writes `dir/raw.jsonl` to `tests/name` without the machine's paths and the account's details, and removes `dir`.
+    fn save(dir: &Path, work: &Path, name: &str) {
+        let raw_text = std::fs::read_to_string(dir.join("raw.jsonl")).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+        let real = work.canonicalize().map_or_else(|_| work.to_string_lossy().into_owned(), |path| path.to_string_lossy().into_owned());
+        let raw_text = raw_text.replace(&real, "/tmp/ade-codex-record").replace(work.to_str().unwrap(), "/tmp/ade-codex-record").replace(&std::env::var("HOME").unwrap(), "/Users/user");
+        let mut recorded = String::new();
+        for line in raw_text.lines() {
+            let (direction, json) = line.split_once(' ').unwrap();
+            let mut message: Value = serde_json::from_str(json).unwrap();
+            anonymize(&mut message);
+            recorded.push_str(&format!("{direction} {message}\n"));
+        }
+        std::fs::write(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(name), &recorded).unwrap();
+    }
+
+    /// Replaces what names the account or the machine with fixed values of the same type.
+    fn anonymize(message: &mut Value) {
+        let method = text(&message["method"]);
+        let params = &mut message["params"];
+        match method.as_str() {
+            "remoteControl/status/changed" => {
+                params["installationId"] = json!("00000000-0000-0000-0000-000000000000");
+                params["serverName"] = json!("host");
+            }
+            "account/updated" => params["planType"] = json!("unknown"),
+            "account/rateLimits/updated" => {
+                let limits = &mut params["rateLimits"];
+                limits["planType"] = json!("unknown");
+                limits["primary"] = json!({"usedPercent": 0, "windowDurationMins": 0, "resetsAt": 0});
+                limits["secondary"] = Value::Null;
+                limits["credits"] = json!({"hasCredits": false, "unlimited": false, "balance": null});
+            }
+            _ => {}
+        }
+    }
+
+    /// Rewrites `tests/codex-events.jsonl` from the recorded transcript, after a deliberate change of the mapping.
+    #[test]
+    #[ignore = "rewrites the expected events"]
+    fn rewrite_expected_events() {
+        let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+        let recorded = std::fs::read_to_string(tests.join("codex-transcript.jsonl")).unwrap();
+        let events: Vec<String> = events(&recorded).iter().map(|event| serde_json::to_string(event).unwrap()).collect();
+        std::fs::write(tests.join("codex-events.jsonl"), events.join("\n") + "\n").unwrap();
+    }
+}

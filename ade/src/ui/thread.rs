@@ -282,8 +282,10 @@ impl ThreadView {
             Event::Answered { request, answer } => {
                 let ix = self.rows.iter().rposition(|row| matches!(row, Row::Permission { request: asked, .. } | Row::Question { request: asked, .. } if *asked == request));
                 let Some(ix) = ix else { return };
-                if let Row::Permission { answer: shown, .. } | Row::Question { answer: shown, .. } = &mut self.rows[ix] {
-                    *shown = Some(answer_label(&answer).into());
+                match &mut self.rows[ix] {
+                    Row::Permission { answer: shown, options, .. } => *shown = Some(answer_label(&answer, options).into()),
+                    Row::Question { answer: shown, .. } => *shown = Some(answer_label(&answer, &[]).into()),
+                    _ => {}
                 }
                 self.remeasure(ix, cx);
             }
@@ -1185,9 +1187,13 @@ fn is_document(path: &Path) -> bool {
     meta.is_file() && DOCUMENTS.contains(&extension.as_str())
 }
 
-fn answer_label(answer: &Value) -> String {
+/// The picked option's name, which Codex's ids such as `acceptForSession` need; its id when the agent named none.
+fn answer_label(answer: &Value, options: &[PermissionOption]) -> String {
     if let Some(option) = answer["outcome"]["optionId"].as_str() {
-        return option.replace('_', " ");
+        return match options.iter().find(|offered| offered.id == option) {
+            Some(offered) if !offered.name.is_empty() => offered.name.clone(),
+            _ => option.replace('_', " "),
+        };
     }
     match (answer["outcome"]["outcome"].as_str(), answer["action"].as_str()) {
         (Some("cancelled"), _) | (_, Some("cancel")) => "cancelled".into(),
@@ -1280,7 +1286,7 @@ mod tests {
     use gpui_kit::{AppContext as _, TestAppContext, px, size};
     use serde_json::json;
 
-    use super::{Mention, Row, ThreadView, diff_lines, is_document, mentions, single_choice};
+    use super::{Mention, Row, ThreadView, answer_label, diff_lines, is_document, mentions, single_choice};
     use crate::event::{Event, Record};
     use crate::session::Session;
     use crate::store::{Store, ToolCalls};
@@ -1306,6 +1312,14 @@ mod tests {
         log.append(&records).unwrap();
         store.save_session(meta.clone()).unwrap();
         (Rc::new(RefCell::new(store)), meta)
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_answered_permission_shows_the_name_of_the_picked_option() {
+        let options = [crate::event::PermissionOption { id: "acceptForSession".into(), name: "Allow this command for the session".into(), kind: "allow_always".into() }];
+        let picked = |id: &str| json!({"outcome": {"outcome": "selected", "optionId": id}});
+        assert_eq!(answer_label(&picked("acceptForSession"), &options), "Allow this command for the session");
+        assert_eq!(answer_label(&picked("allow_once"), &options), "allow once");
     }
 
     #[gpui_kit::test]

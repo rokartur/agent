@@ -1,6 +1,7 @@
 //! `enum Agent` and its functions; each adapter turns its process's output into `Event`s.
 
 pub mod acp;
+pub mod codex;
 pub mod rpc;
 
 use serde_json::Value;
@@ -9,10 +10,14 @@ use crate::event::{ConfigOption, Event, Tokens};
 
 pub enum Agent {
     Acp(acp::Acp),
+    Codex(codex::Codex),
 }
 
 /// Starts `command` in `cwd`, resuming the agent's own session `resume` when it is not empty.
 pub async fn start(command: &[String], cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Agent, String> {
+    if speaks_codex(command) {
+        return codex::start(command, cwd, resume, events).await.map(Agent::Codex);
+    }
     acp::start(command, cwd, resume, events).await.map(Agent::Acp)
 }
 
@@ -20,31 +25,37 @@ impl Agent {
     pub async fn prompt(&self, blocks: Vec<Value>) -> Result<(String, Option<Tokens>), String> {
         match self {
             Agent::Acp(acp) => acp.prompt(blocks).await,
+            Agent::Codex(codex) => codex.prompt(blocks).await,
         }
     }
 
     pub fn cancel(&self) -> Result<(), String> {
         match self {
             Agent::Acp(acp) => acp.cancel(),
+            Agent::Codex(codex) => codex.cancel(),
         }
     }
 
-    /// Answers the agent's permission request or question `request` with the JSON-RPC result `answer`.
+    /// Answers the agent's permission request or question `request` with `answer`, shaped as ACP's result; an
+    /// adapter of another protocol translates it.
     pub fn answer(&self, request: &Value, answer: Value) -> Result<(), String> {
         match self {
             Agent::Acp(acp) => acp.answer(request, answer),
+            Agent::Codex(codex) => codex.answer(request, answer),
         }
     }
 
     pub async fn set_option(&self, option: &ConfigOption, value: &str) -> Result<Vec<ConfigOption>, String> {
         match self {
             Agent::Acp(acp) => acp.set_option(option, value).await,
+            Agent::Codex(codex) => codex.set_option(option, value),
         }
     }
 
     pub fn close(&self) {
         match self {
             Agent::Acp(acp) => acp.close(),
+            Agent::Codex(codex) => codex.close(),
         }
     }
 
@@ -52,6 +63,122 @@ impl Agent {
     pub fn pid(&self) -> u32 {
         match self {
             Agent::Acp(acp) => acp.pid(),
+            Agent::Codex(codex) => codex.pid(),
+        }
+    }
+}
+
+/// The session drops its agent when a turn fails or the session closes; its process goes with it.
+impl Drop for Agent {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_string()
+}
+
+/// `codex app-server` however it is launched: directly, through `npx` or `env`.
+pub fn speaks_codex(command: &[String]) -> bool {
+    command.iter().any(|arg| arg == "app-server")
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A shell named `name` that writes its pid to `pid`, runs `script`, and then sleeps whatever its input does.
+    fn fake_agent(pid: &std::path::Path, name: &str, script: &str) -> Vec<String> {
+        let script = format!(r#"echo $$ > "$1"; {script} exec sleep 60"#);
+        let _ = std::fs::remove_file(pid);
+        ["sh", "-c", script.as_str(), name, pid.to_str().unwrap()].map(String::from).into()
+    }
+
+    fn alive(pid: &std::path::Path) -> bool {
+        let written = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !std::fs::read_to_string(pid).is_ok_and(|written| written.ends_with('\n')) {
+            assert!(std::time::Instant::now() < written, "{} was never written", pid.display());
+            std::thread::yield_now();
+        }
+        let pid = std::fs::read_to_string(pid).unwrap();
+        std::process::Command::new("kill").args(["-0", pid.trim()]).output().unwrap().status.success()
+    }
+
+    /// The process `pid` names ends within 5 s: `Rpc::kill` ends the group on a thread of its own.
+    fn ends(pid: &std::path::Path) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while alive(pid) {
+            if std::time::Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        true
+    }
+
+    #[test]
+    fn a_dropped_agent_takes_its_process_with_it() {
+        let pid = std::env::temp_dir().join(format!("ade-agent-drop-{}", std::process::id()));
+        let agent = Agent::Codex(codex::idle(&fake_agent(&pid, "app-server", "")));
+        assert!(alive(&pid));
+        drop(agent);
+        assert!(ends(&pid));
+        let _ = std::fs::remove_file(&pid);
+    }
+
+    #[test]
+    fn a_closed_agent_takes_what_it_started_with_it() {
+        let pid = std::env::temp_dir().join(format!("ade-agent-group-{}", std::process::id()));
+        let grandchild = pid.with_extension("grandchild");
+        let _ = std::fs::remove_file(&grandchild);
+        // Both ignore SIGTERM, so only the SIGKILL 300 ms later ends them, after close returned.
+        let agent = Agent::Codex(codex::idle(&fake_agent(&pid, "app-server", r#"trap '' TERM; sleep 60 & echo $! > "$1.grandchild";"#)));
+        assert!(alive(&pid) && alive(&grandchild));
+        let closed = std::time::Instant::now();
+        agent.close();
+        assert!(closed.elapsed() < std::time::Duration::from_millis(100), "close waited {:?} for the agent", closed.elapsed());
+        assert!(ends(&pid));
+        assert!(ends(&grandchild), "the agent's child outlives it");
+        let _ = std::fs::remove_file(&pid);
+        let _ = std::fs::remove_file(&grandchild);
+    }
+
+    #[test]
+    fn a_start_that_fails_after_spawn_kills_the_process() {
+        for name in ["app-server", "acp"] {
+            let pid = std::env::temp_dir().join(format!("ade-agent-failed-{name}-{}", std::process::id()));
+            let (events, _) = async_channel::unbounded();
+            let refuse = r#"read line; echo '{"id":1,"error":{"code":-1,"message":"no"}}';"#;
+            let started = block_on(start(&fake_agent(&pid, name, refuse), ".", "", events));
+            assert!(started.is_err(), "{name}");
+            assert!(ends(&pid), "{name} still runs");
+            let _ = std::fs::remove_file(&pid);
+        }
+    }
+
+    #[test]
+    fn codex_is_routed_by_its_app_server_argument() {
+        let command = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
+        assert!(speaks_codex(&command("npx @openai/codex app-server")) && speaks_codex(&command("/opt/bin/codex app-server")));
+        assert!(!speaks_codex(&command("agent acp")) && !speaks_codex(&command("codex exec")));
+    }
+
+    pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        struct Unpark(std::thread::Thread);
+        impl std::task::Wake for Unpark {
+            fn wake(self: std::sync::Arc<Self>) {
+                self.0.unpark();
+            }
+        }
+        let waker = std::sync::Arc::new(Unpark(std::thread::current())).into();
+        let mut context = std::task::Context::from_waker(&waker);
+        let mut future = std::pin::pin!(future);
+        loop {
+            if let std::task::Poll::Ready(output) = future.as_mut().poll(&mut context) {
+                return output;
+            }
+            std::thread::park();
         }
     }
 }
