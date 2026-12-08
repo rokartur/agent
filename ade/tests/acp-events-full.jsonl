@@ -1,0 +1,93 @@
+{"type":"commands","commands":[{"name":"skill:handoff","description":"Compact the current conversation into a handoff document for another agent to pick up.","hint":"What will the next session be used for?"},{"name":"skill:review","description":"Deep three-axis code review (production, spec, simplicity) with parallel axis reviewers and a REVIEW.md verdict. Use when asked to review a diff, branch or PR.","hint":"what to do"},{"name":"deep-research","description":"Research a question across many web sources, cross-check every claim, and return a cited report","hint":"input"}]}
+{"type":"notice","text":"MCP server iconly: The server asks for a login: open /mcp in the interactive agent and press l on this server."}
+{"type":"notice","text":"MCP server vexdock: The server asks for a login: open /mcp in the interactive agent and press l on this server."}
+{"type":"commands","commands":[{"name":"skill:handoff","description":"Compact the current conversation into a handoff document for another agent to pick up.","hint":"What will the next session be used for?"},{"name":"skill:review","description":"Deep three-axis code review (production, spec, simplicity) with parallel axis reviewers and a REVIEW.md verdict. Use when asked to review a diff, branch or PR.","hint":"what to do"},{"name":"deep-research","description":"Research a question across many web sources, cross-check every claim, and return a cited report","hint":"input"}]}
+{"type":"thought","text":"I"}
+{"type":"thought","text":" need to load"}
+{"type":"thought","text":" the Todo and AskU"}
+{"type":"thought","text":"serQuestion tools first"}
+{"type":"thought","text":", since they're deferred and"}
+{"type":"thought","text":" have"}
+{"type":"thought","text":" to be f"}
+{"type":"thought","text":"etched before I"}
+{"type":"thought","text":" can call them."}
+{"type":"thought","text":" Step "}
+{"type":"thought","text":"1 is"}
+{"type":"thought","text":" the one that needs Todo"}
+{"type":"thought","text":", so I'll"}
+{"type":"thought","text":" search for that now"}
+{"type":"thought","text":"."}
+{"type":"thought","text":"\n\n"}
+{"type":"thought","text":"I'm we"}
+{"type":"thought","text":"ighing wh"}
+{"type":"thought","text":"ether to answ"}
+{"type":"thought","text":"er in Polish or"}
+{"type":"thought","text":" just"}
+{"type":"thought","text":" the"}
+{"type":"thought","text":" word"}
+{"type":"thought","text":" \"done\""}
+{"type":"thought","text":" the"}
+{"type":"thought","text":" user asked for, and"}
+{"type":"thought","text":" I"}
+{"type":"thought","text":"'m leaning toward the"}
+{"type":"thought","text":" system's Polish requ"}
+{"type":"thought","text":"irement, so I'd"}
+{"type":"thought","text":" re"}
+{"type":"thought","text":"ply \"gotowe.\""}
+{"type":"thought","text":" Next"}
+{"type":"thought","text":", I'll start"}
+{"type":"thought","text":" with the"}
+{"type":"thought","text":" tool search."}
+{"type":"thought","text":"\n\n"}
+{"type":"usage","used":17762,"size":200000,"cost":0.0031599049999999997}
+{"type":"tool_call","id":"toolu_01CopaYtCMguFfNEeqbDuLeP","title":"Todo {\"action\":\"create\",\"subject\":\"edit a.txt\"}","kind":"other","status":"in_progress","input":{"action":"create","subject":"edit a.txt"},"content":[],"locations":[]}
+{"type":"tool_update","id":"toolu_01CopaYtCMguFfNEeqbDuLeP","status":"completed","title":null,"content":[{"content":{"text":"Created #1: edit a.txt (pending)","type":"text"},"type":"content"}],"output":null}
+{"type":"plan","entries":[{"content":"edit a.txt","status":"pending"}]}
+{"type":"tool_call","id":"toolu_01RqdTAo9nSxf81NeF84EG2f","title":"Read {\"file_path\":\"/tmp/ade-acp-rec/a.txt\"}","kind":"read","status":"in_progress","input":{"file_path":"/tmp/ade-acp-rec/a.txt"},"content":[],"locations":[{"line":null,"path":"/tmp/ade-acp-rec/a.txt"}]}
+{"type":"tool_update","id":"toolu_01RqdTAo9nSxf81NeF84EG2f","status":"completed","title":null,"content":[{"content":{"text":"ccYa│one\nHTVm│two","type":"text"},"type":"content"}],"output":null}
+{"type":"usage","used":22314,"size":200000,"cost":0.00348681}
+{"type":"tool_call","id":"toolu_01XpF9ykvjCrnGDPrA4k81WJ","title":"Edit {\"file_path\":\"/tmp/ade-acp-rec/a.txt\",\"new_string\":\"uno\",\"old_string\":\"one\"}","kind":"edit","status":"in_progress","input":{"file_path":"/tmp/ade-acp-rec/a.txt","new_string":"uno","old_string":"one"},"content":[],"locations":[{"line":null,"path":"/tmp/ade-acp-rec/a.txt"}]}
+{"type":"permission","request":"permission-51243-toolu_01XpF9ykvjCrnGDPrA4k81WJ","title":"Would you like to make the following edit? Edit in /tmp/ade-acp-rec/a.txt","options":[{"id":"allow_once","name":"Allow once","kind":"allow_once"},{"id":"allow_always","name":"Allow for this session","kind":"allow_always"},{"id":"reject_once","name":"Reject","kind":"reject_once"}],"tool":{"kind":"edit","locations":[{"line":null,"path":"/tmp/ade-acp-rec/a.txt"}],"name":"Edit","rawInput":{"file_path":"/tmp/ade-acp-rec/a.txt","new_string":"uno","old_string":"one"},"status":"in_progress","title":"Would you like to make the following edit? Edit in /tmp/ade-acp-rec/a.txt","toolCallId":"toolu_01XpF9ykvjCrnGDPrA4k81WJ"}}
+{"type":"tool_update","id":"toolu_01XpF9ykvjCrnGDPrA4k81WJ","status":null,"title":"Edit {\"file_path\":\"/tmp/ade-acp-rec/a.txt\",\"new_string\":\"uno\",\"old_string\":\"one\"}","content":null,"output":null}
+{"type":"tool_update","id":"toolu_01XpF9ykvjCrnGDPrA4k81WJ","status":"completed","title":null,"content":[{"newText":"uno\ntwo\n","oldText":"one\ntwo\n","path":"/tmp/ade-acp-rec/a.txt","type":"diff"},{"content":{"text":"-ccYa│one\n+otYu│uno\n HTVm│two","type":"text"},"type":"content"}],"output":null}
+{"type":"tool_call","id":"toolu_013Rs51WygePDQRk6UtXy5TK","title":"Bash {\"command\":\"echo hi\"}","kind":"execute","status":"in_progress","input":{"command":"echo hi"},"content":[],"locations":[]}
+{"type":"permission","request":"permission-51243-toolu_013Rs51WygePDQRk6UtXy5TK","title":"Would you like to run the following command? echo hi","options":[{"id":"allow_once","name":"Allow once","kind":"allow_once"},{"id":"allow_always","name":"Allow for this session","kind":"allow_always"},{"id":"reject_once","name":"Reject","kind":"reject_once"}],"tool":{"kind":"execute","locations":[],"name":"Bash","rawInput":{"command":"echo hi"},"status":"in_progress","title":"Would you like to run the following command? echo hi","toolCallId":"toolu_013Rs51WygePDQRk6UtXy5TK"}}
+{"type":"tool_update","id":"toolu_013Rs51WygePDQRk6UtXy5TK","status":null,"title":"Bash {\"command\":\"echo hi\"}","content":null,"output":null}
+{"type":"tool_update","id":"toolu_013Rs51WygePDQRk6UtXy5TK","status":"completed","title":null,"content":[{"content":{"text":"hi\n","type":"text"},"type":"content"}],"output":null}
+{"type":"usage","used":22603,"size":200000,"cost":0.00384228}
+{"type":"tool_call","id":"toolu_01DrRuB5eyPFnoXWBBoSBedM","title":"Todo {\"action\":\"update\",\"status\":\"completed\",\"taskId\":1}","kind":"other","status":"in_progress","input":{"action":"update","status":"completed","taskId":1},"content":[],"locations":[]}
+{"type":"tool_update","id":"toolu_01DrRuB5eyPFnoXWBBoSBedM","status":"completed","title":null,"content":[{"content":{"text":"Updated #1 (pending → completed)","type":"text"},"type":"content"}],"output":null}
+{"type":"plan","entries":[{"content":"edit a.txt","status":"completed"}]}
+{"type":"tool_call","id":"toolu_01RwTZMpvoLSYgX3JhsFr9na","title":"AskUserQuestion {\"questions\":[{\"header\":\"Continue\",\"multiSelect\":false,\"options\":[{\"description\":\"Continue\",\"label\":\"Yes\"},{\"description\":\"Stop here\",\"label\":\"No\"}],\"question\":…","kind":"other","status":"in_progress","input":{"questions":[{"header":"Continue","multiSelect":false,"options":[{"description":"Continue","label":"Yes"},{"description":"Stop here","label":"No"}],"question":"Continue?"}]},"content":[],"locations":[]}
+{"type":"question","request":"elicitation-51243-1796743233153","message":"Continue?","schema":{"properties":{"q0":{"description":"Continue?","oneOf":[{"const":"Yes","description":"Continue","title":"Yes"},{"const":"No","description":"Stop here","title":"No"}],"title":"Continue","type":"string"},"q0_typed":{"title":"Type something.","type":"string"}},"type":"object"}}
+{"type":"tool_update","id":"toolu_01RwTZMpvoLSYgX3JhsFr9na","status":"completed","title":null,"content":[{"content":{"text":"User has answered your questions: \"Continue?\"=\"Yes\". You can now continue with the user's answers in mind.","type":"text"},"type":"content"}],"output":null}
+{"type":"agent_text","text":"gotowe"}
+{"type":"usage","used":22722,"size":200000,"cost":0.00410942}
+{"type":"title","title":"ade-acp-rec｜Edit a.txt: replace one with uno"}
+{"type":"commands","commands":[{"name":"skill:handoff","description":"Compact the current conversation into a handoff document for another agent to pick up.","hint":"What will the next session be used for?"},{"name":"skill:review","description":"Deep three-axis code review (production, spec, simplicity) with parallel axis reviewers and a REVIEW.md verdict. Use when asked to review a diff, branch or PR.","hint":"what to do"},{"name":"deep-research","description":"Research a question across many web sources, cross-check every claim, and return a cited report","hint":"input"}]}
+{"type":"usage","used":0,"size":200000,"cost":0.00410942}
+{"type":"notice","text":"Operation aborted"}
+{"type":"user","text":"Do these steps in order, each with its tool, without asking anything else: 1) Todo create a task 'edit a.txt'. 2) Read a.txt. 3) Edit a.txt replacing 'one' with 'uno'. 4) Bash: echo hi. 5) Todo update task 1 to completed. 6) AskUserQuestion: ask 'Continue?' with options Yes and No. 7) Reply with the single word done.\n\n<file uri=\"file:///tmp/ade-acp-rec/notes.md\">\n# notes\n</file>\n\n@file:///tmp/ade-acp-rec/a.txt","attachments":[]}
+{"type":"thought","text":"I need to load the Todo and AskUserQuestion tools first, since they're deferred and have to be fetched before I can call them. Step 1 is the one that needs Todo, so I'll search for that now.\n\nI'm weighing whether to answer in Polish or just the word \"done\" the user asked for, and I'm leaning toward the system's Polish requirement, so I'd reply \"gotowe.\" Next, I'll start with the tool search.\n\n"}
+{"type":"tool_call","id":"toolu_01CopaYtCMguFfNEeqbDuLeP","title":"Todo {\"action\":\"create\",\"subject\":\"edit a.txt\"}","kind":"other","status":"in_progress","input":{"action":"create","subject":"edit a.txt"},"content":[],"locations":[]}
+{"type":"tool_call","id":"toolu_01RqdTAo9nSxf81NeF84EG2f","title":"Read {\"file_path\":\"/tmp/ade-acp-rec/a.txt\"}","kind":"read","status":"in_progress","input":{"file_path":"/tmp/ade-acp-rec/a.txt"},"content":[],"locations":[{"line":null,"path":"/tmp/ade-acp-rec/a.txt"}]}
+{"type":"tool_update","id":"toolu_01CopaYtCMguFfNEeqbDuLeP","status":"completed","title":null,"content":[{"content":{"text":"Created #1: edit a.txt (pending)","type":"text"},"type":"content"}],"output":null}
+{"type":"plan","entries":[{"content":"edit a.txt","status":"completed"}]}
+{"type":"tool_update","id":"toolu_01RqdTAo9nSxf81NeF84EG2f","status":"completed","title":null,"content":[{"content":{"text":"ccYa│one\nHTVm│two","type":"text"},"type":"content"}],"output":null}
+{"type":"tool_call","id":"toolu_01XpF9ykvjCrnGDPrA4k81WJ","title":"Edit {\"file_path\":\"/tmp/ade-acp-rec/a.txt\",\"new_string\":\"uno\",\"old_string\":\"one\"}","kind":"edit","status":"in_progress","input":{"file_path":"/tmp/ade-acp-rec/a.txt","new_string":"uno","old_string":"one"},"content":[],"locations":[{"line":null,"path":"/tmp/ade-acp-rec/a.txt"}]}
+{"type":"tool_call","id":"toolu_013Rs51WygePDQRk6UtXy5TK","title":"Bash {\"command\":\"echo hi\"}","kind":"execute","status":"in_progress","input":{"command":"echo hi"},"content":[],"locations":[]}
+{"type":"tool_update","id":"toolu_01XpF9ykvjCrnGDPrA4k81WJ","status":"completed","title":null,"content":[{"content":{"text":"-ccYa│one\n+otYu│uno\n HTVm│two","type":"text"},"type":"content"}],"output":null}
+{"type":"tool_update","id":"toolu_013Rs51WygePDQRk6UtXy5TK","status":"completed","title":null,"content":[{"content":{"text":"hi\n","type":"text"},"type":"content"}],"output":null}
+{"type":"tool_call","id":"toolu_01DrRuB5eyPFnoXWBBoSBedM","title":"Todo {\"action\":\"update\",\"status\":\"completed\",\"taskId\":1}","kind":"other","status":"in_progress","input":{"action":"update","status":"completed","taskId":1},"content":[],"locations":[]}
+{"type":"tool_call","id":"toolu_01RwTZMpvoLSYgX3JhsFr9na","title":"AskUserQuestion {\"questions\":[{\"header\":\"Continue\",\"multiSelect\":false,\"options\":[{\"description\":\"Continue\",\"label\":\"Yes\"},{\"description\":\"Stop here\",\"label\":\"No\"}],\"question\":…","kind":"other","status":"in_progress","input":{"questions":[{"header":"Continue","multiSelect":false,"options":[{"description":"Continue","label":"Yes"},{"description":"Stop here","label":"No"}],"question":"Continue?"}]},"content":[],"locations":[]}
+{"type":"tool_update","id":"toolu_01DrRuB5eyPFnoXWBBoSBedM","status":"completed","title":null,"content":[{"content":{"text":"Updated #1 (pending → completed)","type":"text"},"type":"content"}],"output":null}
+{"type":"plan","entries":[{"content":"edit a.txt","status":"completed"}]}
+{"type":"tool_update","id":"toolu_01RwTZMpvoLSYgX3JhsFr9na","status":"completed","title":null,"content":[{"content":{"text":"User has answered your questions: \"Continue?\"=\"Yes\". You can now continue with the user's answers in mind.","type":"text"},"type":"content"}],"output":null}
+{"type":"agent_text","text":"gotowe"}
+{"type":"user","text":"Count slowly from 1 to 200, one number per line.","attachments":[]}
+{"type":"commands","commands":[{"name":"skill:handoff","description":"Compact the current conversation into a handoff document for another agent to pick up.","hint":"What will the next session be used for?"},{"name":"skill:review","description":"Deep three-axis code review (production, spec, simplicity) with parallel axis reviewers and a REVIEW.md verdict. Use when asked to review a diff, branch or PR.","hint":"what to do"},{"name":"deep-research","description":"Research a question across many web sources, cross-check every claim, and return a cited report","hint":"input"}]}
+{"type":"notice","text":"MCP server iconly: The server asks for a login: open /mcp in the interactive agent and press l on this server."}
+{"type":"notice","text":"MCP server vexdock: The server asks for a login: open /mcp in the interactive agent and press l on this server."}
+{"type":"commands","commands":[{"name":"skill:handoff","description":"Compact the current conversation into a handoff document for another agent to pick up.","hint":"What will the next session be used for?"},{"name":"skill:review","description":"Deep three-axis code review (production, spec, simplicity) with parallel axis reviewers and a REVIEW.md verdict. Use when asked to review a diff, branch or PR.","hint":"what to do"},{"name":"deep-research","description":"Research a question across many web sources, cross-check every claim, and return a cited report","hint":"input"}]}
+{"type":"notice","text":"MCP server iconly: The server asks for a login: open /mcp in the interactive agent and press l on this server."}
+{"type":"notice","text":"MCP server vexdock: The server asks for a login: open /mcp in the interactive agent and press l on this server."}

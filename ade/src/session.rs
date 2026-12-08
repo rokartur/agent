@@ -257,6 +257,7 @@ impl Session {
 
     /// Stops the agent and starts it again on its stored session, so an updated agent takes over.
     pub fn restart_agent(&mut self, cx: &mut Context<Session>) {
+        self.cancel_requests(cx);
         if let Some(agent) = self.agent.take() {
             agent.close();
         }
@@ -384,6 +385,7 @@ impl Session {
     fn note(&mut self, event: &Event) {
         match event {
             Event::Config { options } => self.config = options.clone(),
+            Event::Mode { id } => self.config = event::with_mode(&self.config, id),
             Event::Commands { commands } => self.commands = commands.clone(),
             Event::Usage { used, size, cost } => {
                 self.usage = Some((*used, *size));
@@ -480,6 +482,16 @@ impl Session {
 
     /// Cancels the turn; the agent's open requests are answered as cancelled first, as ACP asks.
     pub fn cancel(&mut self, cx: &mut Context<Session>) {
+        self.cancel_requests(cx);
+        if let Some(agent) = &self.agent
+            && let Err(error) = agent.cancel()
+        {
+            self.push(vec![Event::Error { text: error }], cx);
+        }
+    }
+
+    /// Answers the agent's open permission requests and questions as cancelled, as ACP asks before a cancel or a close.
+    fn cancel_requests(&mut self, cx: &mut Context<Session>) {
         while let Some(open) = self.needs_you().cloned() {
             let (request, answer) = match open {
                 Event::Permission { request, .. } => (request, json!({"outcome": {"outcome": "cancelled"}})),
@@ -487,11 +499,6 @@ impl Session {
                 _ => unreachable!("needs_you returns requests only"),
             };
             self.answer(request, answer, cx);
-        }
-        if let Some(agent) = &self.agent
-            && let Err(error) = agent.cancel()
-        {
-            self.push(vec![Event::Error { text: error }], cx);
         }
     }
 
@@ -542,11 +549,12 @@ impl Session {
         }
     }
 
-    pub fn close(&mut self) {
-        if let Some(agent) = self.agent.take() {
-            agent.close();
-        }
+    /// Ends the agent; the handle ends with its process, so a quit can wait for it.
+    pub fn close(&mut self, cx: &mut Context<Session>) -> Option<std::thread::JoinHandle<()>> {
+        self.cancel_requests(cx);
+        let closing = self.agent.take().map(|agent| agent.close());
         let _ = self.log.sync();
+        closing
     }
 }
 
@@ -666,6 +674,29 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn close_cancels_open_requests_and_its_handle_ends_with_the_agent(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        cx.executor().allow_parking();
+        let root = std::env::temp_dir().join(format!("ade-close-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta(&std::env::temp_dir().to_string_lossy(), crate::fake::command());
+        let session = cx.new(|cx| Session::open(store, meta, cx).unwrap());
+        session.update(cx, |session, cx| session.send("hold".into(), Vec::new(), cx));
+        wait_until(cx, &session, |session| session.agent.is_some());
+        let pid = cx.update(|cx| session.read(cx).agent.as_ref().unwrap().pid()) as i32;
+        let permission = Event::Permission { request: json!("p1"), title: "Run ls?".into(), options: Vec::new(), tool: Value::Null };
+        session.update(cx, |session, cx| session.push(vec![permission], cx));
+
+        let closing = session.update(cx, |session, cx| session.close(cx)).expect("the agent ran");
+        closing.join().unwrap();
+
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "the agent is gone once the handle ends");
+        let cancelled = Event::Answered { request: json!("p1"), answer: json!({"outcome": {"outcome": "cancelled"}}) };
+        cx.update(|cx| assert!(session.read(cx).records.iter().any(|record| record.event == cancelled)));
+    }
+
+    #[gpui_kit::test]
     fn a_hibernated_session_releases_its_agent_and_resumes_the_same_agent_session(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::AppContext as _;
         cx.executor().allow_parking();
@@ -707,6 +738,6 @@ mod tests {
             assert_eq!((started[1].0, started[1].1), (started[0].0, true));
             assert!(!session.meta.asleep);
         });
-        session.update(cx, |session, _| session.close());
+        session.update(cx, |session, cx| session.close(cx));
     }
 }

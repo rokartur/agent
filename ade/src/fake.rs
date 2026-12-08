@@ -1,6 +1,7 @@
 //! A stand-in ACP agent for the benches and tests: `ade --fake-agent`. It streams `ADE_FAKE_CHUNKS` text chunks
 //! (default 3) at `ADE_FAKE_RATE` per second (default 200) for each prompt, and holds a prompt whose text is `hold`
-//! until it is cancelled. `session/resume` keeps the session id it was given.
+//! until it is cancelled. `session/resume` keeps the session id it was given; `session/load` replays one prompt, `hello`.
+//! Each prompt is echoed back as a `user_message_chunk`, as some agents do.
 
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,9 +20,18 @@ pub fn run() {
         let id = message["id"].clone();
         let params = &message["params"];
         let result = match message["method"].as_str().unwrap_or_default() {
-            "initialize" => json!({"protocolVersion": 1, "agentInfo": {"name": "fake", "version": "0.0.0"}}),
+            "initialize" => json!({
+                "protocolVersion": 1,
+                "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}, "close": {}}},
+                "agentInfo": {"name": "fake", "version": "0.0.0"},
+            }),
             "session/new" => json!({"sessionId": format!("fake-{}", std::process::id())}),
             "session/resume" => json!({"sessionId": params["sessionId"]}),
+            "session/load" => {
+                let update = json!({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "hello"}});
+                write(&out, &json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": params["sessionId"], "update": update}}));
+                json!({})
+            }
             "session/cancel" => {
                 cancelled.store(true, Ordering::Relaxed);
                 continue;
@@ -30,6 +40,8 @@ pub fn run() {
                 let hold = params["prompt"][0]["text"] == "hold";
                 let (out, cancelled, session) = (out.clone(), cancelled.clone(), params["sessionId"].clone());
                 cancelled.store(false, Ordering::Relaxed);
+                let echo = json!({"sessionUpdate": "user_message_chunk", "content": params["prompt"][0]});
+                write(&out, &json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": echo}}));
                 std::thread::spawn(move || {
                     let mut sent = 0;
                     while !cancelled.load(Ordering::Relaxed) && (hold || sent < chunks) {

@@ -445,7 +445,7 @@ impl Composer {
             commands
                 .map(|command| {
                     let text = format!("/{}", command.name);
-                    MenuItem { label: format!("{text}  {}", command.description), chip: text.clone(), id: text.clone(), text, model: None }
+                    MenuItem { label: menu_label(&text, command), chip: text.clone(), id: text.clone(), text, model: None }
                 })
                 .collect()
         } else if let Some(query) = token.strip_prefix('$').filter(|_| start == 0) {
@@ -455,7 +455,7 @@ impl Composer {
                 .take(MENU_ROWS)
                 .map(|(skill, command)| {
                     let text = format!("/{}", command.name);
-                    MenuItem { label: format!("${skill}  {}", command.description), chip: format!("${skill}"), id: text.clone(), text, model: None }
+                    MenuItem { label: menu_label(&format!("${skill}"), command), chip: format!("${skill}"), id: text.clone(), text, model: None }
                 })
                 .collect()
         } else {
@@ -1026,6 +1026,14 @@ fn without_model_chips(text: &str, chips: &[InlineTokenSpan]) -> String {
     kept
 }
 
+/// A command's name, the input it takes and what it does.
+fn menu_label(name: &str, command: &crate::event::Command) -> String {
+    if command.hint.is_empty() {
+        return format!("{name}  {}", command.description);
+    }
+    format!("{name} <{}>  {}", command.hint, command.description)
+}
+
 /// The version in `agent --version` output such as `agent 0.1.121`: its last word, when that starts with a digit.
 fn model_mark(name: &str, value: &str) -> Option<&'static str> {
     let text = format!("{name} {value}").to_lowercase();
@@ -1184,6 +1192,14 @@ mod tests {
             .with_token(13..22, InlineToken::new("src/a.rs", "@src/a.rs"))
             .unwrap();
         assert_eq!(without_model_chips(content.text(), content.tokens()), "use  on @src/a.rs");
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_command_with_input_shows_its_hint_in_the_menu() {
+        let command = crate::event::Command { name: "skill:ponytail".into(), description: "Terse.".into(), hint: "[lite|full]".into() };
+        assert_eq!(menu_label("/skill:ponytail", &command), "/skill:ponytail <[lite|full]>  Terse.");
+        let bare = crate::event::Command { hint: String::new(), ..command };
+        assert_eq!(menu_label("$ponytail", &bare), "$ponytail  Terse.");
     }
 
     #[::core::prelude::v1::test]

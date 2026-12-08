@@ -225,7 +225,9 @@ impl Ade {
             }
         }
         if let Some(at) = self.sessions.iter().position(|session| session.read(cx).meta.id == id) {
-            self.sessions.remove(at).update(cx, |session, _| session.close());
+            self.sessions.remove(at).update(cx, |session, cx| {
+                session.close(cx);
+            });
         }
         if let Err(error) = self.store.borrow_mut().delete_session(id) {
             eprintln!("ade: {error}");
@@ -651,12 +653,14 @@ fn main() {
             ade.update(cx, |ade, cx| ade.resume(cut_off, cx));
             let closing = ade.downgrade();
             cx.on_app_quit(move |cx| {
-                let _ = closing.update(cx, |ade, cx| {
+                let closing = closing.update(cx, |ade, cx| {
                     ade.hide_current(cx);
-                    for session in &ade.sessions {
-                        session.update(cx, |session, _| session.close());
-                    }
+                    ade.sessions.iter().filter_map(|session| session.update(cx, |session, cx| session.close(cx))).collect::<Vec<_>>()
                 });
+                // An agent that ignores session/close and the closed stdin would outlive the app; each wait ends by CLOSE_GRACE.
+                for agent in closing.into_iter().flatten() {
+                    let _ = agent.join();
+                }
                 async {}
             })
             .detach();
