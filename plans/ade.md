@@ -81,6 +81,21 @@ The cause was reads, not notifies: gpui-fast draws a view again when any entity 
 
 Two idle costs found on the way: the kit's caret blinks forever by default, 2 redraws a second while the composer has focus, so ADE stops it after 10 s without input (`ui/theme.rs`); and the kit fades streamed text in over 10 s after its last chunk, redrawing the thread, so the bench settles 12 s before it measures idle.
 
+### M2, closed 2026-12-08
+
+`scripts/bench.sh` on `main` (020c8ff), Studio, 4 rounds in the order A B, B A, A B, B A; each round 5 starts, one frame bench and one stream bench. Medians, range in brackets. The load average fell from 26 to 12 over the two runs, so the A/A row is the noise floor at that load.
+
+| Run | Side | Start | Frame p95 | Stream CPU | Stream p95 | Peak RSS | Idle / 60 s | Hidden / 60 s |
+| :- | :- | -: | -: | -: | -: | -: | -: | -: |
+| A/A | A | 157 ms (142 to 836) | 1.04 ms | 2.65 s | 5.46 ms | 113.5 MB | 0.005 s (0.003 to 0.846) | 0.004 s |
+| A/A | B | 262 ms (157 to 685) | 1.22 ms | 2.69 s | 5.56 ms | 112.3 MB | 0.004 s | 0.003 s |
+| retention | on | 159 ms (146 to 498) | 1.06 ms | 2.48 s | 5.08 ms | 119.6 MB | 0.012 s (0.006 to 2.880) | 0.004 s |
+| retention | off | 154 ms (135 to 520) | 0.91 ms | 2.85 s | 5.49 ms | 103.4 MB | 0.007 s | 0.004 s |
+
+The A/A sides differ by 1% in stream CPU and 2% in stream p95; retention off costs 15% more stream CPU and 8% more p95, so the M2 check passes and retention stays on. The frame bench forces full frames (`Window::refresh`), so retention cannot help it. Stream p95 and RSS now have budgets of the measured value plus 10% (see "Budgets"). Start meets 175 ms in the median at a load of 12; at 26 it does not, so read start only against an A/A run.
+
+Idle CPU has rare outliers with retention on: 3 of 24 plain `--bench-streams` runs measured 0.6 to 3.5 s per 60 s, mostly user time in ADE (up to 0.57 s and 800 page faults in the 10 s window), while the other 21 stay at 0.005 to 0.022 s. Not the cause: auto titles (bench sessions have titles, so none starts) and the paced reveal (it drains in under a second). Activating Finder in the idle window left 3 runs at 0.008 to 0.011 s, though the script did not confirm that ADE lost focus. Two `sample` runs during the idle window caught no busy thread, so the work is shorter than the sampling gap. Open: catch it with a per-frame log of which views render.
+
 ### The parts added to the window
 
 Probe: a command-line binary that links one part at a time; the cost is the difference to the empty binary (0.289 MB). Source in `~/.cache/ade-probe2`.
@@ -130,12 +145,12 @@ Each one is a check that fails in CI or in a bench.
 | Process start to first frame | 175 ms on M1 Max (measured 147 to 159 ms in M0) | `ade --bench-start` prints the milliseconds and exits |
 | Open a stored thread of 2,000 events, click to painted | one frame, 8.3 ms | store bench plus the frame bench |
 | CPU with every session idle | under 0.1 s of CPU time per 60 s | `ps -o time=` before and after |
-| Frame time while 8 sessions stream, p95 | 8.3 ms | replay bench, see M2 |
+| Frame time while 8 sessions stream, p95 | 6.1 ms (measured 5.1 to 5.6 ms in M2) | `scripts/bench.sh`, median over its rounds |
 | Frame time while a terminal prints 10 MB/s, p95 | 8.3 ms | terminal bench, see M4 |
-| RSS with 8 sessions of 2,000 events each | 200 MB, agent processes not counted | `ps -o rss=` |
+| RSS with 8 sessions of 2,000 events each | 132 MB (measured 112 to 120 MB in M2), agent processes not counted | `scripts/bench.sh`, peak RSS, median over its rounds |
 | Crates in the graph | 540 | `cargo tree -e normal,build` in `scripts/size.sh`, fails above the limit |
 
-The limits for frame and RSS are targets set before the first measurement. M2 and M4 replace each with the measured number plus 10% headroom; M0 did this for start.
+The limits for frame and RSS are targets set before the first measurement. M2 and M4 replace each with the measured number plus 10% headroom; M0 did this for start, M2 for the stream frame time and RSS.
 
 The 14 MB and 7 MB limits hold through M8. After M8 there is no fixed ceiling. The goal stays: small for the number of features. A milestone that links a new part (SQLite, `syntect`, the editor, `webview`, `speech`) first measures it the way "The parts added to the window" does, writes the row there, and raises the limit by that number in the same change, so every megabyte has a named feature against it. A part whose cost is out of proportion to its use ships as a cargo feature that is off in the release build.
 
@@ -674,7 +689,7 @@ Technical approaches from the five codebases, each with the number it came with.
 14. **File observation** (Paseo `file-observation.md`): one recursive native watcher per root, ignore rules from `git`, and a canary write that proves the watcher delivers; without it, poll. `notify` is already in the kit's graph.
 15. **Steering mailbox** (Zeron, Capy): a message to a working agent is delivered at the next step boundary (steer), at the end of the turn (queue), or now (interrupt). Where the adapter cannot steer, steer falls back to queue and the composer says so.
 16. **Portable handoff budget** (T3 `portable-handoffs.md`): a new provider session gets a slice of history of at most 16,000 tokens (range 1,024 to 64,000); without a tokenizer, 1 token per UTF-8 byte.
-17. **A/B benches** (T3 `16_performance-regressions.md`): compare two builds on one machine in alternating order (A B, then B A) with an A/A noise floor; a single run on a loaded machine says nothing. `scripts/bench.sh <refA> <refB>` does this for the start, frame and terminal benches.
+17. **A/B benches** (T3 `16_performance-regressions.md`): compare two builds on one machine in alternating order (A B, then B A) with an A/A noise floor; a single run on a loaded machine says nothing. `scripts/bench.sh <refA> <refB>` does this for the start, frame and stream benches; M4 adds the terminal bench.
 18. **Additive formats** (Zeron): every stored or wire field is optional with a serde default; a feature between two ADE versions is gated by a capability list in the handshake.
 19. **Additive permissions** (Paseo `permissions.md`): a paired device holds a set of allows (`read`, `write`, `manage`); a missing allow denies; there is no deny rule and no role.
 20. **Mark before execute** (Zeron): an automation run is recorded before it starts, so a crash does not run it twice.
@@ -898,6 +913,7 @@ Each risk has a plan and a check that can fail. Ordered by what it costs if it f
    Left: a fixture log per released format version under `ade/tests/fixtures/store/` that must still open; it starts with the first release (M8).
 2. **No budget fails in CI.** "Budgets" says each one fails in CI, but `ci.yml` runs only `cli/`. Plan: one `ade` job on `macos-latest`: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, `scripts/size.sh`. Benches stay on the Studio: a shared runner is too noisy for frame and start numbers. Check: a PR that sets `ADE_MAX_BINARY_MB=9` in the job goes red. Before M3.
 3. **The frame budget has no headroom and retention does not pay.** M2 measured p95 7.84 to 8.46 ms against 8.3 ms, and retention on is slower than off. Plan: build `scripts/bench.sh <refA> <refB>` (mechanic 17) first, then profile `--bench-streams` with retention on (Instruments Time Profiler on the Studio) and fix the top cost; if retention stays slower after that, turn it off and write the numbers here. Check: `scripts/bench.sh` A/A shows the noise floor; the M2 check (p95 under budget with 10% margin, retention on better than off) passes. Closes M2.
+   Done 2026-12-08: the top cost was views that read a session in `render` (see "M2, measured"); `scripts/bench.sh` A/A and on against off are in "M2, closed". Retention stays on.
 4. **Nine parts are not measured yet**: SQLite in the window, the editor, `syntect`, `webview`, `speech`, the wasm client, and the time and memory of M9, M10 and M13. Plan: six of them are a binary delta and cost one Studio session now: build `ade` once per kit feature (`syntect`, `webview`, `speech`, the editor component), once with `rusqlite`, and the wasm probe, and write the rows into "The parts added to the window". The time and memory of M9, M10 and M13 can only be measured when they exist; each milestone's check already reruns the benches. Check: the table has the six rows and the sum against the post-M8 goal. Before M3.
 5. **Three protocols that ADE does not own.** Codex's app-server is marked experimental and Claude Code's stream-json is unverified. Zed publishes ACP bridges for both (`@zed-industries/codex-acp` 0.16.0, `@agentclientprotocol/claude-agent-acp` 0.115.1 on npm, 2026-12-08), which turns both agents into the `acp` adapter ADE already has. Plan: M5 and M6 start by running each bridge through the `acp` adapter; a native adapter is written only for what the bridge lacks (Codex `account/*` rate limits for M12), and the bridge's Node runtime is weighed against that. A weekly scheduled CI job runs `codex app-server generate-json-schema` from the newest Codex and diffs it against the committed schema. Check: the weekly job fails on a changed schema; the recorded-transcript tests stay. The `terminal` adapter remains the fallback.
 6. **gpui-fast, gpui-kit and libghostty-vt are young** (0.1.22, 0.13.0, and a pre-1.0 C API whose bindings move with a pinned Ghostty commit), maintained by Longbridge and Uzaaft. Plan: `gpui-kit = "=0.13.0"`, the git revision for libghostty-rs, `--locked` everywhere. An upgrade is its own PR that changes only the version, with `scripts/size.sh` and `scripts/bench.sh main HEAD` output in its description. A fix ADE needs upstream goes as an upstream PR plus a `[patch]` to a fork until it lands; a fork that lives past one release is a decision for this file. Check: the CI job's `--locked` fails on a lockfile drift.
