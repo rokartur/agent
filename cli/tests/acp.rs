@@ -377,7 +377,7 @@ fn a_context_limit_error_retries_once_within_the_limit_and_a_repeat_ends_the_tur
     let api = fake_api(vec![too_long(), reply(&[text("ok")], "end_turn")]);
     let mut editor = Editor::start(&home, &api);
     let session_id = editor.new_session(&home.project());
-    assert_eq!(editor.prompt(&session_id, "Hi.").unwrap(), json!({"stopReason": "end_turn"}));
+    assert_eq!(editor.prompt(&session_id, "Hi.").unwrap()["stopReason"], "end_turn");
     let chunks: Vec<&str> = editor.updates("agent_message_chunk").iter().map(|update| update["content"]["text"].as_str().unwrap()).collect();
     assert_eq!(chunks.concat(), "ok");
     assert_eq!(api.requests.try_iter().count(), 2);
@@ -400,7 +400,8 @@ fn a_prompt_streams_the_reply_and_ends_the_turn() {
 
     let result = editor.prompt(&session_id, "Say hello.").unwrap();
 
-    assert_eq!(result, json!({"stopReason": "end_turn"}));
+    let usage = json!({"totalTokens": 110, "inputTokens": 100, "outputTokens": 10, "cachedReadTokens": 0, "cachedWriteTokens": 0});
+    assert_eq!(result, json!({"stopReason": "end_turn", "usage": usage}));
     let request = api.requests.recv_timeout(WAIT).unwrap();
     let last = request["messages"].as_array().unwrap().last().unwrap();
     assert!(last["content"].as_array().unwrap().iter().any(|block| block["text"] == "Say hello."), "{last}");
@@ -419,7 +420,7 @@ fn the_session_id_still_works_after_the_model_moves_the_session_with_cd() {
     editor.prompt(&session_id, "Go to sub.").unwrap();
     let again = editor.prompt(&session_id, "And now?");
 
-    assert_eq!(again, Ok(json!({"stopReason": "end_turn"})));
+    assert_eq!(again.map(|result| result["stopReason"].clone()), Ok(json!("end_turn")));
     let ended = editor.updates("tool_call_update").into_iter().find(|update| update.get("content").is_some()).unwrap();
     assert!(ended["content"][0]["content"]["text"].as_str().unwrap().contains("Session moved to"), "{ended}");
 }
@@ -654,7 +655,7 @@ fn a_cancel_right_behind_the_prompt_still_cancels_it() {
     let prompt = editor.start_request("session/prompt", json!({"sessionId": session_id, "prompt": [{"type": "text", "text": "Make a file."}]}));
     editor.send(&json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session_id}}));
 
-    assert_eq!(editor.answer(prompt, "session/prompt")["result"], json!({"stopReason": "cancelled"}));
+    assert_eq!(editor.answer(prompt, "session/prompt")["result"]["stopReason"], "cancelled");
     assert!(!home.project().join("made").exists());
 }
 
@@ -768,7 +769,7 @@ fn closing_a_session_cancels_its_running_turn() {
 
     let close = editor.start_request("session/close", json!({"sessionId": session_id}));
 
-    assert_eq!(editor.answer(prompt, "session/prompt")["result"], json!({"stopReason": "cancelled"}));
+    assert_eq!(editor.answer(prompt, "session/prompt")["result"]["stopReason"], "cancelled");
     assert_eq!(editor.answer(close, "session/close")["result"], json!({}));
 }
 
@@ -847,7 +848,7 @@ fn an_approved_plan_is_implemented_in_the_same_prompt() {
     editor.form_replies.push_back(json!({"action": "accept", "content": {"next": "implement"}}));
     let session_id = editor.new_session(&home.project());
 
-    assert_eq!(editor.prompt(&session_id, "Plan, then make a file.").unwrap(), json!({"stopReason": "end_turn"}));
+    assert_eq!(editor.prompt(&session_id, "Plan, then make a file.").unwrap()["stopReason"], "end_turn");
 
     let forms: Vec<&str> = editor.seen.iter().filter(|message| message["method"] == "elicitation/create").map(|message| message["params"]["message"].as_str().unwrap()).collect();
     assert_eq!(forms.len(), 2, "{forms:?}");
@@ -1076,7 +1077,7 @@ fn session_cancel_stops_a_running_command_and_ends_the_turn_as_cancelled() {
 
     editor.send(&json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session_id}}));
 
-    assert_eq!(editor.answer(prompt, "session/prompt")["result"], json!({"stopReason": "cancelled"}));
+    assert_eq!(editor.answer(prompt, "session/prompt")["result"]["stopReason"], "cancelled");
 }
 
 #[test]
@@ -1087,7 +1088,7 @@ fn a_rejected_tool_call_ends_the_turn_without_cancelled() {
     editor.permission_answer = "reject_once";
     let session_id = editor.new_session(&home.project());
 
-    assert_eq!(editor.prompt(&session_id, "Make a file.").unwrap(), json!({"stopReason": "end_turn"}));
+    assert_eq!(editor.prompt(&session_id, "Make a file.").unwrap()["stopReason"], "end_turn");
     assert!(!home.project().join("made").exists());
 }
 
@@ -1098,7 +1099,7 @@ fn a_refused_prompt_ends_as_refusal_and_stays_out_of_the_next_request() {
     let mut editor = Editor::start(&home, &api);
     let session_id = editor.new_session(&home.project());
 
-    assert_eq!(editor.prompt(&session_id, "Something forbidden.").unwrap(), json!({"stopReason": "refusal"}));
+    assert_eq!(editor.prompt(&session_id, "Something forbidden.").unwrap()["stopReason"], "refusal");
     editor.prompt(&session_id, "Something fine.").unwrap();
 
     let next = api.requests.try_iter().last().unwrap()["messages"].to_string();

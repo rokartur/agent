@@ -1,0 +1,1109 @@
+//! The thread: one row per message, tool-call run, plan, request, divider or note, in a virtualized list that follows its end.
+
+use std::cell::Cell;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::Engine as _;
+use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::base::text::CodeBlock;
+use gpui_kit::component::alert::Alert;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::clipboard::Clipboard;
+use gpui_kit::component::marker::{Marker, MarkerAlignment, MarkerContent, MarkerVariant};
+use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
+use gpui_kit::component::shimmer::ShimmerText;
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::text::{TextView, TextViewState};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use serde_json::{Value, json};
+
+use crate::event::{ConfigOption, Event, PermissionOption, PlanEntry, Tokens};
+use crate::session::{Appended, Session};
+use crate::store::now_ms;
+
+/// How many lines of a tool call's output its detail shows: the last ones.
+const OUTPUT_TAIL: usize = 40;
+/// A user message longer than `FOLD_AFTER` lines shows its first `FOLDED_LINES` until expanded.
+const FOLD_AFTER: usize = 12;
+const FOLDED_LINES: usize = 8;
+/// Unchanged lines kept around a diff preview's change, and the most lines the preview shows.
+const DIFF_CONTEXT: usize = 2;
+const DIFF_LINES: usize = 200;
+/// The widest the rows get, so lines stay readable in a wide window.
+const ROW_WIDTH: f32 = 760.;
+
+/// A link clicked in an agent's message; markdown link handlers cannot hold the view, so it travels as an action.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = thread, no_json)]
+pub struct OpenLink {
+    pub url: SharedString,
+}
+
+/// What the thread asks of the window: a draft for the composer, or another session to open.
+pub enum ThreadEvent {
+    Draft(String),
+    OpenSession(String),
+}
+
+impl EventEmitter<ThreadEvent> for ThreadView {}
+
+pub struct ThreadView {
+    pub rows: Vec<Row>,
+    pub scroller: Entity<MessageScrollerState>,
+    session: Entity<Session>,
+    clock: Entity<Clock>,
+    /// Mechanic 2: streamed text the row at `.0` has not shown yet.
+    backlog: Option<(usize, String)>,
+    revealing: bool,
+    /// The first row a batch of events inserted, so the list re-lays out from there.
+    changed_from: usize,
+    /// The pickers as last seen, so a changed mode or model gets a divider.
+    config: Vec<ConfigOption>,
+    /// The session's cost so far, so each footer shows its own turn's part.
+    cost: Option<f64>,
+    /// The image the lightbox shows, and whether at its own size rather than fit to the window.
+    lightbox: Option<(Arc<Image>, bool)>,
+    focus: FocusHandle,
+    _appended: Subscription,
+}
+
+pub enum Row {
+    User {
+        text: SharedString,
+        attachments: Vec<String>,
+        open: bool,
+    },
+    Text {
+        markdown: Entity<TextViewState>,
+        source: String,
+    },
+    Thought {
+        text: String,
+        open: bool,
+    },
+    Image {
+        image: Arc<Image>,
+    },
+    Tools {
+        calls: Vec<Call>,
+        open: bool,
+    },
+    Plan {
+        entries: Vec<PlanEntry>,
+    },
+    Permission {
+        request: Value,
+        title: SharedString,
+        options: Vec<PermissionOption>,
+        tool: Value,
+        answer: Option<SharedString>,
+    },
+    /// `choices` is set when the question is one choice the row can answer itself; `proposal` when it also has a body,
+    /// such as a plan, which the row offers to edit.
+    Question {
+        request: Value,
+        message: Entity<TextViewState>,
+        field: String,
+        choices: Vec<(String, String)>,
+        proposal: bool,
+        answer: Option<SharedString>,
+    },
+    Divider {
+        text: SharedString,
+    },
+    Note {
+        text: SharedString,
+    },
+    Banner {
+        text: SharedString,
+        rate_limit: bool,
+    },
+    Footer {
+        footer: Entity<TurnFooter>,
+    },
+}
+
+pub struct Call {
+    id: String,
+    title: String,
+    kind: String,
+    status: String,
+    input: Value,
+    content: Vec<Value>,
+    output: Option<Value>,
+    open: bool,
+}
+
+impl ThreadView {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<ThreadView>) -> ThreadView {
+        let appended = cx.subscribe_in(&session, window, |this, session, Appended(range), window, cx| {
+            let events: Vec<(u64, Event)> = session.read(cx).records[range.clone()].iter().map(|record| (record.at, record.event.clone())).collect();
+            let before = this.rows.len();
+            this.changed_from = before;
+            for (at, event) in events {
+                this.apply(at, event, true, cx);
+            }
+            let start = this.changed_from.min(before);
+            let count = this.rows.len() - start;
+            this.scroller.update(cx, |scroller, cx| scroller.splice(start..before, count, cx));
+            if this.backlog.is_some() && !this.revealing {
+                this.revealing = true;
+                cx.on_next_frame(window, |this, window, cx| this.reveal(window, cx));
+            }
+        });
+        let clock = cx.new(|_| Clock { second: 0, armed: Cell::new(false) });
+        let records: Vec<(u64, Event)> = session.read(cx).records.iter().map(|record| (record.at, record.event.clone())).collect();
+        let mut view = ThreadView {
+            rows: Vec::new(),
+            scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
+            session,
+            clock,
+            backlog: None,
+            revealing: false,
+            changed_from: 0,
+            config: Vec::new(),
+            cost: None,
+            lightbox: None,
+            focus: cx.focus_handle(),
+            _appended: appended,
+        };
+        for (at, event) in records {
+            view.apply(at, event, false, cx);
+        }
+        let count = view.rows.len();
+        view.scroller.update(cx, |scroller, cx| scroller.reset(count, cx));
+        view
+    }
+
+    /// Adds `event` to the rows. `live` text is revealed at a steady pace; stored text shows at once.
+    fn apply(&mut self, at: u64, event: Event, live: bool, cx: &mut Context<ThreadView>) {
+        let tail = self.tail(cx);
+        let last = tail.checked_sub(1);
+        match event {
+            Event::AgentText { text } => {
+                if let Some(last) = last.filter(|last| matches!(self.rows[*last], Row::Text { .. })) {
+                    return self.stream(last, &text, live, cx);
+                }
+                let markdown = cx.new(|cx| TextViewState::markdown("", cx).selectable(true));
+                self.push(Row::Text { markdown, source: String::new() }, cx);
+                self.stream(tail, &text, live, cx);
+            }
+            Event::User { text, attachments } => self.push(Row::User { text: text.into(), attachments, open: false }, cx),
+            Event::Thought { text } => match last.map(|last| &mut self.rows[last]) {
+                Some(Row::Thought { text: shown, .. }) => {
+                    shown.push_str(&text);
+                    self.remeasure(last.expect("a last row"), cx);
+                }
+                _ => self.push(Row::Thought { text, open: false }, cx),
+            },
+            Event::AgentImage { mime, data } => {
+                let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()) else { return };
+                let Some(format) = ImageFormat::from_mime_type(&mime) else { return };
+                self.push(Row::Image { image: Arc::new(Image::from_bytes(format, bytes)) }, cx);
+            }
+            Event::ToolCall { id, title, kind, status, input, content } => {
+                let call = Call { id, title, kind, status, input, content, output: None, open: false };
+                match last.map(|last| &mut self.rows[last]) {
+                    Some(Row::Tools { calls, .. }) => {
+                        calls.push(call);
+                        self.remeasure(last.expect("a last row"), cx);
+                    }
+                    _ => self.push(Row::Tools { calls: vec![call], open: false }, cx),
+                }
+            }
+            Event::ToolUpdate { id, status, title, content, output } => {
+                let found = self.rows.iter_mut().enumerate().rev().find_map(|(ix, row)| match row {
+                    Row::Tools { calls, .. } => calls.iter_mut().find(|call| call.id == id).map(|call| (ix, call)),
+                    _ => None,
+                });
+                let Some((ix, call)) = found else { return };
+                call.status = status.unwrap_or(std::mem::take(&mut call.status));
+                call.title = title.unwrap_or(std::mem::take(&mut call.title));
+                call.content = content.unwrap_or(std::mem::take(&mut call.content));
+                call.output = output.or(call.output.take());
+                self.remeasure(ix, cx);
+            }
+            Event::Plan { entries } => match self.rows.iter().position(|row| matches!(row, Row::Plan { .. })) {
+                Some(ix) => {
+                    self.rows[ix] = Row::Plan { entries };
+                    self.remeasure(ix, cx);
+                }
+                None => self.push(Row::Plan { entries }, cx),
+            },
+            Event::Permission { request, title, options, tool } => self.push(Row::Permission { request, title: title.into(), options, tool, answer: None }, cx),
+            Event::Question { request, message, schema } => {
+                let (field, choices) = single_choice(&schema).unwrap_or_default();
+                let proposal = choices.len() >= 2 && message.trim().lines().count() > 1;
+                let message = cx.new(|cx| TextViewState::markdown(&message, cx).selectable(true));
+                self.push(Row::Question { request, message, field, choices, proposal, answer: None }, cx);
+            }
+            Event::Answered { request, answer } => {
+                let ix = self.rows.iter().rposition(|row| matches!(row, Row::Permission { request: asked, .. } | Row::Question { request: asked, .. } if *asked == request));
+                let Some(ix) = ix else { return };
+                if let Row::Permission { answer: shown, .. } | Row::Question { answer: shown, .. } = &mut self.rows[ix] {
+                    *shown = Some(answer_label(&answer).into());
+                }
+                self.remeasure(ix, cx);
+            }
+            Event::Notice { text } => self.push(Row::Note { text: text.into() }, cx),
+            Event::Compacted => {
+                self.push(Row::Divider { text: "Compacted the conversation".into() }, cx);
+                if let Some(footer) = self.open_footer(cx) {
+                    footer.update(cx, |footer, _| footer.compacted = true);
+                }
+            }
+            Event::Error { text } => {
+                let rate_limit = is_rate_limit(&text);
+                self.push(Row::Banner { text: text.into(), rate_limit }, cx);
+            }
+            Event::Config { options } => {
+                for text in config_changes(&self.config, &options) {
+                    self.push(Row::Divider { text: text.into() }, cx);
+                }
+                self.config = options;
+            }
+            Event::Started { resumed: true, .. } => self.push(Row::Divider { text: "Resumed the agent's session".into() }, cx),
+            Event::Usage { cost, .. } => self.cost = cost.or(self.cost),
+            Event::TurnStart => {
+                let clock = self.clock.clone();
+                let cost_before = self.cost;
+                let footer = cx.new(|_| TurnFooter { started: at, ended: None, tokens: None, cost: None, cost_before, compacted: false, clock });
+                self.push(Row::Footer { footer }, cx);
+            }
+            Event::TurnEnd { stop_reason, tokens } => {
+                self.flush(cx);
+                let cost = self.cost;
+                if let Some(footer) = self.open_footer(cx) {
+                    footer.update(cx, |footer, cx| {
+                        footer.ended = Some((at, stop_reason));
+                        footer.tokens = tokens;
+                        footer.cost = cost.map(|cost| cost - footer.cost_before.unwrap_or(0.));
+                        cx.notify();
+                    });
+                }
+            }
+            Event::Commands { .. } | Event::Title { .. } | Event::Started { .. } => {}
+        }
+    }
+
+    /// The footer of the turn still running, if one is.
+    fn open_footer(&self, cx: &App) -> Option<Entity<TurnFooter>> {
+        self.rows.iter().rev().find_map(|row| match row {
+            Row::Footer { footer } if footer.read(cx).ended.is_none() => Some(footer.clone()),
+            _ => None,
+        })
+    }
+
+    /// Where a new row goes: last, or before the footer of the turn still running.
+    fn tail(&self, cx: &App) -> usize {
+        match self.rows.last() {
+            Some(Row::Footer { footer }) if footer.read(cx).ended.is_none() => self.rows.len() - 1,
+            _ => self.rows.len(),
+        }
+    }
+
+    fn push(&mut self, row: Row, cx: &mut Context<ThreadView>) {
+        self.flush(cx);
+        let tail = self.tail(cx);
+        self.rows.insert(tail, row);
+        self.changed_from = self.changed_from.min(tail);
+    }
+
+    fn remeasure(&self, ix: usize, cx: &mut Context<ThreadView>) {
+        self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(ix..ix + 1, cx));
+    }
+
+    /// Appends `text` to the text row `ix`: at once when stored, or into the backlog the reveal drains.
+    fn stream(&mut self, ix: usize, text: &str, live: bool, cx: &mut Context<ThreadView>) {
+        if !live {
+            return self.show(ix, text, cx);
+        }
+        match &mut self.backlog {
+            Some((row, backlog)) if *row == ix => backlog.push_str(text),
+            _ => self.backlog = Some((ix, text.to_string())),
+        }
+    }
+
+    fn show(&mut self, ix: usize, text: &str, cx: &mut Context<ThreadView>) {
+        if let Row::Text { markdown, source } = &mut self.rows[ix] {
+            source.push_str(text);
+            markdown.update(cx, |markdown, cx| markdown.push_str(text, cx));
+        }
+    }
+
+    /// Shows every streamed byte at once, before another row goes in or the turn ends.
+    fn flush(&mut self, cx: &mut Context<ThreadView>) {
+        let Some((ix, backlog)) = self.backlog.take() else { return };
+        self.show(ix, &backlog, cx);
+        self.remeasure(ix, cx);
+    }
+
+    /// Mechanic 2: one step of the paced reveal per frame, an eighth of what waits and at least 24 bytes.
+    fn reveal(&mut self, window: &mut Window, cx: &mut Context<ThreadView>) {
+        let Some((ix, backlog)) = &mut self.backlog else {
+            self.revealing = false;
+            return;
+        };
+        let mut take = (backlog.len() / 8).max(24).min(backlog.len());
+        while !backlog.is_char_boundary(take) {
+            take += 1;
+        }
+        let shown: String = backlog.drain(..take).collect();
+        let ix = *ix;
+        if backlog.is_empty() {
+            self.backlog = None;
+        }
+        self.show(ix, &shown, cx);
+        self.remeasure(ix, cx);
+        if self.backlog.is_some() {
+            cx.on_next_frame(window, |this, window, cx| this.reveal(window, cx));
+        } else {
+            self.revealing = false;
+        }
+    }
+
+    /// Mechanic 10: the clicked trigger keeps its y in the first painted frame. The list stops following its end, so
+    /// rows growing below the trigger push nothing above it.
+    pub fn toggle(&mut self, ix: usize, call: Option<usize>, cx: &mut Context<ThreadView>) {
+        match (&mut self.rows[ix], call) {
+            (Row::Tools { open, .. } | Row::Thought { open, .. } | Row::User { open, .. }, None) => *open = !*open,
+            (Row::Tools { calls, .. }, Some(call)) => calls[call].open = !calls[call].open,
+            _ => return,
+        }
+        self.scroller.update(cx, |scroller, cx| {
+            let top = scroller.logical_scroll_top();
+            scroller.remeasure_items(ix..ix + 1, cx);
+            scroller.scroll_to_offset(top, cx);
+        });
+        cx.notify();
+    }
+
+    fn answer(&mut self, request: Value, answer: Value, cx: &mut Context<ThreadView>) {
+        self.session.update(cx, |session, cx| session.answer(request, answer, cx));
+    }
+
+    /// A session link opens that session, a document link the file in its app, a web link the browser. The agent writes
+    /// these links, so any other file is only shown in the file manager and any other scheme is ignored: opening a
+    /// `.command`, an app bundle or a custom URL scheme can run code.
+    fn open_link(&mut self, url: &str, cx: &mut Context<ThreadView>) {
+        if let Some(id) = url.strip_prefix("ade://session/") {
+            return cx.emit(ThreadEvent::OpenSession(id.to_string()));
+        }
+        if let Some(path) = local_file(url, &self.session.read(cx).meta.cwd) {
+            return if is_document(&path) { cx.open_with_system(&path) } else { cx.reveal_path(&path) };
+        }
+        if ["https://", "http://", "mailto:"].iter().any(|scheme| url.starts_with(scheme)) {
+            cx.open_url(url);
+        }
+    }
+
+    fn open_lightbox(&mut self, image: Arc<Image>, window: &mut Window, cx: &mut Context<ThreadView>) {
+        self.lightbox = Some((image, false));
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn render_row(&self, entity: &Entity<ThreadView>, ix: usize, window: &mut Window, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        match &self.rows[ix] {
+            Row::User { text, attachments, open } => {
+                let long = text.lines().count() > FOLD_AFTER;
+                let shown: SharedString = if long && !open { text.lines().take(FOLDED_LINES).collect::<Vec<_>>().join("\n").into() } else { text.clone() };
+                let fold = div()
+                    .id(("fold", ix))
+                    .test_support()
+                    .pt_1()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .cursor_pointer()
+                    .child(if *open { "Show less" } else { "Show more" })
+                    .on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.toggle(ix, None, cx)));
+                let bubble = div().max_w(relative(0.85)).px_4().py_2p5().rounded(px(20.)).bg(theme.secondary).child(shown).when(long, |this| this.child(fold));
+                let chips: Vec<AnyElement> = mentions(text).into_iter().map(|path| chip(IconName::File, path, cx)).chain(attachments.iter().map(|path| attachment_preview(path, cx))).collect();
+                v_flex()
+                    .group("row")
+                    .items_end()
+                    .gap_1()
+                    .child(bubble)
+                    .when(!chips.is_empty(), |this| this.child(h_flex().gap_1().flex_wrap().justify_end().children(chips)))
+                    .child(hover_actions(Clipboard::new(("copy-user", ix)).value(text.clone())))
+                    .into_any_element()
+            }
+            Row::Text { markdown, .. } => {
+                let view = entity.downgrade();
+                let copy = Clipboard::new(("copy-text", ix)).value_fn(move |_, cx| {
+                    let Some(view) = view.upgrade() else { return SharedString::default() };
+                    match view.read(cx).rows.get(ix) {
+                        Some(Row::Text { source, .. }) => source.clone().into(),
+                        _ => SharedString::default(),
+                    }
+                });
+                v_flex()
+                    .group("row")
+                    .gap_1()
+                    .child(TextView::new(markdown).code_block_actions(code_block_actions).on_link_click(|url, _, window, cx| window.dispatch_action(Box::new(OpenLink { url: url.clone() }), cx)))
+                    .child(hover_actions(copy))
+                    .into_any_element()
+            }
+            Row::Thought { text, open } => {
+                let trigger = disclosure(
+                    ("thought", ix),
+                    *open,
+                    None,
+                    "Thinking".into(),
+                    false,
+                    theme.muted_foreground,
+                    window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.toggle(ix, None, cx)),
+                );
+                v_flex().child(trigger).when(*open, |this| this.child(div().pl_5().text_sm().text_color(theme.muted_foreground).child(text.clone()))).into_any_element()
+            }
+            Row::Image { image } => {
+                let shown = image.clone();
+                div()
+                    .id(("image", ix))
+                    .test_support()
+                    .cursor_pointer()
+                    .child(img(image.clone()).max_w(px(480.)).max_h(px(360.)).rounded(theme.radius))
+                    .on_click(window.listener_for(entity, move |this: &mut ThreadView, _, window, cx| this.open_lightbox(shown.clone(), window, cx)))
+                    .into_any_element()
+            }
+            Row::Tools { calls, open } => self.render_tools(entity, ix, calls, *open, window, cx),
+            Row::Plan { entries } => v_flex()
+                .gap_1()
+                .p_3()
+                .rounded_lg()
+                .border_1()
+                .border_color(theme.border)
+                .child(div().text_sm().font_semibold().child("Tasks"))
+                .children(entries.iter().map(|entry| {
+                    let (icon, color) = match entry.status.as_str() {
+                        "completed" => (IconName::CircleCheck, theme.success),
+                        "in_progress" => (IconName::LoaderCircle, theme.foreground),
+                        _ => (IconName::Square, theme.muted_foreground),
+                    };
+                    let done = entry.status == "completed";
+                    h_flex()
+                        .gap_2()
+                        .text_sm()
+                        .child(Icon::new(icon).small().text_color(color))
+                        .child(div().when(done, |this| this.line_through().text_color(theme.muted_foreground)).child(entry.content.clone()))
+                }))
+                .into_any_element(),
+            Row::Permission { request, title, options, tool, answer } => {
+                let waiting = answer.is_none() && self.session.read(cx).waits_on(request);
+                let buttons = options.iter().enumerate().map(|(j, option)| {
+                    let answer = json!({"outcome": {"outcome": "selected", "optionId": option.id}});
+                    let request = request.clone();
+                    let button = Button::new(ElementId::NamedInteger("approve".into(), ((ix as u64) << 16) | j as u64))
+                        .small()
+                        .label(option.name.clone())
+                        .on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.answer(request.clone(), answer.clone(), cx)));
+                    match option.kind.as_str() {
+                        "allow_once" => button.primary(),
+                        "reject_once" | "reject_always" => button.danger(),
+                        _ => button.outline(),
+                    }
+                });
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(if waiting { theme.warning } else { theme.border })
+                    .child(h_flex().gap_2().text_sm().child(Icon::new(IconName::TriangleAlert).small().text_color(theme.warning)).child(div().flex_1().min_w_0().child(title.clone())))
+                    .children(tool_preview(tool, cx))
+                    .map(|this| match answer {
+                        Some(answer) => this.child(div().text_xs().text_color(theme.muted_foreground).child(answer.clone())),
+                        None if waiting => this.child(h_flex().gap_1().flex_wrap().children(buttons)),
+                        None => this.child(div().text_xs().text_color(theme.muted_foreground).child("not answered")),
+                    })
+                    .into_any_element()
+            }
+            Row::Question { request, message, field, choices, proposal, answer } => {
+                let waiting = answer.is_none() && self.session.read(cx).waits_on(request);
+                let buttons = choices.iter().enumerate().map(|(j, (value, name))| {
+                    let answer = json!({"action": "accept", "content": {field.as_str(): value}});
+                    let request = request.clone();
+                    let button = Button::new(ElementId::NamedInteger("choice".into(), ((ix as u64) << 16) | j as u64))
+                        .small()
+                        .label(name.clone())
+                        .on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.answer(request.clone(), answer.clone(), cx)));
+                    if j == 0 { button.primary() } else { button.outline() }
+                });
+                let edit = choices.last().filter(|_| *proposal).map(|(value, _)| {
+                    let answer = json!({"action": "accept", "content": {field.as_str(): value}});
+                    let request = request.clone();
+                    Button::new(("edit-proposal", ix)).small().ghost().label("Edit").on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| {
+                        this.answer(request.clone(), answer.clone(), cx);
+                        cx.emit(ThreadEvent::Draft("Change the plan: ".into()));
+                    }))
+                });
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(if waiting { theme.warning } else { theme.border })
+                    .child(TextView::new(message))
+                    .map(|this| match answer {
+                        Some(answer) => this.child(div().text_xs().text_color(theme.muted_foreground).child(answer.clone())),
+                        None if waiting && !choices.is_empty() => this.child(h_flex().gap_1().flex_wrap().children(buttons).children(edit)),
+                        None if waiting => this.child(div().text_xs().text_color(theme.muted_foreground).child("Answer above the composer")),
+                        None => this.child(div().text_xs().text_color(theme.muted_foreground).child("not answered")),
+                    })
+                    .into_any_element()
+            }
+            Row::Divider { text } => Marker::new()
+                .with_variant(MarkerVariant::Separator)
+                .alignment(MarkerAlignment::Center)
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .content(MarkerContent::new().text(text.clone()))
+                .into_any_element(),
+            Row::Note { text } => div().text_sm().text_color(theme.muted_foreground).child(text.clone()).into_any_element(),
+            Row::Banner { text, rate_limit: true } => Alert::warning(("banner", ix), text.clone()).title("Rate limited").into_any_element(),
+            Row::Banner { text, rate_limit: false } => Alert::error(("banner", ix), text.clone()).into_any_element(),
+            Row::Footer { footer } => footer.clone().into_any_element(),
+        }
+    }
+
+    fn render_tools(&self, entity: &Entity<ThreadView>, ix: usize, calls: &[Call], open: bool, window: &mut Window, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let failed = calls.iter().filter(|call| call.status == "failed").count();
+        let running = calls.iter().any(Call::running);
+        let last = calls.last().expect("a tool row holds a call");
+        let count = if calls.len() == 1 { "1 tool call".to_string() } else { format!("{} tool calls", calls.len()) };
+        let summary = if failed > 0 { format!("{count}, {failed} failed: {}", last.title) } else { format!("{count}: {}", last.title) };
+        let color = if failed > 0 { theme.danger } else { theme.muted_foreground };
+        let toggle = window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.toggle(ix, None, cx));
+        let mut column = v_flex().gap_1().child(disclosure(("tools", ix), open, Some(kind_icon(&last.kind)), summary.into(), running, color, toggle));
+        if open {
+            for (j, call) in calls.iter().enumerate() {
+                let color = match call.status.as_str() {
+                    "failed" => theme.danger,
+                    "completed" => theme.foreground,
+                    _ => theme.muted_foreground,
+                };
+                let id = ElementId::NamedInteger("call".into(), ((ix as u64) << 16) | j as u64);
+                let toggle = window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.toggle(ix, Some(j), cx));
+                column = column.child(div().pl_5().child(disclosure(id, call.open, Some(kind_icon(&call.kind)), call.title.clone().into(), call.running(), color, toggle)));
+                if call.open {
+                    column = column.child(call_detail(call, cx));
+                }
+            }
+        }
+        column.into_any_element()
+    }
+
+    /// The image over the whole window: deferred so it paints above every pane, anchored at the window's origin.
+    fn render_lightbox(&self, image: Arc<Image>, actual: bool, window: &Window, cx: &mut Context<ThreadView>) -> AnyElement {
+        let picture = img(image).when(!actual, |this| this.size_full().object_fit(ObjectFit::Contain));
+        let overlay = div()
+            .id("lightbox")
+            .test_support()
+            .track_focus(&self.focus)
+            .occlude()
+            .w(window.viewport_size().width)
+            .h(window.viewport_size().height)
+            .p_6()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(black().opacity(0.85))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.lightbox = None;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.lightbox = None;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("lightbox-image")
+                    .test_support()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .when(actual, |this| this.overflow_scroll())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some((_, actual)) = &mut this.lightbox {
+                            *actual = !*actual;
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .child(picture),
+            )
+            .child(div().absolute().top_3().right_3().child(Button::new("close-lightbox").small().ghost().icon(IconName::Close).accessibility_label("Close the image").on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.lightbox = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                },
+            ))))
+            .relative();
+        deferred(anchored().position(point(px(0.), px(0.))).child(overlay)).with_priority(1).into_any_element()
+    }
+}
+
+impl Call {
+    fn running(&self) -> bool {
+        matches!(self.status.as_str(), "pending" | "in_progress")
+    }
+}
+
+impl Render for ThreadView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<ThreadView>) -> impl IntoElement {
+        let view = cx.entity();
+        let lightbox = self.lightbox.clone().map(|(image, actual)| self.render_lightbox(image, actual, window, cx));
+        div()
+            .relative()
+            .size_full()
+            .on_action(cx.listener(|this, action: &OpenLink, _, cx| this.open_link(&action.url, cx)))
+            .child(
+                MessageScroller::new("thread", self.scroller.clone(), move |ix, window, cx| {
+                    let row = view.read(cx).render_row(&view, ix, window, cx);
+                    h_flex().w_full().justify_center().child(div().w_full().max_w(px(ROW_WIDTH)).px_4().py_1().child(row))
+                })
+                .with_jump_button_label("Scroll to bottom")
+                .size_full(),
+            )
+            .children(lightbox)
+    }
+}
+
+fn disclosure(
+    id: impl Into<ElementId>,
+    open: bool,
+    icon: Option<IconName>,
+    label: SharedString,
+    running: bool,
+    color: Hsla,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let label = if running { ShimmerText::new(label).into_any_element() } else { label.into_any_element() };
+    h_flex()
+        .id(id)
+        .test_support()
+        .gap_1p5()
+        .text_sm()
+        .text_color(color)
+        .cursor_pointer()
+        .child(if open { "▾" } else { "▸" })
+        .children(icon.map(|icon| Icon::new(icon).small()))
+        .child(div().min_w_0().truncate().child(label))
+        .on_click(on_click)
+}
+
+/// The kit's copy button with the language of a fenced code block.
+fn code_block_actions(block: &CodeBlock, _: &mut Window, cx: &mut App) -> AnyElement {
+    let code = block.code();
+    let mut hasher = DefaultHasher::new();
+    code.hash(&mut hasher);
+    h_flex()
+        .gap_1()
+        .items_center()
+        .children(block.lang().map(|lang| div().text_xs().text_color(cx.theme().muted_foreground).child(lang)))
+        .child(Clipboard::new(ElementId::NamedInteger("copy-code".into(), hasher.finish())).value(code))
+        .into_any_element()
+}
+
+/// Actions under a message that show while the pointer is over it.
+fn hover_actions(copy: Clipboard) -> impl IntoElement {
+    h_flex().opacity(0.).group_hover("row", |this| this.opacity(1.)).child(copy)
+}
+
+fn kind_icon(kind: &str) -> IconName {
+    match kind {
+        "read" => IconName::FileText,
+        "edit" => IconName::Replace,
+        "delete" => IconName::Delete,
+        "move" => IconName::ArrowRight,
+        "search" => IconName::Search,
+        "execute" => IconName::SquareTerminal,
+        "fetch" => IconName::Globe,
+        "think" => IconName::Bot,
+        _ => IconName::Settings2,
+    }
+}
+
+/// A call's command or input, its diffs, the last lines of its output and its exit code.
+fn call_detail(call: &Call, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let mut output = String::new();
+    for item in &call.content {
+        if item["type"] == "content" {
+            output.push_str(item["content"]["text"].as_str().unwrap_or_default());
+        }
+    }
+    let lines: Vec<&str> = output.lines().collect();
+    let tail = lines[lines.len().saturating_sub(OUTPUT_TAIL)..].join("\n");
+    let exit = call.output.as_ref().and_then(|output| output.get("exit_code").or_else(|| output.get("exitCode"))).and_then(Value::as_i64);
+    let command = call.input["command"].as_str();
+    let input = match command {
+        Some(command) => Some(format!("$ {command}")),
+        None if call.kind == "edit" || call.input.is_null() => None,
+        None => Some(serde_json::to_string_pretty(&call.input).unwrap_or_default()),
+    };
+    v_flex()
+        .pl_8()
+        .gap_1()
+        .children(input.map(|input| code(input, cx)))
+        .children(call.content.iter().filter(|item| item["type"] == "diff").map(|diff| diff_preview(diff, cx)))
+        .when(!tail.is_empty(), |this| this.child(code(if lines.len() > OUTPUT_TAIL { format!("…\n{tail}") } else { tail }, cx)))
+        .when_some(exit, |this, exit| this.child(div().text_xs().text_color(theme.muted_foreground).child(format!("exit code {exit}"))))
+}
+
+/// What a permission request is about: the command it runs or the diffs it makes.
+fn tool_preview(tool: &Value, cx: &App) -> Vec<AnyElement> {
+    let diffs = tool["content"].as_array().into_iter().flatten().filter(|item| item["type"] == "diff").map(|diff| diff_preview(diff, cx).into_any_element());
+    let command = tool["rawInput"]["command"].as_str().map(|command| code(format!("$ {command}"), cx).into_any_element());
+    command.into_iter().chain(diffs).collect()
+}
+
+fn code(text: String, cx: &App) -> impl IntoElement {
+    div().p_2().rounded_md().bg(cx.theme().muted).font_family(cx.theme().mono_font_family.clone()).text_xs().child(text)
+}
+
+/// A diff as removed and added lines, colored, around the changed region.
+fn diff_preview(diff: &Value, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let lines = diff_lines(diff["oldText"].as_str().unwrap_or_default(), diff["newText"].as_str().unwrap_or_default());
+    v_flex()
+        .rounded_md()
+        .overflow_hidden()
+        .bg(theme.muted)
+        .font_family(theme.mono_font_family.clone())
+        .text_xs()
+        .child(div().px_2().py_1().text_color(theme.muted_foreground).child(diff["path"].as_str().unwrap_or_default().to_string()))
+        .children(lines.into_iter().map(|(mark, line)| {
+            let row = div().px_2().whitespace_nowrap().child(format!("{mark} {line}"));
+            match mark {
+                '-' => row.bg(theme.danger.opacity(0.15)).text_color(theme.danger),
+                '+' => row.bg(theme.success.opacity(0.15)).text_color(theme.success),
+                _ => row.text_color(theme.muted_foreground),
+            }
+        }))
+}
+
+/// The lines between the common start and end of `old` and `new`, with `DIFF_CONTEXT` unchanged lines around them,
+/// marked ' ', '-' or '+'. One changed region covers every edit, so two far apart show the lines between too.
+pub fn diff_lines<'a>(old: &'a str, new: &'a str) -> Vec<(char, &'a str)> {
+    let old: Vec<&str> = old.lines().collect();
+    let new: Vec<&str> = new.lines().collect();
+    if old == new {
+        return Vec::new();
+    }
+    let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let suffix = old[prefix..].iter().rev().zip(new[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let start = prefix.saturating_sub(DIFF_CONTEXT);
+    let context_after = suffix.min(DIFF_CONTEXT);
+    let mut lines: Vec<(char, &str)> = old[start..prefix].iter().map(|line| (' ', *line)).collect();
+    lines.extend(old[prefix..old.len() - suffix].iter().map(|line| ('-', *line)));
+    lines.extend(new[prefix..new.len() - suffix].iter().map(|line| ('+', *line)));
+    lines.extend(old[old.len() - suffix..old.len() - suffix + context_after].iter().map(|line| (' ', *line)));
+    lines.truncate(DIFF_LINES);
+    lines
+}
+
+/// The `@path` mentions in a prompt, in order, each once.
+fn mentions(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        if let Some(path) = word.strip_prefix('@').filter(|path| path.len() > 1 && path.contains(['/', '.'])) {
+            let path = path.trim_end_matches([',', '.', ';', ':', ')']).to_string();
+            if !found.contains(&path) {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+fn chip(icon: IconName, label: String, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    h_flex()
+        .h(px(26.))
+        .gap_1()
+        .px_2()
+        .rounded(px(9.))
+        .border_1()
+        .border_color(theme.border)
+        .text_xs()
+        .text_color(theme.muted_foreground)
+        .child(Icon::new(icon).xsmall())
+        .child(label)
+        .into_any_element()
+}
+
+fn attachment_preview(path: &str, cx: &App) -> AnyElement {
+    if crate::session::image_mime(path).is_some() {
+        return img(std::path::PathBuf::from(path)).size(px(64.)).rounded_md().into_any_element();
+    }
+    let name = Path::new(path).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    chip(IconName::File, name, cx)
+}
+
+/// The one field of a question that is a single choice, with its values and titles; None for any other form.
+fn single_choice(schema: &Value) -> Option<(String, Vec<(String, String)>)> {
+    let fields = schema["properties"].as_object().filter(|fields| fields.len() == 1)?;
+    let (name, field) = fields.iter().next()?;
+    let choices: Vec<(String, String)> = match (field["oneOf"].as_array(), field["enum"].as_array()) {
+        (Some(one_of), _) => one_of.iter().filter_map(|choice| Some((choice["const"].as_str()?.to_string(), choice["title"].as_str().or(choice["const"].as_str())?.to_string()))).collect(),
+        (None, Some(values)) => values.iter().filter_map(Value::as_str).map(|value| (value.to_string(), value.to_string())).collect(),
+        _ => return None,
+    };
+    (!choices.is_empty()).then(|| (name.clone(), choices))
+}
+
+/// A divider's text for each mode or model that changed between two lists of pickers.
+fn config_changes(before: &[ConfigOption], after: &[ConfigOption]) -> Vec<String> {
+    let mut changes = Vec::new();
+    for option in after.iter().filter(|option| matches!(option.category.as_str(), "mode" | "model")) {
+        let Some(old) = before.iter().find(|old| old.id == option.id) else { continue };
+        if old.current == option.current {
+            continue;
+        }
+        let name = option.choices.iter().find(|choice| choice.value == option.current).map_or(option.current.as_str(), |choice| choice.name.as_str());
+        changes.push(format!("{}: {name}", option.name));
+    }
+    changes
+}
+
+fn is_rate_limit(text: &str) -> bool {
+    let text = text.to_lowercase();
+    ["rate limit", "rate_limit", "usage limit", "429", "too many requests", "quota"].iter().any(|needle| text.contains(needle))
+}
+
+/// The file a link names, when it is a path that exists: absolute, `file://`, or relative to the session's directory,
+/// with an optional `:line` suffix.
+fn local_file(url: &str, cwd: &str) -> Option<std::path::PathBuf> {
+    if url.contains("://") && !url.starts_with("file://") {
+        return None;
+    }
+    let path = url.strip_prefix("file://").unwrap_or(url);
+    let path = match path.rsplit_once(':') {
+        Some((path, line)) if !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit()) => path,
+        _ => path,
+    };
+    let path = Path::new(cwd).join(path);
+    path.exists().then_some(path)
+}
+
+/// A file safe to open in its default app: a text, code, image or PDF file, not executable.
+fn is_document(path: &Path) -> bool {
+    const DOCUMENTS: [&str; 33] = [
+        "md", "txt", "rs", "toml", "json", "jsonl", "yaml", "yml", "ts", "tsx", "js", "jsx", "css", "py", "go", "swift", "c", "h", "cpp", "java", "kt", "rb", "lock", "log", "csv", "png", "jpg",
+        "jpeg", "gif", "webp", "svg", "pdf", "diff",
+    ];
+    let Ok(meta) = std::fs::metadata(path) else { return false };
+    #[cfg(unix)]
+    if std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0 {
+        return false;
+    }
+    let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_ascii_lowercase();
+    meta.is_file() && DOCUMENTS.contains(&extension.as_str())
+}
+
+fn answer_label(answer: &Value) -> String {
+    if let Some(option) = answer["outcome"]["optionId"].as_str() {
+        return option.replace('_', " ");
+    }
+    match (answer["outcome"]["outcome"].as_str(), answer["action"].as_str()) {
+        (Some("cancelled"), _) | (_, Some("cancel")) => "cancelled".into(),
+        (_, Some("decline")) => "declined".into(),
+        _ => match answer["content"].as_object().and_then(|content| content.values().next()).and_then(Value::as_str) {
+            Some(choice) => format!("answered: {choice}"),
+            None => "answered".into(),
+        },
+    }
+}
+
+/// Mechanic 9: one clock for every running indicator. An indicator asks for the next tick as it renders, so when none
+/// is visible no tick is asked for and the clock stops.
+pub struct Clock {
+    second: u64,
+    armed: Cell<bool>,
+}
+
+fn tick_soon(clock: &Entity<Clock>, cx: &mut App) {
+    if clock.read(cx).armed.replace(true) {
+        return;
+    }
+    let clock = clock.downgrade();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_secs(1)).await;
+        let _ = clock.update(cx, |clock, cx| {
+            clock.second += 1;
+            clock.armed.set(false);
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// The turn's last row: a spinner and the time so far, then how long it took, how it ended, its tokens and its cost.
+pub struct TurnFooter {
+    started: u64,
+    ended: Option<(u64, String)>,
+    tokens: Option<Tokens>,
+    cost: Option<f64>,
+    /// The session's cost when the turn started, which `cost` is counted from.
+    cost_before: Option<f64>,
+    compacted: bool,
+    clock: Entity<Clock>,
+}
+
+impl Render for TurnFooter {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<TurnFooter>) -> impl IntoElement {
+        let color = cx.theme().muted_foreground;
+        let row = h_flex().gap_2().text_xs().text_color(color);
+        let Some((ended, reason)) = &self.ended else {
+            let _ = self.clock.read(cx).second;
+            tick_soon(&self.clock, cx);
+            return row.child(Spinner::new().xsmall()).child(seconds(now_ms().saturating_sub(self.started)));
+        };
+        let took = seconds(ended.saturating_sub(self.started));
+        let label = match reason.as_str() {
+            "end_turn" => format!("Done in {took}"),
+            "cancelled" => format!("Cancelled after {took}"),
+            "aborted" => "Interrupted: the app closed during this turn".into(),
+            reason => format!("Ended ({}) after {took}", reason.replace('_', " ")),
+        };
+        row.child(label)
+            .children(self.tokens.map(|tokens| format!("{} in, {} out", count(tokens.read()), count(tokens.output))))
+            .children(self.cost.filter(|cost| *cost >= 0.0005).map(|cost| format!("${cost:.3}")))
+            .when(self.compacted, |this| this.child("compacted"))
+    }
+}
+
+fn seconds(ms: u64) -> String {
+    let seconds = ms / 1000;
+    if seconds < 60 { format!("{seconds} s") } else { format!("{} min {} s", seconds / 60, seconds % 60) }
+}
+
+/// Token counts as 950, 14k, 1.2M.
+fn count(tokens: u64) -> String {
+    match tokens {
+        n if n < 1000 => n.to_string(),
+        n if n < 999_500 => format!("{}k", (n + 500) / 1000),
+        n => format!("{:.1}M", n as f64 / 1e6),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AppContext as _, TestAppContext, px, size};
+    use serde_json::json;
+
+    use super::{Row, ThreadView, diff_lines, is_document, mentions, single_choice};
+    use crate::event::{Event, Record};
+    use crate::session::Session;
+    use crate::store::Store;
+
+    /// 2,000 rows: agent text and single tool calls taking turns.
+    fn session_of_2000_rows(name: &str) -> (Rc<RefCell<Store>>, crate::store::SessionMeta) {
+        let root = std::env::temp_dir().join(format!("ade-thread-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut store = Store::open(&root).unwrap();
+        let meta = Session::new_meta("/", Vec::new());
+        let (mut log, _) = store.open_session(&meta.id).unwrap();
+        let records: Vec<Record> = (0..2000)
+            .map(|i| {
+                let event = if i % 2 == 0 {
+                    Event::AgentText { text: format!("Step {i}") }
+                } else {
+                    let output = json!({"type": "content", "content": {"type": "text", "text": "line\n".repeat(30)}});
+                    Event::ToolCall { id: format!("t{i}"), title: format!("Bash step {i}"), kind: "execute".into(), status: "completed".into(), input: json!({"command": "ls"}), content: vec![output] }
+                };
+                Record { seq: i, at: 0, event }
+            })
+            .collect();
+        log.append(&records).unwrap();
+        store.save_session(meta.clone()).unwrap();
+        (Rc::new(RefCell::new(store)), meta)
+    }
+
+    #[gpui_kit::test]
+    fn expanding_a_row_keeps_its_trigger_at_the_same_y(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (store, meta) = session_of_2000_rows("expand");
+        let mut view = None;
+        let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+            let session = cx.new(|cx| Session::open(store, meta, cx).unwrap());
+            let thread = cx.new(|cx| ThreadView::new(session, window, cx));
+            view = Some(thread.clone());
+            gpui_kit::base::Root::new(thread, window, cx)
+        });
+        let view = view.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).rows.len(), 2000);
+            // The list follows its end, so the last tool call row is on screen near the bottom.
+            let trigger = ("tools", 1999usize);
+            let before = window.find(trigger).bounds().top();
+            window.click(trigger, cx);
+            window.render_frame(cx);
+            assert!(matches!(view.read(cx).rows[1999], Row::Tools { open: true, .. }));
+            assert_eq!(window.find(trigger).bounds().top(), before);
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.click(("copy-text", 1998usize), cx);
+            assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("Step 1998"));
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_diff_preview_keeps_the_changed_lines_and_two_around_them() {
+        let old = "a\nb\nc\nd\ne\nf\ng\n";
+        let new = "a\nb\nc\nD\ne\nf\ng\n";
+        assert_eq!(diff_lines(old, new), [(' ', "b"), (' ', "c"), ('-', "d"), ('+', "D"), (' ', "e"), (' ', "f")]);
+        assert_eq!(diff_lines("", "new\n"), [('+', "new")]);
+        assert!(diff_lines("same\n", "same\n").is_empty());
+    }
+
+    #[test]
+    fn only_plain_documents_open_from_a_link() {
+        let dir = std::env::temp_dir().join(format!("ade-links-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Evil.app")).unwrap();
+        for name in ["notes.md", "run.command", "script.md"] {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        #[cfg(unix)]
+        std::fs::set_permissions(dir.join("script.md"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        assert!(is_document(&dir.join("notes.md")));
+        assert!(!is_document(&dir.join("run.command")));
+        assert!(!is_document(&dir.join("Evil.app")));
+        assert!(!is_document(&dir.join("script.md")));
+    }
+
+    #[test]
+    fn mentions_are_file_paths_after_an_at_sign() {
+        assert_eq!(mentions("look at @src/main.rs, and @ade/Cargo.toml @opus"), ["src/main.rs", "ade/Cargo.toml"]);
+    }
+
+    #[test]
+    fn a_plan_question_is_one_choice_with_titles() {
+        let next = json!({"type": "string", "oneOf": [{"const": "implement", "title": "Implement the plan"}, {"const": "keep", "title": "Keep planning"}]});
+        let (field, choices) = single_choice(&json!({"properties": {"next": next}})).unwrap();
+        assert_eq!((field.as_str(), choices[0].1.as_str(), choices.len()), ("next", "Implement the plan", 2));
+        assert!(single_choice(&json!({"properties": {"a": {"type": "string"}, "b": {"type": "string"}}})).is_none());
+    }
+}
