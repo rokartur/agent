@@ -351,6 +351,15 @@ fn history_shows_an_edit_hook_report_whole() {
 }
 
 #[test]
+fn history_shows_an_expanded_skill_as_its_command() {
+    let skill = "<skill name=\"ship\" location=\"/s/ship/SKILL.md\">\nReferences are relative to /s/ship.\n\nShip it.\n</skill>";
+    let messages = [json!({"role": "user", "content": [{"type": "text", "text": skill}]}), json!({"role": "user", "content": [{"type": "text", "text": format!("{skill}\n\nARGUMENTS: pr cli/")}]})];
+    let items = history_items(&messages);
+    assert!(matches!(&items[0], Item::User(text) if text == "/skill:ship"));
+    assert!(matches!(&items[1], Item::User(text) if text == "/skill:ship pr cli/"));
+}
+
+#[test]
 fn image_tags_sit_right_under_their_prompt() {
     let prompt = Item::User("see [Image #1]".into());
     let images = Item::Images(vec!["[Image #1]".into()]);

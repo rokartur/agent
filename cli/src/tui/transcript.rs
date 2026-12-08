@@ -533,7 +533,7 @@ pub(super) fn history_items(messages: &[Value]) -> Vec<Item> {
                         }
                         Some("peer") if let Some((source, text)) = peer_notice(text) => Item::System { source, text, tone: Tone::Info },
                         Some(source) => Item::System { source: source.into(), text: text.lines().next().unwrap_or_default().into(), tone: Tone::Info },
-                        None => Item::User(text.to_string()),
+                        None => Item::User(skill_command(text).unwrap_or_else(|| text.to_string())),
                     });
                 }
                 (Some("assistant"), Some("text")) => items.push(Item::Assistant { text: block["text"].as_str().unwrap_or_default().to_string(), thinking: String::new() }),
@@ -563,4 +563,12 @@ pub(super) fn history_items(messages: &[Value]) -> Vec<Item> {
         }
     }
     items
+}
+
+/// Undoes `prompt::expand_skill` for display. Arguments the skill body consumed are not recoverable.
+fn skill_command(text: &str) -> Option<String> {
+    let (name, _) = text.strip_prefix("<skill name=\"")?.split_once('"')?;
+    let (_, after) = text.rsplit_once("</skill>")?;
+    let args = after.strip_prefix("\n\nARGUMENTS: ").unwrap_or(after).trim();
+    Some(if args.is_empty() { format!("/skill:{name}") } else { format!("/skill:{name} {args}") })
 }
