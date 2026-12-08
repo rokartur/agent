@@ -56,7 +56,7 @@ mod tests {
             _ => None,
         };
         run(&["claude".into(), "Stop".into()], env);
-        let (mut stream, _) = listener.accept().unwrap();
+        let mut stream = listener.incoming().next().unwrap().unwrap();
         let mut line = String::new();
         stream.read_to_string(&mut line).unwrap();
         // The wire format ADE's `terminal::read_hooks` test sends; change both together.
