@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
+use std::task::Poll;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -42,12 +43,24 @@ pub struct Session {
     agent: Option<Rc<Agent>>,
     /// Closed when a start in progress ends; each caller that wants the agent waits on it.
     starting: Option<async_channel::Receiver<()>>,
+    /// Closed when the session's worktree is set up (mechanic 21); the agent starts, and so the first prompt goes, after.
+    setup: Option<async_channel::Receiver<()>>,
+    /// Why the agent must not start: the session closed, or its worktree was not created. A start waiting on the
+    /// setup gate gives up with it.
+    refused: Option<String>,
+    /// Diff comments not yet sent to the agent.
+    pub comments: Vec<crate::review::Comment>,
+    /// The setup script's last lines while the worktree is created, for the setup card; not kept.
+    pub setup_output: Vec<String>,
     events: async_channel::Sender<Event>,
     _intake: Task<()>,
 }
 
 /// The records in this range were appended.
 pub struct Appended(pub Range<usize>);
+
+/// `Session::setup_output` changed.
+pub struct SetupOutput;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Queued {
@@ -83,6 +96,12 @@ impl Status {
 }
 
 impl EventEmitter<Appended> for Session {}
+impl EventEmitter<SetupOutput> for Session {}
+
+/// The setup script's lines the setup card keeps and shows: the last ones.
+pub const SETUP_LINES: usize = 12;
+/// A side turn (a title, a branch name, a commit message, a pull request) that runs past this is stopped.
+pub const SIDE_TURN_LIMIT: Duration = Duration::from_secs(120);
 
 impl Session {
     pub fn open(store: Rc<RefCell<Store>>, meta: SessionMeta, cx: &mut Context<Session>) -> Result<Session, String> {
@@ -117,6 +136,10 @@ impl Session {
             log,
             agent: None,
             starting: None,
+            setup: None,
+            refused: None,
+            comments: Vec::new(),
+            setup_output: Vec::new(),
             events,
             _intake: intake,
         };
@@ -155,8 +178,16 @@ impl Session {
         })
     }
 
-    /// What the sidebar row says under the title: the request the agent waits on, else the tool call it runs.
+    /// What the sidebar row says under the title: the worktree creation's step, the request the agent waits on, else
+    /// the tool call it runs.
     pub fn doing(&self) -> Option<String> {
+        if self.setting_up() {
+            let step = self.records.iter().rev().find_map(|record| match &record.event {
+                Event::Notice { text } => Some(text.clone()),
+                _ => None,
+            });
+            return Some(step.unwrap_or_else(|| "Creating the worktree".into()));
+        }
         match self.needs_you() {
             Some(Event::Permission { title, .. }) => return Some(title.clone()),
             Some(Event::Question { message, .. }) => return Some(message.clone()),
@@ -225,7 +256,7 @@ impl Session {
             self.hibernation = None;
             return;
         }
-        let after = self.store.borrow().settings.hibernate_after();
+        let after = self.settings().hibernate_after();
         self.hibernation = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(after).await;
             let _ = this.update(cx, |session, cx| session.hibernate(cx));
@@ -242,6 +273,79 @@ impl Session {
         self.meta.asleep = true;
         self.save_meta();
         cx.notify();
+    }
+
+    /// Holds the agent's start, and so the first prompt, until `setup` closes.
+    pub fn hold_until(&mut self, setup: async_channel::Receiver<()>) {
+        self.setup = Some(setup);
+    }
+
+    /// Keeps the agent from starting: its worktree, the directory it would run in, was not created.
+    pub fn refuse_agent(&mut self, reason: String) {
+        self.refused = Some(reason);
+    }
+
+    /// Adds a line the setup script printed to the setup card.
+    pub fn push_setup_output(&mut self, line: String, cx: &mut Context<Session>) {
+        if self.setup_output.len() == SETUP_LINES {
+            self.setup_output.remove(0);
+        }
+        self.setup_output.push(line);
+        cx.emit(SetupOutput);
+    }
+
+    /// Stops the agent without closing the session: its folder is gone, and the next prompt starts one again.
+    pub fn release_agent(&mut self) {
+        if let Some(agent) = self.agent.take() {
+            agent.close();
+        }
+    }
+
+    #[cfg(test)]
+    pub fn agent_running(&self) -> bool {
+        self.agent.is_some()
+    }
+
+    /// Hides the setup card: the worktree is created, or was not.
+    pub fn clear_setup_output(&mut self, cx: &mut Context<Session>) {
+        self.setup_output.clear();
+        cx.emit(SetupOutput);
+    }
+
+    /// Whether the session's worktree is still being created.
+    pub fn setting_up(&self) -> bool {
+        self.setup.as_ref().is_some_and(|setup| !setup.is_closed())
+    }
+
+    /// Points the session at `cwd`, a folder the user picked for one that went missing; the agent restarts there,
+    /// also after its worktree was not created.
+    pub fn move_to(&mut self, cwd: String, cx: &mut Context<Session>) {
+        self.meta.cwd = cwd.clone();
+        self.save_meta();
+        self.refused = None;
+        if let Some(agent) = self.agent.take() {
+            agent.close();
+        }
+        self.push(vec![Event::Notice { text: format!("Moved to {cwd}") }], cx);
+    }
+
+    /// The session's folder is gone and no worktree is being created there.
+    pub fn folder_missing(&self) -> bool {
+        !self.setting_up() && !Path::new(&self.meta.cwd).is_dir()
+    }
+
+    /// What the sidebar callout says of the session: its worktree being set up, or its folder gone.
+    pub fn setup_notice(&self) -> Option<String> {
+        if self.setting_up() {
+            return Some("Setting up its worktree".into());
+        }
+        (!self.meta.archived && self.folder_missing()).then(|| format!("Folder {} is missing", self.meta.cwd))
+    }
+
+    /// The folders where a turn of another session runs, as the index says.
+    pub fn busy_elsewhere(&self) -> Vec<std::path::PathBuf> {
+        let sessions = self.store.borrow().sessions();
+        sessions.into_iter().filter(|meta| meta.working && meta.id != self.meta.id).map(|meta| meta.cwd.into()).collect()
     }
 
     /// Whether the agent process is starting, so the composer can say so.
@@ -321,6 +425,9 @@ impl Session {
         if self.wants_title() {
             self.regenerate_title(cx);
         }
+        if self.first_turn_ended() {
+            self.name_branch(cx);
+        }
         if std::mem::take(&mut self.stopping) || self.queued.is_empty() {
             return self.schedule_hibernation(cx);
         }
@@ -344,36 +451,86 @@ impl Session {
         turns == 1 && prompt.is_some_and(|prompt| prompt == self.meta.title)
     }
 
-    /// A side turn: asks a second process of the session's own agent for a short title, so the thread gets no extra turn.
-    pub fn regenerate_title(&mut self, cx: &mut Context<Session>) {
-        let Some(prompt) = self.records.iter().find_map(|record| match &record.event {
+    /// The first turn just ended, without an error.
+    fn first_turn_ended(&self) -> bool {
+        let mut ends = self.records.iter().filter_map(|record| match &record.event {
+            Event::TurnEnd { stop_reason, .. } => Some(stop_reason),
+            _ => None,
+        });
+        ends.next().is_some_and(|reason| reason != "error") && ends.next().is_none()
+    }
+
+    /// The text of the session's first prompt.
+    fn first_prompt(&self) -> Option<String> {
+        self.records.iter().find_map(|record| match &record.event {
             Event::User { text, .. } => Some(text.clone()),
             _ => None,
-        }) else {
-            return;
-        };
-        let (command, cwd) = (self.meta.command.clone(), self.meta.cwd.clone());
+        })
+    }
+
+    /// Names the branch ADE made for the session from its task, through a side turn; the agent keeps its folder.
+    fn name_branch(&self, cx: &mut Context<Session>) {
+        let Some(prompt) = self.first_prompt() else { return };
+        let (command, cwd, id, layers) = (command_of(&self.meta), self.meta.cwd.clone(), self.meta.id.clone(), self.layers());
         cx.spawn(async move |this, cx| {
-            let ask = format!("Reply with only a title of 3 to 6 words for this request, without quotes or punctuation at the end:\n\n{prompt}");
-            let (events, replies) = async_channel::unbounded();
-            let answered = match agents::start(&command, &cwd, "", events).await {
-                Ok(agent) => {
-                    let answered = agent.prompt(vec![json!({"type": "text", "text": ask})]).await;
-                    agent.close();
-                    answered
+            let (dir, session, check) = (cwd.clone(), id.clone(), layers.clone());
+            // A cheap check first, so a session outside an ADE worktree costs no side turn.
+            if cx.background_executor().spawn(async move { crate::workspace::unnamed_branch(Path::new(&dir), &session, &check) }).await.is_none() {
+                return;
+            }
+            let ask = format!("Reply with only a git branch name of 2 to 5 lowercase words joined by hyphens for this request:\n\n{prompt}");
+            let named = match side_turn(&command, &cwd, ask, cx.background_executor().timer(SIDE_TURN_LIMIT)).await {
+                Ok(reply) => {
+                    // Read after the side turn: another session's turn may have started in the worktree meanwhile.
+                    let busy = this.read_with(cx, |session, _| session.busy_elsewhere()).unwrap_or_default();
+                    cx.background_executor().spawn(async move { crate::workspace::name_branch(Path::new(&cwd), &id, &reply, &layers, &busy) }).await
                 }
                 Err(error) => Err(error),
             };
-            if let Err(error) = answered {
-                return eprintln!("ade: no title: {error}");
+            match named {
+                Ok(Some(branch)) => {
+                    let _ = this.update(cx, |session, cx| session.push(vec![Event::Notice { text: format!("Branch renamed to {branch}") }], cx));
+                }
+                Ok(None) => {}
+                Err(error) => eprintln!("ade: no branch name: {error}"),
             }
-            // The reader sends every update before it routes the prompt's answer, so the reply is complete here.
-            let mut reply = String::new();
-            while let Ok(event) = replies.try_recv() {
-                if let Event::AgentText { text } = event {
-                    reply.push_str(&text);
+        })
+        .detach();
+    }
+
+    /// Sets `option` to `value` once the agent runs, then sends `text`: the same prompt to another model.
+    pub fn send_with(&mut self, option: ConfigOption, value: String, text: String, attachments: Vec<String>, cx: &mut Context<Session>) {
+        let events = self.events.clone();
+        cx.spawn(async move |this, cx| {
+            let set = match agent(this.clone(), cx).await {
+                Ok(agent) => agent.set_option(&option, &value).await,
+                Err(error) => Err(error),
+            };
+            match set {
+                Ok(options) => {
+                    if !options.is_empty() {
+                        let _ = events.send(Event::Config { options }).await;
+                    }
+                    let _ = this.update(cx, |session, cx| session.send(text, attachments, cx));
+                }
+                Err(error) => {
+                    let _ = events.send(Event::Error { text: error }).await;
                 }
             }
+        })
+        .detach();
+    }
+
+    /// A side turn: asks a second process of the session's own agent for a short title, so the thread gets no extra turn.
+    pub fn regenerate_title(&mut self, cx: &mut Context<Session>) {
+        let Some(prompt) = self.first_prompt() else { return };
+        let (command, cwd) = (command_of(&self.meta), self.meta.cwd.clone());
+        cx.spawn(async move |this, cx| {
+            let ask = format!("Reply with only a title of 3 to 6 words for this request, without quotes or punctuation at the end:\n\n{prompt}");
+            let reply = match side_turn(&command, &cwd, ask, cx.background_executor().timer(SIDE_TURN_LIMIT)).await {
+                Ok(reply) => reply,
+                Err(error) => return eprintln!("ade: no title: {error}"),
+            };
             let title = first_line(reply.trim()).trim_matches(|c: char| c == '"' || c == '*' || c == '#' || c == '.' || c.is_whitespace()).to_string();
             if !title.is_empty() {
                 let _ = this.update(cx, |session, cx| session.rename(title, cx));
@@ -409,7 +566,17 @@ impl Session {
     }
 
     pub fn enter_sends(&self) -> bool {
-        self.store.borrow().settings.enter_sends
+        self.settings().enter_sends
+    }
+
+    /// The settings in effect for the session's project.
+    pub fn settings(&self) -> crate::store::Settings {
+        self.store.borrow().settings(Some(self.meta.project()))
+    }
+
+    /// The settings layers over the project's `agent.json`, for a lookup off the UI thread.
+    pub fn layers(&self) -> crate::store::Layers {
+        self.store.borrow().layers(self.meta.project())
     }
 
     pub fn blobs(&self) -> std::path::PathBuf {
@@ -552,17 +719,80 @@ impl Session {
     /// Ends the agent; the handle ends with its process, so a quit can wait for it.
     pub fn close(&mut self, cx: &mut Context<Session>) -> Option<std::thread::JoinHandle<()>> {
         self.cancel_requests(cx);
+        self.refused = Some("The session is closed.".into());
         let closing = self.agent.take().map(|agent| agent.close());
         let _ = self.log.sync();
         closing
     }
 }
 
+/// A side turn: `ask` goes to a second process of `command` in `cwd`, so the session's thread gets no extra turn; the
+/// reply's text comes back. Nobody answers its requests, so each is turned down; once `deadline` ends, it is stopped.
+pub async fn side_turn(command: &[String], cwd: &str, ask: String, deadline: impl Future<Output = ()>) -> Result<String, String> {
+    let mut deadline = std::pin::pin!(deadline);
+    let timed_out = || format!("The side turn ran past {} s and was stopped.", SIDE_TURN_LIMIT.as_secs());
+    let (events, replies) = async_channel::unbounded();
+    let agent = before(agents::start(command, cwd, "", events), deadline.as_mut()).await.ok_or_else(timed_out)??;
+    let mut answered = std::pin::pin!(agent.prompt(vec![json!({"type": "text", "text": ask})]));
+    let mut reply = String::new();
+    let ended = loop {
+        let mut next = std::pin::pin!(replies.recv());
+        let next_step = std::future::poll_fn(|cx| {
+            if let Poll::Ready(ended) = answered.as_mut().poll(cx) {
+                return Poll::Ready(Err(ended));
+            }
+            match next.as_mut().poll(cx) {
+                Poll::Ready(Ok(event)) => Poll::Ready(Ok(event)),
+                // The reader is gone, so the prompt's answer is on its way too.
+                Poll::Ready(Err(_)) | Poll::Pending => Poll::Pending,
+            }
+        });
+        let step = before(next_step, deadline.as_mut()).await;
+        match step {
+            Some(Ok(Event::AgentText { text })) => reply.push_str(&text),
+            Some(Ok(Event::Permission { request, .. })) => drop(agent.answer(&request, json!({"outcome": {"outcome": "cancelled"}}))),
+            Some(Ok(Event::Question { request, .. })) => drop(agent.answer(&request, json!({"action": "decline"}))),
+            Some(Ok(_)) => {}
+            Some(Err(ended)) => break ended.map(drop),
+            None => break Err(timed_out()),
+        }
+    };
+    agent.close();
+    ended?;
+    // The reader sends every update before it routes the prompt's answer, so the rest of the reply is queued here.
+    while let Ok(event) = replies.try_recv() {
+        if let Event::AgentText { text } = event {
+            reply.push_str(&text);
+        }
+    }
+    Ok(reply)
+}
+
+/// `future`'s output, or None when `deadline` ends first.
+async fn before<T>(future: impl Future<Output = T>, mut deadline: std::pin::Pin<&mut impl Future<Output = ()>>) -> Option<T> {
+    let mut future = std::pin::pin!(future);
+    std::future::poll_fn(|cx| match future.as_mut().poll(cx) {
+        Poll::Ready(output) => Poll::Ready(Some(output)),
+        Poll::Pending => deadline.as_mut().poll(cx).map(|()| None),
+    })
+    .await
+}
+
+/// The command that starts the session's agent: its own, or `agent acp`.
+pub fn command_of(meta: &SessionMeta) -> Vec<String> {
+    if meta.command.is_empty() { default_command() } else { meta.command.clone() }
+}
+
 /// The session's agent, started on first use: a new agent session, or the stored one resumed.
 async fn agent(this: WeakEntity<Session>, cx: &mut AsyncApp) -> Result<Rc<Agent>, String> {
     let gone = |_| "The session is closed.".to_string();
     loop {
-        let (agent, starting) = this.read_with(cx, |session, _| (session.agent.clone(), session.starting.clone())).map_err(gone)?;
+        let (agent, starting, held) = this.read_with(cx, |session, _| (session.agent.clone(), session.starting.clone(), session.setup.clone().filter(|setup| !setup.is_closed()))).map_err(gone)?;
+        // A held session may move to another folder, and the agent it has with it.
+        if let (Some(_), Some(held)) = (&agent, held) {
+            let _ = held.recv().await;
+            continue;
+        }
         if let Some(agent) = agent {
             return Ok(agent);
         }
@@ -570,14 +800,30 @@ async fn agent(this: WeakEntity<Session>, cx: &mut AsyncApp) -> Result<Rc<Agent>
         let _ = starting.recv().await;
     }
     let (done, waiting) = async_channel::bounded::<()>(1);
-    let (meta, events) = this
+    let events = this
         .update(cx, |session, cx| {
             session.starting = Some(waiting);
             cx.notify();
-            (session.meta.clone(), session.events.clone())
+            session.events.clone()
         })
         .map_err(gone)?;
-    let command = if meta.command.is_empty() { default_command() } else { meta.command.clone() };
+    // A gate can be replaced while held: the one held for the workspace pickers gives way to the worktree's.
+    while let Some(setup) = this.read_with(cx, |session, _| session.setup.clone().filter(|setup| !setup.is_closed())).map_err(gone)? {
+        let _ = setup.recv().await;
+    }
+    // Read after the gates: the session's folder may have moved while they held it.
+    let (meta, refused) = this
+        .update(cx, |session, _| {
+            if session.refused.is_some() {
+                session.starting = None;
+            }
+            (session.meta.clone(), session.refused.clone())
+        })
+        .map_err(gone)?;
+    if let Some(reason) = refused {
+        return Err(reason);
+    }
+    let command = command_of(&meta);
     let mut started = agents::start(&command, &meta.cwd, &meta.agent_session, events.clone()).await;
     if let Err(error) = &started
         && !meta.agent_session.is_empty()
@@ -586,13 +832,25 @@ async fn agent(this: WeakEntity<Session>, cx: &mut AsyncApp) -> Result<Rc<Agent>
         started = agents::start(&command, &meta.cwd, "", events).await;
     }
     let started = started.map(Rc::new);
-    this.update(cx, |session, cx| {
-        session.starting = None;
-        session.agent = started.as_ref().ok().cloned();
-        cx.notify();
-    })
-    .map_err(gone)?;
+    let moved = this
+        .update(cx, |session, cx| {
+            session.starting = None;
+            let moved = session.meta.cwd != meta.cwd;
+            if !moved {
+                session.agent = started.as_ref().ok().cloned();
+            }
+            cx.notify();
+            moved
+        })
+        .map_err(gone)?;
     drop(done);
+    // The session moved to another folder while this agent started in the old one: a prompt must not reach it.
+    if moved {
+        if let Ok(agent) = started {
+            agent.close();
+        }
+        return Box::pin(agent(this, cx)).await;
+    }
     started
 }
 
@@ -712,7 +970,7 @@ mod tests {
         let pid = cx.update(|cx| session.read(cx).agent.as_ref().expect("the agent runs").pid()) as i32;
         assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
 
-        let after = store.borrow().settings.hibernate_after();
+        let after = session.read_with(cx, |session, _| session.settings().hibernate_after());
         cx.executor().advance_clock(after);
         cx.run_until_parked();
         cx.update(|cx| assert!(session.read(cx).agent.is_none() && session.read(cx).meta.asleep));
@@ -739,5 +997,54 @@ mod tests {
             assert!(!session.meta.asleep);
         });
         session.update(cx, |session, cx| session.close(cx));
+    }
+    #[gpui_kit::test]
+    fn the_first_turn_names_the_branch_of_the_sessions_worktree(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        cx.executor().allow_parking();
+        let repo = crate::workspace::tests::repo("session-branch");
+        let worktree = crate::workspace::tests::new_worktree(&repo, "s1");
+        let store = Rc::new(RefCell::new(Store::open(&repo.parent().unwrap().join("store")).unwrap()));
+        let meta = SessionMeta { id: "s1".into(), ..Session::new_meta(&worktree.path.to_string_lossy(), crate::fake::command()) };
+        let session = cx.new(|cx| Session::open(store, meta, cx).unwrap());
+        session.update(cx, |session, cx| session.send("hello".into(), Vec::new(), cx));
+        wait_until(cx, &session, |session| session.records.iter().any(|record| matches!(&record.event, Event::Notice { text } if text.starts_with("Branch renamed"))));
+        // The fake agent answers each side turn with "chunk 0 chunk 1 chunk 2"; the slug keeps five words.
+        assert_eq!(crate::workspace::git(&worktree.path, &["branch", "--show-current"]).unwrap(), "ade/chunk-0-chunk-1-chunk");
+        session.update(cx, |session, cx| _ = session.close(cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_side_turn_turns_down_a_permission_request_and_ends_at_its_deadline(cx: &mut gpui_kit::TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = std::env::temp_dir().join(format!("ade-m3-side-turn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Asks for a permission on the prompt, then says whether the answer turned it down.
+        let agent = dir.join("asking-agent.sh");
+        std::fs::write(
+            &agent,
+            r#"read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read -r line; echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}'
+read -r line; echo '{"jsonrpc":"2.0","id":99,"method":"session/request_permission","params":{"sessionId":"s","toolCall":{"title":"rm"},"options":[]}}'
+read -r answer
+case "$answer" in *cancelled*) heard=cancelled ;; *) heard=other ;; esac
+echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"'$heard'"}}}}'
+echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+cat > /dev/null
+"#,
+        )
+        .unwrap();
+        let command = vec!["sh".to_string(), agent.to_string_lossy().into_owned()];
+        let cwd = dir.to_string_lossy().into_owned();
+        let reply = cx.foreground_executor().block_test(side_turn(&command, &cwd, "go".into(), std::future::pending()));
+        assert_eq!(reply.unwrap(), "cancelled");
+        // Never answers, not even initialize: the deadline, already over, stops the side turn.
+        let silent = vec!["sh".to_string(), "-c".to_string(), "cat > /dev/null".to_string()];
+        let (ended, end) = async_channel::bounded::<()>(1);
+        drop(ended);
+        let stopped = cx.foreground_executor().block_test(side_turn(&silent, &cwd, "go".into(), async move {
+            let _ = end.recv().await;
+        }));
+        assert!(stopped.unwrap_err().contains("ran past"));
     }
 }

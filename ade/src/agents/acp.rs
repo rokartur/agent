@@ -194,8 +194,9 @@ pub fn handle(rpc: &Rpc, root: &Path, message: &Value) -> Option<Event> {
             None
         }
         ("fs/write_text_file", Some(id)) => {
-            let _ = rpc.respond(id, write_text_file(root, params).map(|()| Value::Null));
-            None
+            let written = write_text_file(root, params);
+            let _ = rpc.respond(id, written.clone().map(|_| Value::Null));
+            written.ok()
         }
         (method, Some(id)) => {
             let _ = rpc.respond(id, Err((METHOD_NOT_FOUND, format!("Method not found: {method}"))));
@@ -306,9 +307,14 @@ fn read_text_file(root: &Path, params: &Value) -> Result<String, (i64, String)> 
     Ok(content.split_inclusive('\n').skip(skip).take(take).collect())
 }
 
-fn write_text_file(root: &Path, params: &Value) -> Result<(), (i64, String)> {
+/// The write as an `Event::Wrote`, the agent mark of the review's attribution gutter.
+fn write_text_file(root: &Path, params: &Value) -> Result<Event, (i64, String)> {
     let path = inside(root, params)?;
-    std::fs::write(&path, params["content"].as_str().unwrap_or_default()).map_err(|error| (INVALID_PARAMS, format!("Cannot write {}: {error}", path.display())))
+    let content = params["content"].as_str().unwrap_or_default();
+    // Lossy, so a file in another encoding keeps its unchanged lines unmarked; a missing file is empty.
+    let before = std::fs::read(&path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
+    std::fs::write(&path, content).map_err(|error| (INVALID_PARAMS, format!("Cannot write {}: {error}", path.display())))?;
+    Ok(crate::review::wrote(&path, &before, content))
 }
 
 #[cfg(test)]

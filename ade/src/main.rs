@@ -2,47 +2,58 @@ mod agents;
 mod event;
 mod fake;
 mod link;
+mod review;
 mod session;
 mod store;
 mod ui;
 mod update;
+mod workspace;
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::{ResizeHandleRenderer, ResizeHandleState};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _, Theme, TitleBar, WindowExt as _, h_flex, h_resizable, resizable_panel, resize_handle_appearance, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::event::{Event, Record};
-use crate::session::{Session, Status};
+use crate::session::{Appended, Session, Status};
 use crate::store::{SessionMeta, Store, ToolCalls};
 use crate::ui::composer::{Composer, ComposerEvent};
+use crate::ui::diff::{DiffPane, DiffPaneEvent};
+use crate::ui::files::FilesView;
 use crate::ui::linear::{self, CONTROL, SIDEBAR_WIDTH, TEXT};
+use crate::ui::projects::{ProjectsEvent, ProjectsPage};
 use crate::ui::sidebar::{Sidebar, SidebarEvent};
-use crate::ui::thread::{FindInThread, ThreadEvent, ThreadView};
+use crate::ui::thread::{FindInThread, OpenDiff, ThreadEvent, ThreadView};
+use crate::ui::workspace::WorkspacePickers;
 
+/// The right panel's tabs; the others come with their milestones.
+const DIFF_TAB: usize = 0;
+const FILES_TAB: usize = 1;
 const BENCH_FRAMES: usize = 500;
 // About three screens of thread text, so the frame bench lays out more than empty panes.
 const BENCH_ROWS: usize = 200;
 /// The M2 bench: this many fake agents, each streaming this many chunks at 200 a second.
 const BENCH_STREAMS: usize = 8;
 const BENCH_CHUNKS: usize = 2000;
+/// `gh pr view` for the title bar: a slow network leaves the pull request out instead of a read that never ends.
+const PR_LIMIT: Duration = Duration::from_secs(15);
 /// How long the idle and hidden CPU checks measure; the budget is per 60 s.
 const BENCH_IDLE: Duration = Duration::from_secs(10);
 /// The kit fades streamed text in over 10 s after its last chunk, redrawing the thread while it does.
 const BENCH_SETTLE: Duration = Duration::from_secs(12);
 
-actions!(ade, [NewSession, PickAgent, PickModel, PickEffort, PickMode, ToggleSidebar, TogglePanel]);
+actions!(ade, [NewSession, PickAgent, PickModel, PickEffort, PickMode, PickWorkspace, PickBranch, ToggleSidebar, TogglePanel]);
 
 #[derive(Clone, Copy)]
 enum Bench {
@@ -59,6 +70,13 @@ struct Ade {
     session: Entity<Session>,
     thread: Entity<ThreadView>,
     composer: Entity<Composer>,
+    diff: Entity<DiffPane>,
+    files: Entity<FilesView>,
+    /// The right panel's tab: `DIFF_TAB` or `FILES_TAB`.
+    tab: usize,
+    workspace: Entity<WorkspacePickers>,
+    /// The projects page, shown in place of the thread while open.
+    projects: Option<(Entity<ProjectsPage>, Subscription)>,
     bench: Option<Bench>,
     title: SharedString,
     /// The shown session's agent program and project directory name, copied so the title bar reads no session: a
@@ -75,9 +93,16 @@ struct Ade {
     welcome: Option<Vec<(&'static str, Vec<String>)>>,
     /// A downloaded release: its version and the unpacked app, put in place on a click on the update pill.
     update: Option<(String, PathBuf)>,
-    /// The session directory's git branch and the pull request open from it, read once in the background.
+    /// The session directory's git branch and the pull request open from it, read in the background.
     branch: Option<String>,
     pr: Option<(u64, String)>,
+    /// The number of the last branch read: an older one that ends later is dropped.
+    branch_reads: usize,
+    /// The `gh` program; tests point it at a fake one.
+    gh: String,
+    /// The settings in effect for the shown session's project, read when it is shown and when they change, so a render
+    /// never reads `agent.json`.
+    settings: store::Settings,
     /// The shown session's thread, composer and title.
     _shown: Vec<Subscription>,
     _sidebar: Subscription,
@@ -91,8 +116,13 @@ impl Ade {
         if warm {
             session.update(cx, |session, cx| session.warm(cx));
         }
-        let (thread, composer, shown) = views(&session, &store, window, cx);
+        let (thread, composer, diff, shown) = views(&session, &store, window, cx);
+        let files = cx.new(|cx| FilesView::new(session.clone(), cx));
         let title = ui::sidebar::title(&session.read(cx).meta).into();
+        let settings = session.read(cx).settings();
+        let project = session.read(cx).meta.project().to_string();
+        let layers = store.borrow().layers(&project);
+        let workspace = cx.new(|cx| WorkspacePickers::new(&project, layers, window, cx));
         let mut ade = Ade {
             store,
             sidebar,
@@ -100,6 +130,11 @@ impl Ade {
             session,
             thread,
             composer,
+            diff,
+            files,
+            tab: DIFF_TAB,
+            workspace,
+            projects: None,
             bench,
             title,
             agent: SharedString::default(),
@@ -112,6 +147,9 @@ impl Ade {
             update: None,
             branch: None,
             pr: None,
+            branch_reads: 0,
+            gh: "gh".into(),
+            settings,
             _shown: shown,
             _sidebar: sidebar_events,
         };
@@ -135,8 +173,13 @@ impl Ade {
             return;
         }
         self.hide_current(cx);
-        let (thread, composer, shown) = views(&session, &self.store, window, cx);
-        (self.session, self.thread, self.composer, self._shown) = (session, thread, composer, shown);
+        self.projects = None;
+        let (thread, composer, diff, shown) = views(&session, &self.store, window, cx);
+        let files = cx.new(|cx| FilesView::new(session.clone(), cx));
+        if self.tab == FILES_TAB {
+            files.update(cx, |files, cx| files.refresh(cx));
+        }
+        (self.session, self.thread, self.composer, self.diff, self.files, self._shown) = (session, thread, composer, diff, files, shown);
         self.renaming = None;
         self.on_shown(window, cx);
         cx.notify();
@@ -166,12 +209,19 @@ impl Ade {
         let meta = &self.session.read(cx).meta;
         self.title = ui::sidebar::title(meta).into();
         self.agent = meta.command.first().map_or("agent", |program| program.rsplit('/').next().unwrap_or(program)).to_string().into();
-        self.project = meta.cwd.rsplit('/').find(|part| !part.is_empty()).unwrap_or("/").to_string().into();
+        // The project, not the folder: a worktree's folder is named after the session id.
+        self.project = ui::projects::name_of(meta.project()).into();
         self.fresh = self.thread.read(cx).rows.is_empty();
+        if self.workspace.read(cx).project != meta.project() {
+            let project = meta.project().to_string();
+            let layers = self.store.borrow().layers(&project);
+            self.workspace = cx.new(|cx| WorkspacePickers::new(&project, layers, window, cx));
+        }
         window.set_window_title(&format!("{} - ADE", self.title));
+        self.settings = self.session.read(cx).settings();
         (self.branch, self.pr) = (None, None);
         if self.bench.is_none() {
-            read_branch(self.session.read(cx).meta.cwd.clone(), cx);
+            self.read_branch(cx);
         }
     }
 
@@ -181,25 +231,107 @@ impl Ade {
         self.show(session, window, cx);
     }
 
-    /// A new session in `cwd` running `command`, saved at once so the sidebar lists it.
-    fn open_new(&mut self, cwd: &str, command: Vec<String>, window: &mut Window, cx: &mut Context<Ade>) {
+    /// Shows a new session, saved at once so the sidebar lists it; its agent is not started.
+    fn open_new(&mut self, meta: SessionMeta, window: &mut Window, cx: &mut Context<Ade>) -> Entity<Session> {
         self.welcome = None;
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.welcome = false;
             cx.notify();
         });
-        let meta = Session::new_meta(cwd, command);
         if let Err(error) = self.store.borrow_mut().save_session(meta.clone()) {
             eprintln!("ade: {error}");
         }
         let session = self.session_for(meta, cx);
-        session.update(cx, |session, cx| session.warm(cx));
+        self.show(session.clone(), window, cx);
+        session
+    }
+
+    /// A new session of `project` where the workspace pickers put it, listed and its agent started but not shown; in a
+    /// new worktree the agent waits for it.
+    fn place_new(&mut self, project: &str, command: Vec<String>, window: &mut Window, cx: &mut Context<Ade>) -> Entity<Session> {
+        let mut meta = Session::new_meta(project, command);
+        let root = self.store.borrow().root.clone();
+        let scratch = workspace::scratch_root(&root);
+        let creating = if Path::new(project) == scratch {
+            // Each scratch session gets a folder of its own, never the shared root.
+            let dir = scratch.join(&meta.id);
+            if let Err(error) = std::fs::create_dir_all(&dir) {
+                eprintln!("ade: cannot create {}: {error}", dir.display());
+            }
+            (meta.cwd, meta.project) = (dir.to_string_lossy().into_owned(), project.to_string());
+            None
+        } else {
+            self.workspace.read(cx).place(&mut meta, &root, cx)
+        };
+        if let Err(error) = self.store.borrow_mut().save_session(meta.clone()) {
+            eprintln!("ade: {error}");
+        }
+        let session = self.session_for(meta, cx);
+        match creating {
+            Some(creation) => ui::workspace::create_for(&session, creation, root, window, cx),
+            None => session.update(cx, |session, cx| session.warm(cx)),
+        }
+        session
+    }
+
+    /// On the first prompt of a session still in the main checkout while the workspace picker says "New worktree": the
+    /// session moves into a new worktree, made as `place_new` makes one, and its agent restarts there before the prompt.
+    /// Before the pickers have read the repository, the prompt is held until they have.
+    fn move_to_new_worktree(&mut self, session: &Entity<Session>, window: &mut Window, cx: &mut Context<Ade>) {
+        let pickers = self.workspace.clone();
+        let Some(loading) = pickers.read(cx).loading() else { return self.place_first_prompt(session, &pickers, window, cx) };
+        let (release, gate) = async_channel::bounded::<()>(1);
+        session.update(cx, |session, _| session.hold_until(gate));
+        let session = session.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let _ = loading.recv().await;
+            let _ = this.update_in(cx, |this, window, cx| this.place_first_prompt(&session, &pickers, window, cx));
+            drop(release);
+        })
+        .detach();
+    }
+
+    fn place_first_prompt(&mut self, session: &Entity<Session>, pickers: &Entity<WorkspacePickers>, window: &mut Window, cx: &mut Context<Ade>) {
+        let mut meta = session.read(cx).meta.clone();
+        let root = self.store.borrow().root.clone();
+        let Some(creation) = pickers.read(cx).place(&mut meta, &root, cx) else { return };
+        session.update(cx, |session, _| {
+            session.meta.project = meta.project;
+            session.meta.agent_session.clear();
+        });
+        // The hold before the move: until then the new folder, not made yet, would show as missing.
+        ui::workspace::create_for(session, creation, root, window, cx);
+        session.update(cx, |session, cx| session.move_to(meta.cwd, cx));
+    }
+
+    fn new_in(&mut self, project: &str, command: Vec<String>, window: &mut Window, cx: &mut Context<Ade>) {
+        self.welcome = None;
+        let session = self.place_new(project, command, window, cx);
         self.show(session, window, cx);
     }
 
     fn new_session(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
         let meta = self.session.read(cx).meta.clone();
-        self.open_new(&meta.cwd, meta.command, window, cx);
+        self.new_in(meta.project(), meta.command.clone(), window, cx);
+    }
+
+    /// A session in a new folder under the scratch root, outside any project, listed with the other scratch sessions.
+    fn new_scratch(&mut self, command: Vec<String>, window: &mut Window, cx: &mut Context<Ade>) {
+        let scratch = workspace::scratch_root(&self.store.borrow().root).to_string_lossy().into_owned();
+        self.new_in(&scratch, command, window, cx);
+    }
+
+    /// The draft also goes to a new session of the project, placed where the workspace pickers say, with `option` set
+    /// to `value`: one prompt to several models.
+    fn send_to_model(&mut self, option: event::ConfigOption, value: String, prompt: session::Queued, window: &mut Window, cx: &mut Context<Ade>) {
+        let meta = self.session.read(cx).meta.clone();
+        let session = self.place_new(meta.project(), meta.command.clone(), window, cx);
+        // Before the pickers have read the repo the session sits in the main checkout and is never shown, so no
+        // first-prompt move would take it out: it moves as a first prompt does.
+        if self.workspace.read(cx).loading().is_some() {
+            self.move_to_new_worktree(&session, window, cx);
+        }
+        session.update(cx, |session, cx| session.send_with(option, value, prompt.text, prompt.attachments, cx));
     }
 
     /// A prompt link: a new session like `mod+n` opens, holding `draft` unsent.
@@ -224,7 +356,7 @@ impl Ade {
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             let Some(dir) = paths.first() else { return };
-            let _ = this.update_in(cx, |this, window, cx| this.open_new(&dir.to_string_lossy(), command, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| this.open_new(Session::new_meta(&dir.to_string_lossy(), command), window, cx).update(cx, |session, cx| session.warm(cx)));
         })
         .detach();
     }
@@ -283,12 +415,43 @@ impl Ade {
     fn on_sidebar(&mut self, _: &Entity<Sidebar>, event: &SidebarEvent, window: &mut Window, cx: &mut Context<Ade>) {
         match event {
             SidebarEvent::Open(id) => self.open_id(id, window, cx),
-            SidebarEvent::New(cwd) => {
+            SidebarEvent::New(project) => {
                 let command = self.session.read(cx).meta.command.clone();
-                self.open_new(cwd, command, window, cx);
+                self.new_in(project, command, window, cx);
+            }
+            SidebarEvent::NewScratch => {
+                let command = self.session.read(cx).meta.command.clone();
+                self.new_scratch(command, window, cx);
             }
             SidebarEvent::Delete(id) => self.delete(id, window, cx),
+            SidebarEvent::DiscardAndDelete(id) => {
+                self.open_id(id, window, cx);
+                self.diff.update(cx, |diff, cx| diff.discard_for_delete(window, cx));
+            }
+            SidebarEvent::Projects => self.open_projects(window, cx),
         }
+    }
+
+    /// Shows the projects page in place of the thread, on the shown session's project.
+    fn open_projects(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        let project = self.session.read(cx).meta.project().to_string();
+        let page = cx.new(|cx| ProjectsPage::new(self.store.clone(), Some(project), window, cx));
+        let events = cx.subscribe_in(&page, window, |this, _, event: &ProjectsEvent, window, cx| match event {
+            ProjectsEvent::Changed => {
+                this.settings = this.session.read(cx).settings();
+                this.sidebar.update(cx, |_, cx| cx.notify());
+                // The overrides may change the start-from default the pickers offer.
+                let project = this.session.read(cx).meta.project().to_string();
+                let layers = this.store.borrow().layers(&project);
+                this.workspace = cx.new(|cx| WorkspacePickers::new(&project, layers, window, cx));
+            }
+            ProjectsEvent::Close => {
+                this.projects = None;
+                cx.notify();
+            }
+        });
+        self.projects = Some((page, events));
+        cx.notify();
     }
 
     fn delete(&mut self, id: &str, window: &mut Window, cx: &mut Context<Ade>) {
@@ -319,16 +482,63 @@ impl Ade {
     }
 
     fn set_tool_calls(&mut self, tool_calls: ToolCalls, cx: &mut Context<Ade>) {
-        self.change_settings(|settings| settings.tool_calls = tool_calls);
+        self.change_settings(|settings| settings.tool_calls = tool_calls, cx);
         self.thread.update(cx, |thread, cx| thread.set_tool_calls(tool_calls, cx));
     }
 
-    fn change_settings(&self, change: impl FnOnce(&mut store::Settings)) {
-        let mut settings = self.store.borrow().settings.clone();
-        change(&mut settings);
-        if let Err(error) = self.store.borrow_mut().save_settings(settings) {
+    /// Writes the change as seen from the shown session's project, then reads the settings in effect again.
+    fn change_settings(&mut self, change: impl FnOnce(&mut store::Settings), cx: &App) {
+        let project = self.session.read(cx).meta.project().to_string();
+        if let Err(error) = self.store.borrow_mut().change_settings(Some(&project), change) {
             eprintln!("ade: {error}");
         }
+        self.settings = self.session.read(cx).settings();
+    }
+
+    /// Reads the shown session's branch off the UI thread, and the pull request open from it when the branch is not
+    /// the one already shown, so a notice that changed nothing runs no `gh`.
+    fn read_branch(&mut self, cx: &mut Context<Ade>) {
+        self.branch_reads += 1;
+        let (read, known, gh) = (self.branch_reads, self.branch.clone(), self.gh.clone());
+        let cwd = PathBuf::from(&self.session.read(cx).meta.cwd);
+        let task = cx.background_spawn(async move {
+            let branch = workspace::git(&cwd, &["branch", "--show-current"]).ok().filter(|branch| !branch.is_empty());
+            if branch == known {
+                return (branch, None);
+            }
+            let mut command = std::process::Command::new(gh);
+            command.args(["pr", "view", "--json", "number,url"]).current_dir(&cwd);
+            let output = workspace::run(command, None, PR_LIMIT).ok().filter(|output| output.status.success() && branch.is_some());
+            let pr = output.and_then(|output| {
+                let pr: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+                Some((pr["number"].as_u64()?, pr["url"].as_str()?.to_string()))
+            });
+            (branch, Some(pr))
+        });
+        cx.spawn(async move |this, cx| {
+            let (branch, pr) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                // A later read, or another session shown since, has the newer answer.
+                if this.branch_reads != read {
+                    return;
+                }
+                this.branch = branch;
+                if let Some(pr) = pr {
+                    this.pr = pr;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Shows the right panel's tab `tab`; the files are read again when their tab opens.
+    fn select_tab(&mut self, tab: usize, cx: &mut Context<Ade>) {
+        self.tab = tab;
+        if tab == FILES_TAB {
+            self.files.update(cx, |files, cx| files.refresh(cx));
+        }
+        cx.notify();
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Ade>) {
@@ -344,14 +554,14 @@ impl Ade {
     /// The settings as one menu: how Enter sends, resume on start, and when an idle agent is released.
     fn settings_menu(&self, cx: &mut Context<Ade>) -> impl IntoElement + use<> {
         let ade = cx.entity().downgrade();
-        let settings = self.store.borrow().settings.clone();
+        let settings = self.settings.clone();
         Button::new("settings").ghost().with_size(CONTROL).rounded(CONTROL / 2.).icon(IconName::Settings).tooltip("Settings").dropdown_menu(move |menu, _, _| {
             let item = |label: &str, checked: bool, change: Box<dyn Fn(&mut store::Settings)>| {
                 let ade = ade.clone();
                 PopupMenuItem::new(label.to_string()).checked(checked).on_click(move |_, _, cx| {
                     let _ = ade.update(cx, |ade, cx| {
-                        ade.change_settings(&change);
-                        let enter_sends = ade.store.borrow().settings.enter_sends;
+                        ade.change_settings(&change, cx);
+                        let enter_sends = ade.settings.enter_sends;
                         ade.composer.update(cx, |composer, cx| composer.set_enter_sends(enter_sends, cx));
                         cx.notify();
                     });
@@ -438,7 +648,7 @@ impl Ade {
         });
         let first_run = self.welcome.is_some();
         let ade = cx.entity().downgrade();
-        let shown = self.store.borrow().settings.tool_calls;
+        let shown = self.settings.tool_calls;
         let tool_calls = Button::new("tool-calls")
             .ghost()
             .with_size(CONTROL)
@@ -528,17 +738,34 @@ impl Render for Ade {
             .child("Drop files to attach them");
         let body = if let Some(welcome) = welcome {
             welcome
+        } else if let Some((page, _)) = &self.projects {
+            v_flex().size_full().child(page.clone())
         } else if self.fresh {
             let heading = div().text_xl().font_semibold().child(format!("New session in {}", self.project));
-            v_flex().size_full().justify_center().gap_4().child(h_flex().justify_center().child(heading)).child(self.composer.clone())
+            // The empty thread under the composer still shows its setup card and missing-folder banner.
+            v_flex()
+                .size_full()
+                .child(div().flex_1())
+                .child(h_flex().justify_center().pb_4().child(heading))
+                .child(self.workspace.clone())
+                .child(self.composer.clone())
+                .child(div().flex_1().min_h_0().child(self.thread.clone()))
         } else {
-            v_flex().size_full().child(div().flex_1().min_h_0().child(self.thread.clone())).child(self.composer.clone())
+            v_flex().size_full().child(div().flex_1().min_h_0().child(self.thread.clone())).child(self.workspace.clone()).child(self.composer.clone())
         };
         let center = card(theme, body)
             .group("center")
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.composer.update(cx, |composer, cx| composer.attach(paths.paths(), cx))))
             .child(drop_overlay);
-        let diff = card(theme, div().p_3().child(Label::new("Diff").text_size(TEXT).text_color(theme.muted_foreground))).id("diff").test_support();
+        let tab_content = if self.tab == FILES_TAB { self.files.clone().into_any_element() } else { self.diff.clone().into_any_element() };
+        let tabs = TabBar::new("panel-tabs")
+            .underline()
+            .small()
+            .selected_index(self.tab)
+            .child(Tab::new().label("Diff"))
+            .child(Tab::new().label("Files"))
+            .on_click(cx.listener(|this, tab: &usize, _, cx| this.select_tab(*tab, cx)));
+        let diff = card(theme, v_flex().size_full().child(tabs).child(div().flex_1().min_h_0().child(tab_content))).id("diff").test_support();
         // The first-run pane has no session to diff.
         let show_panel = self.show_panel && self.welcome.is_none();
         let panes = format!("panes-{}-{}", self.show_sidebar, show_panel);
@@ -562,10 +789,18 @@ impl Render for Ade {
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &TogglePanel, _, cx| this.toggle_panel(cx)))
             .on_action(cx.listener(|this, _: &FindInThread, window, cx| this.thread.update(cx, |thread, cx| thread.open_find(window, cx))))
+            .on_action(cx.listener(|this, action: &OpenDiff, _, cx| {
+                this.show_panel = true;
+                this.tab = DIFF_TAB;
+                this.diff.update(cx, |diff, cx| diff.show_file(&action.path, cx));
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &PickAgent, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("agent", window, cx))))
             .on_action(cx.listener(|this, _: &PickModel, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("model", window, cx))))
             .on_action(cx.listener(|this, _: &PickEffort, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("thought_level", window, cx))))
             .on_action(cx.listener(|this, _: &PickMode, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("mode", window, cx))))
+            .on_action(cx.listener(|this, _: &PickWorkspace, window, cx| this.workspace.read(cx).picker(false).update(cx, |picker, cx| picker.focus(window, cx))))
+            .on_action(cx.listener(|this, _: &PickBranch, window, cx| this.workspace.read(cx).picker(true).update(cx, |picker, cx| picker.focus(window, cx))))
             .child(
                 div().flex_1().min_h_0().pb_2().px_1().child(
                     // Each pane holds half of the 8 px gap, so a handle sits in the middle of it, clear of both cards.
@@ -579,26 +814,44 @@ impl Render for Ade {
     }
 }
 
+fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("cmd-n", NewSession, None),
+        KeyBinding::new("cmd-b", ToggleSidebar, None),
+        KeyBinding::new("cmd-alt-b", TogglePanel, None),
+        KeyBinding::new("cmd-f", FindInThread, None),
+        KeyBinding::new("cmd-shift-a", PickAgent, None),
+        KeyBinding::new("cmd-shift-m", PickModel, None),
+        KeyBinding::new("cmd-shift-e", PickEffort, None),
+        KeyBinding::new("cmd-shift-x", PickMode, None),
+        KeyBinding::new("cmd-shift-g", PickWorkspace, None),
+        KeyBinding::new("cmd-shift-b", PickBranch, None),
+    ]);
+}
+
 fn open_session(store: &Rc<RefCell<Store>>, sidebar: &Entity<Sidebar>, meta: SessionMeta, cx: &mut Context<Ade>) -> Entity<Session> {
     let session = cx.new(|cx| Session::open(store.clone(), meta, cx).unwrap_or_else(|error| panic!("cannot open the session: {error}")));
     sidebar.update(cx, |sidebar, cx| sidebar.track(&session, cx));
     session
 }
 
-/// The thread and composer of `session`, and what the window listens to on them.
-fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Window, cx: &mut Context<Ade>) -> (Entity<ThreadView>, Entity<Composer>, Vec<Subscription>) {
-    let tool_calls = store.borrow().settings.tool_calls;
+/// The thread, composer and diff pane of `session`, and what the window listens to on them.
+fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Window, cx: &mut Context<Ade>) -> (Entity<ThreadView>, Entity<Composer>, Entity<DiffPane>, Vec<Subscription>) {
+    let tool_calls = session.read(cx).settings().tool_calls;
     let thread = cx.new(|cx| ThreadView::new(session.clone(), tool_calls, window, cx));
     let composer = cx.new(|cx| Composer::new(session.clone(), window, cx));
     let scroller = thread.read(cx).scroller.clone();
     composer.update(cx, |composer, cx| composer.follow(&scroller, cx));
     let composer_events = cx.subscribe_in(&composer, window, |this, _, event: &ComposerEvent, window, cx| match event {
         ComposerEvent::SwitchAgent(command) => {
-            let cwd = this.session.read(cx).meta.cwd.clone();
-            this.open_new(&cwd, command.clone(), window, cx);
+            // In the project, not the old session's worktree: two sessions in one worktree, and a Discard from one
+            // would remove the other's work.
+            let next = Session::new_meta(this.session.read(cx).meta.project(), command.clone());
+            this.open_new(next, window, cx).update(cx, |session, cx| session.warm(cx));
         }
         ComposerEvent::SentNext => this.next_session(window, cx),
         ComposerEvent::SentNew => this.new_session(window, cx),
+        ComposerEvent::SendToModel { option, value, prompt } => this.send_to_model(option.clone(), value.clone(), prompt.clone(), window, cx),
     });
     let thread_events = cx.subscribe_in(&thread, window, |this, _, event: &ThreadEvent, window, cx| match event {
         ThreadEvent::Draft(text) => this.composer.update(cx, |composer, cx| composer.set_draft(text.clone(), window, cx)),
@@ -616,34 +869,48 @@ fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Win
             cx.notify();
         }
     });
-    (thread, composer, vec![composer_events, thread_events, retitle])
-}
-
-/// Reads the branch of `cwd` and the pull request open from it, off the UI thread, into the header.
-fn read_branch(cwd: String, cx: &mut Context<Ade>) {
-    let read = cx.background_spawn(async move {
-        let run = |program: &str, args: &[&str]| {
-            let output = std::process::Command::new(program).args(args).current_dir(&cwd).output().ok().filter(|output| output.status.success())?;
-            Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
-        };
-        let branch = run("git", &["branch", "--show-current"]).filter(|branch| !branch.is_empty());
-        let pr = branch.as_ref().and_then(|_| run("gh", &["pr", "view", "--json", "number,url"])).and_then(|json| {
-            let pr: serde_json::Value = serde_json::from_str(&json).ok()?;
-            Some((pr["number"].as_u64()?, pr["url"].as_str()?.to_string()))
-        });
-        (cwd, branch, pr)
-    });
-    cx.spawn(async move |this, cx| {
-        let (cwd, branch, pr) = read.await;
-        let _ = this.update(cx, |this, cx| {
-            // Another session may be shown by now.
-            if this.session.read(cx).meta.cwd == cwd {
-                (this.branch, this.pr) = (branch, pr);
-                cx.notify();
+    let root = store.borrow().root.clone();
+    let diff = cx.new(|cx| DiffPane::new(session.clone(), root, window, cx));
+    let diff_events = cx.subscribe_in(&diff, window, |this, _, event: &DiffPaneEvent, window, cx| match event {
+        DiffPaneEvent::Prompt(text) => this.session.update(cx, |session, cx| session.send(text.clone(), Vec::new(), cx)),
+        DiffPaneEvent::BranchChanged => this.read_branch(cx),
+        DiffPaneEvent::Removed { notice, delete: true, .. } => {
+            let id = this.session.read(cx).meta.id.clone();
+            this.delete(&id, window, cx);
+            if let Some(text) = notice.clone() {
+                this.session.update(cx, |session, cx| session.push(vec![Event::Notice { text }], cx));
             }
-        });
-    })
-    .detach();
+        }
+        DiffPaneEvent::Removed { repo, notice, delete: false } => {
+            let command = this.session.update(cx, |session, cx| {
+                session.update_meta(|meta| meta.archived = true, cx);
+                // Its folder is gone: an agent left running there would act on nothing.
+                session.release_agent();
+                session.meta.command.clone()
+            });
+            // Not warmed: an agent started here would run in the main checkout before the user asked for one.
+            let session = this.open_new(Session::new_meta(&repo.to_string_lossy(), command), window, cx);
+            if let Some(text) = notice.clone() {
+                session.update(cx, |session, cx| session.push(vec![Event::Notice { text }], cx));
+            }
+        }
+    });
+    // A notice marks a worktree made, a branch renamed or a folder moved: the title bar's branch may have changed.
+    let notices = cx.subscribe(session, |this, session, Appended(range), cx| {
+        if session.read(cx).records[range.clone()].iter().any(|record| matches!(record.event, Event::Notice { .. })) {
+            this.read_branch(cx);
+        }
+    });
+    // Runs before the prompt's agent task, which reads the session's folder and setup gate only once polled.
+    let first_prompt = cx.subscribe_in(session, window, |this, session, Appended(range), window, cx| {
+        let records = &session.read(cx).records;
+        let prompt = |record: &Record| matches!(record.event, Event::User { .. });
+        // The records before the range are read only when the range holds a prompt.
+        if records[range.clone()].iter().any(prompt) && !records[..range.start].iter().any(prompt) {
+            this.move_to_new_worktree(session, window, cx);
+        }
+    });
+    (thread, composer, diff, vec![composer_events, thread_events, retitle, diff_events, notices, first_prompt])
 }
 
 /// The first-run pane: one button per agent found on `PATH`, each asking for the folder to start in.
@@ -743,7 +1010,7 @@ fn main() {
     };
     let mut cut_off = Vec::new();
     for mut meta in store.sessions().into_iter().filter(|meta| meta.working) {
-        if store.settings.resume_on_start {
+        if store.settings(Some(meta.project())).resume_on_start {
             cut_off.push(meta);
         } else {
             meta.working = false;
@@ -753,7 +1020,7 @@ fn main() {
         }
     }
     let first_run = from_finder && store.sessions().is_empty();
-    let latest = store.sessions().into_iter().find(|session| ((session.cwd == cwd || from_finder) && !session.archived) || bench.is_some());
+    let latest = store.sessions().into_iter().find(|session| ((session.project() == cwd || from_finder) && !session.archived) || bench.is_some());
     let warm = latest.is_none() && bench.is_none() && !first_run;
     let meta = latest.unwrap_or_else(|| Session::new_meta(&cwd, session::default_command()));
     let store = Rc::new(RefCell::new(store));
@@ -768,16 +1035,7 @@ fn main() {
     });
     app.run(move |cx| {
         gpui_kit::init(cx);
-        cx.bind_keys([
-            KeyBinding::new("cmd-n", NewSession, None),
-            KeyBinding::new("cmd-b", ToggleSidebar, None),
-            KeyBinding::new("cmd-alt-b", TogglePanel, None),
-            KeyBinding::new("cmd-f", FindInThread, None),
-            KeyBinding::new("cmd-shift-a", PickAgent, None),
-            KeyBinding::new("cmd-shift-m", PickModel, None),
-            KeyBinding::new("cmd-shift-e", PickEffort, None),
-            KeyBinding::new("cmd-shift-x", PickMode, None),
-        ]);
+        bind_keys(cx);
         ui::composer::bind_keys(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let options = WindowOptions {
@@ -985,11 +1243,13 @@ mod tests {
     use std::rc::Rc;
 
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{AppContext as _, ExternalPaths, FileDropEvent, PlatformInput, TestAppContext, point, px, size};
+    use gpui_kit::{AppContext as _, ExternalPaths, FileDropEvent, Focusable as _, PlatformInput, TestAppContext, point, px, size};
 
     use super::Ade;
+    use crate::event::Event;
     use crate::session::Session;
     use crate::store::{Section, Store};
+    use crate::ui::diff::DiffPaneEvent;
 
     #[gpui_kit::test]
     fn clicking_the_title_renames_the_session_and_the_toggles_hide_the_side_panes(cx: &mut TestAppContext) {
@@ -1232,5 +1492,673 @@ mod tests {
     fn the_login_shell_path_is_what_follows_the_marker() {
         let path = super::login_path("/bin/sh").unwrap();
         assert!(path.split(':').any(|dir| dir == "/usr/bin"), "{path}");
+    }
+
+    #[gpui_kit::test]
+    fn each_new_session_gets_its_own_worktree_in_its_project_and_a_removal_archives_it_without_warming_an_agent(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let repo = crate::workspace::tests::repo("ade-sessions");
+        let project = repo.to_string_lossy().into_owned();
+        let root = repo.parent().unwrap().join("store");
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta(&project, vec!["/nonexistent/agent".into()]);
+        let mut ade = None;
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), meta, false, None, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let ade = ade.unwrap();
+        crate::workspace::tests::wait_for("the pickers", || {
+            cx.run_until_parked();
+            ade.read_with(cx, |ade, cx| ade.workspace.read(cx).place(&mut Session::new_meta(&project, Vec::new()), &root, cx).is_some())
+        });
+        let made = cx
+            .update_window(window.into(), |_, window, cx| {
+                ade.update(cx, |ade, cx| {
+                    ade.new_session(window, cx);
+                    let first = ade.session.read(cx).meta.clone();
+                    // Session ids are the millisecond and the pid: two in one millisecond would collide.
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                    ade.new_session(window, cx);
+                    [first, ade.session.read(cx).meta.clone()]
+                })
+            })
+            .unwrap();
+        assert_ne!(made[0].cwd, made[1].cwd, "two sessions share one worktree");
+        assert!(made.iter().all(|meta| std::path::Path::new(&meta.cwd).starts_with(root.join("worktrees/repo")) && meta.project() == project), "{made:?}");
+        let (diff, removed) = ade.read_with(cx, |ade, cx| (ade.diff.clone(), ade.session.read(cx).meta.id.clone()));
+        diff.update(cx, |_, cx| cx.emit(DiffPaneEvent::Removed { repo: repo.clone(), notice: Some("cleanup failed".into()), delete: false }));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+        let events = ade.read_with(cx, |ade, cx| ade.session.read(cx).records.iter().map(|record| record.event.clone()).collect::<Vec<_>>());
+        assert_eq!(events, [Event::Notice { text: "cleanup failed".into() }], "an agent started after the removal");
+        assert!(store.borrow().session(&removed).unwrap().archived);
+    }
+    #[gpui_kit::test]
+    fn diff_comments_stay_with_their_session_across_a_switch(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-comments-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let first = crate::store::SessionMeta { title: "First".into(), ..Session::new_meta("/", vec!["/nonexistent/agent".into()]) };
+        let second = crate::store::SessionMeta { id: "second".into(), title: "Second".into(), ..first.clone() };
+        store.borrow_mut().save_session(first.clone()).unwrap();
+        store.borrow_mut().save_session(second).unwrap();
+        let mut ade = None;
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), first.clone(), false, None, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let ade = ade.unwrap();
+        let comment = crate::review::Comment { path: "README.md".into(), start: 1, end: 1, removed: false, text: "x".into() };
+        ade.update(cx, |ade, cx| ade.session.update(cx, |session, _| session.comments.push(comment)));
+        let first_row = gpui_kit::SharedString::from(format!("session-{}", first.id));
+        for (click, comments) in [("session-second".into(), false), (first_row, true)] {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click(click, cx);
+            })
+            .unwrap();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(window.try_find("diff-send-comments").is_some(), comments);
+            })
+            .unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_worktree_being_set_up_shows_its_step_in_its_row_and_in_the_sidebar_callout(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let repo = crate::workspace::tests::repo("ade-progress");
+        // The script runs until the test creates `go`: a fixed sleep can end inside one slow `run_until_parked`.
+        let go = repo.parent().unwrap().join("go");
+        let setup = format!("for i in $(seq 400); do [ -f '{}' ] && break; sleep 0.05; done", go.display());
+        std::fs::write(repo.join("agent.json"), serde_json::json!({"scripts": {"setup": setup}}).to_string()).unwrap();
+        let project = repo.to_string_lossy().into_owned();
+        let root = repo.parent().unwrap().join("store");
+        crate::workspace::approve(&root, &repo, &setup).unwrap();
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta(&project, vec!["/nonexistent/agent".into()]);
+        let mut ade = None;
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store, meta, false, None, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let ade = ade.unwrap();
+        crate::workspace::tests::wait_for("the pickers", || {
+            cx.run_until_parked();
+            ade.read_with(cx, |ade, cx| ade.workspace.read(cx).place(&mut Session::new_meta(&project, Vec::new()), &root, cx).is_some())
+        });
+        cx.update_window(window.into(), |_, window, cx| ade.update(cx, |ade, cx| ade.new_session(window, cx))).unwrap();
+        let session = ade.read_with(cx, |ade, _| ade.session.clone());
+        let callout = gpui_kit::SharedString::from(format!("callout-{}", session.read_with(cx, |session, _| session.meta.id.clone())));
+        crate::workspace::tests::wait_for("a setup step in the row", || {
+            cx.run_until_parked();
+            session.read_with(cx, |session, _| session.setting_up() && session.doing().is_some())
+        });
+        let shown = cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(callout.clone()).is_some()
+        });
+        assert!(shown.unwrap(), "no callout while the worktree is set up");
+        std::fs::write(&go, "").unwrap();
+        crate::workspace::tests::wait_for("the agent's failed start", || {
+            cx.run_until_parked();
+            session.read_with(cx, |session, _| session.records.iter().any(|record| matches!(record.event, Event::Error { .. })))
+        });
+        let shown = cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(callout.clone()).is_some()
+        });
+        assert!(!shown.unwrap(), "the callout outlived the setup");
+        assert_eq!(session.read_with(cx, |session, _| session.doing()), None);
+    }
+    #[gpui_kit::test]
+    fn scratch_sessions_get_their_own_folders_and_one_can_become_a_project(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let root = std::env::temp_dir().join(format!("ade-scratch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta("/", vec!["/nonexistent/agent".into()]);
+        let mut ade = None;
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), meta, false, None, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let ade = ade.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("new-scratch", cx);
+        })
+        .unwrap();
+        let scratch = root.join("scratch");
+        let first = ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.clone());
+        assert!(std::path::Path::new(&first.cwd).is_dir() && std::path::Path::new(&first.cwd).parent() == Some(scratch.as_path()), "{first:?}");
+        assert_eq!(first.project(), scratch.to_string_lossy());
+        // Session ids are the millisecond and the pid: two in one millisecond would collide.
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        cx.update_window(window.into(), |_, window, cx| ade.update(cx, |ade, cx| ade.new_session(window, cx))).unwrap();
+        let second = ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.clone());
+        assert!(second.cwd != first.cwd && second.project() == scratch.to_string_lossy(), "{second:?}");
+        let sidebar = ade.read_with(cx, |ade, _| ade.sidebar.clone());
+        sidebar.update(cx, |sidebar, cx| sidebar.turn_into_project(&first, cx));
+        crate::workspace::tests::wait_for("the project", || {
+            cx.run_until_parked();
+            store.borrow().session(&first.id).is_some_and(|meta| meta.project() == meta.cwd)
+        });
+        assert!(std::path::Path::new(&first.cwd).join(".git").is_dir());
+    }
+
+    #[gpui_kit::test]
+    fn a_prompt_sent_to_two_more_models_starts_a_session_and_worktree_for_each(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let repo = crate::workspace::tests::repo("ade-models");
+        let project = repo.to_string_lossy().into_owned();
+        let root = repo.parent().unwrap().join("store");
+        // An ACP agent in sh that logs each request in its folder and answers it.
+        let agent = repo.parent().unwrap().join("logging-agent.sh");
+        std::fs::write(
+            &agent,
+            r#"while read -r line; do
+  printf '%s\n' "$line" >> requests.log
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\n' "$id" ;;
+    *'"session/new"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s"}}\n' "$id" ;;
+    *'"session/prompt"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
+    *) printf '{"jsonrpc":"2.0","id":%s,"result":null}\n' "$id" ;;
+  esac
+done
+"#,
+        )
+        .unwrap();
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta(&project, vec!["sh".into(), agent.to_string_lossy().into_owned()]);
+        let mut ade = None;
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), meta, false, None, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let ade = ade.unwrap();
+        crate::workspace::tests::wait_for("the pickers", || {
+            cx.run_until_parked();
+            ade.read_with(cx, |ade, cx| ade.workspace.read(cx).place(&mut Session::new_meta(&project, Vec::new()), &root, cx).is_some())
+        });
+        let shown = ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.id.clone());
+        let option = crate::event::ConfigOption { id: "model".into(), category: "model".into(), current: "a".into(), ..Default::default() };
+        for model in ["b", "c"] {
+            let prompt = crate::session::Queued { text: "same task".into(), attachments: Vec::new() };
+            cx.update_window(window.into(), |_, window, cx| ade.update(cx, |ade, cx| ade.send_to_model(option.clone(), model.into(), prompt, window, cx))).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.id.clone()), shown, "the window left the shown session");
+        let cwds: Vec<String> = ade.read_with(cx, |ade, cx| ade.sessions.iter().skip(1).map(|session| session.read(cx).meta.cwd.clone()).collect());
+        assert_eq!(cwds.len(), 2);
+        assert_ne!(cwds[0], cwds[1]);
+        for (cwd, model) in cwds.iter().zip(["b", "c"]) {
+            let log = std::path::Path::new(cwd).join("requests.log");
+            crate::workspace::tests::wait_for("the prompt", || {
+                cx.run_until_parked();
+                std::fs::read_to_string(&log).is_ok_and(|text| text.contains("session/prompt"))
+            });
+            let log = std::fs::read_to_string(&log).unwrap();
+            let set = log.find(&format!(r#""value":"{model}""#)).expect("the model was set");
+            assert!(set < log.find("same task").unwrap(), "the prompt went before the model was set:\n{log}");
+        }
+    }
+    /// A window on a session with id "s1" working in a new worktree of a fresh repo named \`name\`.
+    fn ade_in_worktree(name: &str, cx: &mut TestAppContext) -> (gpui_kit::Entity<Ade>, gpui_kit::AnyWindowHandle, crate::workspace::Worktree) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let repo = crate::workspace::tests::repo(name);
+        let worktree = crate::workspace::tests::new_worktree(&repo, "s1");
+        let store = Rc::new(RefCell::new(Store::open(&repo.parent().unwrap().join("store")).unwrap()));
+        let meta = crate::store::SessionMeta { id: "s1".into(), ..Session::new_meta(&worktree.path.to_string_lossy(), vec!["/nonexistent/agent".into()]) };
+        let mut ade = None;
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store, meta, false, None, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        (ade.unwrap(), window.into(), worktree)
+    }
+
+    #[gpui_kit::test]
+    fn the_empty_session_screen_of_a_worktree_session_names_its_project(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-fresh-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let cwd = root.join("worktrees/repo/1a2b").to_string_lossy().into_owned();
+        let meta = crate::store::SessionMeta { cwd, project: root.join("repo").to_string_lossy().into_owned(), ..Session::new_meta("/", vec!["/nonexistent/agent".into()]) };
+        let mut ade = None;
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store, meta, false, None, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let ade = ade.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(ade.read(cx).fresh);
+            assert_eq!(ade.read(cx).project.as_ref(), "repo");
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_title_bar_shows_a_renamed_branch_at_once(cx: &mut TestAppContext) {
+        let (ade, _, worktree) = ade_in_worktree("ade-title-branch", cx);
+        let branch = |cx: &mut TestAppContext, want: &str| {
+            crate::workspace::tests::wait_for(want, || {
+                cx.run_until_parked();
+                ade.read_with(cx, |ade, _| ade.branch.as_deref() == Some(want))
+            })
+        };
+        branch(cx, "ade/s1");
+        let renamed = crate::workspace::name_branch(&worktree.path, "s1", "new name", &Default::default(), &[]).unwrap().unwrap();
+        ade.update(cx, |ade, cx| ade.session.update(cx, |session, cx| session.push(vec![Event::Notice { text: format!("Branch renamed to {renamed}") }], cx)));
+        branch(cx, "ade/new-name");
+    }
+
+    #[gpui_kit::test]
+    fn the_title_bar_drops_the_branch_once_a_refresh_finds_head_detached(cx: &mut TestAppContext) {
+        let (ade, _, worktree) = ade_in_worktree("ade-m3-title-detached", cx);
+        crate::workspace::tests::wait_for("the branch", || {
+            cx.run_until_parked();
+            ade.read_with(cx, |ade, _| ade.branch.as_deref() == Some("ade/s1"))
+        });
+        let diff = ade.read_with(cx, |ade, _| ade.diff.clone());
+        crate::workspace::tests::wait_for("the diff's first read", || {
+            cx.run_until_parked();
+            diff.read_with(cx, |diff, _| diff.worktree.is_some())
+        });
+        crate::workspace::git(&worktree.path, &["checkout", "--quiet", "--detach"]).unwrap();
+        diff.update(cx, |diff, cx| diff.refresh(cx));
+        crate::workspace::tests::wait_for("no branch in the title bar", || {
+            cx.run_until_parked();
+            ade.read_with(cx, |ade, _| ade.branch.is_none())
+        });
+    }
+
+    /// An ACP agent in sh, slow to start, that logs each request with its folder to a log outside `repo` and answers it.
+    fn slow_agent(repo: &std::path::Path) -> (Vec<String>, std::path::PathBuf) {
+        let log = repo.parent().unwrap().join("requests.log");
+        let agent = repo.parent().unwrap().join("slow-agent.sh");
+        let script = r#"sleep 1
+while read -r line; do
+  printf '%s %s\n' "$(pwd -P)" "$line" >> LOG
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\n' "$id" ;;
+    *'"session/new"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s"}}\n' "$id" ;;
+    *'"session/prompt"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
+    *) printf '{"jsonrpc":"2.0","id":%s,"result":null}\n' "$id" ;;
+  esac
+done
+"#;
+        std::fs::write(&agent, script.replace("LOG", &log.to_string_lossy())).unwrap();
+        (vec!["sh".to_string(), agent.to_string_lossy().into_owned()], log)
+    }
+
+    /// Waits for the prompt in `log` and asserts an agent in a worktree under `root` got it, with `repo` unchanged.
+    fn assert_prompted_in_a_worktree(log: &std::path::Path, root: &std::path::Path, repo: &std::path::Path, cx: &mut TestAppContext) {
+        crate::workspace::tests::wait_for("the prompt", || {
+            cx.run_until_parked();
+            std::fs::read_to_string(log).is_ok_and(|text| text.contains("session/prompt"))
+        });
+        let log = std::fs::read_to_string(log).unwrap();
+        let prompted = log.lines().find(|line| line.contains("session/prompt")).unwrap();
+        let worktrees = root.join("worktrees/repo").to_string_lossy().into_owned();
+        assert!(prompted.starts_with(&worktrees), "the prompt reached an agent outside the worktrees:\n{log}");
+        assert_eq!(crate::workspace::git(repo, &["status", "--porcelain"]).unwrap(), "", "the main checkout changed");
+    }
+
+    #[gpui_kit::test]
+    fn a_first_prompt_in_the_main_checkout_moves_the_session_into_a_new_worktree(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let repo = crate::workspace::tests::repo("ade-m3-first-prompt");
+        let project = repo.to_string_lossy().into_owned();
+        let root = repo.parent().unwrap().join("store");
+        let (command, log) = slow_agent(&repo);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta(&project, command.clone());
+        let mut ade = None;
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), meta, false, None, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let ade = ade.unwrap();
+        crate::workspace::tests::wait_for("the pickers", || {
+            cx.run_until_parked();
+            ade.read_with(cx, |ade, cx| ade.workspace.read(cx).place(&mut Session::new_meta(&project, Vec::new()), &root, cx).is_some())
+        });
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        // Warmed as the session opened at start is: its agent is still starting in the main checkout when the prompt goes.
+        let session = cx
+            .update_window(window.into(), |_, window, cx| {
+                let session = ade.update(cx, |ade, cx| ade.open_new(Session::new_meta(&project, command), window, cx));
+                session.update(cx, |session, cx| session.warm(cx));
+                session
+            })
+            .unwrap();
+        cx.run_until_parked();
+        session.update(cx, |session, cx| session.send("hi".into(), Vec::new(), cx));
+        assert_prompted_in_a_worktree(&log, &root, &repo, cx);
+        session.update(cx, |session, cx| _ = session.close(cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_prompt_to_a_held_session_waits_for_the_hold_even_with_its_agent_running(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let repo = crate::workspace::tests::repo("ade-m3-held-agent");
+        let (command, log) = slow_agent(&repo);
+        let store = Rc::new(RefCell::new(Store::open(&repo.parent().unwrap().join("store")).unwrap()));
+        let session = cx.new(|cx| Session::open(store, Session::new_meta(&repo.to_string_lossy(), command), cx).unwrap());
+        session.update(cx, |session, cx| session.warm(cx));
+        crate::workspace::tests::wait_for("the agent", || {
+            cx.run_until_parked();
+            session.read_with(cx, |session, _| session.has_agent())
+        });
+        let (release, gate) = async_channel::bounded::<()>(1);
+        session.update(cx, |session, cx| {
+            session.hold_until(gate);
+            session.send("hi".into(), Vec::new(), cx);
+        });
+        cx.run_until_parked();
+        let moved = repo.parent().unwrap().join("moved");
+        std::fs::create_dir_all(&moved).unwrap();
+        session.update(cx, |session, cx| session.move_to(moved.to_string_lossy().into_owned(), cx));
+        drop(release);
+        crate::workspace::tests::wait_for("the prompt", || {
+            cx.run_until_parked();
+            std::fs::read_to_string(&log).is_ok_and(|text| text.contains("session/prompt"))
+        });
+        let log = std::fs::read_to_string(&log).unwrap();
+        let prompted = log.lines().find(|line| line.contains("session/prompt")).unwrap();
+        assert!(prompted.starts_with(&*moved.to_string_lossy()), "the prompt reached the agent the hold was for:\n{log}");
+        session.update(cx, |session, cx| _ = session.close(cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_first_prompt_sent_before_the_pickers_read_the_repo_waits_for_them_and_goes_to_a_new_worktree(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let repo = crate::workspace::tests::repo("ade-m3-early-prompt");
+        let root = repo.parent().unwrap().join("store");
+        let (command, log) = slow_agent(&repo);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta(&repo.to_string_lossy(), command);
+        let mut session = None;
+        // The pickers' read lands on a later turn of the executor, so the prompt below goes before it.
+        cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), meta, true, None, window, cx));
+            let shown = view.read(cx).session.clone();
+            assert!(view.read(cx).workspace.read(cx).loading().is_some(), "the pickers were already loaded");
+            shown.update(cx, |session, cx| session.send("hi".into(), Vec::new(), cx));
+            session = Some(shown);
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        assert_prompted_in_a_worktree(&log, &root, &repo, cx);
+        session.unwrap().update(cx, |session, cx| _ = session.close(cx));
+    }
+
+    #[gpui_kit::test]
+    fn open_diff_shows_the_panel_and_jumps_once_the_file_is_listed(cx: &mut TestAppContext) {
+        let (ade, window, worktree) = ade_in_worktree("ade-open-diff", cx);
+        cx.update_window(window, |_, window, cx| {
+            ade.update(cx, |ade, _| ade.show_panel = false);
+            let path = worktree.path.join("later.txt").to_string_lossy().into_owned();
+            window.dispatch_action(Box::new(crate::ui::thread::OpenDiff { path: path.into() }), cx);
+        })
+        .unwrap();
+        let diff = ade.read_with(cx, |ade, _| ade.diff.clone());
+        assert!(ade.read_with(cx, |ade, _| ade.show_panel));
+        cx.run_until_parked();
+        assert_eq!(diff.read_with(cx, |diff, _| diff.jump.clone()).as_deref(), Some("later.txt"), "a file not in the diff yet was dropped");
+        std::fs::write(worktree.path.join("later.txt"), "x").unwrap();
+        diff.update(cx, |diff, cx| diff.refresh(cx));
+        crate::workspace::tests::wait_for("the jump", || {
+            cx.run_until_parked();
+            diff.read_with(cx, |diff, _| diff.jump.is_none())
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_files_tab_takes_the_right_panel_and_open_diff_brings_the_diff_back(cx: &mut TestAppContext) {
+        let (ade, window, worktree) = ade_in_worktree("ade-m3-tabs", cx);
+        let shown = |cx: &mut TestAppContext, id: &'static str| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find(id).is_some()
+            })
+            .unwrap()
+        };
+        ade.update(cx, |ade, cx| {
+            ade.show_panel = true;
+            ade.select_tab(super::FILES_TAB, cx);
+        });
+        assert!(shown(cx, "files-refresh") && !shown(cx, "diff-refresh"));
+        cx.update_window(window, |_, window, cx| {
+            let path = worktree.path.join("README.md").to_string_lossy().into_owned();
+            window.dispatch_action(Box::new(crate::ui::thread::OpenDiff { path: path.into() }), cx);
+        })
+        .unwrap();
+        assert!(shown(cx, "diff-refresh") && !shown(cx, "files-refresh"));
+    }
+
+    #[gpui_kit::test]
+    fn a_prompt_to_another_model_sent_before_the_pickers_read_the_repo_goes_to_a_new_worktree(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let repo = crate::workspace::tests::repo("ade-m3-early-model");
+        let root = repo.parent().unwrap().join("store");
+        let (command, log) = slow_agent(&repo);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta(&repo.to_string_lossy(), command);
+        let mut ade = None;
+        cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), meta, true, None, window, cx));
+            assert!(view.read(cx).workspace.read(cx).loading().is_some(), "the pickers were already loaded");
+            let option = crate::event::ConfigOption { id: "model".into(), category: "model".into(), current: "a".into(), ..Default::default() };
+            let prompt = crate::session::Queued { text: "same task".into(), attachments: Vec::new() };
+            view.update(cx, |ade, cx| ade.send_to_model(option, "b".into(), prompt, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        assert_prompted_in_a_worktree(&log, &root, &repo, cx);
+        ade.unwrap().update(cx, |ade, cx| ade.sessions.iter().for_each(|session| session.update(cx, |session, cx| _ = session.close(cx))));
+    }
+
+    #[gpui_kit::test]
+    fn the_workspace_and_branch_pickers_open_from_their_shortcuts(cx: &mut TestAppContext) {
+        let (ade, window, worktree) = ade_in_worktree("ade-m3-picker-keys", cx);
+        let project = worktree.repo.to_string_lossy().into_owned();
+        let root = ade.read_with(cx, |ade, _| ade.store.borrow().root.clone());
+        cx.update_window(window, |_, window, cx| {
+            let pickers = cx.new(|cx| super::WorkspacePickers::new(&project, Default::default(), window, cx));
+            ade.update(cx, |ade, _| ade.workspace = pickers);
+        })
+        .unwrap();
+        crate::workspace::tests::wait_for("the pickers", || {
+            cx.run_until_parked();
+            ade.read_with(cx, |ade, cx| ade.workspace.read(cx).place(&mut Session::new_meta(&project, Vec::new()), &root, cx).is_some())
+        });
+        cx.update(super::bind_keys);
+        for (keys, branch) in [("cmd-shift-g", false), ("cmd-shift-b", true)] {
+            cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+            cx.simulate_keystrokes(window, keys);
+            let focused = cx.update_window(window, |_, window, cx| ade.read(cx).workspace.read(cx).picker(branch).read(cx).focus_handle(cx).contains_focused(window, cx)).unwrap();
+            assert!(focused, "{keys} left its picker unfocused");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_workspace_pickers_line_up_with_the_composer_in_a_wide_card(cx: &mut TestAppContext) {
+        let (ade, window, worktree) = ade_in_worktree("ade-m3-picker-width", cx);
+        let project = worktree.repo.to_string_lossy().into_owned();
+        let root = ade.read_with(cx, |ade, _| ade.store.borrow().root.clone());
+        cx.update_window(window, |_, window, cx| {
+            let pickers = cx.new(|cx| super::WorkspacePickers::new(&project, Default::default(), window, cx));
+            // The thread card alone, wider than the composer.
+            ade.update(cx, |ade, _| (ade.workspace, ade.show_sidebar, ade.show_panel) = (pickers, false, false));
+        })
+        .unwrap();
+        crate::workspace::tests::wait_for("the pickers", || {
+            cx.run_until_parked();
+            ade.read_with(cx, |ade, cx| ade.workspace.read(cx).place(&mut Session::new_meta(&project, Vec::new()), &root, cx).is_some())
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            // The composer itself registers no bounds; its attach button sits at its box's left edge.
+            let (picker, attach) = (window.find("picker-workspace").bounds(), window.find("attach").bounds());
+            assert!((attach.left() - picker.left()).abs() < px(40.), "the picker at {picker:?} is not under the composer's edge at {attach:?}");
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn switching_agents_in_a_worktree_starts_the_new_session_in_the_project(cx: &mut TestAppContext) {
+        let (ade, _, worktree) = ade_in_worktree("ade-m3-switch-agent", cx);
+        let project = worktree.repo.to_string_lossy().into_owned();
+        let composer = ade.update(cx, |ade, cx| {
+            ade.session.update(cx, |session, _| session.meta.project = project.clone());
+            ade.composer.clone()
+        });
+        composer.update(cx, |_, cx| cx.emit(super::ComposerEvent::SwitchAgent(vec!["/nonexistent/other".into()])));
+        cx.run_until_parked();
+        let meta = ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.clone());
+        assert_eq!((meta.cwd.as_str(), meta.project()), (project.as_str(), project.as_str()), "the new session shares the old one's worktree");
+    }
+
+    #[gpui_kit::test]
+    fn a_new_session_from_the_scratch_group_gets_a_folder_of_its_own(cx: &mut TestAppContext) {
+        let (ade, window, _) = ade_in_worktree("ade-m3-scratch-new", cx);
+        let (sidebar, root) = ade.read_with(cx, |ade, _| (ade.sidebar.clone(), ade.store.borrow().root.clone()));
+        let scratch = crate::workspace::scratch_root(&root);
+        cx.update_window(window, |_, _, cx| sidebar.update(cx, |_, cx| cx.emit(crate::ui::sidebar::SidebarEvent::New(scratch.to_string_lossy().into_owned())))).unwrap();
+        let meta = ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.clone());
+        assert_eq!(std::path::Path::new(&meta.cwd), scratch.join(&meta.id));
+        assert!(std::path::Path::new(&meta.cwd).is_dir() && meta.project() == scratch.to_string_lossy());
+    }
+
+    #[gpui_kit::test]
+    fn a_render_reads_no_agent_json(cx: &mut TestAppContext) {
+        let (ade, window, worktree) = ade_in_worktree("ade-m3-render-settings", cx);
+        std::fs::write(worktree.path.join("agent.json"), "{").unwrap();
+        for _ in 0..3 {
+            cx.update_window(window, |_, window, cx| {
+                window.refresh();
+                window.render_frame(cx);
+            })
+            .unwrap();
+        }
+        assert_eq!(ade.read_with(cx, |ade, _| ade.store.borrow().reported()), 0, "a render looked the settings up");
+    }
+
+    #[gpui_kit::test]
+    fn a_notice_that_leaves_the_branch_as_it_was_runs_no_gh(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (ade, _, worktree) = ade_in_worktree("ade-m3-branch-gh", cx);
+        let wait_branch = |cx: &mut TestAppContext, want: &str| {
+            crate::workspace::tests::wait_for(want, || {
+                cx.run_until_parked();
+                ade.read_with(cx, |ade, _| ade.branch.as_deref() == Some(want))
+            })
+        };
+        wait_branch(cx, "ade/s1");
+        let (gh, log) = (worktree.repo.parent().unwrap().join("gh"), worktree.repo.parent().unwrap().join("gh.log"));
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh
+echo ran >> {}
+exit 1
+",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let notice = |cx: &mut TestAppContext| {
+            ade.update(cx, |ade, cx| ade.session.update(cx, |session, cx| session.push(vec![Event::Notice { text: "step".into() }], cx)));
+            cx.run_until_parked();
+        };
+        ade.update(cx, |ade, _| ade.gh = gh.to_string_lossy().into_owned());
+        notice(cx);
+        notice(cx);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+        assert!(!log.exists(), "gh ran for a notice that changed no branch");
+        crate::workspace::name_branch(&worktree.path, "s1", "new name", &Default::default(), &[]).unwrap().unwrap();
+        notice(cx);
+        wait_branch(cx, "ade/new-name");
+        crate::workspace::tests::wait_for("gh", || log.exists());
+    }
+
+    #[gpui_kit::test]
+    fn a_removed_worktree_takes_its_sessions_agent_with_it(cx: &mut TestAppContext) {
+        let (ade, _, worktree) = ade_in_worktree("ade-m3-removed-agent", cx);
+        let session = ade.read_with(cx, |ade, _| ade.session.clone());
+        session.update(cx, |session, cx| {
+            session.meta.command = crate::fake::command();
+            session.warm(cx);
+        });
+        crate::workspace::tests::wait_for("the agent", || {
+            cx.run_until_parked();
+            session.read_with(cx, |session, _| session.agent_running())
+        });
+        let diff = ade.read_with(cx, |ade, _| ade.diff.clone());
+        diff.update(cx, |_, cx| cx.emit(DiffPaneEvent::Removed { repo: worktree.repo.clone(), notice: None, delete: false }));
+        cx.run_until_parked();
+        assert!(!session.read_with(cx, |session, _| session.agent_running()), "the agent runs on in the removed folder");
+    }
+
+    #[gpui_kit::test]
+    fn delete_on_a_session_in_an_ade_worktree_discards_the_worktree_then_deletes_the_session(cx: &mut TestAppContext) {
+        let (ade, window, worktree) = ade_in_worktree("ade-m3-delete-discards", cx);
+        let (sidebar, store) = ade.read_with(cx, |ade, _| (ade.sidebar.clone(), ade.store.clone()));
+        let meta = ade.update(cx, |ade, cx| {
+            ade.session.update(cx, |session, cx| session.update_meta(|meta| meta.project = worktree.repo.to_string_lossy().into_owned(), cx));
+            ade.session.read(cx).meta.clone()
+        });
+        cx.update_window(window, |_, window, cx| sidebar.update(cx, |sidebar, cx| sidebar.delete(&meta, window, cx))).unwrap();
+        crate::workspace::tests::wait_for("the session's deletion", || {
+            cx.run_until_parked();
+            store.borrow().session("s1").is_none()
+        });
+        assert!(!worktree.path.exists(), "the worktree outlived its session");
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_moved_to_another_project_runs_there(cx: &mut TestAppContext) {
+        let (ade, _, worktree) = ade_in_worktree("ade-move", cx);
+        let other = worktree.repo.parent().unwrap().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        let other = other.to_string_lossy().into_owned();
+        let (sidebar, store) = ade.read_with(cx, |ade, _| (ade.sidebar.clone(), ade.store.clone()));
+        store.borrow_mut().save_session(crate::store::SessionMeta { id: "closed".into(), ..Session::new_meta(&worktree.path.to_string_lossy(), Vec::new()) }).unwrap();
+        sidebar.update(cx, |sidebar, cx| {
+            sidebar.move_to_project("s1", &other, cx);
+            sidebar.move_to_project("closed", &other, cx);
+        });
+        let open = ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.clone());
+        assert_eq!((open.cwd.as_str(), open.project()), (other.as_str(), other.as_str()));
+        for id in ["s1", "closed"] {
+            let stored = store.borrow().session(id).unwrap();
+            assert_eq!((stored.cwd.as_str(), stored.project()), (other.as_str(), other.as_str()), "{id}");
+        }
     }
 }
