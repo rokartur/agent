@@ -234,6 +234,10 @@ impl Ade {
     /// Shows a new session, saved at once so the sidebar lists it; its agent is not started.
     fn open_new(&mut self, meta: SessionMeta, window: &mut Window, cx: &mut Context<Ade>) -> Entity<Session> {
         self.welcome = None;
+        self.sidebar.update(cx, |sidebar, cx| {
+            sidebar.welcome = false;
+            cx.notify();
+        });
         if let Err(error) = self.store.borrow_mut().save_session(meta.clone()) {
             eprintln!("ade: {error}");
         }
@@ -335,6 +339,15 @@ impl Ade {
         self.new_session(window, cx);
         self.composer.update(cx, |composer, cx| composer.set_draft(draft, window, cx));
         window.activate_window();
+    }
+
+    /// Shows the first-run pane with `agents` in place of the thread; the window points nowhere else meanwhile.
+    fn show_welcome(&mut self, agents: Vec<(&'static str, Vec<String>)>, cx: &mut Context<Ade>) {
+        self.welcome = Some(agents);
+        self.sidebar.update(cx, |sidebar, cx| {
+            sidebar.welcome = true;
+            cx.notify();
+        });
     }
 
     /// The first-run pane's button: a folder picker, then a session there running `command`.
@@ -633,6 +646,7 @@ impl Ade {
                 .tooltip("Open the pull request")
                 .on_click(move |_, _, cx| cx.open_url(&url))
         });
+        let first_run = self.welcome.is_some();
         let ade = cx.entity().downgrade();
         let shown = self.settings.tool_calls;
         let tool_calls = Button::new("tool-calls")
@@ -664,38 +678,35 @@ impl Ade {
                     .tooltip_with_action("Sessions", &ToggleSidebar, None)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
             )
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .justify_center()
-                    .gap_2()
-                    .child(mark)
+            .child(h_flex().flex_1().min_w_0().justify_center().gap_2().when(!first_run, |this| {
+                this.child(mark)
                     .child(div().flex_none().text_sm().text_color(theme.muted_foreground).child(format!("{project} /")))
                     .child(title)
                     .children(self.branch.clone().map(|branch| div().flex_none().text_xs().text_color(theme.muted_foreground).child(branch)))
-                    .children(pr),
-            )
+                    .children(pr)
+            }))
             .child(tool_calls)
             .child(self.settings_menu(cx))
-            .child(
-                Button::new("toggle-panel")
-                    .ghost()
-                    .with_size(CONTROL)
-                    .rounded(CONTROL / 2.)
-                    .icon(IconName::PanelRight)
-                    .tooltip_with_action("Right panel", &TogglePanel, None)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx))),
-            )
-            .child(
-                Button::new("new-session")
-                    .ghost()
-                    .with_size(CONTROL)
-                    .rounded(CONTROL / 2.)
-                    .icon(IconName::Plus)
-                    .tooltip_with_action("New session", &NewSession, None)
-                    .on_click(cx.listener(|this, _, window, cx| this.new_session(window, cx))),
-            )
+            .when(!first_run, |this| {
+                this.child(
+                    Button::new("toggle-panel")
+                        .ghost()
+                        .with_size(CONTROL)
+                        .rounded(CONTROL / 2.)
+                        .icon(IconName::PanelRight)
+                        .tooltip_with_action("Right panel", &TogglePanel, None)
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx))),
+                )
+                .child(
+                    Button::new("new-session")
+                        .ghost()
+                        .with_size(CONTROL)
+                        .rounded(CONTROL / 2.)
+                        .icon(IconName::Plus)
+                        .tooltip_with_action("New session", &NewSession, None)
+                        .on_click(cx.listener(|this, _, window, cx| this.new_session(window, cx))),
+                )
+            })
             .pr_2()
     }
 }
@@ -754,8 +765,10 @@ impl Render for Ade {
             .child(Tab::new().label("Diff"))
             .child(Tab::new().label("Files"))
             .on_click(cx.listener(|this, tab: &usize, _, cx| this.select_tab(*tab, cx)));
-        let diff = card(theme, v_flex().size_full().child(tabs).child(div().flex_1().min_h_0().child(tab_content)));
-        let panes = format!("panes-{}-{}", self.show_sidebar, self.show_panel);
+        let diff = card(theme, v_flex().size_full().child(tabs).child(div().flex_1().min_h_0().child(tab_content))).id("diff").test_support();
+        // The first-run pane has no session to diff.
+        let show_panel = self.show_panel && self.welcome.is_none();
+        let panes = format!("panes-{}-{}", self.show_sidebar, show_panel);
         let update_pill = self.update.as_ref().map(|(version, _)| {
             div().p_2().child(
                 Button::new("update")
@@ -763,7 +776,8 @@ impl Render for Ade {
                     .w_full()
                     .primary()
                     .icon(IconName::ArrowUp)
-                    .label(format!("Restart to update to {version}"))
+                    .label(format!("Update to {version}"))
+                    .tooltip(format!("Restart Agent to install {version}"))
                     .on_click(cx.listener(|this, _, window, cx| this.install_update(window, cx))),
             )
         });
@@ -794,7 +808,7 @@ impl Render for Ade {
                         .with_handle_appearance(divider())
                         .when(self.show_sidebar, |this| this.child(resizable_panel().size(SIDEBAR_WIDTH).child(v_flex().size_full().child(self.sidebar.clone()).children(update_pill))))
                         .child(resizable_panel().child(center))
-                        .when(self.show_panel, |this| this.child(resizable_panel().size(px(360.)).child(div().size_full().pl_2().child(diff)))),
+                        .when(show_panel, |this| this.child(resizable_panel().size(px(360.)).child(div().size_full().pl_2().child(diff)))),
                 ),
             )
     }
@@ -901,23 +915,30 @@ fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Win
 
 /// The first-run pane: one button per agent found on `PATH`, each asking for the folder to start in.
 fn welcome(agents: &[(&'static str, Vec<String>)], cx: &mut Context<Ade>) -> Div {
-    let hint = if agents.is_empty() {
-        "No agent CLI found on PATH. Install agent, Codex, Gemini CLI, OpenCode or Claude Code, then open Agent again."
-    } else {
-        "Pick an agent, then the project folder it works in."
-    };
-    let mut pane = v_flex()
-        .size_full()
-        .justify_center()
+    let hint = welcome_hint(!agents.is_empty(), ui::composer::on_path("claude"));
+    let heading = v_flex()
         .items_center()
-        .gap_3()
-        .child(div().text_xl().font_semibold().child("Welcome to Agent"))
-        .child(div().text_sm().text_color(cx.theme().muted_foreground).child(hint));
+        .gap_1()
+        .child(div().id("welcome-title").test_support().text_xl().font_semibold().child("Welcome to Agent"))
+        .child(div().id("welcome-hint").test_support().max_w_96().text_center().text_sm().text_color(cx.theme().muted_foreground).child(hint));
+    let mut actions = v_flex().w_64().gap_2();
     for (at, (name, command)) in agents.iter().enumerate() {
         let command = command.clone();
-        pane = pane.child(Button::new(("welcome-agent", at)).label(format!("{name}: pick a folder")).on_click(cx.listener(move |this, _, window, cx| this.pick_folder(command.clone(), window, cx))));
+        actions =
+            actions.child(Button::new(("welcome-agent", at)).label(format!("Start {name}\u{2026}")).on_click(cx.listener(move |this, _, window, cx| this.pick_folder(command.clone(), window, cx))));
     }
-    pane
+    v_flex().size_full().justify_center().items_center().gap_6().child(heading).when(!agents.is_empty(), |this| this.child(actions))
+}
+
+/// What the first-run pane asks for. `claude` on `PATH` without the bridge is no agent yet, so the bridge is what to install.
+fn welcome_hint(agents_found: bool, claude: bool) -> &'static str {
+    if agents_found {
+        "Pick an agent, then the project folder it works in."
+    } else if claude {
+        "Claude Code needs its ACP bridge. Run npm i -g @agentclientprotocol/claude-agent-acp, then open Agent again."
+    } else {
+        "No agent CLI found on PATH. Install agent, Codex, Gemini CLI, OpenCode or Claude Code, then open Agent again."
+    }
 }
 
 /// Linear's inset panel: the window shows the sidebar color around it. GPUI clips children to a rectangle, not to a
@@ -1029,7 +1050,8 @@ fn main() {
             ade.update(cx, |ade, cx| {
                 ade.resume(cut_off, cx);
                 if first_run {
-                    ade.welcome = Some(ui::composer::agents_on_path().into_iter().map(|(name, _, command)| (name, command.iter().map(|arg| arg.to_string()).collect())).collect());
+                    let agents = ui::composer::agents_on_path().into_iter().map(|(name, _, command)| (name, command.iter().map(|arg| arg.to_string()).collect())).collect();
+                    ade.show_welcome(agents, cx);
                 }
                 if let Some(app) = update::bundle().filter(|_| bench.is_none()) {
                     ade.fetch_update(app, cx);
@@ -1411,11 +1433,59 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("update").is_none());
-            ade.update(cx, |ade, _| ade.update = Some(("9.9.9".into(), std::env::temp_dir().join("Agent.app"))));
+            ade.update(cx, |ade, _| ade.update = Some(("0.1.122".into(), std::env::temp_dir().join("Agent.app"))));
             window.render_frame(cx);
-            assert!(window.try_find("update").is_some());
+            assert_eq!(window.find("update").label(), Some("Update to 0.1.122"));
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_first_run_pane_is_the_one_way_to_start(cx: &mut TestAppContext) {
+        let (_, ade, window) = open_ade("first-run", cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("start-hint").is_some() && window.try_find("diff").is_some());
+            let agents = vec![("agent", vec!["/nonexistent/agent".into()]), ("Gemini CLI", vec!["/nonexistent/gemini".into()])];
+            ade.update(cx, |ade, cx| ade.show_welcome(agents, cx));
+            window.render_frame(cx);
+            for gone in ["start-hint", "diff", "title", "new-session", "toggle-panel"] {
+                assert!(window.try_find(gone).is_none(), "{gone} shows on the first-run pane");
+            }
+            let (first, second) = (window.find(("welcome-agent", 0usize)), window.find(("welcome-agent", 1usize)));
+            assert_eq!((first.label(), second.label()), (Some("Start agent\u{2026}"), Some("Start Gemini CLI\u{2026}")));
+            assert_eq!((first.bounds().left(), first.bounds().size.width), (second.bounds().left(), second.bounds().size.width));
+            let (title, hint) = (window.find("welcome-title").bounds(), window.find("welcome-hint").bounds());
+            assert!(hint.top() - title.bottom() < first.bounds().top() - hint.bottom(), "the title must sit closer to its text than the text to the buttons");
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn an_error_banner_row_shares_the_composers_column(cx: &mut TestAppContext) {
+        let (_, ade, window) = open_ade("banner", cx);
+        cx.update(|cx| {
+            let session = ade.read(cx).session.clone();
+            session.update(cx, |session, cx| session.push(vec![crate::event::Event::Error { text: "The agent exited.".into() }], cx));
+        });
+        cx.run_until_parked();
+        // With the side panes the card is narrower than the column; without them, wider.
+        for panes in [true, false] {
+            cx.update_window(window, |_, window, cx| {
+                ade.update(cx, |ade, _| (ade.show_sidebar, ade.show_panel) = (panes, panes));
+                window.render_frame(cx);
+                let (row, composer) = (window.find(("row", 0usize)).bounds(), window.find("composer").bounds());
+                assert_eq!((row.left(), row.right()), (composer.left(), composer.right()), "side panes shown: {panes}");
+            })
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn claude_without_its_bridge_asks_for_the_bridge() {
+        let hint = super::welcome_hint(false, true);
+        assert!(hint.contains("npm i -g @agentclientprotocol/claude-agent-acp"), "{hint}");
+        assert!(!super::welcome_hint(false, false).contains("claude-agent-acp"));
     }
 
     #[test]

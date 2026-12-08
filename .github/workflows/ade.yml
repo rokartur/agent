@@ -1,0 +1,36 @@
+name: ade
+
+on:
+  push:
+    branches: [main]
+    paths: [ade/**, .github/workflows/ade.yml]
+  pull_request:
+    paths: [ade/**, .github/workflows/ade.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ade-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  check:
+    timeout-minutes: 30
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: ade
+    steps:
+      - uses: actions/checkout@v7
+      # ade/rust-toolchain.toml pins the version; rustup installs it on the first cargo call.
+      - run: rustup component add clippy rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ade
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked

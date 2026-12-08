@@ -1027,10 +1027,9 @@ mod tests {
         let (state, _) = State::new(events);
         let delta = |text: &str| apply_notification(&state, "item/commandExecution/outputDelta", &json!({"itemId": "c1", "delta": text}));
         assert_eq!(delta("one\n"), Some(tail_update("c1", "one\n")));
-        let started = Instant::now();
         assert_eq!(delta(&"x\n".repeat(TAIL)), None, "held until TAIL_EVERY after the last update");
-        let Some(Event::ToolUpdate { content: Some(content), .. }) = next(&shown, Duration::from_millis(400)) else { panic!("the held tail, without more output") };
-        assert!(started.elapsed() < TAIL_EVERY * 2, "shown after {:?}", started.elapsed());
+        // 400 ms timed out on a busy GitHub macOS runner; the timer thread only has to run eventually.
+        let Some(Event::ToolUpdate { content: Some(content), .. }) = next(&shown, Duration::from_secs(5)) else { panic!("the held tail, without more output") };
         let tail = content[0]["content"]["text"].as_str().unwrap();
         assert!(tail.len() <= TAIL && tail.starts_with("x\n") && !tail.contains("one"));
 

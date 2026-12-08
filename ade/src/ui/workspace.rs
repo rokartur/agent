@@ -268,7 +268,7 @@ impl Render for WorkspacePickers {
     fn render(&mut self, _: &mut Window, cx: &mut Context<WorkspacePickers>) -> impl IntoElement {
         let new_worktree = matches!(self.choice(cx), WorkspaceMode::NewWorktree { .. });
         // Lined up with the composer's box: its width and its padding.
-        h_flex().w_full().max_w(px(crate::ui::composer::WIDTH)).mx_auto().gap_1().px_6().when(self.repo.is_some(), |this| {
+        crate::ui::composer::column(h_flex()).mx_auto().gap_1().when(self.repo.is_some(), |this| {
             this.child(div().flex_none().w(px(150.)).child(Select::new(&self.mode).id("picker-workspace").small().appearance(false))).when(new_worktree, |this| {
                 this.child(div().flex_none().w(px(200.)).child(Select::new(&self.start_from).id("picker-start-from").small().appearance(false).title_prefix("From: ").placeholder("Start from")))
             })
