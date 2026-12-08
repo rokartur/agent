@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use crate::event::{ConfigOption, Event, PermissionOption, PlanEntry, Tokens};
 use crate::session::{Appended, Session};
 use crate::store::{ToolCalls, now_ms};
+use crate::ui::composer::column;
 use crate::ui::linear::{self, CONTROL_SMALL, TEXT};
 
 /// How many lines of a tool call's output its detail shows: the last ones.
@@ -38,8 +39,6 @@ const FOLDED_LINES: usize = 8;
 /// Unchanged lines kept around a diff preview's change, and the most lines the preview shows.
 const DIFF_CONTEXT: usize = 2;
 const DIFF_LINES: usize = 200;
-/// The widest the rows get, so lines stay readable in a wide window.
-const ROW_WIDTH: f32 = 760.;
 
 /// A link clicked in an agent's message; markdown link handlers cannot hold the view, so it travels as an action.
 #[derive(Clone, Debug, PartialEq, Action)]
@@ -886,11 +885,7 @@ impl Render for ThreadView {
                     let matched = thread.find.as_ref().is_some_and(|find| find.matches.binary_search(&ix).is_ok());
                     let row = thread.render_row(&view, ix, window, cx);
                     let menu_view = view.downgrade();
-                    let shown = div()
-                        .id(("row", ix))
-                        .w_full()
-                        .max_w(px(ROW_WIDTH))
-                        .px_4()
+                    let shown = column(div().id(("row", ix)).test_support())
                         .py_1()
                         .rounded(cx.theme().radius_lg)
                         .when(matched, |this| this.bg(cx.theme().warning.opacity(if found { 0.16 } else { 0.06 })))
@@ -898,6 +893,8 @@ impl Render for ThreadView {
                         .context_menu(move |menu, _, cx| row_menu(menu, menu_view.clone(), ix, cx));
                     h_flex().w_full().justify_center().child(shown).into_any_element()
                 })
+                // The scroller insets rows by 12 px; the composer's column already carries the inset.
+                .with_row_style(StyleRefinement::default().px_0())
                 .with_jump_button_label("Scroll to bottom")
                 .size_full(),
             )
