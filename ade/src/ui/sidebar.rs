@@ -35,6 +35,8 @@ pub struct Sidebar {
     shown: HashMap<String, (Status, String, Option<String>)>,
     pub current: String,
     pub by_project: bool,
+    /// The first-run pane shows: it is the one way to start, so the list does not point at mod+n.
+    pub welcome: bool,
     show_archived: bool,
     show_hidden: bool,
     folded: HashSet<String>,
@@ -89,6 +91,7 @@ impl Sidebar {
             shown: HashMap::new(),
             current,
             by_project: true,
+            welcome: false,
             show_archived: false,
             show_hidden: false,
             folded: HashSet::new(),
@@ -441,8 +444,8 @@ impl Render for Sidebar {
         let header = h_flex().px_2().py_1().text_xs().font_medium().text_color(theme.muted_foreground).child(div().flex_1().child("Sessions")).child(sort);
         let mut list = v_flex().id("sessions").flex_1().min_h_0().overflow_y_scroll().gap_0p5();
         let groups = self.groups();
-        if groups.is_empty() {
-            list = list.child(div().px_2().pt_2().text_sm().text_color(theme.muted_foreground).child("No sessions yet. Start one with \u{2318}N."));
+        if groups.is_empty() && !self.welcome {
+            list = list.child(div().id("start-hint").test_support().px_2().pt_2().text_sm().text_color(theme.muted_foreground).child("No sessions yet. Start one with \u{2318}N."));
         }
         for group in groups {
             list = list.child(self.render_heading(&group, cx));

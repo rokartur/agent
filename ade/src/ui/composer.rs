@@ -945,14 +945,9 @@ impl Render for Composer {
             form.into_any_element()
         };
 
-        v_flex()
-            .id("composer")
-            .key_context("Composer")
-            .w_full()
-            .max_w(px(816.))
+        column(v_flex().id("composer").test_support().key_context("Composer"))
             .mx_auto()
             .gap_2()
-            .px_6()
             .pt_1()
             .pb_4()
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
@@ -1097,7 +1092,12 @@ pub fn agents_on_path() -> Vec<(&'static str, &'static str, &'static [&'static s
     KNOWN_AGENTS.into_iter().filter(|(_, _, command)| on_path(command[0])).collect()
 }
 
-fn on_path(program: &str) -> bool {
+/// The composer's width and inset; thread rows take them too, so a banner lines up with the prompt field.
+pub fn column<E: Styled>(element: E) -> E {
+    element.w_full().max_w(px(816.)).px_6()
+}
+
+pub fn on_path(program: &str) -> bool {
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
 }
