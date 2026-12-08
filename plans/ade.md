@@ -140,8 +140,8 @@ Each one is a check that fails in CI or in a bench.
 
 | Budget | Limit | How it is measured |
 | :- | -: | :- |
-| Binary, stripped, arm64 | 14 MB | `scripts/size.sh`, fails the build above the limit |
-| Download (zip of the `.app`) | 8 MB, 1.3 MB of it the icon's `Assets.car` | same script |
+| Binary, stripped, arm64 | no limit (12.70 MB on main, 2026-12-08) | `scripts/size.sh` prints it |
+| Download (zip of the `.app`) | no limit (7.08 MB on main, 1.3 MB of it the icon's `Assets.car`) | same script |
 | Process start to first frame | 175 ms on M1 Max (measured 147 to 159 ms in M0) | `ade --bench-start` prints the milliseconds and exits |
 | Open a stored thread of 2,000 events, click to painted | one frame, 8.3 ms | store bench plus the frame bench |
 | CPU with every session idle | under 0.1 s of CPU time per 60 s | `ps -o time=` before and after |
@@ -152,7 +152,7 @@ Each one is a check that fails in CI or in a bench.
 
 The limits for frame and RSS are targets set before the first measurement. M2 and M4 replace each with the measured number plus 10% headroom; M0 did this for start, M2 for the stream frame time and RSS.
 
-The 14 MB and 7 MB limits hold through M8. After M8 there is no fixed ceiling. The goal stays: small for the number of features. A milestone that links a new part (SQLite, `syntect`, the editor, `webview`, `speech`) first measures it the way "The parts added to the window" does, writes the row there, and raises the limit by that number in the same change, so every megabyte has a named feature against it. A part whose cost is out of proportion to its use ships as a cargo feature that is off in the release build.
+The binary and zip have no fixed ceiling since 2026-12-08: M3, M4 and M5 together pass the 14 MB and 8 MB limits (measured 13.87 MB and 7.58 MB with M4 and M5 alone), and the user lifted both. The goal stays: small for the number of features. A milestone that links a new part (SQLite, `syntect`, the editor, `webview`, `speech`) first measures it the way "The parts added to the window" does and writes the row there, so every megabyte has a named feature against it. A part whose cost is out of proportion to its use ships as a cargo feature that is off in the release build.
 
 ## Feature inventory: everything the five apps do
 
