@@ -1,12 +1,15 @@
 //! The append-only log: `[u32 length][u32 crc32][JSON payload]` per record, little endian.
 //! `sessions/<id>.log` holds one session's records; `index.log` holds last-write-wins session metadata.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::event::{Event, Record};
 
@@ -89,6 +92,9 @@ pub struct SessionMeta {
     pub id: String,
     #[serde(default)]
     pub cwd: String,
+    /// The directory the session was started for, when its `cwd` is a worktree made for it; the sidebar groups by it.
+    #[serde(default)]
+    pub project: String,
     /// The command line that starts the agent, `agent acp` by default.
     #[serde(default)]
     pub command: Vec<String>,
@@ -129,6 +135,12 @@ pub struct SessionMeta {
     pub seen: Option<u64>,
 }
 
+impl SessionMeta {
+    pub fn project(&self) -> &str {
+        if self.project.is_empty() { &self.cwd } else { &self.project }
+    }
+}
+
 /// The sidebar section a session was put in; Working is not stored, it follows the status.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -151,7 +163,8 @@ pub enum ToolCalls {
     Zen,
 }
 
-/// `settings.json` next to the index.
+/// Every setting, as the one lookup resolves it: see `resolve`. The keys are the same in each layer, so
+/// `settings.json` can set `worktree.branchPrefix` and `agent.json` can set `hibernate_minutes`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     /// Mechanic 8: reopen the sessions a quit cut off mid-turn and tell each to resume.
@@ -171,6 +184,33 @@ pub struct Settings {
     /// Project directories listed first.
     #[serde(default)]
     pub pinned_projects: Vec<String>,
+    #[serde(default)]
+    pub scripts: Scripts,
+    #[serde(default)]
+    pub worktree: WorktreeDefaults,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Scripts {
+    pub setup: String,
+    pub cleanup: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WorktreeDefaults {
+    /// Paths relative to the repo root, linked into each worktree instead of copied: `node_modules`, caches.
+    pub shared: Vec<String>,
+    pub branch_prefix: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_from: Option<String>,
+}
+
+impl Default for WorktreeDefaults {
+    fn default() -> WorktreeDefaults {
+        WorktreeDefaults { shared: Vec::new(), branch_prefix: "ade/".into(), start_from: None }
+    }
 }
 
 fn default_true() -> bool {
@@ -183,7 +223,7 @@ fn default_hibernate_minutes() -> u64 {
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { resume_on_start: false, tool_calls: ToolCalls::All, hibernate_minutes: default_hibernate_minutes(), enter_sends: true, hidden_projects: Vec::new(), pinned_projects: Vec::new() }
+        resolve(&[]).expect("the defaults deserialize")
     }
 }
 
@@ -193,41 +233,294 @@ impl Settings {
     }
 }
 
+/// The one settings lookup: each key from the first layer that sets it, else its default. The layers go project
+/// override, `settings.json`, the repo's `agent.json`; objects are looked up key by key, so a layer that sets
+/// `worktree.branchPrefix` leaves `worktree.shared` to the next one.
+pub fn resolve(layers: &[&Value]) -> Result<Settings, String> {
+    let mut merged = Value::Object(Map::new());
+    for layer in layers {
+        fill(&mut merged, layer);
+    }
+    serde_json::from_value(merged).map_err(|error| error.to_string())
+}
+
+/// Adds the keys of `layer` that `into` does not set yet.
+fn fill(into: &mut Value, layer: &Value) {
+    let (Value::Object(into), Value::Object(layer)) = (into, layer) else { return };
+    for (key, value) in layer {
+        match into.get_mut(key) {
+            Some(set) => fill(set, value),
+            None => {
+                into.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+/// The keys whose value differs between `before` and `after`, with their value in `after`.
+fn changed(before: &Value, after: &Value) -> Option<Value> {
+    let (Value::Object(before), Value::Object(after)) = (before, after) else { return (before != after).then(|| after.clone()) };
+    let mut keys = Map::new();
+    for (key, value) in after {
+        if let Some(change) = changed(before.get(key).unwrap_or(&Value::Null), value) {
+            keys.insert(key.clone(), change);
+        }
+    }
+    (!keys.is_empty()).then_some(Value::Object(keys))
+}
+
+/// Sets the keys of `layer` in `into`, over what it had.
+fn overwrite(into: &mut Value, layer: Value) {
+    match (into, layer) {
+        (Value::Object(into), Value::Object(layer)) => {
+            for (key, value) in layer {
+                overwrite(into.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (into, layer) => *into = layer,
+    }
+}
+
+/// `agent.json` in `dir`, Null when there is none.
+pub fn repo_file(dir: &Path) -> Result<Value, String> {
+    Ok(read_json(&dir.join("agent.json"))?.unwrap_or(Value::Null))
+}
+
+/// The JSON file at `path`, None when it does not exist; any other read error is an error, never "no file".
+pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|error| format!("{}: {error}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("Cannot read {}: {error}", path.display())),
+    }
+}
+
+/// Splits the changed `keys` into those `overrides` already sets and the rest.
+fn split(keys: Value, overrides: &Value) -> (Value, Value) {
+    let keys = match keys {
+        Value::Object(keys) => keys,
+        leaf => return (Value::Null, leaf),
+    };
+    let (mut ours, mut theirs) = (Map::new(), Map::new());
+    for (key, value) in keys {
+        match overrides.get(&key) {
+            Some(set) if set.is_object() && value.is_object() => {
+                let (inner_ours, inner_theirs) = split(value, set);
+                if !inner_ours.is_null() {
+                    ours.insert(key.clone(), inner_ours);
+                }
+                if !inner_theirs.is_null() {
+                    theirs.insert(key, inner_theirs);
+                }
+            }
+            Some(_) => {
+                ours.insert(key, value);
+            }
+            None => {
+                theirs.insert(key, value);
+            }
+        }
+    }
+    let object = |map: Map<String, Value>| if map.is_empty() { Value::Null } else { Value::Object(map) };
+    (object(ours), object(theirs))
+}
+
+/// The keys every M2 `settings.json` holds: M2 wrote all of them, which hid the same keys in `agent.json`.
+const M2_KEYS: [&str; 6] = ["resume_on_start", "tool_calls", "hibernate_minutes", "enter_sends", "hidden_projects", "pinned_projects"];
+
+/// Drops the top-level keys of an M2 `settings.json` that equal their default; true when it dropped any.
+fn drop_m2_defaults(user: &mut Value) -> bool {
+    let Value::Object(keys) = user else { return false };
+    if !M2_KEYS.iter().all(|key| keys.contains_key(*key)) {
+        return false;
+    }
+    let defaults = serde_json::to_value(Settings::default()).expect("Settings serialize");
+    let before = keys.len();
+    keys.retain(|key, value| defaults.get(key) != Some(value));
+    keys.len() != before
+}
+
+/// Writes `value` to `path` through a temporary file and a rename, so a crash never leaves a torn file.
+fn write_json(path: &Path, value: &Value) -> Result<(), String> {
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(".tmp");
+    fs::write(&temporary, serde_json::to_vec_pretty(value).expect("a Value serializes")).map_err(|error| format!("Cannot write {}: {error}", path.display()))?;
+    fs::rename(&temporary, path).map_err(|error| format!("Cannot replace {}: {error}", path.display()))
+}
+
+/// The layers over a repo's `agent.json`, copied so the lookup can run off the UI thread.
+#[derive(Clone, Debug, Default)]
+pub struct Layers {
+    /// The project's override, from its record in the index.
+    pub project: Value,
+    /// `settings.json`.
+    pub user: Value,
+}
+
+impl Layers {
+    /// The settings in effect for the repo at `repo`; a broken `agent.json` is an error.
+    pub fn over(&self, repo: &Path) -> Result<Settings, String> {
+        let file = repo_file(repo)?;
+        resolve(&[&self.project, &self.user, &file]).map_err(|error| format!("{}: {error}", repo.join("agent.json").display()))
+    }
+}
+
+/// Marks an index record as a project's: a session's record has no `kind`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordKind {
+    #[default]
+    Project,
+}
+
+/// A project the user added on the projects page, listed with or without sessions.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Project {
+    pub kind: RecordKind,
+    pub path: String,
+    /// Shown instead of the folder's name when set.
+    #[serde(default)]
+    pub name: String,
+    /// The project's setting overrides: the first layer of the lookup.
+    #[serde(default)]
+    pub settings: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum IndexRecord {
+    Project(Project),
+    Session(SessionMeta),
+}
+
 pub struct Store {
     pub root: PathBuf,
-    pub settings: Settings,
+    /// `settings.json` as written: only the keys the user set, so the layers under it still show through.
+    user: Value,
     index: Log,
     sessions: Vec<SessionMeta>,
+    projects: Vec<Project>,
     written: usize,
+    /// Settings errors already printed, so a broken file is reported once, not on every lookup.
+    reported: RefCell<HashSet<String>>,
 }
 
 impl Store {
     /// `root` is `~/.agents/app` in use, a temporary directory in tests.
     pub fn open(root: &Path) -> Result<Store, String> {
-        let (index, records) = Log::open::<SessionMeta>(&root.join("index.log"))?;
+        let (index, records) = Log::open::<IndexRecord>(&root.join("index.log"))?;
         let written = records.len();
-        let mut sessions: Vec<SessionMeta> = Vec::new();
+        let (mut sessions, mut projects): (Vec<SessionMeta>, Vec<Project>) = (Vec::new(), Vec::new());
         for record in records {
-            match sessions.iter_mut().find(|session| session.id == record.id) {
-                Some(session) => *session = record,
-                None => sessions.push(record),
+            match record {
+                IndexRecord::Session(record) => match sessions.iter_mut().find(|session| session.id == record.id) {
+                    Some(session) => *session = record,
+                    None => sessions.push(record),
+                },
+                IndexRecord::Project(record) => match projects.iter_mut().find(|project| project.path == record.path) {
+                    Some(project) => *project = record,
+                    None => projects.push(record),
+                },
             }
         }
         let path = root.join("settings.json");
-        let settings = match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| format!("Cannot read {}: {error}", path.display()))?,
-            Err(_) => Settings::default(),
+        let mut user = read_json(&path)?.unwrap_or(Value::Null);
+        resolve(&[&user]).map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+        if drop_m2_defaults(&mut user) {
+            write_json(&path, &user)?;
+        }
+        Ok(Store { root: root.to_path_buf(), user, index, sessions, projects, written, reported: RefCell::default() })
+    }
+
+    /// The settings in effect for `project`, or for the device when None. A broken `agent.json` or project override
+    /// is reported once and left out, so one bad layer does not stop the window.
+    pub fn settings(&self, project: Option<&str>) -> Settings {
+        let Some(project) = project else { return resolve(&[&self.user]).expect("settings.json was checked when written") };
+        let mut layers = self.layers(project);
+        if let Err(error) = resolve(&[&layers.project]) {
+            self.report(format!("The settings of project {project}: {error}"));
+            layers.project = Value::Null;
+        }
+        layers.over(Path::new(project)).unwrap_or_else(|error| {
+            self.report(error);
+            resolve(&[&layers.project, &layers.user]).expect("each layer was checked")
+        })
+    }
+
+    #[cfg(test)]
+    pub fn reported(&self) -> usize {
+        self.reported.borrow().len()
+    }
+
+    fn report(&self, error: String) {
+        if self.reported.borrow_mut().insert(error.clone()) {
+            eprintln!("ade: {error}");
+        }
+    }
+
+    pub fn layers(&self, project: &str) -> Layers {
+        let override_ = self.project(project).map(|project| project.settings).unwrap_or_default();
+        Layers { project: override_, user: self.user.clone() }
+    }
+
+    /// Writes each key `change` makes differ from the settings in effect for `project`: into the project's override
+    /// when it already sets that key, else into `settings.json`, so the choice holds over the repo's `agent.json` too.
+    pub fn change_settings(&mut self, project: Option<&str>, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+        let before = self.settings(project);
+        let mut after = before.clone();
+        change(&mut after);
+        let to_value = |settings: &Settings| serde_json::to_value(settings).expect("Settings serialize");
+        let Some(keys) = changed(&to_value(&before), &to_value(&after)) else { return Ok(()) };
+        let record = project.and_then(|path| self.project(path));
+        let (ours, theirs) = match &record {
+            Some(record) => split(keys, &record.settings),
+            None => (Value::Null, keys),
         };
-        Ok(Store { root: root.to_path_buf(), settings, index, sessions, written })
+        if let Some(mut record) = record.filter(|_| !ours.is_null()) {
+            overwrite(&mut record.settings, ours);
+            self.save_project(record)?;
+        }
+        if theirs.is_null() {
+            return Ok(());
+        }
+        let mut user = self.user.clone();
+        if !user.is_object() {
+            user = Value::Object(Map::new());
+        }
+        overwrite(&mut user, theirs);
+        resolve(&[&user])?;
+        write_json(&self.root.join("settings.json"), &user)?;
+        self.user = user;
+        Ok(())
     }
 
-    pub fn save_settings(&mut self, settings: Settings) -> Result<(), String> {
-        let path = self.root.join("settings.json");
-        let json = serde_json::to_vec_pretty(&settings).expect("Settings serialize");
-        self.settings = settings;
-        fs::write(&path, json).map_err(|error| format!("Cannot write {}: {error}", path.display()))
+    pub fn project(&self, path: &str) -> Option<Project> {
+        self.projects.iter().find(|project| project.path == path).cloned()
     }
 
+    /// The projects the user added, in the order they were added.
+    pub fn projects(&self) -> Vec<Project> {
+        self.projects.clone()
+    }
+
+    /// Adds or replaces the project's record; overrides that are not valid settings are refused.
+    pub fn save_project(&mut self, project: Project) -> Result<(), String> {
+        resolve(&[&project.settings])?;
+        self.index.append(std::slice::from_ref(&project))?;
+        self.written += 1;
+        match self.projects.iter_mut().find(|known| known.path == project.path) {
+            Some(known) => *known = project,
+            None => self.projects.push(project),
+        }
+        self.compact_when_grown()
+    }
+
+    fn compact_when_grown(&mut self) -> Result<(), String> {
+        if self.written > 4 * (self.sessions.len() + self.projects.len()) {
+            self.compact()?;
+        }
+        Ok(())
+    }
     pub fn session(&self, id: &str) -> Option<SessionMeta> {
         self.sessions.iter().find(|session| session.id == id).cloned()
     }
@@ -257,24 +550,22 @@ impl Store {
             Some(session) => *session = meta,
             None => self.sessions.push(meta),
         }
-        if self.written > 4 * self.sessions.len() {
-            self.compact()?;
-        }
-        Ok(())
+        self.compact_when_grown()
     }
 
-    /// Rewrites the index with one record per session: a temporary file, then a rename.
+    /// Rewrites the index with one record per project and session: a temporary file, then a rename.
     fn compact(&mut self) -> Result<(), String> {
         let path = self.root.join("index.log");
         let temporary = self.root.join("index.log.tmp");
         let _ = fs::remove_file(&temporary);
-        let (mut log, _) = Log::open::<SessionMeta>(&temporary)?;
+        let (mut log, _) = Log::open::<IndexRecord>(&temporary)?;
         log.append_payloads(&self.index.unknown)?;
+        log.append(&self.projects)?;
         log.append(&self.sessions)?;
         log.sync()?;
         fs::rename(&temporary, &path).map_err(|error| format!("Cannot replace {}: {error}", path.display()))?;
-        self.index = Log::open::<SessionMeta>(&path)?.0;
-        self.written = self.sessions.len();
+        self.index = Log::open::<IndexRecord>(&path)?.0;
+        self.written = self.sessions.len() + self.projects.len();
         Ok(())
     }
 
@@ -449,5 +740,94 @@ mod tests {
         assert_eq!(records.last().unwrap().seq, 2);
         let (_, again) = store.open_session("s").unwrap();
         assert_eq!(again.len(), 3);
+    }
+
+    /// A store in a fresh directory and a project folder next to it.
+    fn store_with_project(name: &str) -> (Store, PathBuf, String) {
+        let dir = temp_dir(name);
+        let project = dir.join("repo");
+        fs::create_dir_all(&project).unwrap();
+        let path = project.to_string_lossy().into_owned();
+        (Store::open(&dir).unwrap(), project, path)
+    }
+
+    #[test]
+    fn a_setting_comes_from_the_project_override_then_settings_json_then_agent_json_then_its_default() {
+        let (mut store, project, path) = store_with_project("lookup");
+        let hibernate = |store: &Store| store.settings(Some(&path)).hibernate_minutes;
+        assert_eq!(hibernate(&store), 30);
+        fs::write(project.join("agent.json"), r#"{"hibernate_minutes": 5, "worktree": {"branchPrefix": "repo/", "shared": ["node_modules"]}}"#).unwrap();
+        assert_eq!(hibernate(&store), 5);
+        store.change_settings(None, |settings| settings.hibernate_minutes = 120).unwrap();
+        assert_eq!(hibernate(&store), 120);
+        let overrides = serde_json::json!({"hibernate_minutes": 1440, "worktree": {"branchPrefix": "mine/"}});
+        store.save_project(Project { path: path.clone(), settings: overrides, ..Project::default() }).unwrap();
+        let settings = store.settings(Some(&path));
+        assert_eq!((settings.hibernate_minutes, settings.worktree.branch_prefix.as_str()), (1440, "mine/"));
+        assert_eq!(settings.worktree.shared, ["node_modules"], "the override's worktree key hid the repo file's others");
+        let reopened = Store::open(&store.root).unwrap();
+        assert_eq!(reopened.settings(Some(&path)).hibernate_minutes, 1440);
+        assert_eq!(reopened.settings(None).hibernate_minutes, 120);
+        assert_eq!(reopened.projects().len(), 1);
+    }
+
+    #[test]
+    fn a_choice_made_for_a_project_holds_over_its_repo_file_and_only_it_is_written() {
+        let (mut store, project, path) = store_with_project("choice");
+        fs::write(project.join("agent.json"), r#"{"enter_sends": false}"#).unwrap();
+        assert!(!store.settings(Some(&path)).enter_sends);
+        store.change_settings(Some(&path), |settings| settings.enter_sends = true).unwrap();
+        assert!(store.settings(Some(&path)).enter_sends);
+        let written: Value = serde_json::from_slice(&fs::read(store.root.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(written, serde_json::json!({"enter_sends": true}));
+        assert!(Store::open(&store.root).unwrap().settings(Some(&path)).enter_sends, "a choice equal to its default was dropped on open");
+    }
+
+    #[test]
+    fn a_choice_for_a_key_the_project_overrides_goes_into_the_override() {
+        let (mut store, _, path) = store_with_project("ade-m3-choice-override");
+        store.save_project(Project { path: path.clone(), settings: serde_json::json!({"hibernate_minutes": 1440}), ..Project::default() }).unwrap();
+        store.change_settings(Some(&path), |settings| (settings.hibernate_minutes, settings.enter_sends) = (5, false)).unwrap();
+        assert_eq!(store.settings(Some(&path)).hibernate_minutes, 5);
+        assert_eq!(store.project(&path).unwrap().settings, serde_json::json!({"hibernate_minutes": 5}));
+        let written: Value = serde_json::from_slice(&fs::read(store.root.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(written, serde_json::json!({"enter_sends": false}));
+    }
+
+    #[test]
+    fn an_m2_settings_file_lets_agent_json_set_the_keys_it_left_at_their_default() {
+        let dir = temp_dir("ade-m3-m2-settings");
+        fs::create_dir_all(&dir).unwrap();
+        let mut m2 = serde_json::to_value(Settings::default()).unwrap();
+        m2.as_object_mut().unwrap().retain(|key, _| M2_KEYS.contains(&key.as_str()));
+        m2["resume_on_start"] = Value::Bool(true);
+        fs::write(dir.join("settings.json"), m2.to_string()).unwrap();
+        let project = dir.join("repo");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join("agent.json"), r#"{"hibernate_minutes": 5}"#).unwrap();
+        let store = Store::open(&dir).unwrap();
+        let settings = store.settings(Some(&project.to_string_lossy()));
+        assert_eq!((settings.hibernate_minutes, settings.resume_on_start), (5, true));
+        let written: Value = serde_json::from_slice(&fs::read(dir.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(written, serde_json::json!({"resume_on_start": true}));
+    }
+
+    #[test]
+    fn a_project_override_that_does_not_resolve_falls_back_and_is_reported_once() {
+        let (mut store, _, path) = store_with_project("ade-m3-bad-override");
+        store.change_settings(None, |settings| settings.hibernate_minutes = 120).unwrap();
+        // An override a newer build wrote, or a hand edit: save_project would refuse it.
+        store.projects.push(Project { path: path.clone(), settings: serde_json::json!({"hibernate_minutes": "soon"}), ..Project::default() });
+        for _ in 0..3 {
+            assert_eq!(store.settings(Some(&path)).hibernate_minutes, 120);
+        }
+        assert_eq!(store.reported.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_settings_file_that_cannot_be_read_stops_the_open_instead_of_being_replaced() {
+        let dir = temp_dir("ade-m3-unreadable-settings");
+        fs::create_dir_all(dir.join("settings.json")).unwrap();
+        assert!(Store::open(&dir).is_err());
     }
 }

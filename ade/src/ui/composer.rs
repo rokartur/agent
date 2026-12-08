@@ -35,6 +35,8 @@ use crate::ui::linear::{self, CONTROL, CONTROL_SMALL, MENU_ROW, TEXT};
 const MENU_ROWS: usize = 8;
 /// Below this width the pickers fold into one menu.
 const NARROW: f32 = 560.;
+/// The composer's widest; the workspace pickers above it take the same width.
+pub const WIDTH: f32 = 816.;
 /// What one attached image costs in context, roughly: the usual size of an image block in tokens.
 const IMAGE_TOKENS: u64 = 1600;
 
@@ -148,6 +150,8 @@ pub enum ComposerEvent {
     SentNext,
     /// A prompt went with `mod+alt+enter`: it runs in the background and a new draft opens.
     SentNew,
+    /// Shift-click on a model: the draft also goes to a new session with `option` set to `value`; it stays here.
+    SendToModel { option: ConfigOption, value: String, prompt: Queued },
 }
 
 impl EventEmitter<ComposerEvent> for Composer {}
@@ -275,10 +279,19 @@ impl Composer {
             .collect();
         let selected = picks.iter().position(|pick| pick.value == option.current).map(|row| IndexPath::default().row(row));
         let state = cx.new(|cx| SelectState::new(SearchableVec::new(picks), selected, window, cx).searchable(option.choices.len() > 8));
-        let id = option.id.clone();
-        cx.subscribe(&state, move |this, _, event: &SelectEvent<SearchableVec<Pick>>, cx| {
-            if let SelectEvent::Confirm(Some(value)) = event {
-                this.session.update(cx, |session, cx| session.set_option(&id, value.clone(), cx));
+        let picked = option.clone();
+        cx.subscribe_in(&state, window, move |this, state, event: &SelectEvent<SearchableVec<Pick>>, window, cx| {
+            let SelectEvent::Confirm(Some(value)) = event else { return };
+            if !(window.modifiers().shift && picked.category == "model") {
+                return this.session.update(cx, |session, cx| session.set_option(&picked.id, value.clone(), cx));
+            }
+            let input = this.input.read(cx);
+            let text = without_model_chips(&input.value(), input.tokens()).trim().to_string();
+            let current = this.session.read(cx).config.iter().find(|option| option.id == picked.id).map_or(picked.current.clone(), |option| option.current.clone());
+            state.update(cx, |state, cx| state.set_selected_value(&current, window, cx));
+            if !text.is_empty() {
+                let prompt = Queued { text, attachments: this.attachments.clone() };
+                cx.emit(ComposerEvent::SendToModel { option: picked.clone(), value: value.clone(), prompt });
             }
         })
         .detach();
@@ -949,7 +962,7 @@ impl Render for Composer {
             .id("composer")
             .key_context("Composer")
             .w_full()
-            .max_w(px(816.))
+            .max_w(px(WIDTH))
             .mx_auto()
             .gap_2()
             .px_6()

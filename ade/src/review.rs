@@ -1,0 +1,348 @@
+//! The review model: a worktree's changes against the commit its session started from, the lines the agent wrote
+//! through `fs/write_text_file`, and diff comments folded into one prompt.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::Path;
+
+use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffParseOptions};
+
+use crate::event::{Event, Record};
+use crate::workspace::{Worktree, git, git_raw};
+
+/// Mechanic 4: a diff past this is cut at a line end and its last hunk shown as truncated.
+const PATCH_LIMIT: usize = 3 << 20;
+/// Each untracked file is one git process: past this many, the rest are counted, not shown.
+const UNTRACKED_LIMIT: usize = 300;
+
+pub struct Changes {
+    pub files: Vec<DiffFile>,
+    /// Per path relative to the worktree, the 1-based lines of the current file the agent wrote.
+    pub agent_lines: HashMap<String, Vec<usize>>,
+    /// Untracked files left out: past `UNTRACKED_LIMIT`, or larger than the diff has room for.
+    pub omitted: usize,
+}
+
+/// A comment on lines `start..=end` of `path`: of the current file, or of the base when `removed`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Comment {
+    pub path: String,
+    pub start: usize,
+    pub end: usize,
+    pub removed: bool,
+    pub text: String,
+}
+
+/// The tracked changes since the base plus every untracked file, and the agent's lines among them. `wrote` holds the
+/// session's `Event::Wrote` records.
+pub fn changes(worktree: &Worktree, wrote: &[Record]) -> Result<Changes, String> {
+    let mut patch = diff(&worktree.path, &[&worktree.base, "--"])?;
+    let untracked = git(&worktree.path, &["ls-files", "-z", "--others", "--exclude-standard"])?;
+    let mut omitted = 0;
+    for (ix, name) in untracked.split('\0').filter(|name| !name.is_empty()).enumerate() {
+        // Sized first: git reads a file whole, and one huge log would push every file after it out of the diff.
+        let room = PATCH_LIMIT.saturating_sub(patch.len()) as u64;
+        if ix >= UNTRACKED_LIMIT || std::fs::metadata(worktree.path.join(name)).is_ok_and(|meta| meta.len() > room) {
+            omitted += 1;
+            continue;
+        }
+        patch.push_str(&diff(&worktree.path, &["--no-index", "--", "/dev/null", name])?);
+    }
+    let truncated = cut(&mut patch)?;
+    let files = if patch.is_empty() { Vec::new() } else { DiffFile::parse_with(&patch, DiffParseOptions::new().truncated_hunks(truncated)).map_err(|error| error.message().to_string())? };
+    let root = worktree.path.canonicalize().map_err(|error| format!("Cannot resolve {}: {error}", worktree.path.display()))?;
+    Ok(Changes { files, agent_lines: agent_lines(wrote, &root), omitted })
+}
+
+/// What "Commit all" commits, for the agent to write the message from: the diff against HEAD, its first 32,000
+/// characters, then the names of the untracked files.
+pub fn summary(worktree: &Worktree) -> Result<String, String> {
+    let mut text: String = diff(&worktree.path, &["HEAD", "--"])?.chars().take(32_000).collect();
+    let untracked = git(&worktree.path, &["ls-files", "--others", "--exclude-standard"])?;
+    if !untracked.is_empty() {
+        text.push_str("\nNew files:\n");
+        text.push_str(&untracked);
+    }
+    Ok(text)
+}
+
+/// What a pull request of the worktree's branch holds, for the agent to describe: its commits since the base, then
+/// their diff, the first 32,000 characters.
+pub fn pr_summary(worktree: &Worktree) -> Result<String, String> {
+    let range = format!("{}..HEAD", worktree.base);
+    let log = git(&worktree.path, &["log", "--format=%s%n%b", &range, "--"])?;
+    let patch = diff(&worktree.path, &[&worktree.base, "HEAD", "--"])?;
+    Ok(format!("Commits:\n{log}\n\nDiff:\n{patch}").chars().take(32_000).collect())
+}
+
+/// Cuts a patch past `PATCH_LIMIT` at its last line end before the limit; true when it cut.
+fn cut(patch: &mut String) -> Result<bool, String> {
+    if patch.len() <= PATCH_LIMIT {
+        return Ok(false);
+    }
+    // A byte after a newline always starts a character.
+    let end = patch.as_bytes()[..PATCH_LIMIT].iter().rposition(|&byte| byte == b'\n').map_or(0, |at| at + 1);
+    if end == 0 {
+        return Err("The diff's first line is longer than 3 MiB; ADE does not show it.".into());
+    }
+    patch.truncate(end);
+    Ok(true)
+}
+
+/// `git diff` with `args`, whatever the user's diff config: plain paths, `a/` and `b/` prefixes, no text
+/// conversion. `--no-index` exits 1 when it finds a difference.
+fn diff(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let mut command = vec!["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/"];
+    command.extend(args);
+    let output = git_raw(dir, &command)?;
+    if !matches!(output.status.code(), Some(0 | 1)) {
+        return Err(format!("git {} failed: {}", command.join(" "), String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// The agent's write of `new` over `old` as one splice: from line `first` (0-based), `removed` lines became `added`.
+pub fn wrote(path: &Path, old: &str, new: &str) -> Event {
+    let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    let first = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let room = old.len().min(new.len()) - first;
+    let last = old.iter().rev().zip(new.iter().rev()).take(room).take_while(|(a, b)| a == b).count();
+    Event::Wrote { path: path.to_string_lossy().into_owned(), first, removed: old.len() - first - last, added: new.len() - first - last }
+}
+
+/// Replays the agent's writes under `root` into the lines each one left marked.
+/// shortcut: a person's edit after the agent's write is not replayed, so it can shift the marks below it; record
+/// the file's lines at each diff refresh when that drift shows in use.
+fn agent_lines(records: &[Record], root: &Path) -> HashMap<String, Vec<usize>> {
+    let mut marks: HashMap<String, Vec<bool>> = HashMap::new();
+    for record in records {
+        let Event::Wrote { path, first, removed, added } = &record.event else { continue };
+        let Ok(relative) = Path::new(path).strip_prefix(root) else { continue };
+        let lines = marks.entry(relative.to_string_lossy().into_owned()).or_default();
+        if lines.len() < first + removed {
+            lines.resize(first + removed, false);
+        }
+        lines.splice(*first..first + removed, std::iter::repeat_n(true, *added));
+    }
+    let mut numbers = HashMap::new();
+    for (path, lines) in marks {
+        numbers.insert(path, lines.iter().enumerate().filter(|(_, marked)| **marked).map(|(ix, _)| ix + 1).collect());
+    }
+    numbers
+}
+
+/// The image at `path` before and after: the base commit's blob and the file on disk, each absent when missing.
+pub fn image_sides(worktree: &Worktree, path: &str) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+    let before = git_raw(&worktree.path, &["show", &format!("{}:{path}", worktree.base)]).ok().filter(|output| output.status.success());
+    (before.map(|output| output.stdout), std::fs::read(worktree.path.join(path)).ok())
+}
+
+/// A character span on one line of the diff: the unit of a span highlight.
+pub type Span = (DiffLinePosition, Range<usize>);
+
+/// The whitespace a reader cannot see: each tab, and each run of spaces or tabs that ends a line.
+pub fn whitespace_spans(files: &[DiffFile]) -> Vec<Span> {
+    let mut spans = Vec::new();
+    for file in files {
+        for (position, text) in file.source_lines() {
+            let trailing = text.trim_end_matches([' ', '\t']).len();
+            for (at, _) in text[..trailing].match_indices('\t') {
+                spans.push((position.clone(), at..at + 1));
+            }
+            if trailing < text.len() {
+                spans.push((position, trailing..text.len()));
+            }
+        }
+    }
+    spans
+}
+
+/// Each place `query` occurs in the diff's lines, ASCII letters matched in either case, in diff order.
+pub fn find_spans(files: &[DiffFile], query: &str) -> Vec<Span> {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    // ASCII-only lowering keeps every byte offset, so a match in the lowered line is a span of the line itself.
+    let query = query.to_ascii_lowercase();
+    let mut spans = Vec::new();
+    for file in files {
+        for (position, text) in file.source_lines() {
+            for (at, _) in text.to_ascii_lowercase().match_indices(&query) {
+                spans.push((position.clone(), at..at + query.len()));
+            }
+        }
+    }
+    spans
+}
+
+const COMMENTS_INTRO: &str = "Review comments on your changes. Address each one:\n";
+
+/// Every comment as one prompt, anchored by path and line, in file order.
+pub fn comments_prompt(comments: &[Comment]) -> String {
+    let mut sorted = comments.to_vec();
+    sorted.sort_by(|a, b| (&a.path, a.start).cmp(&(&b.path, b.start)));
+    let mut prompt = String::from(COMMENTS_INTRO);
+    for comment in sorted {
+        let lines = if comment.start == comment.end { format!("{}", comment.start) } else { format!("{}-{}", comment.start, comment.end) };
+        let anchor = if comment.removed { format!("{} (removed line {lines})", comment.path) } else { format!("{}:{lines}", comment.path) };
+        prompt.push_str(&format!("\n- {anchor}: {}", comment.text.trim()));
+    }
+    prompt
+}
+
+/// The anchor and text of each comment in a prompt `comments_prompt` wrote; None for any other prompt.
+pub fn prompt_comments(prompt: &str) -> Option<Vec<(String, String)>> {
+    let list = prompt.strip_prefix(COMMENTS_INTRO)?;
+    // shortcut: a comment whose text holds "\n- " shows as two; upgrade by keeping the comments on the User event.
+    list.split("\n- ").skip(1).map(|item| item.split_once(": ").map(|(anchor, text)| (anchor.to_string(), text.to_string()))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::agents::acp;
+    use crate::agents::rpc::Rpc;
+    use crate::workspace::{self, Discard, discard};
+
+    #[test]
+    fn a_comments_prompt_reads_back_as_its_comments_and_a_typed_prompt_as_none() {
+        let comment = |path: &str, start, removed, text: &str| Comment { path: path.into(), start, end: start, removed, text: text.into() };
+        let prompt = comments_prompt(&[comment("b.rs", 3, false, "name it"), comment("a.rs", 1, true, "why: gone?")]);
+        let read = prompt_comments(&prompt).unwrap();
+        assert_eq!(read, [("a.rs (removed line 1)".to_string(), "why: gone?".to_string()), ("b.rs:3".into(), "name it".into())]);
+        assert_eq!(prompt_comments("fix the build"), None);
+    }
+
+    impl Changes {
+        fn paths(&self) -> Vec<&str> {
+            self.files.iter().map(|file| file.path().as_ref()).collect()
+        }
+
+        fn marked(&self, path: &str) -> &[usize] {
+            self.agent_lines.get(path).map_or(&[], Vec::as_slice)
+        }
+    }
+
+    /// What `acp::handle` makes of an agent's `fs/write_text_file` request for `path`.
+    fn write_through_acp(root: &Path, path: &Path, content: &str) -> Record {
+        let (rpc, _) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let request = json!({"jsonrpc": "2.0", "id": 7, "method": "fs/write_text_file", "params": {"sessionId": "s", "path": path, "content": content}});
+        let event = acp::handle(&rpc, root, &request).expect("a write becomes an event");
+        rpc.kill();
+        Record { seq: 0, at: 0, event }
+    }
+
+    #[test]
+    fn a_session_lists_the_agents_file_then_discard_removes_worktree_and_branch() {
+        let repo = workspace::tests::repo("review");
+        let worktree = workspace::tests::new_worktree(&repo, "s1");
+        let written = write_through_acp(&worktree.path, &worktree.path.join("agent.txt"), "from the agent\n");
+        let changes = changes(&worktree, &[written]).unwrap();
+        assert_eq!(changes.paths(), ["agent.txt"]);
+        assert_eq!(discard(&worktree, &[], None, &workspace::tests::app_root(&repo), &Default::default()).unwrap(), Discard::Confirm(vec!["agent.txt".into()]));
+        assert_eq!(discard(&worktree, &["agent.txt".into()], None, &workspace::tests::app_root(&repo), &Default::default()).unwrap(), Discard::Removed(None));
+        assert!(!worktree.path.exists());
+        assert!(!git(&repo, &["branch", "--list"]).unwrap().contains("ade/s1"));
+    }
+
+    #[test]
+    fn only_the_file_written_through_acp_carries_the_agent_mark() {
+        let repo = workspace::tests::repo("marks");
+        let worktree = workspace::tests::new_worktree(&repo, "s1");
+        let written = write_through_acp(&worktree.path, &worktree.path.join("README.md"), "one\nagent line\ntwo\n");
+        std::fs::write(worktree.path.join("person.txt"), "typed by hand\n").unwrap();
+        let changes = changes(&worktree, &[written]).unwrap();
+        assert_eq!(changes.paths(), ["README.md", "person.txt"]);
+        assert_eq!(changes.marked("README.md"), [2]);
+        assert!(changes.marked("person.txt").is_empty());
+        assert!(changes.files.iter().all(|file| file.additions() == 1));
+    }
+
+    #[test]
+    fn paths_match_the_agents_marks_whatever_the_users_diff_config() {
+        let repo = workspace::tests::repo("diff-config");
+        for (key, value) in [("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("core.quotePath", "true"), ("diff.upper.textconv", "tr a-z A-Z")] {
+            git(&repo, &["config", key, value]).unwrap();
+        }
+        std::fs::write(repo.join(".gitattributes"), "*.md diff=upper\n").unwrap();
+        workspace::tests::commit_all(&repo, "attributes");
+        let worktree = workspace::tests::new_worktree(&repo, "s1");
+        let edited = write_through_acp(&worktree.path, &worktree.path.join("README.md"), "one\nagent\ntwo\n");
+        let added = write_through_acp(&worktree.path, &worktree.path.join("zażółć.txt"), "agent\n");
+        let changes = changes(&worktree, &[edited, added]).unwrap();
+        assert_eq!(changes.paths(), ["README.md", "zażółć.txt"]);
+        assert_eq!(changes.marked("zażółć.txt"), [1]);
+        let lines: Vec<String> = changes.files[0].source_lines().map(|(_, text)| text.trim_end().to_string()).collect();
+        assert!(lines.contains(&"agent".to_string()), "the diff shows text conversion output: {lines:?}");
+    }
+
+    #[test]
+    fn a_file_that_is_not_utf8_keeps_its_unchanged_lines_unmarked() {
+        let repo = workspace::tests::repo("latin1");
+        let worktree = workspace::tests::new_worktree(&repo, "s1");
+        let file = worktree.path.join("old.txt");
+        std::fs::write(&file, b"kept\ncaf\xe9\n").unwrap();
+        let written = write_through_acp(&worktree.path, &file, "kept\ncafe\nnew\n");
+        let Event::Wrote { first, removed, added, .. } = written.event else { panic!("not a write") };
+        assert_eq!((first, removed, added), (1, 1, 2));
+    }
+
+    #[test]
+    fn untracked_files_past_the_limit_or_too_large_are_counted_not_diffed() {
+        let repo = workspace::tests::repo("ade-m3-untracked-limit");
+        let worktree = workspace::tests::new_worktree(&repo, "s1");
+        std::fs::write(worktree.path.join("a-huge.log"), "x\n".repeat(PATCH_LIMIT)).unwrap();
+        std::fs::write(worktree.path.join("b.txt"), "small\n").unwrap();
+        let listed = changes(&worktree, &[]).unwrap();
+        assert_eq!((listed.paths(), listed.omitted), (vec!["b.txt"], 1));
+        std::fs::remove_file(worktree.path.join("a-huge.log")).unwrap();
+        for n in 0..UNTRACKED_LIMIT {
+            std::fs::write(worktree.path.join(format!("c{n}.txt")), "x\n").unwrap();
+        }
+        let listed = changes(&worktree, &[]).unwrap();
+        assert_eq!((listed.files.len(), listed.omitted), (UNTRACKED_LIMIT, 1));
+    }
+
+    #[test]
+    fn a_patch_past_the_limit_is_cut_at_a_line_end_even_inside_multibyte_text() {
+        // Two-byte characters from an odd offset: byte PATCH_LIMIT falls inside one.
+        let mut patch = format!("ab\n{}", "ą".repeat(PATCH_LIMIT));
+        assert!(!patch.is_char_boundary(PATCH_LIMIT));
+        assert!(cut(&mut patch).unwrap());
+        assert_eq!(patch, "ab\n");
+        let mut line = "ą".repeat(PATCH_LIMIT);
+        assert!(cut(&mut line).is_err(), "one line past the limit is not \"No changes\"");
+    }
+
+    #[test]
+    fn later_writes_move_and_replace_earlier_marks() {
+        let root = Path::new("/w");
+        let record = |old: &str, new: &str| Record { seq: 0, at: 0, event: wrote(&root.join("a.txt"), old, new) };
+        let appended = [record("p\nq\n", "p\nq\nr\n"), record("p\nq\nr\n", "z\np\nq\nr\n")];
+        assert_eq!(agent_lines(&appended, root)["a.txt"], [1, 4]);
+        let deleted = [record("", "a\nb\nc\n"), record("a\nb\nc\n", "a\nc\n")];
+        assert_eq!(agent_lines(&deleted, root)["a.txt"], [1, 2]);
+    }
+
+    #[test]
+    fn whitespace_marks_tabs_and_trailing_runs_and_find_matches_either_case() {
+        let patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,2 @@\n-Old line\n+\tnew Line  \n+old\n";
+        let files = DiffFile::parse(patch).unwrap();
+        let shown = |spans: Vec<Span>| -> Vec<(bool, usize, Range<usize>)> {
+            spans.into_iter().map(|(position, span)| (position.side() == gpui_kit::component::diff::DiffSide::Modified, position.line(), span)).collect()
+        };
+        assert_eq!(shown(whitespace_spans(&files)), [(true, 1, 0..1), (true, 1, 9..11)]);
+        assert_eq!(shown(find_spans(&files, "LINE")), [(false, 1, 4..8), (true, 1, 5..9)]);
+        assert_eq!(shown(find_spans(&files, "old")), [(false, 1, 0..3), (true, 2, 0..3)]);
+        assert!(find_spans(&files, "").is_empty());
+    }
+
+    #[test]
+    fn comments_become_one_prompt_in_file_order() {
+        let comment = |path: &str, start, end, removed, text: &str| Comment { path: path.into(), start, end, removed, text: text.into() };
+        let prompt = comments_prompt(&[comment("b.rs", 3, 3, false, "rename"), comment("a.rs", 10, 12, false, " split this "), comment("c.rs", 4, 4, true, "keep this")]);
+        assert_eq!(prompt, "Review comments on your changes. Address each one:\n\n- a.rs:10-12: split this\n- b.rs:3: rename\n- c.rs (removed line 4): keep this");
+    }
+}

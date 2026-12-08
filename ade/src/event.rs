@@ -142,6 +142,17 @@ pub enum Event {
         #[serde(default)]
         version: String,
     },
+    /// The agent wrote `path` through `fs/write_text_file`: from line `first` (0-based), `removed` lines became `added`.
+    Wrote {
+        #[serde(default)]
+        path: String,
+        #[serde(default)]
+        first: usize,
+        #[serde(default)]
+        removed: usize,
+        #[serde(default)]
+        added: usize,
+    },
     TurnStart,
     /// `stop_reason` is ACP's, or `aborted` for a turn a crash left open.
     TurnEnd {

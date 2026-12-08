@@ -26,7 +26,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::event::{ConfigOption, Event, PermissionOption, PlanEntry, Tokens};
-use crate::session::{Appended, Session};
+use crate::session::{Appended, Session, SetupOutput};
 use crate::store::{ToolCalls, now_ms};
 use crate::ui::linear::{self, CONTROL_SMALL, TEXT};
 
@@ -46,6 +46,13 @@ const ROW_WIDTH: f32 = 760.;
 #[action(namespace = thread, no_json)]
 pub struct OpenLink {
     pub url: SharedString,
+}
+
+/// "Open diff" on a file the agent changed: the diff pane jumps to `path`.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = thread, no_json)]
+pub struct OpenDiff {
+    pub path: SharedString,
 }
 
 actions!(thread, [FindInThread]);
@@ -78,8 +85,11 @@ pub struct ThreadView {
     lightbox: Option<(Arc<Image>, bool)>,
     tool_calls: ToolCalls,
     find: Option<Find>,
+    /// The session's folder is gone: the banner at the end offers another.
+    missing: bool,
     focus: FocusHandle,
     _appended: Subscription,
+    _setup_output: Subscription,
 }
 
 pub enum Row {
@@ -162,8 +172,10 @@ impl ThreadView {
         let appended = cx.subscribe_in(&session, window, |this, session, Appended(range), window, cx| {
             let events: Vec<(u64, Event)> = session.read(cx).records[range.clone()].iter().map(|record| (record.at, record.event.clone())).collect();
             let before = this.rows.len();
-            // The minimap changes only with the first row and with each prompt.
-            if before == 0 || events.iter().any(|(_, event)| matches!(event, Event::User { .. })) {
+            let missing = session.read(cx).folder_missing();
+            // The missing-folder banner and the minimap change only with the first row and with each prompt.
+            if before == 0 || missing != this.missing || events.iter().any(|(_, event)| matches!(event, Event::User { .. })) {
+                this.missing = missing;
                 cx.notify();
             }
             this.changed_from = before;
@@ -181,9 +193,11 @@ impl ThreadView {
                 cx.on_next_frame(window, |this, window, cx| this.reveal(window, cx));
             }
         });
+        let setup_output = cx.subscribe(&session, |_, _, _: &SetupOutput, cx| cx.notify());
         let clock = cx.new(|_| Clock { second: 0, armed: Cell::new(false) });
         let records: Vec<(u64, u64, Event)> = session.read(cx).records.iter().map(|record| (record.seq, record.at, record.event.clone())).collect();
         let seen = session.read(cx).meta.seen;
+        let missing = session.read(cx).folder_missing();
         let mut view = ThreadView {
             rows: Vec::new(),
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
@@ -197,8 +211,10 @@ impl ThreadView {
             lightbox: None,
             tool_calls,
             find: None,
+            missing,
             focus: cx.focus_handle(),
             _appended: appended,
+            _setup_output: setup_output,
         };
         let mut marked = false;
         for (seq, at, event) in records {
@@ -332,7 +348,7 @@ impl ThreadView {
                     });
                 }
             }
-            Event::Commands { .. } | Event::Title { .. } | Event::Started { .. } => {}
+            Event::Commands { .. } | Event::Title { .. } | Event::Started { .. } | Event::Wrote { .. } => {}
         }
     }
 
@@ -552,6 +568,57 @@ impl ThreadView {
         Some(bar)
     }
 
+    /// The card at the end of the thread with the setup script's last lines, while it runs.
+    fn render_setup(&self, cx: &mut Context<ThreadView>) -> Option<impl IntoElement + use<>> {
+        let output = &self.session.read(cx).setup_output;
+        if output.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        let lines = output.iter().map(|line| div().child(line.clone()));
+        let card = v_flex()
+            .id("setup-card")
+            .test_support()
+            .p_2()
+            .gap_1()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .child(div().text_sm().font_semibold().child("Running the setup script"))
+            .child(v_flex().p_2().rounded_md().bg(theme.muted).font_family(theme.mono_font_family.clone()).text_xs().children(lines));
+        Some(v_flex().absolute().bottom_2().left_0().w_full().px_4().child(card))
+    }
+
+    /// The banner at the end of the thread while the session's folder is gone.
+    fn render_missing(&self, cx: &mut Context<ThreadView>) -> impl IntoElement + use<> {
+        let cwd = self.session.read(cx).meta.cwd.clone();
+        let actions = h_flex()
+            .gap_1()
+            .child(Button::new("missing-check").xsmall().label("Check again").on_click(cx.listener(|this, _, _, cx| {
+                this.missing = this.session.read(cx).folder_missing();
+                cx.notify();
+            })))
+            .child(Button::new("missing-choose").xsmall().label("Choose folder").on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))));
+        let banner = Alert::warning("missing-folder", format!("The folder {cwd} is missing. The agent cannot start there.")).title("Folder missing");
+        v_flex().absolute().bottom_2().left_0().w_full().px_4().gap_1().child(banner).child(actions)
+    }
+
+    fn choose_folder(&mut self, cx: &mut Context<ThreadView>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Use this folder".into()) });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Some(folder) = paths.first() else { return };
+            let _ = this.update(cx, |this, cx| this.relocate(folder, cx));
+        })
+        .detach();
+    }
+
+    /// Points the session at `folder`, for a folder that went missing.
+    fn relocate(&mut self, folder: &Path, cx: &mut Context<ThreadView>) {
+        self.session.update(cx, |session, cx| session.move_to(folder.to_string_lossy().into_owned(), cx));
+    }
+
     /// A rail with one tick per prompt, placed by row index; a click scrolls to that turn.
     fn render_minimap(&self, cx: &mut Context<ThreadView>) -> Option<impl IntoElement + use<>> {
         let turns: Vec<(usize, SharedString)> = self
@@ -627,7 +694,11 @@ impl ThreadView {
                     .cursor_pointer()
                     .child(if *open { "Show less" } else { "Show more" })
                     .on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.toggle(ix, None, cx)));
-                let bubble = div().max_w(relative(0.85)).px_3().py_2().rounded(theme.radius).bg(theme.secondary).child(shown).when(long, |this| this.child(fold));
+                let bubble = div().max_w(relative(0.85)).px_3().py_2().rounded(theme.radius).bg(theme.secondary);
+                let bubble = match crate::review::prompt_comments(text) {
+                    Some(comments) => bubble.child(review_card(comments, cx)),
+                    None => bubble.child(shown).when(long, |this| this.child(fold)),
+                };
                 let chips: Vec<AnyElement> = mentions(text).into_iter().map(|mention| link_chip(mention, cx)).chain(attachments.iter().map(|path| attachment_preview(path, cx))).collect();
                 v_flex()
                     .group("row")
@@ -872,6 +943,8 @@ impl Render for ThreadView {
         let lightbox = self.lightbox.clone().map(|(image, actual)| self.render_lightbox(image, actual, window, cx));
         let find = self.render_find(cx);
         let minimap = self.render_minimap(cx);
+        let missing = self.missing.then(|| self.render_missing(cx));
+        let setup = self.render_setup(cx);
         div()
             .relative()
             .size_full()
@@ -901,6 +974,8 @@ impl Render for ThreadView {
                 .with_jump_button_label("Scroll to bottom")
                 .size_full(),
             )
+            .children(missing)
+            .children(setup)
             .children(minimap)
             .children(find)
             .children(lightbox)
@@ -1021,25 +1096,30 @@ fn code(text: String, cx: &App) -> impl IntoElement {
     div().p_2().rounded_md().bg(cx.theme().muted).font_family(cx.theme().mono_font_family.clone()).text_xs().child(text)
 }
 
+/// The changed file's path and the button that shows it in the diff pane.
+fn diff_header(path: &str, cx: &App) -> impl IntoElement {
+    let path = SharedString::from(path.to_string());
+    let open = Button::new(SharedString::from(format!("open-diff-{path}"))).ghost().xsmall().label("Open diff").on_click({
+        let path = path.clone();
+        move |_, window, cx| window.dispatch_action(Box::new(OpenDiff { path: path.clone() }), cx)
+    });
+    h_flex().px_2().py_1().gap_2().child(div().flex_1().min_w_0().truncate().text_color(cx.theme().muted_foreground).child(path)).child(open)
+}
+
 /// A diff as removed and added lines, colored, around the changed region.
 fn diff_preview(diff: &Value, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let lines = diff_lines(diff["oldText"].as_str().unwrap_or_default(), diff["newText"].as_str().unwrap_or_default());
-    v_flex()
-        .rounded_md()
-        .overflow_hidden()
-        .bg(theme.muted)
-        .font_family(theme.mono_font_family.clone())
-        .text_xs()
-        .child(div().px_2().py_1().text_color(theme.muted_foreground).child(diff["path"].as_str().unwrap_or_default().to_string()))
-        .children(lines.into_iter().map(|(mark, line)| {
+    v_flex().rounded_md().overflow_hidden().bg(theme.muted).font_family(theme.mono_font_family.clone()).text_xs().child(diff_header(diff["path"].as_str().unwrap_or_default(), cx)).children(
+        lines.into_iter().map(|(mark, line)| {
             let row = div().px_2().whitespace_nowrap().child(format!("{mark} {line}"));
             match mark {
                 '-' => row.bg(theme.danger.opacity(0.15)).text_color(theme.danger),
                 '+' => row.bg(theme.success.opacity(0.15)).text_color(theme.success),
                 _ => row.text_color(theme.muted_foreground),
             }
-        }))
+        }),
+    )
 }
 
 /// The lines between the common start and end of `old` and `new`, with `DIFF_CONTEXT` unchanged lines around them,
@@ -1283,6 +1363,15 @@ fn count(tokens: u64) -> String {
     }
 }
 
+/// A prompt sent from diff comments: each comment under its file and line.
+fn review_card(comments: Vec<(String, String)>, cx: &App) -> Div {
+    let theme = cx.theme();
+    let rows = comments.into_iter().enumerate().map(|(ix, (anchor, text))| {
+        v_flex().id(("review-comment", ix)).test_support().child(div().text_xs().font_family(theme.mono_font_family.clone()).text_color(theme.muted_foreground).child(anchor)).child(div().child(text))
+    });
+    v_flex().gap_2().child(div().text_xs().text_color(theme.muted_foreground).child("Review comments")).children(rows)
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -1495,5 +1584,83 @@ mod tests {
         let (field, choices) = single_choice(&json!({"properties": {"next": next}})).unwrap();
         assert_eq!((field.as_str(), choices[0].1.as_str(), choices.len()), ("next", "Implement the plan", 2));
         assert!(single_choice(&json!({"properties": {"a": {"type": "string"}, "b": {"type": "string"}}})).is_none());
+    }
+    #[gpui_kit::test]
+    fn a_missing_folder_gets_a_banner_and_a_chosen_folder_takes_its_place(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-thread-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let gone = root.join("gone").to_string_lossy().into_owned();
+        let session = cx.new(|cx| Session::open(store, Session::new_meta(&gone, Vec::new()), cx).unwrap());
+        let mut view = None;
+        let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+            let thread = cx.new(|cx| ThreadView::new(session.clone(), ToolCalls::All, window, cx));
+            view = Some(thread.clone());
+            gpui_kit::base::Root::new(thread, window, cx)
+        });
+        let view = view.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("missing-choose").is_some());
+        })
+        .unwrap();
+        view.update(cx, |view, cx| view.relocate(&root, cx));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("missing-choose").is_none());
+        })
+        .unwrap();
+        assert_eq!(session.read_with(cx, |session, _| session.meta.cwd.clone()), root.to_string_lossy());
+    }
+
+    #[gpui_kit::test]
+    fn a_prompt_from_diff_comments_shows_as_a_card_of_its_comments(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-m3-thread-review-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let session = cx.new(|cx| Session::open(store, Session::new_meta(&root.to_string_lossy(), Vec::new()), cx).unwrap());
+        let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+            let thread = cx.new(|cx| ThreadView::new(session.clone(), ToolCalls::All, window, cx));
+            gpui_kit::base::Root::new(thread, window, cx)
+        });
+        let comment = |path: &str, text: &str| crate::review::Comment { path: path.into(), start: 2, end: 2, removed: false, text: text.into() };
+        let text = crate::review::comments_prompt(&[comment("a.rs", "one"), comment("b.rs", "two")]);
+        session.update(cx, |session, cx| session.push(vec![Event::User { text, attachments: Vec::new() }], cx));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find(("review-comment", 1usize)).is_some() && window.try_find(("review-comment", 2usize)).is_none());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_setup_card_shows_each_line_of_the_script_as_it_comes_and_goes_when_it_ends(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-thread-setup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let session = cx.new(|cx| Session::open(store, Session::new_meta(&root.to_string_lossy(), Vec::new()), cx).unwrap());
+        let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+            let thread = cx.new(|cx| ThreadView::new(session.clone(), ToolCalls::All, window, cx));
+            gpui_kit::base::Root::new(thread, window, cx)
+        });
+        let card_shown = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("setup-card").is_some()
+            })
+            .unwrap()
+        };
+        assert!(!card_shown(cx));
+        session.update(cx, |session, cx| session.push_setup_output("bun install v1.3".into(), cx));
+        cx.run_until_parked();
+        assert!(card_shown(cx));
+        session.update(cx, |session, cx| session.clear_setup_output(cx));
+        cx.run_until_parked();
+        assert!(!card_shown(cx));
     }
 }
