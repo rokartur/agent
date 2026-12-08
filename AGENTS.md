@@ -6,6 +6,8 @@ Before a commit, run the three checks in `CONTRIBUTING.md`, the same ones CI run
 
 Try the TUI on a throwaway home: `cargo build && tui run t "env HOME=/tmp/agent-home $PWD/target/debug/agent"`. Its settings land in `/tmp/agent-home/.agents/settings.json`.
 
+Scratch scripts, logs and homes on the Studio carry the worktree or milestone in their name (`/tmp/ade-m2-shot.command`), never a bare `/tmp/ade-shot.command`: parallel sessions share its `/tmp` and overwrite each other's files.
+
 Release: `/skill:release`, steps in `.agents/skills/release/SKILL.md`.
 
 ## Agent skills
