@@ -1,6 +1,6 @@
 # Plan: ADE, a native agent development environment
 
-Status: M0 and M1 done (`ade/`), M2 next. Written 2026-12-07.
+Status: M0, M1 and M2 done (`ade/`): see "M2, measured". Written 2026-12-07.
 
 ## What it is
 
@@ -54,6 +54,32 @@ The M1 window: thread view, composer, Linear palette with the system accent, the
 | M1 | 249 to 262 ms | 0.53 ms | 0.54 to 0.58 ms |
 
 Start missed the 175 ms budget in this session for both builds, M0 included, so the Studio, not M1, moved: the load average was 2.9 with the screen unlocked. M1 adds no start time over M0. Rerun both on an idle Studio before M2.
+
+### M2, measured 2026-12-08
+
+`ade --bench-streams`: 8 sessions, each on the fake agent (`ade --fake-agent`) streaming 2,000 text chunks at 200 per second, a paragraph every 20 chunks; the window draws each frame as retention leaves it. Then 12 s to settle and 10 s of idle, then all 8 sessions working with the window hidden for 10 s. CPU is the ADE process only (`getrusage`), scaled to 60 s. Studio, release profile `s`, runs in the order on, off, off, on.
+
+`scripts/size.sh`: binary 12.46 MB, zip 5.77 MB, 404 crates.
+
+| Retention | Stream CPU | Frame p50 | Frame p95 | Peak RSS | Idle CPU / 60 s | Hidden, 8 working / 60 s |
+| :- | -: | -: | -: | -: | -: | -: |
+| on | 4.54 s | 4.44 ms | 7.84 ms | 118.6 MB | 0.093 s | 0.005 s |
+| off | 4.01 s | 3.60 ms | 7.54 ms | 103.8 MB | 0.012 s | 0.003 s |
+| off | 3.21 s | 2.13 ms | 5.74 ms | 104.1 MB | 0.005 s | 0.010 s |
+| on | 4.21 s | 4.80 ms | 8.46 ms | 121.7 MB | 0.011 s | 0.007 s |
+
+Idle and hidden CPU pass the 0.1 s budget; RSS passes 200 MB. Two checks fail. Frame p95 sits at the 8.3 ms budget (7.84 and 8.46 ms). Retention off is not worse but better, in CPU, frame time and RSS, so the M2 check "measurably worse with `GPUI_VIEW_RETENTION=0`" fails; where the retained path spends its time is not measured yet. With one 2,000-chunk paragraph instead (no paragraph breaks) both modes overlap at p95 6.1 to 8.7 ms.
+
+Rerun after the fix below, same bench, order off then on, Studio under other builds (load average 13 to 19), so read the two rows against each other:
+
+| Retention | Stream CPU | Frame p50 | Frame p95 | Peak RSS | Idle CPU / 60 s | Hidden, 8 working / 60 s | Root view renders |
+| :- | -: | -: | -: | -: | -: | -: | -: |
+| off | 3.83 s | 4.13 ms | 6.74 ms | 102.7 MB | 0.007 s | 0.006 s | 753 |
+| on | 3.03 s | 3.38 ms | 5.22 ms | 111.2 MB | 0.005 s | 0.002 s | 2 |
+
+The cause was reads, not notifies: gpui-fast draws a view again when any entity it read while rendering changed, and the title bar, the sidebar and the composer each read a session in `render`, which a stream changes every frame, so the root and everything under it rendered every frame. Each now copies what it shows when the session notifies (`Ade::agent` and `project`, `Sidebar::shown`, `Composer::drawn`) and reads only the copy. Retention off is now worse by 21% CPU and 1.5 ms p95, and p95 is under the 8.3 ms budget in both modes, so the M2 check passes. The sidebar, composer and thread still render once a frame while sessions stream: the sidebar for its spinners, the thread for its text; the composer's cause is not found yet.
+
+Two idle costs found on the way: the kit's caret blinks forever by default, 2 redraws a second while the composer has focus, so ADE stops it after 10 s without input (`ui/theme.rs`); and the kit fades streamed text in over 10 s after its last chunk, redrawing the thread, so the bench settles 12 s before it measures idle.
 
 ### The parts added to the window
 
@@ -129,7 +155,7 @@ A row that says "measure" may not ship before its cost is written in "Baseline".
 | Group by project, or one flat list sorted by attention | T3, Orca | A sort switch in the sidebar header | M2 |
 | Archive, unarchive, delete; a message unarchives | Capy, Paseo | Archive is a flag in the index; delete unlinks the session log | M2 |
 | Undo toast for 5 s after pin, settle, snooze, archive | T3 | One toast, one stored inverse action | M2 |
-| Auto title from the first prompt; "Regenerate title" | T3, Paseo | Asks the session's own agent in a side turn; no second model setting | M2 |
+| Auto title from the first prompt; "Regenerate title" | T3, Paseo | Asks the session's own agent in a side turn: a second process of the same command, so the thread gets no extra turn and no second model setting is needed. Costs one model call per new session, and the agent keeps that call as a session of its own | M2 |
 | Unread mark per session, cleared on visit; "mark unread" | Orca | A flag in the index | M2 |
 | Scratch thread without a project, "Turn into project" | T3 | Folder under `~/.agents/app/scratch/` | M3 |
 | Move a thread to another project | T3 | Rewrite the session's index record | M3 |
@@ -812,6 +838,10 @@ Check: the adapter test (recorded ACP transcript in, expected events out) fails 
 **M2. Many sessions.** Sidebar with projects and sessions, the `Status` enum with one glyph each, sessions run in parallel, the index in `index.log`. Sections, pin, snooze, archive, the undo toast, unread marks, auto titles, drafts, steer, queue and interrupt, background start, find in thread, the tool-call visibility setting, hibernation and resume on startup (mechanics 7, 8, 15).
 Check: a bench starts 8 fake agents streaming at 200 chunks per second and reports p95 frame time and RSS against the budgets. After they finish, the idle CPU check passes. The same bench with `GPUI_VIEW_RETENTION=0` must be measurably worse, or the notify rules are not doing their job. With 8 sessions working and the window hidden, the idle CPU check passes (mechanic 9). A test hibernates a done session, asserts its process is gone, sends a prompt and asserts the same agent session id resumes.
 
+M2 state on 2026-12-08. Built: the sidebar (by project or by attention in sections, status glyphs, context menu with pin, settle, snooze, archive, mark unread, delete), the undo toast, sessions that keep running when another is shown, drafts per session, the queue (Enter while working queues, since ACP cannot steer; `mod+enter` interrupts, or sends and shows the next session when idle; `mod+alt+enter` sends and opens a new session; Stop holds the queue), find in thread (`mod+f`), the tool-call visibility menu, hibernation after `hibernate_minutes` (default 30) and resume on start (`resume_on_start` in `settings.json`, off), the project in the title bar, the stream bench and the fake agent. Rounded cards: GPUI clips children to a rectangle, so each card paints a band of the window color outside its radius and its border over its content, and the resize handles draw no hairline at rest.
+Then built: drag to reorder within a project or section and into another section (`SessionMeta::order`), auto titles (after the first turn, a side turn as "Auto title" defines it) and "Regenerate title", the Enter-or-`mod+enter` setting, project favicons or a monogram with a still ring while a session works, pinned and hidden projects, the drafts block, "Sleep project", a row subtitle with the tool running or the request waiting, the timeline minimap, the visit watermark (`SessionMeta::seen`), "Working 12 s" in the running turn's footer, find highlighting every matching row, the read-only bar for archived threads, the new-session hero and the empty sidebar, the stash, the split send menu (queue, interrupt, send and go next, send in the background, stash), moving queued prompts earlier, the collapsed composer while reading far up, chips for `$` skills and session links in prompts, Copy and "Edit as a new prompt" on thread rows, the settings menu, and tooltips with shortcuts (`cmd-b`, `cmd-alt-b`, `cmd-n`). "No key since done" in mechanic 7 holds by construction: the hibernation clock starts when a session is hidden, and keys only reach the shown one.
+Simpler than the inventory says: find highlights rows, not the matched words; chips are drawn in prompts only, not in the agent's markdown; the minimap places ticks by row index and jumps on click, without drag; favicons are looked up once per run, not stored in the index.
+
 **M3. Worktrees and review.** New session creates a worktree and a branch in the background (mechanic 21); workspace mode and start-from pickers; `agent.json` with setup scripts, shared directories and `.worktreeinclude`; multi-repo projects; scratch threads; the same prompt to several models. The diff pane shows `git diff` against the start-from ref with collapsible regions, image comparison and attribution marks; comments on diff lines go to the session as one batch; stage, commit, push and `gh pr create` with the text written by the agent; "merge" and "discard" remove the worktree.
 Check: a test on a temp repo: create session, write a file through `fs/write_text_file`, assert the diff pane model lists it, discard, assert the worktree and branch are gone. Discard asks first when the worktree has uncommitted changes. A test with an `agent.json` setup script asserts the first prompt is sent only after the script exits. A test asserts `git push` to `main` is refused. A test writes two files, one through `fs/write_text_file` and one directly, and asserts only the first carries the agent mark.
 
@@ -860,14 +890,20 @@ Not planned: see "Not planned, with the reason" under "Feature inventory".
 
 ## Risks
 
-- **gpui-fast, gpui-kit and libghostty-vt are young** (0.1.22, 0.13.0, and a pre-1.0 C API whose bindings move with a pinned Ghostty commit). Pin exact versions and the git revision, upgrade on purpose, rerun the size and frame gates on every upgrade.
-- **Zig is now a build requirement**, and the version must match the pinned Ghostty commit. A Zig upgrade on the build machine can break the build; the pin and the Zig version change together.
-- **The inventory is 15 milestones.** M1 to M8 are a complete ADE for one machine; M9 to M15 add what the five apps have on top. Each milestone ships alone, and none after M8 may slow the start, the frame or the idle CPU of a user who does not use it: its check reruns those three benches.
-- **Nine parts are not measured yet**: SQLite in the window, the editor, `syntect`, `webview`, `speech`, the wasm client, and the time and memory of M9, M10 and M13. The size of the complete ADE is unknown until they are.
-- **Three protocols that ADE does not own.** Codex's app-server is marked experimental and Claude Code's stream-json is unverified here. The recorded-transcript tests show a break; they do not prevent it. The `terminal` adapter is the fallback for any agent whose protocol moves.
-- **The store is ADE's own code**, so crash safety is ADE's job. The torn-record test in M1 is the guard; the format has no migration tool, so `Event` changes must stay readable by serde defaults.
-- **509 crates come with the kit** whether ADE uses them or not: image decoders, `lsp-types`, `ropey`, `markdown`, `html5ever`, `rust-i18n`, `schemars`, `notify`. LTO drops unused code, and the 9.30 MB baseline already includes what survives. If the budget gets tight, run `cargo bloat` before cutting anything; a fork of the kit is the last resort.
-- **93.5 MB RSS for an empty window** is mostly the renderer and fonts and is outside ADE's control. The 200 MB budget leaves about 100 MB for 8 sessions and their terminals; long threads keep only visible rows laid out (`virtual_list`) and scrollback is capped per terminal.
+Each risk has a plan and a check that can fail. Ordered by what it costs if it fires; the first three are in the code or the measurements today.
+
+1. **The store deletes records an older build cannot read.** `parse` stops at the first record whose JSON fails to deserialize and `Log::open` truncates the file there (`ade/src/store.rs:63`, `:29`). A record with a valid checksum is not torn: it is an `Event` variant from a newer ADE. Open a newer log with an older build (a rollback after a bad update, M8) and that record and every record after it are gone, in `index.log` too. Serde defaults cover new fields, not new variants.
+   Done 2026-12-08: a record with a valid checksum that does not deserialize is skipped and kept in the file; the index rewrite copies such records through as raw bytes. Any cut first copies the file to `<name>.corrupt`, since a corrupt length field in the middle looks the same as a torn tail. Tests: `a_record_this_build_cannot_read_is_skipped_and_kept`, `a_corrupt_record_mid_file_is_copied_aside_before_the_cut`, `compaction_keeps_index_records_this_build_cannot_read`.
+   Left: a fixture log per released format version under `ade/tests/fixtures/store/` that must still open; it starts with the first release (M8).
+2. **No budget fails in CI.** "Budgets" says each one fails in CI, but `ci.yml` runs only `cli/`. Plan: one `ade` job on `macos-latest`: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, `scripts/size.sh`. Benches stay on the Studio: a shared runner is too noisy for frame and start numbers. Check: a PR that sets `ADE_MAX_BINARY_MB=9` in the job goes red. Before M3.
+3. **The frame budget has no headroom and retention does not pay.** M2 measured p95 7.84 to 8.46 ms against 8.3 ms, and retention on is slower than off. Plan: build `scripts/bench.sh <refA> <refB>` (mechanic 17) first, then profile `--bench-streams` with retention on (Instruments Time Profiler on the Studio) and fix the top cost; if retention stays slower after that, turn it off and write the numbers here. Check: `scripts/bench.sh` A/A shows the noise floor; the M2 check (p95 under budget with 10% margin, retention on better than off) passes. Closes M2.
+4. **Nine parts are not measured yet**: SQLite in the window, the editor, `syntect`, `webview`, `speech`, the wasm client, and the time and memory of M9, M10 and M13. Plan: six of them are a binary delta and cost one Studio session now: build `ade` once per kit feature (`syntect`, `webview`, `speech`, the editor component), once with `rusqlite`, and the wasm probe, and write the rows into "The parts added to the window". The time and memory of M9, M10 and M13 can only be measured when they exist; each milestone's check already reruns the benches. Check: the table has the six rows and the sum against the post-M8 goal. Before M3.
+5. **Three protocols that ADE does not own.** Codex's app-server is marked experimental and Claude Code's stream-json is unverified. Zed publishes ACP bridges for both (`@zed-industries/codex-acp` 0.16.0, `@agentclientprotocol/claude-agent-acp` 0.115.1 on npm, 2026-12-08), which turns both agents into the `acp` adapter ADE already has. Plan: M5 and M6 start by running each bridge through the `acp` adapter; a native adapter is written only for what the bridge lacks (Codex `account/*` rate limits for M12), and the bridge's Node runtime is weighed against that. A weekly scheduled CI job runs `codex app-server generate-json-schema` from the newest Codex and diffs it against the committed schema. Check: the weekly job fails on a changed schema; the recorded-transcript tests stay. The `terminal` adapter remains the fallback.
+6. **gpui-fast, gpui-kit and libghostty-vt are young** (0.1.22, 0.13.0, and a pre-1.0 C API whose bindings move with a pinned Ghostty commit), maintained by Longbridge and Uzaaft. Plan: `gpui-kit = "=0.13.0"`, the git revision for libghostty-rs, `--locked` everywhere. An upgrade is its own PR that changes only the version, with `scripts/size.sh` and `scripts/bench.sh main HEAD` output in its description. A fix ADE needs upstream goes as an upstream PR plus a `[patch]` to a fork until it lands; a fork that lives past one release is a decision for this file. Check: the CI job's `--locked` fails on a lockfile drift.
+7. **Zig must match the pinned Ghostty commit.** Homebrew's `zig` (0.17.1 on the MacBook) moves with `brew upgrade`. Plan: `brew pin zig` on the MacBook and the Studio; CI installs the exact version (`mlugg/setup-zig` with `version: 0.17.1`); `scripts/size.sh` fails when `zig version` differs from the version written next to the libghostty-rs revision in `Cargo.toml`. The `ZIG` variable of `libghostty-vt-sys` points a build at another Zig without touching `PATH`. Check: `ZIG=/bin/echo scripts/size.sh` fails with the version message. M4.
+8. **RSS with terminals is not measured.** 93.5 MB of the 200 MB budget is the empty window; 8 sessions with two terminals each at 5,000 lines of scrollback may hold more than the rest. Plan: the M4 bench opens 16 terminals with full scrollback and reports RSS. If it breaks the budget, a terminal that is not shown for 10 minutes drops its `libghostty-vt` state and keeps only the bytes on disk; showing it again replays up to 8 MiB off the UI thread (about 33 ms at 245 MB/s). Check: RSS under budget in the M4 bench. M4.
+9. **509 crates come with the kit** whether ADE uses them or not. LTO drops unused code, and the 9.30 MB baseline already includes what survives. `scripts/size.sh` fails above 540 crates. If the budget gets tight, run `cargo bloat` before cutting anything; a fork of the kit is the last resort.
+10. **The inventory is 15 milestones.** M1 to M8 are a complete ADE for one machine. Plan: M9 starts only after M8 has been the daily driver for two weeks, and the order of M9 to M15 is set then by what was missed, not by this list. None after M8 may slow the start, the frame or the idle CPU of a user who does not use it: its check reruns those three benches.
 
 ## Decisions
 

@@ -9,6 +9,8 @@ use std::rc::Rc;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, Escape, InlineToken, InlineTokenSpan, InputEvent, MoveDown, MoveUp, Paste, Textarea, TextareaState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::questionnaire::{
@@ -24,8 +26,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
-use crate::event::{ConfigOption, Event};
-use crate::session::{Session, default_command, image_mime};
+use crate::event::{ConfigOption, Event, Tokens};
+use crate::session::{Queued, Session, default_command, image_mime};
 use crate::ui::linear::{self, CONTROL, CONTROL_SMALL, MENU_ROW, TEXT};
 
 /// How many matches the `@` and `/` menu shows.
@@ -48,13 +50,50 @@ pub struct Composer {
     loading_files: bool,
     menu: Option<Menu>,
     question: Option<(Value, Entity<QuestionnaireState>, Vec<Asked>)>,
-    /// A prompt sent while a turn runs: it stays in the editor and goes when the turn ends.
-    held: bool,
     /// The running agent's version and, once `--version` answered, the one installed on `PATH`.
     versions: Option<(String, Option<String>)>,
     /// The composer's width at the last paint, which decides whether the pickers fold.
     width: Rc<Cell<Pixels>>,
+    /// Enter sends, else `mod+enter` does; read from the settings when the composer opens.
+    enter_sends: bool,
+    /// The thread is scrolled far up and the editor is not focused: the composer is one line.
+    collapsed: bool,
+    /// What render shows of the session, copied when it notifies: render reads no session, since a view that reads an
+    /// entity is drawn again whenever it changes, and a streaming session changes every frame.
+    drawn: Drawn,
     _subscriptions: Vec<Subscription>,
+}
+
+/// What the composer draws from its session.
+#[derive(PartialEq)]
+struct Drawn {
+    working: bool,
+    starting: bool,
+    has_agent: bool,
+    usage: Option<(u64, u64)>,
+    cost: Option<f64>,
+    last_tokens: Option<Tokens>,
+    queued: Vec<Queued>,
+    needs_you: Option<Event>,
+    archived: bool,
+    stash: Vec<String>,
+}
+
+impl Drawn {
+    fn of(session: &Session, needs_you: Option<Event>) -> Drawn {
+        Drawn {
+            working: session.working(),
+            starting: session.starting(),
+            has_agent: session.has_agent(),
+            usage: session.usage,
+            cost: session.cost,
+            last_tokens: session.last_tokens,
+            queued: session.queued.clone(),
+            needs_you,
+            archived: session.meta.archived,
+            stash: session.meta.stash.clone(),
+        }
+    }
 }
 
 /// The `@`, `/` or `$` menu over the token that ends at the cursor.
@@ -80,10 +119,22 @@ type Asked = (SharedString, Vec<SharedString>, bool);
 
 type PickerState = Entity<SelectState<SearchableVec<Pick>>>;
 
-/// Asks the window to replace the session with a new one that runs this agent command.
-pub struct SwitchAgent(pub Vec<String>);
+pub enum ComposerEvent {
+    /// Show a new session that runs this agent command.
+    SwitchAgent(Vec<String>),
+    /// A prompt went with `mod+enter`: show the next session.
+    SentNext,
+    /// A prompt went with `mod+alt+enter`: it runs in the background and a new draft opens.
+    SentNew,
+}
 
-impl EventEmitter<SwitchAgent> for Composer {}
+impl EventEmitter<ComposerEvent> for Composer {}
+
+actions!(composer, [SendInBackground]);
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("cmd-alt-enter", SendInBackground, Some("Composer"))]);
+}
 
 #[derive(Clone)]
 struct Pick {
@@ -105,7 +156,11 @@ impl SearchableListItem for Pick {
 
 impl Composer {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Composer>) -> Composer {
-        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 12).submit_on_enter(true).placeholder("Ask the agent. @ adds a file or a model, / runs a command, $ a skill."));
+        let draft = session.read(cx).meta.draft.clone();
+        let enter_sends = session.read(cx).enter_sends();
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx).auto_grow(1, 12).submit_on_enter(enter_sends).placeholder("Ask the agent. @ adds a file or a model, / runs a command, $ a skill.").default_value(draft)
+        });
         let command = session.read(cx).meta.command.clone();
         let agents: Vec<Pick> = KNOWN_AGENTS.iter().filter(|(_, command)| on_path(command[0])).map(|(name, command)| Pick { value: command.join(" "), name: SharedString::new_static(name) }).collect();
         let selected = agents.iter().position(|pick| pick.value == command.join(" ")).map(|row| IndexPath::default().row(row));
@@ -114,11 +169,12 @@ impl Composer {
             cx.subscribe_in(&input, window, Composer::on_input),
             cx.subscribe(&agents, |_, _, event: &SelectEvent<SearchableVec<Pick>>, cx| {
                 if let SelectEvent::Confirm(Some(command)) = event {
-                    cx.emit(SwitchAgent(command.split(' ').map(String::from).collect()));
+                    cx.emit(ComposerEvent::SwitchAgent(command.split(' ').map(String::from).collect()));
                 }
             }),
             cx.observe_in(&session, window, |this, _, window, cx| this.sync(window, cx)),
         ];
+        let drawn = Drawn::of(session.read(cx), session.read(cx).needs_you().cloned());
         let mut composer = Composer {
             session,
             input,
@@ -129,34 +185,33 @@ impl Composer {
             loading_files: false,
             menu: None,
             question: None,
-            held: false,
             versions: None,
             width: Rc::new(Cell::new(px(f32::MAX))),
+            enter_sends,
+            collapsed: false,
+            drawn,
             _subscriptions: subscriptions,
         };
         composer.sync(window, cx);
         composer
     }
 
-    /// Rebuilds the pickers when the agent's options change and the question card when a new question comes, sends a
-    /// held prompt once the turn ends, and checks the installed agent's version against the running one.
+    /// Rebuilds the pickers when the agent's options change and the question card when a new question comes, and checks
+    /// the installed agent's version against the running one.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Composer>) {
         let session = self.session.read(cx);
         let config = session.config.clone();
         let open = session.needs_you().cloned();
-        let working = session.working();
         let running = session.agent_version.clone();
         if !running.is_empty() && self.versions.as_ref().is_none_or(|(checked, _)| *checked != running) {
             self.check_version(running, cx);
         }
-        if self.held && !working {
-            self.held = false;
-            self.send(window, cx);
-        }
         let shown: Vec<&ConfigOption> = self.pickers.iter().map(|(option, _)| option).collect();
-        if shown != config.iter().collect::<Vec<_>>() {
+        let rebuilt = shown != config.iter().collect::<Vec<_>>();
+        if rebuilt {
             self.pickers = config.into_iter().map(|option| self.picker(option, window, cx)).collect();
         }
+        let drawn = Drawn::of(self.session.read(cx), open.clone());
         match open {
             Some(Event::Question { request, schema, .. }) if self.question.as_ref().is_none_or(|(asked, ..)| *asked != request) => {
                 let (state, layout) = self.questionnaire(request.clone(), &schema, window, cx);
@@ -165,7 +220,11 @@ impl Composer {
             Some(Event::Question { .. }) => {}
             _ => self.question = None,
         }
-        cx.notify();
+        // A streamed chunk notifies the session every frame; the composer repaints only when what it draws changed.
+        if rebuilt || self.drawn != drawn {
+            self.drawn = drawn;
+            cx.notify();
+        }
     }
 
     fn picker(&self, option: ConfigOption, window: &mut Window, cx: &mut Context<Composer>) -> (ConfigOption, Entity<SelectState<SearchableVec<Pick>>>) {
@@ -193,27 +252,111 @@ impl Composer {
     fn on_input(&mut self, _: &Entity<TextareaState>, event: &InputEvent, window: &mut Window, cx: &mut Context<Composer>) {
         match event {
             InputEvent::Change => self.update_menu(cx),
-            InputEvent::PressEnter { shift: false, .. } if self.menu.is_none() => self.send(window, cx),
+            InputEvent::PressEnter { shift: false, secondary: false } if self.menu.is_none() && self.enter_sends => {
+                self.send(window, cx);
+            }
+            // With Enter for new lines, `mod+enter` is the plain send; interrupt and next are in the send menu.
+            InputEvent::PressEnter { secondary: true, .. } if !self.enter_sends => {
+                self.send(window, cx);
+            }
+            // While a turn runs it interrupts; otherwise it sends and moves on to the next session.
+            InputEvent::PressEnter { secondary: true, .. } => self.interrupt(window, cx),
             _ => {}
         }
     }
 
-    pub fn send(&mut self, window: &mut Window, cx: &mut Context<Composer>) {
+    /// While a turn runs it ends the turn and sends the prompt; otherwise it sends and moves on to the next session.
+    fn interrupt(&mut self, window: &mut Window, cx: &mut Context<Composer>) {
+        let working = self.session.read(cx).working();
+        let Some(prompt) = self.take_prompt(window, cx) else { return };
+        self.session.update(cx, |session, cx| session.interrupt(prompt, cx));
+        if !working {
+            cx.emit(ComposerEvent::SentNext);
+        }
+    }
+
+    pub fn set_enter_sends(&mut self, enter_sends: bool, cx: &mut Context<Composer>) {
+        self.enter_sends = enter_sends;
+        self.input.update(cx, |input, cx| input.set_submit_on_enter(enter_sends, cx));
+    }
+
+    /// Puts the draft aside, newest last.
+    fn stash(&mut self, window: &mut Window, cx: &mut Context<Composer>) {
+        let draft = self.input.read(cx).value().trim().to_string();
+        if draft.is_empty() {
+            return;
+        }
+        self.session.update(cx, |session, cx| session.update_meta(|meta| meta.stash.push(draft), cx));
+        self.input.update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
+    /// Brings stashed draft `ix` back into the editor; the draft there takes its place in the stash.
+    fn restore(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Composer>) {
+        let current = self.input.read(cx).value().trim().to_string();
+        let restored = self.session.update(cx, |session, cx| {
+            let mut restored = String::new();
+            session.update_meta(
+                |meta| {
+                    restored = meta.stash.remove(ix);
+                    if !current.is_empty() {
+                        meta.stash.push(current);
+                    }
+                },
+                cx,
+            );
+            restored
+        });
+        self.input.update(cx, |input, cx| {
+            input.set_value(restored, window, cx);
+            input.focus(window, cx);
+        });
+    }
+
+    /// Collapses to one line while the thread is read far from its end; 12 rows is about two screens of a thread.
+    pub fn follow(&mut self, scroller: &Entity<MessageScrollerState>, cx: &mut Context<Composer>) {
+        let observation = cx.observe(scroller, |this, scroller, cx| {
+            let scroller = scroller.read(cx);
+            let far = scroller.is_scrolled_up() && scroller.item_count().saturating_sub(scroller.logical_scroll_top().item_ix) > 12;
+            if far != this.collapsed {
+                this.collapsed = far;
+                cx.notify();
+            }
+        });
+        self._subscriptions.push(observation);
+    }
+
+    /// Sends the prompt, or queues it while a turn runs; true when there was one.
+    pub fn send(&mut self, window: &mut Window, cx: &mut Context<Composer>) -> bool {
+        let Some(prompt) = self.take_prompt(window, cx) else { return false };
+        self.session.update(cx, |session, cx| session.send(prompt.text, prompt.attachments, cx));
+        true
+    }
+
+    /// The prompt in the editor with its attachments, which leave the editor empty.
+    fn take_prompt(&mut self, window: &mut Window, cx: &mut Context<Composer>) -> Option<Queued> {
         let input = self.input.read(cx);
         let text = without_model_chips(&input.value(), input.tokens()).trim().to_string();
         if text.is_empty() && self.attachments.is_empty() {
-            return;
-        }
-        if self.session.read(cx).working() {
-            self.held = true;
-            cx.notify();
-            return;
+            return None;
         }
         let attachments = std::mem::take(&mut self.attachments);
-        self.session.update(cx, |session, cx| session.send(text, attachments, cx));
         self.input.update(cx, |input, cx| input.set_value("", window, cx));
         self.menu = None;
         cx.notify();
+        Some(Queued { text, attachments })
+    }
+
+    /// Puts a queued prompt back in the editor to change it.
+    fn edit_queued(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Composer>) {
+        let prompt = self.session.update(cx, |session, cx| {
+            cx.notify();
+            session.queued.remove(ix)
+        });
+        self.attachments.extend(prompt.attachments);
+        self.input.update(cx, |input, cx| {
+            input.set_value(prompt.text, window, cx);
+            input.focus(window, cx);
+        });
     }
 
     fn update_menu(&mut self, cx: &mut Context<Composer>) {
@@ -388,18 +531,56 @@ impl Composer {
         (state, layout)
     }
 
-    /// The stack above the editor, newest kind on top: a held prompt, a prompt too long for the context left, the agent
+    /// The stack above the editor, newest kind on top: the queue, a prompt too long for the context left, the agent
     /// starting, an installed agent newer than the running one.
     fn render_banners(&self, starting: bool, working: bool, usage: Option<(u64, u64)>, cx: &mut Context<Composer>) -> Vec<AnyElement> {
-        let theme = cx.theme();
+        let theme = cx.theme().clone();
         let banner = || linear::hairline(h_flex().gap_2().px_3().py_2().rounded(theme.radius).border_color(theme.border).bg(theme.popover).text_size(TEXT));
         let mut banners = Vec::new();
-        if self.held {
-            let cancel = Button::new("cancel-held").xsmall().ghost().label("Cancel").on_click(cx.listener(|this, _, _, cx| {
-                this.held = false;
-                cx.notify();
-            }));
-            banners.push(banner().child(Icon::new(IconName::Inbox).small()).child(div().flex_1().child("Sends when the agent finishes this turn")).child(cancel).into_any_element());
+        let queued = self.drawn.queued.clone();
+        if !queued.is_empty() {
+            let rows = queued.iter().enumerate().map(|(ix, prompt)| {
+                let send_now = Button::new(("send-queued", ix)).xsmall().ghost().label("Send now").on_click(cx.listener(move |this, _, _, cx| {
+                    this.session.update(cx, |session, cx| {
+                        let prompt = session.queued.remove(ix);
+                        session.interrupt(prompt, cx);
+                    });
+                }));
+                let remove = Button::new(("remove-queued", ix)).xsmall().ghost().icon(IconName::Close).accessibility_label("Remove from the queue").on_click(cx.listener(move |this, _, _, cx| {
+                    this.session.update(cx, |session, cx| {
+                        session.queued.remove(ix);
+                        cx.notify();
+                    });
+                }));
+                let earlier = (ix > 0).then(|| {
+                    Button::new(("earlier-queued", ix)).xsmall().ghost().icon(IconName::ChevronUp).accessibility_label("Send earlier").on_click(cx.listener(move |this, _, _, cx| {
+                        this.session.update(cx, |session, cx| {
+                            session.queued.swap(ix - 1, ix);
+                            cx.notify();
+                        });
+                    }))
+                });
+                h_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id(("edit-queued", ix))
+                            .test_support()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .cursor_pointer()
+                            .child(prompt.text.lines().next().unwrap_or_default().to_string())
+                            .on_click(cx.listener(move |this, _, window, cx| this.edit_queued(ix, window, cx))),
+                    )
+                    .children(earlier)
+                    .child(send_now)
+                    .child(remove)
+            });
+            // ACP has no way to steer a running turn, so Enter queues.
+            let keys = if self.enter_sends { "Enter queues; cmd-enter interrupts" } else { "cmd-enter queues; the send menu interrupts" };
+            let note = div().text_xs().text_color(theme.muted_foreground).child(format!("Queued: each goes when a turn ends. This agent cannot steer, so {keys}."));
+            banners.push(banner().items_start().child(Icon::new(IconName::Inbox).small()).child(v_flex().flex_1().min_w_0().gap_1().child(note).children(rows)).into_any_element());
         }
         let prompt = prompt_tokens(&self.input.read(cx).value(), &self.attachments);
         if let Some((used, size)) = usage.filter(|(used, size)| *size > 0 && used + prompt > *size) {
@@ -421,10 +602,42 @@ impl Composer {
         banners
     }
 
+    /// The split half of the send button: queue, interrupt, send and move on, send in the background, and the stash.
+    fn render_send_menu(&self, working: bool, cx: &mut Context<Composer>) -> impl IntoElement + use<> {
+        let composer = cx.entity().downgrade();
+        let stash = self.drawn.stash.clone();
+        Button::new("send-menu").ghost().small().rounded_full().icon(IconName::ChevronDown).tooltip("More ways to send").dropdown_menu(move |menu, _, _| {
+            let item = |label: String, run: fn(&mut Composer, &mut Window, &mut Context<Composer>)| {
+                let composer = composer.clone();
+                PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                    let _ = composer.update(cx, |composer, cx| run(composer, window, cx));
+                })
+            };
+            let mut menu = menu
+                .item(item(if working { "Queue (this agent cannot steer)".into() } else { "Send".into() }, |this, window, cx| _ = this.send(window, cx)))
+                .item(item(if working { "Interrupt and send".into() } else { "Send and go to the next session".into() }, Composer::interrupt))
+                .item(item("Send in the background".into(), |this, window, cx| {
+                    if this.send(window, cx) {
+                        cx.emit(ComposerEvent::SentNew);
+                    }
+                }))
+                .separator()
+                .item(item("Stash this draft".into(), Composer::stash));
+            for (ix, draft) in stash.iter().enumerate().rev() {
+                let composer = composer.clone();
+                let label = format!("Restore: {}", draft.lines().next().unwrap_or_default().chars().take(48).collect::<String>());
+                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                    let _ = composer.update(cx, |composer, cx| composer.restore(ix, window, cx));
+                }));
+            }
+            menu
+        })
+    }
+
     fn render_needs_you(&self, cx: &mut Context<Composer>) -> Option<AnyElement> {
         let theme = cx.theme();
         let card = linear::hairline(v_flex().gap_2p5().p_4().rounded(theme.radius_lg).border_color(theme.ring).bg(theme.popover).shadow(linear::popover_shadow()));
-        match self.session.read(cx).needs_you()? {
+        match self.drawn.needs_you.as_ref()? {
             Event::Permission { request, title, options, .. } => {
                 let buttons = options.iter().enumerate().map(|(ix, option)| {
                     let answer = json!({"outcome": {"outcome": "selected", "optionId": option.id}});
@@ -458,13 +671,7 @@ impl Composer {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Composer>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let session = self.session.read(cx);
-        let working = session.working();
-        let usage = session.usage;
-        let cost = session.cost;
-        let last_tokens = session.last_tokens;
-        let agent_fixed = session.has_agent();
-        let starting = session.starting();
+        let Drawn { working, starting, has_agent: agent_fixed, usage, cost, last_tokens, archived, .. } = self.drawn;
         let needs_you = self.render_needs_you(cx);
         let banners = self.render_banners(starting, working, usage, cx);
 
@@ -536,7 +743,7 @@ impl Render for Composer {
                 .with_size(CONTROL_SMALL)
                 .icon(IconName::Square)
                 .accessibility_label("Stop")
-                .on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.cancel(cx))))
+                .on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.stop(cx))))
                 .into_any_element()
         } else {
             Button::new("send")
@@ -545,17 +752,21 @@ impl Render for Composer {
                 .with_size(CONTROL_SMALL)
                 .icon(IconName::ArrowUp)
                 .accessibility_label("Send")
-                .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.send(window, cx);
+                }))
                 .into_any_element()
         };
+        let send_menu = self.render_send_menu(working, cx);
         let narrow = self.width.get() < px(NARROW);
         let pickers: Vec<(String, String, PickerState)> = self.pickers.iter().map(|(option, state)| (option.id.clone(), option.name.clone(), state.clone())).collect();
         let agents = self.agents.clone();
         let controls = move |width: Pixels| {
-            let agent = Select::new(&agents).id("picker-agent").small().w(width).appearance(false).disabled(agent_fixed).placeholder("Agent");
+            // Select fills its parent's height and draws its field at the top, so a row taller than the field misaligns it.
+            let agent = div().h_6().child(Select::new(&agents).id("picker-agent").small().w(width).appearance(false).disabled(agent_fixed).placeholder("Agent"));
             let pickers = pickers
                 .iter()
-                .map(move |(id, name, state)| Select::new(state).id(SharedString::from(format!("picker-{id}"))).small().w(width).appearance(false).title_prefix(format!("{name}: ")))
+                .map(move |(id, name, state)| div().h_6().child(Select::new(state).id(SharedString::from(format!("picker-{id}"))).small().w(width).appearance(false).title_prefix(format!("{name}: "))))
                 .collect::<Vec<_>>();
             (agent, pickers)
         };
@@ -600,6 +811,7 @@ impl Render for Composer {
             })
             .child(div().flex_1())
             .children(meter)
+            .child(send_menu)
             .child(action);
         let form = linear::hairline(v_flex())
             .rounded(px(7.))
@@ -610,6 +822,50 @@ impl Render for Composer {
             .when(!self.attachments.is_empty(), |this| this.child(attachments))
             .child(div().px(px(10.)).pt_2().pb_1().text_size(TEXT).child(Textarea::new(&self.input).appearance(false)))
             .child(toolbar);
+        let body = if archived {
+            let unarchive = Button::new("unarchive")
+                .small()
+                .outline()
+                .label("Unarchive")
+                .on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.update_meta(|meta| meta.archived = false, cx))));
+            h_flex()
+                .id("read-only")
+                .test_support()
+                .gap_2()
+                .px_4()
+                .py_2p5()
+                .rounded(px(22.))
+                .border_1()
+                .border_color(theme.border)
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(div().flex_1().child("This session is archived and read-only."))
+                .child(unarchive)
+                .into_any_element()
+        } else if self.collapsed && !focused && needs_you.is_none() {
+            let draft = self.input.read(cx).value().lines().next().unwrap_or_default().to_string();
+            let preview = if draft.is_empty() { "Ask the agent".to_string() } else { draft };
+            h_flex()
+                .id("collapsed-composer")
+                .test_support()
+                .px(px(18.))
+                .py_2()
+                .rounded(px(22.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.secondary)
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .cursor_text()
+                .child(div().min_w_0().truncate().child(preview))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.input.update(cx, |input, cx| input.focus(window, cx));
+                    cx.notify();
+                }))
+                .into_any_element()
+        } else {
+            form.into_any_element()
+        };
 
         v_flex()
             .id("composer")
@@ -642,8 +898,13 @@ impl Render for Composer {
                     cx.notify();
                     cx.stop_propagation();
                 } else if this.session.read(cx).working() {
-                    this.session.update(cx, |session, cx| session.cancel(cx));
+                    this.session.update(cx, |session, cx| session.stop(cx));
                     cx.stop_propagation();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SendInBackground, window, cx| {
+                if this.send(window, cx) {
+                    cx.emit(ComposerEvent::SentNew);
                 }
             }))
             .capture_action(cx.listener(|this, _: &Paste, _, cx| {
@@ -654,7 +915,7 @@ impl Render for Composer {
             .children(needs_you)
             .children(banners)
             .children(menu)
-            .child(form)
+            .child(body)
     }
 }
 
@@ -889,6 +1150,35 @@ mod gui_tests {
     }
 
     #[gpui_kit::test]
+    fn a_stashed_draft_comes_back_and_an_archived_session_is_read_only(cx: &mut TestAppContext) {
+        let (window, composer, session) = open(cx, "stash", 900., Vec::new());
+        cx.update_window(window, |_, window, cx| {
+            let input = composer.read(cx).input.clone();
+            input.update(cx, |input, cx| input.set_value("first idea", window, cx));
+            composer.update(cx, |composer, cx| composer.stash(window, cx));
+            assert_eq!(session.read(cx).meta.stash, ["first idea"]);
+            assert_eq!(input.read(cx).value().as_ref(), "");
+            input.update(cx, |input, cx| input.set_value("second idea", window, cx));
+            composer.update(cx, |composer, cx| composer.restore(0, window, cx));
+            assert_eq!(input.read(cx).value().as_ref(), "first idea");
+            assert_eq!(session.read(cx).meta.stash, ["second idea"]);
+            session.update(cx, |session, cx| session.update_meta(|meta| meta.archived = true, cx));
+        })
+        .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("read-only").is_some());
+            window.click("unarchive", cx);
+        })
+        .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(!session.read(cx).meta.archived && window.try_find("read-only").is_none());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn clicking_the_context_meter_opens_its_details(cx: &mut TestAppContext) {
         let (window, _, _) = open(cx, "meter", 900., vec![Event::Usage { used: 1000, size: 200_000, cost: Some(0.01) }]);
         cx.update_window(window, |_, window, cx| {
@@ -929,7 +1219,7 @@ mod gui_tests {
     }
 
     #[gpui_kit::test]
-    fn a_prompt_sent_during_a_turn_goes_when_the_turn_ends(cx: &mut TestAppContext) {
+    fn a_prompt_sent_during_a_turn_queues_and_goes_when_the_turn_ends_unless_stopped(cx: &mut TestAppContext) {
         let (window, composer, session) = open(cx, "held", 900., Vec::new());
         cx.update_window(window, |_, window, cx| {
             session.update(cx, |session, cx| session.push(vec![Event::TurnStart], cx));
@@ -940,14 +1230,31 @@ mod gui_tests {
         cx.simulate_input(window, "and then this");
         cx.update_window(window, |_, window, cx| {
             composer.update(cx, |composer, cx| composer.send(window, cx));
-            assert!(composer.read(cx).held);
+            assert_eq!(session.read(cx).queued.len(), 1);
+            assert_eq!(composer.read(cx).input.read(cx).value().as_ref(), "");
+        })
+        .unwrap();
+        // The composer copies the session when it notifies, which lands when the update above ends.
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find(("edit-queued", 0usize)).is_some());
             session.update(cx, |session, cx| session.push(vec![Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }], cx));
         })
         .unwrap();
         cx.run_until_parked();
+        let sent = |cx: &gpui_kit::App, text: &str| session.read(cx).records.iter().filter(|record| matches!(&record.event, Event::User { text: sent, .. } if sent == text)).count();
         cx.update(|cx| {
-            assert!(!composer.read(cx).held);
-            assert!(session.read(cx).records.iter().any(|record| matches!(&record.event, Event::User { text, .. } if text == "and then this")));
+            assert!(session.read(cx).queued.is_empty());
+            assert_eq!(sent(cx, "and then this"), 1);
         });
+
+        // A turn ended with Stop holds the queue.
+        session.update(cx, |session, cx| {
+            session.push(vec![Event::TurnStart], cx);
+            session.send("later".into(), Vec::new(), cx);
+            session.stop(cx);
+            session.push(vec![Event::TurnEnd { stop_reason: "cancelled".into(), tokens: None }], cx);
+        });
+        cx.update(|cx| assert_eq!((session.read(cx).queued.len(), sent(cx, "later")), (1, 0)));
     }
 }

@@ -30,6 +30,13 @@ pub struct Session {
     pub agent_version: String,
     /// The last turn's tokens, when the agent reported them.
     pub last_tokens: Option<Tokens>,
+    /// Prompts that go one at a time as turns end. ACP cannot steer a running turn, so steering queues too.
+    pub queued: Vec<Queued>,
+    /// Shown in the window: a turn that ends here is read, and the agent does not hibernate.
+    visible: bool,
+    /// The Stop button ended the turn, so the queue waits instead of sending its next prompt.
+    stopping: bool,
+    hibernation: Option<Task<()>>,
     store: Rc<RefCell<Store>>,
     log: Log,
     agent: Option<Rc<Agent>>,
@@ -41,6 +48,39 @@ pub struct Session {
 
 /// The records in this range were appended.
 pub struct Appended(pub Range<usize>);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Queued {
+    pub text: String,
+    pub attachments: Vec<String>,
+}
+
+/// One glyph each in the sidebar. The order is the attention order: what needs the user sorts first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Status {
+    NeedsYou,
+    Failed,
+    Done,
+    Working,
+    Starting,
+    Idle,
+    Asleep,
+}
+
+impl Status {
+    /// The status of a session that is not open: what its index record says.
+    pub fn of(meta: &SessionMeta) -> Status {
+        if meta.failed {
+            Status::Failed
+        } else if meta.unread {
+            Status::Done
+        } else if meta.asleep {
+            Status::Asleep
+        } else {
+            Status::Idle
+        }
+    }
+}
 
 impl EventEmitter<Appended> for Session {}
 
@@ -69,6 +109,10 @@ impl Session {
             cost: None,
             agent_version: String::new(),
             last_tokens: None,
+            queued: Vec::new(),
+            visible: false,
+            stopping: false,
+            hibernation: None,
             store,
             log,
             agent: None,
@@ -82,6 +126,8 @@ impl Session {
         // A stored version names a process that has exited; the next start reports its own.
         session.agent_version.clear();
         session.records = records;
+        // The store ended a turn a quit cut off as aborted; the index learns it at the next save.
+        session.meta.working = session.working();
         Ok(session)
     }
 
@@ -109,9 +155,93 @@ impl Session {
         })
     }
 
+    /// What the sidebar row says under the title: the request the agent waits on, else the tool call it runs.
+    pub fn doing(&self) -> Option<String> {
+        match self.needs_you() {
+            Some(Event::Permission { title, .. }) => return Some(title.clone()),
+            Some(Event::Question { message, .. }) => return Some(message.clone()),
+            _ => {}
+        }
+        if !self.working() {
+            return None;
+        }
+        self.records.iter().rev().take_while(|record| record.event != Event::TurnStart).find_map(|record| match &record.event {
+            Event::ToolCall { title, .. } => Some(title.clone()),
+            _ => None,
+        })
+    }
+
     /// Whether the agent still waits on the permission request or question `request`.
     pub fn waits_on(&self, request: &Value) -> bool {
         matches!(self.needs_you(), Some(Event::Permission { request: open, .. } | Event::Question { request: open, .. }) if open == request)
+    }
+
+    pub fn status(&self) -> Status {
+        if self.needs_you().is_some() {
+            Status::NeedsYou
+        } else if self.starting() {
+            Status::Starting
+        } else if self.working() {
+            Status::Working
+        } else {
+            Status::of(&self.meta)
+        }
+    }
+
+    /// Shown or hidden in the window. Showing reads the session; hiding a done session starts its hibernation clock.
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Session>) {
+        self.visible = visible;
+        if !visible {
+            self.mark_seen();
+            return self.schedule_hibernation(cx);
+        }
+        self.hibernation = None;
+        if self.meta.unread {
+            self.meta.unread = false;
+            self.save_meta();
+        }
+        cx.notify();
+    }
+
+    /// Remembers the last event the user had in view, for the "new since your last visit" line.
+    fn mark_seen(&mut self) {
+        let last = self.records.last().map(|record| record.seq);
+        if last != self.meta.seen {
+            self.meta.seen = last;
+            self.save_meta();
+        }
+    }
+
+    /// Changes the index record with `change` and saves it.
+    pub fn update_meta(&mut self, change: impl FnOnce(&mut SessionMeta), cx: &mut Context<Session>) {
+        change(&mut self.meta);
+        self.save_meta();
+        cx.notify();
+    }
+
+    /// Mechanic 7: a done session that is not shown releases its agent once `hibernate_minutes` pass.
+    fn schedule_hibernation(&mut self, cx: &mut Context<Session>) {
+        if self.visible || self.agent.is_none() || self.working() {
+            self.hibernation = None;
+            return;
+        }
+        let after = self.store.borrow().settings.hibernate_after();
+        self.hibernation = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(after).await;
+            let _ = this.update(cx, |session, cx| session.hibernate(cx));
+        }));
+    }
+
+    /// Releases the agent process; the next prompt resumes the agent's session by its id.
+    pub fn hibernate(&mut self, cx: &mut Context<Session>) {
+        if self.visible || self.working() {
+            return;
+        }
+        let Some(agent) = self.agent.take() else { return };
+        agent.close();
+        self.meta.asleep = true;
+        self.save_meta();
+        cx.notify();
     }
 
     /// Whether the agent process is starting, so the composer can say so.
@@ -148,8 +278,29 @@ impl Session {
             self.note(&event);
             records.push(Record { seq, at: now_ms(), event });
         }
-        let ended = records.iter().any(|record| matches!(record.event, Event::TurnEnd { .. }));
-        let titled = records.iter().any(|record| matches!(record.event, Event::Title { .. } | Event::Started { .. } | Event::User { .. }));
+        let mut changed = false;
+        let mut ended = false;
+        for record in &records {
+            match &record.event {
+                Event::TurnStart => {
+                    self.meta.working = true;
+                    self.meta.failed = false;
+                }
+                Event::TurnEnd { stop_reason, .. } => {
+                    self.meta.working = false;
+                    self.meta.failed = stop_reason == "error";
+                    self.meta.unread |= !self.visible;
+                    ended = true;
+                    if self.visible {
+                        self.meta.seen = Some(record.seq);
+                    }
+                }
+                Event::Started { .. } => self.meta.asleep = false,
+                Event::Title { .. } | Event::User { .. } => {}
+                _ => continue,
+            }
+            changed = true;
+        }
         if let Err(error) = self.log.append(&records) {
             eprintln!("ade: {error}");
         }
@@ -157,12 +308,77 @@ impl Session {
         if ended && let Err(error) = self.log.sync() {
             eprintln!("ade: {error}");
         }
-        if titled {
+        if changed {
             self.meta.updated = now_ms();
             self.save_meta();
         }
         cx.emit(Appended(start..self.records.len()));
         cx.notify();
+        if !ended {
+            return;
+        }
+        if self.wants_title() {
+            self.regenerate_title(cx);
+        }
+        if std::mem::take(&mut self.stopping) || self.queued.is_empty() {
+            return self.schedule_hibernation(cx);
+        }
+        let next = self.queued.remove(0);
+        self.send(next.text, next.attachments, cx);
+    }
+
+    /// After the first turn, when the title is still the prompt's first line and the agent sent none of its own.
+    fn wants_title(&self) -> bool {
+        let mut turns = 0;
+        let mut prompt = None;
+        for record in &self.records {
+            match &record.event {
+                Event::Title { .. } => return false,
+                Event::TurnEnd { stop_reason, .. } if stop_reason == "error" => return false,
+                Event::TurnEnd { .. } => turns += 1,
+                Event::User { text, .. } if prompt.is_none() => prompt = Some(first_line(text)),
+                _ => {}
+            }
+        }
+        turns == 1 && prompt.is_some_and(|prompt| prompt == self.meta.title)
+    }
+
+    /// A side turn: asks a second process of the session's own agent for a short title, so the thread gets no extra turn.
+    pub fn regenerate_title(&mut self, cx: &mut Context<Session>) {
+        let Some(prompt) = self.records.iter().find_map(|record| match &record.event {
+            Event::User { text, .. } => Some(text.clone()),
+            _ => None,
+        }) else {
+            return;
+        };
+        let (command, cwd) = (self.meta.command.clone(), self.meta.cwd.clone());
+        cx.spawn(async move |this, cx| {
+            let ask = format!("Reply with only a title of 3 to 6 words for this request, without quotes or punctuation at the end:\n\n{prompt}");
+            let (events, replies) = async_channel::unbounded();
+            let answered = match agents::start(&command, &cwd, "", events).await {
+                Ok(agent) => {
+                    let answered = agent.prompt(vec![json!({"type": "text", "text": ask})]).await;
+                    agent.close();
+                    answered
+                }
+                Err(error) => Err(error),
+            };
+            if let Err(error) = answered {
+                return eprintln!("ade: no title: {error}");
+            }
+            // The reader sends every update before it routes the prompt's answer, so the reply is complete here.
+            let mut reply = String::new();
+            while let Ok(event) = replies.try_recv() {
+                if let Event::AgentText { text } = event {
+                    reply.push_str(&text);
+                }
+            }
+            let title = first_line(reply.trim()).trim_matches(|c: char| c == '"' || c == '*' || c == '#' || c == '.' || c.is_whitespace()).to_string();
+            if !title.is_empty() {
+                let _ = this.update(cx, |session, cx| session.rename(title, cx));
+            }
+        })
+        .detach();
     }
 
     fn note(&mut self, event: &Event) {
@@ -179,7 +395,7 @@ impl Session {
             }
             Event::Title { title } => self.meta.title = title.clone(),
             Event::TurnEnd { tokens: Some(tokens), .. } => self.last_tokens = Some(*tokens),
-            Event::User { text, .. } if self.meta.title.is_empty() => self.meta.title = text.lines().next().unwrap_or_default().chars().take(80).collect(),
+            Event::User { text, .. } if self.meta.title.is_empty() => self.meta.title = first_line(text),
             _ => {}
         }
     }
@@ -190,15 +406,26 @@ impl Session {
         }
     }
 
+    pub fn enter_sends(&self) -> bool {
+        self.store.borrow().settings.enter_sends
+    }
+
     pub fn blobs(&self) -> std::path::PathBuf {
         self.store.borrow().blobs()
     }
 
-    /// Starts a turn with `text` and the files in `attachments`. A prompt sent while a turn runs is dropped; M2 queues it.
+    /// Starts a turn with `text` and the files in `attachments`, or queues it while a turn runs. Archived sessions come
+    /// back with a message.
     pub fn send(&mut self, text: String, attachments: Vec<String>, cx: &mut Context<Session>) {
-        if self.working() || (text.trim().is_empty() && attachments.is_empty()) {
+        if text.trim().is_empty() && attachments.is_empty() {
             return;
         }
+        if self.working() {
+            self.queued.push(Queued { text, attachments });
+            return cx.notify();
+        }
+        self.meta.archived = false;
+        self.hibernation = None;
         let blocks = prompt_blocks(&text, &attachments);
         self.push(vec![Event::User { text, attachments }, Event::TurnStart], cx);
         let events = self.events.clone();
@@ -232,6 +459,23 @@ impl Session {
             }
         })
         .detach();
+    }
+
+    /// Ends the turn now and sends `prompt` next, ahead of the queue.
+    pub fn interrupt(&mut self, prompt: Queued, cx: &mut Context<Session>) {
+        self.queued.insert(0, prompt);
+        if self.working() {
+            self.cancel(cx);
+        } else {
+            let next = self.queued.remove(0);
+            self.send(next.text, next.attachments, cx);
+        }
+    }
+
+    /// The Stop button: ends the turn and holds the queue.
+    pub fn stop(&mut self, cx: &mut Context<Session>) {
+        self.stopping = !self.queued.is_empty();
+        self.cancel(cx);
     }
 
     /// Cancels the turn; the agent's open requests are answered as cancelled first, as ACP asks.
@@ -336,6 +580,10 @@ async fn agent(this: WeakEntity<Session>, cx: &mut AsyncApp) -> Result<Rc<Agent>
     started
 }
 
+fn first_line(text: &str) -> String {
+    text.lines().next().unwrap_or_default().chars().take(80).collect()
+}
+
 pub fn default_command() -> Vec<String> {
     vec!["agent".into(), "acp".into()]
 }
@@ -390,5 +638,63 @@ mod tests {
         assert_eq!((blocks[1]["type"].as_str(), blocks[1]["data"].as_str()), (Some("image"), Some("iVBORw==")));
         assert_eq!(blocks[2]["resource"]["text"], "# notes");
         assert_eq!(blocks[3]["type"], "resource_link");
+    }
+
+    fn turns_ended(session: &Session) -> usize {
+        session.records.iter().filter(|record| matches!(record.event, Event::TurnEnd { .. })).count()
+    }
+
+    /// Runs the test executor, with the fake agent's real process and threads, until `done`.
+    fn wait_until(cx: &mut gpui_kit::TestAppContext, session: &gpui_kit::Entity<Session>, done: impl Fn(&Session) -> bool) {
+        for _ in 0..1000 {
+            cx.executor().advance_clock(FRAME);
+            cx.run_until_parked();
+            if cx.update(|cx| done(session.read(cx))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the fake agent did not answer in time");
+    }
+
+    #[gpui_kit::test]
+    fn a_hibernated_session_releases_its_agent_and_resumes_the_same_agent_session(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        cx.executor().allow_parking();
+        let root = std::env::temp_dir().join(format!("ade-hibernate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta(&std::env::temp_dir().to_string_lossy(), crate::fake::command());
+        let session = cx.new(|cx| Session::open(store.clone(), meta, cx).unwrap());
+        session.update(cx, |session, cx| session.send("hello".into(), Vec::new(), cx));
+        wait_until(cx, &session, |session| turns_ended(session) == 1);
+        // The fake agent answers the title request from a second process with its usual three chunks.
+        wait_until(cx, &session, |session| session.meta.title == "chunk 0 chunk 1 chunk 2");
+        let pid = cx.update(|cx| session.read(cx).agent.as_ref().expect("the agent runs").pid()) as i32;
+        assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+
+        let after = store.borrow().settings.hibernate_after();
+        cx.executor().advance_clock(after);
+        cx.run_until_parked();
+        cx.update(|cx| assert!(session.read(cx).agent.is_none() && session.read(cx).meta.asleep));
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "the agent process is gone");
+
+        session.update(cx, |session, cx| session.send("again".into(), Vec::new(), cx));
+        wait_until(cx, &session, |session| turns_ended(session) == 2);
+        cx.update(|cx| {
+            let session = session.read(cx);
+            let started: Vec<(&str, bool)> = session
+                .records
+                .iter()
+                .filter_map(|record| match &record.event {
+                    Event::Started { agent_session, resumed, .. } => Some((agent_session.as_str(), *resumed)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(started.len(), 2);
+            assert_eq!((started[1].0, started[1].1), (started[0].0, true));
+            assert!(!session.meta.asleep);
+        });
+        session.update(cx, |session, _| session.close());
     }
 }

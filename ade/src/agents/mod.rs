@@ -47,4 +47,11 @@ impl Agent {
             Agent::Acp(acp) => acp.close(),
         }
     }
+
+    #[cfg(test)]
+    pub fn pid(&self) -> u32 {
+        match self {
+            Agent::Acp(acp) => acp.pid(),
+        }
+    }
 }

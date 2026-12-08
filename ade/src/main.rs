@@ -1,5 +1,6 @@
 mod agents;
 mod event;
+mod fake;
 mod session;
 mod store;
 mod ui;
@@ -7,43 +8,60 @@ mod ui;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui_kit::base::{ResizeHandleRenderer, ResizeHandleState};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _, Theme, TitleBar, h_flex, h_resizable, resizable_panel, resize_handle_appearance, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::event::{Event, Record};
-use crate::session::Session;
-use crate::store::{SessionMeta, Store};
-use crate::ui::composer::{Composer, SwitchAgent};
+use crate::session::{Session, Status};
+use crate::store::{SessionMeta, Store, ToolCalls};
+use crate::ui::composer::{Composer, ComposerEvent};
 use crate::ui::linear::{self, CONTROL, SIDEBAR_WIDTH, TEXT};
-use crate::ui::thread::{ThreadEvent, ThreadView};
+use crate::ui::sidebar::{Sidebar, SidebarEvent};
+use crate::ui::thread::{FindInThread, ThreadEvent, ThreadView};
 
 const BENCH_FRAMES: usize = 500;
 // About three screens of thread text, so the frame bench lays out more than empty panes.
 const BENCH_ROWS: usize = 200;
+/// The M2 bench: this many fake agents, each streaming this many chunks at 200 a second.
+const BENCH_STREAMS: usize = 8;
+const BENCH_CHUNKS: usize = 2000;
+/// How long the idle and hidden CPU checks measure; the budget is per 60 s.
+const BENCH_IDLE: Duration = Duration::from_secs(10);
+/// The kit fades streamed text in over 10 s after its last chunk, redrawing the thread while it does.
+const BENCH_SETTLE: Duration = Duration::from_secs(12);
 
-actions!(ade, [NewSession, PickAgent, PickModel, PickEffort, PickMode]);
+actions!(ade, [NewSession, PickAgent, PickModel, PickEffort, PickMode, ToggleSidebar, TogglePanel]);
 
 #[derive(Clone, Copy)]
 enum Bench {
     Start,
     Frames,
+    Streams,
 }
 
 struct Ade {
     store: Rc<RefCell<Store>>,
+    sidebar: Entity<Sidebar>,
+    /// Every session opened in this run; they keep running when another is shown.
+    sessions: Vec<Entity<Session>>,
     session: Entity<Session>,
     thread: Entity<ThreadView>,
     composer: Entity<Composer>,
     bench: Option<Bench>,
     title: SharedString,
+    /// The shown session's agent program and project directory name, copied so the title bar reads no session: a
+    /// view that reads an entity is drawn again whenever it changes, and a streaming session changes every frame.
+    agent: SharedString,
+    project: SharedString,
     /// The title being edited in place, when it is.
     renaming: Option<(Entity<InputState>, Subscription)>,
     show_sidebar: bool,
@@ -51,54 +69,226 @@ struct Ade {
     /// The session directory's git branch and the pull request open from it, read once in the background.
     branch: Option<String>,
     pr: Option<(u64, String)>,
-    _subscriptions: Vec<Subscription>,
+    /// The shown session's thread, composer and title.
+    _shown: Vec<Subscription>,
+    _sidebar: Subscription,
 }
 
 impl Ade {
     fn new(store: Rc<RefCell<Store>>, meta: SessionMeta, warm: bool, bench: Option<Bench>, window: &mut Window, cx: &mut Context<Ade>) -> Ade {
-        let session = cx.new(|cx| Session::open(store.clone(), meta, cx).unwrap_or_else(|error| panic!("cannot open the session: {error}")));
+        let sidebar = cx.new(|_| Sidebar::new(store.clone(), meta.id.clone()));
+        let sidebar_events = cx.subscribe_in(&sidebar, window, Ade::on_sidebar);
+        let session = open_session(&store, &sidebar, meta, cx);
         if warm {
             session.update(cx, |session, cx| session.warm(cx));
         }
-        let thread = cx.new(|cx| ThreadView::new(session.clone(), window, cx));
-        let composer = cx.new(|cx| Composer::new(session.clone(), window, cx));
-        let switch = cx.subscribe_in(&composer, window, |this, _, SwitchAgent(command), window, cx| {
-            let cwd = this.session.read(cx).meta.cwd.clone();
-            this.open(Session::new_meta(&cwd, command.clone()), true, window, cx);
-        });
-        let thread_events = cx.subscribe_in(&thread, window, |this, _, event: &ThreadEvent, window, cx| match event {
-            ThreadEvent::Draft(text) => this.composer.update(cx, |composer, cx| composer.set_draft(text.clone(), window, cx)),
-            ThreadEvent::OpenSession(id) => {
-                let meta = this.store.borrow().sessions().into_iter().find(|meta| meta.id == *id);
-                if let Some(meta) = meta {
-                    this.open(meta, false, window, cx);
-                }
-            }
-        });
-        let input = composer.read(cx).input.clone();
-        input.update(cx, |input, cx| input.focus(window, cx));
-        let title = session_title(&session.read(cx).meta);
-        window.set_window_title(&format!("{title} - ADE"));
-        let retitle = cx.observe_in(&session, window, |this, session, window, cx| {
-            let title = session_title(&session.read(cx).meta);
-            if title != this.title {
-                window.set_window_title(&format!("{title} - ADE"));
-                this.title = title;
-                cx.notify();
-            }
-        });
-        if bench.is_none() {
-            read_branch(session.read(cx).meta.cwd.clone(), cx);
-        }
-        Ade { store, session, thread, composer, bench, title, renaming: None, show_sidebar: true, show_panel: true, branch: None, pr: None, _subscriptions: vec![switch, thread_events, retitle] }
+        let (thread, composer, shown) = views(&session, &store, window, cx);
+        let title = ui::sidebar::title(&session.read(cx).meta).into();
+        let mut ade = Ade {
+            store,
+            sidebar,
+            sessions: vec![session.clone()],
+            session,
+            thread,
+            composer,
+            bench,
+            title,
+            agent: SharedString::default(),
+            project: SharedString::default(),
+            renaming: None,
+            show_sidebar: true,
+            show_panel: true,
+            branch: None,
+            pr: None,
+            _shown: shown,
+            _sidebar: sidebar_events,
+        };
+        ade.on_shown(window, cx);
+        ade
     }
 
-    /// Replaces the window's session with the one in `meta`; `warm` starts its agent at once.
-    fn open(&mut self, meta: SessionMeta, warm: bool, window: &mut Window, cx: &mut Context<Ade>) {
-        self.session.update(cx, |session, _| session.close());
-        let (show_sidebar, show_panel) = (self.show_sidebar, self.show_panel);
-        *self = Ade { show_sidebar, show_panel, ..Ade::new(self.store.clone(), meta, warm, None, window, cx) };
+    /// The open session `meta` names, opened and tracked by the sidebar when it is not yet.
+    fn session_for(&mut self, meta: SessionMeta, cx: &mut Context<Ade>) -> Entity<Session> {
+        if let Some(session) = self.sessions.iter().find(|session| session.read(cx).meta.id == meta.id) {
+            return session.clone();
+        }
+        let session = open_session(&self.store, &self.sidebar, meta, cx);
+        self.sessions.push(session.clone());
+        session
+    }
+
+    /// Shows `session` in the thread and composer; the one shown before keeps running and keeps its draft.
+    fn show(&mut self, session: Entity<Session>, window: &mut Window, cx: &mut Context<Ade>) {
+        if session == self.session {
+            return;
+        }
+        self.hide_current(cx);
+        let (thread, composer, shown) = views(&session, &self.store, window, cx);
+        (self.session, self.thread, self.composer, self._shown) = (session, thread, composer, shown);
+        self.renaming = None;
+        self.on_shown(window, cx);
         cx.notify();
+    }
+
+    fn hide_current(&mut self, cx: &mut Context<Ade>) {
+        let draft = self.composer.read(cx).input.read(cx).value().to_string();
+        self.session.update(cx, |session, cx| {
+            if session.meta.draft != draft {
+                session.update_meta(|meta| meta.draft = draft, cx);
+            }
+            session.set_visible(false, cx);
+        });
+    }
+
+    fn on_shown(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        let id = self.session.update(cx, |session, cx| {
+            session.set_visible(true, cx);
+            session.meta.id.clone()
+        });
+        self.sidebar.update(cx, |sidebar, cx| {
+            sidebar.current = id;
+            cx.notify();
+        });
+        let input = self.composer.read(cx).input.clone();
+        input.update(cx, |input, cx| input.focus(window, cx));
+        let meta = &self.session.read(cx).meta;
+        self.title = ui::sidebar::title(meta).into();
+        self.agent = meta.command.first().map_or("agent", |program| program.rsplit('/').next().unwrap_or(program)).to_string().into();
+        self.project = meta.cwd.rsplit('/').find(|part| !part.is_empty()).unwrap_or("/").to_string().into();
+        window.set_window_title(&format!("{} - ADE", self.title));
+        (self.branch, self.pr) = (None, None);
+        if self.bench.is_none() {
+            read_branch(self.session.read(cx).meta.cwd.clone(), cx);
+        }
+    }
+
+    fn open_id(&mut self, id: &str, window: &mut Window, cx: &mut Context<Ade>) {
+        let Some(meta) = self.store.borrow().session(id) else { return };
+        let session = self.session_for(meta, cx);
+        self.show(session, window, cx);
+    }
+
+    /// A new session in `cwd` running `command`, saved at once so the sidebar lists it.
+    fn open_new(&mut self, cwd: &str, command: Vec<String>, window: &mut Window, cx: &mut Context<Ade>) {
+        let meta = Session::new_meta(cwd, command);
+        if let Err(error) = self.store.borrow_mut().save_session(meta.clone()) {
+            eprintln!("ade: {error}");
+        }
+        let session = self.session_for(meta, cx);
+        session.update(cx, |session, cx| session.warm(cx));
+        self.show(session, window, cx);
+    }
+
+    fn new_session(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        let meta = self.session.read(cx).meta.clone();
+        self.open_new(&meta.cwd, meta.command, window, cx);
+    }
+
+    /// After a send with `mod+enter`: the next session that needs the user, else the next one in the sidebar.
+    fn next_session(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        let order = self.sidebar.read(cx).order();
+        let current = self.session.read(cx).meta.id.clone();
+        let waiting = order.iter().find(|id| {
+            let status = match self.sessions.iter().find(|session| session.read(cx).meta.id == **id) {
+                Some(session) => session.read(cx).status(),
+                None => self.store.borrow().session(id).map_or(Status::Idle, |meta| Status::of(&meta)),
+            };
+            **id != current && matches!(status, Status::NeedsYou | Status::Done | Status::Failed)
+        });
+        let after = order.iter().position(|id| *id == current).map(|at| &order[(at + 1) % order.len()]);
+        if let Some(id) = waiting.or(after).cloned() {
+            self.open_id(&id, window, cx);
+        }
+    }
+
+    fn on_sidebar(&mut self, _: &Entity<Sidebar>, event: &SidebarEvent, window: &mut Window, cx: &mut Context<Ade>) {
+        match event {
+            SidebarEvent::Open(id) => self.open_id(id, window, cx),
+            SidebarEvent::New(cwd) => {
+                let command = self.session.read(cx).meta.command.clone();
+                self.open_new(cwd, command, window, cx);
+            }
+            SidebarEvent::Delete(id) => self.delete(id, window, cx),
+        }
+    }
+
+    fn delete(&mut self, id: &str, window: &mut Window, cx: &mut Context<Ade>) {
+        if self.session.read(cx).meta.id == id {
+            let next = self.sidebar.read(cx).order().into_iter().find(|other| other != id);
+            match next {
+                Some(next) => self.open_id(&next, window, cx),
+                None => self.new_session(window, cx),
+            }
+        }
+        if let Some(at) = self.sessions.iter().position(|session| session.read(cx).meta.id == id) {
+            self.sessions.remove(at).update(cx, |session, _| session.close());
+        }
+        if let Err(error) = self.store.borrow_mut().delete_session(id) {
+            eprintln!("ade: {error}");
+        }
+        self.sidebar.update(cx, |sidebar, cx| sidebar.forget(id, cx));
+    }
+
+    /// Mechanic 8: sessions a quit cut off mid-turn, reopened in the background and told to go on.
+    fn resume(&mut self, cut_off: Vec<SessionMeta>, cx: &mut Context<Ade>) {
+        for meta in cut_off {
+            let session = self.session_for(meta, cx);
+            session.update(cx, |session, cx| session.send("Resume working.".into(), Vec::new(), cx));
+        }
+    }
+
+    fn set_tool_calls(&mut self, tool_calls: ToolCalls, cx: &mut Context<Ade>) {
+        self.change_settings(|settings| settings.tool_calls = tool_calls);
+        self.thread.update(cx, |thread, cx| thread.set_tool_calls(tool_calls, cx));
+    }
+
+    fn change_settings(&self, change: impl FnOnce(&mut store::Settings)) {
+        let mut settings = self.store.borrow().settings.clone();
+        change(&mut settings);
+        if let Err(error) = self.store.borrow_mut().save_settings(settings) {
+            eprintln!("ade: {error}");
+        }
+    }
+
+    fn toggle_sidebar(&mut self, cx: &mut Context<Ade>) {
+        self.show_sidebar = !self.show_sidebar;
+        cx.notify();
+    }
+
+    fn toggle_panel(&mut self, cx: &mut Context<Ade>) {
+        self.show_panel = !self.show_panel;
+        cx.notify();
+    }
+
+    /// The settings as one menu: how Enter sends, resume on start, and when an idle agent is released.
+    fn settings_menu(&self, cx: &mut Context<Ade>) -> impl IntoElement + use<> {
+        let ade = cx.entity().downgrade();
+        let settings = self.store.borrow().settings.clone();
+        Button::new("settings").ghost().with_size(CONTROL).rounded(CONTROL / 2.).icon(IconName::Settings).tooltip("Settings").dropdown_menu(move |menu, _, _| {
+            let item = |label: &str, checked: bool, change: Box<dyn Fn(&mut store::Settings)>| {
+                let ade = ade.clone();
+                PopupMenuItem::new(label.to_string()).checked(checked).on_click(move |_, _, cx| {
+                    let _ = ade.update(cx, |ade, cx| {
+                        ade.change_settings(&change);
+                        let enter_sends = ade.store.borrow().settings.enter_sends;
+                        ade.composer.update(cx, |composer, cx| composer.set_enter_sends(enter_sends, cx));
+                        cx.notify();
+                    });
+                })
+            };
+            let mut menu = menu
+                .label("Composer")
+                .item(item("Enter sends, shift-enter adds a line", settings.enter_sends, Box::new(|settings| settings.enter_sends = true)))
+                .item(item("cmd-enter sends, Enter adds a line", !settings.enter_sends, Box::new(|settings| settings.enter_sends = false)))
+                .separator()
+                .item(item("Resume interrupted sessions on start", settings.resume_on_start, Box::new(|settings| settings.resume_on_start = !settings.resume_on_start)))
+                .separator()
+                .label("Release an idle agent after");
+            for (label, minutes) in [("5 minutes", 5), ("30 minutes", 30), ("2 hours", 120), ("24 hours", 1440)] {
+                menu = menu.item(item(label, settings.hibernate_minutes == minutes, Box::new(move |settings| settings.hibernate_minutes = minutes)));
+            }
+            menu
+        })
     }
 
     fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
@@ -139,8 +329,7 @@ impl Ade {
                 .on_click(cx.listener(|this, _, window, cx| this.start_rename(window, cx)))
                 .into_any_element(),
         };
-        let command = &self.session.read(cx).meta.command;
-        let agent = command.first().map_or("agent", |program| program.rsplit('/').next().unwrap_or(program));
+        let (agent, project) = (self.agent.clone(), self.project.clone());
         let mark = div()
             .flex_none()
             .size(px(18.))
@@ -166,11 +355,37 @@ impl Ade {
                 .tooltip("Open the pull request")
                 .on_click(move |_, _, cx| cx.open_url(&url))
         });
+        let ade = cx.entity().downgrade();
+        let shown = self.store.borrow().settings.tool_calls;
+        let tool_calls = Button::new("tool-calls")
+            .ghost()
+            .with_size(CONTROL)
+            .rounded(CONTROL / 2.)
+            .icon(if shown == ToolCalls::All { IconName::Eye } else { IconName::EyeOff })
+            .tooltip("Tool calls in the thread")
+            .dropdown_menu(move |menu, _, _| {
+                let mut menu = menu;
+                for (label, choice) in [("Show all", ToolCalls::All), ("Hide successful", ToolCalls::Failed), ("Hide all", ToolCalls::None), ("Zen: messages only", ToolCalls::Zen)] {
+                    let ade = ade.clone();
+                    menu = menu.item(PopupMenuItem::new(label).checked(shown == choice).on_click(move |_, _, cx| {
+                        let _ = ade.update(cx, |ade, cx| {
+                            ade.set_tool_calls(choice, cx);
+                            cx.notify();
+                        });
+                    }));
+                }
+                menu
+            });
         TitleBar::new()
-            .child(Button::new("toggle-sidebar").ghost().with_size(CONTROL).rounded(CONTROL / 2.).icon(IconName::PanelLeft).tooltip("Sessions").on_click(cx.listener(|this, _, _, cx| {
-                this.show_sidebar = !this.show_sidebar;
-                cx.notify();
-            })))
+            .child(
+                Button::new("toggle-sidebar")
+                    .ghost()
+                    .with_size(CONTROL)
+                    .rounded(CONTROL / 2.)
+                    .icon(IconName::PanelLeft)
+                    .tooltip_with_action("Sessions", &ToggleSidebar, None)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+            )
             .child(
                 h_flex()
                     .flex_1()
@@ -178,21 +393,29 @@ impl Ade {
                     .justify_center()
                     .gap_2()
                     .child(mark)
+                    .child(div().flex_none().text_sm().text_color(theme.muted_foreground).child(format!("{project} /")))
                     .child(title)
                     .children(self.branch.clone().map(|branch| div().flex_none().text_xs().text_color(theme.muted_foreground).child(branch)))
                     .children(pr),
             )
-            .child(Button::new("toggle-panel").ghost().with_size(CONTROL).rounded(CONTROL / 2.).icon(IconName::PanelRight).tooltip("Right panel").on_click(cx.listener(|this, _, _, cx| {
-                this.show_panel = !this.show_panel;
-                cx.notify();
-            })))
+            .child(tool_calls)
+            .child(self.settings_menu(cx))
+            .child(
+                Button::new("toggle-panel")
+                    .ghost()
+                    .with_size(CONTROL)
+                    .rounded(CONTROL / 2.)
+                    .icon(IconName::PanelRight)
+                    .tooltip_with_action("Right panel", &TogglePanel, None)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx))),
+            )
             .child(
                 Button::new("new-session")
                     .ghost()
                     .with_size(CONTROL)
                     .rounded(CONTROL / 2.)
                     .icon(IconName::Plus)
-                    .tooltip("New session")
+                    .tooltip_with_action("New session", &NewSession, None)
                     .on_click(cx.listener(|this, _, window, cx| this.new_session(window, cx))),
             )
             .pr_2()
@@ -203,17 +426,12 @@ impl Render for Ade {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Ade>) -> impl IntoElement {
         // Scheduled from the first render, so it runs on the tick after the first frame is presented.
         if let Some(bench) = self.bench.take() {
-            window.on_next_frame(move |window, cx| run_bench(bench, window, cx));
+            let ade = cx.entity();
+            window.on_next_frame(move |window, cx| run_bench(bench, ade, window, cx));
         }
 
         let title_bar = self.render_title_bar(cx);
         let theme = cx.theme();
-        let sidebar = v_flex()
-            .size_full()
-            .gap_px()
-            .px_3()
-            .child(h_flex().h(CONTROL).px_2().text_xs().font_medium().text_color(theme.muted_foreground).child("Sessions"))
-            .child(h_flex().h(CONTROL).px_2().rounded(theme.radius).bg(theme.sidebar_accent).text_size(TEXT).font_medium().child(div().min_w_0().truncate().child(self.title.clone())));
         let drop_overlay = div()
             .absolute()
             .inset_0()
@@ -228,29 +446,30 @@ impl Render for Ade {
             .bg(theme.background.opacity(0.9))
             .text_sm()
             .child("Drop files to attach them");
-        let center = card(theme)
-            .relative()
+        let center = card(theme, v_flex().size_full().child(div().flex_1().min_h_0().child(self.thread.clone())).child(self.composer.clone()))
             .group("center")
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.composer.update(cx, |composer, cx| composer.attach(paths.paths(), cx))))
-            .child(div().flex_1().min_h_0().child(self.thread.clone()))
-            .child(self.composer.clone())
             .child(drop_overlay);
-        let diff = card(theme).p_3().child(Label::new("Diff").text_size(TEXT).text_color(theme.muted_foreground));
+        let diff = card(theme, div().p_3().child(Label::new("Diff").text_size(TEXT).text_color(theme.muted_foreground)));
         let panes = format!("panes-{}-{}", self.show_sidebar, self.show_panel);
         v_flex()
             .size_full()
             .bg(theme.sidebar)
             .child(title_bar)
             .on_action(cx.listener(|this, _: &NewSession, window, cx| this.new_session(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            .on_action(cx.listener(|this, _: &TogglePanel, _, cx| this.toggle_panel(cx)))
+            .on_action(cx.listener(|this, _: &FindInThread, window, cx| this.thread.update(cx, |thread, cx| thread.open_find(window, cx))))
             .on_action(cx.listener(|this, _: &PickAgent, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("agent", window, cx))))
             .on_action(cx.listener(|this, _: &PickModel, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("model", window, cx))))
             .on_action(cx.listener(|this, _: &PickEffort, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("thought_level", window, cx))))
             .on_action(cx.listener(|this, _: &PickMode, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("mode", window, cx))))
             .child(
-                div().flex_1().min_h_0().pb_2().pr_2().when(!self.show_sidebar, |this| this.pl_2()).child(
+                div().flex_1().min_h_0().pb_2().px_1().child(
+                    // Each pane holds half of the 8 px gap, so a handle sits in the middle of it, clear of both cards.
                     h_resizable(SharedString::from(panes))
                         .with_handle_appearance(divider())
-                        .when(self.show_sidebar, |this| this.child(resizable_panel().size(SIDEBAR_WIDTH).child(sidebar)))
+                        .when(self.show_sidebar, |this| this.child(resizable_panel().size(SIDEBAR_WIDTH).child(self.sidebar.clone())))
                         .child(resizable_panel().child(center))
                         .when(self.show_panel, |this| this.child(resizable_panel().size(px(360.)).child(div().size_full().pl_2().child(diff)))),
                 ),
@@ -258,12 +477,40 @@ impl Render for Ade {
     }
 }
 
-impl Ade {
-    fn new_session(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
-        let meta = &self.session.read(cx).meta;
-        let next = Session::new_meta(&meta.cwd, meta.command.clone());
-        self.open(next, true, window, cx);
-    }
+fn open_session(store: &Rc<RefCell<Store>>, sidebar: &Entity<Sidebar>, meta: SessionMeta, cx: &mut Context<Ade>) -> Entity<Session> {
+    let session = cx.new(|cx| Session::open(store.clone(), meta, cx).unwrap_or_else(|error| panic!("cannot open the session: {error}")));
+    sidebar.update(cx, |sidebar, cx| sidebar.track(&session, cx));
+    session
+}
+
+/// The thread and composer of `session`, and what the window listens to on them.
+fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Window, cx: &mut Context<Ade>) -> (Entity<ThreadView>, Entity<Composer>, Vec<Subscription>) {
+    let tool_calls = store.borrow().settings.tool_calls;
+    let thread = cx.new(|cx| ThreadView::new(session.clone(), tool_calls, window, cx));
+    let composer = cx.new(|cx| Composer::new(session.clone(), window, cx));
+    let scroller = thread.read(cx).scroller.clone();
+    composer.update(cx, |composer, cx| composer.follow(&scroller, cx));
+    let composer_events = cx.subscribe_in(&composer, window, |this, _, event: &ComposerEvent, window, cx| match event {
+        ComposerEvent::SwitchAgent(command) => {
+            let cwd = this.session.read(cx).meta.cwd.clone();
+            this.open_new(&cwd, command.clone(), window, cx);
+        }
+        ComposerEvent::SentNext => this.next_session(window, cx),
+        ComposerEvent::SentNew => this.new_session(window, cx),
+    });
+    let thread_events = cx.subscribe_in(&thread, window, |this, _, event: &ThreadEvent, window, cx| match event {
+        ThreadEvent::Draft(text) => this.composer.update(cx, |composer, cx| composer.set_draft(text.clone(), window, cx)),
+        ThreadEvent::OpenSession(id) => this.open_id(id, window, cx),
+    });
+    let retitle = cx.observe_in(session, window, |this, session, window, cx| {
+        let title: SharedString = ui::sidebar::title(&session.read(cx).meta).into();
+        if title != this.title {
+            window.set_window_title(&format!("{title} - ADE"));
+            this.title = title;
+            cx.notify();
+        }
+    });
+    (thread, composer, vec![composer_events, thread_events, retitle])
 }
 
 /// Reads the branch of `cwd` and the pull request open from it, off the UI thread, into the header.
@@ -278,24 +525,31 @@ fn read_branch(cwd: String, cx: &mut Context<Ade>) {
             let pr: serde_json::Value = serde_json::from_str(&json).ok()?;
             Some((pr["number"].as_u64()?, pr["url"].as_str()?.to_string()))
         });
-        (branch, pr)
+        (cwd, branch, pr)
     });
     cx.spawn(async move |this, cx| {
-        let (branch, pr) = read.await;
+        let (cwd, branch, pr) = read.await;
         let _ = this.update(cx, |this, cx| {
-            this.branch = branch;
-            this.pr = pr;
-            cx.notify();
+            // Another session may be shown by now.
+            if this.session.read(cx).meta.cwd == cwd {
+                (this.branch, this.pr) = (branch, pr);
+                cx.notify();
+            }
         });
     })
     .detach();
 }
 
-fn session_title(meta: &SessionMeta) -> SharedString {
-    if meta.title.is_empty() { "New session".into() } else { meta.title.clone().into() }
+/// Linear's inset panel: the window shows the sidebar color around it. GPUI clips children to a rectangle, not to a
+/// rounded one, so the rounded edge is painted over them, last: a band of the window color outside the radius, then the border.
+fn card(theme: &Theme, content: impl IntoElement) -> Div {
+    // The band reaches the box's corner while it is wider than radius * (sqrt 2 - 1), 5 px at the 12 px radius.
+    let band = px(8.);
+    let mask = div().absolute().top(-band).left(-band).right(-band).bottom(-band).rounded(theme.radius_lg + band).border_8().border_color(theme.sidebar);
+    let frame = linear::hairline(div().absolute().inset_0().rounded(theme.radius_lg).border_color(theme.border));
+    v_flex().relative().size_full().overflow_hidden().rounded(theme.radius_lg).bg(theme.background).shadow(linear::card_shadow()).child(content).child(mask).child(frame)
 }
 
-/// Linear's inset panel: the window shows the sidebar color around it.
 /// Linear draws no divider at rest; the kit's pill still shows on hover and drag.
 /// shortcut: the pill pops in and out without its transition, since the kit only animates while it renders every state.
 fn divider() -> ResizeHandleRenderer {
@@ -306,10 +560,6 @@ fn divider() -> ResizeHandleRenderer {
     })
 }
 
-fn card(theme: &Theme) -> Div {
-    linear::hairline(v_flex().size_full().overflow_hidden().rounded(theme.radius_lg).border_color(theme.border).bg(theme.background).shadow(linear::card_shadow()))
-}
-
 fn main() {
     let mut bench = None;
     let mut dir = None;
@@ -317,8 +567,10 @@ fn main() {
         match arg.as_str() {
             "--bench-start" => bench = Some(Bench::Start),
             "--bench-frames" => bench = Some(Bench::Frames),
+            "--bench-streams" => bench = Some(Bench::Streams),
+            "--fake-agent" => return fake::run(),
             arg if arg.starts_with('-') => {
-                eprintln!("unknown argument {arg}; expected a directory, --bench-start or --bench-frames");
+                eprintln!("unknown argument {arg}; expected a directory, --bench-start, --bench-frames or --bench-streams");
                 std::process::exit(2);
             }
             arg => dir = Some(arg.to_string()),
@@ -336,14 +588,25 @@ fn main() {
         Some(bench) => bench_store(bench),
         None => PathBuf::from(std::env::var_os("HOME").expect("HOME is set")).join(".agents/app"),
     };
-    let store = match Store::open(&root) {
+    let mut store = match Store::open(&root) {
         Ok(store) => store,
         Err(error) => {
             eprintln!("ade: {error}");
             std::process::exit(1);
         }
     };
-    let latest = store.sessions().into_iter().find(|session| session.cwd == cwd || bench.is_some());
+    let mut cut_off = Vec::new();
+    for mut meta in store.sessions().into_iter().filter(|meta| meta.working) {
+        if store.settings.resume_on_start {
+            cut_off.push(meta);
+        } else {
+            meta.working = false;
+            if let Err(error) = store.save_session(meta) {
+                eprintln!("ade: {error}");
+            }
+        }
+    }
+    let latest = store.sessions().into_iter().find(|session| (session.cwd == cwd && !session.archived) || bench.is_some());
     let warm = latest.is_none() && bench.is_none();
     let meta = latest.unwrap_or_else(|| Session::new_meta(&cwd, session::default_command()));
     let store = Rc::new(RefCell::new(store));
@@ -352,11 +615,15 @@ fn main() {
         gpui_kit::init(cx);
         cx.bind_keys([
             KeyBinding::new("cmd-n", NewSession, None),
+            KeyBinding::new("cmd-b", ToggleSidebar, None),
+            KeyBinding::new("cmd-alt-b", TogglePanel, None),
+            KeyBinding::new("cmd-f", FindInThread, None),
             KeyBinding::new("cmd-shift-a", PickAgent, None),
             KeyBinding::new("cmd-shift-m", PickModel, None),
             KeyBinding::new("cmd-shift-e", PickEffort, None),
             KeyBinding::new("cmd-shift-x", PickMode, None),
         ]);
+        ui::composer::bind_keys(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions { title: Some("ADE".into()), ..TitleBar::title_bar_options() }),
@@ -367,9 +634,15 @@ fn main() {
         gpui_kit::open_window(options, cx, move |window, cx| {
             ui::theme::install(window, cx);
             let ade = cx.new(|cx| Ade::new(store, meta, warm, bench, window, cx));
+            ade.update(cx, |ade, cx| ade.resume(cut_off, cx));
             let closing = ade.downgrade();
             cx.on_app_quit(move |cx| {
-                let _ = closing.update(cx, |ade, cx| ade.session.update(cx, |session, _| session.close()));
+                let _ = closing.update(cx, |ade, cx| {
+                    ade.hide_current(cx);
+                    for session in &ade.sessions {
+                        session.update(cx, |session, _| session.close());
+                    }
+                });
                 async {}
             })
             .detach();
@@ -379,31 +652,43 @@ fn main() {
     });
 }
 
-/// A fresh store; the frame bench's holds one session of `BENCH_ROWS` messages.
+/// A fresh store; the frame bench's holds one session of `BENCH_ROWS` messages, the stream bench's `BENCH_STREAMS`
+/// empty sessions whose agent is this binary's fake one.
 fn bench_store(bench: Bench) -> PathBuf {
     let root = std::env::temp_dir().join(format!("ade-bench-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    if matches!(bench, Bench::Frames) {
-        let mut store = Store::open(&root).expect("a temporary store");
-        let meta = Session::new_meta("/", session::default_command());
-        let (mut log, _) = store.open_session(&meta.id).expect("a temporary session");
-        let records: Vec<Record> = (0..BENCH_ROWS)
-            .map(|i| {
-                let event = if i % 2 == 0 {
-                    Event::User { text: format!("Compile crate {i}"), attachments: Vec::new() }
-                } else {
-                    Event::AgentText { text: format!("{i}: Compiling crate {i} of {BENCH_ROWS} (release)") }
-                };
-                Record { seq: i as u64, at: 0, event }
-            })
-            .collect();
-        log.append(&records).expect("the bench records are written");
-        store.save_session(meta).expect("the bench session is indexed");
+    let mut store = Store::open(&root).expect("a temporary store");
+    match bench {
+        Bench::Start => {}
+        Bench::Frames => {
+            let meta = Session::new_meta("/", session::default_command());
+            let (mut log, _) = store.open_session(&meta.id).expect("a temporary session");
+            let records: Vec<Record> = (0..BENCH_ROWS)
+                .map(|i| {
+                    let event = if i % 2 == 0 {
+                        Event::User { text: format!("Compile crate {i}"), attachments: Vec::new() }
+                    } else {
+                        Event::AgentText { text: format!("{i}: Compiling crate {i} of {BENCH_ROWS} (release)") }
+                    };
+                    Record { seq: i as u64, at: 0, event }
+                })
+                .collect();
+            log.append(&records).expect("the bench records are written");
+            store.save_session(meta).expect("the bench session is indexed");
+        }
+        Bench::Streams => {
+            let exe = std::env::current_exe().expect("the running binary").to_string_lossy().into_owned();
+            let command: Vec<String> = ["env".into(), format!("ADE_FAKE_CHUNKS={BENCH_CHUNKS}"), exe, "--fake-agent".into()].into();
+            for i in 0..BENCH_STREAMS {
+                let meta = SessionMeta { id: format!("stream{i}"), title: format!("Stream {i}"), updated: i as u64, ..Session::new_meta("/", command.clone()) };
+                store.save_session(meta).expect("the bench session is indexed");
+            }
+        }
     }
     root
 }
 
-fn run_bench(bench: Bench, window: &mut Window, cx: &mut App) {
+fn run_bench(bench: Bench, ade: Entity<Ade>, window: &mut Window, cx: &mut App) {
     match bench {
         Bench::Start => println!("{:.1}", ms_since_process_start()),
         Bench::Frames => {
@@ -415,12 +700,81 @@ fn run_bench(bench: Bench, window: &mut Window, cx: &mut App) {
                 window.draw(cx).clear(cx);
                 frames.push(started.elapsed());
             }
-            frames.sort();
-            let ms = |p: usize| frames[(frames.len() - 1) * p / 100].as_secs_f64() * 1000.0;
-            println!("p50 {:.3} ms, p95 {:.3} ms, max {:.3} ms", ms(50), ms(95), ms(100));
+            println!("p50 {:.3} ms, p95 {:.3} ms, max {:.3} ms", percentile(&mut frames, 50), percentile(&mut frames, 95), percentile(&mut frames, 100));
+        }
+        Bench::Streams => {
+            let sessions = ade.update(cx, |ade, cx| {
+                let metas = ade.store.borrow().sessions();
+                metas.into_iter().map(|meta| ade.session_for(meta, cx)).collect::<Vec<_>>()
+            });
+            for session in &sessions {
+                session.update(cx, |session, cx| session.send("go".into(), Vec::new(), cx));
+            }
+            return measure_streams(sessions, Vec::new(), usage().0, window, cx);
         }
     }
     cx.quit();
+}
+
+/// One frame of the stream bench: drawn as retention leaves it, so only what the streams notified renders.
+fn measure_streams(sessions: Vec<Entity<Session>>, mut frames: Vec<Duration>, cpu_at_start: f64, window: &mut Window, cx: &mut App) {
+    let done = sessions.iter().all(|session| {
+        let session = session.read(cx);
+        !session.working() && session.records.iter().any(|record| matches!(record.event, Event::TurnEnd { .. }))
+    });
+    if !done {
+        let started = Instant::now();
+        window.draw(cx).clear(cx);
+        frames.push(started.elapsed());
+        return window.on_next_frame(move |window, cx| measure_streams(sessions, frames, cpu_at_start, window, cx));
+    }
+    let events: usize = sessions.iter().map(|session| session.read(cx).records.len()).sum();
+    println!(
+        "{} frames over {events} events, {:.2} s CPU: p50 {:.3} ms, p95 {:.3} ms, max {:.3} ms; peak RSS {:.1} MB",
+        frames.len(),
+        usage().0 - cpu_at_start,
+        percentile(&mut frames, 50),
+        percentile(&mut frames, 95),
+        percentile(&mut frames, 100),
+        usage().1 as f64 / 1e6
+    );
+    cx.spawn(async move |cx| {
+        let idle = cpu_over(BENCH_IDLE, cx).await;
+        println!("idle: {idle:.3} s CPU per 60 s");
+        cx.update(|cx| {
+            for session in &sessions {
+                session.update(cx, |session, cx| session.send("hold".into(), Vec::new(), cx));
+            }
+            cx.hide();
+        });
+        let hidden = cpu_over(BENCH_IDLE, cx).await;
+        println!("hidden, {} sessions working: {:.3} s CPU per 60 s", sessions.len(), hidden);
+        cx.update(|cx| cx.quit());
+    })
+    .detach();
+}
+
+/// The process's CPU time over `span` after `BENCH_SETTLE`, scaled to 60 s.
+async fn cpu_over(span: Duration, cx: &mut AsyncApp) -> f64 {
+    cx.background_executor().timer(BENCH_SETTLE).await;
+    let before = usage().0;
+    cx.background_executor().timer(span).await;
+    (usage().0 - before) * 60. / span.as_secs_f64()
+}
+
+/// The process's CPU seconds so far and its peak resident bytes.
+fn usage() -> (f64, u64) {
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) }, 0, "getrusage failed");
+    let seconds = |time: libc::timeval| time.tv_sec as f64 + time.tv_usec as f64 / 1e6;
+    // macOS reports ru_maxrss in bytes, Linux in kilobytes.
+    let rss = if cfg!(target_os = "macos") { usage.ru_maxrss as u64 } else { usage.ru_maxrss as u64 * 1024 };
+    (seconds(usage.ru_utime) + seconds(usage.ru_stime), rss)
+}
+
+fn percentile(frames: &mut [Duration], p: usize) -> f64 {
+    frames.sort();
+    frames[(frames.len() - 1) * p / 100].as_secs_f64() * 1000.0
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -430,7 +784,7 @@ fn ms_since_process_start() -> f64 {
 
 #[cfg(target_os = "macos")]
 fn ms_since_process_start() -> f64 {
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::time::{SystemTime, UNIX_EPOCH};
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = size_of::<libc::proc_bsdinfo>() as i32;
     let written = unsafe { libc::proc_pidinfo(std::process::id() as i32, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
@@ -449,7 +803,7 @@ mod tests {
 
     use super::Ade;
     use crate::session::Session;
-    use crate::store::Store;
+    use crate::store::{Section, Store};
 
     #[gpui_kit::test]
     fn clicking_the_title_renames_the_session_and_the_toggles_hide_the_side_panes(cx: &mut TestAppContext) {
@@ -494,5 +848,54 @@ mod tests {
         })
         .unwrap();
         assert_eq!(store.borrow().sessions()[0].title, "Renamed");
+    }
+
+    #[gpui_kit::test]
+    fn sessions_switch_from_the_sidebar_keep_their_drafts_and_a_turn_ended_elsewhere_is_unread(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-sidebar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let first = crate::store::SessionMeta { title: "First".into(), ..Session::new_meta("/", vec!["/nonexistent/agent".into()]) };
+        let second = crate::store::SessionMeta { id: "second".into(), title: "Second".into(), ..first.clone() };
+        store.borrow_mut().save_session(first.clone()).unwrap();
+        store.borrow_mut().save_session(second.clone()).unwrap();
+        let mut ade = None;
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), first.clone(), false, None, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let ade = ade.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let input = ade.read(cx).composer.read(cx).input.clone();
+            input.update(cx, |input, cx| input.set_value("half a thought", window, cx));
+            window.render_frame(cx);
+            window.click("session-second", cx);
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(ade.read(cx).session.read(cx).meta.id, "second");
+            let first = ade.read(cx).sessions[0].clone();
+            assert_eq!(first.read(cx).meta.draft, "half a thought");
+            first.update(cx, |session, cx| session.push(vec![crate::event::Event::TurnStart, crate::event::Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }], cx));
+            assert!(first.read(cx).meta.unread);
+            window.click(gpui_kit::SharedString::from(format!("session-{}", first.read(cx).meta.id)), cx);
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let first = ade.read(cx).sessions[0].clone();
+            assert!(!first.read(cx).meta.unread);
+            assert_eq!(ade.read(cx).composer.read(cx).input.read(cx).value().as_ref(), "half a thought");
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            ade.update(cx, |ade, cx| ade.sidebar.update(cx, |sidebar, cx| sidebar.file("second", Section::Pinned, false, "Pinned", window, cx)));
+        })
+        .unwrap();
+        assert_eq!(store.borrow().session("second").unwrap().section, Section::Pinned);
     }
 }
