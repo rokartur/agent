@@ -7,7 +7,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, Escape, InlineToken, InlineTokenSpan, InputEvent, MoveDown, MoveUp, Paste, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::message_scroller::MessageScrollerState;
@@ -20,6 +20,7 @@ use gpui_kit::component::questionnaire::{
 };
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::speech::{SpeechButton, SpeechEvent, SpeechState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -37,8 +38,25 @@ const NARROW: f32 = 560.;
 /// What one attached image costs in context, roughly: the usual size of an image block in tokens.
 const IMAGE_TOKENS: u64 = 1600;
 
-/// Agents the picker offers when their command is on `PATH`: ACP agents and the command line that starts each.
-const KNOWN_AGENTS: [(&str, &[&str]); 4] = [("agent", &["agent", "acp"]), ("Gemini CLI", &["gemini", "--experimental-acp"]), ("OpenCode", &["opencode", "acp"]), ("Claude Code", &["claude-code-acp"])];
+/// Agents the picker offers when their command is on `PATH`: ACP agents, their mark and the command line that starts each.
+const KNOWN_AGENTS: [(&str, &str, &[&str]); 4] = [
+    ("agent", "brands/agent.svg", &["agent", "acp"]),
+    ("Gemini CLI", "brands/geminicli.svg", &["gemini", "--experimental-acp"]),
+    ("OpenCode", "brands/opencode.svg", &["opencode", "acp"]),
+    ("Claude Code", "brands/claudecode.svg", &["claude-code-acp"]),
+];
+
+/// Provider marks for model names: the first word found in a model's name or id picks its mark.
+const MODEL_MARKS: [(&[&str], &str); 8] = [
+    (&["claude", "opus", "sonnet", "haiku", "anthropic"], "brands/claude.svg"),
+    (&["gpt", "codex", "openai", "o1", "o3", "o4"], "brands/openai.svg"),
+    (&["gemini", "gemma"], "brands/gemini.svg"),
+    (&["grok", "xai"], "brands/grok.svg"),
+    (&["deepseek"], "brands/deepseek.svg"),
+    (&["mistral", "codestral", "devstral", "magistral"], "brands/mistral.svg"),
+    (&["qwen"], "brands/qwen.svg"),
+    (&["kimi", "moonshot"], "brands/kimi.svg"),
+];
 
 pub struct Composer {
     session: Entity<Session>,
@@ -58,6 +76,9 @@ pub struct Composer {
     enter_sends: bool,
     /// The thread is scrolled far up and the editor is not focused: the composer is one line.
     collapsed: bool,
+    /// Dictation into the editor through the system recognizer, and why the last session failed.
+    speech: Entity<SpeechState>,
+    speech_error: Option<String>,
     /// What render shows of the session, copied when it notifies: render reads no session, since a view that reads an
     /// entity is drawn again whenever it changes, and a streaming session changes every frame.
     drawn: Drawn,
@@ -140,6 +161,14 @@ pub fn bind_keys(cx: &mut App) {
 struct Pick {
     value: String,
     name: SharedString,
+    icon: Option<&'static str>,
+}
+
+impl Pick {
+    fn label(&self) -> AnyElement {
+        let Some(icon) = self.icon else { return self.name.clone().into_any_element() };
+        h_flex().gap_1p5().child(Icon::empty().path(icon).small()).child(self.name.clone()).into_any_element()
+    }
 }
 
 impl SearchableListItem for Pick {
@@ -147,6 +176,14 @@ impl SearchableListItem for Pick {
 
     fn title(&self) -> SharedString {
         self.name.clone()
+    }
+
+    fn display_title(&self) -> Option<AnyElement> {
+        self.icon.map(|_| self.label())
+    }
+
+    fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.label()
     }
 
     fn value(&self) -> &String {
@@ -158,13 +195,16 @@ impl Composer {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Composer>) -> Composer {
         let draft = session.read(cx).meta.draft.clone();
         let enter_sends = session.read(cx).enter_sends();
-        let input = cx.new(|cx| {
-            TextareaState::new(window, cx).auto_grow(1, 12).submit_on_enter(enter_sends).placeholder("Ask the agent. @ adds a file or a model, / runs a command, $ a skill.").default_value(draft)
-        });
+        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 12).submit_on_enter(enter_sends).placeholder("Ask anything. @ files, $ skills, / commands").default_value(draft));
         let command = session.read(cx).meta.command.clone();
-        let agents: Vec<Pick> = KNOWN_AGENTS.iter().filter(|(_, command)| on_path(command[0])).map(|(name, command)| Pick { value: command.join(" "), name: SharedString::new_static(name) }).collect();
+        let agents: Vec<Pick> = KNOWN_AGENTS
+            .iter()
+            .filter(|(_, _, command)| on_path(command[0]))
+            .map(|(name, icon, command)| Pick { value: command.join(" "), name: SharedString::new_static(name), icon: Some(icon) })
+            .collect();
         let selected = agents.iter().position(|pick| pick.value == command.join(" ")).map(|row| IndexPath::default().row(row));
         let agents = cx.new(|cx| SelectState::new(SearchableVec::new(agents), selected, window, cx));
+        let speech = cx.new(SpeechState::new);
         let subscriptions = vec![
             cx.subscribe_in(&input, window, Composer::on_input),
             cx.subscribe(&agents, |_, _, event: &SelectEvent<SearchableVec<Pick>>, cx| {
@@ -173,6 +213,7 @@ impl Composer {
                 }
             }),
             cx.observe_in(&session, window, |this, _, window, cx| this.sync(window, cx)),
+            cx.subscribe_in(&speech, window, Composer::on_speech),
         ];
         let drawn = Drawn::of(session.read(cx), session.read(cx).needs_you().cloned());
         let mut composer = Composer {
@@ -189,6 +230,8 @@ impl Composer {
             width: Rc::new(Cell::new(px(f32::MAX))),
             enter_sends,
             collapsed: false,
+            speech,
+            speech_error: None,
             drawn,
             _subscriptions: subscriptions,
         };
@@ -228,7 +271,11 @@ impl Composer {
     }
 
     fn picker(&self, option: ConfigOption, window: &mut Window, cx: &mut Context<Composer>) -> (ConfigOption, Entity<SelectState<SearchableVec<Pick>>>) {
-        let picks: Vec<Pick> = option.choices.iter().map(|choice| Pick { value: choice.value.clone(), name: choice.name.clone().into() }).collect();
+        let picks: Vec<Pick> = option
+            .choices
+            .iter()
+            .map(|choice| Pick { value: choice.value.clone(), name: choice.name.clone().into(), icon: if option.category == "model" { model_mark(&choice.name, &choice.value) } else { None } })
+            .collect();
         let selected = picks.iter().position(|pick| pick.value == option.current).map(|row| IndexPath::default().row(row));
         let state = cx.new(|cx| SelectState::new(SearchableVec::new(picks), selected, window, cx).searchable(option.choices.len() > 8));
         let id = option.id.clone();
@@ -263,6 +310,19 @@ impl Composer {
             InputEvent::PressEnter { secondary: true, .. } => self.interrupt(window, cx),
             _ => {}
         }
+    }
+
+    fn on_speech(&mut self, _: &Entity<SpeechState>, event: &SpeechEvent, window: &mut Window, cx: &mut Context<Composer>) {
+        match event {
+            SpeechEvent::Started => self.speech_error = None,
+            SpeechEvent::Final(text) if !text.is_empty() => self.input.update(cx, |input, cx| {
+                input.replace(format!("{text} "), window, cx);
+                input.focus(window, cx);
+            }),
+            SpeechEvent::Error(error) => self.speech_error = Some(error.to_string()),
+            _ => return,
+        }
+        cx.notify();
     }
 
     /// While a turn runs it ends the turn and sends the prompt; otherwise it sends and moves on to the next session.
@@ -587,6 +647,9 @@ impl Composer {
             let text = format!("This prompt is about {} tokens; {} are left in the context window.", thousands(prompt), thousands(size.saturating_sub(used)));
             banners.push(banner().text_color(theme.warning).child(Icon::new(IconName::TriangleAlert).small()).child(text).into_any_element());
         }
+        if let Some(error) = &self.speech_error {
+            banners.push(banner().text_color(theme.warning).child(Icon::new(IconName::TriangleAlert).small()).child(format!("Dictation stopped: {error}")).into_any_element());
+        }
         if starting {
             banners.push(banner().text_color(theme.muted_foreground).child(Spinner::new().xsmall()).child("Starting the agent").into_any_element());
         }
@@ -688,7 +751,7 @@ impl Render for Composer {
                 }),
             )
         });
-        let attachments = h_flex().gap_1p5().flex_wrap().px_2p5().pt_2p5().children(self.attachments.iter().enumerate().map(|(ix, path)| {
+        let attachments = h_flex().gap_1p5().flex_wrap().px_4().pt_3().children(self.attachments.iter().enumerate().map(|(ix, path)| {
             let name = std::path::Path::new(path).file_name().unwrap_or_default().to_string_lossy().into_owned();
             let thumbnail = image_mime(path).map(|_| img(PathBuf::from(path)).size(px(20.)).rounded(px(10.)).object_fit(ObjectFit::Cover));
             let remove = Button::new(("remove-attachment", ix)).xsmall().ghost().rounded(px(10.)).icon(IconName::Close).accessibility_label(format!("Remove {name}"));
@@ -736,20 +799,24 @@ impl Render for Composer {
                     .children(last_tokens.filter(|tokens| tokens.cached > 0).map(|tokens| line("Cache read", format!("{} tokens", tokens.cached))))
             })
         });
+        let primary = ButtonCustomVariant::new(cx).foreground(theme.background).hover(theme.foreground.opacity(0.85)).active(theme.foreground.opacity(0.75));
         let action = if working {
             Button::new("stop")
-                .bg(theme.secondary_hover)
-                .rounded(CONTROL_SMALL / 2.)
-                .with_size(CONTROL_SMALL)
+                .custom(primary)
+                .bg(theme.foreground)
+                .rounded_full()
+                .with_size(CONTROL)
                 .icon(IconName::Square)
                 .accessibility_label("Stop")
                 .on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.stop(cx))))
                 .into_any_element()
         } else {
+            let empty = self.attachments.is_empty() && self.input.read(cx).value().trim().is_empty();
             Button::new("send")
-                .bg(theme.secondary_hover)
-                .rounded(CONTROL_SMALL / 2.)
-                .with_size(CONTROL_SMALL)
+                .custom(primary)
+                .bg(if empty { theme.muted_foreground } else { theme.foreground })
+                .rounded_full()
+                .with_size(CONTROL)
                 .icon(IconName::ArrowUp)
                 .accessibility_label("Send")
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -759,16 +826,21 @@ impl Render for Composer {
         };
         let send_menu = self.render_send_menu(working, cx);
         let narrow = self.width.get() < px(NARROW);
-        let pickers: Vec<(String, String, PickerState)> = self.pickers.iter().map(|(option, state)| (option.id.clone(), option.name.clone(), state.clone())).collect();
+        let pickers: Vec<(String, String, bool, PickerState)> =
+            self.pickers.iter().map(|(option, state)| (option.id.clone(), option.name.clone(), matches!(option.category.as_str(), "model" | "thought_level"), state.clone())).collect();
         let agents = self.agents.clone();
-        let controls = move |width: Pixels| {
+        // Left of the footer: agent and mode; right: model and effort, as Zeron lays them out.
+        let controls = move |width: Length| {
             // Select fills its parent's height and draws its field at the top, so a row taller than the field misaligns it.
-            let agent = div().h_6().child(Select::new(&agents).id("picker-agent").small().w(width).appearance(false).disabled(agent_fixed).placeholder("Agent"));
-            let pickers = pickers
-                .iter()
-                .map(move |(id, name, state)| div().h_6().child(Select::new(state).id(SharedString::from(format!("picker-{id}"))).small().w(width).appearance(false).title_prefix(format!("{name}: "))))
-                .collect::<Vec<_>>();
-            (agent, pickers)
+            let agent = div().h_6().child(Select::new(&agents).id("picker-agent").small().w(width).menu_width(px(240.)).appearance(false).disabled(agent_fixed).placeholder("Agent"));
+            let mut left = vec![agent];
+            let mut right = Vec::new();
+            for (id, name, model, state) in &pickers {
+                let select =
+                    div().h_6().child(Select::new(state).id(SharedString::from(format!("picker-{id}"))).small().w(width).menu_width(px(240.)).appearance(false).title_prefix(format!("{name}: ")));
+                if *model { right.push(select) } else { left.push(select) }
+            }
+            (left, right)
         };
         let width = self.width.clone();
         let measure = canvas(
@@ -782,46 +854,55 @@ impl Render for Composer {
         .absolute()
         .size_full();
         let focused = self.input.read(cx).focus_handle(cx).contains_focused(window, cx);
+        // Zeron insets the controls so their circles sit concentric with the 26 px corner: 26 - 1 - 28 / 2.
+        let inset = px(11.);
         let toolbar = h_flex()
             .relative()
             .gap_2()
-            .px_2()
-            .pt_1()
-            .pb_2()
+            .px(inset)
+            .pb(inset)
             .child(measure)
             .child(
                 Button::new("attach")
                     .ghost()
-                    .rounded(CONTROL_SMALL / 2.)
-                    .with_size(CONTROL_SMALL)
+                    .bg(theme.secondary_hover)
+                    .rounded_full()
+                    .with_size(CONTROL)
                     .icon(IconName::Plus)
                     .accessibility_label("Attach files")
                     .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
             )
-            .map(|this| {
-                if !narrow {
-                    let (agent, pickers) = controls(px(150.));
-                    return this.child(agent).children(pickers);
-                }
-                let trigger = Button::new("options").ghost().rounded(CONTROL_SMALL / 2.).with_size(CONTROL_SMALL).icon(IconName::Settings2).accessibility_label("Agent, model and mode");
-                this.child(Popover::new("folded-pickers").anchor(Anchor::BottomLeft).trigger(trigger).content(move |_, _, _| {
-                    let (agent, pickers) = controls(px(220.));
-                    v_flex().gap_1().child(agent).children(pickers)
-                }))
-            })
             .child(div().flex_1())
-            .children(meter)
+            .child(SpeechButton::new(&self.speech).rounded_full().with_size(CONTROL))
             .child(send_menu)
             .child(action);
-        let form = linear::hairline(v_flex())
-            .rounded(px(7.))
+        let footer = h_flex()
+            .h_6()
+            .gap_1()
+            .px(px(10.))
+            .text_color(theme.muted_foreground)
+            .map(|this| {
+                if !narrow {
+                    let (left, right) = controls(Length::Auto);
+                    return this.children(left).child(div().flex_1()).children(right);
+                }
+                let trigger = Button::new("options").ghost().rounded_full().with_size(CONTROL_SMALL).icon(IconName::Settings2).accessibility_label("Agent, model and mode");
+                this.child(Popover::new("folded-pickers").anchor(Anchor::BottomLeft).trigger(trigger).content(move |_, _, _| {
+                    let (left, right) = controls(px(220.).into());
+                    v_flex().gap_1().children(left).children(right)
+                }))
+                .child(div().flex_1())
+            })
+            .children(meter);
+        let field = linear::hairline(v_flex())
+            .rounded(px(26.))
             .shadow(linear::card_shadow())
-            .border_color(if focused { theme.ring } else { theme.border })
-            .hover(|this| this.border_color(theme.input))
+            .border_color(theme.border)
             .bg(theme.secondary)
             .when(!self.attachments.is_empty(), |this| this.child(attachments))
-            .child(div().px(px(10.)).pt_2().pb_1().text_size(TEXT).child(Textarea::new(&self.input).appearance(false)))
+            .child(div().px_4().pt_4().pb_1().text_size(TEXT).child(Textarea::new(&self.input).appearance(false)))
             .child(toolbar);
+        let form = v_flex().gap_2().child(field).child(footer);
         let body = if archived {
             let unarchive = Button::new("unarchive")
                 .small()
@@ -844,7 +925,7 @@ impl Render for Composer {
                 .into_any_element()
         } else if self.collapsed && !focused && needs_you.is_none() {
             let draft = self.input.read(cx).value().lines().next().unwrap_or_default().to_string();
-            let preview = if draft.is_empty() { "Ask the agent".to_string() } else { draft };
+            let preview = if draft.is_empty() { "Ask anything".to_string() } else { draft };
             h_flex()
                 .id("collapsed-composer")
                 .test_support()
@@ -945,6 +1026,12 @@ fn without_model_chips(text: &str, chips: &[InlineTokenSpan]) -> String {
 }
 
 /// The version in `agent --version` output such as `agent 0.1.121`: its last word, when that starts with a digit.
+fn model_mark(name: &str, value: &str) -> Option<&'static str> {
+    let text = format!("{name} {value}").to_lowercase();
+    let words: Vec<&str> = text.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+    MODEL_MARKS.iter().find(|(names, _)| names.iter().any(|mark| words.iter().any(|word| word.starts_with(mark)))).map(|(_, icon)| *icon)
+}
+
 fn installed_version(output: &str) -> Option<String> {
     let word = output.split_whitespace().last()?.trim_start_matches('v');
     word.starts_with(|c: char| c.is_ascii_digit()).then(|| word.to_string())
@@ -1104,6 +1191,15 @@ mod tests {
         assert_eq!(installed_version("usage: agent [command]"), None);
         assert!(newer("0.1.122", "0.1.121") && newer("0.10.0", "0.9.9"));
         assert!(!newer("0.1.103", "0.1.121") && !newer("0.1.121", "0.1.121"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_model_gets_its_provider_mark_from_its_name_or_id() {
+        assert_eq!(model_mark("Sonnet 4.5", "claude-sonnet-4-5"), Some("brands/claude.svg"));
+        assert_eq!(model_mark("GPT-5 Codex", "gpt-5-codex"), Some("brands/openai.svg"));
+        assert_eq!(model_mark("o3", "openai/o3"), Some("brands/openai.svg"));
+        assert_eq!(model_mark("Default", "google/gemini-2.5-pro"), Some("brands/gemini.svg"));
+        assert_eq!(model_mark("Auto", "auto"), None);
     }
 
     #[::core::prelude::v1::test]

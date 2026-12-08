@@ -62,6 +62,8 @@ struct Ade {
     /// view that reads an entity is drawn again whenever it changes, and a streaming session changes every frame.
     agent: SharedString,
     project: SharedString,
+    /// The shown thread has no rows yet: the composer sits in the middle of the card, as in T3 Code and Zeron.
+    fresh: bool,
     /// The title being edited in place, when it is.
     renaming: Option<(Entity<InputState>, Subscription)>,
     show_sidebar: bool,
@@ -95,6 +97,7 @@ impl Ade {
             title,
             agent: SharedString::default(),
             project: SharedString::default(),
+            fresh: true,
             renaming: None,
             show_sidebar: true,
             show_panel: true,
@@ -155,6 +158,7 @@ impl Ade {
         self.title = ui::sidebar::title(meta).into();
         self.agent = meta.command.first().map_or("agent", |program| program.rsplit('/').next().unwrap_or(program)).to_string().into();
         self.project = meta.cwd.rsplit('/').find(|part| !part.is_empty()).unwrap_or("/").to_string().into();
+        self.fresh = self.thread.read(cx).rows.is_empty();
         window.set_window_title(&format!("{} - ADE", self.title));
         (self.branch, self.pr) = (None, None);
         if self.bench.is_none() {
@@ -446,7 +450,13 @@ impl Render for Ade {
             .bg(theme.background.opacity(0.9))
             .text_sm()
             .child("Drop files to attach them");
-        let center = card(theme, v_flex().size_full().child(div().flex_1().min_h_0().child(self.thread.clone())).child(self.composer.clone()))
+        let body = if self.fresh {
+            let heading = div().text_xl().font_semibold().child(format!("New session in {}", self.project));
+            v_flex().size_full().justify_center().gap_4().child(h_flex().justify_center().child(heading)).child(self.composer.clone())
+        } else {
+            v_flex().size_full().child(div().flex_1().min_h_0().child(self.thread.clone())).child(self.composer.clone())
+        };
+        let center = card(theme, body)
             .group("center")
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.composer.update(cx, |composer, cx| composer.attach(paths.paths(), cx))))
             .child(drop_overlay);
@@ -501,6 +511,10 @@ fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Win
     let thread_events = cx.subscribe_in(&thread, window, |this, _, event: &ThreadEvent, window, cx| match event {
         ThreadEvent::Draft(text) => this.composer.update(cx, |composer, cx| composer.set_draft(text.clone(), window, cx)),
         ThreadEvent::OpenSession(id) => this.open_id(id, window, cx),
+        ThreadEvent::Started => {
+            this.fresh = false;
+            cx.notify();
+        }
     });
     let retitle = cx.observe_in(session, window, |this, session, window, cx| {
         let title: SharedString = ui::sidebar::title(&session.read(cx).meta).into();
@@ -897,5 +911,29 @@ mod tests {
         })
         .unwrap();
         assert_eq!(store.borrow().session("second").unwrap().section, Section::Pinned);
+    }
+
+    #[gpui_kit::test]
+    fn the_composer_of_an_empty_session_sits_in_the_middle_until_the_first_prompt(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-fresh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta("/", vec!["/nonexistent/agent".into()]);
+        let mut ade = None;
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), meta.clone(), false, None, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let ade = ade.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(ade.read(cx).fresh);
+            let session = ade.read(cx).session.clone();
+            session.update(cx, |session, cx| session.push(vec![crate::event::Event::User { text: "hi".into(), attachments: Vec::new() }], cx));
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, _, cx| assert!(!ade.read(cx).fresh)).unwrap();
     }
 }

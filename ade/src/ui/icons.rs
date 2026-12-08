@@ -1,5 +1,7 @@
 //! Iconly icons (Light, regular) under the kit's Lucide paths, so kit components draw them too.
 //! Chosen with the Iconly MCP server; the panel-right and panel-bottom icons are Iconly's sidebar icons mirrored or turned.
+//! Agent and model provider marks under `brands/` come from lobehub/lobe-icons 1.107 (MIT, `assets/brands/LICENSE`);
+//! `brands/agent.svg` is this project's own mark from `site/favicon.svg`.
 
 use std::borrow::Cow;
 
@@ -8,6 +10,18 @@ use gpui_kit::{AssetSource, Result, SharedString};
 pub struct Icons;
 
 const ICONS: &[(&str, &[u8])] = &[
+    ("brands/agent.svg", include_bytes!("../../assets/brands/agent.svg")),
+    ("brands/claude.svg", include_bytes!("../../assets/brands/claude.svg")),
+    ("brands/claudecode.svg", include_bytes!("../../assets/brands/claudecode.svg")),
+    ("brands/deepseek.svg", include_bytes!("../../assets/brands/deepseek.svg")),
+    ("brands/gemini.svg", include_bytes!("../../assets/brands/gemini.svg")),
+    ("brands/geminicli.svg", include_bytes!("../../assets/brands/geminicli.svg")),
+    ("brands/grok.svg", include_bytes!("../../assets/brands/grok.svg")),
+    ("brands/kimi.svg", include_bytes!("../../assets/brands/kimi.svg")),
+    ("brands/mistral.svg", include_bytes!("../../assets/brands/mistral.svg")),
+    ("brands/openai.svg", include_bytes!("../../assets/brands/openai.svg")),
+    ("brands/opencode.svg", include_bytes!("../../assets/brands/opencode.svg")),
+    ("brands/qwen.svg", include_bytes!("../../assets/brands/qwen.svg")),
     ("icons/a-large-small.svg", include_bytes!("../../assets/icons/a-large-small.svg")),
     ("icons/arrow-down.svg", include_bytes!("../../assets/icons/arrow-down.svg")),
     ("icons/arrow-left.svg", include_bytes!("../../assets/icons/arrow-left.svg")),

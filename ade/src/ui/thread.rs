@@ -54,6 +54,8 @@ actions!(thread, [FindInThread]);
 pub enum ThreadEvent {
     Draft(String),
     OpenSession(String),
+    /// The first row arrived: the window moves the composer from the middle to the bottom.
+    Started,
 }
 
 impl EventEmitter<ThreadEvent> for ThreadView {}
@@ -160,7 +162,7 @@ impl ThreadView {
         let appended = cx.subscribe_in(&session, window, |this, session, Appended(range), window, cx| {
             let events: Vec<(u64, Event)> = session.read(cx).records[range.clone()].iter().map(|record| (record.at, record.event.clone())).collect();
             let before = this.rows.len();
-            // The hero and the minimap change only with the first row and with each prompt.
+            // The minimap changes only with the first row and with each prompt.
             if before == 0 || events.iter().any(|(_, event)| matches!(event, Event::User { .. })) {
                 cx.notify();
             }
@@ -171,6 +173,9 @@ impl ThreadView {
             let start = this.changed_from.min(before);
             let count = this.rows.len() - start;
             this.scroller.update(cx, |scroller, cx| scroller.splice(start..before, count, cx));
+            if before == 0 && !this.rows.is_empty() {
+                cx.emit(ThreadEvent::Started);
+            }
             if this.backlog.is_some() && !this.revealing {
                 this.revealing = true;
                 cx.on_next_frame(window, |this, window, cx| this.reveal(window, cx));
@@ -859,21 +864,6 @@ impl Render for ThreadView {
         let lightbox = self.lightbox.clone().map(|(image, actual)| self.render_lightbox(image, actual, window, cx));
         let find = self.render_find(cx);
         let minimap = self.render_minimap(cx);
-        let hero = self.rows.is_empty().then(|| {
-            let cwd = self.session.read(cx).meta.cwd.clone();
-            let project = cwd.rsplit('/').find(|part| !part.is_empty()).unwrap_or("/").to_string();
-            let muted = cx.theme().muted_foreground;
-            v_flex()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .gap_1()
-                .child(div().text_xl().font_semibold().child(format!("New session in {project}")))
-                .child(div().text_sm().text_color(muted).child("Ask the agent below. @ adds a file, / runs a command, $ a skill."))
-        });
         div()
             .relative()
             .size_full()
@@ -903,7 +893,6 @@ impl Render for ThreadView {
                 .with_jump_button_label("Scroll to bottom")
                 .size_full(),
             )
-            .children(hero)
             .children(minimap)
             .children(find)
             .children(lightbox)
