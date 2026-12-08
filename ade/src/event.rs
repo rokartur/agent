@@ -1,0 +1,306 @@
+//! The one event model: what an adapter reads from its agent, what the store keeps, what the thread view draws.
+//! The variants follow ACP's `session/update` kinds. Every field has a serde default so an older log still reads.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    /// The prompt the user sent, with the paths of its attachments.
+    User {
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        attachments: Vec<String>,
+    },
+    AgentText {
+        #[serde(default)]
+        text: String,
+    },
+    AgentImage {
+        #[serde(default)]
+        mime: String,
+        #[serde(default)]
+        data: String,
+    },
+    Thought {
+        #[serde(default)]
+        text: String,
+    },
+    ToolCall {
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        kind: String,
+        #[serde(default)]
+        status: String,
+        #[serde(default)]
+        input: Value,
+        #[serde(default)]
+        content: Vec<Value>,
+    },
+    /// Only the fields the agent sent; the thread view merges it into its call.
+    ToolUpdate {
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        status: Option<String>,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        content: Option<Vec<Value>>,
+        #[serde(default)]
+        output: Option<Value>,
+    },
+    Plan {
+        #[serde(default)]
+        entries: Vec<PlanEntry>,
+    },
+    /// `session/request_permission`; `request` is the JSON-RPC id to answer.
+    Permission {
+        #[serde(default)]
+        request: Value,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        options: Vec<PermissionOption>,
+        /// ACP's `toolCall`: what the approval row shows, its command or its diff.
+        #[serde(default)]
+        tool: Value,
+    },
+    /// `elicitation/create` in form mode: the agent's question with a JSON schema of its fields.
+    Question {
+        #[serde(default)]
+        request: Value,
+        #[serde(default)]
+        message: String,
+        #[serde(default)]
+        schema: Value,
+    },
+    /// The answer to a Permission or Question with the same `request`; Null when it was cancelled.
+    Answered {
+        #[serde(default)]
+        request: Value,
+        #[serde(default)]
+        answer: Value,
+    },
+    Usage {
+        #[serde(default)]
+        used: u64,
+        #[serde(default)]
+        size: u64,
+        /// The session's cost so far in dollars, when the agent prices its requests.
+        #[serde(default)]
+        cost: Option<f64>,
+    },
+    Commands {
+        #[serde(default)]
+        commands: Vec<Command>,
+    },
+    /// The agent's pickers: its modes and its select config options, each as the full list.
+    Config {
+        #[serde(default)]
+        options: Vec<ConfigOption>,
+    },
+    Title {
+        #[serde(default)]
+        title: String,
+    },
+    Notice {
+        #[serde(default)]
+        text: String,
+    },
+    /// The agent compacted the conversation to fit its context window.
+    Compacted,
+    Error {
+        #[serde(default)]
+        text: String,
+    },
+    /// The agent's own id for the session, which a later start resumes.
+    Started {
+        #[serde(default)]
+        agent_session: String,
+        /// The agent resumed a session it ran before, rather than starting a new one.
+        #[serde(default)]
+        resumed: bool,
+        /// `agentInfo.version` from initialize.
+        #[serde(default)]
+        version: String,
+    },
+    TurnStart,
+    /// `stop_reason` is ACP's, or `aborted` for a turn a crash left open.
+    TurnEnd {
+        #[serde(default)]
+        stop_reason: String,
+        /// The turn's tokens, when the agent reports them in its prompt answer.
+        #[serde(default)]
+        tokens: Option<Tokens>,
+    },
+}
+
+/// ACP's `usage` of a prompt answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Tokens {
+    #[serde(default)]
+    pub input: u64,
+    #[serde(default)]
+    pub output: u64,
+    #[serde(default)]
+    pub cached: u64,
+    #[serde(default)]
+    pub total: u64,
+}
+
+impl Tokens {
+    /// Every token the model read: new input, cache reads and cache writes, which `total` counts and `input` does not.
+    pub fn read(&self) -> u64 {
+        self.total.saturating_sub(self.output).max(self.input + self.cached)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlanEntry {
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PermissionOption {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Command {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ConfigOption {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// ACP's category: `mode`, `model`, `thought_level`, or empty.
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub current: String,
+    #[serde(default)]
+    pub choices: Vec<Choice>,
+    /// Built from the agent's session modes, so it is set with `session/set_mode`.
+    #[serde(default)]
+    pub via_mode: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Choice {
+    #[serde(default)]
+    pub value: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// One line of a session log.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Record {
+    #[serde(default)]
+    pub seq: u64,
+    /// Milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub at: u64,
+    pub event: Event,
+}
+
+const TOOL_LIMIT: usize = 64 << 10;
+const ITEM_LIMIT: usize = 256 << 10;
+const WHOLE_STRING: usize = 1 << 10;
+
+/// Mechanic 4: a tool call fits in 64 KiB and any other event in 256 KiB once stored. The longest strings are cut
+/// first, never below 1 KiB, each ending in a `…[truncated 12.3 MB]` marker.
+pub fn bound(event: Event) -> Event {
+    let limit = if matches!(event, Event::ToolCall { .. } | Event::ToolUpdate { .. } | Event::Permission { .. }) { TOOL_LIMIT } else { ITEM_LIMIT };
+    let mut value = serde_json::to_value(&event).expect("an Event serializes");
+    let mut size = serde_json::to_vec(&value).expect("a Value serializes").len();
+    if size <= limit {
+        return event;
+    }
+    while size > limit {
+        let Some(longest) = longest_string(&mut value).filter(|text| text.len() > WHOLE_STRING) else { break };
+        let excess = size - limit;
+        let removed = (excess + 64).min(longest.len() - WHOLE_STRING);
+        let keep = floor_char_boundary(longest, longest.len() - removed);
+        let marker = format!("…[truncated {:.1} MB]", (longest.len() - keep) as f64 / 1e6);
+        longest.truncate(keep);
+        longest.push_str(&marker);
+        size = serde_json::to_vec(&value).expect("a Value serializes").len();
+    }
+    serde_json::from_value(value).expect("a bounded Event still deserializes")
+}
+
+fn longest_string(value: &mut Value) -> Option<&mut String> {
+    match value {
+        Value::String(text) => Some(text),
+        Value::Array(items) => items.iter_mut().filter_map(longest_string).max_by_key(|text| text.len()),
+        Value::Object(fields) => fields.values_mut().filter_map(longest_string).max_by_key(|text| text.len()),
+        _ => None,
+    }
+}
+
+fn floor_char_boundary(text: &str, mut index: usize) -> usize {
+    while !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_tool_call_of_one_megabyte_is_stored_in_64_kib_with_a_marker() {
+        let output = "x".repeat(1 << 20);
+        let call = Event::ToolCall {
+            id: "t1".into(),
+            title: "Bash ls".into(),
+            kind: "execute".into(),
+            status: "completed".into(),
+            input: json!({"command": "ls"}),
+            content: vec![json!({"type": "content", "content": {"type": "text", "text": output}})],
+        };
+        let stored = bound(call);
+        let bytes = serde_json::to_vec(&stored).unwrap();
+        assert!(bytes.len() <= TOOL_LIMIT, "{} bytes", bytes.len());
+        let Event::ToolCall { content, title, .. } = stored else { panic!("still a tool call") };
+        assert_eq!(title, "Bash ls");
+        assert!(content[0]["content"]["text"].as_str().unwrap().ends_with("…[truncated 1.0 MB]"));
+    }
+
+    #[test]
+    fn strings_up_to_one_kib_stay_whole() {
+        let fields: Vec<String> = (0..400).map(|i| format!("{i:01024}")).collect();
+        let stored = bound(Event::ToolCall { id: "t".into(), title: String::new(), kind: String::new(), status: String::new(), input: json!(fields), content: Vec::new() });
+        let Event::ToolCall { input, .. } = stored else { panic!() };
+        assert!(input.as_array().unwrap().iter().all(|field| field.as_str().unwrap().len() == 1024));
+    }
+
+    #[test]
+    fn a_small_event_is_kept_as_it_is() {
+        let text = Event::AgentText { text: "hi".into() };
+        assert_eq!(bound(text.clone()), text);
+    }
+}
