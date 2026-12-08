@@ -1,9 +1,11 @@
 mod agents;
 mod event;
 mod fake;
+mod link;
 mod session;
 mod store;
 mod ui;
+mod update;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -15,8 +17,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _, Theme, TitleBar, h_flex, h_resizable, resizable_panel, resize_handle_appearance, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _, Theme, TitleBar, WindowExt as _, h_flex, h_resizable, resizable_panel, resize_handle_appearance, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -68,6 +71,10 @@ struct Ade {
     renaming: Option<(Entity<InputState>, Subscription)>,
     show_sidebar: bool,
     show_panel: bool,
+    /// The first-run pane, with the agents found on `PATH`: shown in place of the thread until a folder is picked.
+    welcome: Option<Vec<(&'static str, Vec<String>)>>,
+    /// A downloaded release: its version and the unpacked app, put in place on a click on the update pill.
+    update: Option<(String, PathBuf)>,
     /// The session directory's git branch and the pull request open from it, read once in the background.
     branch: Option<String>,
     pr: Option<(u64, String)>,
@@ -101,6 +108,8 @@ impl Ade {
             renaming: None,
             show_sidebar: true,
             show_panel: true,
+            welcome: None,
+            update: None,
             branch: None,
             pr: None,
             _shown: shown,
@@ -174,6 +183,7 @@ impl Ade {
 
     /// A new session in `cwd` running `command`, saved at once so the sidebar lists it.
     fn open_new(&mut self, cwd: &str, command: Vec<String>, window: &mut Window, cx: &mut Context<Ade>) {
+        self.welcome = None;
         let meta = Session::new_meta(cwd, command);
         if let Err(error) = self.store.borrow_mut().save_session(meta.clone()) {
             eprintln!("ade: {error}");
@@ -186,6 +196,58 @@ impl Ade {
     fn new_session(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
         let meta = self.session.read(cx).meta.clone();
         self.open_new(&meta.cwd, meta.command, window, cx);
+    }
+
+    /// A prompt link: a new session like `mod+n` opens, holding `draft` unsent.
+    fn open_link(&mut self, draft: String, window: &mut Window, cx: &mut Context<Ade>) {
+        self.new_session(window, cx);
+        self.composer.update(cx, |composer, cx| composer.set_draft(draft, window, cx));
+        window.activate_window();
+    }
+
+    /// The first-run pane's button: a folder picker, then a session there running `command`.
+    fn pick_folder(&mut self, command: Vec<String>, window: &mut Window, cx: &mut Context<Ade>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Start here".into()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Some(dir) = paths.first() else { return };
+            let _ = this.update_in(cx, |this, window, cx| this.open_new(&dir.to_string_lossy(), command, window, cx));
+        })
+        .detach();
+    }
+
+    /// Checks for a newer release off the UI thread and downloads it; the pill shows once it is unpacked.
+    fn fetch_update(&mut self, app: PathBuf, cx: &mut Context<Ade>) {
+        let fetch = cx.background_spawn(async move {
+            let Some(release) = update::check()? else { return Ok(None) };
+            update::download(&release, &app).map(|staged| Some((release.version, staged)))
+        });
+        cx.spawn(async move |this, cx| match fetch.await {
+            Ok(staged) => {
+                let _ = this.update(cx, |this, cx| {
+                    this.update = staged;
+                    cx.notify();
+                });
+            }
+            Err(error) => eprintln!("ade: update: {error}"),
+        })
+        .detach();
+    }
+
+    /// The update pill's click: the downloaded app goes in place of this one when its signature checks out, then the app restarts.
+    fn install_update(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        let (Some((_, staged)), Some(app)) = (self.update.take(), update::bundle()) else { return };
+        cx.notify();
+        let install = cx.background_spawn(async move {
+            let installed = update::install(&staged, &app, update::CURRENT, update::REQUIREMENT);
+            let _ = std::fs::remove_dir_all(staged.parent().expect("the update directory"));
+            installed
+        });
+        cx.spawn_in(window, async move |_, cx| match install.await {
+            Ok(()) => cx.update(|_, cx| cx.restart()).unwrap_or_default(),
+            Err(error) => cx.update(|window, cx| window.push_notification(Notification::error(error), cx)).unwrap_or_default(),
+        })
+        .detach();
     }
 
     /// After a send with `mod+enter`: the next session that needs the user, else the next one in the sidebar.
@@ -437,6 +499,7 @@ impl Render for Ade {
         }
 
         let title_bar = self.render_title_bar(cx);
+        let welcome = self.welcome.as_ref().map(|agents| welcome(agents, cx));
         let theme = cx.theme();
         let drop_overlay = div()
             .absolute()
@@ -452,7 +515,9 @@ impl Render for Ade {
             .bg(theme.background.opacity(0.9))
             .text_sm()
             .child("Drop files to attach them");
-        let body = if self.fresh {
+        let body = if let Some(welcome) = welcome {
+            welcome
+        } else if self.fresh {
             let heading = div().text_xl().font_semibold().child(format!("New session in {}", self.project));
             v_flex().size_full().justify_center().gap_4().child(h_flex().justify_center().child(heading)).child(self.composer.clone())
         } else {
@@ -464,6 +529,17 @@ impl Render for Ade {
             .child(drop_overlay);
         let diff = card(theme, div().p_3().child(Label::new("Diff").text_size(TEXT).text_color(theme.muted_foreground)));
         let panes = format!("panes-{}-{}", self.show_sidebar, self.show_panel);
+        let update_pill = self.update.as_ref().map(|(version, _)| {
+            div().p_2().child(
+                Button::new("update")
+                    .small()
+                    .w_full()
+                    .primary()
+                    .icon(IconName::ArrowUp)
+                    .label(format!("Restart to update to {version}"))
+                    .on_click(cx.listener(|this, _, window, cx| this.install_update(window, cx))),
+            )
+        });
         v_flex()
             .size_full()
             .bg(theme.sidebar)
@@ -481,7 +557,7 @@ impl Render for Ade {
                     // Each pane holds half of the 8 px gap, so a handle sits in the middle of it, clear of both cards.
                     h_resizable(SharedString::from(panes))
                         .with_handle_appearance(divider())
-                        .when(self.show_sidebar, |this| this.child(resizable_panel().size(SIDEBAR_WIDTH).child(self.sidebar.clone())))
+                        .when(self.show_sidebar, |this| this.child(resizable_panel().size(SIDEBAR_WIDTH).child(v_flex().size_full().child(self.sidebar.clone()).children(update_pill))))
                         .child(resizable_panel().child(center))
                         .when(self.show_panel, |this| this.child(resizable_panel().size(px(360.)).child(div().size_full().pl_2().child(diff)))),
                 ),
@@ -556,6 +632,27 @@ fn read_branch(cwd: String, cx: &mut Context<Ade>) {
     .detach();
 }
 
+/// The first-run pane: one button per agent found on `PATH`, each asking for the folder to start in.
+fn welcome(agents: &[(&'static str, Vec<String>)], cx: &mut Context<Ade>) -> Div {
+    let hint = if agents.is_empty() {
+        "No agent CLI found on PATH. Install agent, Codex, Gemini CLI, OpenCode or Claude Code, then open Agent again."
+    } else {
+        "Pick an agent, then the project folder it works in."
+    };
+    let mut pane = v_flex()
+        .size_full()
+        .justify_center()
+        .items_center()
+        .gap_3()
+        .child(div().text_xl().font_semibold().child("Welcome to Agent"))
+        .child(div().text_sm().text_color(cx.theme().muted_foreground).child(hint));
+    for (at, (name, command)) in agents.iter().enumerate() {
+        let command = command.clone();
+        pane = pane.child(Button::new(("welcome-agent", at)).label(format!("{name}: pick a folder")).on_click(cx.listener(move |this, _, window, cx| this.pick_folder(command.clone(), window, cx))));
+    }
+    pane
+}
+
 /// Linear's inset panel: the window shows the sidebar color around it. GPUI clips children to a rectangle, not to a
 /// rounded one, so the rounded edge is painted over them, last: a band of the window color outside the radius, then the border.
 fn card(theme: &Theme, content: impl IntoElement) -> Div {
@@ -585,6 +682,8 @@ fn main() {
             "--bench-frames" => bench = Some(Bench::Frames),
             "--bench-streams" => bench = Some(Bench::Streams),
             "--fake-agent" => return fake::run(),
+            // Older macOS passes a process serial number to an app Finder starts.
+            arg if arg.starts_with("-psn_") => {}
             arg if arg.starts_with('-') => {
                 eprintln!("unknown argument {arg}; expected a directory, --bench-start, --bench-frames or --bench-streams");
                 std::process::exit(2);
@@ -592,17 +691,27 @@ fn main() {
             arg => dir = Some(arg.to_string()),
         }
     }
-    let cwd = match dir.map(PathBuf::from).unwrap_or_else(|| std::env::current_dir().expect("a current directory")).canonicalize() {
+    let home = PathBuf::from(std::env::var_os("HOME").expect("HOME is set"));
+    let mut cwd = match dir.clone().map(PathBuf::from).unwrap_or_else(|| std::env::current_dir().expect("a current directory")).canonicalize() {
         Ok(cwd) => cwd.to_string_lossy().into_owned(),
         Err(error) => {
             eprintln!("ade: {error}");
             std::process::exit(2);
         }
     };
+    // Finder, the Dock and `open` start an app in / with launchd's PATH, which lacks where agent CLIs install.
+    let from_finder = dir.is_none() && cwd == "/" && bench.is_none();
+    if from_finder {
+        cwd = home.to_string_lossy().into_owned();
+        if let Some(path) = login_path(&std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())) {
+            // Safe: no other thread reads the environment; the shell's has sent its output and only exits.
+            unsafe { std::env::set_var("PATH", path) };
+        }
+    }
     // Benches run on a store of their own, so they neither read the user's sessions nor start an agent.
     let root = match bench {
         Some(bench) => bench_store(bench),
-        None => PathBuf::from(std::env::var_os("HOME").expect("HOME is set")).join(".agents/app"),
+        None => home.join(".agents/app"),
     };
     let mut store = match Store::open(&root) {
         Ok(store) => store,
@@ -622,12 +731,21 @@ fn main() {
             }
         }
     }
-    let latest = store.sessions().into_iter().find(|session| (session.cwd == cwd && !session.archived) || bench.is_some());
-    let warm = latest.is_none() && bench.is_none();
+    let first_run = from_finder && store.sessions().is_empty();
+    let latest = store.sessions().into_iter().find(|session| ((session.cwd == cwd || from_finder) && !session.archived) || bench.is_some());
+    let warm = latest.is_none() && bench.is_none() && !first_run;
     let meta = latest.unwrap_or_else(|| Session::new_meta(&cwd, session::default_command()));
     let store = Rc::new(RefCell::new(store));
 
-    gpui_kit::application().with_assets(ui::icons::Icons).run(move |cx| {
+    let (links, link_drafts) = async_channel::unbounded();
+    let app = gpui_kit::application().with_assets(ui::icons::Icons);
+    // Registered before run: a link that launches the app arrives before its window exists and waits in the channel.
+    app.on_open_urls(move |urls| {
+        for draft in urls.iter().filter_map(|url| link::draft(url)) {
+            let _ = links.try_send(draft);
+        }
+    });
+    app.run(move |cx| {
         gpui_kit::init(cx);
         cx.bind_keys([
             KeyBinding::new("cmd-n", NewSession, None),
@@ -650,7 +768,23 @@ fn main() {
         gpui_kit::open_window(options, cx, move |window, cx| {
             ui::theme::install(window, cx);
             let ade = cx.new(|cx| Ade::new(store, meta, warm, bench, window, cx));
-            ade.update(cx, |ade, cx| ade.resume(cut_off, cx));
+            ade.update(cx, |ade, cx| {
+                ade.resume(cut_off, cx);
+                if first_run {
+                    ade.welcome = Some(ui::composer::agents_on_path().into_iter().map(|(name, _, command)| (name, command.iter().map(|arg| arg.to_string()).collect())).collect());
+                }
+                if let Some(app) = update::bundle().filter(|_| bench.is_none()) {
+                    ade.fetch_update(app, cx);
+                }
+            });
+            let linked = ade.downgrade();
+            window
+                .spawn(cx, async move |cx| {
+                    while let Ok(draft) = link_drafts.recv().await {
+                        let _ = linked.update_in(cx, |ade, window, cx| ade.open_link(draft, window, cx));
+                    }
+                })
+                .detach();
             let closing = ade.downgrade();
             cx.on_app_quit(move |cx| {
                 let closing = closing.update(cx, |ade, cx| {
@@ -668,6 +802,18 @@ fn main() {
         })
         .detach_and_log_err(cx);
     });
+}
+
+/// The PATH an interactive login `shell` sets up, where installers put agent CLIs; `None` when it fails or takes over 5 s.
+fn login_path(shell: &str) -> Option<String> {
+    let mut command = std::process::Command::new(shell);
+    command.args(["-l", "-i", "-c", "printf '\nADE_PATH=%s' \"$PATH\""]).stdin(std::process::Stdio::null());
+    let (sent, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || sent.send(command.output()));
+    let output = received.recv_timeout(Duration::from_secs(5)).ok()?.ok()?;
+    // An interactive shell's startup files may print first; the path is what follows the last marker.
+    let path = String::from_utf8_lossy(&output.stdout).rsplit_once("\nADE_PATH=")?.1.to_string();
+    (!path.is_empty()).then_some(path)
 }
 
 /// A fresh store; the frame bench's holds one session of `BENCH_ROWS` messages, the stream bench's `BENCH_STREAMS`
@@ -939,5 +1085,82 @@ mod tests {
         })
         .unwrap();
         cx.update_window(window.into(), |_, _, cx| assert!(!ade.read(cx).fresh)).unwrap();
+    }
+
+    fn open_ade(name: &str, cx: &mut TestAppContext) -> (Rc<RefCell<Store>>, gpui_kit::Entity<Ade>, gpui_kit::AnyWindowHandle) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta("/", vec!["/nonexistent/agent".into()]);
+        let mut ade = None;
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), meta, false, None, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        (store, ade.unwrap(), window.into())
+    }
+
+    #[gpui_kit::test]
+    fn a_prompt_link_opens_a_new_session_holding_the_draft_and_sends_nothing(cx: &mut TestAppContext) {
+        let (_, ade, window) = open_ade("link", cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let first = ade.read(cx).session.read(cx).meta.id.clone();
+            let draft = crate::link::draft("agent://new?prompt=hi").unwrap();
+            ade.update(cx, |ade, cx| ade.open_link(draft, window, cx));
+            window.render_frame(cx);
+            let ade = ade.read(cx);
+            assert_eq!(ade.sessions.len(), 2);
+            assert_ne!(ade.session.read(cx).meta.id, first);
+            assert_eq!(ade.composer.read(cx).input.read(cx).value().as_ref(), "hi");
+            let session = ade.session.read(cx);
+            assert!(!session.working());
+            assert!(!session.records.iter().any(|record| matches!(record.event, crate::event::Event::User { .. })));
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_first_run_pane_starts_a_session_in_the_picked_folder(cx: &mut TestAppContext) {
+        let (store, ade, window) = open_ade("welcome", cx);
+        let picked = std::env::temp_dir().canonicalize().unwrap();
+        cx.update_window(window, |_, window, cx| {
+            ade.update(cx, |ade, _| ade.welcome = Some(vec![("agent", vec!["/nonexistent/agent".into()])]));
+            window.render_frame(cx);
+            window.click(("welcome-agent", 0usize), cx);
+        })
+        .unwrap();
+        assert!(cx.did_prompt_for_paths());
+        cx.simulate_path_prompt_response(|_| Some(vec![picked.clone()]));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(ade.read(cx).welcome.is_none());
+            let meta = ade.read(cx).session.read(cx).meta.clone();
+            assert_eq!((meta.cwd.as_str(), meta.command.as_slice()), (picked.to_str().unwrap(), ["/nonexistent/agent".to_string()].as_slice()));
+            assert!(store.borrow().session(&meta.id).is_some());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_downloaded_release_shows_the_update_pill(cx: &mut TestAppContext) {
+        let (_, ade, window) = open_ade("pill", cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("update").is_none());
+            ade.update(cx, |ade, _| ade.update = Some(("9.9.9".into(), std::env::temp_dir().join("Agent.app"))));
+            window.render_frame(cx);
+            assert!(window.try_find("update").is_some());
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn the_login_shell_path_is_what_follows_the_marker() {
+        let path = super::login_path("/bin/sh").unwrap();
+        assert!(path.split(':').any(|dir| dir == "/usr/bin"), "{path}");
     }
 }

@@ -198,11 +198,7 @@ impl Composer {
         let enter_sends = session.read(cx).enter_sends();
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 12).submit_on_enter(enter_sends).placeholder("Ask anything. @ files, $ skills, / commands").default_value(draft));
         let command = session.read(cx).meta.command.clone();
-        let agents: Vec<Pick> = KNOWN_AGENTS
-            .iter()
-            .filter(|(_, _, command)| on_path(command[0]))
-            .map(|(name, icon, command)| Pick { value: command.join(" "), name: SharedString::new_static(name), icon: Some(icon) })
-            .collect();
+        let agents: Vec<Pick> = agents_on_path().into_iter().map(|(name, icon, command)| Pick { value: command.join(" "), name: SharedString::new_static(name), icon: Some(icon) }).collect();
         let selected = agents.iter().position(|pick| pick.value == command.join(" ")).map(|row| IndexPath::default().row(row));
         let agents = cx.new(|cx| SelectState::new(SearchableVec::new(agents), selected, window, cx));
         let speech = cx.new(SpeechState::new);
@@ -1094,6 +1090,11 @@ fn ranked<'a>(paths: impl Iterator<Item = &'a str>, query: &str) -> Vec<&'a str>
         .collect();
     matches.sort();
     matches.into_iter().take(MENU_ROWS).map(|(_, path)| path).collect()
+}
+
+/// The known agents whose command is on `PATH`: name, mark and command line.
+pub fn agents_on_path() -> Vec<(&'static str, &'static str, &'static [&'static str])> {
+    KNOWN_AGENTS.into_iter().filter(|(_, _, command)| on_path(command[0])).collect()
 }
 
 fn on_path(program: &str) -> bool {
