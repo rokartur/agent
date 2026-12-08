@@ -89,7 +89,9 @@ pub async fn start(command: &[String], cwd: &str, resume: &str, events: async_ch
         rpc::read(&reader, stdout, &sender, |message| handle(&reader, &shared, message));
         shared.ended.close();
     });
-    open(rpc.clone(), state, ended, cwd, resume, events).await.inspect_err(|_| rpc.kill())
+    open(rpc.clone(), state, ended, cwd, resume, events).await.inspect_err(|_| {
+        rpc.kill();
+    })
 }
 
 /// The handshake: initialize, open the thread, list the models for the pickers.
@@ -190,8 +192,8 @@ impl Codex {
         Ok(config_options(&self.models, &picked))
     }
 
-    pub fn close(&self) {
-        self.rpc.kill();
+    pub fn close(&self) -> std::thread::JoinHandle<()> {
+        self.rpc.kill()
     }
 
     #[cfg(test)]
@@ -379,7 +381,7 @@ fn apply_notification(state: &State, method: &str, params: &Value) -> Option<Eve
         "item/fileChange/patchUpdated" => {
             let content = changes_content(&params["changes"]);
             state.changes.lock().unwrap().insert(text(&params["itemId"]), content.clone());
-            Event::ToolUpdate { id: text(&params["itemId"]), status: None, title: None, content: Some(content), output: None }
+            Event::ToolUpdate { id: text(&params["itemId"]), status: None, title: None, content: Some(content), output: None, input: None }
         }
         "turn/plan/updated" => {
             Event::Plan { entries: params["plan"].as_array().into_iter().flatten().map(|step| PlanEntry { content: text(&step["step"]), status: status(&step["status"]) }).collect() }
@@ -431,7 +433,7 @@ fn show_later(tails: Arc<Mutex<HashMap<String, Tail>>>, events: async_channel::S
 }
 
 fn tail_update(item: &str, tail: &str) -> Event {
-    Event::ToolUpdate { id: item.to_string(), status: None, title: None, content: Some(vec![content_text(tail)]), output: None }
+    Event::ToolUpdate { id: item.to_string(), status: None, title: None, content: Some(vec![content_text(tail)]), output: None, input: None }
 }
 
 /// Cuts `tail` to its last `TAIL` bytes, from the start of a line when one begins in them.
@@ -598,7 +600,7 @@ fn tool_call(item: &Value) -> Option<Event> {
         _ => (text(&item["tool"]), item["arguments"].clone(), Vec::new()),
     };
     let status = item.get("status").map_or_else(|| "in_progress".into(), status);
-    Some(Event::ToolCall { id: text(&item["id"]), title, kind: kind.into(), status, input, content })
+    Some(Event::ToolCall { id: text(&item["id"]), title, kind: kind.into(), status, input, content, locations: Vec::new() })
 }
 
 /// A finished tool item: its status, its output and the exit code of a command.
@@ -614,7 +616,7 @@ fn tool_update(item: &Value) -> Option<Event> {
         _ => (None, None),
     };
     let status = item.get("status").map_or_else(|| "completed".into(), status);
-    Some(Event::ToolUpdate { id: text(&item["id"]), status: Some(status), title: None, content, output })
+    Some(Event::ToolUpdate { id: text(&item["id"]), status: Some(status), title: None, content, output, input: None })
 }
 
 /// Codex's item and step statuses in ACP's words.

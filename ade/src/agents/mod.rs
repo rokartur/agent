@@ -52,7 +52,7 @@ impl Agent {
         }
     }
 
-    pub fn close(&self) {
+    pub fn close(&self) -> std::thread::JoinHandle<()> {
         match self {
             Agent::Acp(acp) => acp.close(),
             Agent::Codex(codex) => codex.close(),

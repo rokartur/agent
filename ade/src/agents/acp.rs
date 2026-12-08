@@ -1,7 +1,20 @@
 //! The `acp` adapter: any agent that speaks the Agent Client Protocol on stdio, `agent acp` by default.
+//!
+//! Not handled yet, each with its milestone or the reason it can wait:
+//! - `authMethods` and the client's `auth.terminal`: a terminal login needs the terminal of M4.
+//! - The `-32000` auth-required error: shown as its message, which names the login; a login button waits for M4.
+//! - `mcpServers`: sent empty until the MCP settings of M12.
+//! - `$/cancel_request`: ADE has no way to cancel a starting session; closing stdin ends it.
+//! - `additionalDirectories`: a session is one worktree; no milestone adds a second directory.
+//! - `terminal/*` and terminal tool content: M4.
+//! - `tool_call.name` (an `agent acp` extra): the title carries it.
+//! - Plan `priority`, notice `severity`, usage `cost.currency`: `agent acp` sends only medium, info and USD.
+//! - `cachedWriteTokens`: `Tokens::read` counts them through `totalTokens`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -11,38 +24,96 @@ use crate::event::{Choice, Command, ConfigOption, Event, PermissionOption, PlanE
 
 const PROTOCOL_VERSION: u64 = 1;
 const INVALID_PARAMS: i64 = -32602;
+/// How long a closed session's agent may take to answer `session/close`; a running turn ends first.
+const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
 pub struct Acp {
     rpc: Arc<Rpc>,
     session: String,
+    /// `agentCapabilities` from initialize.
+    capabilities: Value,
 }
 
 /// Starts the agent, opens a new session or resumes `resume`, and sends every event the agent reports to `events`.
 pub async fn start(command: &[String], cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Acp, String> {
+    let method = if resume.is_empty() { "session/new" } else { "session/resume" };
+    open(command, cwd, method, resume, events).await
+}
+
+/// Starts the agent on its stored session `session`, whose history it replays as events before it answers.
+#[allow(dead_code, reason = "the side chat of M9 and the import of M12 open sessions this way")]
+pub async fn load(command: &[String], cwd: &str, session: &str, events: async_channel::Sender<Event>) -> Result<Acp, String> {
+    open(command, cwd, "session/load", session, events).await
+}
+
+/// `method` is `session/new`, or `session/resume` or `session/load` of the agent's session `session`.
+async fn open(command: &[String], cwd: &str, method: &str, session: &str, events: async_channel::Sender<Event>) -> Result<Acp, String> {
     let (rpc, stdout) = Rpc::spawn(command, cwd)?;
     let rpc = Arc::new(rpc);
     let reader = rpc.clone();
     let root = PathBuf::from(cwd);
     let sender = events.clone();
-    std::thread::spawn(move || rpc::read(&reader, stdout, &sender, |message| handle(&reader, &root, message)));
+    // A prompt the agent echoes in a live turn is already the user's own event; only a load's replay brings new ones.
+    let replaying = Arc::new(AtomicBool::new(method == "session/load"));
+    let replayed = replaying.clone();
+    std::thread::spawn(move || {
+        rpc::read(&reader, stdout, &sender, |message| {
+            if message["params"]["update"]["sessionUpdate"] == "user_message_chunk" && !replayed.load(Ordering::Relaxed) {
+                return None;
+            }
+            handle(&reader, &root, message)
+        })
+    });
 
+    let opened = initialize_and_open(&rpc, cwd, method, session).await;
+    replaying.store(false, Ordering::Relaxed);
+    // An agent that ignores the closed stdin would outlive a start that failed.
+    let (info, opened) = opened.inspect_err(|_| {
+        rpc.kill();
+    })?;
+    let session = opened["sessionId"].as_str().unwrap_or(session).to_string();
+    let version = text(&info["agentInfo"]["version"]);
+    let _ = events.send(Event::Started { agent_session: session.clone(), resumed: method == "session/resume", version }).await;
+    let _ = events.send(Event::Config { options: config_options(&opened) }).await;
+    Ok(Acp { rpc, session, capabilities: info["agentCapabilities"].clone() })
+}
+
+/// The initialize answer and the answer to `method`, which the agent must support.
+async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str) -> Result<(Value, Value), String> {
     let capabilities = json!({"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": false, "elicitation": {"form": {}}, "session": {"notices": {}}});
     let initialize = json!({"protocolVersion": PROTOCOL_VERSION, "clientCapabilities": capabilities, "clientInfo": {"name": "ade", "version": env!("CARGO_PKG_VERSION")}});
-    let handshake = async {
-        let info = rpc::result(rpc.request("initialize", initialize)).await?;
-        let opened = if resume.is_empty() {
-            rpc::result(rpc.request("session/new", json!({"cwd": cwd, "mcpServers": []}))).await?
-        } else {
-            rpc::result(rpc.request("session/resume", json!({"sessionId": resume, "cwd": cwd, "mcpServers": []}))).await?
-        };
-        Ok::<_, String>((info, opened))
-    };
-    let (info, opened) = handshake.await.inspect_err(|_| rpc.kill())?;
-    let session = opened["sessionId"].as_str().unwrap_or(resume).to_string();
-    let version = text(&info["agentInfo"]["version"]);
-    let _ = events.send(Event::Started { agent_session: session.clone(), resumed: !resume.is_empty(), version }).await;
-    let _ = events.send(Event::Config { options: config_options(&opened) }).await;
-    Ok(Acp { rpc, session })
+    let info = rpc::result(rpc.request("initialize", initialize)).await?;
+    if info["protocolVersion"] != PROTOCOL_VERSION {
+        return Err(format!("The agent speaks ACP version {}, and ADE speaks {PROTOCOL_VERSION}.", info["protocolVersion"]));
+    }
+    if !supports(&info["agentCapabilities"], method) {
+        return Err(format!("The agent does not offer {method}."));
+    }
+    let mut params = json!({"cwd": cwd, "mcpServers": []});
+    if method != "session/new" {
+        params["sessionId"] = session.into();
+    }
+    let opened = rpc::result(rpc.request(method, params)).await?;
+    Ok((info, opened))
+}
+
+/// Whether `agentCapabilities` offer `method`; the methods every agent has are always offered.
+fn supports(capabilities: &Value, method: &str) -> bool {
+    match method {
+        "session/load" => capabilities["loadSession"] == true,
+        "session/resume" | "session/list" | "session/close" => capabilities["sessionCapabilities"][&method["session/".len()..]].is_object(),
+        _ => true,
+    }
+}
+
+/// A session the agent stored, from `session/list`.
+#[derive(Debug, PartialEq)]
+pub struct Stored {
+    pub id: String,
+    pub cwd: String,
+    pub title: String,
+    /// ISO 8601.
+    pub updated: String,
 }
 
 impl Acp {
@@ -71,8 +142,33 @@ impl Acp {
         Ok(config_options(&result))
     }
 
-    pub fn close(&self) {
-        self.rpc.kill();
+    /// The agent's stored sessions in `cwd`, newest first as the agent sends them.
+    #[allow(dead_code, reason = "the session history browser of M12 lists them")]
+    pub async fn list(&self, cwd: &str) -> Result<Vec<Stored>, String> {
+        if !supports(&self.capabilities, "session/list") {
+            return Err("The agent does not offer session/list.".into());
+        }
+        Ok(stored(&rpc::result(self.rpc.request("session/list", json!({"cwd": cwd}))).await?))
+    }
+
+    /// Sends `session/close` when the agent offers it, then stops the process once the agent answers or `CLOSE_GRACE`
+    /// passes: `agent acp` serves more sessions from one process, so the close alone does not end it. The handle ends
+    /// once the process group is gone, so a quit can wait for it.
+    pub fn close(&self) -> std::thread::JoinHandle<()> {
+        // Dropping the agent closes it again after Session::close did.
+        if self.rpc.killed() {
+            return std::thread::spawn(|| {});
+        }
+        self.rpc.expect_exit();
+        let closed = supports(&self.capabilities, "session/close").then(|| self.rpc.request("session/close", json!({"sessionId": self.session})));
+        let rpc = self.rpc.clone();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + CLOSE_GRACE;
+            while closed.as_ref().is_some_and(|closed| closed.try_recv().is_err_and(|error| error.is_empty())) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let _ = rpc.kill().join();
+        })
     }
 
     #[cfg(test)]
@@ -113,6 +209,7 @@ pub fn handle(rpc: &Rpc, root: &Path, message: &Value) -> Option<Event> {
 pub fn event(update: &Value) -> Option<Event> {
     let content = &update["content"];
     Some(match update["sessionUpdate"].as_str()? {
+        "user_message_chunk" => Event::User { text: text(&content["text"]), attachments: Vec::new() },
         "agent_message_chunk" if content["type"] == "image" => Event::AgentImage { mime: text(&content["mimeType"]), data: text(&content["data"]) },
         "agent_message_chunk" => Event::AgentText { text: text(&content["text"]) },
         "agent_thought_chunk" => Event::Thought { text: text(&content["text"]) },
@@ -123,17 +220,26 @@ pub fn event(update: &Value) -> Option<Event> {
             status: text(&update["status"]),
             input: update["rawInput"].clone(),
             content: update["content"].as_array().cloned().unwrap_or_default(),
+            locations: update["locations"].as_array().cloned().unwrap_or_default(),
         },
+        "tool_call_update" if ["status", "title", "content", "rawOutput", "rawInput"].iter().all(|key| update[*key].is_null()) => return None,
         "tool_call_update" => Event::ToolUpdate {
             id: text(&update["toolCallId"]),
             status: update["status"].as_str().map(String::from),
             title: update["title"].as_str().map(String::from),
             content: update["content"].as_array().cloned(),
             output: update.get("rawOutput").cloned(),
+            input: update.get("rawInput").cloned(),
         },
+        "current_mode_update" => Event::Mode { id: text(&update["currentModeId"]) },
         "plan" => Event::Plan { entries: update["entries"].as_array().into_iter().flatten().map(|entry| PlanEntry { content: text(&entry["content"]), status: text(&entry["status"]) }).collect() },
         "available_commands_update" => Event::Commands {
-            commands: update["availableCommands"].as_array().into_iter().flatten().map(|command| Command { name: text(&command["name"]), description: text(&command["description"]) }).collect(),
+            commands: update["availableCommands"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|command| Command { name: text(&command["name"]), description: text(&command["description"]), hint: text(&command["input"]["hint"]) })
+                .collect(),
         },
         "config_option_update" => Event::Config { options: config_options(update) },
         "usage_update" => Event::Usage { used: update["used"].as_u64().unwrap_or_default(), size: update["size"].as_u64().unwrap_or_default(), cost: update["cost"]["amount"].as_f64() },
@@ -164,6 +270,11 @@ fn config_options(result: &Value) -> Vec<ConfigOption> {
         options.push(ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: text(&modes["currentModeId"]), choices, via_mode: true });
     }
     options
+}
+
+fn stored(listed: &Value) -> Vec<Stored> {
+    let sessions = listed["sessions"].as_array().into_iter().flatten();
+    sessions.map(|session| Stored { id: text(&session["sessionId"]), cwd: text(&session["cwd"]), title: text(&session["title"]), updated: text(&session["updatedAt"]) }).collect()
 }
 
 /// ACP's `usage` of a prompt answer; None when the agent sent none.
@@ -202,7 +313,10 @@ fn write_text_file(root: &Path, params: &Value) -> Result<(), (i64, String)> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader};
+
     use super::*;
+    use crate::agents::tests::block_on;
 
     /// What `agent acp` wrote during one recorded turn: a tool call that asked for permission, a plan, the reply.
     const TRANSCRIPT: &str = include_str!("../../tests/acp-transcript.jsonl");
@@ -219,6 +333,109 @@ mod tests {
     fn a_recorded_transcript_becomes_the_expected_events() {
         let expected: Vec<Event> = include_str!("../../tests/acp-events.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         assert_eq!(events(TRANSCRIPT), expected);
+    }
+
+    /// A later `agent acp`, driven like ADE: pickers set, a prompt with every content type that ran Todo, Read, Edit,
+    /// Bash and AskUserQuestion with permissions and a question, a cancelled prompt, session/list, then the session
+    /// closed, loaded with its history replayed, closed, resumed and closed.
+    const FULL_TRANSCRIPT: &str = include_str!("../../tests/acp-transcript-full.jsonl");
+
+    #[test]
+    fn the_full_recorded_transcript_becomes_the_expected_events() {
+        let expected: Vec<Event> = include_str!("../../tests/acp-events-full.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(events(FULL_TRANSCRIPT), expected);
+        let answers: Vec<Value> = FULL_TRANSCRIPT.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).filter(|message| message["result"]["stopReason"].is_string()).collect();
+        assert_eq!(answers[0]["result"]["stopReason"], "end_turn");
+        assert_eq!(tokens(&answers[0]["result"]["usage"]), Some(Tokens { input: 12, output: 863, cached: 83_747, total: 107_336 }));
+        assert_eq!(answers[1]["result"]["stopReason"], "cancelled");
+    }
+
+    #[test]
+    fn the_recorded_capabilities_offer_every_session_method_ade_calls() {
+        let initialize: Value = serde_json::from_str(FULL_TRANSCRIPT.lines().next().unwrap()).unwrap();
+        let capabilities = &initialize["result"]["agentCapabilities"];
+        assert!(["session/new", "session/load", "session/resume", "session/list", "session/close"].iter().all(|method| supports(capabilities, method)));
+        assert!(!["session/load", "session/resume", "session/list", "session/close"].iter().any(|method| supports(&json!({}), method)));
+    }
+
+    #[test]
+    fn an_agent_of_another_protocol_version_is_refused_and_stopped() {
+        let pid_file = std::env::temp_dir().join(format!("ade-acp-version-{}", std::process::id()));
+        let answer = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":2}}"#;
+        let script = format!("echo $$ > {}; read line; echo '{answer}'; exec sleep 30", pid_file.display());
+        let (events, _received) = async_channel::unbounded();
+        let error = block_on(start(&["sh".into(), "-c".into(), script], ".", "", events)).err().unwrap();
+        assert!(error.contains("version 2"), "{error}");
+        let pid: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+        std::fs::remove_file(&pid_file).unwrap();
+        // `Rpc::kill` ends the group on a thread of its own.
+        let gone = Instant::now() + Duration::from_secs(5);
+        while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < gone {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "the refused agent is stopped");
+    }
+
+    #[test]
+    fn updates_bring_late_input_and_mode_changes_and_empty_ones_are_dropped() {
+        let late = event(&json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "rawInput": {"command": "ls"}}));
+        assert!(matches!(late, Some(Event::ToolUpdate { input: Some(input), .. }) if input == json!({"command": "ls"})));
+        assert_eq!(event(&json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1"})), None);
+        assert_eq!(event(&json!({"sessionUpdate": "current_mode_update", "currentModeId": "plan"})), Some(Event::Mode { id: "plan".into() }));
+    }
+
+    #[test]
+    fn the_recorded_session_list_answer_becomes_stored_sessions() {
+        let answer = FULL_TRANSCRIPT.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).find(|message| message["result"]["sessions"].is_array()).unwrap();
+        let sessions = stored(&answer["result"]);
+        assert_eq!((sessions[0].id.as_str(), sessions[0].cwd.as_str()), ("197c4343", "/private/tmp/ade-acp-rec"));
+        assert!(!sessions[0].title.is_empty() && sessions[0].updated.contains('T'), "{sessions:?}");
+    }
+
+    #[test]
+    fn a_loaded_session_replays_its_history_before_it_starts() {
+        let (events, received) = async_channel::unbounded();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let acp = block_on(load(&crate::fake::command(), &cwd, "s1", events)).unwrap();
+        acp.close();
+        let got: Vec<Event> = std::iter::from_fn(|| received.try_recv().ok()).take(2).collect();
+        assert_eq!(got[0], Event::User { text: "hello".into(), attachments: Vec::new() });
+        assert!(matches!(&got[1], Event::Started { agent_session, resumed: false, .. } if agent_session == "s1"), "{got:?}");
+    }
+
+    #[test]
+    fn a_prompt_the_agent_echoes_in_a_live_turn_is_not_a_second_user_event() {
+        let (events, received) = async_channel::unbounded();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let acp = block_on(start(&crate::fake::command(), &cwd, "", events)).unwrap();
+        block_on(acp.prompt(vec![json!({"type": "text", "text": "hi"})])).unwrap();
+        acp.close();
+        let got: Vec<Event> = std::iter::from_fn(|| received.try_recv().ok()).collect();
+        assert!(got.iter().any(|event| matches!(event, Event::AgentText { .. })), "{got:?}");
+        assert!(!got.iter().any(|event| matches!(event, Event::User { .. })), "{got:?}");
+    }
+
+    #[test]
+    fn close_sends_session_close_and_stops_an_agent_that_never_answers() {
+        let (rpc, stdout) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let acp = Acp { rpc: Arc::new(rpc), session: "s1".into(), capabilities: json!({"sessionCapabilities": {"close": {}}}) };
+        acp.close();
+        assert!(acp.rpc.killed(), "the exit is not reported as a crash");
+        let mut lines = BufReader::new(stdout).lines();
+        let sent: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        assert_eq!((sent["method"].as_str(), sent["params"]["sessionId"].as_str()), (Some("session/close"), Some("s1")));
+        // `cat` echoes and never answers, so its stdout ends only when the grace runs out and the process is killed.
+        assert!(lines.next().is_none());
+    }
+
+    #[test]
+    fn close_without_the_capability_sends_nothing_and_stops_the_agent_at_once() {
+        let (rpc, stdout) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let acp = Acp { rpc: Arc::new(rpc), session: "s1".into(), capabilities: json!({}) };
+        let started = Instant::now();
+        acp.close().join().unwrap();
+        assert!(started.elapsed() < CLOSE_GRACE, "{:?}", started.elapsed());
+        assert!(BufReader::new(stdout).lines().next().is_none(), "nothing was sent");
     }
 
     #[test]
