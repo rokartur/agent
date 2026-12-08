@@ -626,7 +626,7 @@ fn main() {
         ui::composer::bind_keys(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let options = WindowOptions {
-            titlebar: Some(TitlebarOptions { title: Some("ADE".into()), ..TitleBar::title_bar_options() }),
+            titlebar: Some(TitlebarOptions { title: Some("Agent".into()), ..TitleBar::title_bar_options() }),
             // Linux draws its own frame and buttons through TitleBar; macOS and Windows ignore this.
             window_decorations: Some(WindowDecorations::Client),
             ..TitleBar::window_options()
