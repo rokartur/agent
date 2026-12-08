@@ -3,6 +3,7 @@
 pub mod acp;
 pub mod codex;
 pub mod rpc;
+pub mod terminal;
 
 use serde_json::Value;
 
@@ -11,10 +12,14 @@ use crate::event::{ConfigOption, Event, Tokens};
 pub enum Agent {
     Acp(acp::Acp),
     Codex(codex::Codex),
+    Terminal(terminal::Tui),
 }
 
 /// Starts `command` in `cwd`, resuming the agent's own session `resume` when it is not empty.
 pub async fn start(command: &[String], cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Agent, String> {
+    if let Some(("terminal", tui)) = command.split_first().map(|(first, rest)| (first.as_str(), rest)) {
+        return terminal::start(tui, cwd).map(Agent::Terminal);
+    }
     if speaks_codex(command) {
         return codex::start(command, cwd, resume, events).await.map(Agent::Codex);
     }
@@ -26,6 +31,7 @@ impl Agent {
         match self {
             Agent::Acp(acp) => acp.prompt(blocks).await,
             Agent::Codex(codex) => codex.prompt(blocks).await,
+            Agent::Terminal(tui) => tui.prompt(&blocks),
         }
     }
 
@@ -33,6 +39,10 @@ impl Agent {
         match self {
             Agent::Acp(acp) => acp.cancel(),
             Agent::Codex(codex) => codex.cancel(),
+            Agent::Terminal(tui) => {
+                tui.cancel();
+                Ok(())
+            }
         }
     }
 
@@ -42,6 +52,7 @@ impl Agent {
         match self {
             Agent::Acp(acp) => acp.answer(request, answer),
             Agent::Codex(codex) => codex.answer(request, answer),
+            Agent::Terminal(_) => Err("This agent asks and answers in its terminal.".into()),
         }
     }
 
@@ -49,6 +60,7 @@ impl Agent {
         match self {
             Agent::Acp(acp) => acp.set_option(option, value).await,
             Agent::Codex(codex) => codex.set_option(option, value),
+            Agent::Terminal(_) => Ok(Vec::new()),
         }
     }
 
@@ -56,6 +68,15 @@ impl Agent {
         match self {
             Agent::Acp(acp) => acp.close(),
             Agent::Codex(codex) => codex.close(),
+            Agent::Terminal(tui) => tui.close(),
+        }
+    }
+
+    /// Whether the agent runs in its own TUI, and whether that TUI works now, from its hooks or its title.
+    pub fn tui_working(&self) -> Option<bool> {
+        match self {
+            Agent::Acp(_) | Agent::Codex(_) => None,
+            Agent::Terminal(tui) => Some(tui.working()),
         }
     }
 
@@ -64,6 +85,7 @@ impl Agent {
         match self {
             Agent::Acp(acp) => acp.pid(),
             Agent::Codex(codex) => codex.pid(),
+            Agent::Terminal(_) => unimplemented!("tests read the pid of ACP and Codex agents only"),
         }
     }
 }

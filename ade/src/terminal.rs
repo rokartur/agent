@@ -1,0 +1,818 @@
+//! A terminal: a process on a PTY, its `libghostty-vt` state, and its scrollback on disk (mechanics 11 to 13).
+//! A terminal belongs to its worktree, not to a pane: it keeps its process while no pane shows it. Shells, the
+//! `terminal` adapter and ACP `terminal/*` requests all start one here.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+
+use libghostty_vt::Terminal as Vt;
+use libghostty_vt::effect::{self, ClipboardWrite, Replied};
+use libghostty_vt::fmt::{Format, Formatter};
+use portable_pty::{ChildKiller, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system};
+use serde_json::{Value, json};
+
+use crate::agents::rpc::Rpc;
+
+pub const SCROLLBACK_LINES: usize = 5_000;
+/// Scrollback on disk: two files of half this size, the older dropped when the newer fills.
+pub const SCROLLBACK_BYTES: u64 = 8 * 1024 * 1024;
+const METHOD_NOT_FOUND: i64 = -32601;
+const INVALID_PARAMS: i64 = -32602;
+
+/// Every running terminal. The reader threads of ACP agents start terminals too, so this is a static, not app state.
+static TERMINALS: Mutex<Vec<Arc<Terminal>>> = Mutex::new(Vec::new());
+/// Who to tell when a terminal of their worktree starts, goes or changes its activity: panels and sessions, each with
+/// its worktree. Per worktree, so nothing wakes for another worktree's terminal, which in tests runs on another
+/// test's thread.
+static LISTENERS: Mutex<Vec<(String, async_channel::Sender<()>)>> = Mutex::new(Vec::new());
+/// `<root>/terminals`, where scrollback lives, and `<root>/ade.sock`, where agent hooks report.
+static ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+pub struct Terminal {
+    pub id: String,
+    pub cwd: String,
+    /// What the tab shows until the program sets a title: `shell-1`, `agent`, a script's name.
+    pub name: String,
+    token: String,
+    screen: Mutex<Screen>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    master: Mutex<Box<dyn MasterPty + Send>>,
+    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    exit: Mutex<Option<ExitStatus>>,
+    /// Signals the exit and every chunk of output.
+    exited: Condvar,
+    activity: Mutex<Tracker>,
+    scrollback: Mutex<Option<Scrollback>>,
+    /// Bytes the terminal state has taken in, so a key can wait for its echo.
+    ingested: AtomicU64,
+    /// ACP's `outputByteLimit`: `terminal/output` keeps the end of the output within it.
+    output_limit: AtomicUsize,
+    changed: (async_channel::Sender<()>, async_channel::Receiver<()>),
+}
+
+/// The terminal state behind the terminal's lock.
+pub struct Screen {
+    pub vt: Vt<'static>,
+}
+
+// SAFETY: libghostty-vt keeps no thread-local state, and every access to `vt` goes through `Terminal::screen`'s mutex.
+// The effect handler it owns is `Effects`, which is `Send`.
+unsafe impl Send for Screen {}
+
+/// What the terminal's programs ask of the terminal while it parses their output.
+struct Effects {
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    /// OSC 52: text a program copied, for the window to put on the clipboard.
+    clipboard: Option<String>,
+    /// The OSC title changed and says the program works (a spinner first) or not.
+    title_working: Option<bool>,
+}
+
+impl effect::OnPtyWrite for Effects {
+    fn on_pty_write(&mut self, _: &Vt<'_>, data: &[u8]) {
+        let _ = self.writer.lock().unwrap().write_all(data);
+    }
+}
+
+impl effect::OnTitleChanged for Effects {
+    fn on_title_changed(&mut self, vt: &Vt<'_>) {
+        self.title_working = vt.title().ok().map(|title| spinner_first(&String::from_utf8_lossy(title)));
+    }
+}
+
+impl effect::OnClipboardWrite for Effects {
+    fn on_clipboard_write<'t>(&mut self, _: &'t Vt<'_>, write: ClipboardWrite<'t>) -> Replied {
+        if let Some(content) = write.contents().find(|content| content.mime.starts_with(b"text/plain")) {
+            self.clipboard = Some(String::from_utf8_lossy(content.data).into_owned());
+        }
+        write.reply(Ok(())).finish()
+    }
+}
+
+/// vim and other full-screen programs ask who the terminal is before they draw.
+impl effect::OnDeviceAttributes for Effects {
+    fn on_device_attributes(&mut self, _: &Vt<'_>) -> Option<effect::DeviceAttributes> {
+        use effect::{ConformanceLevel, DeviceAttributeFeature as Feature, DeviceType, PrimaryDeviceAttributes, SecondaryDeviceAttributes};
+        Some(effect::DeviceAttributes {
+            primary: PrimaryDeviceAttributes::new(ConformanceLevel::VT220, &[Feature::COLUMNS_132, Feature::SELECTIVE_ERASE, Feature::ANSI_COLOR]),
+            secondary: SecondaryDeviceAttributes { device_type: DeviceType::VT220, firmware_version: 1, rom_cartridge: 0 },
+            tertiary: Default::default(),
+        })
+    }
+}
+
+impl effect::OnXtversion for Effects {
+    fn on_xtversion<'t>(&mut self, _: &'t Vt<'_>) -> Option<&'t [u8]> {
+        Some(b"ade")
+    }
+}
+
+/// Whether the program in the terminal works, from hooks first and the OSC title when no hook ever reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activity {
+    Idle,
+    Working,
+    /// Went from working to idle and nobody has looked since: the tab's "done, unread" mark.
+    Done,
+}
+
+#[derive(Default)]
+struct Tracker {
+    working: bool,
+    unread: bool,
+    hooked: bool,
+}
+
+/// A change of the working state: from, to.
+pub type Transition = (bool, bool);
+
+pub fn init(root: &Path) {
+    let _ = ROOT.set(root.to_path_buf());
+    #[cfg(unix)]
+    listen(root.join("ade.sock"));
+}
+
+/// Starts `command`, or the user's login shell for `None`, on a PTY in `cwd`. With `keep`, its output is kept on disk,
+/// and what a terminal of the same worktree and name kept there is replayed first. A terminal of the same worktree and
+/// name that still runs is returned instead of a second process; one that has exited is replaced.
+pub fn spawn(cwd: &str, name: &str, command: Option<&[String]>, env: &[(String, String)], keep: bool) -> Result<Arc<Terminal>, String> {
+    let id = format!("{:016x}-{name}", fnv(cwd));
+    if let Some(open) = find(&id) {
+        if open.exit_status().is_none() {
+            return Ok(open);
+        }
+        open.remove(false);
+    }
+    let token = format!("{:016x}", fnv(&format!("{id}{:?}{}", std::time::SystemTime::now(), std::process::id())));
+    let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).map_err(|error| format!("Cannot open a terminal: {error}"))?;
+    let mut builder = match command {
+        Some(argv) => CommandBuilder::from_argv(argv.iter().map(Into::into).collect()),
+        None => CommandBuilder::new_default_prog(),
+    };
+    builder.cwd(cwd);
+    builder.env("TERM", "xterm-256color");
+    builder.env("COLORTERM", "truecolor");
+    builder.env("AGENT_TERMINAL_ID", &id);
+    builder.env("AGENT_ACTIVITY_TOKEN", &token);
+    if let Some(root) = ROOT.get() {
+        builder.env("AGENT_SOCKET", root.join("ade.sock"));
+    }
+    for (key, value) in env {
+        builder.env(key, value);
+    }
+    let mut child = pair.slave.spawn_command(builder).map_err(|error| format!("Cannot start {}: {error}", command.map_or("the shell".into(), |argv| argv.join(" "))))?;
+    drop(pair.slave);
+    let reader = pair.master.try_clone_reader().map_err(|error| error.to_string())?;
+    let writer: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(pair.master.take_writer().map_err(|error| error.to_string())?));
+
+    let mut vt = Vt::new(80, 24).map_err(|error| format!("Cannot create the terminal state: {error:?}"))?;
+    // libghostty prunes whole pages of up to a few hundred lines, which can cut below the limit; one page more keeps
+    // at least SCROLLBACK_LINES.
+    vt.set_scrollback_max_lines(Some(SCROLLBACK_LINES + 512))
+        // The byte limit defaults to one page, a few hundred lines; the line limit is the one that counts.
+        .and_then(|vt| vt.set_scrollback_max_bytes(Some(usize::MAX)))
+        .and_then(|vt| vt.set_terminfo_name("xterm-256color"))
+        .map_err(|error| format!("{error:?}"))?;
+    let scrollback = ROOT.get().filter(|_| keep).map(|root| Scrollback::open(&root.join("terminals"), &id));
+    if let Some(scrollback) = &scrollback {
+        let replay = scrollback.read();
+        if !replay.is_empty() {
+            vt.vt_write(&replay);
+            // Leave a full-screen program the last run left open, reset modes and styles, start on a new line.
+            vt.vt_write(b"\x1b[?1049l\x1b[!p\x1b[0m\r\n");
+        }
+    }
+    // After the replay, so a stored query gets no answer from the new process.
+    vt.register_effects(Effects { writer: writer.clone(), clipboard: None, title_working: None })
+        .and_then(|effects| effects.with_on_pty_write())
+        .and_then(|effects| effects.with_on_title_changed())
+        .and_then(|effects| effects.with_on_clipboard_write())
+        .and_then(|effects| effects.with_on_device_attributes())
+        .and_then(|effects| effects.with_on_xtversion())
+        .map_err(|error| format!("{error:?}"))?;
+
+    let terminal = Arc::new(Terminal {
+        id,
+        cwd: cwd.into(),
+        name: name.into(),
+        token,
+        screen: Mutex::new(Screen { vt }),
+        writer,
+        killer: Mutex::new(child.clone_killer()),
+        master: Mutex::new(pair.master),
+        exit: Mutex::new(None),
+        exited: Condvar::new(),
+        activity: Mutex::default(),
+        scrollback: Mutex::new(scrollback),
+        ingested: AtomicU64::new(0),
+        output_limit: AtomicUsize::new(usize::MAX),
+        changed: async_channel::bounded(1),
+    });
+    let reading = terminal.clone();
+    std::thread::spawn(move || {
+        let mut reader = reader;
+        let mut buffer = vec![0; 64 * 1024];
+        while let Ok(read) = reader.read(&mut buffer) {
+            if read == 0 {
+                break;
+            }
+            reading.ingest(&buffer[..read]);
+        }
+        let status = child.wait().unwrap_or_else(|_| ExitStatus::with_exit_code(1));
+        *reading.exit.lock().unwrap() = Some(status);
+        reading.exited.notify_all();
+        let _ = reading.changed.0.try_send(());
+    });
+    TERMINALS.lock().unwrap().push(terminal.clone());
+    announce(cwd);
+    Ok(terminal)
+}
+
+/// The terminals of the worktree `cwd`, oldest first.
+pub fn in_dir(cwd: &str) -> Vec<Arc<Terminal>> {
+    TERMINALS.lock().unwrap().iter().filter(|terminal| terminal.cwd == cwd).cloned().collect()
+}
+
+pub fn find(id: &str) -> Option<Arc<Terminal>> {
+    TERMINALS.lock().unwrap().iter().find(|terminal| terminal.id == id).cloned()
+}
+
+/// Gets a message after a terminal of the worktree `cwd` starts, is removed or changes its activity; one message stands
+/// for any number.
+pub fn watch(cwd: &str) -> async_channel::Receiver<()> {
+    let (sender, receiver) = async_channel::bounded(1);
+    LISTENERS.lock().unwrap().push((cwd.into(), sender));
+    receiver
+}
+
+fn announce(cwd: &str) {
+    LISTENERS.lock().unwrap().retain(|(dir, sender)| dir != cwd || !matches!(sender.try_send(()), Err(async_channel::TrySendError::Closed(_))));
+}
+
+/// Names of shells whose scrollback the worktree `cwd` kept on disk, to reopen them after a restart.
+pub fn stored_shells(cwd: &str) -> Vec<String> {
+    let Some(root) = ROOT.get() else { return Vec::new() };
+    let prefix = format!("{:016x}-shell-", fnv(cwd));
+    let mut names: Vec<String> = fs::read_dir(root.join("terminals"))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter_map(|file| Some(file.strip_prefix(&prefix)?.strip_suffix(".log")?.to_string()))
+        .map(|number| format!("shell-{number}"))
+        .collect();
+    names.sort();
+    names
+}
+
+impl Terminal {
+    pub fn screen(&self) -> MutexGuard<'_, Screen> {
+        self.screen.lock().unwrap()
+    }
+
+    /// Parses `bytes` as the program's output: the PTY reader calls this, and the output bench.
+    pub fn ingest(&self, bytes: &[u8]) {
+        let title_working = {
+            let mut screen = self.screen();
+            screen.vt.vt_write(bytes);
+            screen.vt.effect_handler_mut::<Effects>().ok().and_then(|effects| effects.title_working.take())
+        };
+        if let Some(working) = title_working {
+            self.report(working, false);
+        }
+        if let Some(scrollback) = self.scrollback.lock().unwrap().as_mut() {
+            scrollback.append(bytes);
+        }
+        self.ingested.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        // Taking the lock orders this after a waiter's check, so `wait_for_output` cannot miss the wakeup.
+        drop(self.exit.lock().unwrap());
+        self.exited.notify_all();
+        let _ = self.changed.0.try_send(());
+    }
+
+    pub fn ingested(&self) -> u64 {
+        self.ingested.load(Ordering::Relaxed)
+    }
+
+    /// Returns once output past `seen` bytes arrives, the program exits, or `limit` passes.
+    pub fn wait_for_output(&self, seen: u64, limit: std::time::Duration) {
+        let exit = self.exit.lock().unwrap();
+        let _ = self.exited.wait_timeout_while(exit, limit, |exit| exit.is_none() && self.ingested() == seen);
+    }
+
+    /// Gets a message after output arrives or the process exits; one message stands for any number of changes.
+    pub fn changed(&self) -> async_channel::Receiver<()> {
+        self.changed.1.clone()
+    }
+
+    /// Writes keys or pasted text to the program.
+    pub fn write(&self, bytes: &[u8]) {
+        let _ = self.writer.lock().unwrap().write_all(bytes);
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16, cell_width: u32, cell_height: u32) {
+        let size = PtySize { rows, cols, pixel_width: (u32::from(cols) * cell_width).min(u16::MAX.into()) as u16, pixel_height: (u32::from(rows) * cell_height).min(u16::MAX.into()) as u16 };
+        let _ = self.master.lock().unwrap().resize(size);
+        let _ = self.screen().vt.resize(cols, rows, cell_width, cell_height);
+    }
+
+    /// The program's title from OSC 0 or 2, empty when it set none.
+    pub fn title(&self) -> String {
+        self.screen().vt.title().map(|title| String::from_utf8_lossy(title).into_owned()).unwrap_or_default()
+    }
+
+    /// Text a program copied with OSC 52 since the last call.
+    pub fn take_clipboard(&self) -> Option<String> {
+        self.screen().vt.effect_handler_mut::<Effects>().ok()?.clipboard.take()
+    }
+
+    /// The whole screen and scrollback as plain text, soft wraps joined.
+    pub fn text(&self) -> String {
+        let screen = self.screen();
+        let Ok(mut formatter) = Formatter::new(&screen.vt) else { return String::new() };
+        let _ = formatter.set_format(Format::Plain).and_then(|formatter| formatter.set_unwrap(true));
+        formatter.format_alloc(None).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default()
+    }
+
+    pub fn exit_status(&self) -> Option<ExitStatus> {
+        self.exit.lock().unwrap().clone()
+    }
+
+    /// Blocks until the process exits.
+    pub fn wait(&self) -> ExitStatus {
+        let exit = self.exit.lock().unwrap();
+        let exit = self.exited.wait_while(exit, |exit| exit.is_none()).unwrap();
+        exit.clone().expect("the wait ends on an exit status")
+    }
+
+    pub fn kill(&self) {
+        let _ = self.killer.lock().unwrap().kill();
+    }
+
+    /// Ends the process and forgets the terminal; `forget_scrollback` also deletes what it kept on disk.
+    pub fn remove(&self, forget_scrollback: bool) {
+        self.kill();
+        TERMINALS.lock().unwrap().retain(|terminal| terminal.id != self.id);
+        if let Some(scrollback) = self.scrollback.lock().unwrap().take()
+            && forget_scrollback
+        {
+            scrollback.delete();
+        }
+        announce(&self.cwd);
+    }
+
+    pub fn activity(&self) -> Activity {
+        let tracker = self.activity.lock().unwrap();
+        match (tracker.working, tracker.unread) {
+            (true, _) => Activity::Working,
+            (false, true) => Activity::Done,
+            (false, false) => Activity::Idle,
+        }
+    }
+
+    /// Clears the "done, unread" mark once the terminal is shown.
+    pub fn mark_read(&self) {
+        self.activity.lock().unwrap().unread = false;
+    }
+
+    /// A report that the program works or waits. Fires only on a change; working to idle sets the unread mark. The
+    /// OSC title counts only until a hook has reported.
+    pub fn report(&self, working: bool, from_hook: bool) -> Option<Transition> {
+        let mut tracker = self.activity.lock().unwrap();
+        tracker.hooked |= from_hook;
+        if (!from_hook && tracker.hooked) || tracker.working == working {
+            return None;
+        }
+        tracker.working = working;
+        tracker.unread = !working;
+        drop(tracker);
+        let _ = self.changed.0.try_send(());
+        announce(&self.cwd);
+        Some((!working, working))
+    }
+}
+
+/// Raw output kept on disk in `<id>.old` and `<id>.log`; each holds at most half of `SCROLLBACK_BYTES`.
+struct Scrollback {
+    log: PathBuf,
+    old: PathBuf,
+    file: Option<File>,
+    len: u64,
+}
+
+impl Scrollback {
+    fn open(dir: &Path, id: &str) -> Scrollback {
+        let _ = fs::create_dir_all(dir);
+        let (log, old) = (dir.join(format!("{id}.log")), dir.join(format!("{id}.old")));
+        let file = OpenOptions::new().create(true).append(true).open(&log).ok();
+        let len = file.as_ref().and_then(|file| file.metadata().ok()).map_or(0, |metadata| metadata.len());
+        Scrollback { log, old, file, len }
+    }
+
+    fn read(&self) -> Vec<u8> {
+        let mut bytes = fs::read(&self.old).unwrap_or_default();
+        bytes.extend(fs::read(&self.log).unwrap_or_default());
+        bytes
+    }
+
+    fn append(&mut self, bytes: &[u8]) {
+        if self.len + bytes.len() as u64 > SCROLLBACK_BYTES / 2 {
+            let _ = fs::rename(&self.log, &self.old);
+            self.file = File::create(&self.log).ok();
+            self.len = 0;
+        }
+        if let Some(file) = &mut self.file
+            && file.write_all(bytes).is_ok()
+        {
+            self.len += bytes.len() as u64;
+        }
+    }
+
+    fn delete(self) {
+        let _ = fs::remove_file(&self.log);
+        let _ = fs::remove_file(&self.old);
+    }
+}
+
+/// Mechanic 11: `agent hook` writes one JSON line per event to this socket.
+#[cfg(unix)]
+fn listen(path: PathBuf) {
+    let _ = fs::remove_file(&path);
+    let listener = match std::os::unix::net::UnixListener::bind(&path) {
+        Ok(listener) => listener,
+        Err(error) => {
+            eprintln!("ade: cannot listen for agent hooks on {}: {error}", path.display());
+            return;
+        }
+    };
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            // A client that connects and sends nothing must not stop the next hook.
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(1)));
+            read_hooks(stream);
+        }
+    });
+}
+
+/// Applies each `{"terminal", "token", "state"}` line to its terminal; a wrong token is ignored.
+pub fn read_hooks(stream: impl Read) -> Vec<Transition> {
+    let mut transitions = Vec::new();
+    for line in BufReader::new(stream).lines().map_while(Result::ok) {
+        let Ok(hook) = serde_json::from_str::<Value>(&line) else { continue };
+        let Some(terminal) = hook["terminal"].as_str().and_then(find) else { continue };
+        if hook["token"].as_str() != Some(terminal.token.as_str()) {
+            continue;
+        }
+        let working = match hook["state"].as_str() {
+            Some("working") => true,
+            Some("idle") => false,
+            _ => continue,
+        };
+        transitions.extend(terminal.report(working, true));
+    }
+    transitions
+}
+
+/// A title that starts with a braille spinner frame, the way agent TUIs show they work.
+fn spinner_first(title: &str) -> bool {
+    title.chars().next().is_some_and(|first| ('\u{2801}'..='\u{28ff}').contains(&first))
+}
+
+/// ACP `terminal/*` from the agent of the session in `cwd`, answered here; false for any other message.
+pub fn acp(rpc: &Arc<Rpc>, cwd: &str, message: &Value) -> bool {
+    let Some(method) = message["method"].as_str().and_then(|method| method.strip_prefix("terminal/")) else { return false };
+    let Some(id) = message.get("id").cloned() else { return true };
+    let params = &message["params"];
+    if method == "create" {
+        let _ = rpc.respond(&id, acp_create(cwd, params).map(|terminal| json!({"terminalId": terminal.id})));
+        return true;
+    }
+    let Some(terminal) = params["terminalId"].as_str().and_then(find) else {
+        let _ = rpc.respond(&id, Err((INVALID_PARAMS, format!("No terminal {}.", params["terminalId"]))));
+        return true;
+    };
+    let result = match method {
+        "output" => {
+            let (output, truncated) = tail(terminal.text(), terminal.output_limit.load(Ordering::Relaxed));
+            Ok(json!({"output": output, "truncated": truncated, "exitStatus": terminal.exit_status().map(|status| exit_json(&status))}))
+        }
+        "wait_for_exit" => {
+            let rpc = rpc.clone();
+            // Off the reader thread, which must keep reading while the command runs.
+            std::thread::spawn(move || {
+                let status = terminal.wait();
+                let _ = rpc.respond(&id, Ok(exit_json(&status)));
+            });
+            return true;
+        }
+        "kill" => {
+            terminal.kill();
+            Ok(json!({}))
+        }
+        "release" => {
+            terminal.remove(true);
+            Ok(json!({}))
+        }
+        _ => Err((METHOD_NOT_FOUND, format!("Method not found: terminal/{method}"))),
+    };
+    let _ = rpc.respond(&id, result);
+    true
+}
+
+fn acp_create(cwd: &str, params: &Value) -> Result<Arc<Terminal>, (i64, String)> {
+    let command = params["command"].as_str().ok_or((INVALID_PARAMS, "terminal/create needs a command.".to_string()))?;
+    let mut argv = vec![command.to_string()];
+    argv.extend(params["args"].as_array().into_iter().flatten().filter_map(|arg| arg.as_str().map(String::from)));
+    // On a PTY, git and man would page and wait for a key nobody presses.
+    let mut env = vec![("PAGER".to_string(), "cat".to_string()), ("GIT_PAGER".to_string(), "cat".to_string())];
+    env.extend(params["env"].as_array().into_iter().flatten().filter_map(|pair| Some((pair["name"].as_str()?.to_string(), pair["value"].as_str()?.to_string()))));
+    let dir = params["cwd"].as_str().unwrap_or(cwd);
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let name = format!("acp-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let terminal = spawn(dir, &name, Some(&argv), &env, false).map_err(|error| (INVALID_PARAMS, error))?;
+    if let Some(limit) = params["outputByteLimit"].as_u64() {
+        terminal.output_limit.store(limit as usize, Ordering::Relaxed);
+    }
+    Ok(terminal)
+}
+
+fn exit_json(status: &ExitStatus) -> Value {
+    json!({"exitCode": status.exit_code(), "signal": status.signal()})
+}
+
+/// The last `limit` bytes of `text`, cut at a character boundary, and whether anything was cut.
+fn tail(text: String, limit: usize) -> (String, bool) {
+    if text.len() <= limit {
+        return (text, false);
+    }
+    let mut start = text.len() - limit;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    (text[start..].to_string(), true)
+}
+
+/// FNV-1a: a stable key for a worktree path in file names, the same on every run.
+fn fnv(text: &str) -> u64 {
+    text.bytes().fold(0xcbf29ce484222325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use libghostty_vt::render::{CellIterator, RenderState, RowIterator};
+
+    use super::*;
+
+    /// One root for the whole test binary: `ROOT` is set once per process.
+    fn root() -> PathBuf {
+        static TEST_ROOT: OnceLock<PathBuf> = OnceLock::new();
+        TEST_ROOT
+            .get_or_init(|| {
+                let root = std::env::temp_dir().join(format!("ade-terminal-{}", std::process::id()));
+                let _ = fs::remove_dir_all(&root);
+                fs::create_dir_all(&root).unwrap();
+                init(&root);
+                root
+            })
+            .clone()
+    }
+
+    fn until(what: &str, done: impl Fn() -> bool) {
+        let started = Instant::now();
+        while !done() {
+            assert!(started.elapsed() < Duration::from_secs(10), "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Every row's text, then each cell whose colors or weight differ from the default: `row col fg bg bold`.
+    fn grid(vt: &Vt<'static>) -> String {
+        let mut state = RenderState::new().unwrap();
+        let mut rows = RowIterator::new().unwrap();
+        let mut cells = CellIterator::new().unwrap();
+        let snapshot = state.update(vt).unwrap();
+        let mut text = String::new();
+        let mut styled = String::new();
+        let mut rows = rows.update(&snapshot).unwrap();
+        let mut y = 0;
+        while let Some(row) = rows.next() {
+            let mut line = String::new();
+            let mut cells = cells.update(row).unwrap();
+            let mut x = 0;
+            while let Some(cell) = cells.next() {
+                let mut grapheme = String::new();
+                cell.graphemes_utf8(&mut grapheme).unwrap();
+                line.push_str(if grapheme.is_empty() { " " } else { &grapheme });
+                let style = cell.style().unwrap();
+                let (fg, bg) = (cell.fg_color().unwrap(), cell.bg_color().unwrap());
+                if fg.is_some() || bg.is_some() || style.bold || style.inverse {
+                    styled.push_str(&format!("{y} {x} {fg:?} {bg:?} bold={} inverse={}\n", style.bold, style.inverse));
+                }
+                x += 1;
+            }
+            text.push_str(line.trim_end());
+            text.push('\n');
+            y += 1;
+        }
+        format!("{text}--\n{styled}")
+    }
+
+    #[test]
+    fn a_recorded_stream_paints_the_stored_grid() {
+        let mut vt = Vt::new(60, 16).unwrap();
+        vt.vt_write(include_bytes!("../tests/terminal-stream.bin"));
+        let actual = grid(&vt);
+        let expected = include_str!("../tests/terminal-grid.txt");
+        if actual != expected {
+            fs::write(std::env::temp_dir().join("terminal-grid.actual"), &actual).unwrap();
+        }
+        assert_eq!(actual, expected, "the grid changed; the new one is in $TMPDIR/terminal-grid.actual");
+        assert_eq!(vt.title().unwrap(), b"recorded title");
+    }
+
+    #[test]
+    fn scrollback_keeps_5000_lines_and_comes_back_after_a_restart() {
+        root();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let command: Vec<String> = ["sh", "-c", "i=0; while [ $i -lt 6000 ]; do i=$((i+1)); echo line $i; done"].map(String::from).to_vec();
+        let first = spawn(&cwd, "scrollback", Some(&command), &[], true).unwrap();
+        first.wait();
+        until("the last line", || first.text().contains("line 6000"));
+        let rows = first.screen().vt.total_rows().unwrap();
+        assert!((5000 + 24..=5000 + 24 + 1024).contains(&rows), "kept {rows} rows");
+        assert!(!first.text().contains("line 100\n"), "line 100 is older than 5,000 lines");
+        first.remove(false);
+        let again = spawn(&cwd, "scrollback", Some(&["true".to_string()]), &[], true).unwrap();
+        assert!(again.text().contains("line 6000"), "the stored scrollback is replayed into the new terminal");
+        again.remove(true);
+        assert!(!root().join(format!("terminals/{}.log", again.id)).exists());
+    }
+
+    #[test]
+    fn scrollback_on_disk_stays_within_8_mib() {
+        let dir = root().join("cap");
+        let mut scrollback = Scrollback::open(&dir, "big");
+        let chunk = vec![b'x'; 64 * 1024];
+        for _ in 0..(3 * SCROLLBACK_BYTES / chunk.len() as u64) {
+            scrollback.append(&chunk);
+        }
+        let on_disk: u64 = fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().metadata().unwrap().len()).sum();
+        assert!(on_disk <= SCROLLBACK_BYTES, "{on_disk} bytes on disk");
+        assert!(on_disk >= SCROLLBACK_BYTES / 2, "the newest output stays");
+    }
+
+    #[test]
+    fn a_hooked_stop_is_one_working_to_idle_transition() {
+        root();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let terminal = spawn(&cwd, "hooked", Some(&["sleep".to_string(), "30".to_string()]), &[], false).unwrap();
+        let line = |state: &str, token: &str| format!("{{\"state\":\"{state}\",\"terminal\":\"{}\",\"token\":\"{token}\"}}\n", terminal.id);
+        let send = |lines: String| {
+            let (mut writer, reader) = std::os::unix::net::UnixStream::pair().unwrap();
+            writer.write_all(lines.as_bytes()).unwrap();
+            drop(writer);
+            read_hooks(reader)
+        };
+        assert_eq!(send(line("working", &terminal.token)), vec![(false, true)]);
+        // `agent hook claude Stop` writes this line (see cli/src/hook.rs); a second Stop and a wrong token change nothing.
+        assert_eq!(send(line("idle", &terminal.token) + &line("idle", &terminal.token) + &line("working", "wrong")), vec![(true, false)]);
+        assert_eq!(terminal.activity(), Activity::Done);
+        // The OSC title no longer counts once a hook has reported.
+        terminal.ingest("\x1b]0;\u{280b} working\x07".as_bytes());
+        assert_eq!(terminal.activity(), Activity::Done);
+        terminal.mark_read();
+        assert_eq!(terminal.activity(), Activity::Idle);
+        terminal.remove(true);
+    }
+
+    /// Runs the real `agent hook` when `ADE_AGENT_BIN` names a built `agent`, through the socket ADE listens on.
+    #[test]
+    fn agent_hook_claude_stop_marks_the_terminal_done() {
+        let Some(agent) = std::env::var_os("ADE_AGENT_BIN") else { return };
+        let root = root();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let terminal = spawn(&cwd, "agent-hook", Some(&["sleep".to_string(), "30".to_string()]), &[], false).unwrap();
+        terminal.report(true, true);
+        let status = std::process::Command::new(agent)
+            .args(["hook", "claude", "Stop"])
+            .env("AGENT_TERMINAL_ID", &terminal.id)
+            .env("AGENT_ACTIVITY_TOKEN", &terminal.token)
+            .env("AGENT_SOCKET", root.join("ade.sock"))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        until("the hook", || terminal.activity() == Activity::Done);
+        terminal.remove(true);
+    }
+
+    #[test]
+    fn the_title_spinner_is_the_fallback_activity() {
+        root();
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let terminal = spawn(&cwd, "titled", Some(&["sleep".to_string(), "30".to_string()]), &[], false).unwrap();
+        terminal.ingest("\x1b]0;\u{280b} Thinking\x07".as_bytes());
+        assert_eq!(terminal.activity(), Activity::Working);
+        terminal.ingest(b"\x1b]0;claude\x07");
+        assert_eq!(terminal.activity(), Activity::Done);
+        terminal.remove(true);
+    }
+
+    #[test]
+    fn acp_terminal_requests_run_a_command_on_a_pty() {
+        root();
+        let (rpc, stdout) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let rpc = Arc::new(rpc);
+        let mut answers = BufReader::new(stdout).lines();
+        let mut ask = |id: u64, method: &str, params: Value| {
+            assert!(acp(&rpc, ".", &json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})));
+            serde_json::from_str::<Value>(&answers.next().unwrap().unwrap()).unwrap()
+        };
+        let cwd = std::env::temp_dir();
+        let created = ask(1, "terminal/create", json!({"sessionId": "s", "command": "sh", "args": ["-c", "test -t 1 && echo on a tty; echo $PAGER; exit 3"], "cwd": cwd, "outputByteLimit": 1000}));
+        let id = created["result"]["terminalId"].as_str().unwrap().to_string();
+        let exited = ask(2, "terminal/wait_for_exit", json!({"sessionId": "s", "terminalId": id}));
+        assert_eq!(exited["result"]["exitCode"], 3);
+        // The reader takes in all output before it records the exit, so the output is complete now.
+        let output = ask(3, "terminal/output", json!({"sessionId": "s", "terminalId": id}));
+        assert_eq!(output["result"]["output"].as_str().unwrap().trim(), "on a tty\ncat");
+        assert_eq!((output["result"]["truncated"].as_bool(), output["result"]["exitStatus"]["exitCode"].as_u64()), (Some(false), Some(3)));
+        ask(5, "terminal/release", json!({"sessionId": "s", "terminalId": id}));
+        assert!(find(&id).is_none());
+        assert!(!acp(&rpc, ".", &json!({"jsonrpc": "2.0", "id": 6, "method": "fs/read_text_file", "params": {}})));
+        rpc.kill();
+    }
+
+    #[test]
+    fn a_detached_terminal_keeps_its_process() {
+        root();
+        let cwd = std::env::temp_dir().join("detached").to_string_lossy().into_owned();
+        let terminal = spawn(&cwd, "detached", Some(&["sleep".to_string(), "30".to_string()]), &[], false).unwrap();
+        let id = terminal.id.clone();
+        drop(terminal);
+        std::thread::sleep(Duration::from_millis(100));
+        let kept = find(&id).expect("the registry keeps the terminal");
+        assert!(kept.exit_status().is_none(), "no pane holds it, and its process still runs");
+        kept.remove(true);
+        until("the process to end", || kept.exit_status().is_some());
+    }
+
+    #[test]
+    fn starting_an_open_name_again_reuses_its_terminal_until_it_exits() {
+        root();
+        let cwd = std::env::temp_dir().join("same-name").to_string_lossy().into_owned();
+        let sleep = ["sleep".to_string(), "30".to_string()];
+        let first = spawn(&cwd, "twice", Some(&sleep), &[], false).unwrap();
+        let second = spawn(&cwd, "twice", Some(&sleep), &[], false).unwrap();
+        assert!(Arc::ptr_eq(&first, &second), "one process");
+        assert_eq!(in_dir(&cwd).iter().filter(|terminal| terminal.id == first.id).count(), 1, "one id");
+        let line = format!("{{\"state\":\"working\",\"terminal\":\"{}\",\"token\":\"{}\"}}\n", second.id, second.token);
+        let (mut writer, reader) = std::os::unix::net::UnixStream::pair().unwrap();
+        writer.write_all(line.as_bytes()).unwrap();
+        drop(writer);
+        assert_eq!(read_hooks(reader), vec![(false, true)], "the hook reaches the running terminal");
+
+        first.kill();
+        until("the process to end", || first.exit_status().is_some());
+        let third = spawn(&cwd, "twice", Some(&sleep), &[], false).unwrap();
+        assert!(!Arc::ptr_eq(&first, &third), "an exited terminal is replaced");
+        assert_eq!(in_dir(&cwd).iter().filter(|terminal| terminal.id == third.id).count(), 1);
+        third.remove(true);
+    }
+
+    #[test]
+    fn a_key_waits_for_its_echo_and_no_longer_than_the_limit() {
+        root();
+        let cwd = std::env::temp_dir().join("echo-wait").to_string_lossy().into_owned();
+        let echoing = spawn(&cwd, "echoing", Some(&["cat".to_string()]), &[], false).unwrap();
+        let quiet = spawn(&cwd, "quiet", Some(&["sh".into(), "-c".into(), "stty -echo; echo ready; exec cat > /dev/null".into()]), &[], false).unwrap();
+        until("the shell to turn echo off", || quiet.ingested() > 0);
+        std::thread::sleep(Duration::from_millis(100));
+        let limit = Duration::from_millis(200);
+
+        let seen = echoing.ingested();
+        let started = Instant::now();
+        echoing.write(b"x");
+        echoing.wait_for_output(seen, limit);
+        assert!(echoing.ingested() > seen && started.elapsed() < limit, "the echo ends the wait, after {:?}", started.elapsed());
+
+        let seen = quiet.ingested();
+        let started = Instant::now();
+        quiet.write(b"x");
+        quiet.wait_for_output(seen, limit);
+        assert_eq!(quiet.ingested(), seen);
+        assert!((limit..limit * 2).contains(&started.elapsed()), "without an echo it waits the limit, took {:?}", started.elapsed());
+        echoing.remove(true);
+        quiet.remove(true);
+    }
+
+    #[test]
+    fn output_keeps_its_end_within_the_limit() {
+        assert_eq!(tail("abcdef".into(), 10), ("abcdef".into(), false));
+        assert_eq!(tail("abcdef".into(), 3), ("def".into(), true));
+        assert_eq!(tail("aé".into(), 1), ("".into(), true));
+    }
+}

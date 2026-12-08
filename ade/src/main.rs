@@ -5,6 +5,7 @@ mod link;
 mod review;
 mod session;
 mod store;
+mod terminal;
 mod ui;
 mod update;
 mod workspace;
@@ -34,6 +35,7 @@ use crate::ui::files::FilesView;
 use crate::ui::linear::{self, CONTROL, SIDEBAR_WIDTH, TEXT};
 use crate::ui::projects::{ProjectsEvent, ProjectsPage};
 use crate::ui::sidebar::{Sidebar, SidebarEvent};
+use crate::ui::term::{TerminalPanel, ToggleTerminal};
 use crate::ui::thread::{FindInThread, OpenDiff, ThreadEvent, ThreadView};
 use crate::ui::workspace::WorkspacePickers;
 
@@ -53,13 +55,15 @@ const BENCH_IDLE: Duration = Duration::from_secs(10);
 /// The kit fades streamed text in over 10 s after its last chunk, redrawing the thread while it does.
 const BENCH_SETTLE: Duration = Duration::from_secs(12);
 
-actions!(ade, [NewSession, PickAgent, PickModel, PickEffort, PickMode, PickWorkspace, PickBranch, ToggleSidebar, TogglePanel]);
+actions!(ade, [Quit, NewSession, PickAgent, PickModel, PickEffort, PickMode, PickWorkspace, PickBranch, ToggleSidebar, TogglePanel]);
 
 #[derive(Clone, Copy)]
 enum Bench {
     Start,
     Frames,
     Streams,
+    Terminal,
+    Echo,
 }
 
 struct Ade {
@@ -77,6 +81,7 @@ struct Ade {
     workspace: Entity<WorkspacePickers>,
     /// The projects page, shown in place of the thread while open.
     projects: Option<(Entity<ProjectsPage>, Subscription)>,
+    terminals: Entity<TerminalPanel>,
     bench: Option<Bench>,
     title: SharedString,
     /// The shown session's agent program and project directory name, copied so the title bar reads no session: a
@@ -118,6 +123,7 @@ impl Ade {
         }
         let (thread, composer, diff, shown) = views(&session, &store, window, cx);
         let files = cx.new(|cx| FilesView::new(session.clone(), cx));
+        let terminals = cx.new(|cx| TerminalPanel::new(session.read(cx).meta.cwd.clone(), window, cx));
         let title = ui::sidebar::title(&session.read(cx).meta).into();
         let settings = session.read(cx).settings();
         let project = session.read(cx).meta.project().to_string();
@@ -135,6 +141,7 @@ impl Ade {
             tab: DIFF_TAB,
             workspace,
             projects: None,
+            terminals,
             bench,
             title,
             agent: SharedString::default(),
@@ -219,9 +226,19 @@ impl Ade {
         }
         window.set_window_title(&format!("{} - ADE", self.title));
         self.settings = self.session.read(cx).settings();
+        self.follow_cwd(window, cx);
         (self.branch, self.pr) = (None, None);
         if self.bench.is_none() {
             self.read_branch(cx);
+        }
+    }
+
+    /// Points the terminal drawer at the shown session's folder: a session moves into its worktree on its first prompt.
+    fn follow_cwd(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        let cwd = self.session.read(cx).meta.cwd.clone();
+        if self.terminals.read(cx).cwd != cwd {
+            self.terminals = cx.new(|cx| TerminalPanel::new(cwd, window, cx));
+            cx.notify();
         }
     }
 
@@ -795,6 +812,7 @@ impl Render for Ade {
                 this.diff.update(cx, |diff, cx| diff.show_file(&action.path, cx));
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| this.terminals.update(cx, |terminals, cx| terminals.toggle(window, cx))))
             .on_action(cx.listener(|this, _: &PickAgent, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("agent", window, cx))))
             .on_action(cx.listener(|this, _: &PickModel, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("model", window, cx))))
             .on_action(cx.listener(|this, _: &PickEffort, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("thought_level", window, cx))))
@@ -807,15 +825,17 @@ impl Render for Ade {
                     h_resizable(SharedString::from(panes))
                         .with_handle_appearance(divider())
                         .when(self.show_sidebar, |this| this.child(resizable_panel().size(SIDEBAR_WIDTH).child(v_flex().size_full().child(self.sidebar.clone()).children(update_pill))))
-                        .child(resizable_panel().child(center))
+                        .child(resizable_panel().child(ui::term::with_drawer(center, &self.terminals, cx)))
                         .when(show_panel, |this| this.child(resizable_panel().size(px(360.)).child(div().size_full().pl_2().child(diff)))),
                 ),
             )
     }
 }
 
+/// The window's keys. ADE has no menu bar, so cmd-q is a binding; quitting runs the `on_app_quit` that closes sessions.
 fn bind_keys(cx: &mut App) {
     cx.bind_keys([
+        KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-n", NewSession, None),
         KeyBinding::new("cmd-b", ToggleSidebar, None),
         KeyBinding::new("cmd-alt-b", TogglePanel, None),
@@ -827,6 +847,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift-g", PickWorkspace, None),
         KeyBinding::new("cmd-shift-b", PickBranch, None),
     ]);
+    cx.on_action(|_: &Quit, cx| cx.quit());
 }
 
 fn open_session(store: &Rc<RefCell<Store>>, sidebar: &Entity<Sidebar>, meta: SessionMeta, cx: &mut Context<Ade>) -> Entity<Session> {
@@ -868,6 +889,7 @@ fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Win
             this.title = title;
             cx.notify();
         }
+        this.follow_cwd(window, cx);
     });
     let root = store.borrow().root.clone();
     let diff = cx.new(|cx| DiffPane::new(session.clone(), root, window, cx));
@@ -969,11 +991,13 @@ fn main() {
             "--bench-start" => bench = Some(Bench::Start),
             "--bench-frames" => bench = Some(Bench::Frames),
             "--bench-streams" => bench = Some(Bench::Streams),
+            "--bench-terminal" => bench = Some(Bench::Terminal),
+            "--bench-echo" => bench = Some(Bench::Echo),
             "--fake-agent" => return fake::run(),
             // Older macOS passes a process serial number to an app Finder starts.
             arg if arg.starts_with("-psn_") => {}
             arg if arg.starts_with('-') => {
-                eprintln!("unknown argument {arg}; expected a directory, --bench-start, --bench-frames or --bench-streams");
+                eprintln!("unknown argument {arg}; expected a directory, --bench-start, --bench-frames, --bench-streams, --bench-terminal or --bench-echo");
                 std::process::exit(2);
             }
             arg => dir = Some(arg.to_string()),
@@ -1035,6 +1059,7 @@ fn main() {
     });
     app.run(move |cx| {
         gpui_kit::init(cx);
+        ui::term::init(&root, cx);
         bind_keys(cx);
         ui::composer::bind_keys(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
@@ -1042,6 +1067,8 @@ fn main() {
             titlebar: Some(TitlebarOptions { title: Some("Agent".into()), ..TitleBar::title_bar_options() }),
             // Linux draws its own frame and buttons through TitleBar; macOS and Windows ignore this.
             window_decorations: Some(WindowDecorations::Client),
+            // Benches on a chosen display (a 120 Hz virtual one), by its platform id; gpui opens on the primary.
+            display_id: std::env::var("ADE_DISPLAY").ok().and_then(|id| id.parse::<u64>().ok()).map(DisplayId::from),
             ..TitleBar::window_options()
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
@@ -1103,7 +1130,7 @@ fn bench_store(bench: Bench) -> PathBuf {
     let _ = std::fs::remove_dir_all(&root);
     let mut store = Store::open(&root).expect("a temporary store");
     match bench {
-        Bench::Start => {}
+        Bench::Start | Bench::Terminal | Bench::Echo => {}
         Bench::Frames => {
             let meta = Session::new_meta("/", session::default_command());
             let (mut log, _) = store.open_session(&meta.id).expect("a temporary session");
@@ -1135,6 +1162,9 @@ fn bench_store(bench: Bench) -> PathBuf {
 fn run_bench(bench: Bench, ade: Entity<Ade>, window: &mut Window, cx: &mut App) {
     match bench {
         Bench::Start => println!("{:.1}", ms_since_process_start()),
+        Bench::Terminal => ui::term::bench_output(&ade.read(cx).terminals.clone(), window, cx),
+        // Waits for frames, so it quits by itself.
+        Bench::Echo => return ui::term::bench_echo(ade.read(cx).terminals.clone(), window, cx),
         Bench::Frames => {
             let mut frames = Vec::with_capacity(BENCH_FRAMES);
             for _ in 0..BENCH_FRAMES {
@@ -1144,7 +1174,7 @@ fn run_bench(bench: Bench, ade: Entity<Ade>, window: &mut Window, cx: &mut App) 
                 window.draw(cx).clear(cx);
                 frames.push(started.elapsed());
             }
-            println!("p50 {:.3} ms, p95 {:.3} ms, max {:.3} ms", percentile(&mut frames, 50), percentile(&mut frames, 95), percentile(&mut frames, 100));
+            println!("p50 {:.3} ms, p95 {:.3} ms, p99 {:.3} ms, max {:.3} ms", percentile(&mut frames, 50), percentile(&mut frames, 95), percentile(&mut frames, 99), percentile(&mut frames, 100));
         }
         Bench::Streams => {
             let sessions = ade.update(cx, |ade, cx| {
@@ -2160,5 +2190,50 @@ exit 1
             let stored = store.borrow().session(id).unwrap();
             assert_eq!((stored.cwd.as_str(), stored.project()), (other.as_str(), other.as_str()), "{id}");
         }
+    }
+
+    #[gpui_kit::test]
+    fn cmd_q_quits(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            super::bind_keys(cx);
+        });
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let binding = window.highest_precedence_binding_for_action(&super::Quit).expect("Quit has a key");
+            assert_eq!(binding.keystrokes()[0].unparse(cx.platform_info().os), "cmd-q");
+            assert!(window.is_action_available(&super::Quit, cx), "something handles Quit");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_terminal_drawer_follows_the_shown_sessions_worktree(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-drawer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let first = Session::new_meta("/", vec!["/nonexistent/agent".into()]);
+        let second = crate::store::SessionMeta { id: "second".into(), ..Session::new_meta("/nonexistent-worktree", vec!["/nonexistent/agent".into()]) };
+        store.borrow_mut().save_session(second).unwrap();
+        let mut ade = None;
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), first, false, None, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let ade = ade.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            assert_eq!(ade.read(cx).terminals.read(cx).cwd, "/");
+            ade.update(cx, |ade, cx| ade.open_id("second", window, cx));
+            assert_eq!(ade.read(cx).terminals.read(cx).cwd, "/nonexistent-worktree");
+            let shown = ade.read(cx).session.clone();
+            shown.update(cx, |session, cx| session.move_to("/nonexistent-moved".into(), cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, _, cx| {
+            assert_eq!(ade.read(cx).terminals.read(cx).cwd, "/nonexistent-moved", "the drawer stays in the folder the session left");
+        })
+        .unwrap();
     }
 }
