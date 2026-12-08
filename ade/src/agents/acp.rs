@@ -446,6 +446,15 @@ mod tests {
         assert_ne!(events(&lines.join("\n")), expected);
     }
 
+    /// What `claude-agent-acp` 0.115.1 over Claude Code 2.1.339 wrote during one turn: a Write that asked for
+    /// permission and the reply. The commands list is cut to two of its entries. The bridge sends each tool call with
+    /// `rawInput: {}` and the real input in a later `tool_call_update`.
+    #[test]
+    fn the_claude_bridge_transcript_becomes_the_expected_events() {
+        let expected: Vec<Event> = include_str!("../../tests/claude-acp-events.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(events(include_str!("../../tests/claude-acp-transcript.jsonl")), expected);
+    }
+
     #[test]
     fn file_requests_stay_inside_the_session_directory() {
         let root = std::env::temp_dir().join(format!("ade-acp-fs-{}", std::process::id()));

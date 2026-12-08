@@ -44,7 +44,7 @@ const KNOWN_AGENTS: [(&str, &str, &[&str]); 5] = [
     ("Codex", "brands/openai.svg", &["codex", "app-server"]),
     ("Gemini CLI", "brands/geminicli.svg", &["gemini", "--experimental-acp"]),
     ("OpenCode", "brands/opencode.svg", &["opencode", "acp"]),
-    ("Claude Code", "brands/claudecode.svg", &["claude-code-acp"]),
+    ("Claude Code", "brands/claudecode.svg", &["claude-agent-acp"]),
 ];
 
 /// Provider marks for model names: the first word found in a model's name or id picks its mark.
