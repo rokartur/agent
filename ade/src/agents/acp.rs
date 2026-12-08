@@ -85,6 +85,11 @@ impl Acp {
     pub fn close(&self) {
         self.rpc.kill();
     }
+
+    #[cfg(test)]
+    pub fn pid(&self) -> u32 {
+        self.rpc.pid()
+    }
 }
 
 /// One message from the agent: file requests are answered here, everything the thread shows becomes an event.

@@ -1,5 +1,7 @@
 use std::rc::Rc;
+use std::time::Duration;
 
+use gpui_kit::component::input::CursorBlink;
 use gpui_kit::component::{Theme, ThemeSet};
 use gpui_kit::{App, Window};
 
@@ -9,6 +11,8 @@ const FALLBACK_ACCENT: u32 = 0x3584e4;
 /// Installs Linear's palette (`assets/theme.json`, read from linear.app) with the system accent color, and follows the system light and dark appearance.
 pub fn install(window: &mut Window, cx: &mut App) {
     install_palette(system_accent().unwrap_or(FALLBACK_ACCENT), cx);
+    // A caret that blinks forever redraws the composer twice a second, which alone breaks the idle CPU budget.
+    Theme::update(cx, |theme| theme.cursor_blink = CursorBlink::blinking(Duration::from_millis(500)).with_idle_timeout(Duration::from_secs(10)));
     Theme::sync_system_appearance(Some(window), cx);
     // macOS resolves its accent per appearance, so it is read again on each switch.
     window
