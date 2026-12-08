@@ -9,11 +9,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
+use gpui_kit::base::{ResizeHandleRenderer, ResizeHandleState};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _, Theme, TitleBar, h_flex, h_resizable, resizable_panel, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _, Theme, TitleBar, h_flex, h_resizable, resizable_panel, resize_handle_appearance, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -21,6 +22,7 @@ use crate::event::{Event, Record};
 use crate::session::Session;
 use crate::store::{SessionMeta, Store};
 use crate::ui::composer::{Composer, SwitchAgent};
+use crate::ui::linear::{self, CONTROL, SIDEBAR_WIDTH, TEXT};
 use crate::ui::thread::{ThreadEvent, ThreadView};
 
 const BENCH_FRAMES: usize = 500;
@@ -127,7 +129,8 @@ impl Ade {
                 .test_support()
                 .min_w_0()
                 .truncate()
-                .text_sm()
+                .text_size(TEXT)
+                .font_medium()
                 .cursor_text()
                 .tooltip(|window, cx| Tooltip::new("Rename").build(window, cx))
                 .child(self.title.clone())
@@ -150,12 +153,21 @@ impl Ade {
             .items_center()
             .justify_center()
             .child(agent.chars().next().unwrap_or('a').to_ascii_uppercase().to_string());
-        let pr = self
-            .pr
-            .clone()
-            .map(|(number, url)| Button::new("pr").xsmall().ghost().icon(IconName::Github).label(format!("#{number}")).tooltip("Open the pull request").on_click(move |_, _, cx| cx.open_url(&url)));
+        let pr = self.pr.clone().map(|(number, url)| {
+            Button::new("pr")
+                .xsmall()
+                .ghost()
+                .h(CONTROL)
+                .pl_2()
+                .pr(px(10.))
+                .rounded(CONTROL / 2.)
+                .icon(IconName::Github)
+                .label(format!("#{number}"))
+                .tooltip("Open the pull request")
+                .on_click(move |_, _, cx| cx.open_url(&url))
+        });
         TitleBar::new()
-            .child(Button::new("toggle-sidebar").small().ghost().icon(IconName::PanelLeft).tooltip("Sessions").on_click(cx.listener(|this, _, _, cx| {
+            .child(Button::new("toggle-sidebar").ghost().with_size(CONTROL).rounded(CONTROL / 2.).icon(IconName::PanelLeft).tooltip("Sessions").on_click(cx.listener(|this, _, _, cx| {
                 this.show_sidebar = !this.show_sidebar;
                 cx.notify();
             })))
@@ -170,11 +182,19 @@ impl Ade {
                     .children(self.branch.clone().map(|branch| div().flex_none().text_xs().text_color(theme.muted_foreground).child(branch)))
                     .children(pr),
             )
-            .child(Button::new("toggle-panel").small().ghost().icon(IconName::PanelRight).tooltip("Right panel").on_click(cx.listener(|this, _, _, cx| {
+            .child(Button::new("toggle-panel").ghost().with_size(CONTROL).rounded(CONTROL / 2.).icon(IconName::PanelRight).tooltip("Right panel").on_click(cx.listener(|this, _, _, cx| {
                 this.show_panel = !this.show_panel;
                 cx.notify();
             })))
-            .child(Button::new("new-session").small().ghost().icon(IconName::Plus).tooltip("New session").on_click(cx.listener(|this, _, window, cx| this.new_session(window, cx))))
+            .child(
+                Button::new("new-session")
+                    .ghost()
+                    .with_size(CONTROL)
+                    .rounded(CONTROL / 2.)
+                    .icon(IconName::Plus)
+                    .tooltip("New session")
+                    .on_click(cx.listener(|this, _, window, cx| this.new_session(window, cx))),
+            )
             .pr_2()
     }
 }
@@ -190,10 +210,10 @@ impl Render for Ade {
         let theme = cx.theme();
         let sidebar = v_flex()
             .size_full()
-            .gap_0p5()
-            .px_2()
-            .child(div().px_2().py_1().text_xs().font_medium().text_color(theme.muted_foreground).child("Sessions"))
-            .child(div().px_2().py_1().rounded(theme.radius).bg(theme.sidebar_accent).text_sm().truncate().child(self.title.clone()));
+            .gap_px()
+            .px_3()
+            .child(h_flex().h(CONTROL).px_2().text_xs().font_medium().text_color(theme.muted_foreground).child("Sessions"))
+            .child(h_flex().h(CONTROL).px_2().rounded(theme.radius).bg(theme.sidebar_accent).text_size(TEXT).font_medium().child(div().min_w_0().truncate().child(self.title.clone())));
         let drop_overlay = div()
             .absolute()
             .inset_0()
@@ -215,7 +235,7 @@ impl Render for Ade {
             .child(div().flex_1().min_h_0().child(self.thread.clone()))
             .child(self.composer.clone())
             .child(drop_overlay);
-        let diff = card(theme).p_3().child(Label::new("Diff").text_sm().text_color(theme.muted_foreground));
+        let diff = card(theme).p_3().child(Label::new("Diff").text_size(TEXT).text_color(theme.muted_foreground));
         let panes = format!("panes-{}-{}", self.show_sidebar, self.show_panel);
         v_flex()
             .size_full()
@@ -229,7 +249,8 @@ impl Render for Ade {
             .child(
                 div().flex_1().min_h_0().pb_2().pr_2().when(!self.show_sidebar, |this| this.pl_2()).child(
                     h_resizable(SharedString::from(panes))
-                        .when(self.show_sidebar, |this| this.child(resizable_panel().size(px(240.)).child(sidebar)))
+                        .with_handle_appearance(divider())
+                        .when(self.show_sidebar, |this| this.child(resizable_panel().size(SIDEBAR_WIDTH).child(sidebar)))
                         .child(resizable_panel().child(center))
                         .when(self.show_panel, |this| this.child(resizable_panel().size(px(360.)).child(div().size_full().pl_2().child(diff)))),
                 ),
@@ -275,8 +296,18 @@ fn session_title(meta: &SessionMeta) -> SharedString {
 }
 
 /// Linear's inset panel: the window shows the sidebar color around it.
+/// Linear draws no divider at rest; the kit's pill still shows on hover and drag.
+/// shortcut: the pill pops in and out without its transition, since the kit only animates while it renders every state.
+fn divider() -> ResizeHandleRenderer {
+    let kit = resize_handle_appearance();
+    Rc::new(move |handle, window, cx| match handle.state() {
+        ResizeHandleState::Idle => Some(div().into_any_element()),
+        _ => kit(handle, window, cx),
+    })
+}
+
 fn card(theme: &Theme) -> Div {
-    v_flex().size_full().overflow_hidden().rounded(theme.radius_lg).border_1().border_color(theme.border).bg(theme.background)
+    linear::hairline(v_flex().size_full().overflow_hidden().rounded(theme.radius_lg).border_color(theme.border).bg(theme.background).shadow(linear::card_shadow()))
 }
 
 fn main() {

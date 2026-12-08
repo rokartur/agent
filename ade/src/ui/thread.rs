@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use crate::event::{ConfigOption, Event, PermissionOption, PlanEntry, Tokens};
 use crate::session::{Appended, Session};
 use crate::store::now_ms;
+use crate::ui::linear::{self, CONTROL_SMALL, TEXT};
 
 /// How many lines of a tool call's output its detail shows: the last ones.
 const OUTPUT_TAIL: usize = 40;
@@ -423,7 +424,7 @@ impl ThreadView {
                     .cursor_pointer()
                     .child(if *open { "Show less" } else { "Show more" })
                     .on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.toggle(ix, None, cx)));
-                let bubble = div().max_w(relative(0.85)).px_4().py_2p5().rounded(px(20.)).bg(theme.secondary).child(shown).when(long, |this| this.child(fold));
+                let bubble = div().max_w(relative(0.85)).px_3().py_2().rounded(theme.radius).bg(theme.secondary).child(shown).when(long, |this| this.child(fold));
                 let chips: Vec<AnyElement> = mentions(text).into_iter().map(|path| chip(IconName::File, path, cx)).chain(attachments.iter().map(|path| attachment_preview(path, cx))).collect();
                 v_flex()
                     .group("row")
@@ -460,7 +461,7 @@ impl ThreadView {
                     theme.muted_foreground,
                     window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.toggle(ix, None, cx)),
                 );
-                v_flex().child(trigger).when(*open, |this| this.child(div().pl_5().text_sm().text_color(theme.muted_foreground).child(text.clone()))).into_any_element()
+                v_flex().child(trigger).when(*open, |this| this.child(div().pl_5().text_size(TEXT).text_color(theme.muted_foreground).child(text.clone()))).into_any_element()
             }
             Row::Image { image } => {
                 let shown = image.clone();
@@ -479,7 +480,7 @@ impl ThreadView {
                 .rounded_lg()
                 .border_1()
                 .border_color(theme.border)
-                .child(div().text_sm().font_semibold().child("Tasks"))
+                .child(div().text_size(TEXT).font_semibold().child("Tasks"))
                 .children(entries.iter().map(|entry| {
                     let (icon, color) = match entry.status.as_str() {
                         "completed" => (IconName::CircleCheck, theme.success),
@@ -489,7 +490,7 @@ impl ThreadView {
                     let done = entry.status == "completed";
                     h_flex()
                         .gap_2()
-                        .text_sm()
+                        .text_size(TEXT)
                         .child(Icon::new(icon).small().text_color(color))
                         .child(div().when(done, |this| this.line_through().text_color(theme.muted_foreground)).child(entry.content.clone()))
                 }))
@@ -515,7 +516,7 @@ impl ThreadView {
                     .rounded_lg()
                     .border_1()
                     .border_color(if waiting { theme.warning } else { theme.border })
-                    .child(h_flex().gap_2().text_sm().child(Icon::new(IconName::TriangleAlert).small().text_color(theme.warning)).child(div().flex_1().min_w_0().child(title.clone())))
+                    .child(h_flex().gap_2().text_size(TEXT).child(Icon::new(IconName::TriangleAlert).small().text_color(theme.warning)).child(div().flex_1().min_w_0().child(title.clone())))
                     .children(tool_preview(tool, cx))
                     .map(|this| match answer {
                         Some(answer) => this.child(div().text_xs().text_color(theme.muted_foreground).child(answer.clone())),
@@ -565,7 +566,7 @@ impl ThreadView {
                 .text_color(theme.muted_foreground)
                 .content(MarkerContent::new().text(text.clone()))
                 .into_any_element(),
-            Row::Note { text } => div().text_sm().text_color(theme.muted_foreground).child(text.clone()).into_any_element(),
+            Row::Note { text } => div().text_size(TEXT).text_color(theme.muted_foreground).child(text.clone()).into_any_element(),
             Row::Banner { text, rate_limit: true } => Alert::warning(("banner", ix), text.clone()).title("Rate limited").into_any_element(),
             Row::Banner { text, rate_limit: false } => Alert::error(("banner", ix), text.clone()).into_any_element(),
             Row::Footer { footer } => footer.clone().into_any_element(),
@@ -696,7 +697,7 @@ fn disclosure(
         .id(id)
         .test_support()
         .gap_1p5()
-        .text_sm()
+        .text_size(TEXT)
         .text_color(color)
         .cursor_pointer()
         .child(if open { "▾" } else { "▸" })
@@ -832,12 +833,11 @@ fn mentions(text: &str) -> Vec<String> {
 
 fn chip(icon: IconName, label: String, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    h_flex()
-        .h(px(26.))
+    linear::hairline(h_flex())
+        .h(CONTROL_SMALL)
         .gap_1()
         .px_2()
-        .rounded(px(9.))
-        .border_1()
+        .rounded(CONTROL_SMALL / 2.)
         .border_color(theme.border)
         .text_xs()
         .text_color(theme.muted_foreground)
