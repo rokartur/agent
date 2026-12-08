@@ -1,16 +1,15 @@
 //! The `acp` adapter: any agent that speaks the Agent Client Protocol on stdio, `agent acp` by default.
 
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::rpc::{self, Rpc};
+use super::rpc::{self, METHOD_NOT_FOUND, Rpc};
+use super::text;
 use crate::event::{Choice, Command, ConfigOption, Event, PermissionOption, PlanEntry, Tokens};
 
 const PROTOCOL_VERSION: u64 = 1;
-const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 
 pub struct Acp {
@@ -25,30 +24,20 @@ pub async fn start(command: &[String], cwd: &str, resume: &str, events: async_ch
     let reader = rpc.clone();
     let root = PathBuf::from(cwd);
     let sender = events.clone();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
-            let Some(incoming) = reader.route(message) else { continue };
-            if let Some(event) = handle(&reader, &root, &incoming)
-                && sender.send_blocking(event).is_err()
-            {
-                break;
-            }
-        }
-        reader.closed();
-        if !reader.killed() {
-            let _ = sender.send_blocking(Event::Error { text: "The agent exited.".into() });
-        }
-    });
+    std::thread::spawn(move || rpc::read(&reader, stdout, &sender, |message| handle(&reader, &root, message)));
 
     let capabilities = json!({"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": false, "elicitation": {"form": {}}, "session": {"notices": {}}});
     let initialize = json!({"protocolVersion": PROTOCOL_VERSION, "clientCapabilities": capabilities, "clientInfo": {"name": "ade", "version": env!("CARGO_PKG_VERSION")}});
-    let info = rpc::result(rpc.request("initialize", initialize)).await?;
-    let opened = if resume.is_empty() {
-        rpc::result(rpc.request("session/new", json!({"cwd": cwd, "mcpServers": []}))).await?
-    } else {
-        rpc::result(rpc.request("session/resume", json!({"sessionId": resume, "cwd": cwd, "mcpServers": []}))).await?
+    let handshake = async {
+        let info = rpc::result(rpc.request("initialize", initialize)).await?;
+        let opened = if resume.is_empty() {
+            rpc::result(rpc.request("session/new", json!({"cwd": cwd, "mcpServers": []}))).await?
+        } else {
+            rpc::result(rpc.request("session/resume", json!({"sessionId": resume, "cwd": cwd, "mcpServers": []}))).await?
+        };
+        Ok::<_, String>((info, opened))
     };
+    let (info, opened) = handshake.await.inspect_err(|_| rpc.kill())?;
     let session = opened["sessionId"].as_str().unwrap_or(resume).to_string();
     let version = text(&info["agentInfo"]["version"]);
     let _ = events.send(Event::Started { agent_session: session.clone(), resumed: !resume.is_empty(), version }).await;
@@ -181,10 +170,6 @@ fn config_options(result: &Value) -> Vec<ConfigOption> {
 fn tokens(usage: &Value) -> Option<Tokens> {
     let count = |key: &str| usage[key].as_u64().unwrap_or_default();
     usage.is_object().then(|| Tokens { input: count("inputTokens"), output: count("outputTokens"), cached: count("cachedReadTokens"), total: count("totalTokens") })
-}
-
-fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().to_string()
 }
 
 /// The path of a file request, refused outside the session's directory: a link or `..` that leaves it counts as outside.

@@ -39,8 +39,9 @@ const NARROW: f32 = 560.;
 const IMAGE_TOKENS: u64 = 1600;
 
 /// Agents the picker offers when their command is on `PATH`: ACP agents, their mark and the command line that starts each.
-const KNOWN_AGENTS: [(&str, &str, &[&str]); 4] = [
+const KNOWN_AGENTS: [(&str, &str, &[&str]); 5] = [
     ("agent", "brands/agent.svg", &["agent", "acp"]),
+    ("Codex", "brands/openai.svg", &["codex", "app-server"]),
     ("Gemini CLI", "brands/geminicli.svg", &["gemini", "--experimental-acp"]),
     ("OpenCode", "brands/opencode.svg", &["opencode", "acp"]),
     ("Claude Code", "brands/claudecode.svg", &["claude-code-acp"]),
@@ -1117,7 +1118,8 @@ fn question_items(schema: &Value, window: &mut Window, cx: &mut App) -> Vec<Ques
             item = item.with_choice(definition);
         }
         if choices.is_none() || properties.contains_key(&format!("{name}_typed")) {
-            let input = cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx));
+            let masked = properties.get(&format!("{name}_typed")).unwrap_or(property)["writeOnly"] == true;
+            let input = cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx).masked(masked));
             item = item.with_input(QuestionnaireInputDefinition::new(input, "Type something"));
         }
         items.push(item);
@@ -1203,6 +1205,12 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
+    fn the_agent_picker_offers_codex_on_its_own_adapter() {
+        let (_, _, codex) = KNOWN_AGENTS.iter().find(|(name, _, _)| *name == "Codex").expect("Codex is offered");
+        assert!(crate::agents::speaks_codex(&codex.iter().map(|arg| arg.to_string()).collect::<Vec<_>>()));
+    }
+
+    #[::core::prelude::v1::test]
     fn a_prompt_counts_four_bytes_a_token_and_a_fixed_cost_per_image() {
         assert_eq!(prompt_tokens(&"x".repeat(4000), &["/nowhere/shot.png".to_string(), "/nowhere/missing.txt".to_string()]), 1000 + IMAGE_TOKENS);
     }
@@ -1272,6 +1280,37 @@ mod gui_tests {
             assert!(!session.read(cx).meta.archived && window.try_find("read-only").is_none());
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_secret_answer_is_masked_and_never_written_to_the_log(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+        let schema = serde_json::json!({"type": "object", "properties": {"pin": {"type": "string", "title": "PIN", "writeOnly": true}}});
+        let question = Event::Question { request: "q1".into(), message: "Your PIN?".into(), schema };
+        let (window, _, session) = open(cx, "secret", 900., Vec::new());
+        cx.update(|cx| session.update(cx, |session, cx| session.push(vec![Event::TurnStart, question], cx)));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find_all_by_role(gpui_kit::Role::PasswordInput).len(), 1);
+            session.update(cx, |session, cx| session.answer("q1".into(), serde_json::json!({"action": "accept", "content": {"pin": "hunter2"}}), cx));
+        })
+        .unwrap();
+        let root = std::env::temp_dir().join(format!("ade-composer-secret-{}", std::process::id()));
+        let mut written = String::new();
+        let mut dirs = vec![root];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else {
+                    written.push_str(&String::from_utf8_lossy(&std::fs::read(path).unwrap()));
+                }
+            }
+        }
+        assert!(!written.contains("hunter2"), "the secret is in the log");
+        assert!(written.contains(crate::event::SECRET), "the placeholder is not in the log");
     }
 
     #[gpui_kit::test]

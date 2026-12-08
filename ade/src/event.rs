@@ -224,6 +224,21 @@ pub struct Record {
     pub event: Event,
 }
 
+/// The answer to a question as the log keeps it: each field the question's `schema` marks `writeOnly`, a secret,
+/// holds a placeholder instead of what was typed.
+pub fn without_secrets(schema: &Value, mut answer: Value) -> Value {
+    if let Some(content) = answer["content"].as_object_mut() {
+        for (name, value) in content.iter_mut() {
+            if schema["properties"][name.as_str()]["writeOnly"] == true {
+                *value = Value::from(SECRET);
+            }
+        }
+    }
+    answer
+}
+
+pub const SECRET: &str = "[secret]";
+
 const TOOL_LIMIT: usize = 64 << 10;
 const ITEM_LIMIT: usize = 256 << 10;
 const WHOLE_STRING: usize = 1 << 10;
