@@ -40,7 +40,7 @@ pub fn serve(agent: &mut Agent) -> Result<(), String> {
     let cancelled = Arc::new(AtomicBool::new(false));
     let (requests, replies) = read_stdin(agent.abort.clone(), cancelled.clone(), agent.permission_mode.clone());
     let replies = Arc::new(Mutex::new(replies));
-    let mut connection = Connection { replies, cancelled, session_id: String::new(), client: Value::Null, commands: Commands::default(), editor_client: None };
+    let mut connection = Connection { replies, cancelled, session_id: String::new(), client: Value::Null, commands: Commands::default(), editor_client: None, cost: None };
     for message in requests {
         let result = handle(agent, &mut connection, &message);
         let id = &message["id"];
@@ -155,10 +155,12 @@ struct Connection {
     client: Value,
     commands: Commands,
     editor_client: Option<Arc<EditorClient>>,
+    /// The session's cost in dollars so far, None while no request was priced.
+    cost: Option<f64>,
 }
 
 fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Result<Value, (i64, String)> {
-    let Connection { replies, cancelled, session_id, client, commands, editor_client } = connection;
+    let Connection { replies, cancelled, session_id, client, commands, editor_client, cost } = connection;
     let params = &message["params"];
     match message["method"].as_str().unwrap_or_default() {
         "initialize" => {
@@ -284,6 +286,8 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
                 context_window: agent.context_window,
                 notices: !client["session"]["notices"].is_null(),
                 editor: editor_client.clone(),
+                price: crate::api::models::price(&agent.client.catalog(), &agent.model).cloned(),
+                cost: *cost,
                 ..Turn::default()
             };
             let mut on_event = |event: Event| match event {
@@ -349,7 +353,11 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
             if stop_reason == "refusal" {
                 agent.forget_from(first_new_message).map_err(|error| (INTERNAL_ERROR, error))?;
             }
-            Ok(json!({"stopReason": stop_reason}))
+            *cost = turn.cost;
+            let spent = turn.spent;
+            let total = spent.input + spent.output + spent.cache_read + spent.cache_write;
+            let usage = json!({"totalTokens": total, "inputTokens": spent.input, "outputTokens": spent.output, "cachedReadTokens": spent.cache_read, "cachedWriteTokens": spent.cache_write});
+            Ok(json!({"stopReason": stop_reason, "usage": usage}))
         }
         method => Err((METHOD_NOT_FOUND, format!("Method not found: {method}"))),
     }
@@ -702,6 +710,12 @@ struct Turn {
     notices: bool,
     /// The editor's buffers, which edits go to when the client offers fs, and the terminals Bash ran in.
     editor: Option<Arc<EditorClient>>,
+    /// The model's catalog price, None when the catalog has none.
+    price: Option<crate::api::models::Price>,
+    /// The tokens of this prompt's model requests.
+    spent: crate::api::Usage,
+    /// The session's cost so far, as `Connection::cost`.
+    cost: Option<f64>,
 }
 
 impl Turn {
@@ -758,9 +772,22 @@ impl Turn {
                 self.cwd = cwd.clone();
                 return Vec::new();
             }
-            Event::TurnEnd { stop_reason, context_tokens, .. } => {
+            Event::TurnEnd { stop_reason, context_tokens, usage } => {
                 self.stop_reason = stop_reason.clone();
-                json!({"sessionUpdate": "usage_update", "used": context_tokens, "size": self.context_window})
+                self.spent.add(*usage);
+                if let Some(price) = &self.price {
+                    let request = crate::agent::usage::Request { usage: *usage, ..Default::default() };
+                    *self.cost.get_or_insert(0.0) += crate::agent::usage::cost(&request, price);
+                }
+                let mut update = json!({"sessionUpdate": "usage_update", "used": context_tokens, "size": self.context_window});
+                if let Some(cost) = self.cost {
+                    update["cost"] = json!({"amount": cost, "currency": "USD"});
+                }
+                update
+            }
+            // A notice with a mark, so a client can draw it as a divider; ACP has no compaction update.
+            Event::Compacted { .. } if self.notices => {
+                json!({"sessionUpdate": "notice", "severity": "info", "title": "Compacted the conversation.", "_meta": {"agent": {"compaction": true}}})
             }
             Event::Titled(title) => json!({"sessionUpdate": "session_info_update", "title": title}),
             Event::Notice(notice) if self.notices && !notice.is_empty() => json!({"sessionUpdate": "notice", "severity": "info", "title": notice}),
@@ -958,6 +985,19 @@ mod tests {
         assert!(turn.session_updates(&Event::Notice("Compacted.".into())).is_empty());
         turn.notices = true;
         assert_eq!(turn.session_updates(&Event::Notice("Compacted.".into())), [json!({"sessionUpdate": "notice", "severity": "info", "title": "Compacted."})]);
+        assert_eq!(turn.session_updates(&Event::Compacted { summary: String::new() })[0]["_meta"]["agent"]["compaction"], true);
+    }
+
+    #[test]
+    fn a_priced_model_reports_the_session_cost_and_the_turn_tokens() {
+        let rates = crate::api::models::Rates { input: 0.000_003, output: 0.000_015, cache_read: 0.0, cache_write: 0.0 };
+        let price = crate::api::models::Price { base: rates, long_prompt: Vec::new() };
+        let mut turn = Turn { context_window: 200_000, price: Some(price), cost: Some(1.0), ..Turn::default() };
+        let usage = crate::api::Usage { input: 1000, output: 100, cache_read: 0, cache_write: 0 };
+        let ended = turn.session_updates(&Event::TurnEnd { usage, context_tokens: 1100, stop_reason: "end_turn".into() }).remove(0);
+        assert_eq!(ended["cost"]["currency"], "USD");
+        assert!((ended["cost"]["amount"].as_f64().unwrap() - 1.0045).abs() < 1e-9, "{ended}");
+        assert_eq!((turn.spent.input, turn.spent.output), (1000, 100));
     }
 
     #[test]

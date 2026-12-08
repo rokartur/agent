@@ -1,6 +1,6 @@
 # Plan: ADE, a native agent development environment
 
-Status: M0 done (`ade/`), M1 next. Written 2026-12-07.
+Status: M0 and M1 done (`ade/`), M2 next. Written 2026-12-07.
 
 ## What it is
 
@@ -41,6 +41,19 @@ Run on the MacBook (M1 Max), 3 s after launch, window idle: 93.5 MB RSS, 0.26 s 
 | `s`, the six render packages at `3` | 9.88 MB | 141 to 158 ms | 0.48 ms | 0.49 to 0.50 ms |
 
 Every variant holds the 8.3 ms frame budget with more than 7 ms to spare, so the smallest one ships: `[profile.release]` as written in "Build profiles". `opt-level = 3` buys 0.1 ms per frame for 2.2 MB. Start time does not depend on the variant and sits at the 150 ms target; where the time goes is not measured yet.
+
+### M1, measured 2026-12-07
+
+The M1 window: thread view, composer, Linear palette with the system accent, the title bar header. Same Studio, same benches, release profile `s`.
+
+`scripts/size.sh`: binary 12.22 MB, zip 5.66 MB, 404 crates, all under the budgets.
+
+| Build | Start, 6 runs | Frame p50 | Frame p95 |
+| :- | -: | -: | -: |
+| M0 (`HEAD`), rebuilt the same hour | 266 to 276 ms | 0.59 ms | 0.59 to 0.60 ms |
+| M1 | 249 to 262 ms | 0.53 ms | 0.54 to 0.58 ms |
+
+Start missed the 175 ms budget in this session for both builds, M0 included, so the Studio, not M1, moved: the load average was 2.9 with the screen unlocked. M1 adds no start time over M0. Rerun both on an idle Studio before M2.
 
 ### The parts added to the window
 
@@ -395,6 +408,225 @@ A row that says "measure" may not ship before its cost is written in "Baseline".
 
 Embedded Chromium is the single thing that makes the other apps 200 MB. ADE uses the system WKWebView and opens everything else in the system browser.
 
+## UI inventory: every surface the five apps draw
+
+Read from the component trees on 2026-12-07: T3 Code `apps/web/src/components`, Paseo `packages/app/src/{components,panels,screens}`, Orca `src/renderer/src/components`, Zeron `apps/zgx/ui/{ds,screens}`, and Capy's docs (closed source, so only what its docs show). "Feature inventory" lists what the apps do; this lists what they draw. A row that names a kit component uses it as is; a row without one is a GPUI element of ADE's own.
+
+### Window chrome
+
+| UI | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Title bar with drag region, window controls and a breadcrumb: project, worktree, branch | T3 `WorkspaceBreadcrumb`, Paseo `titlebar-drag-surface`, Zeron `title_bar` | kit `title_bar` | M2 |
+| App rail: a vertical icon strip for the pages (sessions, activity, usage, settings), reorderable, can hide | Orca `app-rail` | kit `sidebar` in collapsed form | M7 |
+| Status bar with segments: listening ports, SSH host, git blame of the cursor line, keep-awake, account gauges, an attention pill with a popover of what needs you | Orca `status-bar` | kit `status_bar`; each segment arrives with the milestone of its feature | M7 |
+| Update pill in the sidebar with release notes | T3 `SidebarUpdatePill`, Zeron `updates` | One row above the sidebar footer | M8 |
+| Quit hold: hold `mod+q` while agents work, with a progress overlay | T3 `QuitHoldOverlay`, Paseo `quitting-overlay` | One overlay, shown only when a session works | M7 |
+| Connection and host status dot | T3 `ConnectionStatusDot`, Paseo `host-status-dot` | Shown only for sessions on another machine | M13 |
+| Startup splash | Paseo `startup-splash-screen` | The first frame is the window itself | No |
+| Animated pet in the status bar | Orca `pet` | Draws frames for no information | No |
+
+### Sidebar
+
+| UI | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Project header: favicon from the repo or a monogram or an emoji, pin, collapse | T3 `ProjectFavicon` `ProjectMonogram`, Orca `workspace-emoji` | Favicon read once from the repo, cached in the index | M2 |
+| Session row: status glyph, title, subtitle (running command or what it waits for), relative time, diff stat (+12 -3), PR chip with checks, host badge, unread dot | T3 `SidebarThreadRow`, Orca worktree card, Paseo `agent-list` | One row element; each part appears when its milestone lands | M2 |
+| Status ring around the project icon while any of its sessions works | Paseo `status-ring` | Mechanic 9 | M2 |
+| Hover card on a row: last reply, branch, PR, checks | T3 `ThreadHoverCard`, Paseo `workspace-hover-card`, Orca `activity-thread-hover-card` | kit `popover` on hover | M7 |
+| Unsent drafts as their own block | T3 `SidebarDraftBlock` | Sessions with a draft and no events | M2 |
+| Section headers, drag between sections, drag to reorder | T3, Orca `SidebarSectionDragOverlay`, Paseo `drag-reorder` | kit `list` drag | M2 |
+| Tree rail: child sessions indented under their parent with a rail to fold them | Paseo `tree-rail` `indent-rail` | kit `tree` | M9 |
+| Card style switch: minimal row or PR card | Orca | One setting | M10 |
+| Hidden projects section | Orca `HiddenProjectsSection` | A flag in the index | M2 |
+| Saved views and filter chips (status, agent, project) | T3 `SavedViewsMenu`, Orca `PaletteFilterChips` | Filters over the index | M7 |
+| Callout slot for setup notices (setup running, folder missing) | Paseo `sidebar-callout`, T3 `SidebarHostPressureWarning` | One callout at the sidebar top | M3 |
+| Lanes: several sessions as parallel columns | Zeron `session_lanes` | kit `dock` with one column per session | M7 |
+| Kanban dashboard of agents | Orca `dashboard` | The status sort does it | No |
+
+### Thread: rows
+
+| UI | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| User message: text, show more, attachment chips, context chips (file, terminal selection, PR), a review-comment card when the message came from diff comments | T3 `TimelineUserMessageRow` `UserMessageContextChips` `UserMessageReviewCommentCard`, Paseo `user-message` | M1; review card M3 | M1 |
+| Assistant message: streaming markdown, code blocks with copy and language, tables, collapsible details, file links that open the file, thread links, external links | T3 `ChatMarkdown` `MarkdownCodeBlock` `MarkdownFileLink` `MarkdownThreadLink`, Zeron `markdown` | kit markdown view, mechanic 3 | M1 |
+| Link chips: a link to a skill or a thread drawn as a chip | Zeron `link_chips` | Same element as composer chips | M2 |
+| Reasoning block, folded | Paseo `thought` | One fold row | M1 |
+| Work group: a run of tool calls as one summary row with an icon per kind | T3 `TimelineWorkGroupRows` `WorkLog` `TimelineToolActivityIcon` | Group row | M1 |
+| Tool call detail: shell command with live output, file read, search results, file change with a diff preview | T3 `ShellCommandBlock` `FileReadResult` `FileSearchResults` `FileToolResult`, Paseo `tool-call-details`, Zeron `tool_detail` | Expands in place | M1 |
+| Running tool label with a shimmer | Paseo `label-shimmer` | kit `shimmer`, held when not visible (mechanic 9) | M1 |
+| Turn footer: elapsed time, tokens, cost, a compaction label | Paseo `turn-metrics` `message-compaction-label`, T3 `AgentElapsed` | One row per turn | M1 |
+| System divider: mode change, model switch, compaction, handoff, resumed | T3 `TimelineSystemDivider` `V2LifecycleRow`, Orca `NativeChatDividerRow` | One divider row | M1 |
+| Pending approval: the command or diff, Approve once, Always, Deny | T3 `TimelinePendingApprovalRow` | Inline row plus the "needs you" card | M1 |
+| Question form: choices, custom answer, attachments | Paseo `question-form-card`, Zeron `asks` | kit `questionnaire` | M1 |
+| Plan card with approve and edit | T3 `ProposedPlanCard`, Paseo `plan-card` | Updates in place | M1 |
+| Task list | Paseo `task-list-row`, T3 `ThreadDetailsTasks` | From ACP `plan` entries | M1 |
+| Images in messages, zoom, lightbox | T3 `ZoomableImage`, Paseo `attachment-lightbox`, Zeron `lightbox` | GPUI image, one lightbox overlay | M1 |
+| Image annotation: draw on an image before sending it | T3 `ImageAnnotationOverlay`, Zeron `annotation` | Rectangles and arrows on a canvas element | M14 |
+| Error banner and rate-limit banner with "switch account" or "switch model" | T3 `ThreadErrorBanner` `UsageLimitRecoveryBanner` `ProviderStatusBanner` | Banner row | M1; switch actions M12 |
+| Worktree setup card: the setup script's live output | T3 `WorktreeSetupCard`, Paseo `setup-panel` | Terminal element in a row | M3 |
+| Subagent card and a bar of running subagents above the composer | T3 `ProviderSubagentBar` `NativeChildWorkDialog`, Orca | Card opens the child in the right panel | M9 |
+| Handoff card and banner | T3 `HandoffRequestCard` `ThreadHandoffBanner` | Row | M9 |
+| Secret request card | T3 `SecretRequestCard` | Masked field | M12 |
+| MCP sign-in card | T3 `McpSignInCard` | Opens the system browser | M12 |
+| Link request: the agent asks to link a PR or issue | T3 `LinkRequestCard` | Row with Link and Dismiss | M10 |
+| Trigger block: a turn started by a schedule or watch shows what started it | T3 `WorkflowOpeningBlock`, Orca `NativeChatAutomationCardDetails` | Row | M10 |
+| HTML render and MCP App frame | T3 `HtmlRenderFrame` `McpAppFrame` | Webview row | M14 |
+| Mermaid diagram, LaTeX math | T3 `MermaidDiagram`, Zeron `math` `mermaid` | Source text | No |
+| Selection toolbar: select text in a reply to quote it, comment on it, fork or open a side chat | T3 `AssistantSelectionToolbar` `AssistantCitationChip`, Capy | Toolbar over the text selection | M9 |
+| Message actions: copy, fork from here, rewind to here | T3 `MessageCopyButton`, Paseo `assistant-fork-menu` `rewind-menu` | Copy M1; fork and rewind M9 | M1 |
+
+### Thread: around the rows
+
+| UI | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Timeline minimap: a rail with one tick per turn, click or drag to jump | T3 `TimelineMinimap` | Painted from turn offsets the list already has | M2 |
+| Visit watermark: a "new since your last visit" line | T3 `ThreadVisitWatermark` | Last seen `seq` in the index | M2 |
+| Status line at the end: "Working 2m", "Waiting on api#212 checks" | T3 `ThreadStatusLine` `ThreadNow`, Capy | One row | M2; waiting M10 |
+| Scroll-to-bottom pill | Paseo | Row overlay | M1 |
+| Find bar with highlighted matches | T3 `ThreadFindBar` | Overlay | M2 |
+| Read-only bar for an archived thread or one on another machine | T3 `ReadOnlyComposerBar`, Paseo `archived-agent-callout` | Replaces the composer | M2 |
+| Header: title (rename in place), agent icon, branch, PR, panel toggles | T3 `ChatHeader` `PanelLayoutControls` | kit `toolbar` | M1 |
+| Empty states: no project, no thread, the new-thread hero with the project name | T3 `NoProjectsHero` `DraftHeroHeadline`, Paseo `welcome-screen` | One element per state | M2 |
+| Read aloud bar | T3 `ReadAloudBar` | `AVSpeechSynthesizer` through objc2, already in the graph | M14 |
+
+### Composer
+
+| UI | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Prompt editor with inline chips: file, model mention (`@opus`), skill, terminal selection | T3 `ComposerPromptEditorTiptap` `FileTagChip` `ModelMentionChip`, Zeron `composer_mentions` | kit input; inline chips are the first thing M1 verifies in it | M1 |
+| Attachment strip with thumbnails, drop overlay for files | T3 `ComposerAttachmentStrip`, Zeron `drop_overlay`, Paseo `file-drop` | Row above the editor | M1 |
+| `/` commands, `$` skills, `@` mentions, as a popover anchored to the caret | T3 `ComposerCommandMenu`, Zeron `invocations` `mention_launcher` | kit `searchable_list` | M1 |
+| Controls bar: agent, model with a provider sidebar, effort slider, fast mode, permission mode, workspace mode, branch, host | T3 `ComposerControlsBar` `ProviderModelPicker` `ModelPickerSidebar` `EffortGlyph` `TraitsSpeed`, Zeron `model_picker` `effort_slider`, Paseo `combined-model-selector` | kit `select` and `popover`; one control per picker, folded into a menu when narrow | M1; workspace and branch M3; host M13 |
+| Context window meter with a details popover | Paseo `context-window-meter`, Zeron `context_usage` | Ring | M1 |
+| Usage limits next to the meter | T3 `ComposerUsageLimits` | Gauge | M12 |
+| Banner stack above the composer: needs you, held send, setup running, agent update | T3 `ComposerBannerStack` | One stack, newest on top | M1 |
+| Queue list: queued messages, edit, reorder, send now | T3 `QueuedRunsControl` | List above the editor | M2 |
+| Stash: put a draft aside, restore it later | T3 `ComposerStashMenu` `ComposerStashBadge` | Drafts list per session | M2 |
+| Send split button: send, queue, steer, interrupt | Zeron `split_button` | kit `button` group | M2 |
+| Collapsed composer preview while reading far up | T3 `CollapsedComposerPromptPreview` | One-line bar | M2 |
+| Prompt length warning | T3 `ComposerPromptLengthValidation` | Against the context window | M1 |
+| Dictation pill with a level meter | T3 `VoiceInputPill`, Zeron `voice_wave`, Paseo `volume-meter` | kit `speech` | M14 |
+| Realtime voice conversation overlay | Paseo `realtime-voice-overlay` | Needs a realtime model API | No |
+
+### Right panel, panes and tabs
+
+| UI | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Right panel tabs: diff, files, preview, PR, terminal, details, subagent, side chat, servers, automations | T3 `RightPanelTabs` `ThreadServersPanel` `ThreadAutomationsPanel`, Capy Overview | kit `tab_bar` in the third pane; each tab with its milestone | M3 |
+| Details panel: PRs, issues, tasks, usage, machine load, relationships (parent, children, forks) | T3 `ThreadDetailsPanel` `ThreadRelationshipsControl` | Sections built from the index | M9 |
+| Terminal drawer under the thread | T3 `ThreadTerminalDrawer` | Bottom dock panel | M4 |
+| Floating terminal | Orca `floating-terminal` | A pop-out window with one terminal | M7 |
+| Split with drop zones that preview where a dragged tab lands | Paseo `split-container` `split-drop-zone` | kit `dock` | M7 |
+| New tab menu: agent, terminal, browser, file, quick commands | Orca `TabBarNewTabMenu`, Paseo `new-tab-panel` | Menu on `+` | M7 |
+| Tab context menu: copy tab id, split, close others; confirm closing a pinned tab or a running terminal | Orca `CopyTabIdMenuItem` `RunningTerminalCloseDialog` | kit `menu` and `dialog` | M7 |
+| Pane subtitle: working directory and branch | Paseo `pane-subtitle` | Second line in the tab header | M7 |
+| Hidden tabs keep their state | Paseo `retained-panel` | gpui-fast retained mode does this | M7 |
+
+### Diff and review
+
+| UI | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Changed-files tree with status icons and +/- per file | T3 `DiffFileTree`, Paseo `diff-stat` `file-change-icon` | kit `tree` | M3 |
+| Comment on a line or range: gutter click, draft card, saved card, send all | T3 `AnnotatableCodeView` `DiffCommentAnnotation`, Orca `diff-comments` | Row overlays in the kit `diff` | M3 |
+| Unified and split views | T3, Orca | kit `diff` | M3 |
+| Git actions: commit with a generated message, push, open PR, as one split button | T3 `GitActionsControl`, Zeron `git_changes` | Toolbar of the diff tab | M3 |
+| Base ref picker, detached-HEAD badge | Orca `BaseRefPicker` `DetachedHeadBadge` | Diff toolbar | M3 |
+| Open in: editor, Finder, terminal | T3 `OpenInPicker` | Menu | M3 |
+| Attribution gutter | Orca | See "Review, git and pull requests" | M3 |
+| Change breakdown: files by kind with +/- | T3 `ChangeBreakdownGrid` | Header of the PR summary | M10 |
+
+### Pull requests and issues
+
+| UI | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| PR list: groups, filters, rows with checks, review and merge cells | T3 `PullRequestsPage`, Orca `task-page` | kit `table` | M10 |
+| PR detail with tabs: summary, timeline, code, guide | T3 `PullRequestDetailPanel` | Right-panel tab or a page | M10 |
+| Comments with reactions, resolve thread, review form, reviewer and label pickers, title editor | T3 `pullRequest/*` | `gh api` calls | M10 |
+| Stack header and layers, "2/3" chip | T3 `PullRequestStackHeader`, Capy | Chip and a popover | M10 |
+| Checks popover | T3 `PullRequestChecksPopover` | From `gh pr checks` | M10 |
+| Merge menu: squash, merge, rebase, update branch, auto-merge, with the reason it is blocked | Capy, T3 | kit `menu` | M10 |
+| PR guide: an agent-written tour of the PR, stop by stop | T3 `guide/GuideTour` | A side turn returns the stops; a stepper over the diff | M10 |
+| Issues list and detail with a comment composer | T3 `issue/*`, Orca | GitHub only | M10 |
+| Jira and Linear boards | Orca `task-page-jira-board` | Through the agent's MCP servers, no board | No |
+
+### Palettes and pickers
+
+| UI | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Command palette: sessions, projects, actions, settings, themes, ports | T3 `CommandPalette*`, Zeron `command_palette` | kit `command` | M7 |
+| Jump palette: live status per row, filter chips, a "new worktree" row | Orca `cmd-j` | Same palette, session source | M7 |
+| Quick open and content search with highlighted lines | T3 `ProjectContentSearchDialog` | `git grep` in the background | M11 |
+| Shortcut sheet | Paseo `keyboard-shortcuts-dialog` | Generated from the command ids | M7 |
+| Shortcut recorder in settings | Zeron `shortcut_recorder` | One field element | M7 |
+| New workspace dialog: name from the task, project, base ref, parent worktree, agent, run target | Orca `new-workspace` | The composer of a new session holds these pickers; no separate dialog | M3 |
+
+### Overlays and feedback
+
+| UI | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Toasts with an action or undo | all | kit `notification` | M2 |
+| Confirm, rename and alert dialogs; sheets | all | kit `dialog` | M2 |
+| Context menus on every row and tab | all | kit `menu` | M2 |
+| Tooltips with the shortcut | all | kit `tooltip` and `kbd` | M2 |
+| Error boundary with details and a report action | T3 `RenderErrorBoundary`, Paseo `root-error-boundary` | A panic aborts (release profile); a failed panel shows its error in place | M15 |
+| Feature tips, product tours, star prompt | Orca `feature-tips` `contextual-tours` `star-nag` | Interrupts work | No |
+
+### Pages
+
+| UI | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Activity inbox: thread list and detail pane, unread, mark all read, multi-select | Orca `activity` | Page | M7 |
+| Usage: charts per day and model, provider panes, recent sessions table | T3 `usage/*`, Orca `stats` | kit `chart` and `table` | M12 |
+| Share card of usage | Orca `ShareUsageCard` | Needs hosting | No |
+| Schedules | Paseo `schedules-screen`, T3 `ScheduledTasksSettings` | Page | M10 |
+| Artifacts: reports and renders the agents left | Orca `artifacts`, Capy Drive | The coordinator's `reports/` as a list; no publish | M9 |
+| Session history browser: provider sessions, search, resume in a new chat | Orca `AiVault*` | Page over the import of M12 | M12 |
+| Projects page, add project, project settings | Paseo `projects-screen` `project-settings-screen` | Page | M3 |
+| Settings: grouped panels, sidebar nav, search, a notice for device or project scope, an inheritance marker | T3 `settings/*`, Paseo `settings` | Pages generated from the settings schema | M7 |
+| Agent settings: install, sign-in terminal, accounts, models | T3 `ProviderSettingsPanel`, Paseo `provider-installation` | Page | M12 |
+| Account switcher with usage gauges and reset credits | Orca `status-bar` `CodexResetCredits` | Status bar menu | M12 |
+| Welcome: agent setup, macOS permission checklist | T3 `WelcomePage` `PermissionChecklist`, Orca `macos-permissions` | First-run pane | M8 |
+| Devices and hosts, pairing by QR code | T3 `qr-code`, Paseo `hosts` | Page | M13 |
+| Diagnostics | T3 `DiagnosticsSettings` | Page | M15 |
+| Theme picker and import | T3 `ThemeSettings`, Zeron `themes` | Page | M15 |
+| Theme CSS editor | T3 `ThemeCssEditor` | No CSS | No |
+| Workflows page | T3 `workflows/*` | No workflows | No |
+
+### Terminal pane
+
+| UI | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Header: title, activity dot, shell or agent icon | Orca `TerminalPane`, Paseo `terminal-profile-icon` | Tab header | M4 |
+| Restart chip for an agent that exited, "Resume in chat" | Orca `CodexRestartChip` `TerminalPaneResumeInChatButton` | Chip over the pane | M7 |
+| Warning banner on top of the pane | Orca `PaneTopWarningBanner` | Row | M4 |
+| Context menu: copy, paste, copy the agent session id | Orca `TerminalContextMenu` | kit `menu` | M4 |
+| Quick commands button | Orca `TabBarQuickCommandsButton` | The project scripts | M4 |
+| Close confirmation while a process runs | Orca `RunningTerminalCloseDialog` | kit `dialog` | M4 |
+
+### Files, preview and browser
+
+| UI | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| File explorer: icons per file type, breadcrumbs, actions menu, drag and drop | T3 `FileExplorerPane`, Paseo `file-explorer-pane` `material-file-icons` | kit `tree`; one icon set, size measured first | M11 |
+| Code editor with folds and find | Zeron `code_editor` `code_folds` | kit editor | M11 |
+| Viewers: markdown, large text, image | T3 `files/*`, Zeron `file_viewer` | Three viewers | M11 |
+| Viewers: PDF, office, EPUB, fonts, notebooks, audio, video, tables | T3 `files/*`, Orca | Opens in the system app | No |
+| Preview panel: URL row, back, reload, zoom, find, local-server cards, recent URLs, an unreachable state | T3 `preview/*` | kit `webview` | M14 |
+| Preview mini player that stays visible while the thread scrolls | T3 `ThreadPreviewMiniPlayer` | Webview in a floating panel | M14 |
+| Agent cursor drawn on the preview | T3 `AgentBrowserCursor` | Agent does not drive the browser | No |
+| Device streaming views | T3 `device/*` | See "Browser and devices" | No |
+
+### Motion and look
+
+| UI | Seen in | In ADE | Where |
+| :- | :- | :- | :- |
+| Loader, shimmer, status ring | Paseo `synced-loader` `label-shimmer` `status-ring`, Zeron `agent_loader` | One clock, mechanic 9 | M1 |
+| Reduced motion | Paseo `indicator-motion`, T3 | System setting read at start and on change | M7 |
+| Provider icons and an accent color per agent | Zeron `agent_mark`, T3 `ProviderAccentColorPicker` | SVG icons through the kit's `assets` | M1; accent M12 |
+| Avatar for a coordinator | Capy "face" | Monogram with the accent color | M9 |
+| Rolling numbers and fading text | Zeron `roll_text` `fade_text` | Frames for no information | No |
+| Glass, blur and wallpaper | Zeron `glass` `wallpaper` | A blur costs GPU every frame | No |
+
 ## Mechanics taken
 
 Technical approaches from the five codebases, each with the number it came with.
@@ -420,6 +652,7 @@ Technical approaches from the five codebases, each with the number it came with.
 19. **Additive permissions** (Paseo `permissions.md`): a paired device holds a set of allows (`read`, `write`, `manage`); a missing allow denies; there is no deny rule and no role.
 20. **Mark before execute** (Zeron): an automation run is recorded before it starts, so a crash does not run it twice.
 21. **Background creation** (Orca): `git fetch` and `git worktree add` run off the UI thread; the session row appears at once with a progress line, and the first prompt is held until setup ends.
+22. **Warm start** (Zeron `screens/chat/warm.luau`): a new session's agent process starts when its composer gets focus, while the first message is still being typed, so Enter gets an answer without the agent's own start time. A session that is never sent closes its process when the draft is dropped.
 ## Agent adapters
 
 One internal event model, four ways in. The model is the set of ACP `session/update` variants, because ACP already names everything the UI draws: message chunk, tool call and its status, diff, plan, permission request, usage. The ACP adapter passes events through; the others translate into the same events.

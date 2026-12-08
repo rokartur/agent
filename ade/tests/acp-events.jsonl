@@ -1,0 +1,24 @@
+{"type":"commands","commands":[{"name":"skill:review","description":"Deep three-axis code review (production, spec, simplicity) with parallel axis reviewers and a REVIEW.md verdict. Use when asked to review a diff, branch or PR."},{"name":"skill:tdd","description":"Test-driven development. Use when the user wants to build features or fix bugs test-first, mentions \"red-green-refactor\", or wants integration tests."}]}
+{"type":"commands","commands":[{"name":"skill:review","description":"Deep three-axis code review (production, spec, simplicity) with parallel axis reviewers and a REVIEW.md verdict. Use when asked to review a diff, branch or PR."},{"name":"skill:tdd","description":"Test-driven development. Use when the user wants to build features or fix bugs test-first, mentions \"red-green-refactor\", or wants integration tests."}]}
+{"type":"usage","used":15758,"size":400000}
+{"type":"tool_call","id":"toolu_01JCFdPpvgqyqiDJvLXVi378","title":"Todo {\"action\":\"create\",\"subject\":\"write note\"}","kind":"other","status":"in_progress","input":{"action":"create","subject":"write note"},"content":[]}
+{"type":"tool_update","id":"toolu_01JCFdPpvgqyqiDJvLXVi378","status":"completed","title":null,"content":[{"content":{"text":"Created #1: write note (pending)","type":"text"},"type":"content"}],"output":null}
+{"type":"plan","entries":[{"content":"write note","status":"pending"}]}
+{"type":"tool_call","id":"toolu_01YASZ6vP26LMmpEJJWfEoG3","title":"Todo {\"action\":\"create\",\"subject\":\"finish\"}","kind":"other","status":"in_progress","input":{"action":"create","subject":"finish"},"content":[]}
+{"type":"tool_update","id":"toolu_01YASZ6vP26LMmpEJJWfEoG3","status":"completed","title":null,"content":[{"content":{"text":"Created #2: finish (pending)","type":"text"},"type":"content"}],"output":null}
+{"type":"plan","entries":[{"content":"write note","status":"pending"},{"content":"finish","status":"pending"}]}
+{"type":"usage","used":16228,"size":400000}
+{"type":"tool_call","id":"toolu_01Q8biyZfZEzShn18qZkExAG","title":"Write {\"content\":\"hi\",\"file_path\":\"note.txt\"}","kind":"edit","status":"in_progress","input":{"content":"hi","file_path":"note.txt"},"content":[]}
+{"type":"permission","request":"permission-43910-toolu_01Q8biyZfZEzShn18qZkExAG","title":"Would you like to make the following edit? Write in /private/tmp/ade-rec/note.txt","options":[{"id":"allow_once","name":"Allow once","kind":"allow_once"},{"id":"allow_always","name":"Allow for this session","kind":"allow_always"},{"id":"reject_once","name":"Reject","kind":"reject_once"}],"tool":{"kind":"edit","locations":[{"line":null,"path":"/private/tmp/ade-rec/note.txt"}],"name":"Write","rawInput":{"content":"hi","file_path":"note.txt"},"status":"in_progress","title":"Would you like to make the following edit? Write in /private/tmp/ade-rec/note.txt","toolCallId":"toolu_01Q8biyZfZEzShn18qZkExAG"}}
+{"type":"tool_update","id":"toolu_01Q8biyZfZEzShn18qZkExAG","status":null,"title":"Write {\"content\":\"hi\",\"file_path\":\"note.txt\"}","content":null,"output":null}
+{"type":"tool_update","id":"toolu_01Q8biyZfZEzShn18qZkExAG","status":"completed","title":null,"content":[{"newText":"hi","oldText":null,"path":"/private/tmp/ade-rec/note.txt","type":"diff"},{"content":{"text":"Wrote 1 lines to /private/tmp/ade-rec/note.txt.","type":"text"},"type":"content"}],"output":null}
+{"type":"usage","used":16442,"size":400000}
+{"type":"tool_call","id":"toolu_01VxVzLREAv8e9yqTVgEQf8U","title":"Todo {\"action\":\"update\",\"status\":\"completed\",\"taskId\":1}","kind":"other","status":"in_progress","input":{"action":"update","status":"completed","taskId":1},"content":[]}
+{"type":"tool_update","id":"toolu_01VxVzLREAv8e9yqTVgEQf8U","status":"completed","title":null,"content":[{"content":{"text":"Updated #1 (pending → completed)","type":"text"},"type":"content"}],"output":null}
+{"type":"plan","entries":[{"content":"write note","status":"completed"},{"content":"finish","status":"pending"}]}
+{"type":"tool_call","id":"toolu_01QCv1ShsSYyLXUdCvnE9CSs","title":"Todo {\"action\":\"update\",\"status\":\"completed\",\"taskId\":2}","kind":"other","status":"in_progress","input":{"action":"update","status":"completed","taskId":2},"content":[]}
+{"type":"tool_update","id":"toolu_01QCv1ShsSYyLXUdCvnE9CSs","status":"completed","title":null,"content":[{"content":{"text":"Updated #2 (pending → completed)","type":"text"},"type":"content"}],"output":null}
+{"type":"plan","entries":[{"content":"write note","status":"completed"},{"content":"finish","status":"completed"}]}
+{"type":"agent_text","text":"done"}
+{"type":"usage","used":16527,"size":400000}
+{"type":"title","title":"ade-rec｜I can't do that here. No Todo or Write tools are available in this sessi"}
