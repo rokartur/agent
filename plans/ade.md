@@ -96,6 +96,71 @@ The A/A sides differ by 1% in stream CPU and 2% in stream p95; retention off cos
 
 Idle CPU has rare outliers with retention on: 3 of 24 plain `--bench-streams` runs measured 0.6 to 3.5 s per 60 s, mostly user time in ADE (up to 0.57 s and 800 page faults in the 10 s window), while the other 21 stay at 0.005 to 0.022 s. Not the cause: auto titles (bench sessions have titles, so none starts) and the paced reveal (it drains in under a second). Activating Finder in the idle window left 3 runs at 0.008 to 0.011 s, though the script did not confirm that ADE lost focus. Two `sample` runs during the idle window caught no busy thread, so the work is shorter than the sampling gap. Open: catch it with a per-frame log of which views render.
 
+### M4, measured 2026-12-08
+
+`scripts/size.sh` on the Studio: binary 13.41 MB, zip 6.18 MB, 417 crates; `HEAD` before M4 measured 12.25 MB, 5.67 MB, 404 crates the same hour. M4 adds 1.16 MB: `libghostty-vt` (`ReleaseSmall`, the probe's rev `89a9fb1`) and `portable-pty` are the 0.78 MB in "The parts added to the window", the terminal code the other 0.38 MB. After the port onto `main` at `ffec101` (M3, M5, M6, M8): binary 15.14 MB, zip 8.14 MB, 432 crates, against 14.06 MB, 7.67 MB, 419 crates for that `main`, so M4 adds 1.08 MB, 0.47 MB and 13 crates. The binary has no limit since #305.
+
+Frame benches on the Studio's 60 Hz display (one frame is 16.7 ms), screen unlocked, release profile `s`, three runs each. The bench activates its window: gpui-fast draws an inactive window at 30 Hz. Load average 4.7 to 8.5 during the runs below, from other jobs and a screen-sharing session; an earlier set the same day at load 2.7 to 3.8 gave terminal p95 4.34 to 4.48 ms, the number the budget uses.
+
+| Bench | p50 | p95 | p99 | max |
+| :- | -: | -: | -: | -: |
+| `ade --bench-terminal`: frame time while a terminal prints 10.0 MB/s, 500 frames | 2.39 to 2.76 ms | 2.91 to 3.83 ms | 3.25 to 4.39 ms | 5.23 to 5.62 ms |
+| `ade --bench-echo`, native key (`NSApplication::sendEvent`): key to the end of `present()` for the frame with its echo, idle `cat`, 1,000 keys | 3.05 to 4.88 ms | 4.65 to 7.37 ms | 5.62 to 8.19 ms | 17.23 to 57.08 ms |
+| `ade --bench-echo`, `dispatch_keystroke`: the same, 1,000 keys | 10.47 to 12.08 ms | 18.72 to 21.51 ms | 19.86 to 30.00 ms | 21.59 to 47.71 ms |
+| `ade --bench-echo`: time in the key handler, 200 keys into a program that does not echo (`stty -echo`) | 2.36 to 2.60 ms | 3.31 to 4.53 ms | 4.64 to 5.49 ms | 4.86 to 5.73 ms |
+| `ade --bench-echo`: time in the key handler, 200 keys into a program that has exited, so no wait | 0.07 to 0.10 ms | 1.95 to 2.54 ms | 2.19 to 3.52 ms | 3.01 to 5.97 ms |
+
+The echo passes its budget of one frame on the native key path, the one a real key press takes: p95 4.65 to 7.37 ms against 16.7 ms. A key waits up to 2 ms (`ECHO_WAIT`) for the PTY echo before its handler returns, so gpui-fast's draw right after a native key press (`draw_after_input`) already holds the echo. Without the wait, the echo arrived about 0.5 ms after that draw and waited for the next display tick: p95 20.1 to 21.8 ms. `dispatch_keystroke` skips that draw, so its numbers stay at the display tick. A key into a program that does not echo pays the full wait: 2.3 to 2.5 ms more at p50 than a key with no wait, the 2 ms limit plus the condition variable waking late. Paste, mouse reports and an exited program do not wait. Without the wait, one traced run split the dispatch path at p50 and p95: key to the PTY write 0.37 and 1.14 ms, write to the bytes read back 0.03 and 0.78 ms, read to the view's notify 0.14 and 0.33 ms (the 5 ms throttle only waits after a chunk), notify to the next display tick 7.53 and 15.50 ms, tick to the terminal's render 1.93 and 2.75 ms, render to the end of `present()` 3.15 and 4.53 ms.
+
+Rerun after the port onto M2, same benches and display, window active, screen unlocked, three runs each, load average 19 to 28 from other sessions' builds:
+
+| Bench | p50 | p95 | p99 | max |
+| :- | -: | -: | -: | -: |
+| `ade --bench-terminal` | 2.75 to 2.95 ms | 3.72 to 5.57 ms | 4.17 to 7.74 ms | 5.79 to 11.83 ms |
+| `ade --bench-echo`, native key | 3.17 to 3.21 ms | 4.14 to 4.75 ms | 8.05 to 20.50 ms | 23.76 to 51.58 ms |
+| `ade --bench-echo`, `dispatch_keystroke` | 10.87 to 11.82 ms | 18.95 to 19.97 ms | 20.24 to 24.68 ms | 22.85 to 692.73 ms |
+| `ade --bench-echo`, no echo | 2.32 to 2.58 ms | 4.59 to 6.05 ms | 5.47 to 11.36 ms | 5.84 to 13.51 ms |
+| `ade --bench-echo`, program exited | 0.06 to 0.08 ms | 1.78 to 2.43 ms | 3.18 to 3.23 ms | 3.41 to 6.92 ms |
+
+The echo still passes its one-frame budget on the native key path. Terminal p95 went over the 4.9 ms budget in one run of three (5.57 ms) at three to four times the load of the runs that set it; whether M2 moved it is not known until a rerun on an idle Studio. `scripts/size.sh` after the port: binary 13.66 MB, zip 6.29 MB, 417 crates; M2 alone measured 12.46 MB.
+
+Rerun on a BetterDisplay virtual screen, 1920 x 1200 HiDPI at 60 Hz, the window placed there with `ADE_DISPLAY=<display id>`, active, screen unlocked, three runs each. The 1-minute load at each start was 1.82 to 2.37 for the terminal runs and 1.72 to 2.00 for the echo runs; another session's debug ADE window (ade-m3) was open during all three terminal runs, and other sessions' `cargo test` ran during parts of the echo runs:
+
+| Bench | p50 | p95 | p99 | max |
+| :- | -: | -: | -: | -: |
+| `ade --bench-terminal` | 2.50 to 2.88 ms | 3.97 to 4.16 ms | 4.35 to 5.06 ms | 5.13 to 7.66 ms |
+| `ade --bench-echo`, native key | 3.05 to 4.23 ms | 3.95 to 5.61 ms | 5.16 to 6.04 ms | 14.03 to 53.07 ms |
+| `ade --bench-echo`, `dispatch_keystroke` | 10.40 to 11.39 ms | 19.18 to 19.37 ms | 20.34 to 21.07 ms | 23.03 to 40.58 ms |
+| `ade --bench-echo`, no echo | 2.34 to 2.59 ms | 5.23 to 5.61 ms | 6.18 to 6.58 ms | 7.02 to 8.25 ms |
+| `ade --bench-echo`, program exited | 0.06 to 0.08 ms | 1.87 to 3.44 ms | 3.50 to 4.05 ms | 4.37 to 9.15 ms |
+
+Clean rerun on the same virtual screen after the text-input fix below, no other ADE window open and no other session's `ade` process running, each run gated on a minute of 1-minute load under 3; the load at each start was 1.13 to 2.05. Three builds side by side, three runs each at 60 Hz: `fixed` is this tree, `keypath` is this tree with the input handler off (plain text on the key path, as before the fix), `preport` is M4 before the port onto M2. At 120 Hz (mode 1920 x 1200 HiDPI 120 Hz, one frame is 8.3 ms) one run each:
+
+| Bench | Build, rate | p50 | p95 | p99 | max |
+| :- | :- | -: | -: | -: | -: |
+| `ade --bench-terminal` | fixed, 60 Hz | 2.85 to 2.92 ms | 3.95 to 4.30 ms | 4.46 to 5.05 ms | 6.66 to 7.09 ms |
+| `ade --bench-terminal` | keypath, 60 Hz | 2.83 to 2.89 ms | 4.04 to 4.16 ms | 4.53 to 4.88 ms | 4.80 to 6.85 ms |
+| `ade --bench-terminal` | preport, 60 Hz | 2.42 to 2.54 ms | 3.80 to 3.81 ms | 4.03 to 4.44 ms | 5.09 to 8.14 ms |
+| `ade --bench-terminal` | fixed, 120 Hz | 2.85 ms | 4.16 ms | 4.82 ms | 8.19 ms |
+| `ade --bench-echo`, native key | fixed, 60 Hz | 4.53 to 4.62 ms | 5.71 to 5.78 ms | 6.09 to 6.23 ms | 6.65 to 21.42 ms |
+| `ade --bench-echo`, native key | keypath, 60 Hz | 4.41 to 4.47 ms | 5.60 to 5.64 ms | 5.93 to 6.14 ms | 7.79 to 15.61 ms |
+| `ade --bench-echo`, native key | fixed, 120 Hz | 4.44 ms | 5.67 ms | 6.02 ms | 14.07 ms |
+| `ade --bench-echo`, native key | keypath, 120 Hz | 4.36 ms | 5.53 ms | 5.74 ms | 6.59 ms |
+| `ade --bench-echo`, `dispatch_keystroke` | fixed, 60 Hz | 10.33 to 10.92 ms | 19.12 to 19.28 ms | 19.88 to 20.07 ms | 20.87 to 21.98 ms |
+| `ade --bench-echo`, `dispatch_keystroke` | fixed, 120 Hz | 8.41 ms | 12.61 ms | 13.34 ms | 16.62 ms |
+| `ade --bench-echo`, no echo | fixed, 60 Hz | 2.60 to 2.62 ms | 5.05 to 5.54 ms | 6.13 to 7.28 ms | 6.70 to 7.79 ms |
+| `ade --bench-echo`, no echo | fixed, 120 Hz | 2.63 ms | 2.78 ms | 2.88 ms | 3.11 ms |
+| `ade --bench-echo`, program exited | fixed, 60 Hz | 0.07 to 0.11 ms | 3.21 to 3.53 ms | 4.26 to 5.25 ms | 5.60 to 8.53 ms |
+| `ade --bench-echo`, program exited | fixed, 120 Hz | 0.10 ms | 0.28 ms | 0.45 ms | 0.79 ms |
+
+Terminal p95 holds the 4.9 ms budget in all nine 60 Hz runs and at 120 Hz. The port onto M2 costs 0.3 to 0.4 ms at p50 and 0.15 to 0.5 ms at p95 against `preport` in the same window; the input handler costs nothing measurable (`fixed` against `keypath`). Single runs do cross 4.9 ms at load just under 3: an earlier gated set gave `fixed` 4.96 to 5.24 ms, and one A/B triple at load 2.3 to 2.6 gave `fixed` 3.94 ms, `keypath` 5.03 ms and `preport` 4.67 ms. The pre-port build moves with load the same way, but no run of it crossed 4.9 ms, so whether the port makes those crossings more likely is not settled by six pre-port runs. The native-key echo passes one frame at both rates, 5.7 ms against 16.7 and 8.3 ms, and the input handler adds under 0.15 ms to it. `dispatch_keystroke` waits for the next display tick, 12.6 ms at 120 Hz, over one frame; it skips gpui-fast's draw after input, so a real key press does not take that path.
+
+A bench counts only with no build or test running on the Studio (no `cargo`, `rustc` or other `ade` besides the bench) and a 1-minute load under 2.5 (`sysctl -n vm.loadavg`; the Studio's background holds 1.2 to 1.8), with the load written next to the result: results under load are not comparable.
+
+After the port onto `main` at `ffec101`, the same screen and window size, load 1.3 to 2.1, one run each: `--bench-terminal` p50 5.08 to 5.15 ms, p95 5.28 to 5.77 ms against 2.51 to 2.87 ms and 3.68 to 4.06 ms for the M4 build before the port. The terminal is not the cause: `--bench-frames`, the window with no terminal, measured p50 5.31 ms on `main` itself (with only `ADE_DISPLAY` added) and 5.35 ms on the port, against 0.93 ms for the M4 build on `020c8ff`, so a full frame of the window on `main` costs about 4.4 ms more since M2. Under the rule above (no build, load 1.76): `--bench-terminal` on the port p50 5.07 ms, p95 5.31 ms, p99 5.58 ms, max 14.49 ms, over the 4.9 ms budget, which stays; the fix belongs to the window's frame cost on `main`, not to the terminal. Found and fixed on the way: the tab strip redrew on every output, which also redrew the window, as `with_drawer` reads the panel; now only a new title or activity dot does. The native-key echo went from p50 11.19 ms and p95 12.76 ms to 3.65 ms and 4.64 ms with it.
+
+`vim` and `codex` 0.174.0 by hand in the terminal drawer, through `cua-driver`: keys (letters, shift, ctrl, option-left, arrows, backspace, escape), vim insert, motions and visual selection, mouse click and wheel into vim with `mouse=a`, drag in codex reaching codex's own selection, drawer resize redrawing both, shift-drag selection plus `cmd-c` into the clipboard (checked with `pbpaste`), and codex's own copy. All passed. Keys that carry their text as a Unicode string on key code 0, the way `cua-driver type_text` sends them, all typed `a` in the terminal while the composer got the right text: the terminal read `key_char`, which gpui-fast builds from the key code, and had no input handler, so IME composition and dead keys did not reach it either. Fixed: plain text now goes through the terminal's input handler, which writes what the input method commits as UTF-8 and paints what it composes at the cursor; keys with control, arrows and held keys keep the key path. A test commits `ąę`, a dead-key `´` then `é`, and a typed `ż` into `cat` and reads them back. `cmd-q` quits; ADE has no menu bar, so it had no quit key. After the fix, `type_text` of `echo żółć ąę Hello.` into fish echoed it back unchanged, `echo yZx` on the key path still typed and ran, and `cmd-q` closed ADE.
+
 ### The parts added to the window
 
 Probe: a command-line binary that links one part at a time; the cost is the difference to the empty binary (0.289 MB). Source in `~/.cache/ade-probe2`.
@@ -153,7 +218,8 @@ Each one is a check that fails in CI or in a bench.
 | Open a stored thread of 2,000 events, click to painted | one frame, 8.3 ms | store bench plus the frame bench |
 | CPU with every session idle | under 0.1 s of CPU time per 60 s | `ps -o time=` before and after |
 | Frame time while 8 sessions stream, p95 | 6.1 ms (measured 5.1 to 5.6 ms in M2) | `scripts/bench.sh`, median over its rounds |
-| Frame time while a terminal prints 10 MB/s, p95 | 8.3 ms | terminal bench, see M4 |
+| Frame time while a terminal prints 10 MB/s, p95 | 4.9 ms (measured 4.48 ms in M4) | `ade --bench-terminal` |
+| Key to painted echo in an idle terminal, p95 | one frame: 16.7 ms on the 60 Hz Studio display (M4 measured 7.37 ms on the native key path) | `ade --bench-echo`, native key line |
 | RSS with 8 sessions of 2,000 events each | 132 MB (measured 112 to 120 MB in M2), agent processes not counted | `scripts/bench.sh`, peak RSS, median over its rounds |
 | Crates in the graph | 540 | `cargo tree -e normal,build` in `scripts/size.sh`, fails above the limit |
 
