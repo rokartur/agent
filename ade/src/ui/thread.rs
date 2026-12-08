@@ -12,11 +12,14 @@ use gpui_kit::base::text::CodeBlock;
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
+use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::marker::{Marker, MarkerAlignment, MarkerContent, MarkerVariant};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::shimmer::ShimmerText;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::text::{TextView, TextViewState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -24,7 +27,7 @@ use serde_json::{Value, json};
 
 use crate::event::{ConfigOption, Event, PermissionOption, PlanEntry, Tokens};
 use crate::session::{Appended, Session};
-use crate::store::now_ms;
+use crate::store::{ToolCalls, now_ms};
 use crate::ui::linear::{self, CONTROL_SMALL, TEXT};
 
 /// How many lines of a tool call's output its detail shows: the last ones.
@@ -44,6 +47,8 @@ const ROW_WIDTH: f32 = 760.;
 pub struct OpenLink {
     pub url: SharedString,
 }
+
+actions!(thread, [FindInThread]);
 
 /// What the thread asks of the window: a draft for the composer, or another session to open.
 pub enum ThreadEvent {
@@ -69,6 +74,8 @@ pub struct ThreadView {
     cost: Option<f64>,
     /// The image the lightbox shows, and whether at its own size rather than fit to the window.
     lightbox: Option<(Arc<Image>, bool)>,
+    tool_calls: ToolCalls,
+    find: Option<Find>,
     focus: FocusHandle,
     _appended: Subscription,
 }
@@ -129,6 +136,14 @@ pub enum Row {
     },
 }
 
+/// The find bar: its query, the rows that match it, and the one shown.
+struct Find {
+    input: Entity<InputState>,
+    matches: Vec<usize>,
+    at: usize,
+    _input: Subscription,
+}
+
 pub struct Call {
     id: String,
     title: String,
@@ -141,10 +156,14 @@ pub struct Call {
 }
 
 impl ThreadView {
-    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<ThreadView>) -> ThreadView {
+    pub fn new(session: Entity<Session>, tool_calls: ToolCalls, window: &mut Window, cx: &mut Context<ThreadView>) -> ThreadView {
         let appended = cx.subscribe_in(&session, window, |this, session, Appended(range), window, cx| {
             let events: Vec<(u64, Event)> = session.read(cx).records[range.clone()].iter().map(|record| (record.at, record.event.clone())).collect();
             let before = this.rows.len();
+            // The hero and the minimap change only with the first row and with each prompt.
+            if before == 0 || events.iter().any(|(_, event)| matches!(event, Event::User { .. })) {
+                cx.notify();
+            }
             this.changed_from = before;
             for (at, event) in events {
                 this.apply(at, event, true, cx);
@@ -158,7 +177,8 @@ impl ThreadView {
             }
         });
         let clock = cx.new(|_| Clock { second: 0, armed: Cell::new(false) });
-        let records: Vec<(u64, Event)> = session.read(cx).records.iter().map(|record| (record.at, record.event.clone())).collect();
+        let records: Vec<(u64, u64, Event)> = session.read(cx).records.iter().map(|record| (record.seq, record.at, record.event.clone())).collect();
+        let seen = session.read(cx).meta.seen;
         let mut view = ThreadView {
             rows: Vec::new(),
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
@@ -170,10 +190,21 @@ impl ThreadView {
             config: Vec::new(),
             cost: None,
             lightbox: None,
+            tool_calls,
+            find: None,
             focus: cx.focus_handle(),
             _appended: appended,
         };
-        for (at, event) in records {
+        let mut marked = false;
+        for (seq, at, event) in records {
+            let shows = matches!(
+                event,
+                Event::User { .. } | Event::AgentText { .. } | Event::AgentImage { .. } | Event::ToolCall { .. } | Event::Permission { .. } | Event::Question { .. } | Event::Error { .. }
+            );
+            if !marked && shows && seen.is_some_and(|seen| seq > seen) {
+                marked = true;
+                view.push(Row::Divider { text: "New since your last visit".into() }, cx);
+            }
             view.apply(at, event, false, cx);
         }
         let count = view.rows.len();
@@ -384,6 +415,165 @@ impl ThreadView {
         cx.notify();
     }
 
+    pub fn set_tool_calls(&mut self, tool_calls: ToolCalls, cx: &mut Context<ThreadView>) {
+        self.tool_calls = tool_calls;
+        let count = self.rows.len();
+        self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(0..count, cx));
+        cx.notify();
+    }
+
+    /// Whether the tool-call setting hides row `ix` entirely.
+    fn hidden(&self, ix: usize) -> bool {
+        match &self.rows[ix] {
+            Row::Tools { calls, .. } => match self.tool_calls {
+                ToolCalls::All => false,
+                ToolCalls::Failed => !calls.iter().any(|call| call.status == "failed"),
+                ToolCalls::None | ToolCalls::Zen => true,
+            },
+            Row::Thought { .. } | Row::Plan { .. } => self.tool_calls == ToolCalls::Zen,
+            _ => false,
+        }
+    }
+
+    /// `mod+f`: the find bar, focused, or focused again when it is open.
+    pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<ThreadView>) {
+        if let Some(find) = &self.find {
+            return find.input.update(cx, |input, cx| input.focus(window, cx));
+        }
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in thread"));
+        input.update(cx, |input, cx| input.focus(window, cx));
+        let subscription = cx.subscribe(&input, |this, input, event: &InputEvent, cx| match event {
+            InputEvent::Change => {
+                let query = input.read(cx).value().to_lowercase();
+                let matches = if query.is_empty() { Vec::new() } else { (0..this.rows.len()).filter(|ix| !this.hidden(*ix) && this.row_text(*ix).to_lowercase().contains(&query)).collect() };
+                if let Some(find) = &mut this.find {
+                    (find.matches, find.at) = (matches, 0);
+                }
+                this.show_match(cx);
+            }
+            InputEvent::PressEnter { shift, .. } => this.step_find(if *shift { -1 } else { 1 }, cx),
+            _ => {}
+        });
+        self.find = Some(Find { input, matches: Vec::new(), at: 0, _input: subscription });
+        cx.notify();
+    }
+
+    fn step_find(&mut self, by: isize, cx: &mut Context<ThreadView>) {
+        let Some(find) = &mut self.find else { return };
+        if find.matches.is_empty() {
+            return;
+        }
+        let previous = find.matches[find.at];
+        find.at = (find.at as isize + by).rem_euclid(find.matches.len() as isize) as usize;
+        self.remeasure(previous, cx);
+        self.show_match(cx);
+    }
+
+    fn show_match(&mut self, cx: &mut Context<ThreadView>) {
+        if let Some(ix) = self.current_match() {
+            self.scroller.update(cx, |scroller, cx| {
+                scroller.remeasure_items(ix..ix + 1, cx);
+                scroller.scroll_to_item(ix, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<ThreadView>) {
+        let shown = self.current_match();
+        self.find = None;
+        if let Some(ix) = shown {
+            self.remeasure(ix, cx);
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn current_match(&self) -> Option<usize> {
+        self.find.as_ref().and_then(|find| find.matches.get(find.at).copied())
+    }
+
+    /// The text of row `ix` that find searches.
+    fn row_text(&self, ix: usize) -> String {
+        match &self.rows[ix] {
+            Row::User { text, .. } | Row::Divider { text } | Row::Note { text } | Row::Banner { text, .. } => text.to_string(),
+            Row::Text { source, .. } => source.clone(),
+            Row::Thought { text, .. } => text.clone(),
+            Row::Tools { calls, .. } => calls.iter().map(|call| call.title.as_str()).collect::<Vec<_>>().join("\n"),
+            Row::Plan { entries } => entries.iter().map(|entry| entry.content.as_str()).collect::<Vec<_>>().join("\n"),
+            Row::Permission { title, .. } => title.to_string(),
+            Row::Question { .. } | Row::Image { .. } | Row::Footer { .. } => String::new(),
+        }
+    }
+
+    fn render_find(&self, cx: &mut Context<ThreadView>) -> Option<impl IntoElement + use<>> {
+        let find = self.find.as_ref()?;
+        let theme = cx.theme();
+        let count = match find.matches.len() {
+            0 if find.input.read(cx).value().is_empty() => String::new(),
+            0 => "No matches".into(),
+            total => format!("{} of {total}", find.at + 1),
+        };
+        let bar = h_flex()
+            .id("find-bar")
+            .test_support()
+            .absolute()
+            .top_2()
+            .right_4()
+            .gap_1()
+            .p_1()
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .shadow_md()
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                this.close_find(window, cx);
+                cx.stop_propagation();
+            }))
+            .child(Input::new(&find.input).small().w(px(200.)).appearance(false))
+            .child(div().w(px(72.)).text_xs().text_color(theme.muted_foreground).child(count))
+            .child(Button::new("find-previous").small().ghost().icon(IconName::ChevronUp).accessibility_label("Previous match").on_click(cx.listener(|this, _, _, cx| this.step_find(-1, cx))))
+            .child(Button::new("find-next").small().ghost().icon(IconName::ChevronDown).accessibility_label("Next match").on_click(cx.listener(|this, _, _, cx| this.step_find(1, cx))))
+            .child(Button::new("find-close").small().ghost().icon(IconName::Close).accessibility_label("Close find").on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))));
+        Some(bar)
+    }
+
+    /// A rail with one tick per prompt, placed by row index; a click scrolls to that turn.
+    fn render_minimap(&self, cx: &mut Context<ThreadView>) -> Option<impl IntoElement + use<>> {
+        let turns: Vec<(usize, SharedString)> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, row)| match row {
+                Row::User { text, .. } => Some((ix, text.lines().next().unwrap_or_default().chars().take(80).collect::<String>().into())),
+                _ => None,
+            })
+            .collect();
+        if turns.len() < 3 {
+            return None;
+        }
+        let count = self.rows.len() as f32;
+        let theme = cx.theme();
+        let (tick, hover) = (theme.muted_foreground.opacity(0.5), theme.foreground);
+        let ticks = turns.into_iter().map(|(ix, text)| {
+            div()
+                .id(("turn-tick", ix))
+                .absolute()
+                .top(relative(ix as f32 / count))
+                .left_0()
+                .w_full()
+                .h_1()
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .child(div().w_full().h_px().bg(tick).hover(|this| this.bg(hover)))
+                .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| this.scroller.update(cx, |scroller, cx| _ = scroller.scroll_to_item(ix, cx))))
+        });
+        Some(div().id("minimap").absolute().top_4().bottom_4().right_4().w_3().children(ticks))
+    }
+
     fn answer(&mut self, request: Value, answer: Value, cx: &mut Context<ThreadView>) {
         self.session.update(cx, |session, cx| session.answer(request, answer, cx));
     }
@@ -425,7 +615,7 @@ impl ThreadView {
                     .child(if *open { "Show less" } else { "Show more" })
                     .on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.toggle(ix, None, cx)));
                 let bubble = div().max_w(relative(0.85)).px_3().py_2().rounded(theme.radius).bg(theme.secondary).child(shown).when(long, |this| this.child(fold));
-                let chips: Vec<AnyElement> = mentions(text).into_iter().map(|path| chip(IconName::File, path, cx)).chain(attachments.iter().map(|path| attachment_preview(path, cx))).collect();
+                let chips: Vec<AnyElement> = mentions(text).into_iter().map(|mention| link_chip(mention, cx)).chain(attachments.iter().map(|path| attachment_preview(path, cx))).collect();
                 v_flex()
                     .group("row")
                     .items_end()
@@ -667,20 +857,78 @@ impl Render for ThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<ThreadView>) -> impl IntoElement {
         let view = cx.entity();
         let lightbox = self.lightbox.clone().map(|(image, actual)| self.render_lightbox(image, actual, window, cx));
+        let find = self.render_find(cx);
+        let minimap = self.render_minimap(cx);
+        let hero = self.rows.is_empty().then(|| {
+            let cwd = self.session.read(cx).meta.cwd.clone();
+            let project = cwd.rsplit('/').find(|part| !part.is_empty()).unwrap_or("/").to_string();
+            let muted = cx.theme().muted_foreground;
+            v_flex()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .child(div().text_xl().font_semibold().child(format!("New session in {project}")))
+                .child(div().text_sm().text_color(muted).child("Ask the agent below. @ adds a file, / runs a command, $ a skill."))
+        });
         div()
             .relative()
             .size_full()
             .on_action(cx.listener(|this, action: &OpenLink, _, cx| this.open_link(&action.url, cx)))
             .child(
                 MessageScroller::new("thread", self.scroller.clone(), move |ix, window, cx| {
-                    let row = view.read(cx).render_row(&view, ix, window, cx);
-                    h_flex().w_full().justify_center().child(div().w_full().max_w(px(ROW_WIDTH)).px_4().py_1().child(row))
+                    let thread = view.read(cx);
+                    if thread.hidden(ix) {
+                        return div().into_any_element();
+                    }
+                    let found = thread.current_match() == Some(ix);
+                    let matched = thread.find.as_ref().is_some_and(|find| find.matches.binary_search(&ix).is_ok());
+                    let row = thread.render_row(&view, ix, window, cx);
+                    let menu_view = view.downgrade();
+                    let shown = div()
+                        .id(("row", ix))
+                        .w_full()
+                        .max_w(px(ROW_WIDTH))
+                        .px_4()
+                        .py_1()
+                        .rounded(cx.theme().radius_lg)
+                        .when(matched, |this| this.bg(cx.theme().warning.opacity(if found { 0.16 } else { 0.06 })))
+                        .child(row)
+                        .context_menu(move |menu, _, cx| row_menu(menu, menu_view.clone(), ix, cx));
+                    h_flex().w_full().justify_center().child(shown).into_any_element()
                 })
                 .with_jump_button_label("Scroll to bottom")
                 .size_full(),
             )
+            .children(hero)
+            .children(minimap)
+            .children(find)
             .children(lightbox)
     }
+}
+
+/// Copy for every row; a prompt can also go back into the composer.
+fn row_menu(menu: PopupMenu, view: WeakEntity<ThreadView>, ix: usize, cx: &App) -> PopupMenu {
+    let prompt = view.upgrade().is_some_and(|view| matches!(view.read(cx).rows.get(ix), Some(Row::User { .. })));
+    let copy = view.clone();
+    let menu = menu.item(PopupMenuItem::new("Copy").on_click(move |_, _, cx| {
+        if let Some(view) = copy.upgrade() {
+            cx.write_to_clipboard(ClipboardItem::new_string(view.read(cx).row_text(ix)));
+        }
+    }));
+    if !prompt {
+        return menu;
+    }
+    menu.item(PopupMenuItem::new("Edit as a new prompt").on_click(move |_, _, cx| {
+        let _ = view.update(cx, |view, cx| {
+            if let Some(Row::User { text, .. }) = view.rows.get(ix) {
+                cx.emit(ThreadEvent::Draft(text.to_string()));
+            }
+        });
+    }))
 }
 
 fn disclosure(
@@ -700,7 +948,7 @@ fn disclosure(
         .text_size(TEXT)
         .text_color(color)
         .cursor_pointer()
-        .child(if open { "▾" } else { "▸" })
+        .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).small())
         .children(icon.map(|icon| Icon::new(icon).small()))
         .child(div().min_w_0().truncate().child(label))
         .on_click(on_click)
@@ -817,18 +1065,51 @@ pub fn diff_lines<'a>(old: &'a str, new: &'a str) -> Vec<(char, &'a str)> {
     lines
 }
 
-/// The `@path` mentions in a prompt, in order, each once.
-fn mentions(text: &str) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
+/// What a prompt links to.
+#[derive(Debug, PartialEq)]
+enum Mention {
+    File(String),
+    Skill(String),
+    /// The id of another session, from an `ade://session/` link.
+    Session(String),
+}
+
+/// The `@path` files, `$name` skills and `ade://session/` links in a prompt, in order, each once.
+fn mentions(text: &str) -> Vec<Mention> {
+    let mut found: Vec<Mention> = Vec::new();
     for word in text.split_whitespace() {
-        if let Some(path) = word.strip_prefix('@').filter(|path| path.len() > 1 && path.contains(['/', '.'])) {
-            let path = path.trim_end_matches([',', '.', ';', ':', ')']).to_string();
-            if !found.contains(&path) {
-                found.push(path);
-            }
+        let word = word.trim_end_matches([',', '.', ';', ':', ')']);
+        let mention = if let Some(path) = word.strip_prefix('@').filter(|path| path.len() > 1 && path.contains(['/', '.'])) {
+            Mention::File(path.to_string())
+        } else if let Some(skill) = word.strip_prefix('$').filter(|skill| skill.chars().next().is_some_and(char::is_alphabetic) && skill.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')) {
+            Mention::Skill(skill.to_string())
+        } else if let Some(id) = word.strip_prefix("ade://session/").filter(|id| !id.is_empty()) {
+            Mention::Session(id.to_string())
+        } else {
+            continue;
+        };
+        if !found.contains(&mention) {
+            found.push(mention);
         }
     }
     found
+}
+
+/// A session chip opens that session through the same action as a link in the thread.
+fn link_chip(mention: Mention, cx: &App) -> AnyElement {
+    match mention {
+        Mention::File(path) => chip(IconName::File, path, cx),
+        Mention::Skill(name) => chip(IconName::BookOpen, name, cx),
+        Mention::Session(id) => {
+            let url: SharedString = format!("ade://session/{id}").into();
+            div()
+                .id(ElementId::Name(url.clone()))
+                .cursor_pointer()
+                .child(chip(IconName::Inbox, "Session".into(), cx))
+                .on_click(move |_, window, cx| window.dispatch_action(Box::new(OpenLink { url: url.clone() }), cx))
+                .into_any_element()
+        }
+    }
 }
 
 fn chip(icon: IconName, label: String, cx: &App) -> AnyElement {
@@ -971,7 +1252,7 @@ impl Render for TurnFooter {
         let Some((ended, reason)) = &self.ended else {
             let _ = self.clock.read(cx).second;
             tick_soon(&self.clock, cx);
-            return row.child(Spinner::new().xsmall()).child(seconds(now_ms().saturating_sub(self.started)));
+            return row.child(Spinner::new().xsmall()).child(format!("Working {}", seconds(now_ms().saturating_sub(self.started))));
         };
         let took = seconds(ended.saturating_sub(self.started));
         let label = match reason.as_str() {
@@ -1010,10 +1291,10 @@ mod tests {
     use gpui_kit::{AppContext as _, TestAppContext, px, size};
     use serde_json::json;
 
-    use super::{Row, ThreadView, diff_lines, is_document, mentions, single_choice};
+    use super::{Mention, Row, ThreadView, diff_lines, is_document, mentions, single_choice};
     use crate::event::{Event, Record};
     use crate::session::Session;
-    use crate::store::Store;
+    use crate::store::{Store, ToolCalls};
 
     /// 2,000 rows: agent text and single tool calls taking turns.
     fn session_of_2000_rows(name: &str) -> (Rc<RefCell<Store>>, crate::store::SessionMeta) {
@@ -1045,7 +1326,7 @@ mod tests {
         let mut view = None;
         let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
             let session = cx.new(|cx| Session::open(store, meta, cx).unwrap());
-            let thread = cx.new(|cx| ThreadView::new(session, window, cx));
+            let thread = cx.new(|cx| ThreadView::new(session, ToolCalls::All, window, cx));
             view = Some(thread.clone());
             gpui_kit::base::Root::new(thread, window, cx)
         });
@@ -1066,6 +1347,62 @@ mod tests {
         cx.update_window(window.into(), |_, window, cx| {
             window.click(("copy-text", 1998usize), cx);
             assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("Step 1998"));
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_marks_where_the_events_since_the_last_visit_start(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (store, meta) = session_of_2000_rows("seen");
+        store.borrow_mut().save_session(crate::store::SessionMeta { seen: Some(1997), ..meta.clone() }).unwrap();
+        let meta = store.borrow().session(&meta.id).unwrap();
+        let session = cx.new(|cx| Session::open(store, meta, cx).unwrap());
+        let window = cx.add_window(|window, cx| ThreadView::new(session, ToolCalls::All, window, cx));
+        window
+            .update(cx, |view, _, _| {
+                let at = view.rows.iter().position(|row| matches!(row, Row::Divider { text } if text.as_ref() == "New since your last visit"));
+                // Rows alternate text and tool runs, one per record, so record 1998 is row 1998.
+                assert_eq!(at, Some(1998));
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn find_steps_to_the_matching_row_and_hidden_tool_calls_leave_the_list(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (store, meta) = session_of_2000_rows("find");
+        let mut view = None;
+        let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+            let session = cx.new(|cx| Session::open(store, meta, cx).unwrap());
+            let thread = cx.new(|cx| ThreadView::new(session, ToolCalls::All, window, cx));
+            view = Some(thread.clone());
+            gpui_kit::base::Root::new(thread, window, cx)
+        });
+        let view = view.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            view.update(cx, |view, cx| view.open_find(window, cx));
+        })
+        .unwrap();
+        cx.simulate_input(window.into(), "step 12");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            // "Step 12", "Bash step 121" .. "Step 1298": every row whose text holds the query, from the top.
+            let find = view.read(cx).find.as_ref().unwrap();
+            assert_eq!((find.matches.len(), find.matches[0]), (111, 12));
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).current_match(), Some(120));
+            assert!(window.try_find(("tools", 121usize)).is_some());
+            window.press("escape", cx);
+            assert!(view.read(cx).find.is_none());
+            view.update(cx, |view, cx| view.set_tool_calls(ToolCalls::None, cx));
+            window.render_frame(cx);
+            assert!(window.try_find(("tools", 121usize)).is_none());
         })
         .unwrap();
     }
@@ -1095,8 +1432,10 @@ mod tests {
     }
 
     #[test]
-    fn mentions_are_file_paths_after_an_at_sign() {
-        assert_eq!(mentions("look at @src/main.rs, and @ade/Cargo.toml @opus"), ["src/main.rs", "ade/Cargo.toml"]);
+    fn mentions_are_files_skills_and_session_links() {
+        let found = mentions("look at @src/main.rs, and @ade/Cargo.toml @opus with $review-pr, see ade://session/abc. Costs $5");
+        let expected = [Mention::File("src/main.rs".into()), Mention::File("ade/Cargo.toml".into()), Mention::Skill("review-pr".into()), Mention::Session("abc".into())];
+        assert_eq!(found, expected);
     }
 
     #[test]

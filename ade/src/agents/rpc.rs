@@ -80,6 +80,11 @@ impl Rpc {
         self.killed.load(Ordering::Relaxed)
     }
 
+    #[cfg(test)]
+    pub fn pid(&self) -> u32 {
+        self.child.lock().unwrap().id()
+    }
+
     pub fn kill(&self) {
         self.killed.store(true, Ordering::Relaxed);
         let mut child = self.child.lock().unwrap();
