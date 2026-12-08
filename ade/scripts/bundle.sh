@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds dist/Agent.app: the release binary as Contents/MacOS/Agent, the icon from Icon/AppIcon.icon, an ad-hoc signature.
+# Builds dist/Agent.app: the release binary as Contents/MacOS/Agent, the icon from Icon/AppIcon.icon, the agent:// URL scheme.
+# Signs with ADE_SIGN_IDENTITY ("Developer ID Application: ...") and the hardened runtime notarization needs; ad hoc without it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -35,11 +36,23 @@ cat > "$app/Contents/Info.plist" <<PLIST
 	<key>LSMinimumSystemVersion</key><string>11.0</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key><string>Agent prompt link</string>
+			<key>CFBundleURLSchemes</key><array><string>agent</string></array>
+		</dict>
+	</array>
 </dict>
 </plist>
 PLIST
+# The microphone and speech recognition reasons, which build.rs also embeds in the bare binary.
+/usr/libexec/PlistBuddy -c "Merge Info.plist" "$app/Contents/Info.plist" >/dev/null
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 
-# shortcut: ad-hoc signature so Gatekeeper runs it on this Mac only, M8 signs with a Developer ID and notarizes.
-codesign --force --sign - "$app"
+identity=${ADE_SIGN_IDENTITY:--}
+timestamp=--timestamp
+[ "$identity" = - ] && timestamp=--timestamp=none
+codesign --force --options runtime --entitlements Agent.entitlements "$timestamp" --sign "$identity" "$app"
+codesign --verify --deep --strict "$app"
 echo "wrote $app"

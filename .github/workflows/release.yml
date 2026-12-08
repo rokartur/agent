@@ -64,3 +64,67 @@ jobs:
           # The updater and install.sh check a download against this file.
           sha256sum agent-* > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" agent-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --generate-notes $prerelease
+
+  # Agent.app, signed with the Developer ID and notarized, attached to the release publish made; the app's update check
+  # takes Agent.zip from the latest release. Without the signing secrets it attaches nothing and stays green.
+  app:
+    needs: publish
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: ade
+    env:
+      DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+    steps:
+      - id: secrets
+        run: |
+          if [ -z "$DEVELOPER_ID_P12" ]; then
+            echo "::notice::DEVELOPER_ID_P12 is not set, so this release ships without Agent.zip"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+        working-directory: .
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/checkout@v7
+      - if: steps.secrets.outputs.ready == 'true'
+        name: Tag matches Cargo.toml
+        run: test "${GITHUB_REF_NAME#v}" = "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ade
+      - if: steps.secrets.outputs.ready == 'true'
+        name: Keychain with the Developer ID certificate and the notary key
+        env:
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password=$(uuidgen)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$DEVELOPER_ID_P12" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          printf '%s' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          xcrun notarytool store-credentials ade-notary --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --keychain "$keychain"
+          rm "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/notary.p8"
+      - if: steps.secrets.outputs.ready == 'true'
+        name: Build and sign
+        env:
+          ADE_SIGN_IDENTITY: "Developer ID Application: Artur Rok (N529W98U62)"
+        run: scripts/bundle.sh
+      - if: steps.secrets.outputs.ready == 'true'
+        run: scripts/notarize.sh
+      - if: steps.secrets.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/Agent.zip --repo "$GITHUB_REPOSITORY"
