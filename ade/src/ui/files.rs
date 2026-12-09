@@ -105,12 +105,7 @@ impl FilesView {
     pub fn refresh(&mut self, cx: &mut Context<FilesView>) {
         let cwd = PathBuf::from(&self.session.read(cx).meta.cwd);
         self.reading = true;
-        let read = cx.background_spawn(async move {
-            let listed = workspace::git(&cwd, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?;
-            let mut paths: Vec<String> = listed.split('\0').filter(|path| !path.is_empty()).map(String::from).collect();
-            paths.dedup();
-            Ok::<_, String>(paths)
-        });
+        let read = cx.background_spawn(async move { list(&cwd) });
         cx.spawn(async move |this, cx| {
             let listed = read.await;
             let _ = this.update(cx, |this, cx| {
@@ -129,6 +124,14 @@ impl FilesView {
         .detach();
         cx.notify();
     }
+}
+
+/// Tracked files and untracked ones not ignored, dot folders such as `.claude/` and `.agents/` included.
+fn list(cwd: &Path) -> Result<Vec<String>, String> {
+    let listed = workspace::git(cwd, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?;
+    let mut paths: Vec<String> = listed.split('\0').filter(|path| !path.is_empty()).map(String::from).collect();
+    paths.dedup();
+    Ok(paths)
 }
 
 impl Render for FilesView {
@@ -181,7 +184,7 @@ mod tests {
 
     use gpui_kit::AppContext as _;
 
-    use super::{FilesView, file_tree, opener};
+    use super::{FilesView, file_tree, list, opener};
     use crate::session::Session;
     use crate::store::Store;
 
@@ -207,6 +210,21 @@ mod tests {
         let opens = |args: &[String], name: &str| args == [dir.join(name).to_string_lossy().into_owned()];
         assert!(!opens(&args("build"), "build") && !opens(&args("Run.COMMAND"), "Run.COMMAND") && !opens(&args("go.fileloc"), "go.fileloc"), "a file that runs was opened");
         assert!(opens(&args("notes.md"), "notes.md"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn memory_files_and_dot_folders_are_listed() {
+        let dir = std::env::temp_dir().join(format!("ade-m11-files-memory-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".claude")).unwrap();
+        crate::workspace::git(&dir, &["init", "-q"]).unwrap();
+        for file in ["AGENTS.md", "CLAUDE.md", ".claude/settings.json"] {
+            std::fs::write(dir.join(file), "{}").unwrap();
+        }
+        let mut listed = list(&dir).unwrap();
+        listed.sort();
+        assert_eq!(listed, [".claude/settings.json", "AGENTS.md", "CLAUDE.md"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
