@@ -1,0 +1,3 @@
+[submodule "ade/assets/iconly"]
+	path = ade/assets/iconly
+	url = ../icons.git
