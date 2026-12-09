@@ -731,14 +731,25 @@ impl Render for Ade {
         } else if let Some((page, _)) = &self.projects {
             v_flex().size_full().child(page.clone())
         } else if self.fresh {
-            let heading = div().text_xl().font_semibold().child(if self.project == ui::projects::NO_PROJECT { "New session".to_string() } else { format!("New session in {}", self.project) });
+            let no_project = self.project == ui::projects::NO_PROJECT;
+            let heading = if no_project { "What should we work on?".to_string() } else { format!("What should we build in {}?", self.project) };
+            let subtitle = if no_project {
+                div().text_sm().child(ui::projects::NO_PROJECT).into_any_element()
+            } else {
+                arc::button("without-project", Variant::Ghost, "or start without a project")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let command = this.session.read(cx).meta.command.clone();
+                        this.new_scratch(command, window, cx);
+                    }))
+                    .into_any_element()
+            };
             // The empty thread under the composer still shows its setup card and missing-folder banner.
             v_flex()
                 .size_full()
                 .child(div().flex_1())
-                .child(h_flex().justify_center().pb_4().child(heading))
-                .child(self.workspace.clone())
+                .child(v_flex().items_center().gap_1().pb_4().child(div().text_3xl().child(heading)).child(subtitle))
                 .child(self.composer.clone())
+                .child(self.workspace.clone())
                 .child(div().flex_1().min_h_0().child(self.thread.clone()))
         } else {
             v_flex().size_full().child(div().flex_1().min_h_0().child(self.thread.clone())).child(self.workspace.clone()).child(self.composer.clone())

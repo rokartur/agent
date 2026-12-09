@@ -871,20 +871,22 @@ impl Render for Composer {
         let narrow = self.width.get() < px(NARROW);
         let pickers: Vec<(String, String, String, PickerState)> = self.pickers.iter().map(|(option, state)| (option.id.clone(), option.name.clone(), option.category.clone(), state.clone())).collect();
         let agents = self.agents.clone();
-        // Left of the footer: agent and mode; right: model and effort, as Zeron lays them out.
+        // As T3 Code lays them out: model and effort in the box by the send button; under it the agent left, mode right.
         let controls = move |width: Length| {
             // Select fills its parent's height and draws its field at the top, so a row taller than the field misaligns it.
             let agent = div().h_6().child(Select::new(&agents).id("picker-agent").small().w(width).menu_width(px(240.)).appearance(false).disabled(agent_fixed).placeholder("Agent"));
-            let mut left = vec![agent];
-            let mut right = Vec::new();
+            let mut inside = Vec::new();
+            let mut under = Vec::new();
             for (id, name, category, state) in &pickers {
                 // A mode's menu row carries a line of description; the kit's rows do not wrap, so the menu fits the longest.
                 let menu_width = if category == "mode" { px(380.) } else { px(240.) };
-                let select =
-                    div().h_6().child(Select::new(state).id(SharedString::from(format!("picker-{id}"))).small().w(width).menu_width(menu_width).appearance(false).title_prefix(format!("{name}: ")));
-                if matches!(category.as_str(), "model" | "thought_level") { right.push(select) } else { left.push(select) }
+                let select = Select::new(state).id(SharedString::from(format!("picker-{id}"))).small().w(width).menu_width(menu_width).appearance(false);
+                // Next to the model the effort reads without its name, as T3 Code's "Opus Medium".
+                let select = if category == "thought_level" { select } else { select.title_prefix(format!("{name}: ")) };
+                let select = div().h_6().child(select);
+                if matches!(category.as_str(), "model" | "thought_level") { inside.push(select) } else { under.push(select) }
             }
-            (left, right)
+            (agent, inside, under)
         };
         let width = self.width.clone();
         let measure = canvas(
@@ -898,6 +900,7 @@ impl Render for Composer {
         .absolute()
         .size_full();
         let focused = self.input.read(cx).focus_handle(cx).contains_focused(window, cx);
+        let (agent, inside, under) = controls(Length::Auto);
         // Zeron insets the controls so their circles sit concentric with the 26 px corner: 26 - 1 - 28 / 2.
         let inset = px(11.);
         let toolbar = h_flex()
@@ -906,8 +909,9 @@ impl Render for Composer {
             .px(inset)
             .pb(inset)
             .child(measure)
-            .child(arc::icon_button("attach", Variant::Ghost, IconName::Plus, "Attach files").bg(theme.secondary_hover).rounded_full().on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))))
+            .child(arc::icon_button("attach", Variant::Ghost, IconName::Plus, "Attach files").rounded_full().on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))))
             .child(div().flex_1())
+            .when(!narrow, |this| this.children(inside))
             .child(SpeechButton::new(&self.speech).rounded_full().size(CONTROL_SMALL))
             .child(send_menu)
             .child(action);
@@ -918,13 +922,12 @@ impl Render for Composer {
             .text_color(theme.muted_foreground)
             .map(|this| {
                 if !narrow {
-                    let (left, right) = controls(Length::Auto);
-                    return this.children(left).child(div().flex_1()).children(right);
+                    return this.child(agent).child(div().flex_1()).children(under);
                 }
                 let trigger = arc::icon_button("options", Variant::Ghost, IconName::Settings2, "Agent, model and mode").rounded_full();
                 this.child(Popover::new("folded-pickers").anchor(Anchor::BottomLeft).trigger(trigger).content(move |_, _, _| {
-                    let (left, right) = controls(px(220.).into());
-                    v_flex().gap_1().children(left).children(right)
+                    let (agent, inside, under) = controls(px(220.).into());
+                    v_flex().gap_1().child(agent).children(inside).children(under)
                 }))
                 .child(div().flex_1())
             })
@@ -1437,6 +1440,19 @@ mod gui_tests {
         cx.update_window(narrow, |_, window, _| assert!(window.try_find("options").is_some())).unwrap();
         let (wide, _, _) = open(cx, "wide", 900., Vec::new());
         cx.update_window(wide, |_, window, _| assert!(window.try_find("options").is_none())).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_model_picker_sits_by_the_send_button_and_the_mode_picker_under_the_box(cx: &mut TestAppContext) {
+        let option = |category: &str| crate::event::ConfigOption { id: category.into(), name: category.into(), category: category.into(), current: "a".into(), ..Default::default() };
+        let (window, _, _) = open(cx, "model-in-box", 900., vec![Event::Config { options: vec![option("model"), option("mode")] }]);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let (send, model, mode) = (window.find("send").bounds(), window.find("picker-model").bounds(), window.find("picker-mode").bounds());
+            assert!(model.top() < send.bottom() && send.top() < model.bottom(), "the model picker at {model:?} is not in the send button's row at {send:?}");
+            assert!(mode.top() > send.bottom(), "the mode picker at {mode:?} is not under the box");
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
