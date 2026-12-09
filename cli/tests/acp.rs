@@ -1111,3 +1111,8 @@ fn a_refused_prompt_ends_as_refusal_and_stays_out_of_the_next_request() {
     let next = api.requests.try_iter().last().unwrap()["messages"].to_string();
     assert!(next.contains("Something fine.") && !next.contains("forbidden") && !next.contains("I will not."), "{next}");
 }
+
+#[test]
+fn seeded_red() {
+    panic!("seeded");
+}
