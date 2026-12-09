@@ -17,6 +17,7 @@ use gpui_kit::*;
 use crate::terminal::Terminal;
 use crate::ui::arc::{self, Variant};
 use crate::ui::files::FilesView;
+use crate::ui::lane::Lane;
 use crate::ui::term::{self, NewTerminal, RunScript, TerminalView};
 use crate::{NewSession, ShowFiles};
 
@@ -30,6 +31,7 @@ pub const CHAT: &str = "Chat";
 pub const DIFF: &str = "Diff";
 pub const FILES: &str = "Files";
 pub const TERMINAL: &str = "Terminal";
+pub const LANE: &str = "Lane";
 
 /// A tab whose content follows the shown session: the window swaps the view, the tab keeps its place in the layout.
 pub struct Tab {
@@ -155,11 +157,19 @@ pub fn area(chat: Entity<Tab>, diff: Entity<Tab>, files: Entity<Tab>, window: &m
     area
 }
 
-/// Puts a saved layout into `area`, with the window's own `tabs` (chat, diff, files) and the `terminals` in it; a tab
-/// the layout lacks goes to its default dock. A
-/// terminal tab whose terminal is not among them, another worktree's or one that ended, is left out. Returns the
-/// terminals the layout has no tab for.
-pub fn restore(area: &Entity<DockArea>, mut state: DockAreaState, tabs: [&Entity<Tab>; 3], terminals: &[Entity<TerminalView>], window: &mut Window, cx: &mut App) -> Vec<Entity<TerminalView>> {
+/// Puts a saved layout into `area`, with the window's own `tabs` (chat, diff, files), the `terminals` and the `lanes`
+/// in it; a tab the layout lacks goes to its default dock. A terminal tab whose terminal is not among them, another
+/// worktree's or one that ended, is left out, and so is a lane whose session is not. Returns the terminals the layout
+/// has no tab for.
+pub fn restore(
+    area: &Entity<DockArea>,
+    mut state: DockAreaState,
+    tabs: [&Entity<Tab>; 3],
+    terminals: &[Entity<TerminalView>],
+    lanes: &[Entity<Lane>],
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<Entity<TerminalView>> {
     if state.version != Some(LAYOUT_VERSION) {
         return Vec::new();
     }
@@ -171,14 +181,26 @@ pub fn restore(area: &Entity<DockArea>, mut state: DockAreaState, tabs: [&Entity
     let live: Vec<(String, WeakEntity<TerminalView>)> = terminals.iter().map(|view| (view.read(cx).terminal.id.clone(), view.downgrade())).collect();
     let ids: Vec<String> = live.iter().map(|(id, _)| id.clone()).collect();
     register_panel(cx, TERMINAL, move |build, _, _| {
-        let id = terminal_id(build.state());
+        let id = saved_id(build.state(), TERMINAL);
         let (_, view) = live.iter().find(|(live, _)| Some(live.as_str()) == id).expect("a terminal tab left in the layout");
         panel_handle(view.upgrade().expect("a shown terminal"))
     });
-    drop_gone_terminals(&mut state.center, &ids);
+    let open: Vec<(String, WeakEntity<Lane>)> = lanes.iter().map(|lane| (lane.read(cx).id(cx).to_string(), lane.downgrade())).collect();
+    let sessions: Vec<String> = open.iter().map(|(id, _)| id.clone()).collect();
+    register_panel(cx, LANE, move |build, _, _| {
+        let id = saved_id(build.state(), LANE);
+        let (_, lane) = open.iter().find(|(open, _)| Some(open.as_str()) == id).expect("a lane left in the layout");
+        panel_handle(lane.upgrade().expect("a lane being restored"))
+    });
+    let gone = |child: &PanelState| match child.panel_name.as_str() {
+        TERMINAL => saved_id(child, TERMINAL).is_none_or(|id| !ids.iter().any(|live| live == id)),
+        LANE => saved_id(child, LANE).is_none_or(|id| !sessions.iter().any(|open| open == id)),
+        _ => false,
+    };
+    drop_gone(&mut state.center, &gone);
     for dock in [&mut state.left_dock, &mut state.right_dock, &mut state.bottom_dock].into_iter().flatten() {
         let mut panel = dock.panel().clone();
-        drop_gone_terminals(&mut panel, &ids);
+        drop_gone(&mut panel, &gone);
         *dock = DockState::new(panel, dock.placement(), dock.size(), dock.open());
     }
     if let Err(error) = area.update(cx, |area, cx| area.load(state, window, cx)) {
@@ -193,23 +215,53 @@ pub fn restore(area: &Entity<DockArea>, mut state: DockAreaState, tabs: [&Entity
     terminals.iter().filter(|view| area.read(cx).panel(PanelId::from(view.entity_id())).is_none()).cloned().collect()
 }
 
-fn terminal_id(panel: &PanelState) -> Option<&str> {
+/// The terminal id a terminal tab saved, or the session id a lane saved.
+fn saved_id<'a>(panel: &'a PanelState, name: &str) -> Option<&'a str> {
+    let key = if name == LANE { "session" } else { "terminal" };
     match &panel.info {
-        PanelInfo::Panel(info) if panel.panel_name == TERMINAL => info["terminal"].as_str(),
+        PanelInfo::Panel(info) if panel.panel_name == name => info[key].as_str(),
         _ => None,
     }
 }
 
-/// The kit's load drops the groups this empties and clamps their shown tab.
-fn drop_gone_terminals(panel: &mut PanelState, live: &[String]) {
-    let gone = |child: &PanelState| child.panel_name == TERMINAL && terminal_id(child).is_none_or(|id| !live.iter().any(|live| live == id));
+/// The sessions of the lanes a saved layout holds, in layout order.
+pub fn saved_lanes(state: &DockAreaState) -> Vec<String> {
+    fn walk(panel: &PanelState, lanes: &mut Vec<String>) {
+        lanes.extend(saved_id(panel, LANE).map(String::from));
+        for child in &panel.children {
+            walk(child, lanes);
+        }
+    }
+    let mut lanes = Vec::new();
+    walk(&state.center, &mut lanes);
+    for dock in [&state.left_dock, &state.right_dock, &state.bottom_dock].into_iter().flatten() {
+        walk(dock.panel(), &mut lanes);
+    }
+    lanes
+}
+
+/// Drops the tabs `gone` picks; the kit's load drops the groups this empties and clamps their shown tab.
+fn drop_gone(panel: &mut PanelState, gone: &dyn Fn(&PanelState) -> bool) {
     if let PanelInfo::Tabs { active_index } = &mut panel.info {
         *active_index -= panel.children.iter().take(*active_index).filter(|child| gone(child)).count();
     }
     panel.children.retain(|child| !gone(child));
     for child in &mut panel.children {
-        drop_gone_terminals(child, live);
+        drop_gone(child, gone);
     }
+}
+
+/// Puts `panel` in the center, in a new group on the right of the group holding `beside`; in the center's first group
+/// when `beside` is not in the dock.
+pub fn add_beside<P: Panel>(area: &Entity<DockArea>, panel: Entity<P>, beside: PanelId, window: &mut Window, cx: &mut App) {
+    let node = group_of(area.read(cx), beside);
+    let id = PanelId::from(panel.entity_id());
+    area.update(cx, |area, cx| {
+        area.add_panel_view(panel_handle(panel), DockPlacement::Center, None, window, cx);
+        if let Some(node) = node {
+            area.move_panel(id, InsertTarget::Split { node, placement: Placement::Right, size: None }, window, cx);
+        }
+    });
 }
 
 /// Shows `panel` in its group, opening the dock it sits in when that is closed; returns the tab the group showed before.
@@ -408,13 +460,13 @@ fn others_of(area: &DockArea, panel: PanelId, cx: &App) -> Vec<Arc<Terminal>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PanelInfo, PanelState, TERMINAL, drop_gone_terminals};
+    use super::{PanelInfo, PanelState, TERMINAL, drop_gone, saved_id};
 
     #[test]
     fn a_gone_terminal_leaves_its_group_and_the_shown_tab_stays() {
         let terminal = |id: &str| PanelState { info: PanelInfo::panel(serde_json::json!({ "terminal": id })), ..PanelState::new(TERMINAL) };
         let mut group = PanelState { info: PanelInfo::tabs(2), children: vec![terminal("a"), terminal("gone"), terminal("b")], ..PanelState::new("TabPanel") };
-        drop_gone_terminals(&mut group, &["a".into(), "b".into()]);
+        drop_gone(&mut group, &|child| saved_id(child, TERMINAL) == Some("gone"));
         assert_eq!(group.children, [terminal("a"), terminal("b")]);
         assert_eq!(group.info, PanelInfo::tabs(1));
     }

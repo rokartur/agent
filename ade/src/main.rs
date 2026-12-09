@@ -40,6 +40,7 @@ use crate::ui::composer::{Composer, ComposerEvent};
 use crate::ui::diff::{DiffPane, DiffPaneEvent};
 use crate::ui::dock::{self, Tab};
 use crate::ui::files::FilesView;
+use crate::ui::lane::Lane;
 use crate::ui::palette::{ChangeSetting, CommandPalette, Dismissed, JumpPalette, NewSessionIn, NewWorktree, OpenSession, Palette, Setting, ShowShortcuts};
 use crate::ui::projects::{ProjectsEvent, ProjectsPage};
 use crate::ui::settings::{SettingsEvent, SettingsPage};
@@ -114,6 +115,8 @@ struct Ade {
     /// The panes and their tabs: the chat in the center, the diff and the files in the right dock, terminals below.
     dock: Entity<DockArea>,
     chat_tab: Entity<Tab>,
+    /// Sessions shown as columns beside the chat; the dock owns them, so a closed lane is gone here too.
+    lanes: Vec<WeakEntity<Lane>>,
     diff_tab: Entity<Tab>,
     files_tab: Entity<Tab>,
     /// The tab shown before the last tab command moved off it, for `PreviousRecentTab`.
@@ -201,8 +204,24 @@ impl Ade {
         let dock = dock::area(chat_tab.clone(), diff_tab.clone(), files_tab.clone(), window, cx);
         let root = store.borrow().root.clone();
         let terminals = cx.new(|cx| Terminals::new(session.read(cx).meta.cwd.clone(), &root, dock.clone(), window, cx));
-        if let Some(layout) = store.borrow().layout() {
-            terminals.update(cx, |terminals, cx| terminals.restore(layout, [&chat_tab, &diff_tab, &files_tab], window, cx));
+        let mut sessions = vec![session.clone()];
+        let mut lanes = Vec::new();
+        let layout = store.borrow().layout();
+        if let Some(layout) = layout {
+            // The main chat shows the newest session, so a lane saved with it is left out.
+            let ids: Vec<String> = dock::saved_lanes(&layout).into_iter().filter(|id| *id != session.read(cx).meta.id).collect();
+            for id in ids {
+                let Some(meta) = store.borrow().session(&id) else { continue };
+                let lane_session = open_session(&store, &sidebar, meta, cx);
+                sessions.push(lane_session.clone());
+                lanes.push(new_lane(lane_session, &dock, window, cx));
+            }
+            terminals.update(cx, |terminals, cx| terminals.restore(layout, [&chat_tab, &diff_tab, &files_tab], &lanes, window, cx));
+            // A layout of another version is not loaded, and its lanes with it.
+            let unplaced: Vec<_> = lanes.iter().filter(|lane| dock::placement_of(dock.read(cx), PanelId::from(lane.entity_id())).is_none()).cloned().collect();
+            for lane in unplaced {
+                lane.update(cx, |lane, cx| lane.hide(cx));
+            }
         }
         // After the restore: the layouts built on the way there would replace the saved one.
         let layout_changes = cx.subscribe(&dock, |ade, dock, event, cx| {
@@ -221,7 +240,8 @@ impl Ade {
         let mut ade = Ade {
             store,
             sidebar,
-            sessions: vec![session.clone()],
+            sessions,
+            lanes: lanes.iter().map(Entity::downgrade).collect(),
             session,
             thread,
             composer,
@@ -296,7 +316,7 @@ impl Ade {
         } else {
             return;
         };
-        if session == self.session && cx.active_window().is_some() {
+        if (session == self.session || self.lane_of(&session.read(cx).meta.id, cx).is_some()) && cx.active_window().is_some() {
             return;
         }
         let settings = self.store.borrow().settings(Some(session.read(cx).meta.project()));
@@ -334,6 +354,9 @@ impl Ade {
         if session == self.session {
             return;
         }
+        // A session shows in one place: its lane closes as the chat takes it.
+        let id = session.read(cx).meta.id.clone();
+        self.close_lane(&id, window, cx);
         self.hide_current(cx);
         (self.projects, self.activity) = (None, None);
         self.settings_page = None;
@@ -418,6 +441,54 @@ impl Ade {
         let Some(meta) = self.store.borrow().session(id) else { return };
         let session = self.session_for(meta, cx);
         self.show(session, window, cx);
+    }
+
+    /// Shows session `id` in a new lane right of the last one, or of the chat; a session the chat or a lane already
+    /// shows is focused there instead of opening twice.
+    fn open_in_lane(&mut self, id: &str, window: &mut Window, cx: &mut Context<Ade>) {
+        if self.session.read(cx).meta.id == id {
+            let input = self.composer.read(cx).input.clone();
+            return input.update(cx, |input, cx| input.focus(window, cx));
+        }
+        if let Some(lane) = self.lane_of(id, cx) {
+            dock::reveal(&self.dock, PanelId::from(lane.entity_id()), window, cx);
+            return lane.read(cx).focus_handle(cx).focus(window, cx);
+        }
+        let Some(meta) = self.store.borrow().session(id) else { return };
+        let session = self.session_for(meta, cx);
+        let lane = new_lane(session, &self.dock, window, cx);
+        let center = self.dock.read(cx).layout(DockPlacement::Center);
+        let last = self.lanes.iter().filter_map(WeakEntity::upgrade).map(|lane| PanelId::from(lane.entity_id())).rfind(|lane| center.is_some_and(|tree| tree.contains_panel(*lane)));
+        dock::add_beside(&self.dock, lane.clone(), last.unwrap_or(PanelId::from(self.chat_tab.entity_id())), window, cx);
+        lane.read(cx).focus_handle(cx).focus(window, cx);
+        self.lanes.retain(|lane| lane.upgrade().is_some());
+        self.lanes.push(lane.downgrade());
+    }
+
+    fn lane_of(&self, id: &str, cx: &App) -> Option<Entity<Lane>> {
+        self.lanes.iter().filter_map(WeakEntity::upgrade).find(|lane| lane.read(cx).id(cx) == id)
+    }
+
+    /// A composer's event, from the chat's or a lane's: `session` is the one it writes to.
+    fn on_composer(&mut self, session: &Entity<Session>, event: &ComposerEvent, window: &mut Window, cx: &mut Context<Ade>) {
+        match event {
+            ComposerEvent::SwitchAgent(command) => {
+                // In the project, not the old session's worktree: two sessions in one worktree, and a Discard from one
+                // would remove the other's work.
+                let next = Session::new_meta(session.read(cx).meta.project(), command.clone());
+                self.open_new(next, window, cx).update(cx, |session, cx| session.warm(cx));
+            }
+            ComposerEvent::SentNext => self.next_session(window, cx),
+            ComposerEvent::SentNew => self.new_session(window, cx),
+            ComposerEvent::SendToModel { option, value, prompt } => self.send_to_model(session, option.clone(), value.clone(), prompt.clone(), window, cx),
+        }
+    }
+
+    /// Closes the lane showing session `id`, when one does.
+    fn close_lane(&mut self, id: &str, window: &mut Window, cx: &mut Context<Ade>) {
+        if let Some(lane) = self.lane_of(id, cx) {
+            self.dock.update(cx, |dock, cx| dock.remove_panel(lane, window, cx));
+        }
     }
 
     /// Shows a new session, saved at once so the sidebar lists it; its agent is not started.
@@ -512,8 +583,8 @@ impl Ade {
 
     /// The draft also goes to a new session of the project, placed where the workspace pickers say, with `option` set
     /// to `value`: one prompt to several models.
-    fn send_to_model(&mut self, option: event::ConfigOption, value: String, prompt: session::Queued, window: &mut Window, cx: &mut Context<Ade>) {
-        let meta = self.session.read(cx).meta.clone();
+    fn send_to_model(&mut self, from: &Entity<Session>, option: event::ConfigOption, value: String, prompt: session::Queued, window: &mut Window, cx: &mut Context<Ade>) {
+        let meta = from.read(cx).meta.clone();
         let session = self.place_new(meta.project(), meta.command.clone(), window, cx);
         // Before the pickers have read the repo the session sits in the main checkout and is never shown, so no
         // first-prompt move would take it out: it moves as a first prompt does.
@@ -660,6 +731,7 @@ impl Ade {
     fn on_sidebar(&mut self, _: &Entity<Sidebar>, event: &SidebarEvent, window: &mut Window, cx: &mut Context<Ade>) {
         match event {
             SidebarEvent::Open(id) => self.open_id(id, window, cx),
+            SidebarEvent::OpenInLane(id) => self.open_in_lane(id, window, cx),
             SidebarEvent::New(project) => {
                 let command = self.session.read(cx).meta.command.clone();
                 self.new_in(project, command, window, cx);
@@ -762,6 +834,7 @@ impl Ade {
     }
 
     fn delete(&mut self, id: &str, window: &mut Window, cx: &mut Context<Ade>) {
+        self.close_lane(id, window, cx);
         if self.session.read(cx).meta.id == id {
             let next = self.sidebar.read(cx).order().into_iter().find(|other| other != id);
             match next {
@@ -880,8 +953,8 @@ impl Ade {
         cx.notify();
     }
 
-    /// The panes FocusNextPane walks, in window order: the sidebar, then the shown tab of each dock group, the chat as
-    /// its thread and composer. A new pane joins by adding its handle here.
+    /// The panes FocusNextPane walks, in window order: the sidebar, then the shown tab of each dock group, the chat and
+    /// each lane as its thread and composer. A new pane joins by adding its handle here.
     fn panes(&self, cx: &App) -> Vec<FocusHandle> {
         let mut panes = Vec::new();
         if self.show_sidebar {
@@ -897,7 +970,10 @@ impl Ade {
                 panes.push(self.thread.read(cx).focus.clone());
                 panes.push(self.composer.read(cx).input.read(cx).focus_handle(cx));
             } else if let Some(view) = self.dock.read(cx).panel(panel) {
-                panes.push(view.focus_handle(cx));
+                match view.view().downcast::<Lane>() {
+                    Ok(lane) => panes.extend([lane.read(cx).thread.read(cx).focus.clone(), lane.read(cx).focus_handle(cx)]),
+                    Err(_) => panes.push(view.focus_handle(cx)),
+                }
             }
         }
         panes
@@ -945,7 +1021,8 @@ impl Ade {
         if let Ok(terminal) = view.clone().downcast::<TerminalView>() {
             return ui::term::pop_out(&self.dock, terminal, window, cx);
         }
-        let tab = view.downcast::<Tab>().expect("a dock tab is a Tab or a TerminalView");
+        // A lane stays a column of this window.
+        let Ok(tab) = view.downcast::<Tab>() else { return };
         let title = gpui_kit::component::dock::BasePanel::panel_name(tab.read(cx)).into();
         dock::pop_out(&self.dock, tab, title, window, cx);
     }
@@ -1517,6 +1594,20 @@ fn open_session(store: &Rc<RefCell<Store>>, sidebar: &Entity<Sidebar>, meta: Ses
     session
 }
 
+/// A lane of `session`, not yet in the dock; its composer's events act as the chat's do, on its own session.
+fn new_lane(session: Entity<Session>, dock: &Entity<DockArea>, window: &mut Window, cx: &mut Context<Ade>) -> Entity<Lane> {
+    let lane = cx.new(|cx| Lane::new(session.clone(), dock.downgrade(), window, cx));
+    let (thread, composer) = (lane.read(cx).thread.clone(), lane.read(cx).composer.clone());
+    cx.subscribe_in(&composer, window, move |this, _, event: &ComposerEvent, window, cx| this.on_composer(&session, event, window, cx)).detach();
+    cx.subscribe_in(&thread, window, |this, _, event: &ThreadEvent, window, cx| {
+        if let ThreadEvent::OpenSession(id) = event {
+            this.open_id(id, window, cx);
+        }
+    })
+    .detach();
+    lane
+}
+
 /// The thread, composer and diff pane of `session`, and what the window listens to on them.
 fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Window, cx: &mut Context<Ade>) -> (Entity<ThreadView>, Entity<Composer>, Entity<DiffPane>, Vec<Subscription>) {
     let tool_calls = session.read(cx).settings().tool_calls;
@@ -1524,17 +1615,8 @@ fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Win
     let composer = cx.new(|cx| Composer::new(session.clone(), window, cx));
     let scroller = thread.read(cx).scroller.clone();
     composer.update(cx, |composer, cx| composer.follow(&scroller, cx));
-    let composer_events = cx.subscribe_in(&composer, window, |this, _, event: &ComposerEvent, window, cx| match event {
-        ComposerEvent::SwitchAgent(command) => {
-            // In the project, not the old session's worktree: two sessions in one worktree, and a Discard from one
-            // would remove the other's work.
-            let next = Session::new_meta(this.session.read(cx).meta.project(), command.clone());
-            this.open_new(next, window, cx).update(cx, |session, cx| session.warm(cx));
-        }
-        ComposerEvent::SentNext => this.next_session(window, cx),
-        ComposerEvent::SentNew => this.new_session(window, cx),
-        ComposerEvent::SendToModel { option, value, prompt } => this.send_to_model(option.clone(), value.clone(), prompt.clone(), window, cx),
-    });
+    let shown = session.clone();
+    let composer_events = cx.subscribe_in(&composer, window, move |this, _, event: &ComposerEvent, window, cx| this.on_composer(&shown, event, window, cx));
     let thread_events = cx.subscribe_in(&thread, window, |this, _, event: &ThreadEvent, window, cx| match event {
         ThreadEvent::Draft(text) => this.composer.update(cx, |composer, cx| composer.set_draft(text.clone(), window, cx)),
         ThreadEvent::OpenSession(id) => this.open_id(id, window, cx),
@@ -1792,6 +1874,9 @@ fn main() {
             cx.on_app_quit(move |cx| {
                 let closing = closing.update(cx, |ade, cx| {
                     ade.hide_current(cx);
+                    for lane in ade.lanes.iter().filter_map(WeakEntity::upgrade) {
+                        lane.update(cx, |lane, cx| lane.hide(cx));
+                    }
                     ade.sessions.iter().filter_map(|session| session.update(cx, |session, cx| session.close(cx))).collect::<Vec<_>>()
                 });
                 // An agent that ignores session/close and the closed stdin would outlive the app; each wait ends by CLOSE_GRACE.
@@ -2801,7 +2886,7 @@ done
         let option = crate::event::ConfigOption { id: "model".into(), category: "model".into(), current: "a".into(), ..Default::default() };
         for model in ["b", "c"] {
             let prompt = crate::session::Queued { text: "same task".into(), attachments: Vec::new() };
-            cx.update_window(window.into(), |_, window, cx| ade.update(cx, |ade, cx| ade.send_to_model(option.clone(), model.into(), prompt, window, cx))).unwrap();
+            cx.update_window(window.into(), |_, window, cx| ade.update(cx, |ade, cx| ade.send_to_model(&ade.session.clone(), option.clone(), model.into(), prompt, window, cx))).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         assert_eq!(ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.id.clone()), shown, "the window left the shown session");
@@ -3078,7 +3163,7 @@ done
             assert!(view.read(cx).workspace.read(cx).loading().is_some(), "the pickers were already loaded");
             let option = crate::event::ConfigOption { id: "model".into(), category: "model".into(), current: "a".into(), ..Default::default() };
             let prompt = crate::session::Queued { text: "same task".into(), attachments: Vec::new() };
-            view.update(cx, |ade, cx| ade.send_to_model(option, "b".into(), prompt, window, cx));
+            view.update(cx, |ade, cx| ade.send_to_model(&ade.session.clone(), option, "b".into(), prompt, window, cx));
             ade = Some(view.clone());
             gpui_kit::base::Root::new(view, window, cx)
         });
@@ -3591,6 +3676,95 @@ exit 1
         cx.update_window(second.into(), |_, window, cx| window.render_frame(cx)).unwrap();
         let chat = restored.unwrap().read_with(cx, |ade, cx| crate::ui::dock::placement_of(ade.dock.read(cx), PanelId::from(ade.chat_tab.entity_id())));
         assert_eq!(chat, Some(DockPlacement::Center));
+    }
+
+    fn lane_count(ade: &Entity<Ade>, cx: &mut TestAppContext) -> usize {
+        ade.read_with(cx, |ade, cx| crate::ui::dock::saved_lanes(&ade.dock.read(cx).dump(cx)).len())
+    }
+
+    #[gpui_kit::test]
+    fn open_in_new_lane_from_the_sidebar_shows_the_session_beside_the_chat_which_keeps_its_own_session_diff_and_title(cx: &mut TestAppContext) {
+        let (_, ade, window) = ade_with_two_sessions("m7-lane", cx);
+        let main =
+            |cx: &mut TestAppContext| ade.read_with(cx, |ade, cx| (ade.session.read(cx).meta.id.clone(), ade.diff.entity_id(), ade.files.entity_id(), super::window_title(&ade.title, ade.status)));
+        let before = main(cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click("session-second", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("down", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let (chat, lane) = (window.find(crate::ui::dock::CHAT).bounds(), window.find("lane-second").bounds());
+            assert!(lane.left() >= chat.right() && lane.top() < chat.bottom() && chat.top() < lane.bottom(), "the lane {lane:?} is not a column beside the chat {chat:?}");
+            let ade = ade.read(cx);
+            let lane = ade.lane_of("second", cx).expect("no lane shows the second session");
+            assert_eq!(lane.read(cx).session.read(cx).meta.id, "second");
+            assert_ne!(lane.read(cx).composer, ade.composer);
+        })
+        .unwrap();
+        assert_eq!(main(cx), before, "the lane moved the chat's session, diff, files or window title");
+        assert_eq!(before.3, "First - ADE");
+    }
+
+    #[gpui_kit::test]
+    fn opening_a_session_the_chat_or_a_lane_already_shows_focuses_it_instead_of_a_second_lane(cx: &mut TestAppContext) {
+        let (_, ade, window) = ade_with_two_sessions("m7-lane-again", cx);
+        let open_in_lane = |id: &str, cx: &mut TestAppContext| cx.update_window(window, |_, window, cx| ade.update(cx, |ade, cx| ade.open_in_lane(id, window, cx))).unwrap();
+        cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+        open_in_lane("second", cx);
+        cx.update_window(window, |_, window, cx| ade.read(cx).composer.read(cx).input.read(cx).focus_handle(cx).focus(window, cx)).unwrap();
+        open_in_lane("second", cx);
+        assert_eq!(lane_count(&ade, cx), 1);
+        let lane_focused = cx.update_window(window, |_, window, cx| ade.read(cx).lane_of("second", cx).unwrap().read(cx).focus_handle(cx).is_focused(window)).unwrap();
+        assert!(lane_focused, "the lane already showing the session was not focused");
+
+        // The chat's session, through the sidebar's key: its selection starts at the shown session.
+        cx.update_window(window, |_, window, cx| {
+            ade.read(cx).sidebar.read(cx).focus.clone().focus(window, cx);
+            window.dispatch_action(Box::new(crate::ui::sidebar::OpenSelectedInLane), cx);
+        })
+        .unwrap();
+        assert_eq!(lane_count(&ade, cx), 1);
+        let chat_focused = cx.update_window(window, |_, window, cx| ade.read(cx).composer.read(cx).input.read(cx).focus_handle(cx).is_focused(window)).unwrap();
+        assert!(chat_focused, "the chat showing the session was not focused");
+
+        // Shown in the chat, the session leaves its lane: one session, one place.
+        open_id(&ade, "second", window, cx);
+        assert_eq!(lane_count(&ade, cx), 0);
+        assert_eq!(ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.id.clone()), "second");
+    }
+
+    #[gpui_kit::test]
+    fn a_lane_comes_back_after_a_restart_with_its_session(cx: &mut TestAppContext) {
+        let (store, ade, window) = ade_with_two_sessions("m7-lane-restore", cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            ade.update(cx, |ade, cx| ade.open_in_lane("second", window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let root = store.borrow().root.clone();
+        let reopened = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let first = reopened.borrow().session("first").unwrap();
+        let mut restored = None;
+        let again = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(reopened.clone(), first, false, None, window, cx));
+            restored = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        cx.update_window(again.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        let restored = restored.unwrap();
+        assert_eq!(lane_count(&restored, cx), 1);
+        assert!(restored.read_with(cx, |ade, cx| ade.lane_of("second", cx).is_some()));
     }
 
     #[gpui_kit::test]

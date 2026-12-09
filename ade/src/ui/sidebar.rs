@@ -21,10 +21,12 @@ use crate::session::{Session, Status};
 use crate::store::{Filter, Section, SessionMeta, Settings, Store, now_ms};
 use crate::ui::arc::{self, Variant};
 
-actions!(sidebar, [SelectPrevious, SelectNext, OpenSelected]);
+actions!(sidebar, [SelectPrevious, SelectNext, OpenSelected, OpenSelectedInLane]);
 
 pub enum SidebarEvent {
     Open(String),
+    /// Show it in a new lane beside the chat.
+    OpenInLane(String),
     /// A new session in this directory.
     New(String),
     /// A new scratch session, in a folder of its own outside any project.
@@ -211,10 +213,10 @@ impl Sidebar {
         cx.notify();
     }
 
-    fn open_selected(&mut self, cx: &mut Context<Sidebar>) {
+    fn open_selected(&mut self, in_lane: bool, cx: &mut Context<Sidebar>) {
         let id = self.selected().to_string();
         self.selected = None;
-        cx.emit(SidebarEvent::Open(id));
+        cx.emit(if in_lane { SidebarEvent::OpenInLane(id) } else { SidebarEvent::Open(id) });
     }
 
     #[cfg(test)]
@@ -545,6 +547,12 @@ impl Sidebar {
                         let _ = sidebar.update(cx, |this, cx| this.file(&ids, Some(section), archived, label, window, cx));
                     })
                 };
+                let lane = {
+                    let (sidebar, id) = (sidebar.clone(), meta.id.clone());
+                    PopupMenuItem::new("Open in new lane").on_click(move |_, _, cx| {
+                        let _ = sidebar.update(cx, |_, cx| cx.emit(SidebarEvent::OpenInLane(id.clone())));
+                    })
+                };
                 let unread = {
                     let (sidebar, id) = (sidebar.clone(), meta.id.clone());
                     PopupMenuItem::new("Mark unread").on_click(move |_, _, cx| {
@@ -582,7 +590,9 @@ impl Sidebar {
                     })
                 };
                 let section = |label, section| (meta.section != section || meta.archived).then(|| item(label, section, false));
-                menu.when_some(section("Pin", Section::Pinned), |menu, item| menu.item(item))
+                menu.item(lane)
+                    .separator()
+                    .when_some(section("Pin", Section::Pinned), |menu, item| menu.item(item))
                     .when_some(section(if meta.section == Section::Pinned { "Unpin" } else { "Move to Active" }, Section::Active), |menu, item| menu.item(item))
                     .when_some(section("Settle", Section::Settled), |menu, item| menu.item(item))
                     .when_some(section("Snooze", Section::Snoozed), |menu, item| menu.item(item))
@@ -941,7 +951,8 @@ impl Render for Sidebar {
             .key_context("Sidebar")
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.select(-1, cx)))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.select(1, cx)))
-            .on_action(cx.listener(|this, _: &OpenSelected, _, cx| this.open_selected(cx)))
+            .on_action(cx.listener(|this, _: &OpenSelected, _, cx| this.open_selected(false, cx)))
+            .on_action(cx.listener(|this, _: &OpenSelectedInLane, _, cx| this.open_selected(true, cx)))
             .child(header)
             .children(chips)
             .children(self.render_callout(cx))
