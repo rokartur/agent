@@ -35,6 +35,7 @@ use crate::ui::composer::{Composer, ComposerEvent};
 use crate::ui::diff::{DiffPane, DiffPaneEvent};
 use crate::ui::dock::{self, Tab};
 use crate::ui::files::FilesView;
+use crate::ui::palette::{ChangeSetting, CommandPalette, Dismissed, JumpPalette, NewSessionIn, NewWorktree, OpenSession, Palette, Setting, ShowShortcuts};
 use crate::ui::projects::{ProjectsEvent, ProjectsPage};
 use crate::ui::settings::{SettingsEvent, SettingsPage};
 use crate::ui::sidebar::{Sidebar, SidebarEvent};
@@ -91,6 +92,8 @@ struct Ade {
     /// The settings page, shown in place of the thread while open.
     settings_page: Option<(Entity<SettingsPage>, Subscription)>,
     terminals: Entity<Terminals>,
+    /// The open palette and the focus it gives back when closed with nothing else focused.
+    palette: Option<(Entity<Palette>, Option<FocusHandle>, Subscription)>,
     bench: Option<Bench>,
     title: SharedString,
     /// The shown session's agent program and project directory name, copied so the title bar reads no session: a
@@ -169,6 +172,7 @@ impl Ade {
             workspace,
             projects: None,
             settings_page: None,
+            palette: None,
             terminals,
             bench,
             title,
@@ -288,7 +292,7 @@ impl Ade {
         input.update(cx, |input, cx| input.focus(window, cx));
         let meta = &self.session.read(cx).meta;
         self.title = ui::sidebar::title(meta).into();
-        self.agent = meta.command.first().map_or("agent", |program| program.rsplit('/').next().unwrap_or(program)).to_string().into();
+        self.agent = ui::sidebar::agent_of(meta).to_string().into();
         // The project, not the folder: a worktree's folder is named after the session id.
         self.project = ui::projects::label_of(meta.project(), &self.store.borrow().root).into();
         self.fresh = self.thread.read(cx).rows.is_empty();
@@ -714,6 +718,45 @@ impl Ade {
         .detach();
     }
 
+    /// Opens the palette of `kind` over the window; its own key closes it again.
+    fn open_palette(&mut self, kind: ui::palette::Kind, window: &mut Window, cx: &mut Context<Ade>) {
+        let open = self.palette.as_ref().map(|(palette, ..)| palette.read(cx).kind);
+        self.close_palette(window, cx);
+        if open == Some(kind) {
+            return;
+        }
+        let worktree_project = self.workspace.read(cx).in_repo().then(|| self.project.clone());
+        let palette = cx.new(|cx| Palette::new(kind, self.sidebar.clone(), self.store.clone(), worktree_project, self.settings.clone(), window, cx));
+        let previous = window.focused(cx);
+        palette.update(cx, |palette, cx| palette.focus(window, cx));
+        let dismissed = cx.subscribe_in(&palette, window, |this, _, _: &Dismissed, window, cx| this.close_palette(window, cx));
+        self.palette = Some((palette, previous, dismissed));
+        cx.notify();
+    }
+
+    /// A pick that moved focus elsewhere keeps it there; otherwise focus goes back to where it was before the palette.
+    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        let Some((palette, previous, _)) = self.palette.take() else { return };
+        let focused_inside = window.focused(cx).is_none() || palette.read(cx).has_focus(window, cx);
+        if let Some(previous) = previous.filter(|_| focused_inside) {
+            window.focus(&previous, cx);
+        }
+        cx.notify();
+    }
+
+    fn change_setting(&mut self, setting: Setting, cx: &mut Context<Ade>) {
+        match setting {
+            Setting::ToolCalls(choice) => self.set_tool_calls(choice, cx),
+            Setting::EnterSends(enter_sends) => {
+                self.change_settings(|settings| settings.enter_sends = enter_sends, cx);
+                self.composer.update(cx, |composer, cx| composer.set_enter_sends(enter_sends, cx));
+            }
+            Setting::ResumeOnStart(resume) => self.change_settings(|settings| settings.resume_on_start = resume, cx),
+            Setting::ReleaseAfter(minutes) => self.change_settings(|settings| settings.hibernate_minutes = minutes, cx),
+        }
+        cx.notify();
+    }
+
     fn toggle_sidebar(&mut self, cx: &mut Context<Ade>) {
         self.show_sidebar = !self.show_sidebar;
         cx.notify();
@@ -1015,6 +1058,7 @@ impl Render for Ade {
             )
         });
         let quit_hold = self.quit_hold.map(|start| quit_overlay(start, cx));
+        let palette = self.palette.as_ref().map(|(palette, ..)| div().absolute().top(px(56.)).left_0().right_0().flex().justify_center().child(palette.clone()));
         v_flex()
             .relative()
             .size_full()
@@ -1033,6 +1077,19 @@ impl Render for Ade {
             }))
             .on_action(cx.listener(|this, _: &NewSession, window, cx| this.new_session(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &JumpPalette, window, cx| this.open_palette(ui::palette::Kind::Jump, window, cx)))
+            .on_action(cx.listener(|this, _: &CommandPalette, window, cx| this.open_palette(ui::palette::Kind::Commands, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| ui::palette::open_shortcuts(keys::read(&this.store.borrow().root), window, cx)))
+            .on_action(cx.listener(|this, action: &OpenSession, window, cx| this.open_id(&action.id, window, cx)))
+            .on_action(cx.listener(|this, action: &NewSessionIn, window, cx| {
+                let command = this.session.read(cx).meta.command.clone();
+                this.new_in(&action.project, command, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewWorktree, window, cx| {
+                this.workspace.clone().update(cx, |pickers, cx| pickers.choose_new_worktree(window, cx));
+                this.new_session(window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &ChangeSetting, _, cx| this.change_setting(action.0, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &TogglePanel, window, cx| this.toggle_panel(window, cx)))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
@@ -1063,6 +1120,7 @@ impl Render for Ade {
                         .child(resizable_panel().child(body)),
                 ),
             )
+            .children(palette)
             .children(quit_hold)
     }
 }
@@ -2774,6 +2832,67 @@ exit 1
         assert_eq!(tab_after(Box::new(super::PreviousRecentTab), cx), crate::ui::dock::DIFF);
         assert_eq!(tab_after(Box::new(super::PreviousRecentTab), cx), crate::ui::dock::FILES);
         assert_eq!(tab_after(Box::new(super::PreviousTab), cx), crate::ui::dock::DIFF);
+    }
+
+    #[gpui_kit::test]
+    fn mod_j_narrowed_to_a_status_shows_the_picked_session_on_enter(cx: &mut TestAppContext) {
+        let (store, ade, window) = open_ade("ade-m7-jump", cx);
+        let shown = ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.clone());
+        // The shown session sorts first, so an Enter the chip did not narrow would keep it.
+        let idle = crate::store::SessionMeta { id: "idle".into(), title: "Idle one".into(), order: Some(-10), ..shown.clone() };
+        let done = crate::store::SessionMeta { id: "done".into(), title: "Done one".into(), unread: true, order: Some(10), ..shown.clone() };
+        for meta in [shown, idle, done] {
+            store.borrow_mut().save_session(meta).unwrap();
+        }
+        cx.update(|cx| super::bind_keys(&Default::default(), cx));
+        cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.simulate_keystrokes(window, "cmd-j");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("jump-palette").is_some(), "mod+j opened no palette");
+            window.click("chip-status-Done", cx);
+            window.render_frame(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.simulate_keystrokes(window, "enter");
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(ade.read(cx).session.read(cx).meta.id, "done");
+            assert!(window.try_find("jump-palette").is_none(), "the palette outlived the pick");
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn mod_k_runs_the_command_typed_into_it(cx: &mut TestAppContext) {
+        let (_, ade, window) = open_ade("ade-m7-commands", cx);
+        cx.update(|cx| super::bind_keys(&Default::default(), cx));
+        cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.simulate_keystrokes(window, "cmd-k");
+        cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.simulate_input(window, "Toggle sidebar");
+        cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.simulate_keystrokes(window, "enter");
+        cx.run_until_parked();
+        assert!(!ade.read_with(cx, |ade, _| ade.show_sidebar), "the picked command did not run");
+        assert!(ade.read_with(cx, |ade, _| ade.palette.is_none()), "the palette outlived the pick");
+    }
+
+    #[gpui_kit::test]
+    fn the_shortcut_sheet_lists_every_command_with_its_key(cx: &mut TestAppContext) {
+        let (_, _, window) = open_ade("ade-m7-shortcuts", cx);
+        cx.update(|cx| super::bind_keys(&Default::default(), cx));
+        cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.simulate_keystrokes(window, "cmd-/");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            for command in crate::keys::COMMANDS {
+                assert!(window.try_find(gpui_kit::SharedString::from(format!("shortcut-{}", command.id()))).is_some(), "{} is missing", command.id());
+            }
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

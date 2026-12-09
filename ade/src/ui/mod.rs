@@ -6,6 +6,7 @@ pub mod files;
 pub mod ghostty;
 pub mod icons;
 pub mod model_picker;
+pub mod palette;
 pub mod projects;
 pub mod settings;
 pub mod sidebar;
