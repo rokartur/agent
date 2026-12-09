@@ -7,16 +7,18 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::button::ButtonVariant;
+use gpui_kit::component::button::{Button, ButtonVariant};
+use gpui_kit::component::hover_card::HoverCard;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, StyledExt as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::event::Event;
 use crate::session::{Session, Status};
-use crate::store::{Section, SessionMeta, Settings, Store, now_ms};
+use crate::store::{Filter, Section, SessionMeta, Settings, Store, now_ms};
 use crate::ui::arc::{self, Variant};
 
 actions!(sidebar, [SelectPrevious, SelectNext, OpenSelected]);
@@ -32,6 +34,23 @@ pub enum SidebarEvent {
     Delete(String),
     /// Delete on a session in an ADE worktree: Discard it first, then delete the session.
     DiscardAndDelete(String),
+    /// Files dropped on a session's row: show it with them attached to its draft.
+    Attach(String, Vec<PathBuf>),
+}
+
+/// The status chip's choices and the statuses each lets through.
+const STATUSES: &[(&str, &[Status])] =
+    &[("Needs you", &[Status::NeedsYou]), ("Working", &[Status::Working, Status::Starting]), ("Done", &[Status::Done]), ("Failed", &[Status::Failed]), ("Idle", &[Status::Idle, Status::Asleep])];
+
+/// `gh pr view` for a hover card: a slow network leaves the pull request out instead of a read that never ends.
+const PR_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// What a row's hover card adds to the index record, read when the card opens.
+#[derive(Clone, Default)]
+struct Card {
+    branch: Option<String>,
+    /// The pull request open from the branch and its checks, as "3 passed, 1 failed".
+    pr: Option<(u64, String)>,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -62,8 +81,16 @@ pub struct Sidebar {
     /// The selection moved: the next render scrolls it into view.
     reveal: bool,
     scroll: ScrollHandle,
+    filter: Filter,
+    /// The filter chips show; they also show while any filter is set.
+    show_filters: bool,
+    /// Each hover card's branch and pull request, as last read.
+    cards: HashMap<String, Card>,
     _observations: Vec<Subscription>,
 }
+
+/// What a views menu item does to the sidebar.
+type Change = Box<dyn Fn(&mut Sidebar, &mut Context<Sidebar>)>;
 
 /// The undo toast's id, so a newer one replaces it.
 struct Undo;
@@ -123,6 +150,9 @@ impl Sidebar {
             selected: None,
             reveal: false,
             scroll: ScrollHandle::new(),
+            filter: Filter::default(),
+            show_filters: false,
+            cards: HashMap::new(),
             _observations: Vec::new(),
         }
     }
@@ -196,10 +226,18 @@ impl Sidebar {
     /// hidden projects and the archive when they are shown.
     fn groups(&self) -> Vec<Group> {
         let settings = self.store.borrow().settings(None);
-        let (added, added_hidden): (Vec<String>, Vec<String>) = self.store.borrow().projects().into_iter().map(|project| project.path).partition(|path| !settings.hidden_projects.contains(path));
+        let (mut added, mut added_hidden): (Vec<String>, Vec<String>) =
+            self.store.borrow().projects().into_iter().map(|project| project.path).partition(|path| !settings.hidden_projects.contains(path));
+        if self.filter != Filter::default() {
+            // A project without sessions has nothing a filter lets through.
+            (added, added_hidden) = (Vec::new(), Vec::new());
+        }
         let (mut rows, mut drafts, mut hidden, mut archived) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for meta in self.store.borrow().sessions() {
             let status = self.status(&meta);
+            if !passes(&self.filter, &meta, status) {
+                continue;
+            }
             if meta.archived {
                 archived.push((meta, status));
             } else if meta.title.is_empty() && !meta.draft.is_empty() {
@@ -466,7 +504,8 @@ impl Sidebar {
             _ => None,
         };
         let title_line = div().min_w_0().truncate().when(status == Status::Done, |this| this.font_medium()).child(title(&meta));
-        h_flex()
+        let attach = meta.id.clone();
+        let row = h_flex()
             .id(SharedString::from(format!("session-{}", meta.id)))
             .test_support()
             .gap_2()
@@ -484,6 +523,11 @@ impl Sidebar {
             .child(v_flex().flex_1().min_w_0().child(title_line).children(doing.map(|doing| div().min_w_0().truncate().text_xs().text_color(theme.muted_foreground).child(doing))))
             .child(div().flex_none().text_xs().text_color(theme.muted_foreground).child(ago(meta.updated)))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| this.click_row(&id, event.modifiers(), cx)))
+            .drag_over::<ExternalPaths>(|style, _, _, cx| style.bg(cx.theme().sidebar_accent))
+            .on_drop(cx.listener(move |_, paths: &ExternalPaths, _, cx| {
+                cx.stop_propagation();
+                cx.emit(SidebarEvent::Attach(attach.clone(), paths.paths().to_vec()));
+            }))
             .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
             .when_some(drop_section, |this, section| {
                 let target = meta.id.clone();
@@ -550,8 +594,65 @@ impl Sidebar {
                     .item(if meta.archived { item("Unarchive", meta.section, false) } else { item("Archive", meta.section, true) })
                     .separator()
                     .item(delete)
+            });
+        let (sidebar, read) = (cx.entity(), cx.entity().downgrade());
+        let (open_id, cwd) = (meta.id.clone(), meta.cwd.clone());
+        HoverCard::new(SharedString::from(format!("card-{}", meta.id)))
+            .anchor(Anchor::LeftCenter)
+            .trigger_style(StyleRefinement::default().w_full())
+            .trigger(row)
+            .on_open_change(move |open, _, cx| {
+                if *open {
+                    let _ = read.update(cx, |this, cx| this.read_card(open_id.clone(), cwd.clone(), cx));
+                }
             })
+            .content(move |_, _, cx| sidebar.read(cx).render_card(&meta, cx))
             .into_any_element()
+    }
+
+    /// Reads the branch of a hovered row's folder and the pull request open from it, off the UI thread.
+    fn read_card(&mut self, id: String, cwd: String, cx: &mut Context<Sidebar>) {
+        let read = cx.background_spawn(async move {
+            let cwd = PathBuf::from(cwd);
+            let branch = crate::workspace::git(&cwd, &["branch", "--show-current"]).ok().filter(|branch| !branch.is_empty());
+            let mut command = std::process::Command::new("gh");
+            command.args(["pr", "view", "--json", "number,statusCheckRollup"]).current_dir(&cwd);
+            let output = branch.as_ref().and_then(|_| crate::workspace::run(command, None, PR_LIMIT).ok()).filter(|output| output.status.success());
+            let pr = output.and_then(|output| {
+                let pr: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+                Some((pr["number"].as_u64()?, checks(&pr["statusCheckRollup"])))
+            });
+            Card { branch, pr }
+        });
+        cx.spawn(async move |this, cx| {
+            let card = read.await;
+            let _ = this.update(cx, |this, cx| {
+                this.cards.insert(id, card);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// A row's hover card: title, project and branch, the pull request with its checks, and the last reply of a session
+    /// opened in this run.
+    fn render_card(&self, meta: &SessionMeta, cx: &App) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let card = self.cards.get(&meta.id).cloned().unwrap_or_default();
+        // shortcut: a session not opened in this run shows no reply, its log is not read for a hover; read it if missed.
+        let reply = self.open.get(&meta.id).map(|session| last_reply(session.read(cx))).filter(|reply| !reply.is_empty());
+        let place = [Some(crate::ui::projects::label_of(meta.project(), &self.store.borrow().root)), card.branch].into_iter().flatten().collect::<Vec<_>>().join(" / ");
+        let muted = |text: String| div().text_xs().text_color(theme.muted_foreground).child(text);
+        v_flex()
+            .id(SharedString::from(format!("card-body-{}", meta.id)))
+            .test_support()
+            .w(px(300.))
+            .gap_1()
+            .text_sm()
+            .child(div().font_medium().child(title(meta)))
+            .child(muted(place))
+            .children(card.pr.map(|(number, checks)| muted(format!("#{number}: {checks}"))))
+            .children(reply.map(|reply| div().pt_1().line_clamp(4).child(reply)))
     }
 
     fn render_heading(&mut self, group: &Group, cx: &mut Context<Sidebar>) -> AnyElement {
@@ -618,6 +719,88 @@ impl Sidebar {
                     .item(sleep)
             })
             .into_any_element()
+    }
+
+    /// Shows or hides the filter chips, picks a saved view, and saves or deletes the one the chips set.
+    fn views_menu(&self, cx: &mut Context<Sidebar>) -> impl IntoElement + use<> {
+        let (sidebar, filter, show) = (cx.entity().downgrade(), self.filter.clone(), self.show_filters);
+        let root = self.store.borrow().root.clone();
+        let views = self.store.borrow().settings(None).views;
+        arc::icon_button("views", Variant::Ghost, IconName::Search, "Filters and saved views").dropdown_menu(move |mut menu, _, _| {
+            let item = |label: String, change: Change| {
+                let sidebar = sidebar.clone();
+                PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                    let _ = sidebar.update(cx, |this, cx| {
+                        change(this, cx);
+                        cx.notify();
+                    });
+                })
+            };
+            menu = menu.item(item(if show { "Hide filters" } else { "Show filters" }.into(), Box::new(|this, _| this.show_filters ^= true)));
+            if !views.is_empty() {
+                menu = menu.separator().label("Saved views");
+            }
+            for view in &views {
+                let picked = view.clone();
+                menu = menu.item(item(view_name(view, &root), Box::new(move |this, _| this.filter = picked.clone())).checked(*view == filter));
+            }
+            if filter == Filter::default() {
+                return menu;
+            }
+            let current = filter.clone();
+            menu = menu.separator().item(if views.contains(&filter) {
+                item("Delete this view".into(), Box::new(move |this, cx| this.change_settings(|settings| settings.views.retain(|view| *view != current), cx)))
+            } else {
+                item("Save this view".into(), Box::new(move |this, cx| this.change_settings(|settings| settings.views.push(current.clone()), cx)))
+            });
+            menu.item(item("Clear filters".into(), Box::new(|this, _| this.filter = Filter::default())))
+        })
+    }
+
+    /// The status, agent and project chips over the index.
+    fn render_chips(&self, cx: &mut Context<Sidebar>) -> impl IntoElement + use<> {
+        let store = self.store.borrow();
+        let sessions = store.sessions();
+        let mut agents: Vec<String> = sessions.iter().map(|meta| agent_of(meta).to_string()).collect();
+        let mut projects: Vec<String> = sessions.iter().map(|meta| meta.project().to_string()).collect();
+        agents.sort();
+        agents.dedup();
+        projects.sort();
+        projects.dedup();
+        let statuses = STATUSES.iter().map(|(label, _)| (label.to_string(), label.to_string())).collect();
+        let agents = agents.into_iter().map(|agent| (agent.clone(), agent)).collect();
+        let projects = projects.into_iter().map(|project| (crate::ui::projects::label_of(&project, &store.root), project)).collect();
+        h_flex()
+            .flex_wrap()
+            .gap_1()
+            .px_1()
+            .pb_1()
+            .child(self.chip("filter-status", "Status", statuses, |filter| &mut filter.status, cx))
+            .child(self.chip("filter-agent", "Agent", agents, |filter| &mut filter.agent, cx))
+            .child(self.chip("filter-project", "Project", projects, |filter| &mut filter.project, cx))
+    }
+
+    /// One chip: its value, or `name` while unset. `choices` are each a label and the value it sets.
+    fn chip(&self, id: &'static str, name: &'static str, choices: Vec<(String, String)>, field: fn(&mut Filter) -> &mut Option<String>, cx: &mut Context<Sidebar>) -> impl IntoElement + use<> {
+        let value = field(&mut self.filter.clone()).clone();
+        let shown = choices.iter().find(|(_, choice)| Some(choice) == value.as_ref()).map(|(label, _)| label.clone()).or(value.clone()).unwrap_or(name.to_string());
+        let sidebar = cx.entity().downgrade();
+        Button::new(id).xsmall().outline().label(shown).selected(value.is_some()).dropdown_menu(move |mut menu, _, _| {
+            let pick = |label: String, choice: Option<String>| {
+                let (sidebar, checked) = (sidebar.clone(), choice == value);
+                PopupMenuItem::new(label).checked(checked).on_click(move |_, _, cx| {
+                    let _ = sidebar.update(cx, |this, cx| {
+                        *field(&mut this.filter) = choice.clone();
+                        cx.notify();
+                    });
+                })
+            };
+            menu = menu.item(pick(format!("Any {}", name.to_lowercase()), None));
+            for (label, choice) in &choices {
+                menu = menu.item(pick(label.clone(), Some(choice.clone())));
+            }
+            menu
+        })
     }
 
     /// One callout over the list for sessions whose worktree is being set up or whose folder is gone.
@@ -713,7 +896,18 @@ impl Render for Sidebar {
             this.by_project = !this.by_project;
             cx.notify();
         }));
-        let header = h_flex().px_2().py_1().text_xs().font_medium().text_color(theme.muted_foreground).child(div().flex_1().child("Sessions")).child(projects).child(scratch).child(sort);
+        let header = h_flex()
+            .px_2()
+            .py_1()
+            .text_xs()
+            .font_medium()
+            .text_color(theme.muted_foreground)
+            .child(div().flex_1().child("Sessions"))
+            .child(projects)
+            .child(scratch)
+            .child(self.views_menu(cx))
+            .child(sort);
+        let chips = (self.show_filters || self.filter != Filter::default()).then(|| self.render_chips(cx));
         let mut list = v_flex().id("sessions").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).gap_0p5();
         // Children before the selected row, so a key that moves the selection scrolls it into view.
         let mut child = 0;
@@ -760,6 +954,7 @@ impl Render for Sidebar {
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.select(1, cx)))
             .on_action(cx.listener(|this, _: &OpenSelected, _, cx| this.open_selected(cx)))
             .child(header)
+            .children(chips)
             .children(self.render_callout(cx))
             .children(self.render_selection_bar(cx))
             .child(list)
@@ -830,6 +1025,54 @@ pub fn in_worktree(meta: &SessionMeta, root: &Path) -> bool {
     meta.cwd != meta.project() && meta.project() != crate::workspace::scratch_root(root).to_string_lossy()
 }
 
+fn passes(filter: &Filter, meta: &SessionMeta, status: Status) -> bool {
+    let status_passes = filter.status.as_ref().is_none_or(|wanted| STATUSES.iter().any(|(label, statuses)| label == wanted && statuses.contains(&status)));
+    status_passes && filter.agent.as_ref().is_none_or(|agent| agent == agent_of(meta)) && filter.project.as_ref().is_none_or(|project| project == meta.project())
+}
+
+/// The agent's program name: `codex` for `/opt/homebrew/bin/codex app-server`.
+fn agent_of(meta: &SessionMeta) -> &str {
+    meta.command.first().map_or("agent", |program| program.rsplit('/').next().unwrap_or(program))
+}
+
+/// A saved view's name: its chips' values.
+fn view_name(view: &Filter, root: &Path) -> String {
+    let project = view.project.as_ref().map(|project| crate::ui::projects::label_of(project, root));
+    let parts: Vec<String> = [view.status.clone(), view.agent.clone(), project].into_iter().flatten().collect();
+    if parts.is_empty() { "All sessions".into() } else { parts.join(", ") }
+}
+
+/// `gh`'s `statusCheckRollup` as "3 passed, 1 failed, 2 running"; check runs carry a `conclusion`, commit statuses a `state`.
+fn checks(rollup: &serde_json::Value) -> String {
+    let (mut passed, mut failed, mut running) = (0, 0, 0);
+    for check in rollup.as_array().into_iter().flatten() {
+        let outcome = check["conclusion"].as_str().filter(|conclusion| !conclusion.is_empty()).or(check["state"].as_str()).unwrap_or("");
+        match outcome {
+            "SUCCESS" | "NEUTRAL" | "SKIPPED" => passed += 1,
+            "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE" => failed += 1,
+            _ => running += 1,
+        }
+    }
+    let parts: Vec<String> = [(passed, "passed"), (failed, "failed"), (running, "running")].into_iter().filter(|(count, _)| *count > 0).map(|(count, word)| format!("{count} {word}")).collect();
+    if parts.is_empty() { "No checks".into() } else { parts.join(", ") }
+}
+
+/// The agent's last reply: the text after the last prompt.
+fn last_reply(session: &Session) -> String {
+    let prompt = session.records.iter().rposition(|record| matches!(record.event, Event::User { .. })).map_or(0, |at| at + 1);
+    let mut reply = String::new();
+    // The card shows four lines; a reply of megabytes would be laid out whole.
+    for record in &session.records[prompt..] {
+        if let Event::AgentText { text } = &record.event {
+            reply.push_str(text);
+        }
+        if reply.len() > 600 {
+            break;
+        }
+    }
+    reply.trim().to_string()
+}
+
 /// The sort key within a group: the place a drag gave, else newest first.
 fn place(meta: &SessionMeta) -> i64 {
     meta.order.unwrap_or(-(meta.updated as i64))
@@ -889,7 +1132,7 @@ mod tests {
 
     use super::Sidebar;
     use crate::session::Session;
-    use crate::store::{Section, SessionMeta, Store};
+    use crate::store::{Filter, Section, SessionMeta, Store};
 
     #[gpui_kit::test]
     fn a_drop_reorders_drafts_come_first_and_a_hidden_project_leaves_the_list(cx: &mut gpui_kit::TestAppContext) {
@@ -970,6 +1213,40 @@ mod tests {
         })
         .unwrap();
         assert_eq!(state(cx), before);
+    }
+
+    #[gpui_kit::test]
+    fn the_chips_filter_the_list_by_status_agent_and_project(cx: &mut gpui_kit::TestAppContext) {
+        let root = std::env::temp_dir().join(format!("ade-sidebar-filter-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let codex = vec!["/opt/bin/codex".to_string(), "app-server".into()];
+        for (id, cwd, updated, command, unread) in [("a", "/p", 1, codex.clone(), true), ("b", "/p", 2, Vec::new(), false), ("c", "/q", 3, codex, false)] {
+            store.borrow_mut().save_session(SessionMeta { id: id.into(), cwd: cwd.into(), updated, title: id.into(), command, unread, ..SessionMeta::default() }).unwrap();
+        }
+        let sidebar = cx.new(|cx| Sidebar::new(store.clone(), String::new(), cx));
+        let filtered = |filter: Filter, cx: &mut gpui_kit::TestAppContext| {
+            sidebar.update(cx, |sidebar, _| sidebar.filter = filter);
+            cx.update(|cx| sidebar.read(cx).order())
+        };
+        assert_eq!(filtered(Filter { agent: Some("codex".into()), ..Filter::default() }, cx), ["c", "a"]);
+        assert_eq!(filtered(Filter { agent: Some("codex".into()), project: Some("/p".into()), ..Filter::default() }, cx), ["a"]);
+        assert_eq!(filtered(Filter { status: Some("Done".into()), ..Filter::default() }, cx), ["a"]);
+        assert_eq!(filtered(Filter { status: Some("Idle".into()), ..Filter::default() }, cx), ["c", "b"]);
+        assert_eq!(filtered(Filter::default(), cx), ["c", "b", "a"]);
+        assert_eq!(super::view_name(&Filter { status: Some("Done".into()), agent: Some("codex".into()), project: Some("/p".into()) }, &root), "Done, codex, p");
+    }
+
+    #[test]
+    fn checks_count_check_runs_by_conclusion_and_statuses_by_state() {
+        let rollup = serde_json::json!([
+            {"status": "COMPLETED", "conclusion": "SUCCESS"},
+            {"status": "COMPLETED", "conclusion": "FAILURE"},
+            {"status": "IN_PROGRESS", "conclusion": ""},
+            {"state": "SUCCESS"},
+        ]);
+        assert_eq!(super::checks(&rollup), "2 passed, 1 failed, 1 running");
+        assert_eq!(super::checks(&serde_json::Value::Null), "No checks");
     }
 
     #[test]

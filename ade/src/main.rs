@@ -156,6 +156,8 @@ struct Ade {
     settings: store::Settings,
     /// The Dock badge's count of sessions waiting on the user.
     badge: usize,
+    /// What the attention pill lists: `session::waiting` as of the last count.
+    waiting: Vec<(String, Attention)>,
     /// The shown session's thread, composer and title.
     _shown: Vec<Subscription>,
     _sidebar: Subscription,
@@ -241,6 +243,7 @@ impl Ade {
             gh: "gh".into(),
             settings,
             badge: 0,
+            waiting: Vec::new(),
             _shown: shown,
             _sidebar: sidebar_events,
             _layout_changes: layout_changes,
@@ -271,6 +274,8 @@ impl Ade {
             return;
         }
         self.count_badge(cx);
+        // The keep-awake segment shows the store's `caffeinate`, which a turn's start and end move.
+        cx.notify();
         let attention = if asks && session.read(cx).needs_you().is_some() {
             Attention::NeedsYou
         } else if ended {
@@ -286,10 +291,14 @@ impl Ade {
     }
 
     fn count_badge(&mut self, cx: &mut Context<Ade>) {
-        let count = session::waiting(&self.store.borrow(), &self.sessions, cx).len();
-        if count != self.badge {
-            self.badge = count;
-            notify::set_badge(count);
+        let waiting = session::waiting(&self.store.borrow(), &self.sessions, cx);
+        if waiting.len() != self.badge {
+            self.badge = waiting.len();
+            notify::set_badge(waiting.len());
+            cx.notify();
+        }
+        if waiting != self.waiting {
+            self.waiting = waiting;
             cx.notify();
         }
         if let Some((page, _)) = &self.activity {
@@ -640,6 +649,10 @@ impl Ade {
                 self.diff.update(cx, |diff, cx| diff.discard_for_delete(window, cx));
             }
             SidebarEvent::Projects => self.open_projects(window, cx),
+            SidebarEvent::Attach(id, paths) => {
+                self.jump_to(id, window, cx);
+                self.composer.update(cx, |composer, cx| composer.attach(paths, cx));
+            }
         }
     }
 
@@ -936,6 +949,7 @@ impl Ade {
                 .item(item("cmd-enter sends, Enter adds a line", !settings.enter_sends, Box::new(|settings| settings.enter_sends = false)))
                 .separator()
                 .item(item("Resume interrupted sessions on start", settings.resume_on_start, Box::new(|settings| settings.resume_on_start = !settings.resume_on_start)))
+                .item(item("Show the app rail", !settings.rail_hidden, Box::new(|settings| settings.rail_hidden ^= true)))
                 .separator()
                 .label("Release an idle agent after");
             for (label, minutes) in [("5 minutes", 5), ("30 minutes", 30), ("2 hours", 120), ("24 hours", 1440)] {
@@ -1224,6 +1238,67 @@ impl Ade {
             .pl(px(86.))
             .pr_2()
     }
+
+    fn open_page(&mut self, page: &str, window: &mut Window, cx: &mut Context<Ade>) {
+        if page == ui::rail::PROJECTS {
+            return self.open_projects(window, cx);
+        }
+        self.projects = None;
+        cx.notify();
+    }
+
+    fn render_rail(&self, cx: &mut Context<Ade>) -> impl IntoElement + use<> {
+        let current = if self.projects.is_some() { ui::rail::PROJECTS } else { ui::rail::SESSIONS };
+        let (open, reorder, hide) = (cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade());
+        ui::rail::rail(
+            self.settings.rail.clone(),
+            current,
+            move |page, window, cx| {
+                let _ = open.update(cx, |ade, cx| ade.open_page(page, window, cx));
+            },
+            move |order, cx| {
+                let _ = reorder.update(cx, |ade, cx| {
+                    ade.change_settings(|settings| settings.rail = order, cx);
+                    cx.notify();
+                });
+            },
+            move |cx| {
+                let _ = hide.update(cx, |ade, cx| {
+                    ade.change_settings(|settings| settings.rail_hidden = true, cx);
+                    cx.notify();
+                });
+            },
+        )
+    }
+
+    fn render_status_bar(&self, cx: &mut Context<Ade>) -> impl IntoElement + use<> {
+        let store = self.store.borrow();
+        let waiting = self.waiting.iter().filter_map(|(id, attention)| Some((id.clone(), ui::sidebar::title(&store.session(id)?).into(), *attention))).collect();
+        let (open, toggle) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let theme = cx.theme();
+        ui::status::status_bar(
+            waiting,
+            store.settings(None).keep_awake,
+            store.awake(),
+            move |id, window, cx| {
+                let _ = open.update(cx, |ade, cx| ade.jump_to(id, window, cx));
+            },
+            move |_, cx| {
+                let _ = toggle.update(cx, |ade, cx| {
+                    let mut store = ade.store.borrow_mut();
+                    if let Err(error) = store.change_settings(None, |settings| settings.keep_awake ^= true) {
+                        eprintln!("ade: {error}");
+                    }
+                    store.keep_awake();
+                    cx.notify();
+                });
+            },
+            cx,
+        )
+        .border_0()
+        .bg(theme.sidebar)
+        .px_3()
+    }
 }
 
 impl Render for Ade {
@@ -1235,6 +1310,8 @@ impl Render for Ade {
         }
 
         let title_bar = self.render_title_bar(cx);
+        let rail = (!self.settings.rail_hidden && self.welcome.is_none()).then(|| self.render_rail(cx));
+        let status_bar = self.render_status_bar(cx);
         // The first-run pane takes the place of the dock: there is no session to chat in, diff or run terminals for.
         let body = match &self.welcome {
             Some(agents) => card(welcome(agents, cx), cx),
@@ -1312,14 +1389,17 @@ impl Render for Ade {
             .on_action(cx.listener(|this, _: &PickWorkspace, window, cx| this.workspace.read(cx).picker(false, cx).focus(window, cx)))
             .on_action(cx.listener(|this, _: &PickBranch, window, cx| this.workspace.read(cx).picker(true, cx).focus(window, cx)))
             .child(
-                div().flex_1().min_h_0().pb_2().px_1().child(
-                    // Each pane holds half of the 8 px gap, so a handle sits in the middle of it, clear of both cards.
-                    h_resizable(SharedString::from(panes))
-                        .with_handle_appearance(divider())
-                        .when(self.show_sidebar, |this| this.child(resizable_panel().size(SIDEBAR_WIDTH).child(v_flex().size_full().child(self.sidebar.clone()).children(update_pill))))
-                        .child(resizable_panel().child(body)),
+                h_flex().flex_1().min_h_0().px_1().children(rail).child(
+                    div().flex_1().min_w_0().h_full().child(
+                        // Each pane holds half of the 8 px gap, so a handle sits in the middle of it, clear of both cards.
+                        h_resizable(SharedString::from(panes))
+                            .with_handle_appearance(divider())
+                            .when(self.show_sidebar, |this| this.child(resizable_panel().size(SIDEBAR_WIDTH).child(v_flex().size_full().child(self.sidebar.clone()).children(update_pill))))
+                            .child(resizable_panel().child(body)),
+                    ),
                 ),
             )
+            .child(status_bar)
             .children(palette)
             .children(quit_hold)
     }
@@ -2136,6 +2216,139 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(cx.shown_system_notifications().len(), 1);
         assert_eq!(ade.read_with(cx, |ade, _| ade.badge), 1, "a muted session still counts");
+    }
+
+    #[gpui_kit::test]
+    fn the_attention_pill_counts_the_sessions_that_need_you_and_its_popover_opens_each(cx: &mut TestAppContext) {
+        let (store, ade, window) = ade_with_two_sessions("attention-pill", cx);
+        let third = crate::store::SessionMeta { id: "third".into(), title: "Third".into(), unread: true, ..store.borrow().session("first").unwrap() };
+        store.borrow_mut().save_session(third).unwrap();
+        let second = ade.update(cx, |ade, cx| {
+            let meta = ade.store.borrow().session("second").unwrap();
+            ade.session_for(meta, cx)
+        });
+        let ask = Event::Permission { request: 1u64.into(), title: "Run ls".into(), options: Vec::new(), tool: serde_json::Value::Null };
+        second.update(cx, |session, cx| session.push(vec![Event::TurnStart, ask], cx));
+        cx.run_until_parked();
+        let pick = |presses: usize, cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click("attention", cx);
+                window.render_frame(cx);
+                for _ in 0..presses {
+                    window.press("down", cx);
+                }
+                window.press("enter", cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        let label = |cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("attention").map(|pill| pill.label().unwrap_or_default().to_string())
+            })
+            .unwrap()
+        };
+        let shown = |cx: &mut TestAppContext| ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.id.clone());
+        assert_eq!(label(cx).as_deref(), Some("2 waiting"));
+        pick(1, cx);
+        assert_eq!(shown(cx), "second", "the one that needs an answer is listed first");
+        pick(2, cx);
+        assert_eq!(shown(cx), "third");
+        assert_eq!(label(cx).as_deref(), Some("1 waiting"), "a finished session stops waiting once shown");
+    }
+
+    #[gpui_kit::test]
+    fn the_rail_opens_its_pages_takes_a_new_order_and_hides(cx: &mut TestAppContext) {
+        let (store, ade, window) = open_ade("rail", cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("rail-projects", cx);
+            window.render_frame(cx);
+            assert!(ade.read(cx).projects.is_some());
+            window.click("rail-sessions", cx);
+            window.render_frame(cx);
+            assert!(ade.read(cx).projects.is_none());
+            window.drag_to("rail-slot-projects", "rail-slot-sessions", cx);
+        })
+        .unwrap();
+        assert_eq!(store.borrow().settings(None).rail, ["projects", "sessions"]);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click("rail", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("down", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        assert!(store.borrow().settings(None).rail_hidden);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("rail").is_none());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn files_dropped_on_a_session_row_open_it_with_them_attached(cx: &mut TestAppContext) {
+        let (_, ade, window) = ade_with_two_sessions("row-drop", cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let position = window.find("session-second").bounds().center();
+            let paths = ExternalPaths(vec![std::env::temp_dir().join("dropped.txt")].into());
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }), cx);
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit { position }), cx);
+        })
+        .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(ade.read(cx).session.read(cx).meta.id, "second");
+            assert!(window.try_find(("remove-attachment", 0usize)).is_some());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn hovering_a_session_row_shows_its_card(cx: &mut TestAppContext) {
+        let (_, ade, window) = ade_with_two_sessions("hover-card", cx);
+        let first = ade.read_with(cx, |ade, _| ade.session.clone());
+        first.update(cx, |session, cx| session.push(vec![Event::User { text: "hi".into(), attachments: Vec::new() }, Event::AgentText { text: "Fixed the parser.".into() }], cx));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.hover("session-first", cx);
+        })
+        .unwrap();
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("card-body-first").is_some());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_keep_awake_segment_shows_a_running_turn_and_a_click_lets_the_mac_sleep(cx: &mut TestAppContext) {
+        let (store, ade, window) = ade_with_two_sessions("keep-awake", cx);
+        let first = ade.read_with(cx, |ade, _| ade.session.clone());
+        let segment = |cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.find("keep-awake").label() == Some("Awake")
+            })
+            .unwrap()
+        };
+        first.update(cx, |session, cx| session.push(vec![Event::TurnStart], cx));
+        assert_eq!(segment(cx), cfg!(target_os = "macos"));
+        cx.update_window(window, |_, window, cx| window.click("keep-awake", cx)).unwrap();
+        assert!(!store.borrow().awake() && !store.borrow().settings(None).keep_awake);
+        assert!(!segment(cx));
+        first.update(cx, |session, cx| session.push(vec![Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }], cx));
     }
 
     #[gpui_kit::test]

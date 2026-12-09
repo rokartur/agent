@@ -196,6 +196,29 @@ pub struct Settings {
     pub worktree: WorktreeDefaults,
     #[serde(default)]
     pub notifications: Notifications,
+    /// `caffeinate` keeps the Mac awake while a turn runs.
+    #[serde(default = "default_true")]
+    pub keep_awake: bool,
+    /// The app rail's page ids, top first; a page left out follows in its default place.
+    #[serde(default)]
+    pub rail: Vec<String>,
+    #[serde(default)]
+    pub rail_hidden: bool,
+    /// Sidebar filters saved as views.
+    #[serde(default)]
+    pub views: Vec<Filter>,
+}
+
+/// The sidebar's filter chips; `None` lets every session through.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Filter {
+    /// A status chip's label, such as "Needs you".
+    pub status: Option<String>,
+    /// The agent's program name, such as `codex`.
+    pub agent: Option<String>,
+    /// The project directory.
+    pub project: Option<String>,
 }
 
 /// System notifications per category, each with its sound, and the projects that post none. Flat keys: a nested
@@ -663,7 +686,12 @@ impl Store {
         } else {
             self.running.remove(id);
         }
-        if self.running.is_empty() {
+        self.keep_awake();
+    }
+
+    /// Starts or ends `caffeinate` as the running turns and the `keep_awake` setting say.
+    pub fn keep_awake(&mut self) {
+        if self.running.is_empty() || !self.settings(None).keep_awake {
             if let Some(mut child) = self.caffeinate.take() {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -672,6 +700,10 @@ impl Store {
             let spawned = Command::new("caffeinate").args(["-i", "-w", &std::process::id().to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
             self.caffeinate = spawned.map_err(|error| eprintln!("ade: caffeinate: {error}")).ok();
         }
+    }
+
+    pub fn awake(&self) -> bool {
+        self.caffeinate.is_some()
     }
 
     pub fn save_session(&mut self, meta: SessionMeta) -> Result<(), String> {
@@ -756,6 +788,12 @@ mod tests {
         assert_eq!(store.caffeinate.as_ref().map(Child::id), Some(pid), "b still works");
         store.set_running("b", false);
         assert!(store.caffeinate.is_none() && !alive(pid), "caffeinate outlived the last turn");
+        store.set_running("c", true);
+        store.change_settings(None, |settings| settings.keep_awake = false).unwrap();
+        store.keep_awake();
+        assert!(!store.awake(), "keep_awake off lets the Mac sleep while a turn runs");
+        store.set_running("d", true);
+        assert!(!store.awake());
     }
 
     /// Every `Event` variant by its stored name: the released fixtures hold one record of each.
