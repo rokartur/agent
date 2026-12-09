@@ -58,10 +58,18 @@ else
     build "$2" B
 fi
 
+# The bench rule in plans/ade.md: no cargo, rustc or other ade running, 1-minute load under 2.5.
+wait_until_quiet() {
+    until ! pgrep -qx 'cargo|rustc|ade' && awk '{ exit !($2 < 2.5) }' <<<"$(sysctl -n vm.loadavg)"; do
+        sleep 10
+    done
+}
+
 for round in $(seq "$rounds"); do
     if [ $((round % 2)) = 1 ]; then order="A B"; else order="B A"; fi
     for name in $order; do
-        echo "round $round of $rounds: $name" >&2
+        wait_until_quiet
+        echo "round $round of $rounds: $name, load $(sysctl -n vm.loadavg)" >&2
         bench "$name"
     done
 done
