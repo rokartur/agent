@@ -104,6 +104,8 @@ pub struct TerminalView {
     marked: Option<String>,
     /// `Terminal::ingested` when this view last synced.
     synced: u64,
+    /// `Screen::generation` this view's search, gesture and colors belong to.
+    generation: u64,
     /// The output count a presented frame last showed and when it was presented; the echo bench reads it.
     pub presented: Rc<Cell<(u64, Instant)>>,
     _watch: Task<()>,
@@ -191,6 +193,7 @@ impl TerminalView {
             find: None,
             marked: None,
             synced: 0,
+            generation: 0,
             presented: Rc::new(Cell::new((0, Instant::now()))),
             _watch: watch,
         }
@@ -654,6 +657,16 @@ impl TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<TerminalView>) -> impl IntoElement {
+        let generation = self.terminal.show();
+        if generation != self.generation {
+            // A new terminal state: the search and the gesture point into the old one, and its colors are unset.
+            self.generation = generation;
+            self.find = None;
+            self.gesture = Gesture::new().expect("a selection gesture");
+            self.selecting = false;
+            self.render_state = RenderState::new().expect("a render state");
+            self.themed = None;
+        }
         self.apply_theme(cx);
         self.sync();
         let theme = cx.theme();
@@ -769,6 +782,7 @@ pub struct TerminalPanel {
     scripts: Vec<Script>,
     error: Option<String>,
     _watch: Task<()>,
+    _drop_hidden: Task<()>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -788,7 +802,15 @@ impl TerminalPanel {
                 }
             }
         });
-        let mut panel = TerminalPanel { scripts: scripts(Path::new(&cwd)), cwd, open: false, active: None, views: HashMap::new(), error: None, _watch: watch };
+        let drop_hidden = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(60)).await;
+                if this.update(cx, |panel, cx| panel.drop_hidden(terminal::HIDDEN_LIMIT, cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut panel = TerminalPanel { scripts: scripts(Path::new(&cwd)), cwd, open: false, active: None, views: HashMap::new(), error: None, _watch: watch, _drop_hidden: drop_hidden };
         let stored = terminal::stored_shells(&panel.cwd);
         if terminal::in_dir(&panel.cwd).is_empty() && stored.is_empty() {
             panel.open_default_tabs(root, window, cx);
@@ -808,6 +830,16 @@ impl TerminalPanel {
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Counts the terminal on screen as shown, then drops the scrollback of every terminal not shown for `limit`.
+    pub fn drop_hidden(&self, limit: Duration, cx: &App) {
+        if self.open
+            && let Some(view) = self.active_view()
+        {
+            view.read(cx).terminal.show();
+        }
+        terminal::drop_hidden(limit);
     }
 
     /// A folder's first drawer opens the default tabs of agent.json. A cloned repo writes that file, so each command
@@ -1170,6 +1202,29 @@ fn send_native_key() {
 #[cfg(not(target_os = "macos"))]
 fn send_native_key() {
     unimplemented!("the native key bench posts AppKit events, macOS only")
+}
+
+/// `ade --bench-rss`: two terminals in the panel's worktree, each shown and then given 6,000 lines of colored compiler
+/// output, more than its scrollback keeps.
+pub fn bench_fill(panel: &Entity<TerminalPanel>, window: &mut Window, cx: &mut App) {
+    let mut output = Vec::new();
+    for i in 0..6_000u32 {
+        output.extend_from_slice(format!("\x1b[38;5;{}m{i:>6} \x1b[1mwarning\x1b[0m: unused variable `x{i}` in src/main.rs:{i}:{}\r\n", i % 256, i % 80).as_bytes());
+    }
+    for name in ["bench-1", "bench-2"] {
+        // Kept on disk like a shell's, so it can drop its scrollback.
+        let terminal = terminal::spawn(&panel.read(cx).cwd, name, Some(&["cat".to_string()][..]), &[], true).expect("a bench terminal");
+        panel.update(cx, |panel, cx| {
+            panel.sync(window, cx);
+            panel.activate(terminal.id.clone(), window, cx);
+        });
+        // The first draw sizes the terminal to the drawer, so the output wraps at the width a user sees.
+        window.refresh();
+        window.draw(cx).clear(cx);
+        terminal.ingest(&output);
+        window.refresh();
+        window.draw(cx).clear(cx);
+    }
 }
 
 fn bench_terminal(panel: &Entity<TerminalPanel>, window: &mut Window, cx: &mut App) -> Option<Arc<Terminal>> {

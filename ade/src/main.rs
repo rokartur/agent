@@ -65,6 +65,7 @@ enum Bench {
     Streams,
     Terminal,
     Echo,
+    Rss,
 }
 
 struct Ade {
@@ -1111,11 +1112,12 @@ fn main() {
             "--bench-streams" => bench = Some(Bench::Streams),
             "--bench-terminal" => bench = Some(Bench::Terminal),
             "--bench-echo" => bench = Some(Bench::Echo),
+            "--bench-rss" => bench = Some(Bench::Rss),
             "--fake-agent" => return fake::run(),
             // Older macOS passes a process serial number to an app Finder starts.
             arg if arg.starts_with("-psn_") => {}
             arg if arg.starts_with('-') => {
-                eprintln!("unknown argument {arg}; expected a directory, --bench-start, --bench-frames, --bench-streams, --bench-terminal or --bench-echo");
+                eprintln!("unknown argument {arg}; expected a directory, --bench-start, --bench-frames, --bench-streams, --bench-terminal, --bench-echo or --bench-rss");
                 std::process::exit(2);
             }
             arg => dir = Some(arg.to_string()),
@@ -1282,6 +1284,14 @@ fn bench_store(bench: Bench) -> PathBuf {
                 store.save_session(meta).expect("the bench session is indexed");
             }
         }
+        Bench::Rss => {
+            for i in 0..BENCH_STREAMS {
+                let cwd = root.join(format!("worktree{i}"));
+                std::fs::create_dir_all(&cwd).expect("a bench worktree");
+                let meta = SessionMeta { id: format!("rss{i}"), updated: i as u64, ..Session::new_meta(&cwd.to_string_lossy(), session::default_command()) };
+                store.save_session(meta).expect("the bench session is indexed");
+            }
+        }
     }
     root
 }
@@ -1292,6 +1302,41 @@ fn run_bench(bench: Bench, ade: Entity<Ade>, window: &mut Window, cx: &mut App) 
         Bench::Terminal => ui::term::bench_output(&ade.read(cx).terminals.clone(), window, cx),
         // Waits for frames, so it quits by itself.
         Bench::Echo => return ui::term::bench_echo(ade.read(cx).terminals.clone(), window, cx),
+        Bench::Rss => {
+            let before = usage().1;
+            let metas = ade.read(cx).store.borrow().sessions();
+            for meta in &metas {
+                ade.update(cx, |ade, cx| ade.open_id(&meta.id, window, cx));
+                ui::term::bench_fill(&ade.read(cx).terminals.clone(), window, cx);
+            }
+            let handle = window.window_handle();
+            // The terminal views' output watchers run once the bench yields; the peak counts what they allocate too.
+            return cx
+                .spawn(async move |cx| {
+                    cx.background_executor().timer(Duration::from_secs(2)).await;
+                    let peak = usage().1;
+                    let lines = terminal::in_dir(&metas[0].cwd)[0].text().lines().count();
+                    println!("{} terminals, {lines} lines in the first: peak RSS {:.1} MB, {:.1} MB before the terminals", 2 * metas.len(), peak as f64 / 1e6, before as f64 / 1e6);
+                    // One second stands in for HIDDEN_LIMIT: every terminal but the one on screen drops its scrollback.
+                    cx.update(|cx| ade.read(cx).terminals.read(cx).drop_hidden(Duration::from_secs(1), cx));
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    println!("after the hidden ones drop: resident {:.1} MB", resident() as f64 / 1e6);
+                    let _ = cx.update_window(handle, |_, window, cx| ade.update(cx, |ade, cx| ade.open_id(&metas[0].id, window, cx)));
+                    // From the switch to the parsed terminal, so it includes the wait for the frame that shows it.
+                    let restored = Instant::now();
+                    let shown = terminal::in_dir(&metas[0].cwd).pop().expect("the first worktree's terminals");
+                    let generation = shown.screen().generation;
+                    while shown.screen().generation == generation {
+                        cx.background_executor().timer(Duration::from_millis(1)).await;
+                    }
+                    let restored = restored.elapsed();
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    let lines = shown.text().lines().count();
+                    println!("showing the first session again: {lines} lines back in {:.1} ms, resident {:.1} MB", restored.as_secs_f64() * 1e3, resident() as f64 / 1e6);
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
+        }
         Bench::Frames => {
             let mut frames = Vec::with_capacity(BENCH_FRAMES);
             for _ in 0..BENCH_FRAMES {
@@ -1387,6 +1432,20 @@ fn cycles() -> u64 {
 #[cfg(not(target_os = "macos"))]
 fn cycles() -> u64 {
     unimplemented!("--bench-streams reads CPU cycles through proc_pid_rusage, macOS only")
+}
+
+/// The process's resident bytes now; `usage` has only the peak.
+#[cfg(target_os = "macos")]
+fn resident() -> u64 {
+    let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+    let buffer = (&mut info as *mut libc::rusage_info_v4).cast();
+    assert_eq!(unsafe { libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V4, buffer) }, 0, "proc_pid_rusage failed");
+    info.ri_resident_size
+}
+
+#[cfg(not(target_os = "macos"))]
+fn resident() -> u64 {
+    unimplemented!("--bench-rss reads the resident size through proc_pid_rusage, macOS only")
 }
 
 fn percentile(frames: &mut [Duration], p: usize) -> f64 {

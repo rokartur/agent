@@ -7,6 +7,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 use libghostty_vt::Terminal as Vt;
 use libghostty_vt::effect::{self, ClipboardWrite, Replied};
@@ -19,6 +20,9 @@ use crate::agents::rpc::Rpc;
 pub const SCROLLBACK_LINES: usize = 5_000;
 /// Scrollback on disk: two files of half this size, the older dropped when the newer fills.
 pub const SCROLLBACK_BYTES: u64 = 8 * 1024 * 1024;
+/// A kept terminal not shown this long drops its parsed scrollback and keeps only the bytes on disk: 16 full terminals
+/// held 112 MB (plans/ade.md, Risks 8).
+pub const HIDDEN_LIMIT: Duration = Duration::from_secs(600);
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 
@@ -51,11 +55,25 @@ pub struct Terminal {
     /// ACP's `outputByteLimit`: `terminal/output` keeps the end of the output within it.
     output_limit: AtomicUsize,
     changed: (async_channel::Sender<()>, async_channel::Receiver<()>),
+    shown: Mutex<Instant>,
 }
 
 /// The terminal state behind the terminal's lock.
 pub struct Screen {
     pub vt: Vt<'static>,
+    /// Counts replacements of `vt`, so a view drops what it holds of the old one: search, selection gesture, colors.
+    pub generation: u64,
+    parsed: Parsed,
+    /// Columns, rows and cell size in pixels from the last resize, for a replacement `vt`.
+    size: (u16, u16, u32, u32),
+}
+
+enum Parsed {
+    All,
+    /// `vt` is a stand-in with at most a page of scrollback that still answers the program; the output is on disk.
+    Dropped,
+    /// A thread parses the disk; output since its read collects here.
+    Restoring(Vec<u8>),
 }
 
 // SAFETY: libghostty-vt keeps no thread-local state, and every access to `vt` goes through `Terminal::screen`'s mutex.
@@ -168,14 +186,7 @@ pub fn spawn(cwd: &str, name: &str, command: Option<&[String]>, env: &[(String, 
     let reader = pair.master.try_clone_reader().map_err(|error| error.to_string())?;
     let writer: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(pair.master.take_writer().map_err(|error| error.to_string())?));
 
-    let mut vt = Vt::new(80, 24).map_err(|error| format!("Cannot create the terminal state: {error:?}"))?;
-    // libghostty prunes whole pages of up to a few hundred lines, which can cut below the limit; one page more keeps
-    // at least SCROLLBACK_LINES.
-    vt.set_scrollback_max_lines(Some(SCROLLBACK_LINES + 512))
-        // The byte limit defaults to one page, a few hundred lines; the line limit is the one that counts.
-        .and_then(|vt| vt.set_scrollback_max_bytes(Some(usize::MAX)))
-        .and_then(|vt| vt.set_terminfo_name("xterm-256color"))
-        .map_err(|error| format!("{error:?}"))?;
+    let mut vt = new_vt(80, 24, SCROLLBACK_LINES)?;
     let scrollback = ROOT.get().filter(|_| keep).map(|root| Scrollback::open(&root.join("terminals"), &id));
     if let Some(scrollback) = &scrollback {
         let replay = scrollback.read();
@@ -186,20 +197,14 @@ pub fn spawn(cwd: &str, name: &str, command: Option<&[String]>, env: &[(String, 
         }
     }
     // After the replay, so a stored query gets no answer from the new process.
-    vt.register_effects(Effects { writer: writer.clone(), clipboard: None, title_working: None })
-        .and_then(|effects| effects.with_on_pty_write())
-        .and_then(|effects| effects.with_on_title_changed())
-        .and_then(|effects| effects.with_on_clipboard_write())
-        .and_then(|effects| effects.with_on_device_attributes())
-        .and_then(|effects| effects.with_on_xtversion())
-        .map_err(|error| format!("{error:?}"))?;
+    register_effects(&mut vt, &writer)?;
 
     let terminal = Arc::new(Terminal {
         id,
         cwd: cwd.into(),
         name: name.into(),
         token,
-        screen: Mutex::new(Screen { vt }),
+        screen: Mutex::new(Screen { vt, generation: 0, parsed: Parsed::All, size: (80, 24, 0, 0) }),
         writer,
         killer: Mutex::new(child.clone_killer()),
         master: Mutex::new(pair.master),
@@ -210,6 +215,7 @@ pub fn spawn(cwd: &str, name: &str, command: Option<&[String]>, env: &[(String, 
         ingested: AtomicU64::new(0),
         output_limit: AtomicUsize::new(usize::MAX),
         changed: async_channel::bounded(1),
+        shown: Mutex::new(Instant::now()),
     });
     let reading = terminal.clone();
     std::thread::spawn(move || {
@@ -229,6 +235,37 @@ pub fn spawn(cwd: &str, name: &str, command: Option<&[String]>, env: &[(String, 
     TERMINALS.lock().unwrap().push(terminal.clone());
     announce(cwd);
     Ok(terminal)
+}
+
+fn new_vt(cols: u16, rows: u16, scrollback_lines: usize) -> Result<Vt<'static>, String> {
+    let mut vt = Vt::new(cols, rows).map_err(|error| format!("Cannot create the terminal state: {error:?}"))?;
+    // libghostty prunes whole pages of up to a few hundred lines, which can cut below the limit; one page more keeps
+    // at least SCROLLBACK_LINES.
+    vt.set_scrollback_max_lines(Some(scrollback_lines + 512))
+        // The byte limit defaults to one page, a few hundred lines; the line limit is the one that counts.
+        .and_then(|vt| vt.set_scrollback_max_bytes(Some(usize::MAX)))
+        .and_then(|vt| vt.set_terminfo_name("xterm-256color"))
+        .map_err(|error| format!("{error:?}"))?;
+    Ok(vt)
+}
+
+fn register_effects(vt: &mut Vt<'static>, writer: &Arc<Mutex<Box<dyn Write + Send>>>) -> Result<(), String> {
+    vt.register_effects(Effects { writer: writer.clone(), clipboard: None, title_working: None })
+        .and_then(|effects| effects.with_on_pty_write())
+        .and_then(|effects| effects.with_on_title_changed())
+        .and_then(|effects| effects.with_on_clipboard_write())
+        .and_then(|effects| effects.with_on_device_attributes())
+        .and_then(|effects| effects.with_on_xtversion())
+        .map_err(|error| format!("{error:?}"))?;
+    Ok(())
+}
+
+/// Drops the parsed scrollback of every terminal kept on disk and not shown for `limit`.
+pub fn drop_hidden(limit: Duration) {
+    let hidden: Vec<_> = TERMINALS.lock().unwrap().iter().filter(|terminal| terminal.shown.lock().unwrap().elapsed() > limit).cloned().collect();
+    for terminal in hidden {
+        terminal.drop_parsed();
+    }
 }
 
 /// The terminals of the worktree `cwd`, oldest first.
@@ -277,13 +314,17 @@ impl Terminal {
         let title_working = {
             let mut screen = self.screen();
             screen.vt.vt_write(bytes);
+            if let Parsed::Restoring(pending) = &mut screen.parsed {
+                pending.extend_from_slice(bytes);
+            }
+            // Under the screen's lock, so a restore's read of the disk and its pending output never miss a byte.
+            if let Some(scrollback) = self.scrollback.lock().unwrap().as_mut() {
+                scrollback.append(bytes);
+            }
             screen.vt.effect_handler_mut::<Effects>().ok().and_then(|effects| effects.title_working.take())
         };
         if let Some(working) = title_working {
             self.report(working, false);
-        }
-        if let Some(scrollback) = self.scrollback.lock().unwrap().as_mut() {
-            scrollback.append(bytes);
         }
         self.ingested.fetch_add(bytes.len() as u64, Ordering::Relaxed);
         // Taking the lock orders this after a waiter's check, so `wait_for_output` cannot miss the wakeup.
@@ -315,7 +356,67 @@ impl Terminal {
     pub fn resize(&self, cols: u16, rows: u16, cell_width: u32, cell_height: u32) {
         let size = PtySize { rows, cols, pixel_width: (u32::from(cols) * cell_width).min(u16::MAX.into()) as u16, pixel_height: (u32::from(rows) * cell_height).min(u16::MAX.into()) as u16 };
         let _ = self.master.lock().unwrap().resize(size);
-        let _ = self.screen().vt.resize(cols, rows, cell_width, cell_height);
+        let mut screen = self.screen();
+        screen.size = (cols, rows, cell_width, cell_height);
+        let _ = screen.vt.resize(cols, rows, cell_width, cell_height);
+    }
+
+    /// Marks the terminal as shown now; one that dropped its scrollback parses it again on a thread of its own, and
+    /// the view redraws when it is done. Returns `Screen::generation`.
+    pub fn show(self: &Arc<Self>) -> u64 {
+        *self.shown.lock().unwrap() = Instant::now();
+        let mut screen = self.screen();
+        if matches!(screen.parsed, Parsed::Dropped) {
+            screen.parsed = Parsed::Restoring(Vec::new());
+            let terminal = self.clone();
+            std::thread::spawn(move || terminal.restore());
+        }
+        screen.generation
+    }
+
+    fn drop_parsed(&self) {
+        let mut screen = self.screen();
+        // Only a terminal whose output reaches its file can parse it back.
+        if !matches!(screen.parsed, Parsed::All) || self.scrollback.lock().unwrap().as_ref().is_none_or(|scrollback| scrollback.file.is_none()) {
+            return;
+        }
+        let (cols, rows, cell_width, cell_height) = screen.size;
+        let Ok(mut stand_in) = new_vt(cols, rows, 0) else { return };
+        let _ = stand_in.resize(cols, rows, cell_width, cell_height);
+        if register_effects(&mut stand_in, &self.writer).is_err() {
+            return;
+        }
+        screen.vt = stand_in;
+        screen.parsed = Parsed::Dropped;
+        screen.generation += 1;
+    }
+
+    fn restore(&self) {
+        let replay = {
+            let mut screen = self.screen();
+            screen.parsed = Parsed::Restoring(Vec::new());
+            self.scrollback.lock().unwrap().as_ref().map(Scrollback::read).unwrap_or_default()
+        };
+        let (cols, rows, ..) = self.screen().size;
+        let vt = new_vt(cols, rows, SCROLLBACK_LINES).map(|mut vt| {
+            vt.vt_write(&replay);
+            vt
+        });
+        let mut screen = self.screen();
+        let Parsed::Restoring(pending) = std::mem::replace(&mut screen.parsed, Parsed::Dropped) else { unreachable!("only a restore leaves Restoring") };
+        let Ok(mut vt) = vt else { return };
+        vt.vt_write(&pending);
+        // After the replay: the stand-in already answered every query in it.
+        if register_effects(&mut vt, &self.writer).is_err() {
+            return;
+        }
+        let (cols, rows, cell_width, cell_height) = screen.size;
+        let _ = vt.resize(cols, rows, cell_width, cell_height);
+        screen.vt = vt;
+        screen.parsed = Parsed::All;
+        screen.generation += 1;
+        drop(screen);
+        let _ = self.changed.0.try_send(());
     }
 
     /// The program's title from OSC 0 or 2, empty when it set none.
@@ -650,6 +751,28 @@ mod tests {
         assert!(again.text().contains("line 6000"), "the stored scrollback is replayed into the new terminal");
         again.remove(true);
         assert!(!root().join(format!("terminals/{}.log", again.id)).exists());
+    }
+
+    #[test]
+    fn a_hidden_terminal_drops_its_scrollback_and_parses_it_back_when_shown() {
+        root();
+        let cwd = std::env::temp_dir().join("ade-hidden").to_string_lossy().into_owned();
+        let command: Vec<String> = ["sh", "-c", "i=0; while [ $i -lt 6000 ]; do i=$((i+1)); echo line $i; done; read reply; echo got $reply; sleep 5"].map(String::from).to_vec();
+        let terminal = spawn(&cwd, "shell-hidden", Some(&command), &[], true).unwrap();
+        until("the last line", || terminal.text().contains("line 6000"));
+        let generation = terminal.show();
+        drop_hidden(Duration::from_secs(60));
+        assert_eq!(terminal.screen().generation, generation, "a terminal shown a moment ago keeps its scrollback");
+        // Not drop_hidden: tests run in parallel, and it would drop other tests' terminals too.
+        terminal.drop_parsed();
+        assert!(!terminal.text().contains("line 5999"), "the dropped terminal holds no scrollback");
+        terminal.write(b"yes\n");
+        until("output while dropped", || std::fs::read_to_string(root().join(format!("terminals/{}.log", terminal.id))).unwrap().contains("got yes"));
+        terminal.show();
+        until("the restore", || terminal.screen().generation == generation + 2);
+        let text = terminal.text();
+        assert!(text.contains("line 1001\n") && text.contains("line 6000\n") && text.contains("got yes"), "the restore parses the disk and what came after");
+        terminal.remove(true);
     }
 
     #[test]
