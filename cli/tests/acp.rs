@@ -792,12 +792,15 @@ fn a_prompt_gets_an_error_when_its_session_process_dies() {
 #[test]
 fn a_session_gets_a_title_from_its_first_prompt() {
     let home = Home::new("title");
-    let api = fake_api(vec![reply(&[text("One.")], "end_turn"), reply(&[text("Two.")], "end_turn")]);
+    let api = fake_api(vec![reply(&[text("Done.")], "end_turn"); 1000]);
     let mut editor = Editor::start(&home, &api);
     let session_id = editor.new_session(&home.project());
 
-    // The title arrives at the end of the first prompt the naming request finished during.
-    editor.prompt(&session_id, "Count.").unwrap();
+    // The title arrives at the end of the first prompt the naming request finished during; on Windows runners that was not always the second.
+    let started = std::time::Instant::now();
+    while editor.updates("session_info_update").is_empty() && started.elapsed() < WAIT {
+        editor.prompt(&session_id, "Count.").unwrap();
+    }
     editor.prompt(&session_id, "Again.").unwrap();
 
     let titles: Vec<&str> = editor.updates("session_info_update").iter().map(|update| update["title"].as_str().unwrap()).collect();
