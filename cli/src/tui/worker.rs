@@ -268,6 +268,7 @@ fn reload_command(agent: &Agent, settings: &Settings, notice: &str) -> Result<st
 pub(super) fn reload_args(session: &str, settings: &Settings, cwd: &Path, started_by: Option<&str>, notice: &str) -> Vec<String> {
     let mode = match settings.permission_mode {
         Mode::Ask => "--ask",
+        Mode::AcceptEdits => "--accept-edits",
         Mode::Auto => "--auto",
         Mode::FullAccess => "--full-access",
     };

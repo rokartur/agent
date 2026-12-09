@@ -558,13 +558,13 @@ fn approval_options(for_session: &str) -> Vec<PermissionOption> {
 fn config_options(models: &[Value], (model, effort): &(String, String)) -> Vec<ConfigOption> {
     let mut options = Vec::new();
     let listed = models.iter().filter(|listed| listed["hidden"] != true || listed["model"] == model.as_str());
-    let choices: Vec<Choice> = listed.map(|listed| Choice { value: text(&listed["model"]), name: text(&listed["displayName"]) }).collect();
+    let choices: Vec<Choice> = listed.map(|listed| Choice { value: text(&listed["model"]), name: text(&listed["displayName"]), description: String::new() }).collect();
     if !choices.is_empty() {
         options.push(ConfigOption { id: "model".into(), name: "Model".into(), category: "model".into(), current: model.clone(), choices, via_mode: false });
     }
     let supported = models.iter().find(|listed| listed["model"] == model.as_str()).map(efforts).unwrap_or_default();
     if !supported.is_empty() {
-        let choices = supported.into_iter().map(|value| Choice { name: value.clone(), value }).collect();
+        let choices = supported.into_iter().map(|value| Choice { name: value.clone(), value, description: String::new() }).collect();
         options.push(ConfigOption { id: "effort".into(), name: "Effort".into(), category: "thought_level".into(), current: effort.clone(), choices, via_mode: false });
     }
     options

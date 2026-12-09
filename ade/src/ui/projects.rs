@@ -2,9 +2,9 @@
 //! setting overrides, the first layer of the settings lookup. An empty field inherits; its placeholder shows what.
 
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
@@ -13,7 +13,7 @@ use gpui_kit::*;
 use serde_json::{Map, Value};
 
 use crate::store::{Layers, Project, Settings, Store, repo_file};
-use crate::ui::linear::TEXT;
+use crate::ui::arc::{self, TEXT, Variant};
 
 pub enum ProjectsEvent {
     /// A project was added or its overrides changed.
@@ -186,6 +186,13 @@ pub fn name_of(path: &str) -> String {
     path.rsplit('/').find(|part| !part.is_empty()).unwrap_or("/").to_string()
 }
 
+pub const NO_PROJECT: &str = "No project";
+
+/// What the title bar and the sidebar call a project: scratch sessions belong to none.
+pub fn label_of(path: &str, store_root: &Path) -> String {
+    if Path::new(path) == crate::workspace::scratch_root(store_root) { NO_PROJECT.to_string() } else { name_of(path) }
+}
+
 /// The value at `path` in `settings` as the field shows it; empty when it is not set.
 fn text_at(settings: &Value, path: &[&str]) -> String {
     let pointer: String = path.iter().map(|key| format!("/{key}")).collect();
@@ -235,8 +242,8 @@ impl Render for ProjectsPage {
         let header = h_flex()
             .gap_2()
             .child(div().flex_1().text_lg().font_semibold().child("Projects"))
-            .child(Button::new("add-project").small().label("Add project").on_click(cx.listener(|this, _, window, cx| this.choose_folder(window, cx))))
-            .child(Button::new("close-projects").small().ghost().label("Done").on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectsEvent::Close))));
+            .child(arc::button("add-project", Variant::Secondary, "Add project").on_click(cx.listener(|this, _, window, cx| this.choose_folder(window, cx))))
+            .child(arc::button("close-projects", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectsEvent::Close))));
         let labeled = |label: &'static str, input: &Entity<InputState>| v_flex().gap_1().child(div().text_xs().text_color(theme.muted_foreground).child(label)).child(Input::new(input).small());
         let form = match &self.selected {
             Some(path) => v_flex()

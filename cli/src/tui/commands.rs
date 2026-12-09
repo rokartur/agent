@@ -22,7 +22,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("workspace", MidTurn::Runs, "[add <path> | remove <path> | list]: Extra directories this session also works in"),
     ("model", MidTurn::Runs, "[search]: Select model"),
     ("settings", MidTurn::Runs, "Open settings menu"),
-    ("permissions", MidTurn::Runs, "<mode>: ask, auto or full access"),
+    ("permissions", MidTurn::Runs, "<mode>: ask, accept edits, auto or full access"),
     ("thinking", MidTurn::Runs, "<level>: Set thinking level"),
     ("effort", MidTurn::Runs, "<level>: Alias for /thinking"),
     ("code-mode", MidTurn::Runs, "Turn Code mode on or off: the model writes one script for many tool calls"),

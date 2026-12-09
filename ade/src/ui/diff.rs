@@ -8,13 +8,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::base::{Disableable as _, TestSupportExt as _};
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffFileStatus, DiffGutterMarker, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight, DiffState};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::tag::Tag;
 use gpui_kit::component::tree::{TreeState, tree};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -23,8 +22,8 @@ use gpui_kit::*;
 use crate::event::{Event, Record};
 use crate::review::{self, Comment, Span};
 use crate::session::{Appended, Session};
+use crate::ui::arc::{self, TEXT, Tone, Variant};
 use crate::ui::files::file_tree;
-use crate::ui::linear::TEXT;
 use crate::ui::workspace::ask_to_run;
 use crate::workspace::{self, Ask, Discard, Script, Worktree};
 
@@ -51,6 +50,8 @@ pub struct DiffPane {
     /// The files with uncommitted changes, and whether each has changes staged.
     files: Vec<(String, bool)>,
     error: Option<SharedString>,
+    /// The session's folder is in no git repository, such as a scratch session's: nothing to diff, and no error.
+    outside_repo: bool,
     /// A refresh is reading the worktree.
     reading: bool,
     /// A refresh was asked for while one read: it runs once that read ends, however many were asked for.
@@ -159,6 +160,7 @@ impl DiffPane {
             files: Vec::new(),
             jump: None,
             error: None,
+            outside_repo: false,
             reading: false,
             pending: false,
             omitted: 0,
@@ -203,6 +205,9 @@ impl DiffPane {
             if !cwd.exists() {
                 return Ok(None);
             }
+            if workspace::git(&cwd, &["rev-parse", "--git-dir"]).is_err() {
+                return Ok(Some(None));
+            }
             let worktree = Worktree::of(&cwd)?;
             // The picked base moves only what the diff shows; a discard still weighs what the start commit lacks.
             let shown = match &against {
@@ -214,14 +219,19 @@ impl DiffPane {
             let images = images.into_iter().map(|path| (review::image_sides(&shown, &path), path)).collect::<Vec<_>>();
             let files = workspace::files(&worktree.path)?;
             let refs = workspace::start_points(&worktree.repo).unwrap_or_default();
-            Ok::<_, String>(Some((worktree, changes, images, files, refs)))
+            Ok::<_, String>(Some(Some((worktree, changes, images, files, refs))))
         });
         cx.spawn(async move |this, cx| {
             let read = read.await;
             let _ = this.update(cx, |this, cx| {
                 this.reading = false;
+                this.outside_repo = matches!(read, Ok(Some(None)));
                 match read {
-                    Ok(Some((worktree, changes, images, files, refs))) => {
+                    Ok(Some(None)) => {
+                        (this.worktree, this.error) = (None, None);
+                        this.files.clear();
+                    }
+                    Ok(Some(Some((worktree, changes, images, files, refs)))) => {
                         this.error = None;
                         this.omitted = changes.omitted;
                         this.files = files;
@@ -650,29 +660,24 @@ impl DiffPane {
                     .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
                     .child(summary),
             )
-            .child(Button::new("diff-split").ghost().xsmall().label(if split { "Unified" } else { "Split" }).on_click(cx.listener(move |this, _, _, cx| {
+            .child(arc::button("diff-split", Variant::Ghost, if split { "Unified" } else { "Split" }).on_click(cx.listener(move |this, _, _, cx| {
                 let mode = if split { DiffMode::Unified } else { DiffMode::Split };
                 this.state.update(cx, |state, cx| state.set_mode(mode, cx));
             })))
-            .child(Button::new("diff-refresh").ghost().xsmall().label("Refresh").disabled(self.reading).on_click(cx.listener(|this, _, _, cx| this.refresh(cx))))
+            .child(arc::button("diff-refresh", Variant::Ghost, "Refresh").disabled(self.reading).on_click(cx.listener(|this, _, _, cx| this.refresh(cx))))
             .when_some(self.worktree.as_ref().map(|worktree| worktree.path.clone()), |this, path| this.child(open_in(path)))
             .when(comments > 0, |this| {
-                this.child(
-                    Button::new("diff-send-comments").primary().xsmall().label(format!("Send {comments} comment(s)")).disabled(!idle).on_click(cx.listener(|this, _, _, cx| this.send_comments(cx))),
-                )
+                this.child(arc::button("diff-send-comments", Variant::Primary, format!("Send {comments} comment(s)")).disabled(!idle).on_click(cx.listener(|this, _, _, cx| this.send_comments(cx))))
             })
             .when(made_by_ade, |this| {
                 let target = self.worktree.as_ref().map(|worktree| worktree.start_from.clone()).unwrap_or_default();
                 this.child(
-                    Button::new("diff-merge")
-                        .ghost()
-                        .xsmall()
-                        .label("Merge")
+                    arc::button("diff-merge", Variant::Ghost, "Merge")
                         .disabled(!idle)
                         .tooltip(format!("Merge the branch into {target}, then remove the worktree"))
                         .on_click(cx.listener(|this, _, window, cx| this.merge(window, cx))),
                 )
-                .child(Button::new("diff-discard").ghost().xsmall().label("Discard").disabled(!idle).on_click(cx.listener(|this, _, window, cx| this.discard(false, window, cx))))
+                .child(arc::button("diff-discard", Variant::Danger, "Discard").disabled(!idle).on_click(cx.listener(|this, _, window, cx| this.discard(false, window, cx))))
             })
     }
 
@@ -682,7 +687,7 @@ impl DiffPane {
         let detached = self.worktree.as_ref().is_some_and(|worktree| worktree.branch.is_empty());
         let label = self.against.clone().unwrap_or_else(|| "start commit".into());
         let (against, refs, pane) = (self.against.clone(), self.refs.clone(), cx.entity().downgrade());
-        let base = Button::new("diff-base").ghost().xsmall().label(format!("Against {label}")).tooltip("The ref the diff is taken against").dropdown_menu(move |menu, _, _| {
+        let base = arc::button("diff-base", Variant::Ghost, format!("Against {label}")).tooltip("The ref the diff is taken against").dropdown_menu(move |menu, _, _| {
             let pick = |label: String, choice: Option<String>| {
                 let pane = pane.clone();
                 PopupMenuItem::new(label).checked(against == choice).on_click(move |_, _, cx| {
@@ -706,15 +711,13 @@ impl DiffPane {
             .pb_1()
             .text_size(TEXT)
             .child(base)
-            .when(detached, |this| this.child(div().id("detached-head").test_support().child(Tag::warning().xsmall().child("Detached HEAD"))))
+            .when(detached, |this| this.child(div().id("detached-head").test_support().child(arc::Badge::new(Tone::Warning, "Detached HEAD"))))
             .child(div().flex_1().min_w_0().child(Input::new(&self.find).small()))
             .child(div().id("diff-found").test_support().flex_none().w(FOUND_WIDTH).text_right().text_xs().text_color(theme.muted_foreground).child(found))
-            .child(Button::new("diff-whitespace").ghost().xsmall().label("Whitespace").selected(self.whitespace).tooltip("Mark tabs and trailing whitespace").on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.whitespace = !this.whitespace;
-                    cx.notify();
-                },
-            )))
+            .child(arc::button("diff-whitespace", Variant::Ghost, "Whitespace").selected(self.whitespace).tooltip("Mark tabs and trailing whitespace").on_click(cx.listener(|this, _, _, cx| {
+                this.whitespace = !this.whitespace;
+                cx.notify();
+            })))
     }
 
     /// The changed files as a tree: status, lines added and removed, and a box that stages or unstages all of a file's
@@ -730,7 +733,7 @@ impl DiffPane {
             let label = div().flex_1().min_w_0().truncate().child(item.label.clone());
             let Some(file) = changed.get(item.id.as_str()) else {
                 let icon = if entry.is_expanded() { IconName::FolderOpen } else { IconName::FolderClosed };
-                return row.child(h_flex().w_full().gap_1p5().text_size(TEXT).child(Icon::new(icon).xsmall().text_color(theme.muted_foreground)).child(label));
+                return row.child(h_flex().w_full().gap_1p5().text_size(TEXT).child(Icon::new(icon).size_4().text_color(theme.muted_foreground)).child(label));
             };
             let (letter, color) = match file.status {
                 DiffFileStatus::Added => ("A", theme.success),
@@ -771,27 +774,20 @@ impl DiffPane {
             .py_1()
             .child(div().flex_1().min_w_0().child(Input::new(&self.message).small()))
             .child(
-                Button::new("diff-write-message")
-                    .ghost()
-                    .xsmall()
-                    .label("Write")
+                arc::button("diff-write-message", Variant::Ghost, "Write")
                     .tooltip("The agent writes the message")
                     .disabled(!idle || self.writing)
                     .on_click(cx.listener(|this, _, window, cx| this.write_message(window, cx))),
             )
             .child(
-                Button::new("diff-commit-staged")
-                    .xsmall()
-                    .label("Commit")
+                arc::button("diff-commit-staged", Variant::Secondary, "Commit")
                     .disabled(!idle || !self.files.iter().any(|(_, staged)| *staged))
                     .on_click(cx.listener(|this, _, window, cx| this.commit_with(false, window, cx))),
             )
-            .child(Button::new("diff-commit").xsmall().label("Commit all").disabled(!idle).on_click(cx.listener(|this, _, window, cx| this.commit_with(true, window, cx))))
+            .child(arc::button("diff-commit", Variant::Secondary, "Commit all").disabled(!idle).on_click(cx.listener(|this, _, window, cx| this.commit_with(true, window, cx))))
             .when(has_branch, |this| {
                 this.child(
-                    Button::new("diff-push")
-                        .xsmall()
-                        .label("Push")
+                    arc::button("diff-push", Variant::Secondary, "Push")
                         .disabled(!idle || protected)
                         .when(protected, |button| button.tooltip("ADE does not push to this branch"))
                         .on_click(cx.listener(|this, _, window, cx| this.run(|worktree, _| workspace::push(worktree, false).map(|()| Done::Pushed), window, cx))),
@@ -799,9 +795,7 @@ impl DiffPane {
             })
             .when(self.offer_force && !protected, |this| {
                 this.child(
-                    Button::new("diff-force-push")
-                        .xsmall()
-                        .label("Force push")
+                    arc::button("diff-force-push", Variant::Danger, "Force push")
                         .disabled(!idle)
                         .tooltip("Replace the remote branch, unless it moved since the last fetch")
                         .on_click(cx.listener(|this, _, window, cx| this.run(|worktree, _| workspace::push(worktree, true).map(|()| Done::Pushed), window, cx))),
@@ -809,7 +803,7 @@ impl DiffPane {
             })
             .when(self.pushed && self.pr.is_none(), |this| {
                 let pane = cx.entity().downgrade();
-                this.child(Button::new("diff-create-pr").xsmall().label("Create PR").tooltip("The agent writes the title and body").disabled(!idle).dropdown_menu(move |menu, _, _| {
+                this.child(arc::button("diff-create-pr", Variant::Secondary, "Create PR").tooltip("The agent writes the title and body").disabled(!idle).dropdown_menu(move |menu, _, _| {
                     let open = |label: &'static str, draft: bool| {
                         let pane = pane.clone();
                         PopupMenuItem::new(label).on_click(move |_, window, cx| {
@@ -819,13 +813,13 @@ impl DiffPane {
                     menu.item(open("Ready for review", false)).item(open("Draft", true))
                 }))
             })
-            .when_some(self.pr.clone(), |this, url| this.child(Button::new("diff-open-pr").xsmall().ghost().label("Open PR").tooltip(url.clone()).on_click(move |_, _, cx| cx.open_url(&url))))
+            .when_some(self.pr.clone(), |this, url| this.child(arc::button("diff-open-pr", Variant::Ghost, "Open PR").tooltip(url.clone()).on_click(move |_, _, cx| cx.open_url(&url))))
     }
 }
 
 /// The "Open in" menu: each editor and terminal installed, and the file manager, opened on `path`.
 fn open_in(path: PathBuf) -> impl IntoElement {
-    Button::new("diff-open-in").ghost().xsmall().label("Open in").dropdown_menu(move |menu, _, _| {
+    arc::button("diff-open-in", Variant::Ghost, "Open in").dropdown_menu(move |menu, _, _| {
         let mut menu = menu;
         for (label, command) in workspace::openers(&path, &workspace::application_dirs()) {
             menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
@@ -915,7 +909,7 @@ impl Render for DiffPane {
                     .px_2()
                     .py_1()
                     .child(div().flex_1().min_w_0().child(body))
-                    .child(Button::new(("remove-comment", ix)).ghost().xsmall().label("Remove").on_click(move |_, _, cx| {
+                    .child(arc::button(("remove-comment", ix), Variant::Ghost, "Remove").on_click(move |_, _, cx| {
                         let _ = pane.update(cx, |pane, cx| {
                             let removed = pane.session.update(cx, |session, _| (ix < session.comments.len()).then(|| session.comments.remove(ix)));
                             if removed.is_none() {
@@ -936,12 +930,16 @@ impl Render for DiffPane {
             };
             v_flex().gap_1().px_2().py_1().child(div().text_size(TEXT).child(path.clone())).child(h_flex().gap_2().child(side("Before", before)).child(side("After", after)))
         });
+        if self.outside_repo {
+            let empty = arc::EmptyState::new("diff-no-repo", IconName::Folder, "No repository").description("This folder is not in a git repository, so there is no diff.");
+            return v_flex().id("diff-pane").size_full().justify_center().child(empty);
+        }
         v_flex()
             .id("diff-pane")
             .size_full()
             .child(self.render_toolbar(cx))
             .when(self.worktree.is_some(), |this| this.child(self.render_review_bar(cx)))
-            .when_some(self.error.clone(), |this, error| this.child(div().px_2().py_1().text_xs().text_color(theme.danger).child(error)))
+            .when_some(self.error.clone(), |this, error| this.child(div().px_2().py_1().child(arc::Alert::new("diff-error", Tone::Danger, error))))
             .when(!self.changed.is_empty(), |this| this.child(self.render_tree(cx)))
             .child(diff)
             .children(images)
@@ -990,6 +988,17 @@ mod tests {
             cx.run_until_parked();
             pane.read_with(cx, |pane, _| !pane.reading && !pane.acting)
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_folder_outside_any_repository_shows_no_error(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let repo = repo("pane-no-repo");
+        let folder = repo.parent().unwrap().join("plain");
+        std::fs::create_dir_all(&folder).unwrap();
+        let (pane, _, _) = pane_on(&repo, &folder, cx);
+        pane.read_with(cx, |pane, _| assert!(pane.outside_repo && pane.error.is_none(), "{:?}", pane.error));
     }
 
     #[gpui_kit::test]

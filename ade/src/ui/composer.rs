@@ -7,7 +7,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, Escape, InlineToken, InlineTokenSpan, InputEvent, MoveDown, MoveUp, Paste, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::message_scroller::MessageScrollerState;
@@ -27,9 +27,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
-use crate::event::{ConfigOption, Event, Tokens};
+use crate::event::{Choice, ConfigOption, Event, Tokens};
 use crate::session::{Queued, Session, default_command, image_mime};
-use crate::ui::linear::{self, CONTROL, CONTROL_SMALL, MENU_ROW, TEXT};
+use crate::ui::arc::{self, CONTROL, CONTROL_SMALL, MENU_ROW, TEXT, Tone, Variant};
 
 /// How many matches the `@` and `/` menu shows.
 const MENU_ROWS: usize = 8;
@@ -171,12 +171,37 @@ struct Pick {
     value: String,
     name: SharedString,
     icon: Option<&'static str>,
+    /// A line under the name in the menu, for the modes.
+    description: Option<SharedString>,
 }
 
 impl Pick {
     fn label(&self) -> AnyElement {
         let Some(icon) = self.icon else { return self.name.clone().into_any_element() };
-        h_flex().gap_1p5().child(Icon::empty().path(icon).small()).child(self.name.clone()).into_any_element()
+        h_flex().gap_1p5().child(Icon::empty().path(icon).size_4()).child(self.name.clone()).into_any_element()
+    }
+
+    fn menu_row(&self, cx: &App) -> AnyElement {
+        let Some(description) = self.description.clone() else { return self.label() };
+        let text = v_flex().gap_0p5().child(div().font_medium().child(self.name.clone())).child(div().text_xs().text_color(cx.theme().muted_foreground).child(description));
+        h_flex().py_1().gap_2p5().items_start().children(self.icon.map(|icon| div().pt_0p5().child(Icon::empty().path(icon).size_4()))).child(text).into_any_element()
+    }
+
+    /// A mode picker choice; the names, lines and icons of the modes ADE knows, the agent's own for the rest.
+    fn mode(choice: &Choice) -> Pick {
+        let known = match choice.value.as_str() {
+            "ask" | "default" => Some(("Supervised", "Ask before commands and file changes.", "icons/mode-supervised.svg")),
+            "acceptEdits" | "accept-edits" => Some(("Auto-accept edits", "Apply edits, ask before other actions.", "icons/mode-accept-edits.svg")),
+            "auto" => Some(("Auto", "A reviewer approves safe actions; risky ones ask.", "icons/mode-auto.svg")),
+            "full-access" | "bypassPermissions" => Some(("Full access", "Run commands and edits without asking.", "icons/mode-full-access.svg")),
+            "plan" => Some(("Plan mode", "Explore and propose a plan before changing anything.", "icons/mode-plan.svg")),
+            _ => None,
+        };
+        let (name, description, icon) = match known {
+            Some((name, description, icon)) => (SharedString::new_static(name), Some(SharedString::new_static(description)), Some(icon)),
+            None => (choice.name.clone().into(), Some(choice.description.clone().into()).filter(|line: &SharedString| !line.is_empty()), None),
+        };
+        Pick { value: choice.value.clone(), name, icon, description }
     }
 }
 
@@ -191,8 +216,8 @@ impl SearchableListItem for Pick {
         self.icon.map(|_| self.label())
     }
 
-    fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.label()
+    fn render(&self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.menu_row(cx)
     }
 
     fn value(&self) -> &String {
@@ -206,7 +231,8 @@ impl Composer {
         let enter_sends = session.read(cx).enter_sends();
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 12).submit_on_enter(enter_sends).placeholder("Ask anything. @ files, $ skills, / commands").default_value(draft));
         let command = session.read(cx).meta.command.clone();
-        let agents: Vec<Pick> = agents_on_path().into_iter().map(|(name, icon, command)| Pick { value: command.join(" "), name: SharedString::new_static(name), icon: Some(icon) }).collect();
+        let agents: Vec<Pick> =
+            agents_on_path().into_iter().map(|(name, icon, command)| Pick { value: command.join(" "), name: SharedString::new_static(name), icon: Some(icon), description: None }).collect();
         let selected = agents.iter().position(|pick| pick.value == command.join(" ")).map(|row| IndexPath::default().row(row));
         let agents = cx.new(|cx| SelectState::new(SearchableVec::new(agents), selected, window, cx));
         let dictation = Rc::new(Remembered::new(SystemRecognizer::new()));
@@ -283,7 +309,11 @@ impl Composer {
         let picks: Vec<Pick> = option
             .choices
             .iter()
-            .map(|choice| Pick { value: choice.value.clone(), name: choice.name.clone().into(), icon: if option.category == "model" { model_mark(&choice.name, &choice.value) } else { None } })
+            .map(|choice| match option.category.as_str() {
+                "mode" => Pick::mode(choice),
+                "model" => Pick { value: choice.value.clone(), name: choice.name.clone().into(), icon: model_mark(&choice.name, &choice.value), description: None },
+                _ => Pick { value: choice.value.clone(), name: choice.name.clone().into(), icon: None, description: None },
+            })
             .collect();
         let selected = picks.iter().position(|pick| pick.value == option.current).map(|row| IndexPath::default().row(row));
         let state = cx.new(|cx| SelectState::new(SearchableVec::new(picks), selected, window, cx).searchable(option.choices.len() > 8));
@@ -618,26 +648,25 @@ impl Composer {
     /// The stack above the editor, newest kind on top: the queue, a prompt too long for the context left, the agent
     /// starting, an installed agent newer than the running one.
     fn render_banners(&self, starting: bool, working: bool, usage: Option<(u64, u64)>, cx: &mut Context<Composer>) -> Vec<AnyElement> {
-        let theme = cx.theme().clone();
-        let banner = || linear::hairline(h_flex().gap_2().px_3().py_2().rounded(theme.radius).border_color(theme.border).bg(theme.popover).text_size(TEXT));
+        let _theme = cx.theme().clone();
         let mut banners = Vec::new();
         let queued = self.drawn.queued.clone();
         if !queued.is_empty() {
             let rows = queued.iter().enumerate().map(|(ix, prompt)| {
-                let send_now = Button::new(("send-queued", ix)).xsmall().ghost().label("Send now").on_click(cx.listener(move |this, _, _, cx| {
+                let send_now = arc::button(("send-queued", ix), Variant::Ghost, "Send now").on_click(cx.listener(move |this, _, _, cx| {
                     this.session.update(cx, |session, cx| {
                         let prompt = session.queued.remove(ix);
                         session.interrupt(prompt, cx);
                     });
                 }));
-                let remove = Button::new(("remove-queued", ix)).xsmall().ghost().icon(IconName::Close).accessibility_label("Remove from the queue").on_click(cx.listener(move |this, _, _, cx| {
+                let remove = arc::icon_button(("remove-queued", ix), Variant::Ghost, IconName::Close, "Remove from the queue").on_click(cx.listener(move |this, _, _, cx| {
                     this.session.update(cx, |session, cx| {
                         session.queued.remove(ix);
                         cx.notify();
                     });
                 }));
                 let earlier = (ix > 0).then(|| {
-                    Button::new(("earlier-queued", ix)).xsmall().ghost().icon(IconName::ChevronUp).accessibility_label("Send earlier").on_click(cx.listener(move |this, _, _, cx| {
+                    arc::icon_button(("earlier-queued", ix), Variant::Ghost, IconName::ChevronUp, "Send earlier").on_click(cx.listener(move |this, _, _, cx| {
                         this.session.update(cx, |session, cx| {
                             session.queued.swap(ix - 1, ix);
                             cx.notify();
@@ -663,28 +692,27 @@ impl Composer {
             });
             // ACP has no way to steer a running turn, so Enter queues.
             let keys = if self.enter_sends { "Enter queues; cmd-enter interrupts" } else { "cmd-enter queues; the send menu interrupts" };
-            let note = div().text_xs().text_color(theme.muted_foreground).child(format!("Queued: each goes when a turn ends. This agent cannot steer, so {keys}."));
-            banners.push(banner().items_start().child(Icon::new(IconName::Inbox).small()).child(v_flex().flex_1().min_w_0().gap_1().child(note).children(rows)).into_any_element());
+            let note = format!("Queued: each goes when a turn ends. This agent cannot steer, so {keys}.");
+            banners.push(arc::Alert::new("queued", Tone::Neutral, note).icon(Icon::new(IconName::Inbox).size_4()).children(rows).into_any_element());
         }
         let prompt = prompt_tokens(&self.input.read(cx).value(), &self.attachments);
         if let Some((used, size)) = usage.filter(|(used, size)| *size > 0 && used + prompt > *size) {
             let text = format!("This prompt is about {} tokens; {} are left in the context window.", thousands(prompt), thousands(size.saturating_sub(used)));
-            banners.push(banner().text_color(theme.warning).child(Icon::new(IconName::TriangleAlert).small()).child(text).into_any_element());
+            banners.push(arc::Alert::new("prompt-too-long", Tone::Warning, text).into_any_element());
         }
         if let Some(error) = &self.speech_error {
-            banners.push(banner().text_color(theme.warning).child(Icon::new(IconName::TriangleAlert).small()).child(format!("Dictation stopped: {error}")).into_any_element());
+            banners.push(arc::Alert::new("dictation-stopped", Tone::Warning, format!("Dictation stopped: {error}")).into_any_element());
         }
         if starting {
-            banners.push(banner().text_color(theme.muted_foreground).child(Spinner::new().xsmall()).child("Starting the agent").into_any_element());
+            banners.push(arc::Alert::new("starting", Tone::Neutral, "Starting the agent").icon(Spinner::new()).into_any_element());
         }
         if let Some((running, Some(installed))) = &self.versions
             && newer(installed, running)
             && !working
         {
-            let restart =
-                Button::new("restart-agent").xsmall().outline().label("Restart agent").on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.restart_agent(cx))));
+            let restart = arc::button("restart-agent", Variant::Secondary, "Restart agent").on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.restart_agent(cx))));
             let text = format!("Version {installed} is installed; this session runs {running}.");
-            banners.push(banner().child(Icon::new(IconName::RefreshCw).small()).child(div().flex_1().child(text)).child(restart).into_any_element());
+            banners.push(arc::Alert::new("agent-update", Tone::Info, text).icon(Icon::new(IconName::RefreshCw).size_4()).action(restart).into_any_element());
         }
         banners
     }
@@ -693,7 +721,7 @@ impl Composer {
     fn render_send_menu(&self, working: bool, cx: &mut Context<Composer>) -> impl IntoElement + use<> {
         let composer = cx.entity().downgrade();
         let stash = self.drawn.stash.clone();
-        Button::new("send-menu").ghost().small().rounded_full().icon(IconName::ChevronDown).tooltip("More ways to send").dropdown_menu(move |menu, _, _| {
+        arc::icon_button("send-menu", Variant::Ghost, IconName::ChevronDown, "More ways to send").rounded_full().dropdown_menu(move |menu, _, _| {
             let item = |label: String, run: fn(&mut Composer, &mut Window, &mut Context<Composer>)| {
                 let composer = composer.clone();
                 PopupMenuItem::new(label).on_click(move |_, window, cx| {
@@ -723,13 +751,13 @@ impl Composer {
 
     fn render_needs_you(&self, cx: &mut Context<Composer>) -> Option<AnyElement> {
         let theme = cx.theme();
-        let card = linear::hairline(v_flex().gap_2p5().p_4().rounded(theme.radius_lg).border_color(theme.ring).bg(theme.popover).shadow(linear::popover_shadow()));
+        let card = v_flex().gap_2p5().p_4().rounded(theme.radius_lg).border_1().border_color(theme.input).bg(theme.popover).shadow(arc::floating_shadow(cx));
         match self.drawn.needs_you.as_ref()? {
             Event::Permission { request, title, options, .. } => {
                 let buttons = options.iter().enumerate().map(|(ix, option)| {
                     let answer = json!({"outcome": {"outcome": "selected", "optionId": option.id}});
                     let request = request.clone();
-                    let button = Button::new(("permission", ix)).small().label(option.name.clone()).on_click(cx.listener(move |this, _, _, cx| {
+                    let button = arc::button(("permission", ix), Variant::Secondary, option.name.clone()).on_click(cx.listener(move |this, _, _, cx| {
                         let (request, answer) = (request.clone(), answer.clone());
                         this.session.update(cx, |session, cx| session.answer(request, answer, cx));
                     }));
@@ -744,7 +772,7 @@ impl Composer {
             Event::Question { request, message, .. } => {
                 let (_, state, layout) = self.question.as_ref()?;
                 let request = request.clone();
-                let decline = Button::new("decline").small().outline().label("Decline").on_click(cx.listener(move |this, _, _, cx| {
+                let decline = arc::button("decline", Variant::Secondary, "Decline").on_click(cx.listener(move |this, _, _, cx| {
                     let request = request.clone();
                     this.session.update(cx, |session, cx| session.answer(request, json!({"action": "decline"}), cx));
                 }));
@@ -763,7 +791,7 @@ impl Render for Composer {
         let banners = self.render_banners(starting, working, usage, cx);
 
         let menu = self.menu.as_ref().map(|menu| {
-            linear::hairline(v_flex().id("menu").test_support().p_1().rounded(theme.radius_lg).border_color(theme.border).bg(theme.popover).shadow(linear::popover_shadow())).children(
+            v_flex().id("menu").test_support().p_1().rounded(theme.radius_lg).border_1().border_color(theme.border).bg(theme.popover).shadow(arc::floating_shadow(cx)).children(
                 menu.items.iter().enumerate().map(|(ix, item)| {
                     h_flex()
                         .h(MENU_ROW)
@@ -778,8 +806,9 @@ impl Render for Composer {
         let attachments = h_flex().gap_1p5().flex_wrap().px_4().pt_3().children(self.attachments.iter().enumerate().map(|(ix, path)| {
             let name = std::path::Path::new(path).file_name().unwrap_or_default().to_string_lossy().into_owned();
             let thumbnail = image_mime(path).map(|_| img(PathBuf::from(path)).size(px(20.)).rounded(px(10.)).object_fit(ObjectFit::Cover));
-            let remove = Button::new(("remove-attachment", ix)).xsmall().ghost().rounded(px(10.)).icon(IconName::Close).accessibility_label(format!("Remove {name}"));
-            linear::hairline(h_flex())
+            let remove = arc::icon_button(("remove-attachment", ix), Variant::Ghost, IconName::Close, format!("Remove {name}")).rounded_full();
+            h_flex()
+                .border_1()
                 .h(CONTROL)
                 .gap_1()
                 .pl(if thumbnail.is_some() { px(4.) } else { px(10.) })
@@ -797,7 +826,7 @@ impl Render for Composer {
         }));
         let meter = usage.filter(|(_, size)| *size > 0).map(|(used, size)| {
             let percent = used as f32 * 100. / size as f32;
-            let trigger = Button::new("context").ghost().small().h(CONTROL_SMALL).rounded(CONTROL_SMALL / 2.).child(
+            let trigger = Button::new("context").ghost().h(CONTROL).child(
                 h_flex()
                     .gap_1()
                     .text_xs()
@@ -823,26 +852,16 @@ impl Render for Composer {
                     .children(last_tokens.filter(|tokens| tokens.cached > 0).map(|tokens| line("Cache read", format!("{} tokens", tokens.cached))))
             })
         });
-        let primary = ButtonCustomVariant::new(cx).foreground(theme.background).hover(theme.foreground.opacity(0.85)).active(theme.foreground.opacity(0.75));
         let action = if working {
-            Button::new("stop")
-                .custom(primary)
-                .bg(theme.foreground)
+            arc::icon_button("stop", Variant::Primary, IconName::Square, "Stop")
                 .rounded_full()
-                .with_size(CONTROL)
-                .icon(IconName::Square)
-                .accessibility_label("Stop")
                 .on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.stop(cx))))
                 .into_any_element()
         } else {
             let empty = self.attachments.is_empty() && self.input.read(cx).value().trim().is_empty();
-            Button::new("send")
-                .custom(primary)
-                .bg(if empty { theme.muted_foreground } else { theme.foreground })
+            arc::icon_button("send", Variant::Primary, IconName::ArrowUp, "Send")
                 .rounded_full()
-                .with_size(CONTROL)
-                .icon(IconName::ArrowUp)
-                .accessibility_label("Send")
+                .when(empty, |button| button.bg(theme.muted_foreground))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.send(window, cx);
                 }))
@@ -850,8 +869,7 @@ impl Render for Composer {
         };
         let send_menu = self.render_send_menu(working, cx);
         let narrow = self.width.get() < px(NARROW);
-        let pickers: Vec<(String, String, bool, PickerState)> =
-            self.pickers.iter().map(|(option, state)| (option.id.clone(), option.name.clone(), matches!(option.category.as_str(), "model" | "thought_level"), state.clone())).collect();
+        let pickers: Vec<(String, String, String, PickerState)> = self.pickers.iter().map(|(option, state)| (option.id.clone(), option.name.clone(), option.category.clone(), state.clone())).collect();
         let agents = self.agents.clone();
         // Left of the footer: agent and mode; right: model and effort, as Zeron lays them out.
         let controls = move |width: Length| {
@@ -859,10 +877,12 @@ impl Render for Composer {
             let agent = div().h_6().child(Select::new(&agents).id("picker-agent").small().w(width).menu_width(px(240.)).appearance(false).disabled(agent_fixed).placeholder("Agent"));
             let mut left = vec![agent];
             let mut right = Vec::new();
-            for (id, name, model, state) in &pickers {
+            for (id, name, category, state) in &pickers {
+                // A mode's menu row carries a line of description; the kit's rows do not wrap, so the menu fits the longest.
+                let menu_width = if category == "mode" { px(380.) } else { px(240.) };
                 let select =
-                    div().h_6().child(Select::new(state).id(SharedString::from(format!("picker-{id}"))).small().w(width).menu_width(px(240.)).appearance(false).title_prefix(format!("{name}: ")));
-                if *model { right.push(select) } else { left.push(select) }
+                    div().h_6().child(Select::new(state).id(SharedString::from(format!("picker-{id}"))).small().w(width).menu_width(menu_width).appearance(false).title_prefix(format!("{name}: ")));
+                if matches!(category.as_str(), "model" | "thought_level") { right.push(select) } else { left.push(select) }
             }
             (left, right)
         };
@@ -886,18 +906,9 @@ impl Render for Composer {
             .px(inset)
             .pb(inset)
             .child(measure)
-            .child(
-                Button::new("attach")
-                    .ghost()
-                    .bg(theme.secondary_hover)
-                    .rounded_full()
-                    .with_size(CONTROL)
-                    .icon(IconName::Plus)
-                    .accessibility_label("Attach files")
-                    .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
-            )
+            .child(arc::icon_button("attach", Variant::Ghost, IconName::Plus, "Attach files").bg(theme.secondary_hover).rounded_full().on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))))
             .child(div().flex_1())
-            .child(SpeechButton::new(&self.speech).rounded_full().with_size(CONTROL))
+            .child(SpeechButton::new(&self.speech).rounded_full().size(CONTROL_SMALL))
             .child(send_menu)
             .child(action);
         let footer = h_flex()
@@ -910,7 +921,7 @@ impl Render for Composer {
                     let (left, right) = controls(Length::Auto);
                     return this.children(left).child(div().flex_1()).children(right);
                 }
-                let trigger = Button::new("options").ghost().rounded_full().with_size(CONTROL_SMALL).icon(IconName::Settings2).accessibility_label("Agent, model and mode");
+                let trigger = arc::icon_button("options", Variant::Ghost, IconName::Settings2, "Agent, model and mode").rounded_full();
                 this.child(Popover::new("folded-pickers").anchor(Anchor::BottomLeft).trigger(trigger).content(move |_, _, _| {
                     let (left, right) = controls(px(220.).into());
                     v_flex().gap_1().children(left).children(right)
@@ -918,9 +929,10 @@ impl Render for Composer {
                 .child(div().flex_1())
             })
             .children(meter);
-        let field = linear::hairline(v_flex())
+        let field = v_flex()
+            .border_1()
             .rounded(px(26.))
-            .shadow(linear::card_shadow())
+            .shadow(arc::resting_shadow(cx))
             .border_color(theme.border)
             .bg(theme.secondary)
             .when(!self.attachments.is_empty(), |this| this.child(attachments))
@@ -928,10 +940,7 @@ impl Render for Composer {
             .child(toolbar);
         let form = v_flex().gap_2().child(field).child(footer);
         let body = if archived {
-            let unarchive = Button::new("unarchive")
-                .small()
-                .outline()
-                .label("Unarchive")
+            let unarchive = arc::button("unarchive", Variant::Secondary, "Unarchive")
                 .on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.update_meta(|meta| meta.archived = false, cx))));
             h_flex()
                 .id("read-only")
@@ -1411,6 +1420,17 @@ mod gui_tests {
         .unwrap();
     }
 
+    #[gpui_kit::test]
+    fn icon_buttons_are_24_square_and_labeled_buttons_28_high(cx: &mut TestAppContext) {
+        let (window, _, _) = open(cx, "button-sizes", 900., vec![Event::Usage { used: 1000, size: 200_000, cost: Some(0.01) }]);
+        cx.update_window(window, |_, window, _| {
+            for button in ["send", "attach"] {
+                assert_eq!(window.find(button).bounds().size, size(px(24.), px(24.)), "{button}");
+            }
+            assert_eq!(window.find("context").bounds().size.height, px(28.));
+        })
+        .unwrap();
+    }
     #[gpui_kit::test]
     fn a_narrow_composer_folds_its_pickers_into_one_menu(cx: &mut TestAppContext) {
         let (narrow, _, _) = open(cx, "narrow", 480., Vec::new());

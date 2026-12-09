@@ -44,7 +44,7 @@ fn a_slash_word_after_text_offers_skills_but_a_path_or_shell_line_does_not() {
 fn slash_menu_lists_known_arguments_after_the_name() {
     let names = |text: &str| matching_commands(&[], text).into_iter().map(|c| c.0).collect::<Vec<_>>();
     assert_eq!(names("/thinking m"), ["thinking minimal", "thinking medium", "thinking max"]);
-    assert_eq!(names("/permissions "), ["permissions ask", "permissions auto", "permissions full access"]);
+    assert_eq!(names("/permissions "), ["permissions ask", "permissions accept edits", "permissions auto", "permissions full access"]);
     assert_eq!(names("/plan e"), ["plan export", "plan exit"]);
     assert_eq!(names("/workspace r"), ["workspace remove"]);
     assert!(names("/thinking medium ").is_empty());
