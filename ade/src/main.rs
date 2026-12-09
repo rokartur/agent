@@ -2222,5 +2222,3 @@ exit 1
         .unwrap();
     }
 }
-
-fn  seeded_fmt( ) {}
