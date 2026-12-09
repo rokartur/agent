@@ -307,7 +307,10 @@ fn marker(pointer: &str, layers: &[Layer]) -> String {
     match (set(own, pointer), inherited) {
         (Some(_), Some((name, _))) => format!("Overrides {name}"),
         (Some(_), None) => format!("Set in {own_name}"),
-        (None, Some((name, value))) => format!("{}, from {name}", text(value)),
+        (None, Some((name, value))) => match text(value) {
+            empty if empty.is_empty() => format!("Empty, from {name}"),
+            shown => format!("{shown}, from {name}"),
+        },
         (None, None) => "Not set".to_string(),
     }
 }
@@ -433,7 +436,7 @@ mod tests {
         let (_, _, page, _) = open("schema", cx);
         page.read_with(cx, |page, _| {
             let titles: Vec<&str> = page.groups.iter().map(|(title, _)| title.as_str()).collect();
-            assert!(titles.starts_with(&["General"]) && titles.contains(&"Worktree") && titles.contains(&"Scripts"), "{titles:?}");
+            assert!(titles.starts_with(&["General"]) && titles.contains(&"Worktree") && titles.contains(&"Scripts") && titles.contains(&"Notifications"), "{titles:?}");
             let key = |pointer: &str| page.groups.iter().flat_map(|(_, keys)| keys).find(|key| key.pointer() == pointer).unwrap_or_else(|| panic!("no key {pointer}"));
             assert_eq!(key("/tool_calls").choices, ["all", "failed", "none", "zen"]);
             assert!(key("/worktree/startFrom").choices.is_empty());
