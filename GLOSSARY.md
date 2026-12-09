@@ -133,7 +133,7 @@ The `agent serve` process that runs one interactive session, its TUI included; t
 _Avoid_: Daemon, backend
 
 **Client**:
-A terminal attached to a session server: it sends its keys, mouse and size, and shows the frames the server draws.
+A terminal or a window attached to a session server. A terminal sends its keys, mouse and size and shows the frames the server draws; a window asks for `events` (ADR 0006) and shows them as a chat.
 _Avoid_: Frontend, viewer
 
 **Attach**:

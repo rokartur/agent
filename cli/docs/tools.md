@@ -54,6 +54,8 @@ Limits: 10 minutes of the script's own work, its JavaScript and its tool calls, 
 
 "Don't ask again" stores a `Grant` keyed by the request's key (a command prefix, a file, a workflow path) for the session. In `Auto` the reviewer sees the request capped at `REVIEW_DETAIL_CHARS`; a longer call is denied unreviewed, since a cut would hide its tail.
 
+A subagent started from `Ask` or accept edits runs in `Auto` (`subagent::start`): the child has no UI to ask in, so the reviewer model approves its commands, not the user. The parent's prompt to start it says so ("They run commands and edits under the auto-mode reviewer"), so the user agrees to that before it runs. Deny and ask rules and `before_tool` hooks still apply in the child; an ask rule there is denied, as every prompt in a headless run is. A background script never loosens: it refuses to start outside full access and `Auto` (above).
+
 `permissions` in `settings.json` holds rules that outlive the session:
 
 ```json
