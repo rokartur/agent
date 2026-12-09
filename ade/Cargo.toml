@@ -45,6 +45,6 @@ debug = "line-tables-only"
 gpui-fast = { opt-level = 3 }
 gpui-fast-platform = { opt-level = 3 }
 taffy = { opt-level = 3 }
-rustybuzz = { opt-level = 3 }
+harfrust = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
 resvg = { opt-level = 3 }
