@@ -13,6 +13,7 @@ use crate::ui::term::TerminalView;
 /// Written into `DockArea::dump`, so a layout an older build saved can be told apart.
 const LAYOUT_VERSION: usize = 1;
 const RIGHT_WIDTH: Pixels = px(360.);
+const POP_OUT_SIZE: Size<Pixels> = size(px(720.), px(560.));
 const PLACEMENTS: [DockPlacement; 4] = [DockPlacement::Center, DockPlacement::Left, DockPlacement::Right, DockPlacement::Bottom];
 
 pub const CHAT: &str = "Chat";
@@ -104,7 +105,8 @@ pub fn area(chat: Entity<Tab>, diff: Entity<Tab>, files: Entity<Tab>, window: &m
     area
 }
 
-/// Puts a saved layout into `area`, with the window's own `tabs` (chat, diff, files) and the `terminals` in it. A
+/// Puts a saved layout into `area`, with the window's own `tabs` (chat, diff, files) and the `terminals` in it; a tab
+/// the layout lacks goes to its default dock. A
 /// terminal tab whose terminal is not among them, another worktree's or one that ended, is left out. Returns the
 /// terminals the layout has no tab for.
 pub fn restore(area: &Entity<DockArea>, mut state: DockAreaState, tabs: [&Entity<Tab>; 3], terminals: &[Entity<TerminalView>], window: &mut Window, cx: &mut App) -> Vec<Entity<TerminalView>> {
@@ -131,6 +133,12 @@ pub fn restore(area: &Entity<DockArea>, mut state: DockAreaState, tabs: [&Entity
     }
     if let Err(error) = area.update(cx, |area, cx| area.load(state, window, cx)) {
         eprintln!("ade: cannot restore the layout: {error}");
+    }
+    // A layout saved while a tab was popped out has no place for it.
+    for (tab, placement, size) in [(tabs[0], DockPlacement::Center, None), (tabs[1], DockPlacement::Right, Some(RIGHT_WIDTH)), (tabs[2], DockPlacement::Right, Some(RIGHT_WIDTH))] {
+        if area.read(cx).panel(PanelId::from(tab.entity_id())).is_none() {
+            area.update(cx, |area, cx| area.add_panel_view(panel_handle(tab.clone()), placement, size, window, cx));
+        }
     }
     terminals.iter().filter(|view| area.read(cx).panel(PanelId::from(view.entity_id())).is_none()).cloned().collect()
 }
@@ -171,12 +179,8 @@ pub fn reveal(area: &Entity<DockArea>, panel: PanelId, window: &mut Window, cx: 
 /// Shows the tab `by` steps from the shown one, in the group holding focus when it has several tabs, else in the one
 /// holding `fallback`; returns the tab shown before and the one shown now.
 pub fn step(area: &Entity<DockArea>, fallback: PanelId, by: isize, window: &mut Window, cx: &mut App) -> Option<(PanelId, PanelId)> {
+    let focused = focused(area, window, cx);
     let dock = area.read(cx);
-    let focused = PLACEMENTS
-        .into_iter()
-        .filter_map(|placement| dock.layout(placement))
-        .flat_map(|tree| tree.panels().collect::<Vec<_>>())
-        .find(|panel| dock.panel(*panel).is_some_and(|view| view.focus_handle(cx).contains_focused(window, cx)));
     // A lone tab, the chat's most often, has nothing to step to: the keys then step the fallback's group.
     let (panels, active) = focused.and_then(|panel| tabs_of(dock, panel)).filter(|(panels, _)| panels.len() > 1).or_else(|| tabs_of(dock, fallback))?;
     let next = panels[(active as isize + by).rem_euclid(panels.len() as isize) as usize];
@@ -200,6 +204,52 @@ pub fn shown_panels(area: &Entity<DockArea>, cx: &App) -> Vec<PanelId> {
         }
     }
     shown
+}
+
+/// The tab holding focus, when one does.
+pub fn focused(area: &Entity<DockArea>, window: &Window, cx: &App) -> Option<PanelId> {
+    let dock = area.read(cx);
+    PLACEMENTS
+        .into_iter()
+        .filter_map(|placement| dock.layout(placement))
+        .flat_map(|tree| tree.panels().collect::<Vec<_>>())
+        .find(|panel| dock.panel(*panel).is_some_and(|view| view.focus_handle(cx).contains_focused(window, cx)))
+}
+
+/// Moves `panel` out of `main` into a window of its own, entity and state included; closing that window puts it back
+/// in the dock it left.
+// shortcut: it goes back to its dock, not to its old group or index; keep the `NodeId` once splits make that matter.
+pub fn pop_out<P: Panel>(main: &Entity<DockArea>, panel: Entity<P>, title: SharedString, window: &mut Window, cx: &mut App) {
+    let id = PanelId::from(panel.entity_id());
+    let Some(placement) = placement_of(main.read(cx), id) else { return };
+    let size = main.read(cx).dock_size(placement);
+    main.update(cx, |area, cx| area.remove_panel(panel.clone(), window, cx));
+    let (main, home) = (main.clone(), window.window_handle());
+    let options = WindowOptions {
+        titlebar: Some(TitlebarOptions { title: Some(title), ..Default::default() }),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, POP_OUT_SIZE, cx))),
+        ..Default::default()
+    };
+    cx.open_window(options, move |window, cx| {
+        let (area, _) = DockSkin::dock_area("ade-pop-out", None, window, cx);
+        area.update(cx, |area, cx| area.set_center(DockLayout::tabs().panel_view(panel_handle(panel.clone()), cx), window, cx));
+        let popped = area.clone();
+        window.on_window_should_close(cx, move |window, cx| {
+            popped.update(cx, |area, cx| area.remove_panel(panel.clone(), window, cx));
+            let _ = home.update(cx, |_, window, cx| {
+                main.update(cx, |area, cx| area.add_panel_view(panel_handle(panel.clone()), placement, size, window, cx));
+                reveal(&main, id, window, cx);
+            });
+            true
+        });
+        cx.new(|cx| gpui_kit::base::Root::new(area, window, cx))
+    })
+    .detach();
+}
+
+/// The dock holding `panel`; None once it moved to a window of its own.
+pub fn placement_of(area: &DockArea, panel: PanelId) -> Option<DockPlacement> {
+    PLACEMENTS.into_iter().find(|placement| area.layout(*placement).is_some_and(|tree| tree.contains_panel(panel)))
 }
 
 /// The tabs of the group holding `panel`, and the index of the shown one.
