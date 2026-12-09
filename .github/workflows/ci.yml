@@ -126,7 +126,8 @@ jobs:
             echo "::error::--bins and --test '*' miss targets of kind: $kinds"
             exit 1
           fi
-          cargo test --locked --test '*' > "$RUNNER_TEMP/integration.log" 2>&1 &
+          # tests/acp.rs took 30 s on Windows' 4 cores at 4 threads, its tests mostly waiting on the agent processes they drive.
+          cargo test --locked --test '*' -- --test-threads=8 > "$RUNNER_TEMP/integration.log" 2>&1 &
           integration=$!
           units=0; cargo test --locked --bins || units=$?
           status=0; wait "$integration" || status=$?
