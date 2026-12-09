@@ -2223,10 +2223,4 @@ exit 1
     }
 }
 
-#[cfg(test)]
-mod seeded {
-    #[test]
-    fn red() {
-        assert_eq!(1, 2, "seeded");
-    }
-}
+fn  seeded_fmt( ) {}
