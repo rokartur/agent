@@ -101,6 +101,7 @@ struct Drawn {
     working: bool,
     starting: bool,
     has_agent: bool,
+    tui_exited: bool,
     usage: Option<(u64, u64)>,
     cost: Option<f64>,
     last_tokens: Option<Tokens>,
@@ -116,6 +117,7 @@ impl Drawn {
             working: session.working(),
             starting: session.starting_slowly(),
             has_agent: session.has_agent(),
+            tui_exited: session.tui_exited(),
             usage: session.usage,
             cost: session.cost,
             last_tokens: session.last_tokens,
@@ -727,6 +729,9 @@ impl Composer {
         if let Some(error) = &self.speech_error {
             banners.push(arc::Alert::new("dictation-stopped", Tone::Warning, format!("Dictation stopped: {error}")).into_any_element());
         }
+        if self.drawn.tui_exited {
+            banners.push(self.render_tui_exited(cx));
+        }
         if starting {
             banners.push(arc::Alert::new("starting", Tone::Neutral, "Starting the agent").icon(Spinner::new()).into_any_element());
         }
@@ -739,6 +744,24 @@ impl Composer {
             banners.push(arc::Alert::new("agent-update", Tone::Info, text).icon(Icon::new(IconName::RefreshCw).size_4()).action(restart).into_any_element());
         }
         banners
+    }
+
+    /// The agent's TUI exited: Restart starts it again on its agent session, and Resume in chat moves that agent session to
+    /// the agent's chat adapter when it has one on `PATH`.
+    fn render_tui_exited(&self, cx: &mut Context<Composer>) -> AnyElement {
+        let meta = &self.session.read(cx).meta;
+        let chat = crate::agents::terminal::chat_command(&meta.command[1..]).filter(|chat| !meta.agent_session.is_empty() && on_path(&chat[0]));
+        let chat = chat.map(|chat| {
+            arc::button("resume-in-chat", Variant::Secondary, "Resume in chat").on_click(cx.listener(move |this, _, window, cx| {
+                this.agents.update(cx, |agents, cx| agents.set_selected_value(&chat.join(" "), window, cx));
+                this.session.update(cx, |session, cx| session.continue_in(chat.clone(), cx));
+            }))
+        });
+        let restart = arc::button("restart-tui", Variant::Secondary, "Restart").on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.restart_agent(cx))));
+        arc::Alert::new("tui-exited", Tone::Info, "The agent exited in its terminal.")
+            .icon(Icon::new(IconName::SquareTerminal).size_4())
+            .action(h_flex().gap_1().child(restart).children(chat))
+            .into_any_element()
     }
 
     /// The split half of the send button: queue, interrupt, send and move on, send in the background, and the stash.

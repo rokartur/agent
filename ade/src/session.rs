@@ -366,11 +366,12 @@ impl Session {
         }));
     }
 
-    /// A TUI that stops working ends a turn: unread when hidden, and the hibernation clock starts.
+    /// A TUI that stops working ends a turn: unread when hidden, and the hibernation clock starts. A TUI that exits
+    /// redraws the composer's restart banner.
     fn on_tui_activity(&mut self, cx: &mut Context<Session>) {
         let working = self.agent.as_ref().and_then(|agent| agent.tui_working()).unwrap_or(false);
         if working == self.tui_working {
-            return;
+            return cx.notify();
         }
         self.tui_working = working;
         if !working && !self.visible {
@@ -405,6 +406,20 @@ impl Session {
         }
         self.agent_version.clear();
         self.warm(cx);
+    }
+
+    /// The agent ran in its own TUI, and that TUI has exited.
+    pub fn tui_exited(&self) -> bool {
+        self.agent.as_ref().is_some_and(|agent| agent.tui_exited())
+    }
+
+    /// Moves the agent session to `command`, the same agent in another view (its chat adapter or its TUI), in the same
+    /// folder: the running agent ends, and `command` resumes the agent's session by its id.
+    pub fn continue_in(&mut self, command: Vec<String>, cx: &mut Context<Session>) {
+        self.meta.command = command;
+        self.tui_working = false;
+        self.save_meta();
+        self.restart_agent(cx);
     }
 
     pub fn has_agent(&self) -> bool {
@@ -1052,6 +1067,51 @@ mod tests {
         });
         session.update(cx, |session, cx| session.close(cx));
     }
+    #[gpui_kit::test]
+    fn a_claude_code_session_that_exits_in_its_terminal_restarts_and_resumes_in_chat_with_the_same_agent_session(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        cx.executor().allow_parking();
+        let root = std::env::temp_dir().join(format!("ade-continue-in-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // A stand-in `claude` TUI: it writes its arguments, one run a line, and exits.
+        let claude = root.join("claude");
+        let args = root.join("args");
+        std::fs::write(&claude, format!("#!/bin/sh\necho \"$@\" >> '{}'\n", args.display())).unwrap();
+        std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let store = Rc::new(RefCell::new(Store::open(&root.join("store")).unwrap()));
+        let cwd = root.to_string_lossy().into_owned();
+        let meta = Session::new_meta(&cwd, vec!["terminal".into(), claude.to_string_lossy().into_owned()]);
+        let session = cx.new(|cx| Session::open(store, meta, cx).unwrap());
+        let started = |session: &Session| -> Vec<(String, bool)> {
+            let started = session.records.iter().filter_map(|record| match &record.event {
+                Event::Started { agent_session, resumed, .. } => Some((agent_session.clone(), *resumed)),
+                _ => None,
+            });
+            started.collect()
+        };
+
+        session.update(cx, |session, cx| session.warm(cx));
+        wait_until(cx, &session, |session| session.tui_exited());
+        let id = cx.update(|cx| session.read(cx).meta.agent_session.clone());
+        assert!(!id.is_empty(), "the terminal agent named its agent session");
+        session.update(cx, |session, cx| session.restart_agent(cx));
+        wait_until(cx, &session, |session| started(session).len() == 2 && session.tui_exited());
+        let runs = std::fs::read_to_string(&args).unwrap();
+        assert_eq!(runs.lines().collect::<Vec<_>>(), [format!("--session-id {id}"), format!("--session-id {id}")], "the restart keeps the agent session");
+
+        session.update(cx, |session, cx| session.continue_in(crate::fake::command(), cx));
+        session.update(cx, |session, cx| session.send("hi".into(), Vec::new(), cx));
+        wait_until(cx, &session, |session| turns_ended(session) == 1);
+        cx.update(|cx| {
+            let session = session.read(cx);
+            assert_eq!(started(session).last(), Some(&(id.clone(), true)), "the chat resumed the terminal's agent session");
+            assert_eq!(session.meta.cwd, cwd);
+            assert!(session.records.iter().any(|record| matches!(record.event, Event::AgentText { .. })));
+        });
+        session.update(cx, |session, cx| _ = session.close(cx));
+    }
+
     #[gpui_kit::test]
     fn the_first_turn_names_the_branch_of_the_sessions_worktree(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::AppContext as _;

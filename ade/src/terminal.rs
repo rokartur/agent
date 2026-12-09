@@ -225,6 +225,7 @@ pub fn spawn(cwd: &str, name: &str, command: Option<&[String]>, env: &[(String, 
         *reading.exit.lock().unwrap() = Some(status);
         reading.exited.notify_all();
         let _ = reading.changed.0.try_send(());
+        announce(&reading.cwd);
     });
     TERMINALS.lock().unwrap().push(terminal.clone());
     announce(cwd);
@@ -240,7 +241,7 @@ pub fn find(id: &str) -> Option<Arc<Terminal>> {
     TERMINALS.lock().unwrap().iter().find(|terminal| terminal.id == id).cloned()
 }
 
-/// Gets a message after a terminal of the worktree `cwd` starts, is removed or changes its activity; one message stands
+/// Gets a message after a terminal of the worktree `cwd` starts, exits, is removed or changes its activity; one message stands
 /// for any number.
 pub fn watch(cwd: &str) -> async_channel::Receiver<()> {
     let (sender, receiver) = async_channel::bounded(1);

@@ -1,11 +1,13 @@
 //! The `terminal` adapter: any agent CLI in its own TUI, in a terminal of the session's worktree. A command
 //! `["terminal", program, args...]` picks it. The prompt is typed into the TUI; everything else happens there.
 
+use std::hash::{BuildHasher, Hasher};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::event::Tokens;
+use crate::event::{Event, Tokens};
 use crate::terminal::{self, Terminal};
 
 pub struct Tui {
@@ -13,11 +15,50 @@ pub struct Tui {
 }
 
 /// Starts `command` in a terminal named `agent`, so its scrollback comes back when the session's agent starts again.
-pub fn start(command: &[String], cwd: &str) -> Result<Tui, String> {
-    if command.is_empty() {
+/// Claude Code gets the agent session id `resume`, or a new one, so a restart and the chat adapter resume it.
+pub fn start(command: &[String], cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Tui, String> {
+    let Some(program) = command.first() else {
         return Err("The terminal agent command is empty.".into());
+    };
+    if !is_claude(program) {
+        return Ok(Tui { terminal: terminal::spawn(cwd, "agent", Some(command), &[], true)? });
     }
-    Ok(Tui { terminal: terminal::spawn(cwd, "agent", Some(command), &[], true)? })
+    let session = if resume.is_empty() { new_uuid() } else { resume.to_string() };
+    // `--resume` refuses an id Claude Code has no transcript for: one whose TUI exited before its first prompt.
+    let resumed = claude_transcript(&session).is_some_and(|transcript| transcript.is_file());
+    let mut argv = command.to_vec();
+    argv.extend([if resumed { "--resume" } else { "--session-id" }.to_string(), session.clone()]);
+    let tui = Tui { terminal: terminal::spawn(cwd, "agent", Some(&argv), &[], true)? };
+    let _ = events.try_send(Event::Started { agent_session: session, resumed, version: String::new() });
+    Ok(tui)
+}
+
+/// The chat command that resumes this TUI's agent session: Claude Code's ACP bridge for Claude Code.
+pub fn chat_command(command: &[String]) -> Option<Vec<String>> {
+    command.first().filter(|program| is_claude(program)).map(|_| vec!["claude-agent-acp".to_string()])
+}
+
+fn is_claude(program: &str) -> bool {
+    Path::new(program).file_name().is_some_and(|name| name == "claude")
+}
+
+/// Where Claude Code keeps the transcript of session `id`, under any project folder.
+fn claude_transcript(id: &str) -> Option<PathBuf> {
+    let config = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".claude")))?;
+    let file = format!("{id}.jsonl");
+    std::fs::read_dir(config.join("projects")).ok()?.flatten().map(|project| project.path().join(&file)).find(|path| path.is_file())
+}
+
+/// A random version 4 UUID, the form `--session-id` takes. Each `RandomState` is keyed anew.
+fn new_uuid() -> String {
+    let mut bytes = [0u8; 16];
+    for half in bytes.chunks_mut(8) {
+        half.copy_from_slice(&std::collections::hash_map::RandomState::new().build_hasher().finish().to_le_bytes());
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
 }
 
 impl Tui {
@@ -35,8 +76,13 @@ impl Tui {
         self.terminal.write(b"\x1b");
     }
 
+    /// An exited TUI does not work, whatever its last hook said.
     pub fn working(&self) -> bool {
-        self.terminal.activity() == terminal::Activity::Working
+        !self.exited() && self.terminal.activity() == terminal::Activity::Working
+    }
+
+    pub fn exited(&self) -> bool {
+        self.terminal.exit_status().is_some()
     }
 
     /// Ends the TUI; its scrollback stays on disk for the next start. The SIGHUP goes out before this returns, so the
@@ -44,5 +90,26 @@ impl Tui {
     pub fn close(&self) -> std::thread::JoinHandle<()> {
         self.terminal.remove(false);
         std::thread::spawn(|| {})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_uuid_has_the_version_4_form_and_differs_each_time() {
+        let (one, two) = (new_uuid(), new_uuid());
+        assert_ne!(one, two);
+        let groups: Vec<usize> = one.split('-').map(str::len).collect();
+        assert_eq!(groups, [8, 4, 4, 4, 12], "{one}");
+        assert_eq!(&one[14..15], "4", "{one}");
+        assert!(["8", "9", "a", "b"].contains(&&one[19..20]), "{one}");
+    }
+
+    #[test]
+    fn only_claude_code_has_a_chat_command() {
+        assert_eq!(chat_command(&["/opt/bin/claude".into(), "--model".into(), "opus".into()]), Some(vec!["claude-agent-acp".to_string()]));
+        assert_eq!(chat_command(&["codex".into()]), None);
     }
 }
