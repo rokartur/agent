@@ -1,6 +1,7 @@
 pub mod arc;
 pub mod composer;
 pub mod diff;
+pub mod dock;
 pub mod files;
 pub mod ghostty;
 pub mod icons;
