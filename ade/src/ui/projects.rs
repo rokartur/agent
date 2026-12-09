@@ -73,18 +73,6 @@ impl ProjectsPage {
         page
     }
 
-    /// Every project: the added ones and those with sessions, the scratch folder left out, by name.
-    fn paths(&self) -> Vec<String> {
-        let store = self.store.borrow();
-        let scratch = crate::workspace::scratch_root(&store.root).to_string_lossy().into_owned();
-        let mut paths: Vec<String> = store.projects().into_iter().map(|project| project.path).collect();
-        paths.extend(store.sessions().into_iter().map(|meta| meta.project().to_string()));
-        paths.retain(|path| *path != scratch && !path.is_empty());
-        paths.sort_by_key(|path| (name_of(path).to_lowercase(), path.clone()));
-        paths.dedup();
-        paths
-    }
-
     /// Adds the folder as a project, listed in the sidebar with no session, and shows its settings.
     pub fn add_project(&mut self, path: String, window: &mut Window, cx: &mut Context<ProjectsPage>) {
         if self.store.borrow().project(&path).is_none() {
@@ -181,6 +169,17 @@ impl ProjectsPage {
     }
 }
 
+/// Every project as (name, path): the added ones and those with sessions, the scratch folder left out, by folder name.
+pub fn named(store: &Store) -> Vec<(String, String)> {
+    let scratch = crate::workspace::scratch_root(&store.root).to_string_lossy().into_owned();
+    let mut paths: Vec<String> = store.projects().into_iter().map(|project| project.path).collect();
+    paths.extend(store.sessions().into_iter().map(|meta| meta.project().to_string()));
+    paths.retain(|path| *path != scratch && !path.is_empty());
+    paths.sort_by_key(|path| (name_of(path).to_lowercase(), path.clone()));
+    paths.dedup();
+    paths.into_iter().map(|path| (store.project(&path).map(|project| project.name).filter(|name| !name.is_empty()).unwrap_or_else(|| name_of(&path)), path)).collect()
+}
+
 /// The last part of a project's path.
 pub fn name_of(path: &str) -> String {
     path.rsplit('/').find(|part| !part.is_empty()).unwrap_or("/").to_string()
@@ -226,10 +225,7 @@ fn set_override(settings: &mut Value, path: &[&str], value: Option<Value>) {
 impl Render for ProjectsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<ProjectsPage>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let named: Vec<(String, String)> = {
-            let store = self.store.borrow();
-            self.paths().into_iter().map(|path| (store.project(&path).map(|project| project.name).filter(|name| !name.is_empty()).unwrap_or_else(|| name_of(&path)), path)).collect()
-        };
+        let named = named(&self.store.borrow());
         let rows = named.into_iter().map(|(name, path)| {
             let selected = self.selected.as_deref() == Some(path.as_str());
             let pick = path.clone();

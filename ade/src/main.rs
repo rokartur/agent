@@ -821,7 +821,21 @@ impl Render for Ade {
             let no_project = self.project == ui::projects::NO_PROJECT;
             let heading = if no_project { "What should we work on?".to_string() } else { format!("What should we build in {}?", self.project) };
             let subtitle = if no_project {
-                div().text_sm().child(ui::projects::NO_PROJECT).into_any_element()
+                let (ade, store) = (cx.entity().downgrade(), self.store.clone());
+                arc::button("pick-project", Variant::Ghost, ui::projects::NO_PROJECT)
+                    .dropdown_menu(move |mut menu, _, _| {
+                        for (name, path) in ui::projects::named(&store.borrow()) {
+                            let ade = ade.clone();
+                            menu = menu.item(PopupMenuItem::new(name).on_click(move |_, window, cx| {
+                                let _ = ade.update(cx, |ade, cx| {
+                                    let command = ade.session.read(cx).meta.command.clone();
+                                    ade.new_in(&path, command, window, cx);
+                                });
+                            }));
+                        }
+                        menu
+                    })
+                    .into_any_element()
             } else {
                 arc::button("without-project", Variant::Ghost, "or start without a project")
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -1537,6 +1551,33 @@ mod tests {
         })
         .unwrap();
         cx.update_window(window.into(), |_, _, cx| assert!(!ade.read(cx).fresh)).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn no_project_opens_a_menu_of_projects_and_a_pick_starts_a_session_there(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-pick-project-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let project = root.join("app").to_string_lossy().into_owned();
+        store.borrow_mut().save_project(crate::store::Project { path: project.clone(), ..Default::default() }).unwrap();
+        let mut meta = Session::new_meta(&root.join("scratch/s1").to_string_lossy(), vec!["/nonexistent/agent".into()]);
+        meta.project = crate::workspace::scratch_root(&root).to_string_lossy().into_owned();
+        let mut ade = None;
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), meta.clone(), false, None, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let ade = ade.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("pick-project", cx);
+            window.press("down", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, _, cx| assert_eq!(ade.read(cx).session.read(cx).meta.project(), project)).unwrap();
     }
 
     fn open_ade(name: &str, cx: &mut TestAppContext) -> (Rc<RefCell<Store>>, gpui_kit::Entity<Ade>, gpui_kit::AnyWindowHandle) {
