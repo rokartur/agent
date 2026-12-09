@@ -162,10 +162,6 @@ impl EventEmitter<ComposerEvent> for Composer {}
 
 actions!(composer, [SendInBackground]);
 
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("cmd-alt-enter", SendInBackground, Some("Composer"))]);
-}
-
 #[derive(Clone)]
 struct Pick {
     value: String,

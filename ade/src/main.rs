@@ -1,6 +1,7 @@
 mod agents;
 mod event;
 mod fake;
+mod keys;
 mod link;
 mod review;
 mod session;
@@ -41,6 +42,7 @@ use crate::ui::workspace::WorkspacePickers;
 /// The right panel's tabs; the others come with their milestones.
 const DIFF_TAB: usize = 0;
 const FILES_TAB: usize = 1;
+const TABS: usize = 2;
 const BENCH_FRAMES: usize = 500;
 // About three screens of thread text, so the frame bench lays out more than empty panes.
 const BENCH_ROWS: usize = 200;
@@ -56,7 +58,7 @@ const BENCH_IDLE: Duration = Duration::from_secs(10);
 /// The kit fades streamed text in over 10 s after its last chunk, redrawing the thread while it does.
 const BENCH_SETTLE: Duration = Duration::from_secs(12);
 
-actions!(ade, [Quit, NewSession, PickAgent, PickModel, PickEffort, PickMode, PickWorkspace, PickBranch, ToggleSidebar, TogglePanel]);
+actions!(ade, [Quit, NewSession, PickAgent, PickModel, PickEffort, PickMode, PickWorkspace, PickBranch, ToggleSidebar, TogglePanel, NextTab, PreviousTab, PreviousRecentTab]);
 
 #[derive(Clone, Copy)]
 enum Bench {
@@ -79,6 +81,8 @@ struct Ade {
     files: Entity<FilesView>,
     /// The right panel's tab: `DIFF_TAB` or `FILES_TAB`.
     tab: usize,
+    /// The tab shown before `tab`, for `PreviousRecentTab`.
+    recent_tab: usize,
     workspace: Entity<WorkspacePickers>,
     /// The projects page, shown in place of the thread while open.
     projects: Option<(Entity<ProjectsPage>, Subscription)>,
@@ -143,6 +147,7 @@ impl Ade {
             diff,
             files,
             tab: DIFF_TAB,
+            recent_tab: FILES_TAB,
             workspace,
             projects: None,
             terminals,
@@ -613,7 +618,11 @@ impl Ade {
 
     /// Shows the right panel's tab `tab`; the files are read again when their tab opens.
     fn select_tab(&mut self, tab: usize, cx: &mut Context<Ade>) {
+        if tab != self.tab {
+            self.recent_tab = self.tab;
+        }
         self.tab = tab;
+        self.show_panel = true;
         if tab == FILES_TAB {
             self.files.update(cx, |files, cx| files.refresh(cx));
         }
@@ -901,6 +910,9 @@ impl Render for Ade {
             .on_action(cx.listener(|this, _: &NewSession, window, cx| this.new_session(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &TogglePanel, _, cx| this.toggle_panel(cx)))
+            .on_action(cx.listener(|this, _: &NextTab, _, cx| this.select_tab((this.tab + 1) % TABS, cx)))
+            .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.select_tab((this.tab + TABS - 1) % TABS, cx)))
+            .on_action(cx.listener(|this, _: &PreviousRecentTab, _, cx| this.select_tab(this.recent_tab, cx)))
             .on_action(cx.listener(|this, _: &FindInThread, window, cx| this.thread.update(cx, |thread, cx| thread.open_find(window, cx))))
             .on_action(cx.listener(|this, action: &OpenDiff, _, cx| {
                 this.show_panel = true;
@@ -938,21 +950,10 @@ fn quit_overlay(start: Instant, cx: &App) -> impl IntoElement + use<> {
     div().id("quit-hold").test_support().absolute().inset_0().flex().items_center().justify_center().child(card.child("Agents are working. Keep holding Cmd-Q to quit.").child(bar))
 }
 
-/// The window's keys. ADE has no menu bar, so cmd-q is a binding; quitting runs the `on_app_quit` that closes sessions.
-fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-n", NewSession, None),
-        KeyBinding::new("cmd-b", ToggleSidebar, None),
-        KeyBinding::new("cmd-alt-b", TogglePanel, None),
-        KeyBinding::new("cmd-f", FindInThread, None),
-        KeyBinding::new("cmd-shift-a", PickAgent, None),
-        KeyBinding::new("cmd-shift-m", PickModel, None),
-        KeyBinding::new("cmd-shift-e", PickEffort, None),
-        KeyBinding::new("cmd-shift-x", PickMode, None),
-        KeyBinding::new("cmd-shift-g", PickWorkspace, None),
-        KeyBinding::new("cmd-shift-b", PickBranch, None),
-    ]);
+/// The app's keys, `keys::COMMANDS` under `overrides`. ADE has no menu bar, so cmd-q is a binding; quitting runs the
+/// `on_app_quit` that closes sessions.
+fn bind_keys(overrides: &keys::Overrides, cx: &mut App) {
+    keys::bind(overrides, cx);
     cx.on_action(|_: &Quit, cx| cx.quit());
 }
 
@@ -1185,9 +1186,8 @@ fn main() {
             let app = objc2_app_kit::NSApplication::sharedApplication(objc2_foundation::MainThreadMarker::new().expect("gpui runs on the main thread"));
             unsafe { app.setApplicationIconImage(Some(&icon)) };
         }
-        ui::term::init(&root, cx);
-        bind_keys(cx);
-        ui::composer::bind_keys(cx);
+        ui::term::init(&root);
+        bind_keys(&keys::read(&root), cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let options = WindowOptions {
             // 14 + a 16 pt button + 14 centers the traffic lights in the 44 pt title bar.
@@ -2223,7 +2223,7 @@ done
             cx.run_until_parked();
             ade.read_with(cx, |ade, cx| ade.workspace.read(cx).place(&mut Session::new_meta(&project, Vec::new()), &root, cx).is_some())
         });
-        cx.update(super::bind_keys);
+        cx.update(|cx| super::bind_keys(&Default::default(), cx));
         for (keys, branch) in [("cmd-shift-g", false), ("cmd-shift-b", true)] {
             cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
             cx.simulate_keystrokes(window, keys);
@@ -2392,7 +2392,7 @@ exit 1
     #[gpui_kit::test]
     fn cmd_q_while_a_turn_runs_holds_under_an_overlay_and_a_release_lets_go(cx: &mut TestAppContext) {
         let (store, ade, window) = open_ade("quit-hold", cx);
-        cx.update(super::bind_keys);
+        cx.update(|cx| super::bind_keys(&Default::default(), cx));
         store.borrow_mut().set_running("busy", true);
         cx.update_window(window, |_, window, cx| {
             let input = ade.read(cx).composer.read(cx).input.clone();
@@ -2421,7 +2421,7 @@ exit 1
     fn cmd_q_quits(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
-            super::bind_keys(cx);
+            super::bind_keys(&Default::default(), cx);
         });
         let window = cx.add_empty_window();
         window.update(|window, cx| {
@@ -2429,6 +2429,59 @@ exit 1
             assert_eq!(binding.keystrokes()[0].unparse(cx.platform_info().os), "cmd-q");
             assert!(window.is_action_available(&super::Quit, cx), "something handles Quit");
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_command_rebound_in_keybindings_json_runs_on_the_new_key_and_not_the_old(cx: &mut TestAppContext) {
+        let (store, ade, window) = open_ade("ade-m7-rebind", cx);
+        let root = store.borrow().root.clone();
+        std::fs::write(root.join(crate::keys::FILE), r#"{"ade::ToggleSidebar": "cmd-shift-s"}"#).unwrap();
+        cx.update(|cx| super::bind_keys(&crate::keys::read(&root), cx));
+        cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.simulate_keystrokes(window, "cmd-b");
+        assert!(ade.read_with(cx, |ade, _| ade.show_sidebar), "the old key still toggles the sidebar");
+        cx.simulate_keystrokes(window, "cmd-shift-s");
+        assert!(!ade.read_with(cx, |ade, _| ade.show_sidebar), "the new key does not toggle the sidebar");
+    }
+
+    #[gpui_kit::test]
+    fn a_binding_written_while_running_moves_the_command_to_the_new_key_and_null_unassigns_it(cx: &mut TestAppContext) {
+        let (store, ade, window) = open_ade("ade-m7-write-binding", cx);
+        let root = store.borrow().root.clone();
+        cx.update(|cx| super::bind_keys(&Default::default(), cx));
+        cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+        let sidebar_after = |keys: &str, cx: &mut TestAppContext| {
+            ade.update(cx, |ade, _| ade.show_sidebar = true);
+            cx.simulate_keystrokes(window, keys);
+            ade.read_with(cx, |ade, _| ade.show_sidebar)
+        };
+        cx.update(|cx| crate::keys::write_binding(&root, "ade::ToggleSidebar", Some("cmd-shift-s"), cx)).unwrap();
+        assert!(sidebar_after("cmd-b", cx), "the old key still toggles the sidebar");
+        assert!(!sidebar_after("cmd-shift-s", cx), "the new key does not toggle the sidebar");
+        assert_eq!(crate::keys::read(&root).get("ade::ToggleSidebar"), Some(&Some("cmd-shift-s".to_string())));
+        cx.update(|cx| crate::keys::write_binding(&root, "ade::ToggleSidebar", None, cx)).unwrap();
+        assert!(sidebar_after("cmd-shift-s", cx), "an unassigned command still runs on its last key");
+        assert_eq!(crate::keys::read(&root).get("ade::ToggleSidebar"), Some(&None));
+        cx.update(|cx| crate::keys::write_binding(&root, "ade::ToggleSidebar", Some("cmd-b"), cx)).unwrap();
+        assert!(!sidebar_after("cmd-b", cx), "the default key, bound again, does not toggle the sidebar");
+        assert!(crate::keys::read(&root).is_empty(), "a binding back to the default stays in the file");
+    }
+
+    #[gpui_kit::test]
+    fn the_tab_commands_step_through_the_panel_tabs_and_back_to_the_recent_one(cx: &mut TestAppContext) {
+        let (_, ade, window) = open_ade("ade-m7-tabs", cx);
+        let tab_after = |action: Box<dyn gpui_kit::Action>, cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.dispatch_action(action, cx);
+            })
+            .unwrap();
+            ade.read_with(cx, |ade, _| ade.tab)
+        };
+        assert_eq!(tab_after(Box::new(super::NextTab), cx), super::FILES_TAB);
+        assert_eq!(tab_after(Box::new(super::PreviousRecentTab), cx), super::DIFF_TAB);
+        assert_eq!(tab_after(Box::new(super::PreviousRecentTab), cx), super::FILES_TAB);
+        assert_eq!(tab_after(Box::new(super::PreviousTab), cx), super::DIFF_TAB);
     }
 
     #[gpui_kit::test]
