@@ -102,7 +102,8 @@ impl Palette {
         cx.notify();
     }
 
-    fn chips(&self, rows: &[Row], cx: &mut Context<Palette>) -> Div {
+    /// None when no category has two values to choose between.
+    fn chips(&self, rows: &[Row], cx: &mut Context<Palette>) -> Option<Div> {
         let mut statuses: Vec<Status> = rows.iter().map(|row| row.status).collect();
         statuses.sort();
         statuses.dedup();
@@ -141,7 +142,7 @@ impl Palette {
                 })));
             }
         }
-        h_flex().flex_wrap().gap_1().px_2().pt_2().children(chips)
+        (!chips.is_empty()).then(|| h_flex().flex_wrap().gap_1().px_2().pt_2().children(chips))
     }
 
     fn command_groups(&self, rows: Vec<Row>) -> Vec<CommandGroup> {
@@ -167,7 +168,7 @@ impl Render for Palette {
         let root = self.store.borrow().root.clone();
         let all: Vec<Row> = self.sidebar.read(cx).rows().into_iter().map(|(meta, status)| Row::new(meta, status, &root)).collect();
         let jump = self.kind == Kind::Jump;
-        let chips = jump.then(|| self.chips(&all, cx));
+        let chips = if jump { self.chips(&all, cx) } else { None };
         let filter = &self.filter;
         let rows: Vec<Row> = all
             .into_iter()
