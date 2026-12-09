@@ -1184,14 +1184,14 @@ fn run_bench(bench: Bench, ade: Entity<Ade>, window: &mut Window, cx: &mut App) 
             for session in &sessions {
                 session.update(cx, |session, cx| session.send("go".into(), Vec::new(), cx));
             }
-            return measure_streams(sessions, Vec::new(), usage().0, window, cx);
+            return measure_streams(sessions, Vec::new(), (usage().0, cycles()), window, cx);
         }
     }
     cx.quit();
 }
 
 /// One frame of the stream bench: drawn as retention leaves it, so only what the streams notified renders.
-fn measure_streams(sessions: Vec<Entity<Session>>, mut frames: Vec<Duration>, cpu_at_start: f64, window: &mut Window, cx: &mut App) {
+fn measure_streams(sessions: Vec<Entity<Session>>, mut frames: Vec<Duration>, at_start: (f64, u64), window: &mut Window, cx: &mut App) {
     let done = sessions.iter().all(|session| {
         let session = session.read(cx);
         !session.working() && session.records.iter().any(|record| matches!(record.event, Event::TurnEnd { .. }))
@@ -1200,13 +1200,14 @@ fn measure_streams(sessions: Vec<Entity<Session>>, mut frames: Vec<Duration>, cp
         let started = Instant::now();
         window.draw(cx).clear(cx);
         frames.push(started.elapsed());
-        return window.on_next_frame(move |window, cx| measure_streams(sessions, frames, cpu_at_start, window, cx));
+        return window.on_next_frame(move |window, cx| measure_streams(sessions, frames, at_start, window, cx));
     }
     let events: usize = sessions.iter().map(|session| session.read(cx).records.len()).sum();
     println!(
-        "{} frames over {events} events, {:.2} s CPU: p50 {:.3} ms, p95 {:.3} ms, max {:.3} ms; peak RSS {:.1} MB",
+        "{} frames over {events} events, {:.2} s CPU, {:.2} G cycles: p50 {:.3} ms, p95 {:.3} ms, max {:.3} ms; peak RSS {:.1} MB",
         frames.len(),
-        usage().0 - cpu_at_start,
+        usage().0 - at_start.0,
+        (cycles() - at_start.1) as f64 / 1e9,
         percentile(&mut frames, 50),
         percentile(&mut frames, 95),
         percentile(&mut frames, 100),
@@ -1244,6 +1245,21 @@ fn usage() -> (f64, u64) {
     // macOS reports ru_maxrss in bytes, Linux in kilobytes.
     let rss = if cfg!(target_os = "macos") { usage.ru_maxrss as u64 } else { usage.ru_maxrss as u64 * 1024 };
     (seconds(usage.ru_utime) + seconds(usage.ru_stime), rss)
+}
+
+/// The process's CPU cycles so far. CPU seconds move with the P cores' clock, which follows their load: the stream
+/// bench on 13cf9c3 took 3.6 s CPU for 5.7 G cycles, on 118f9be 2.5 s for 6.7 G.
+#[cfg(target_os = "macos")]
+fn cycles() -> u64 {
+    let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+    let buffer = (&mut info as *mut libc::rusage_info_v4).cast();
+    assert_eq!(unsafe { libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V4, buffer) }, 0, "proc_pid_rusage failed");
+    info.ri_cycles
+}
+
+#[cfg(not(target_os = "macos"))]
+fn cycles() -> u64 {
+    unimplemented!("--bench-streams reads CPU cycles through proc_pid_rusage, macOS only")
 }
 
 fn percentile(frames: &mut [Duration], p: usize) -> f64 {
