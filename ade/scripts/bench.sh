@@ -39,6 +39,7 @@ bench() {
     "${ade[@]}" --bench-streams >"$work/streams"
     line=$(head -1 "$work/streams")
     record "$name" stream_cpu_s "$(sed -E 's/.* ([0-9.]+) s CPU.*/\1/' <<<"$line")"
+    record "$name" stream_gcycles "$(sed -nE 's/.* ([0-9.]+) G cycles.*/\1/p' <<<"$line")"
     record "$name" stream_p95_ms "$(sed -E 's/.*p95 ([0-9.]+) ms.*/\1/' <<<"$line")"
     record "$name" stream_rss_mb "$(sed -E 's/.*peak RSS ([0-9.]+) MB.*/\1/' <<<"$line")"
     record "$name" idle_cpu_s "$(sed -nE 's/^idle: ([0-9.]+) s.*/\1/p' "$work/streams")"
@@ -62,7 +63,7 @@ done
 
 echo "A = $1 ${ADE_BENCH_ENV_A:-}, B = $2 ${ADE_BENCH_ENV_B:-}, $rounds rounds, load $(sysctl -n vm.loadavg)"
 printf '%-14s %10s %10s %10s %10s\n' metric "A median" "B median" "A range" "B range"
-for metric in start_ms frame_p95_ms stream_cpu_s stream_p95_ms stream_rss_mb idle_cpu_s hidden_cpu_s; do
+for metric in start_ms frame_p95_ms stream_cpu_s stream_gcycles stream_p95_ms stream_rss_mb idle_cpu_s hidden_cpu_s; do
     stats() {
         awk -v n="$1" -v m="$metric" '$1 == n && $2 == m { print $3 }' "$work/results" | sort -n |
             awk '{ v[NR] = $1 } END { printf "%s %s-%s", (NR % 2 ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2), v[1], v[NR] }'
