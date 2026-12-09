@@ -18,7 +18,7 @@ pub enum Agent {
 /// Starts `command` in `cwd`, resuming the agent's own session `resume` when it is not empty.
 pub async fn start(command: &[String], cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Agent, String> {
     if let Some(("terminal", tui)) = command.split_first().map(|(first, rest)| (first.as_str(), rest)) {
-        return terminal::start(tui, cwd).map(Agent::Terminal);
+        return terminal::start(tui, cwd, resume, events).map(Agent::Terminal);
     }
     if speaks_codex(command) {
         return codex::start(command, cwd, resume, events).await.map(Agent::Codex);
@@ -78,6 +78,11 @@ impl Agent {
             Agent::Acp(_) | Agent::Codex(_) => None,
             Agent::Terminal(tui) => Some(tui.working()),
         }
+    }
+
+    /// Whether the agent runs in its own TUI and that TUI has exited.
+    pub fn tui_exited(&self) -> bool {
+        matches!(self, Agent::Terminal(tui) if tui.exited())
     }
 
     #[cfg(test)]
