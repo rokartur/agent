@@ -677,7 +677,7 @@ impl DiffPane {
                         .tooltip(format!("Merge the branch into {target}, then remove the worktree"))
                         .on_click(cx.listener(|this, _, window, cx| this.merge(window, cx))),
                 )
-                .child(arc::button("diff-discard", Variant::Danger, "Discard").disabled(!idle).on_click(cx.listener(|this, _, window, cx| this.discard(false, window, cx))))
+                .child(arc::danger_button("diff-discard", "Discard", cx).disabled(!idle).on_click(cx.listener(|this, _, window, cx| this.discard(false, window, cx))))
             })
     }
 
@@ -795,7 +795,7 @@ impl DiffPane {
             })
             .when(self.offer_force && !protected, |this| {
                 this.child(
-                    arc::button("diff-force-push", Variant::Danger, "Force push")
+                    arc::danger_button("diff-force-push", "Force push", cx)
                         .disabled(!idle)
                         .tooltip("Replace the remote branch, unless it moved since the last fetch")
                         .on_click(cx.listener(|this, _, window, cx| this.run(|worktree, _| workspace::push(worktree, true).map(|()| Done::Pushed), window, cx))),
