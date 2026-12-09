@@ -234,8 +234,7 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
         }
         "session/set_mode" => {
             known_session(params, session_id)?;
-            *agent.permission_mode.lock().unwrap() = mode_by_id(params["modeId"].as_str().unwrap_or_default())?;
-            agent.save_session_config().map_err(|error| (INTERNAL_ERROR, error))?;
+            set_mode(agent, params["modeId"].as_str().unwrap_or_default())?;
             Ok(json!({}))
         }
         "session/set_config_option" => {
@@ -247,8 +246,7 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
                 return Err((INVALID_PARAMS, format!("{} cannot be {value}.", option["name"].as_str().unwrap_or_default())));
             }
             if option["id"] == "mode" {
-                *agent.permission_mode.lock().unwrap() = mode_by_id(value)?;
-                agent.save_session_config().map_err(|error| (INTERNAL_ERROR, error))?;
+                set_mode(agent, value)?;
                 return Ok(json!({"configOptions": config_options(agent)}));
             }
             let mut settings = crate::settings::load_in(&agent.home, &agent.cwd, false).map_err(|error| (INTERNAL_ERROR, error))?;
@@ -275,6 +273,7 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
                 return Ok(json!({"stopReason": "cancelled"}));
             }
             agent.images.extend(images);
+            let mode_before = current_mode(agent);
             // Only the TUI's sessions name themselves, and an editor lists its sessions by title.
             if agent.history.messages.is_empty() {
                 agent.start_naming(&text);
@@ -344,6 +343,11 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
                     result = agent.prompt(&format!("Implement this plan:\n\n{plan}"), &mut on_event);
                 }
             }
+            // The turn can leave plan mode: the plan was approved, or the model exited it.
+            let mode = current_mode(agent);
+            if mode != mode_before {
+                send(&json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": {"sessionUpdate": "current_mode_update", "currentModeId": mode}}}));
+            }
             let stop_reason = turn.stop_reason(cancelled.load(Ordering::Relaxed));
             // The ACP spec wants `cancelled`, not an error, for a turn the client cancelled.
             if stop_reason != "cancelled" {
@@ -390,10 +394,44 @@ fn known_session(params: &Value, session_id: &str) -> Result<(), (i64, String)> 
     Ok(())
 }
 
-/// Permission modes as ACP session modes.
+/// Permission modes and plan mode as ACP session modes.
 fn modes(agent: &Agent) -> Value {
-    let available: Vec<Value> = MODES.iter().map(|mode| json!({"id": mode_id(*mode), "name": mode.label(), "description": mode.description()})).collect();
-    json!({"currentModeId": mode_id(*agent.permission_mode.lock().unwrap()), "availableModes": available})
+    let available: Vec<Value> = mode_choices().into_iter().map(|(id, name, description)| json!({"id": id, "name": name, "description": description})).collect();
+    json!({"currentModeId": current_mode(agent), "availableModes": available})
+}
+
+/// ACP's mode picker holds one value, so plan mode is one more choice next to the permission modes.
+const PLAN_MODE: &str = "plan";
+
+fn mode_choices() -> Vec<(String, &'static str, &'static str)> {
+    let mut choices: Vec<_> = MODES.iter().map(|mode| (mode_id(*mode), mode.label(), mode.description())).collect();
+    choices.push((PLAN_MODE.into(), "plan", "explore and propose a plan before changing anything"));
+    choices
+}
+
+fn current_mode(agent: &Agent) -> String {
+    if *agent.plan.lock().unwrap() == Plan::Off { mode_id(*agent.permission_mode.lock().unwrap()) } else { PLAN_MODE.into() }
+}
+
+/// `plan` turns plan mode on and keeps the permission mode; a permission mode sets it and leaves plan mode.
+fn set_mode(agent: &mut Agent, value: &str) -> Result<(), (i64, String)> {
+    let planning = value == PLAN_MODE;
+    if !planning {
+        *agent.permission_mode.lock().unwrap() = mode_by_id(value)?;
+    }
+    let plan = agent.plan.lock().unwrap().clone();
+    let wanted = if !planning {
+        Plan::Off
+    } else if plan == Plan::Off {
+        Plan::Drafting
+    } else {
+        plan.clone()
+    };
+    if wanted != plan {
+        *agent.plan.lock().unwrap() = wanted;
+        agent.save_plan().map_err(|error| (INTERNAL_ERROR, error))?;
+    }
+    agent.save_session_config().map_err(|error| (INTERNAL_ERROR, error))
 }
 
 fn mode_id(mode: Mode) -> String {
@@ -411,9 +449,9 @@ fn config_options(agent: &Agent) -> Vec<Value> {
     let models: Vec<Value> =
         catalog.iter().filter(|model| usable(model) || model.id == agent.model).map(|model| json!({"value": model.id, "name": model.name, "description": model.provider})).collect();
     let efforts: Vec<Value> = THINKING_LEVELS.iter().map(|level| json!({"value": level, "name": level})).collect();
-    let modes: Vec<Value> = MODES.iter().map(|mode| json!({"value": mode_id(*mode), "name": mode.label(), "description": mode.description()})).collect();
+    let modes: Vec<Value> = mode_choices().into_iter().map(|(value, name, description)| json!({"value": value, "name": name, "description": description})).collect();
     vec![
-        json!({"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": mode_id(*agent.permission_mode.lock().unwrap()), "options": modes}),
+        json!({"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": current_mode(agent), "options": modes}),
         json!({"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": agent.model, "options": models}),
         json!({"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": agent.effort, "options": efforts}),
     ]

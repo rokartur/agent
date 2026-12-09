@@ -74,6 +74,7 @@ Flags:
   --auto                      Let a reviewer model approve tool calls
   --full-access, --yolo       Run every tool call without asking
   --ask                       Ask before commands, file edits, URL fetches, subagents, MCP and plugin tools
+  --accept-edits              Run edits in the workspace, ask before everything else
   --parent <id>               Run as a subagent of that session: linked to it, no Agent, Task*, web, AskUserQuestion, plan or worktree tools;
                               with --headless, stdin takes the task and later messages as JSON string lines
   --explore                   With --parent: only read and rg, no modes prompt
@@ -419,6 +420,7 @@ fn parse_args(args: Vec<String>) -> Result<Options, String> {
             "--auto" => options.permission_mode = Some(Mode::Auto),
             "--full-access" | "--yolo" => options.permission_mode = Some(Mode::FullAccess),
             "--ask" => options.permission_mode = Some(Mode::Ask),
+            "--accept-edits" => options.permission_mode = Some(Mode::AcceptEdits),
             "-h" | "--help" => {
                 println!("{}", help(std::io::stdout().is_terminal()));
                 std::process::exit(0);
