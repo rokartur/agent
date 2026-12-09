@@ -9,7 +9,6 @@ use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::button::Button;
 use gpui_kit::component::dock::{BasePanel, DockArea, DockAreaState, DockPlacement, Panel, PanelEvent, PanelId, PanelInfo, PanelState, TabGroup, panel_handle};
 use gpui_kit::component::hover_card::HoverCard;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -44,7 +43,17 @@ const ECHO_WAIT: Duration = Duration::from_millis(2);
 const DRAWER_HEIGHT: Pixels = px(280.);
 const FONT_SIZE: f32 = 13.;
 
-actions!(terminal, [CopySelection, PasteClipboard, SelectAll, Find, FindPrevious, CloseFind, PageUp, PageDown, ScrollTop, ScrollBottom, SendTab, SendBackTab, ToggleTerminal, FloatTerminal]);
+actions!(
+    terminal,
+    [CopySelection, PasteClipboard, SelectAll, Find, FindPrevious, CloseFind, PageUp, PageDown, ScrollTop, ScrollBottom, SendTab, SendBackTab, ToggleTerminal, FloatTerminal, NewTerminal]
+);
+
+/// Runs the project script `name` in a terminal of its own.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = terminal, no_json)]
+pub struct RunScript {
+    pub name: SharedString,
+}
 
 /// Starts the terminal module under `root`; its keys are in `keys::COMMANDS`.
 pub fn init(root: &Path) {
@@ -684,12 +693,17 @@ impl Render for TerminalView {
                 .child(div().text_xs().text_color(theme.muted_foreground).child(find.status.clone()))
                 .child(arc::icon_button("find-close", Variant::Ghost, IconName::Close, "Close find").on_click(cx.listener(|this, _, window, cx| this.close_find(&CloseFind, window, cx))))
         });
+        let subtitle = self.terminals.upgrade().map(|terminals| {
+            let terminals = terminals.read(cx);
+            dock::subtitle(&self.terminal.id, &terminals.cwd, terminals.branch.as_deref(), cx)
+        });
         v_flex()
             .id(SharedString::from(format!("terminal-{}", self.terminal.id)))
             .test_support()
             .size_full()
             .px_2()
             .pb_2()
+            .children(subtitle)
             .on_action(cx.listener(Self::close_find))
             .on_action(cx.listener(|this, _: &FindPrevious, _, cx| this.step(false, cx)))
             .children(find)
@@ -810,6 +824,8 @@ impl Panel for TerminalView {
         let id = &self.terminal.id;
         let (closing, hovered) = (self.terminal.clone(), self.terminal.clone());
         let floating = self.terminals.upgrade().is_none_or(|terminals| dock::placement_of(terminals.read(cx).dock.read(cx), PanelId::from(cx.entity_id())).is_none());
+        let area = self.terminals.upgrade().map(|terminals| terminals.read(cx).dock.downgrade()).unwrap_or_else(WeakEntity::new_invalid);
+        let (panel, menu_id) = (PanelId::from(cx.entity_id()), id.clone());
         let title = h_flex()
             .id(SharedString::from(format!("tab-{id}")))
             .test_support()
@@ -819,8 +835,9 @@ impl Panel for TerminalView {
             .children(dot.map(|color| div().size(px(6.)).rounded_full().bg(color)))
             .child(arc::icon_button(SharedString::from(format!("close-{id}")), Variant::Ghost, IconName::Close, "Close terminal").on_click(move |_, window, cx| {
                 cx.stop_propagation();
-                close(closing.clone(), floating, window, cx);
-            }));
+                close(vec![closing.clone()], floating, window, cx);
+            }))
+            .context_menu(move |menu, _, cx| dock::tab_menu(menu, &area, panel, &menu_id, cx));
         // TopLeft: a lone tab's title fills its row, so a centered card would float off the tab.
         HoverCard::new(SharedString::from(format!("tab-card-{id}")))
             .anchor(Anchor::TopLeft)
@@ -828,24 +845,9 @@ impl Panel for TerminalView {
             .content(move |_, _, _| div().id(SharedString::from(format!("tab-card-body-{}", hovered.id))).test_support().max_w(px(360.)).text_sm().child(cwd_of(&hovered).display().to_string()))
     }
 
-    /// A new shell and the project's scripts, on the toolbar of the shown terminal.
-    fn toolbar_buttons(&mut self, _: &mut Window, cx: &mut Context<TerminalView>) -> Option<Vec<Button>> {
-        let terminals = self.terminals.upgrade()?;
-        let mut buttons: Vec<Button> = terminals
-            .read(cx)
-            .scripts
-            .iter()
-            .map(|script| {
-                let (run, terminals) = (script.clone(), terminals.clone());
-                Button::new(SharedString::from(format!("script-{}", script.name)))
-                    .icon(IconName::Play)
-                    .label(script.name.clone())
-                    .tooltip(script.command.clone())
-                    .on_click(move |_, window, cx| terminals.update(cx, |terminals, cx| terminals.run_script(&run, window, cx)))
-            })
-            .collect();
-        buttons.push(Button::new("new-shell").icon(IconName::Plus).tooltip("New shell").on_click(move |_, window, cx| terminals.update(cx, |terminals, cx| terminals.new_shell(window, cx))));
-        Some(buttons)
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<TerminalView>) -> Option<impl IntoElement> {
+        let terminals = self.terminals.upgrade()?.read(cx);
+        Some(dock::new_tab_button(&self.terminal.id, &terminals.cwd, &self.focus))
     }
 }
 
@@ -860,6 +862,8 @@ impl Focusable for TerminalView {
 /// The terminals of the session's worktree, each a tab of the window's dock; a new one opens in the bottom dock.
 pub struct Terminals {
     pub cwd: String,
+    /// The branch checked out in `cwd`, as the window last read it.
+    pub branch: Option<String>,
     dock: Entity<DockArea>,
     active: Option<String>,
     views: HashMap<String, Entity<TerminalView>>,
@@ -893,7 +897,7 @@ impl Terminals {
                 }
             }
         });
-        let mut terminals = Terminals { scripts: scripts(Path::new(&cwd)), cwd, dock, active: None, views: HashMap::new(), _watch: watch, _drop_hidden: drop_hidden };
+        let mut terminals = Terminals { scripts: scripts(Path::new(&cwd)), cwd, branch: None, dock, active: None, views: HashMap::new(), _watch: watch, _drop_hidden: drop_hidden };
         let stored = terminal::stored_shells(&terminals.cwd);
         if terminal::in_dir(&terminals.cwd).is_empty() && stored.is_empty() {
             terminals.open_default_tabs(root, window, cx);
@@ -1014,10 +1018,24 @@ impl Terminals {
         terminal::in_dir(&self.cwd).iter().filter_map(|terminal| self.views.get(&terminal.id).cloned()).collect()
     }
 
-    fn new_shell(&mut self, window: &mut Window, cx: &mut Context<Terminals>) {
+    pub fn set_branch(&mut self, branch: Option<String>, cx: &mut Context<Terminals>) {
+        if self.branch != branch {
+            self.branch = branch;
+            cx.notify();
+        }
+    }
+
+    pub fn new_shell(&mut self, window: &mut Window, cx: &mut Context<Terminals>) {
         let taken: Vec<String> = terminal::in_dir(&self.cwd).iter().map(|terminal| terminal.name.clone()).chain(terminal::stored_shells(&self.cwd)).collect();
         let name = (1..).map(|number| format!("shell-{number}")).find(|name| !taken.contains(name)).expect("a free shell number");
         self.start(&name, None, window, cx);
+    }
+
+    /// Runs the project script `name` as the folder's config names it now.
+    pub fn run_script_named(&mut self, name: &str, window: &mut Window, cx: &mut Context<Terminals>) {
+        if let Some(script) = scripts(Path::new(&self.cwd)).into_iter().find(|script| script.name == name) {
+            self.run_script(&script, window, cx);
+        }
     }
 
     /// Runs a project script in its own terminal; a click while it still runs shows that terminal.
@@ -1057,23 +1075,29 @@ impl Terminals {
     }
 }
 
-/// Closes a terminal; one whose process still runs asks first. A floating terminal's window closes with it.
-fn close(terminal: Arc<Terminal>, floating: bool, window: &mut Window, cx: &mut App) {
-    let remove = move |terminal: &Terminal, window: &mut Window| {
-        terminal.remove(true);
+/// Closes terminals, asking first while a process among them still runs. A floating terminal's window closes with it.
+pub fn close(terminals: Vec<Arc<Terminal>>, floating: bool, window: &mut Window, cx: &mut App) {
+    let remove = move |terminals: &[Arc<Terminal>], window: &mut Window| {
+        for terminal in terminals {
+            terminal.remove(true);
+        }
         if floating {
             window.remove_window();
         }
     };
-    if terminal.exit_status().is_some() {
-        remove(&terminal, window);
+    let running = terminals.iter().filter(|terminal| terminal.exit_status().is_none()).count();
+    if running == 0 {
+        remove(&terminals, window);
         return;
     }
-    let title = tab_title(&terminal);
+    let (title, description) = match terminals.as_slice() {
+        [one] => (format!("Close \"{}\"?", tab_title(one)), "The process in this terminal stops and its scrollback is deleted.".to_string()),
+        many => (format!("Close {} terminals?", many.len()), format!("The processes in {running} of them stop and their scrollback is deleted.")),
+    };
     window.open_alert_dialog(cx, move |alert, _, _| {
-        let terminal = terminal.clone();
-        alert.title(format!("Close \"{title}\"?")).description("The process in this terminal stops and its scrollback is deleted.").ok_text("Close").show_cancel(true).on_ok(move |_, window, _| {
-            remove(&terminal, window);
+        let terminals = terminals.clone();
+        alert.title(title.clone()).description(description.clone()).ok_text("Close").show_cancel(true).on_ok(move |_, window, _| {
+            remove(&terminals, window);
             true
         })
     });
@@ -1719,6 +1743,54 @@ mod tests {
         assert!(!asked.unwrap(), "closing an exited terminal asked");
         cx.run_until_parked();
         assert!(terminal::find(&done.id).is_none());
+    }
+
+    /// #338: a terminal tab's context menu copies its id, splits it off its group and closes the others after asking.
+    #[gpui_kit::test]
+    fn a_terminal_tabs_context_menu_copies_its_id_splits_it_and_closes_the_others(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let cwd = std::env::temp_dir().join(format!("ade-tab-menu-{}", std::process::id())).to_string_lossy().into_owned();
+        std::fs::create_dir_all(&cwd).unwrap();
+        let (terminals, area, window) = terminals_in(&cwd, &std::env::temp_dir(), cx);
+        for name in ["one", "two", "three"] {
+            cx.update_window(window, |_, window, cx| terminals.update(cx, |terminals, cx| terminals.start(name, Some(vec!["sleep".into(), "60".into()]), window, cx))).unwrap();
+        }
+        let [one, two, three] = ["one", "two", "three"].map(|name| terminal::in_dir(&cwd).into_iter().find(|terminal| terminal.name == name).unwrap());
+        let [one_tab, three_tab] = [&one, &three].map(|terminal| PanelId::from(view_of(&terminals, terminal, cx).entity_id()));
+        let group = |cx: &mut TestAppContext, panel| area.read_with(cx, |area, _| dock::group_of(area, panel));
+        let pick = |cx: &mut TestAppContext, tab: &terminal::Terminal, downs: usize| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.right_click(format!("tab-{}", tab.id), cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                for _ in 0..downs {
+                    window.press("down", cx);
+                }
+                window.press("enter", cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+
+        pick(cx, &one, 1);
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some(one.id.as_str()), "Copy tab ID");
+
+        pick(cx, &three, 2);
+        assert_ne!(group(cx, three_tab), group(cx, one_tab), "Split right left the tab in its group");
+
+        pick(cx, &one, 4);
+        assert!(cx.update_window(window, |_, window, cx| window.has_active_dialog(cx)).unwrap(), "closing a running terminal beside it did not ask");
+        cx.update_window(window, |_, window, cx| window.click("ok", cx)).unwrap();
+        cx.run_until_parked();
+        assert!(terminal::find(&two.id).is_none(), "Close other tabs kept the other terminal");
+        assert!(terminal::find(&one.id).is_some() && terminal::find(&three.id).is_some(), "Close other tabs closed its own tab or one of another group");
+        one.remove(true);
+        three.remove(true);
     }
 
     /// `cat` on a PTY with echo on: what the program receives comes back to the grid.

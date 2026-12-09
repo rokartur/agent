@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::{Disableable as _, ResizeHandleRenderer, ResizeHandleState, Transition, transition};
+use gpui_kit::base::{Disableable as _, Placement, ResizeHandleRenderer, ResizeHandleState, Transition, transition};
 use gpui_kit::component::dock::{DockArea, DockEvent, DockPlacement, PanelId};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
@@ -44,7 +44,7 @@ use crate::ui::palette::{ChangeSetting, CommandPalette, Dismissed, JumpPalette, 
 use crate::ui::projects::{ProjectsEvent, ProjectsPage};
 use crate::ui::settings::{SettingsEvent, SettingsPage};
 use crate::ui::sidebar::{Sidebar, SidebarEvent};
-use crate::ui::term::{FloatTerminal, TerminalView, Terminals, ToggleTerminal};
+use crate::ui::term::{FloatTerminal, NewTerminal, RunScript, TerminalView, Terminals, ToggleTerminal};
 use crate::ui::thread::{FindInThread, OpenDiff, ThreadEvent, ThreadView};
 use crate::ui::workspace::WorkspacePickers;
 
@@ -83,7 +83,11 @@ actions!(
         FocusNextPane,
         FocusPreviousPane,
         ShowActivity,
-        PopOutTab
+        PopOutTab,
+        ShowFiles,
+        SplitRight,
+        SplitDown,
+        CloseOtherTabs
     ]
 );
 
@@ -384,6 +388,7 @@ impl Ade {
         if self.bench.is_none() {
             self.read_branch(cx);
         }
+        self.show_place(cx);
         self.count_badge(cx);
     }
 
@@ -394,8 +399,19 @@ impl Ade {
             let root = self.store.borrow().root.clone();
             self.terminals.update(cx, |terminals, cx| terminals.remove_tabs(window, cx));
             self.terminals = cx.new(|cx| Terminals::new(cwd, &root, self.dock.clone(), window, cx));
+            self.show_place(cx);
             cx.notify();
         }
+    }
+
+    /// Puts the shown session's folder and branch in the header of each pane.
+    fn show_place(&mut self, cx: &mut Context<Ade>) {
+        let meta = &self.session.read(cx).meta;
+        let place = dock::Place { session: meta.id.clone(), cwd: meta.cwd.clone(), branch: self.branch.clone() };
+        for tab in [&self.chat_tab, &self.diff_tab, &self.files_tab] {
+            tab.update(cx, |tab, cx| tab.set_place(place.clone(), cx));
+        }
+        self.terminals.update(cx, |terminals, cx| terminals.set_branch(place.branch, cx));
     }
 
     fn open_id(&mut self, id: &str, window: &mut Window, cx: &mut Context<Ade>) {
@@ -815,6 +831,7 @@ impl Ade {
                     return;
                 }
                 this.branch = branch;
+                this.show_place(cx);
                 if let Some(pr) = pr {
                     this.pr = pr;
                 }
@@ -916,9 +933,14 @@ impl Ade {
         }
     }
 
+    /// The tab holding focus, or the chat when focus is outside the dock.
+    fn focused_tab(&self, window: &Window, cx: &App) -> PanelId {
+        dock::focused(&self.dock, window, cx).unwrap_or(PanelId::from(self.chat_tab.entity_id()))
+    }
+
     /// Moves the focused tab, or the chat when focus is outside the dock, to a window of its own.
     fn pop_out_tab(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
-        let panel = dock::focused(&self.dock, window, cx).unwrap_or(PanelId::from(self.chat_tab.entity_id()));
+        let panel = self.focused_tab(window, cx);
         let Some(view) = self.dock.read(cx).panel(panel).map(|panel| panel.view()) else { return };
         if let Ok(terminal) = view.clone().downcast::<TerminalView>() {
             return ui::term::pop_out(&self.dock, terminal, window, cx);
@@ -1402,6 +1424,14 @@ impl Render for Ade {
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| this.terminals.update(cx, |terminals, cx| terminals.toggle(window, cx))))
             .on_action(cx.listener(|this, _: &FloatTerminal, window, cx| this.terminals.update(cx, |terminals, cx| terminals.float(window, cx))))
             .on_action(cx.listener(|this, _: &PopOutTab, window, cx| this.pop_out_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &NewTerminal, window, cx| this.terminals.update(cx, |terminals, cx| terminals.new_shell(window, cx))))
+            .on_action(cx.listener(|this, action: &RunScript, window, cx| this.terminals.update(cx, |terminals, cx| terminals.run_script_named(&action.name, window, cx))))
+            .on_action(cx.listener(|this, _: &ShowFiles, window, cx| {
+                dock::reveal(&this.dock, PanelId::from(this.files_tab.entity_id()), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SplitRight, window, cx| dock::split(&this.dock, this.focused_tab(window, cx), Placement::Right, window, cx)))
+            .on_action(cx.listener(|this, _: &SplitDown, window, cx| dock::split(&this.dock, this.focused_tab(window, cx), Placement::Bottom, window, cx)))
+            .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| dock::close_others(&this.dock, this.focused_tab(window, cx), window, cx)))
             .on_action(cx.listener(|this, _: &PickAgent, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("agent", window, cx))))
             .on_action(cx.listener(|this, _: &PickModel, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("model", window, cx))))
             .on_action(cx.listener(|this, _: &PickEffort, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("thought_level", window, cx))))
@@ -3592,5 +3622,59 @@ exit 1
             assert_eq!(ade.read(cx).terminals.read(cx).cwd, "/nonexistent-moved", "the drawer stays in the folder the session left");
         })
         .unwrap();
+    }
+
+    /// #338: New terminal in the `+` menu of a pane reaches the window and opens a terminal tab in the session's folder.
+    #[gpui_kit::test]
+    fn new_terminal_in_a_panes_plus_menu_opens_a_terminal_tab(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let root = std::env::temp_dir().join(format!("ade-m7-new-tab-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cwd = root.join("work");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let store = Rc::new(RefCell::new(Store::open(&root.join("store")).unwrap()));
+        let meta = Session::new_meta(&cwd.to_string_lossy(), vec!["/nonexistent/agent".into()]);
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), meta, false, None, window, cx));
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("new-tab-Diff", cx);
+            window.render_frame(cx);
+            window.press("down", cx);
+            window.press("down", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let opened = crate::terminal::in_dir(&cwd.to_string_lossy());
+        assert_eq!(opened.len(), 1, "New terminal opened no terminal");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find(format!("tab-{}", opened[0].id)).is_some(), "the new terminal has no tab");
+        })
+        .unwrap();
+        opened[0].remove(true);
+    }
+
+    /// #338: a pane's subtitle shows the shown session's folder and branch.
+    #[gpui_kit::test]
+    fn a_panes_subtitle_shows_the_sessions_folder_and_branch(cx: &mut TestAppContext) {
+        let (ade, window, worktree) = ade_in_worktree("ade-m7-subtitle", cx);
+        crate::workspace::tests::wait_for("the branch", || {
+            cx.run_until_parked();
+            ade.read_with(cx, |ade, _| ade.branch.as_deref() == Some("ade/s1"))
+        });
+        let label = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.find("subtitle-Diff").label().map(str::to_string)
+            })
+            .unwrap()
+            .expect("the subtitle has a label");
+        let folder = worktree.path.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(label.contains(&folder) && label.ends_with(" · ade/s1"), "{label}");
     }
 }
