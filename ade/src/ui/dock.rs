@@ -83,8 +83,9 @@ impl Focusable for Tab {
 }
 
 impl Render for Tab {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Tab>) -> impl IntoElement {
-        div().id(self.name).test_support().size_full().child(self.view.clone())
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Tab>) -> impl IntoElement {
+        let ring = crate::ui::arc::focus_ring(self.focus.is_focused(window), window, cx);
+        div().id(self.name).test_support().relative().size_full().child(self.view.clone()).children(ring)
     }
 }
 
@@ -127,6 +128,24 @@ pub fn step(area: &Entity<DockArea>, fallback: PanelId, by: isize, window: &mut 
     let next = panels[(active as isize + by).rem_euclid(panels.len() as isize) as usize];
     reveal(area, next, window, cx);
     Some((panels[active], next))
+}
+
+/// The shown tab of each group in the window's open docks, left to right then the bottom dock.
+pub fn shown_panels(area: &Entity<DockArea>, cx: &App) -> Vec<PanelId> {
+    let area = area.read(cx);
+    let mut shown = Vec::new();
+    for placement in [DockPlacement::Left, DockPlacement::Center, DockPlacement::Right, DockPlacement::Bottom] {
+        if placement != DockPlacement::Center && !area.is_dock_open(placement) {
+            continue;
+        }
+        let Some(tree) = area.layout(placement) else { continue };
+        for panel in tree.panels() {
+            if let Some((panels, active)) = tabs_of(area, panel).filter(|(panels, _)| panels[0] == panel) {
+                shown.push(panels[active]);
+            }
+        }
+    }
+    shown
 }
 
 /// The tabs of the group holding `panel`, and the index of the shown one.

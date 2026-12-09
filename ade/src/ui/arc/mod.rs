@@ -51,6 +51,12 @@ pub fn card(cx: &App) -> Div {
     v_flex().rounded(theme.radius_lg).border_1().border_color(theme.border).bg(theme.background).shadow(resting_shadow(cx))
 }
 
+/// Over a pane a key moved focus into; `focused` is the pane's own check, so the ring shows only for keyboard focus.
+pub fn focus_ring(focused: bool, window: &Window, cx: &App) -> Option<Div> {
+    let theme = cx.theme();
+    (focused && window.last_input_was_keyboard()).then(|| div().absolute().inset_0().rounded(theme.radius_lg).border_2().border_color(theme.ring))
+}
+
 /// `shadow-resting`: a card at rest.
 pub fn resting_shadow(cx: &App) -> Vec<BoxShadow> {
     if cx.theme().is_dark() { vec![shadow(0.18, 0.5, 1.)] } else { vec![shadow(0.035, 0.5, 1.)] }

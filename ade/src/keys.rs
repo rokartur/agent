@@ -6,9 +6,13 @@ use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, Unbind};
 
 use crate::ui::composer::SendInBackground;
 use crate::ui::palette::{CommandPalette, JumpPalette, ShowShortcuts};
+use crate::ui::sidebar::{OpenSelected, SelectNext, SelectPrevious};
 use crate::ui::term::{CloseFind, CopySelection, Find, FindPrevious, PageDown, PageUp, PasteClipboard, ScrollBottom, ScrollTop, SelectAll, SendBackTab, SendTab, ToggleTerminal};
-use crate::ui::thread::FindInThread;
-use crate::{NewSession, NextTab, OpenSettings, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PreviousRecentTab, PreviousTab, Quit, TogglePanel, ToggleSidebar};
+use crate::ui::thread::{FindInThread, ScrollDown, ScrollToBottom, ScrollToTop, ScrollUp};
+use crate::{
+    FocusNextPane, FocusPreviousPane, NewSession, NextTab, OpenSettings, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PreviousRecentTab, PreviousTab, Quit, TogglePanel,
+    ToggleSidebar,
+};
 
 /// Under the app's root, `~/.agents/app`.
 pub const FILE: &str = "keybindings.json";
@@ -42,6 +46,16 @@ pub const COMMANDS: &[Command] = &[
     Command { title: "Previous tab", key: Some("cmd-shift-["), context: None, action: || Box::new(PreviousTab) },
     Command { title: "Previous recent tab", key: Some("ctrl-tab"), context: None, action: || Box::new(PreviousRecentTab) },
     Command { title: "Find in thread", key: Some("cmd-f"), context: None, action: || Box::new(FindInThread) },
+    // F6 walks the panes as in VS Code and Windows; Tab stays with the controls inside a pane.
+    Command { title: "Focus next pane", key: Some("f6"), context: None, action: || Box::new(FocusNextPane) },
+    Command { title: "Focus previous pane", key: Some("shift-f6"), context: None, action: || Box::new(FocusPreviousPane) },
+    Command { title: "Select previous session", key: Some("up"), context: Some("Sidebar"), action: || Box::new(SelectPrevious) },
+    Command { title: "Select next session", key: Some("down"), context: Some("Sidebar"), action: || Box::new(SelectNext) },
+    Command { title: "Open selected session", key: Some("enter"), context: Some("Sidebar"), action: || Box::new(OpenSelected) },
+    Command { title: "Thread scroll up", key: Some("up"), context: Some("Thread"), action: || Box::new(ScrollUp) },
+    Command { title: "Thread scroll down", key: Some("down"), context: Some("Thread"), action: || Box::new(ScrollDown) },
+    Command { title: "Thread scroll to top", key: Some("home"), context: Some("Thread"), action: || Box::new(ScrollToTop) },
+    Command { title: "Thread scroll to bottom", key: Some("end"), context: Some("Thread"), action: || Box::new(ScrollToBottom) },
     Command { title: "Pick agent", key: Some("cmd-shift-a"), context: None, action: || Box::new(PickAgent) },
     Command { title: "Pick model", key: Some("cmd-shift-m"), context: None, action: || Box::new(PickModel) },
     Command { title: "Pick effort", key: Some("cmd-shift-e"), context: None, action: || Box::new(PickEffort) },
