@@ -477,6 +477,11 @@ fn the_sidebar_stays_beside_the_session_picked_and_shows_for_every_terminal() {
     app.panel = Some(Panel::Sessions);
     app.key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none() && app.sessions.is_some(), "Esc gives the keys back and the sidebar stays");
+    app.settings.sessions_sidebar = false;
+    assert!(!text(&app.frame(120, 20).0[0]).starts_with("Sessions"), "sessions_sidebar off hides it while the session has the keys");
+    app.panel = Some(Panel::Sessions);
+    assert!(text(&app.frame(120, 20).0[0]).starts_with("Sessions"), "and shows it while it has them");
+    app.panel = None;
     app.sessions = None;
     app.add_client(server::Client::fake(2).0);
     std::fs::remove_dir_all(&home).ok();

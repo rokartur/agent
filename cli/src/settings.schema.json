@@ -75,6 +75,7 @@
     "menu_rows": { "type": "integer", "minimum": 1, "default": 6 },
     "copy_on_select": { "type": "boolean", "default": true },
     "projects_dir": { "type": "string", "default": "", "description": "The folder holding every project, such as ~/Developer. The sessions sidebar lists its folders as projects, also those without a session, and p there moves the session to one, such as a session started in ~. Empty lists none." },
+    "sessions_sidebar": { "type": "boolean", "default": true, "description": "Keep the sessions sidebar beside the session. Off shows it only while it has the keys: left arrow opens it, Esc hides it." },
     "hide_nested_sessions": { "type": "boolean", "default": false, "description": "The sessions sidebar lists only top-level sessions, without subagents and the sessions another one started. h in the sidebar toggles it." },
     "update_channel": { "enum": ["latest", "pre-release", "off"], "default": "latest" },
     "prune_sessions": { "enum": ["never", "24h", "3d", "7d", "14d", "30d"], "default": "never", "description": "Delete saved sessions untouched this long, at start." },

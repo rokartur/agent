@@ -510,12 +510,12 @@ impl App {
     }
 
     /// The sessions sidebar with this session drawn beside it. A terminal too narrow for both gives the sidebar its whole
-    /// width while it has the keys, and the session its whole width otherwise.
+    /// width while it has the keys, and the session its whole width otherwise; so does `sessions_sidebar` off.
     pub(super) fn sessions_frame(&mut self, width: usize, height: usize) -> (Vec<Line>, (u16, u16)) {
         let focused = matches!(self.panel, Some(Panel::Sessions));
         let fits = width >= SIDEBAR_WIDTH + 1 + MIN_MAIN;
         self.sessions_columns = 0;
-        if !fits && !focused {
+        if !focused && (!fits || !self.settings.sessions_sidebar) {
             return self.main_frame(width, height);
         }
         let side = if fits { SIDEBAR_WIDTH } else { width };
