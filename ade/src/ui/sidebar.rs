@@ -49,6 +49,8 @@ pub struct Sidebar {
     folded: HashSet<String>,
     /// Each project's favicon, looked up once per run.
     favicons: HashMap<String, Option<PathBuf>>,
+    /// The sessions whose folder was gone at start; the callout names those not opened since.
+    missing_at_start: HashSet<String>,
     _observations: Vec<Subscription>,
 }
 
@@ -92,6 +94,7 @@ impl Render for Dragged {
 
 impl Sidebar {
     pub fn new(store: Rc<RefCell<Store>>, current: String) -> Sidebar {
+        let missing_at_start = store.borrow().sessions().into_iter().filter(|meta| !meta.archived && !Path::new(&meta.cwd).is_dir()).map(|meta| meta.id).collect();
         Sidebar {
             store,
             open: HashMap::new(),
@@ -103,6 +106,7 @@ impl Sidebar {
             show_hidden: false,
             folded: HashSet::new(),
             favicons: HashMap::new(),
+            missing_at_start,
             _observations: Vec::new(),
         }
     }
@@ -492,19 +496,12 @@ impl Sidebar {
             .into_any_element()
     }
 
-    /// One callout over the list for open sessions whose worktree is being set up or whose folder is gone.
-    /// shortcut: sessions not opened in this run are not checked; stat every listed folder if missing ones go unnoticed.
+    /// One callout over the list for sessions whose worktree is being set up or whose folder is gone.
     fn render_callout(&self, cx: &mut Context<Sidebar>) -> Option<impl IntoElement + use<>> {
-        let mut notices: Vec<(String, String)> = Vec::new();
-        for (id, (_, title, _, notice)) in &self.shown {
-            if let Some(notice) = notice.as_ref().filter(|_| self.open.contains_key(id)) {
-                notices.push((id.clone(), format!("{title}: {notice}")));
-            }
-        }
+        let notices = self.callout_notices();
         if notices.is_empty() {
             return None;
         }
-        notices.sort();
         let theme = cx.theme();
         let mut callout = v_flex().id("sidebar-callout").mx_1().mb_1().px_2().py_1().gap_0p5().rounded(theme.radius).bg(theme.warning.opacity(0.12)).text_xs();
         for (id, text) in notices {
@@ -521,6 +518,25 @@ impl Sidebar {
             );
         }
         Some(callout)
+    }
+
+    /// Each callout line's session and text, sorted: open sessions as they say, the others as their folder was at start.
+    fn callout_notices(&self) -> Vec<(String, String)> {
+        let mut notices = Vec::new();
+        for (id, (_, title, _, notice)) in &self.shown {
+            if let Some(notice) = notice.as_ref().filter(|_| self.open.contains_key(id)) {
+                notices.push((id.clone(), format!("{title}: {notice}")));
+            }
+        }
+        if self.missing_at_start.iter().any(|id| !self.open.contains_key(id)) {
+            for meta in self.store.borrow().sessions() {
+                if self.missing_at_start.contains(&meta.id) && !self.open.contains_key(&meta.id) && !meta.archived {
+                    notices.push((meta.id.clone(), format!("{}: Folder {} is missing", title(&meta), meta.cwd)));
+                }
+            }
+        }
+        notices.sort();
+        notices
     }
 
     /// The repo's favicon, else its first letter; a ring around it while any of its sessions works (mechanic 9: still).
@@ -732,6 +748,20 @@ mod tests {
         let sidebar = cx.new(|_| Sidebar::new(store.clone(), String::new()));
         sidebar.update(cx, |sidebar, cx| sidebar.track(&session, cx));
         assert_eq!(sidebar.read_with(cx, |sidebar, _| sidebar.shown[&meta.id].1.clone()), "New session");
+    }
+
+    #[gpui_kit::test]
+    fn a_session_whose_folder_was_gone_at_start_shows_in_the_callout_unopened(cx: &mut gpui_kit::TestAppContext) {
+        let root = std::env::temp_dir().join(format!("ade-sidebar-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let here = root.to_string_lossy().into_owned();
+        for (id, cwd, archived) in [("gone", "/ade-sidebar-missing/gone", false), ("here", here.as_str(), false), ("old", "/ade-sidebar-missing/old", true)] {
+            store.borrow_mut().save_session(SessionMeta { id: id.into(), cwd: cwd.into(), title: id.to_uppercase(), archived, ..SessionMeta::default() }).unwrap();
+        }
+        let sidebar = cx.new(|_| Sidebar::new(store.clone(), String::new()));
+        let notices = sidebar.read_with(cx, |sidebar, _| sidebar.callout_notices());
+        assert_eq!(notices, [("gone".to_string(), "GONE: Folder /ade-sidebar-missing/gone is missing".to_string())]);
     }
 
     #[test]

@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -184,6 +185,9 @@ pub struct Settings {
     /// Project directories listed first.
     #[serde(default)]
     pub pinned_projects: Vec<String>,
+    /// Skill names left out of the composer's `/` and `$` menus.
+    #[serde(default)]
+    pub hidden_skills: Vec<String>,
     #[serde(default)]
     pub scripts: Scripts,
     #[serde(default)]
@@ -403,6 +407,10 @@ pub struct Store {
     written: usize,
     /// Settings errors already printed, so a broken file is reported once, not on every lookup.
     reported: RefCell<HashSet<String>>,
+    /// The sessions whose turn runs in this process now: unlike `working` in the index, never left set by a crash.
+    running: HashSet<String>,
+    /// `caffeinate -i`, while any turn runs: the Mac does not idle-sleep under a working agent.
+    caffeinate: Option<Child>,
 }
 
 impl Store {
@@ -429,7 +437,7 @@ impl Store {
         if drop_m2_defaults(&mut user) {
             write_json(&path, &user)?;
         }
-        Ok(Store { root: root.to_path_buf(), user, index, sessions, projects, written, reported: RefCell::default() })
+        Ok(Store { root: root.to_path_buf(), user, index, sessions, projects, written, reported: RefCell::default(), running: HashSet::new(), caffeinate: None })
     }
 
     /// The settings in effect for `project`, or for the device when None. A broken `agent.json` or project override
@@ -543,6 +551,29 @@ impl Store {
         sessions
     }
 
+    pub fn running(&self) -> &HashSet<String> {
+        &self.running
+    }
+
+    /// Marks the session's turn running or ended, and holds `caffeinate` while any runs. `-w` ends it with ADE, so a
+    /// crash leaves no Mac awake.
+    pub fn set_running(&mut self, id: &str, running: bool) {
+        if running {
+            self.running.insert(id.to_string());
+        } else {
+            self.running.remove(id);
+        }
+        if self.running.is_empty() {
+            if let Some(mut child) = self.caffeinate.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        } else if self.caffeinate.is_none() && cfg!(target_os = "macos") {
+            let spawned = Command::new("caffeinate").args(["-i", "-w", &std::process::id().to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+            self.caffeinate = spawned.map_err(|error| eprintln!("ade: caffeinate: {error}")).ok();
+        }
+    }
+
     pub fn save_session(&mut self, meta: SessionMeta) -> Result<(), String> {
         self.index.append(std::slice::from_ref(&meta))?;
         self.written += 1;
@@ -598,6 +629,90 @@ pub fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn caffeinate_runs_while_any_turn_runs() {
+        let mut store = Store::open(&temp_dir("caffeinate")).unwrap();
+        let alive = |pid: u32| Command::new("kill").args(["-0", &pid.to_string()]).stderr(Stdio::null()).status().unwrap().success();
+        store.set_running("a", true);
+        store.set_running("b", true);
+        let pid = store.caffeinate.as_ref().map(Child::id).expect("caffeinate started");
+        assert!(alive(pid));
+        store.set_running("a", false);
+        assert_eq!(store.caffeinate.as_ref().map(Child::id), Some(pid), "b still works");
+        store.set_running("b", false);
+        assert!(store.caffeinate.is_none() && !alive(pid), "caffeinate outlived the last turn");
+    }
+
+    /// Every `Event` variant by its stored name: the released fixtures hold one record of each.
+    const EVENT_TYPES: [&str; 22] = [
+        "user",
+        "agent_text",
+        "agent_image",
+        "thought",
+        "tool_call",
+        "tool_update",
+        "plan",
+        "permission",
+        "question",
+        "answered",
+        "usage",
+        "commands",
+        "config",
+        "mode",
+        "title",
+        "notice",
+        "compacted",
+        "error",
+        "started",
+        "wrote",
+        "turn_start",
+        "turn_end",
+    ];
+
+    /// The store folder of each released format under `tests/fixtures/store/`.
+    fn fixtures() -> Vec<PathBuf> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/store");
+        let mut versions: Vec<PathBuf> = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()).collect();
+        versions.sort();
+        versions
+    }
+
+    /// Writes the fixture of this build's format under its version; run once per release that changes the format:
+    /// `cargo test write_the_store_fixture -- --ignored`.
+    #[test]
+    #[ignore = "writes tests/fixtures/store/<version>"]
+    fn write_the_store_fixture() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/store").join(env!("CARGO_PKG_VERSION"));
+        let _ = fs::remove_dir_all(&dir);
+        let mut store = Store::open(&dir).unwrap();
+        store.save_project(Project { path: "/code/app".into(), name: "App".into(), ..Project::default() }).unwrap();
+        let meta = SessionMeta { id: "fixture".into(), cwd: "/code/app".into(), title: "Fixture".into(), updated: 1, ..SessionMeta::default() };
+        store.save_session(meta).unwrap();
+        let (mut log, _) = store.open_session("fixture").unwrap();
+        let records: Vec<Record> = EVENT_TYPES.iter().zip(0..).map(|(kind, seq)| Record { seq, at: seq, event: serde_json::from_value(serde_json::json!({"type": kind})).unwrap() }).collect();
+        log.append(&records).unwrap();
+    }
+
+    #[test]
+    fn every_released_store_format_still_opens_with_every_record() {
+        let released = fixtures();
+        assert!(!released.is_empty(), "no store fixture");
+        for fixture in released {
+            let dir = temp_dir(&format!("fixture-{}", fixture.file_name().unwrap().to_string_lossy()));
+            fs::create_dir_all(dir.join("sessions")).unwrap();
+            fs::copy(fixture.join("index.log"), dir.join("index.log")).unwrap();
+            fs::copy(fixture.join("sessions/fixture.log"), dir.join("sessions/fixture.log")).unwrap();
+            let store = Store::open(&dir).unwrap();
+            assert!(store.index.unknown.is_empty(), "{}: index records this build cannot read", fixture.display());
+            assert_eq!((store.projects().len(), store.sessions()[0].title.as_str()), (1, "Fixture"));
+            let (log, records) = store.open_session("fixture").unwrap();
+            assert!(log.unknown.is_empty(), "{}: an event this build cannot read, a renamed Event variant?", fixture.display());
+            let kinds: Vec<String> = records.iter().map(|record| serde_json::to_value(&record.event).unwrap()["type"].as_str().unwrap().to_string()).collect();
+            assert_eq!(kinds, EVENT_TYPES, "{}", fixture.display());
+        }
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("ade-store-{name}-{}", std::process::id()));

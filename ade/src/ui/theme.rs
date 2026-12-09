@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -8,9 +9,18 @@ use gpui_kit::{App, Window};
 /// libadwaita's default blue, for a Linux desktop whose portal reports no accent.
 const FALLBACK_ACCENT: u32 = 0x3584e4;
 
-/// Installs the @rokartur/ui palette (`assets/theme.json`, its `styles.css` tokens in sRGB) with the system accent as the text
-/// selection color, and follows the system light and dark appearance.
+/// Inter 4.1 and JetBrains Mono 2.304 (OFL, licenses beside them), the families `assets/theme.json` names. GPUI picks a
+/// face by weight and does not vary a variable font, so these are static faces: @rokartur/ui sets 400 and 500 only.
+const FONTS: [&[u8]; 3] = [
+    include_bytes!("../../assets/fonts/inter/Inter-Regular.ttf"),
+    include_bytes!("../../assets/fonts/inter/Inter-Medium.ttf"),
+    include_bytes!("../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
+];
+
+/// Installs the @rokartur/ui fonts and palette (`assets/theme.json`, its `styles.css` tokens in sRGB) with the system accent as
+/// the text selection color, and follows the system light and dark appearance.
 pub fn install(window: &mut Window, cx: &mut App) {
+    cx.text_system().add_fonts(FONTS.map(Cow::Borrowed).to_vec()).expect("the bundled fonts load");
     install_palette(system_accent().unwrap_or(FALLBACK_ACCENT), cx);
     // A caret that blinks forever redraws the composer twice a second, which alone breaks the idle CPU budget.
     Theme::update(cx, |theme| theme.cursor_blink = CursorBlink::blinking(Duration::from_millis(500)).with_idle_timeout(Duration::from_secs(10)));
@@ -102,6 +112,7 @@ mod tests {
                 assert_eq!(cx.theme().background, gpui_kit::rgb(background).into());
                 assert_eq!(cx.theme().selection, gpui_kit::rgba(0x00ff005c).into());
                 assert_eq!(cx.theme().radius_lg, gpui_kit::px(16.));
+                assert_eq!((cx.theme().font_family.as_ref(), cx.theme().mono_font_family.as_ref()), ("Inter", "JetBrains Mono"));
             }
         });
     }

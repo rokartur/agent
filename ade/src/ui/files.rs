@@ -126,11 +126,46 @@ impl FilesView {
     }
 }
 
-/// Tracked files and untracked ones not ignored, dot folders such as `.claude/` and `.agents/` included.
-fn list(cwd: &Path) -> Result<Vec<String>, String> {
-    let listed = workspace::git(cwd, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?;
+/// Tracked files and untracked ones not ignored, dot folders such as `.claude/` and `.agents/` included. Outside a
+/// repository, such as a scratch session's folder, every file under `cwd`.
+pub fn list(cwd: &Path) -> Result<Vec<String>, String> {
+    let listed = match workspace::git(cwd, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"]) {
+        Ok(listed) => listed,
+        Err(_) if workspace::repo_of(cwd).is_err() => return walk(cwd),
+        Err(error) => return Err(error),
+    };
     let mut paths: Vec<String> = listed.split('\0').filter(|path| !path.is_empty()).map(String::from).collect();
     paths.dedup();
+    Ok(paths)
+}
+
+/// Past this many files a folder outside a repository is listed in part.
+const WALK_LIMIT: usize = 10_000;
+
+/// The files under `root`, relative to it, without `.git` and `node_modules` and without following symlinks.
+fn walk(root: &Path) -> Result<Vec<String>, String> {
+    let mut paths = Vec::new();
+    std::fs::read_dir(root).map_err(|error| format!("Cannot read {}: {error}", root.display()))?;
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        // An unreadable folder inside is left out, not the whole list.
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                if !matches!(entry.file_name().to_str(), Some(".git" | "node_modules")) {
+                    dirs.push(entry.path());
+                }
+            } else {
+                paths.push(entry.path().strip_prefix(root).expect("a path under the root").to_string_lossy().into_owned());
+                if paths.len() == WALK_LIMIT {
+                    dirs.clear();
+                    break;
+                }
+            }
+        }
+    }
+    paths.sort();
     Ok(paths)
 }
 
@@ -196,6 +231,19 @@ mod tests {
         let session = cx.new(|cx| Session::open(store, Session::new_meta(&root.to_string_lossy(), Vec::new()), cx).unwrap());
         let view = cx.new(|cx| FilesView::new(session, cx));
         assert!(!view.read_with(cx, |view, _| view.reading), "a hidden Files tab listed the folder");
+    }
+
+    #[test]
+    fn a_folder_outside_a_repository_lists_its_files_without_dependencies() {
+        let dir = std::env::temp_dir().join(format!("ade-s-files-walk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for path in ["a.txt", "sub/b.txt", "node_modules/pkg/index.js"] {
+            std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(path), "x").unwrap();
+        }
+        assert!(crate::workspace::repo_of(&dir).is_err(), "the temp dir sits in a repository");
+        assert_eq!(list(&dir).unwrap(), ["a.txt", "sub/b.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

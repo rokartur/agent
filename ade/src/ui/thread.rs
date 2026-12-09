@@ -153,6 +153,15 @@ struct Find {
     _input: Subscription,
 }
 
+/// The minimap rail being dragged; it draws nothing under the pointer.
+struct RailDrag;
+
+impl Render for RailDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<RailDrag>) -> impl IntoElement {
+        div()
+    }
+}
+
 pub struct Call {
     id: String,
     title: String,
@@ -612,7 +621,8 @@ impl ThreadView {
         self.session.update(cx, |session, cx| session.move_to(folder.to_string_lossy().into_owned(), cx));
     }
 
-    /// A rail with one tick per prompt, placed by row index; a click scrolls to that turn.
+    /// A rail with one tick per prompt, placed by row index; a click scrolls to that turn, a drag along it through the
+    /// rows. shortcut: ticks sit at row index, not pixel offset, since the scroller measures only the rows it shows.
     fn render_minimap(&self, cx: &mut Context<ThreadView>) -> Option<impl IntoElement + use<>> {
         let turns: Vec<(usize, SharedString)> = self
             .rows
@@ -644,7 +654,13 @@ impl ThreadView {
                 .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.scroller.update(cx, |scroller, cx| _ = scroller.scroll_to_item(ix, cx))))
         });
-        Some(div().id("minimap").absolute().top_4().bottom_4().right_4().w_3().children(ticks))
+        let rail = div().id("minimap").test_support().absolute().top_4().bottom_4().right_4().w_3().children(ticks);
+        let rail = rail.on_drag(RailDrag, |_, _, _, cx| cx.new(|_| RailDrag)).on_drag_move(cx.listener(|this, event: &DragMoveEvent<RailDrag>, _, cx| {
+            let fraction = ((event.event.position.y - event.bounds.top()) / event.bounds.size.height).clamp(0., 1.);
+            let ix = ((fraction * this.rows.len() as f32) as usize).min(this.rows.len().saturating_sub(1));
+            this.scroller.update(cx, |scroller, cx| _ = scroller.scroll_to_item(ix, cx));
+        }));
+        Some(rail)
     }
 
     fn answer(&mut self, request: Value, answer: Value, cx: &mut Context<ThreadView>) {
@@ -1357,7 +1373,7 @@ mod tests {
     use std::rc::Rc;
 
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{AppContext as _, TestAppContext, px, size};
+    use gpui_kit::{App, AppContext as _, TestAppContext, point, px, size};
     use serde_json::json;
 
     use super::{Mention, Row, ThreadView, answer_label, diff_lines, is_document, mentions, single_choice};
@@ -1468,6 +1484,44 @@ mod tests {
                 assert_eq!(view.config[0].current, "ask");
             })
             .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_drag_along_the_minimap_scrolls_through_the_thread(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-thread-minimap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut store = Store::open(&root).unwrap();
+        let meta = Session::new_meta("/", Vec::new());
+        let (mut log, _) = store.open_session(&meta.id).unwrap();
+        let records: Vec<Record> = (0..400)
+            .map(|i| {
+                let event = if i % 2 == 0 { Event::User { text: format!("Prompt {i}"), attachments: Vec::new() } } else { Event::AgentText { text: format!("Step {i}") } };
+                Record { seq: i, at: 0, event }
+            })
+            .collect();
+        log.append(&records).unwrap();
+        store.save_session(meta.clone()).unwrap();
+        let store = Rc::new(RefCell::new(store));
+        let mut view = None;
+        let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+            let session = cx.new(|cx| Session::open(store, meta, cx).unwrap());
+            let thread = cx.new(|cx| ThreadView::new(session, ToolCalls::All, window, cx));
+            view = Some(thread.clone());
+            gpui_kit::base::Root::new(thread, window, cx)
+        });
+        let view = view.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            let rail = window.find("minimap").bounds();
+            let at = |fraction: f32| point(rail.center().x, rail.top() + rail.size.height * fraction);
+            let top = |cx: &mut App| view.read(cx).scroller.read(cx).logical_scroll_top().item_ix;
+            window.drag(at(0.9), at(0.1), cx);
+            let upper = top(cx);
+            window.drag(at(0.1), at(0.5), cx);
+            let middle = top(cx);
+            assert!(upper < 100 && (150..250).contains(&middle), "{upper} then {middle}");
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

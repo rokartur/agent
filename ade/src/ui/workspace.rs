@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::component::button::ButtonVariants as _;
-use gpui_kit::component::searchable_list::SearchableVec;
+use gpui_kit::component::searchable_list::{SearchableListDelegate, SearchableListItem, SearchableVec};
 use gpui_kit::component::select::{Select, SelectState};
 use gpui_kit::component::{ActiveTheme as _, IndexPath, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -29,7 +29,7 @@ pub struct WorkspacePickers {
     /// None outside a git repository, where every session works in its directory, and until the background read ends.
     repo: Option<PathBuf>,
     mode: Entity<SelectState<SearchableVec<String>>>,
-    start_from: Entity<SelectState<SearchableVec<String>>>,
+    start_from: Entity<SelectState<StartFrom>>,
     /// Closes once the background read has ended, whether or not it found a repository.
     loading: async_channel::Receiver<()>,
     _mode_changed: Subscription,
@@ -47,7 +47,7 @@ impl WorkspacePickers {
     /// The pickers for the project at `cwd`, whose settings layers are `layers`.
     pub fn new(cwd: &str, layers: Layers, window: &mut Window, cx: &mut Context<WorkspacePickers>) -> WorkspacePickers {
         let mode = cx.new(|cx| SelectState::new(SearchableVec::new(modes(Vec::new())), Some(IndexPath::default()), window, cx));
-        let start_from = cx.new(|cx| SelectState::new(SearchableVec::new(Vec::new()), None, window, cx).searchable(true));
+        let start_from = cx.new(|cx| SelectState::new(StartFrom::new(Vec::new()), None, window, cx).searchable(true));
         let mode_changed = cx.observe(&mode, |_, _, cx| cx.notify());
         let project = cwd.to_string();
         let cwd = PathBuf::from(cwd);
@@ -59,7 +59,7 @@ impl WorkspacePickers {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.mode.update(cx, |mode, cx| mode.set_items(SearchableVec::new(modes(choices.worktrees)), window, cx));
                 this.start_from.update(cx, |start_from, cx| {
-                    start_from.set_items(SearchableVec::new(choices.starts), window, cx);
+                    start_from.set_items(StartFrom::new(choices.starts), window, cx);
                     start_from.set_selected_value(&choices.start, window, cx);
                 });
                 this.repo = Some(choices.repo);
@@ -70,9 +70,9 @@ impl WorkspacePickers {
         WorkspacePickers { project, repo: None, mode, start_from, loading, _mode_changed: mode_changed }
     }
 
-    /// The workspace-mode picker, or with `branch` the start-from one, which shows only for a new worktree.
-    pub fn picker(&self, branch: bool) -> Entity<SelectState<SearchableVec<String>>> {
-        if branch { self.start_from.clone() } else { self.mode.clone() }
+    /// The focus of the workspace-mode picker, or with `branch` of the start-from one, which shows only for a new worktree.
+    pub fn picker(&self, branch: bool, cx: &App) -> FocusHandle {
+        if branch { self.start_from.focus_handle(cx) } else { self.mode.focus_handle(cx) }
     }
 
     /// Closes once the pickers know whether the project is a repository; None when they already do.
@@ -138,6 +138,48 @@ fn choices(cwd: &Path, layers: &Layers) -> Option<Choices> {
         starts.insert(0, start.clone());
     }
     Some(Choices { repo, worktrees, starts, start })
+}
+
+/// The start-from choices, led by the typed text when it reads as a commit id no ref is named.
+struct StartFrom {
+    refs: Vec<String>,
+    matched: Vec<String>,
+}
+
+impl StartFrom {
+    fn new(refs: Vec<String>) -> StartFrom {
+        StartFrom { matched: refs.clone(), refs }
+    }
+}
+
+impl SearchableListDelegate for StartFrom {
+    type Item = String;
+
+    fn items_count(&self, _: usize) -> usize {
+        self.matched.len()
+    }
+
+    fn item(&self, ix: IndexPath) -> Option<&String> {
+        self.matched.get(ix.row)
+    }
+
+    fn position<V>(&self, value: &V) -> Option<IndexPath>
+    where
+        String: SearchableListItem<Value = V>,
+        V: PartialEq,
+    {
+        self.matched.iter().position(|item| item.value() == value).map(|row| IndexPath::default().row(row))
+    }
+
+    fn perform_search(&mut self, query: &str, _: &mut Window, _: &mut App) -> Task<()> {
+        self.matched = self.refs.iter().filter(|item| item.matches(query)).cloned().collect();
+        let query = query.trim();
+        let commit = (4..=40).contains(&query.len()) && query.bytes().all(|byte| byte.is_ascii_hexdigit());
+        if commit && !self.refs.iter().any(|item| item == query) {
+            self.matched.insert(0, query.to_string());
+        }
+        Task::ready(())
+    }
 }
 
 /// Mechanic 21: the session holds its agent, and so its first prompt, until its worktree is created; each step shows
@@ -325,6 +367,27 @@ mod tests {
         let worktree = Worktree::of(Path::new(&meta.cwd)).unwrap();
         assert_eq!(worktree.branch, format!("ade/{}", meta.id));
         assert_eq!(worktree.base, workspace::git(&repo, &["rev-parse", "main"]).unwrap());
+    }
+
+    #[gpui_kit::test]
+    fn a_typed_commit_id_is_offered_first_and_a_worktree_starts_there(cx: &mut TestAppContext) {
+        use gpui_kit::component::searchable_list::SearchableListDelegate as _;
+        let repo = repo("ade-s-start-commit");
+        let first = workspace::git(&repo, &["rev-list", "--max-parents=0", "HEAD"]).unwrap();
+        let short = &first[..7];
+        let mut starts = super::StartFrom::new(vec!["main".into()]);
+        let window = cx.add_empty_window();
+        let mut search = |query: &str| {
+            window.update(|window, cx| drop(starts.perform_search(query, window, cx)));
+            starts.matched.clone()
+        };
+        assert_eq!(search(short), [short]);
+        assert_eq!(search("mai"), ["main"]);
+        assert_eq!(search("zz12"), Vec::<String>::new());
+
+        let path = repo.parent().unwrap().join("from-commit");
+        let worktree = workspace::create(&Creation::new(&repo, &path, "c1", short), &app_root(&repo), &Default::default(), None, &mut |_| {}).unwrap();
+        assert_eq!(worktree.base, first);
     }
 
     #[gpui_kit::test]
