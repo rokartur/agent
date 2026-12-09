@@ -20,7 +20,7 @@ use gpui_kit::component::questionnaire::{
 };
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
-use gpui_kit::component::speech::{SpeechButton, SpeechEvent, SpeechState};
+use gpui_kit::component::speech::{AudioFormat, RecognitionSession, SpeechButton, SpeechError, SpeechEvent, SpeechRecognizer, SpeechSink, SpeechState, SystemRecognizer};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -81,6 +81,7 @@ pub struct Composer {
     collapsed: bool,
     /// Dictation into the editor through the system recognizer, and why the last session failed.
     speech: Entity<SpeechState>,
+    dictation: Rc<Remembered<SystemRecognizer>>,
     speech_error: Option<String>,
     /// What render shows of the session, copied when it notifies: render reads no session, since a view that reads an
     /// entity is drawn again whenever it changes, and a streaming session changes every frame.
@@ -205,7 +206,8 @@ impl Composer {
         let agents: Vec<Pick> = agents_on_path().into_iter().map(|(name, icon, command)| Pick { value: command.join(" "), name: SharedString::new_static(name), icon: Some(icon) }).collect();
         let selected = agents.iter().position(|pick| pick.value == command.join(" ")).map(|row| IndexPath::default().row(row));
         let agents = cx.new(|cx| SelectState::new(SearchableVec::new(agents), selected, window, cx));
-        let speech = cx.new(SpeechState::new);
+        let dictation = Rc::new(Remembered::new(SystemRecognizer::new()));
+        let speech = cx.new(|cx| SpeechState::new(cx).recognizer(dictation.clone()));
         let subscriptions = vec![
             cx.subscribe_in(&input, window, Composer::on_input),
             cx.subscribe(&agents, |_, _, event: &SelectEvent<SearchableVec<Pick>>, cx| {
@@ -215,6 +217,8 @@ impl Composer {
             }),
             cx.observe_in(&session, window, |this, _, window, cx| this.sync(window, cx)),
             cx.subscribe_in(&speech, window, Composer::on_speech),
+            // Back from System Settings, where dictation may have been allowed or denied.
+            cx.observe_window_activation(window, |this, _, _| this.dictation.forget()),
         ];
         let drawn = Drawn::of(session.read(cx), session.read(cx).needs_you().cloned());
         let mut composer = Composer {
@@ -232,6 +236,7 @@ impl Composer {
             enter_sends,
             collapsed: false,
             speech,
+            dictation,
             speech_error: None,
             drawn,
             _subscriptions: subscriptions,
@@ -324,12 +329,18 @@ impl Composer {
 
     fn on_speech(&mut self, _: &Entity<SpeechState>, event: &SpeechEvent, window: &mut Window, cx: &mut Context<Composer>) {
         match event {
-            SpeechEvent::Started => self.speech_error = None,
+            SpeechEvent::Started => {
+                self.dictation.forget();
+                self.speech_error = None;
+            }
             SpeechEvent::Final(text) if !text.is_empty() => self.input.update(cx, |input, cx| {
                 input.replace(format!("{text} "), window, cx);
                 input.focus(window, cx);
             }),
-            SpeechEvent::Error(error) => self.speech_error = Some(error.to_string()),
+            SpeechEvent::Error(error) => {
+                self.dictation.forget();
+                self.speech_error = Some(error.to_string());
+            }
             _ => return,
         }
         cx.notify();
@@ -1005,6 +1016,43 @@ impl Render for Composer {
     }
 }
 
+/// A recognizer that asks whether it is available once, not on every render as `SpeechButton` does: the system one
+/// asks tccd over XPC (`SFSpeechRecognizer::authorizationStatus`), about 4 ms of each frame on an M1 Max.
+struct Remembered<R> {
+    recognizer: R,
+    available: Cell<Option<bool>>,
+}
+
+impl<R: SpeechRecognizer> Remembered<R> {
+    fn new(recognizer: R) -> Remembered<R> {
+        Remembered { recognizer, available: Cell::new(None) }
+    }
+
+    /// The next render asks the recognizer again.
+    fn forget(&self) {
+        self.available.set(None);
+    }
+}
+
+impl<R: SpeechRecognizer> SpeechRecognizer for Remembered<R> {
+    fn audio_format(&self) -> AudioFormat {
+        self.recognizer.audio_format()
+    }
+
+    fn is_available(&self, cx: &App) -> bool {
+        if let Some(available) = self.available.get() {
+            return available;
+        }
+        let available = self.recognizer.is_available(cx);
+        self.available.set(Some(available));
+        available
+    }
+
+    fn start(&self, sink: SpeechSink, cx: &mut App) -> Result<Box<dyn RecognitionSession>, SpeechError> {
+        self.recognizer.start(sink, cx)
+    }
+}
+
 /// The model picker's choices whose name or value contains `query`, as `@` mentions.
 fn model_mentions(config: &[ConfigOption], query: &str) -> Vec<MenuItem> {
     let query = query.to_lowercase();
@@ -1251,7 +1299,13 @@ mod gui_tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, px, size};
 
-    use super::Composer;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui_kit::component::speech::{RecognitionSession, SpeechButton, SpeechError, SpeechRecognizer, SpeechSink, SpeechState};
+    use gpui_kit::{App, Context, IntoElement, Render, Window};
+
+    use super::{Composer, Remembered};
     use crate::event::{Event, Record};
     use crate::session::Session;
     use crate::store::Store;
@@ -1421,5 +1475,49 @@ mod gui_tests {
             session.push(vec![Event::TurnEnd { stop_reason: "cancelled".into(), tokens: None }], cx);
         });
         cx.update(|cx| assert_eq!((session.read(cx).queued.len(), sent(cx, "later")), (1, 0)));
+    }
+
+    #[derive(Default)]
+    struct Counted(Cell<usize>);
+
+    impl SpeechRecognizer for Counted {
+        fn is_available(&self, _: &App) -> bool {
+            self.0.set(self.0.get() + 1);
+            true
+        }
+
+        fn start(&self, _: SpeechSink, _: &mut App) -> Result<Box<dyn RecognitionSession>, SpeechError> {
+            Err(SpeechError::Unsupported)
+        }
+    }
+
+    struct Mic(Entity<SpeechState>);
+
+    impl Render for Mic {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Mic>) -> impl IntoElement {
+            SpeechButton::new(&self.0)
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_mic_button_asks_the_recognizer_once_until_told_to_forget(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dictation = Rc::new(Remembered::new(Counted::default()));
+        let state = cx.update(|cx| cx.new(|cx| SpeechState::new(cx).recognizer(dictation.clone())));
+        let window = cx.open_window(size(px(200.), px(100.)), |_, _| Mic(state));
+        let frames = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                for _ in 0..3 {
+                    window.refresh();
+                    window.render_frame(cx);
+                }
+            })
+            .unwrap()
+        };
+        frames(cx);
+        assert_eq!(dictation.recognizer.0.get(), 1);
+        dictation.forget();
+        frames(cx);
+        assert_eq!(dictation.recognizer.0.get(), 2);
     }
 }
