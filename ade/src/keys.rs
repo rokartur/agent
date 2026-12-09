@@ -7,11 +7,13 @@ use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, Unbind};
 use crate::ui::composer::SendInBackground;
 use crate::ui::palette::{CommandPalette, JumpPalette, ShowShortcuts};
 use crate::ui::sidebar::{OpenSelected, SelectNext, SelectPrevious};
-use crate::ui::term::{CloseFind, CopySelection, Find, FindPrevious, FloatTerminal, PageDown, PageUp, PasteClipboard, ScrollBottom, ScrollTop, SelectAll, SendBackTab, SendTab, ToggleTerminal};
+use crate::ui::term::{
+    CloseFind, CopySelection, Find, FindPrevious, FloatTerminal, NewTerminal, PageDown, PageUp, PasteClipboard, ScrollBottom, ScrollTop, SelectAll, SendBackTab, SendTab, ToggleTerminal,
+};
 use crate::ui::thread::{FindInThread, ScrollDown, ScrollToBottom, ScrollToTop, ScrollUp};
 use crate::{
-    FocusNextPane, FocusPreviousPane, NewSession, NextTab, OpenSettings, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PopOutTab, PreviousRecentTab, PreviousTab, Quit,
-    ShowActivity, TogglePanel, ToggleSidebar,
+    CloseOtherTabs, FocusNextPane, FocusPreviousPane, NewSession, NextTab, OpenSettings, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PopOutTab, PreviousRecentTab,
+    PreviousTab, Quit, ShowActivity, ShowFiles, SplitDown, SplitRight, TogglePanel, ToggleSidebar,
 };
 
 /// Under the app's root, `~/.agents/app`.
@@ -47,6 +49,10 @@ pub const COMMANDS: &[Command] = &[
     Command { title: "Show activity", key: Some("cmd-shift-i"), context: None, action: || Box::new(ShowActivity) },
     Command { title: "Previous recent tab", key: Some("ctrl-tab"), context: None, action: || Box::new(PreviousRecentTab) },
     Command { title: "Pop out tab", key: Some("cmd-shift-o"), context: None, action: || Box::new(PopOutTab) },
+    Command { title: "Split tab right", key: Some("cmd-\\"), context: None, action: || Box::new(SplitRight) },
+    Command { title: "Split tab down", key: None, context: None, action: || Box::new(SplitDown) },
+    Command { title: "Close other tabs", key: None, context: None, action: || Box::new(CloseOtherTabs) },
+    Command { title: "Show files", key: None, context: None, action: || Box::new(ShowFiles) },
     Command { title: "Find in thread", key: Some("cmd-f"), context: None, action: || Box::new(FindInThread) },
     // F6 walks the panes as in VS Code and Windows; Tab stays with the controls inside a pane.
     Command { title: "Focus next pane", key: Some("f6"), context: None, action: || Box::new(FocusNextPane) },
@@ -67,6 +73,7 @@ pub const COMMANDS: &[Command] = &[
     Command { title: "Send in background", key: Some("cmd-alt-enter"), context: Some("Composer"), action: || Box::new(SendInBackground) },
     Command { title: "Toggle terminal", key: Some("ctrl-`"), context: None, action: || Box::new(ToggleTerminal) },
     Command { title: "Floating terminal", key: Some("ctrl-~"), context: None, action: || Box::new(FloatTerminal) },
+    Command { title: "New terminal", key: None, context: None, action: || Box::new(NewTerminal) },
     Command { title: "Copy terminal selection", key: Some("cmd-c"), context: Some("Terminal"), action: || Box::new(CopySelection) },
     Command { title: "Paste into terminal", key: Some("cmd-v"), context: Some("Terminal"), action: || Box::new(PasteClipboard) },
     Command { title: "Select all terminal text", key: Some("cmd-a"), context: Some("Terminal"), action: || Box::new(SelectAll) },

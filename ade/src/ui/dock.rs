@@ -2,13 +2,23 @@
 //! terminal in the bottom dock. A tab drags to another group, or to a group's edge to split it; a moved tab keeps its
 //! entity, so its state. `DockArea::dump` is the layout as a serializable value.
 
+use std::path::Path;
+use std::sync::Arc;
+
+use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{
-    BasePanel, DockArea, DockAreaState, DockLayout, DockPlacement, DockSkin, DockState, PaneRef, Panel, PanelEvent, PanelId, PanelInfo, PanelState, panel_handle, register_panel,
+    BasePanel, DockArea, DockAreaState, DockLayout, DockPlacement, DockSkin, DockState, InsertTarget, NodeId, PaneRef, Panel, PanelEvent, PanelId, PanelInfo, PanelState, panel_handle, register_panel,
 };
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme as _, IconName, v_flex};
 use gpui_kit::*;
 
+use crate::terminal::Terminal;
+use crate::ui::arc::{self, Variant};
 use crate::ui::files::FilesView;
-use crate::ui::term::TerminalView;
+use crate::ui::term::{self, NewTerminal, RunScript, TerminalView};
+use crate::{NewSession, ShowFiles};
 
 /// Written into `DockArea::dump`, so a layout an older build saved can be told apart.
 const LAYOUT_VERSION: usize = 1;
@@ -29,6 +39,17 @@ pub struct Tab {
     focus: FocusHandle,
     /// Wraps the title, in a hover card for the chat's.
     card: Option<Box<Wrap>>,
+    place: Place,
+    /// The dock `area` put it in, which its context menu splits.
+    area: WeakEntity<DockArea>,
+}
+
+/// The shown session's folder and branch, drawn in each pane's header; its id is what a tab's Copy tab ID copies.
+#[derive(Clone, Default, PartialEq)]
+pub struct Place {
+    pub session: String,
+    pub cwd: String,
+    pub branch: Option<String>,
 }
 
 type Wrap = dyn Fn(AnyElement, &App) -> AnyElement;
@@ -36,11 +57,18 @@ type Wrap = dyn Fn(AnyElement, &App) -> AnyElement;
 impl Tab {
     pub fn new(name: &'static str, view: impl Into<AnyView>, cx: &mut App) -> Entity<Tab> {
         let view = view.into();
-        cx.new(|cx| Tab { name, view, active: false, focus: cx.focus_handle(), card: None })
+        cx.new(|cx| Tab { name, view, active: false, focus: cx.focus_handle(), card: None, place: Place::default(), area: WeakEntity::new_invalid() })
     }
 
     pub fn set_card(&mut self, card: impl Fn(AnyElement, &App) -> AnyElement + 'static) {
         self.card = Some(Box::new(card));
+    }
+
+    pub fn set_place(&mut self, place: Place, cx: &mut Context<Tab>) {
+        if self.place != place {
+            self.place = place;
+            cx.notify();
+        }
     }
 
     pub fn set_view(&mut self, view: impl Into<AnyView>, cx: &mut Context<Tab>) {
@@ -74,11 +102,16 @@ impl BasePanel for Tab {
 
 impl Panel for Tab {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Tab>) -> impl IntoElement {
-        let title = self.name.into_any_element();
+        let (area, panel, id) = (self.area.clone(), PanelId::from(cx.entity_id()), self.place.session.clone());
+        let title = div().id(SharedString::from(format!("tab-{}", self.name))).child(self.name).context_menu(move |menu, _, cx| tab_menu(menu, &area, panel, &id, cx)).into_any_element();
         match &self.card {
             Some(card) => card(title, cx),
             None => title,
         }
+    }
+
+    fn title_suffix(&mut self, _: &mut Window, _: &mut Context<Tab>) -> Option<impl IntoElement> {
+        Some(new_tab_button(self.name, &self.place.cwd, &self.focus))
     }
 
     fn inner_padding(&self, _: &App) -> bool {
@@ -102,13 +135,18 @@ impl Focusable for Tab {
 impl Render for Tab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Tab>) -> impl IntoElement {
         let ring = crate::ui::arc::focus_ring(self.focus.is_focused(window), window, cx);
-        div().id(self.name).test_support().relative().size_full().child(self.view.clone()).children(ring)
+        // The chat's folder and branch are in the window's title bar.
+        let line = (self.name != CHAT).then(|| div().px_2().child(subtitle(self.name, &self.place.cwd, self.place.branch.as_deref(), cx)));
+        v_flex().id(self.name).test_support().relative().size_full().children(line).child(div().flex_1().min_h_0().child(self.view.clone())).children(ring)
     }
 }
 
 /// The window's dock: `chat` in the center, `diff` and `files` as tabs of the right dock; terminals add the bottom dock.
 pub fn area(chat: Entity<Tab>, diff: Entity<Tab>, files: Entity<Tab>, window: &mut Window, cx: &mut App) -> Entity<DockArea> {
     let (area, _) = DockSkin::dock_area("ade", Some(LAYOUT_VERSION), window, cx);
+    for tab in [&chat, &diff, &files] {
+        tab.update(cx, |tab, _| tab.area = area.downgrade());
+    }
     area.update(cx, |area, cx| {
         area.set_center(DockLayout::tabs().panel_view(panel_handle(chat), cx), window, cx);
         area.set_dock(DockPlacement::Right, DockLayout::tabs().panel_view(panel_handle(diff), cx).panel_view(panel_handle(files), cx), window, cx);
@@ -276,9 +314,96 @@ fn tabs_of(area: &DockArea, panel: PanelId) -> Option<(Vec<PanelId>, usize)> {
 }
 
 /// The group holding `panel`, wherever it sits.
-#[cfg(test)]
-pub fn group_of(area: &DockArea, panel: PanelId) -> Option<gpui_kit::component::dock::NodeId> {
+pub fn group_of(area: &DockArea, panel: PanelId) -> Option<NodeId> {
     PLACEMENTS.into_iter().find_map(|placement| area.layout(placement)?.find_panel_node(panel))
+}
+
+/// The `+` at the end of a pane's header, opening the new tab menu. `key` tells the panes apart.
+pub fn new_tab_button(key: &str, cwd: &str, focus: &FocusHandle) -> impl IntoElement + use<> {
+    let (focus, cwd) = (focus.clone(), cwd.to_string());
+    arc::icon_button(SharedString::from(format!("new-tab-{key}")), Variant::Ghost, IconName::Plus, "New tab").dropdown_menu(move |menu, _, _| new_tab_menu(menu, &focus, &cwd))
+}
+
+/// The pane's second line, under its tab strip: the folder and branch it works in. Not in the strip, where it would
+/// cover the tabs of a narrow group.
+pub fn subtitle(key: &str, cwd: &str, branch: Option<&str>, cx: &App) -> impl IntoElement + use<> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let folder = match cwd.strip_prefix(&home) {
+        Some(rest) if !home.is_empty() => format!("~{rest}"),
+        _ => cwd.to_string(),
+    };
+    let text = match branch {
+        Some(branch) => format!("{folder} · {branch}"),
+        None => folder,
+    };
+    let full = SharedString::from(cwd.to_string());
+    div()
+        .id(SharedString::from(format!("subtitle-{key}")))
+        .test_support()
+        .flex_none()
+        .py_0p5()
+        .truncate()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+        .aria_label(text.clone())
+        .child(text)
+}
+
+/// What the `+` of a pane opens: a session, a terminal, the files, and the project's scripts. Each is an action
+/// dispatched from the pane, so the window runs it as it runs the same key.
+fn new_tab_menu(menu: PopupMenu, pane: &FocusHandle, cwd: &str) -> PopupMenu {
+    let menu = menu.action_context(pane.clone()).menu("New session", Box::new(NewSession)).menu("New terminal", Box::new(NewTerminal)).menu("Files", Box::new(ShowFiles));
+    let scripts = term::scripts(Path::new(cwd));
+    if scripts.is_empty() {
+        return menu;
+    }
+    let mut menu = menu.separator().label("Quick commands");
+    for script in scripts {
+        menu = menu.menu(script.name.clone(), Box::new(RunScript { name: script.name.into() }));
+    }
+    menu
+}
+
+/// A tab's context menu: copy its id, split it off its group, close the group's other tabs.
+pub fn tab_menu(menu: PopupMenu, area: &WeakEntity<DockArea>, panel: PanelId, id: &str, cx: &App) -> PopupMenu {
+    let id = id.to_string();
+    let menu = menu.item(PopupMenuItem::new("Copy tab ID").on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(id.clone()))));
+    let Some(dock) = area.upgrade() else { return menu };
+    let alone = tabs_of(dock.read(cx), panel).is_none_or(|(panels, _)| panels.len() < 2);
+    let others = !others_of(dock.read(cx), panel, cx).is_empty();
+    let act = |run: fn(&Entity<DockArea>, PanelId, &mut Window, &mut App)| {
+        let area = area.clone();
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            if let Some(area) = area.upgrade() {
+                run(&area, panel, window, cx);
+            }
+        }
+    };
+    menu.item(PopupMenuItem::new("Split right").disabled(alone).on_click(act(|area, panel, window, cx| split(area, panel, Placement::Right, window, cx))))
+        .item(PopupMenuItem::new("Split down").disabled(alone).on_click(act(|area, panel, window, cx| split(area, panel, Placement::Bottom, window, cx))))
+        .separator()
+        .item(PopupMenuItem::new("Close other tabs").disabled(!others).on_click(act(close_others)))
+}
+
+/// Moves `panel` into a new group on the `placement` side of its own; a tab alone in its group stays.
+pub fn split(area: &Entity<DockArea>, panel: PanelId, placement: Placement, window: &mut Window, cx: &mut App) {
+    if tabs_of(area.read(cx), panel).is_none_or(|(panels, _)| panels.len() < 2) {
+        return;
+    }
+    let Some(node) = group_of(area.read(cx), panel) else { return };
+    area.update(cx, |area, cx| area.move_panel(panel, InsertTarget::Split { node, placement, size: None }, window, cx));
+}
+
+/// Closes the terminals beside `panel` in its group, asking first while one runs; the window's other tabs stay.
+pub fn close_others(area: &Entity<DockArea>, panel: PanelId, window: &mut Window, cx: &mut App) {
+    let others = others_of(area.read(cx), panel, cx);
+    term::close(others, false, window, cx);
+}
+
+fn others_of(area: &DockArea, panel: PanelId, cx: &App) -> Vec<Arc<Terminal>> {
+    let Some((panels, _)) = tabs_of(area, panel) else { return Vec::new() };
+    panels.into_iter().filter(|other| *other != panel).filter_map(|other| area.panel(other)?.view().downcast::<TerminalView>().ok()).map(|view| view.read(cx).terminal.clone()).collect()
 }
 
 #[cfg(test)]
