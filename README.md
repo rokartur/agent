@@ -9,7 +9,7 @@ A coding agent in one Rust binary. It signs in with the subscription you already
 <a href="https://github.com/rokartur/agent/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/rokartur/agent.svg?style=for-the-badge&labelColor=000000&color=0a0a0a" height="28"></a>
 <a href="https://github.com/rokartur/agent/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/rokartur/agent/total.svg?style=for-the-badge&labelColor=000000&color=0a0a0a" height="28"></a>
 <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/rokartur/agent.svg?style=for-the-badge&labelColor=000000&color=0a0a0a" height="28"></a>
-<a href="https://github.com/rokartur/agent/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/rokartur/agent/ci.yml.svg?style=for-the-badge&labelColor=000000&label=ci" height="28"></a>
+<a href="https://github.com/rokartur/agent/actions/workflows/cli.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/rokartur/agent/cli.yml.svg?style=for-the-badge&labelColor=000000&label=cli" height="28"></a>
 </p>
 
 ## Install

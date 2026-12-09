@@ -1,9 +1,12 @@
-name: ci
+name: cli
 
+# paths-ignore, not paths: a change outside these folders runs the checks, so a new folder the crate reads (as it reads plugins/) cannot skip them.
 on:
   push:
     branches: [main]
+    paths-ignore: &other [ade/**, .github/workflows/ade.yml, .github/workflows/codex-schema.yml, docs/**, plans/**, site/**, .agents/**, "*.md"]
   pull_request:
+    paths-ignore: *other
   # release.yml runs these checks before it publishes.
   workflow_call:
 
@@ -11,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: cli-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -126,7 +129,8 @@ jobs:
             echo "::error::--bins and --test '*' miss targets of kind: $kinds"
             exit 1
           fi
-          cargo test --locked --test '*' > "$RUNNER_TEMP/integration.log" 2>&1 &
+          # tests/acp.rs took 30 s on Windows' 4 cores at 4 threads, its tests mostly waiting on the agent processes they drive.
+          cargo test --locked --test '*' -- --test-threads=8 > "$RUNNER_TEMP/integration.log" 2>&1 &
           integration=$!
           units=0; cargo test --locked --bins || units=$?
           status=0; wait "$integration" || status=$?
