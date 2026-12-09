@@ -32,7 +32,8 @@ const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
 const AUTH_REQUIRED: i64 = -32000;
 const REQUEST_CANCELLED: i64 = -32800;
-/// How long a new session waits for MCP servers; one still connecting then offers its tools once it connects.
+/// How long a session's first prompt waits for MCP servers; one still connecting then offers its tools once it connects.
+/// session/new does not wait, so an editor can show the session while they connect.
 pub const MCP_WAIT: Duration = Duration::from_secs(5);
 
 pub fn serve(agent: &mut Agent) -> Result<(), String> {
@@ -40,7 +41,7 @@ pub fn serve(agent: &mut Agent) -> Result<(), String> {
     let cancelled = Arc::new(AtomicBool::new(false));
     let (requests, replies) = read_stdin(agent.abort.clone(), cancelled.clone(), agent.permission_mode.clone());
     let replies = Arc::new(Mutex::new(replies));
-    let mut connection = Connection { replies, cancelled, session_id: String::new(), client: Value::Null, commands: Commands::default(), editor_client: None, cost: None };
+    let mut connection = Connection { replies, cancelled, session_id: String::new(), client: Value::Null, commands: Commands::default(), editor_client: None, cost: None, mcp_waited: false };
     for message in requests {
         let result = handle(agent, &mut connection, &message);
         let id = &message["id"];
@@ -57,14 +58,6 @@ pub fn serve(agent: &mut Agent) -> Result<(), String> {
         // After the answer, so the editor knows the session the update is for.
         if opened_session {
             send(&json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": connection.session_id, "update": connection.commands.update()}}));
-            for notice in mcp_notices(agent) {
-                if connection.client["session"]["notices"].is_null() {
-                    eprintln!("agent acp: {notice}");
-                    continue;
-                }
-                let update = json!({"sessionUpdate": "notice", "severity": "info", "title": notice});
-                send(&json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": connection.session_id, "update": update}}));
-            }
         }
         if closed_session {
             break;
@@ -73,7 +66,18 @@ pub fn serve(agent: &mut Agent) -> Result<(), String> {
     Ok(())
 }
 
-/// What the user should know of the MCP servers a session opened without.
+/// Tells the user of the MCP servers the first prompt runs without.
+fn send_mcp_notices(agent: &Agent, client: &Value, session_id: &str) {
+    for notice in mcp_notices(agent) {
+        if client["session"]["notices"].is_null() {
+            eprintln!("agent acp: {notice}");
+            continue;
+        }
+        let update = json!({"sessionUpdate": "notice", "severity": "info", "title": notice});
+        send(&json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": update}}));
+    }
+}
+
 fn mcp_notices(agent: &Agent) -> Vec<String> {
     let mut notices = Vec::new();
     for server in agent.mcp.list().0 {
@@ -157,10 +161,12 @@ struct Connection {
     editor_client: Option<Arc<EditorClient>>,
     /// The session's cost in dollars so far, None while no request was priced.
     cost: Option<f64>,
+    /// Whether a prompt of the open session already waited for MCP servers, so a hung one delays only the first.
+    mcp_waited: bool,
 }
 
 fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Result<Value, (i64, String)> {
-    let Connection { replies, cancelled, session_id, client, commands, editor_client, cost } = connection;
+    let Connection { replies, cancelled, session_id, client, commands, editor_client, cost, mcp_waited } = connection;
     let params = &message["params"];
     match message["method"].as_str().unwrap_or_default() {
         "initialize" => {
@@ -178,7 +184,7 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
                 return Err((AUTH_REQUIRED, "No account can run a model. Log in with /login in agent.".into()));
             }
             agent.mcp.set_client_servers(&params["mcpServers"], &settings.disabled_mcp, &settings.approved_mcp).map_err(|error| (INVALID_PARAMS, error))?;
-            agent.mcp.settled(MCP_WAIT);
+            *mcp_waited = false;
             agent.asks = !client["elicitation"]["form"].is_null();
             if method == "session/new" {
                 if !agent.history.messages.is_empty() {
@@ -264,6 +270,11 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
         }
         "session/prompt" => {
             known_session(params, session_id)?;
+            if !*mcp_waited {
+                agent.mcp.settled(MCP_WAIT);
+                send_mcp_notices(agent, client, session_id);
+                *mcp_waited = true;
+            }
             // A profile turned on in the TUI since the last prompt changes which skills exist.
             *commands = Commands::load(agent).map_err(|error| (INTERNAL_ERROR, error))?;
             send(&json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": commands.update()}}));

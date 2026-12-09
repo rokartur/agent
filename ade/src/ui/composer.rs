@@ -111,7 +111,7 @@ impl Drawn {
     fn of(session: &Session, needs_you: Option<Event>) -> Drawn {
         Drawn {
             working: session.working(),
-            starting: session.starting(),
+            starting: session.starting_slowly(),
             has_agent: session.has_agent(),
             usage: session.usage,
             cost: session.cost,
