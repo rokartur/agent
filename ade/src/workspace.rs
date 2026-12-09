@@ -290,6 +290,15 @@ pub fn scratch_root(root: &Path) -> PathBuf {
     root.join("scratch")
 }
 
+/// `GIT_CEILING_DIRECTORIES` with the store root added, so git looking for a repository from the scratch root or a
+/// scratch folder stops below it. Worktrees under the root carry their own `.git` and are found before the ceiling.
+pub fn git_ceiling(root: &Path) -> std::ffi::OsString {
+    let inherited = std::env::var_os("GIT_CEILING_DIRECTORIES").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = if inherited.is_empty() { Vec::new() } else { std::env::split_paths(&inherited).collect() };
+    dirs.push(root.to_path_buf());
+    std::env::join_paths(dirs).expect("no store path holds a colon")
+}
+
 /// The directory that holds every session worktree of `repo`.
 pub fn worktrees_of(root: &Path, repo: &Path) -> PathBuf {
     root.join("worktrees").join(repo.file_name().unwrap_or_default())
@@ -1004,6 +1013,21 @@ pub mod tests {
         let layers = Layers { project: serde_json::json!({"worktree": {"branchPrefix": "mine/"}}), user: Value::Null };
         let worktree = create(&Creation::new(&repo, &repo.parent().unwrap().join("s1"), "s1", "main"), &app_root(&repo), &layers, None, &mut |_| {}).unwrap();
         assert_eq!(worktree.branch, "mine/s1");
+    }
+
+    #[test]
+    fn the_scratch_root_and_its_folders_inside_a_repository_are_in_none() {
+        let repo = repo("scratch-ceiling");
+        let root = repo.join("app");
+        let folder = scratch_root(&root).join("s1");
+        std::fs::create_dir_all(&folder).unwrap();
+        for dir in [scratch_root(&root), folder] {
+            let command = git_command(&dir, &["rev-parse", "--show-toplevel"]);
+            assert!(run(command, None, LOCAL_LIMIT).unwrap().status.success(), "the fixture is not inside a repository");
+            let mut command = git_command(&dir, &["rev-parse", "--show-toplevel"]);
+            command.env("GIT_CEILING_DIRECTORIES", git_ceiling(&root));
+            assert!(!run(command, None, LOCAL_LIMIT).unwrap().status.success(), "{}", dir.display());
+        }
     }
 
     pub fn new_worktree(repo: &Path, id: &str) -> Worktree {

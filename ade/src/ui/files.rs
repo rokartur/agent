@@ -5,15 +5,14 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::base::Disableable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::session::Session;
-use crate::ui::linear::TEXT;
+use crate::ui::arc::{self, TEXT, Tone, Variant};
 use crate::workspace;
 
 /// Folders are tree items too; their id ends in `/` so a file and a folder of one name never share one.
@@ -143,7 +142,7 @@ impl Render for FilesView {
             let row = ListItem::new(ix)
                 .selected(selected)
                 .pl(px(8. + 12. * entry.depth() as f32))
-                .child(h_flex().gap_1p5().min_w_0().text_size(TEXT).child(Icon::new(icon).xsmall().text_color(muted)).child(div().truncate().child(item.label.clone())));
+                .child(h_flex().gap_1p5().min_w_0().text_size(TEXT).child(Icon::new(icon).size_4().text_color(muted)).child(div().truncate().child(item.label.clone())));
             if entry.is_folder() {
                 return row;
             }
@@ -168,9 +167,9 @@ impl Render for FilesView {
                     .gap_1()
                     .text_size(TEXT)
                     .child(div().flex_1().text_color(muted).child("Files"))
-                    .child(Button::new("files-refresh").ghost().xsmall().label("Refresh").disabled(self.reading).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))),
+                    .child(arc::button("files-refresh", Variant::Ghost, "Refresh").disabled(self.reading).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))),
             )
-            .when_some(self.error.clone(), |this, error| this.child(div().px_2().text_xs().text_color(theme.danger).child(error)))
+            .when_some(self.error.clone(), |this, error| this.child(div().px_2().child(arc::Alert::new("files-error", Tone::Danger, error))))
             .child(div().flex_1().min_h_0().child(files))
     }
 }

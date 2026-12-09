@@ -8,7 +8,8 @@ use gpui_kit::{App, Window};
 /// libadwaita's default blue, for a Linux desktop whose portal reports no accent.
 const FALLBACK_ACCENT: u32 = 0x3584e4;
 
-/// Installs Linear's palette (`assets/theme.json`, read from linear.app) with the system accent color, and follows the system light and dark appearance.
+/// Installs the @rokartur/ui palette (`assets/theme.json`, its `styles.css` tokens in sRGB) with the system accent as the text
+/// selection color, and follows the system light and dark appearance.
 pub fn install(window: &mut Window, cx: &mut App) {
     install_palette(system_accent().unwrap_or(FALLBACK_ACCENT), cx);
     // A caret that blinks forever redraws the composer twice a second, which alone breaks the idle CPU budget.
@@ -91,16 +92,16 @@ mod tests {
     use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
 
     #[gpui_kit::test]
-    fn installs_the_linear_palette_with_the_given_accent(cx: &mut TestAppContext) {
+    fn installs_the_rokartur_ui_palette_with_the_accent_as_the_selection(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let cx = cx.add_empty_window();
         cx.update(|window, cx| {
             super::install_palette(0x00ff00, cx);
-            for (mode, background) in [(ThemeMode::Light, 0xf9f9fa), (ThemeMode::Dark, 0x111213)] {
+            for (mode, background) in [(ThemeMode::Light, 0xffffff), (ThemeMode::Dark, 0x101010)] {
                 Theme::change(mode, Some(window), cx);
                 assert_eq!(cx.theme().background, gpui_kit::rgb(background).into());
-                assert_eq!(cx.theme().primary, gpui_kit::rgb(0x00ff00).into());
-                assert_eq!(cx.theme().radius_lg, gpui_kit::px(12.));
+                assert_eq!(cx.theme().selection, gpui_kit::rgba(0x00ff005c).into());
+                assert_eq!(cx.theme().radius_lg, gpui_kit::px(16.));
             }
         });
     }

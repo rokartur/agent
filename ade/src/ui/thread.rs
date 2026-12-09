@@ -9,8 +9,6 @@ use std::time::Duration;
 use base64::Engine as _;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::base::text::CodeBlock;
-use gpui_kit::component::alert::Alert;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::marker::{Marker, MarkerAlignment, MarkerContent, MarkerVariant};
@@ -28,8 +26,8 @@ use serde_json::{Value, json};
 use crate::event::{ConfigOption, Event, PermissionOption, PlanEntry, Tokens};
 use crate::session::{Appended, Session, SetupOutput};
 use crate::store::{ToolCalls, now_ms};
+use crate::ui::arc::{self, CONTROL_SMALL, TEXT, Tone, Variant};
 use crate::ui::composer::column;
-use crate::ui::linear::{self, CONTROL_SMALL, TEXT};
 
 /// How many lines of a tool call's output its detail shows: the last ones.
 const OUTPUT_TAIL: usize = 40;
@@ -554,16 +552,16 @@ impl ThreadView {
             .border_1()
             .border_color(theme.border)
             .bg(theme.popover)
-            .shadow_md()
+            .shadow(arc::floating_shadow(cx))
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 this.close_find(window, cx);
                 cx.stop_propagation();
             }))
             .child(Input::new(&find.input).small().w(px(200.)).appearance(false))
             .child(div().w(px(72.)).text_xs().text_color(theme.muted_foreground).child(count))
-            .child(Button::new("find-previous").small().ghost().icon(IconName::ChevronUp).accessibility_label("Previous match").on_click(cx.listener(|this, _, _, cx| this.step_find(-1, cx))))
-            .child(Button::new("find-next").small().ghost().icon(IconName::ChevronDown).accessibility_label("Next match").on_click(cx.listener(|this, _, _, cx| this.step_find(1, cx))))
-            .child(Button::new("find-close").small().ghost().icon(IconName::Close).accessibility_label("Close find").on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))));
+            .child(arc::icon_button("find-previous", Variant::Ghost, IconName::ChevronUp, "Previous match").on_click(cx.listener(|this, _, _, cx| this.step_find(-1, cx))))
+            .child(arc::icon_button("find-next", Variant::Ghost, IconName::ChevronDown, "Next match").on_click(cx.listener(|this, _, _, cx| this.step_find(1, cx))))
+            .child(arc::icon_button("find-close", Variant::Ghost, IconName::Close, "Close find").on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))));
         Some(bar)
     }
 
@@ -575,15 +573,11 @@ impl ThreadView {
         }
         let theme = cx.theme();
         let lines = output.iter().map(|line| div().child(line.clone()));
-        let card = v_flex()
+        let card = arc::card(cx)
             .id("setup-card")
             .test_support()
-            .p_2()
-            .gap_1()
-            .rounded(theme.radius)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.background)
+            .p_3()
+            .gap_2()
             .child(div().text_sm().font_semibold().child("Running the setup script"))
             .child(v_flex().p_2().rounded_md().bg(theme.muted).font_family(theme.mono_font_family.clone()).text_xs().children(lines));
         Some(v_flex().absolute().bottom_2().left_0().w_full().px_4().child(card))
@@ -594,13 +588,13 @@ impl ThreadView {
         let cwd = self.session.read(cx).meta.cwd.clone();
         let actions = h_flex()
             .gap_1()
-            .child(Button::new("missing-check").xsmall().label("Check again").on_click(cx.listener(|this, _, _, cx| {
+            .child(arc::button("missing-check", Variant::Secondary, "Check again").on_click(cx.listener(|this, _, _, cx| {
                 this.missing = this.session.read(cx).folder_missing();
                 cx.notify();
             })))
-            .child(Button::new("missing-choose").xsmall().label("Choose folder").on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))));
-        let banner = Alert::warning("missing-folder", format!("The folder {cwd} is missing. The agent cannot start there.")).title("Folder missing");
-        v_flex().absolute().bottom_2().left_0().w_full().px_4().gap_1().child(banner).child(actions)
+            .child(arc::button("missing-choose", Variant::Secondary, "Choose folder").on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))));
+        let banner = arc::Alert::new("missing-folder", Tone::Warning, format!("The folder {cwd} is missing. The agent cannot start there.")).title("Folder missing").child(div().pt_1().child(actions));
+        div().absolute().bottom_2().left_0().w_full().px_4().child(banner)
     }
 
     fn choose_folder(&mut self, cx: &mut Context<ThreadView>) {
@@ -747,12 +741,9 @@ impl ThreadView {
                     .into_any_element()
             }
             Row::Tools { calls, open } => self.render_tools(entity, ix, calls, *open, window, cx),
-            Row::Plan { entries } => v_flex()
+            Row::Plan { entries } => arc::card(cx)
                 .gap_1()
                 .p_3()
-                .rounded_lg()
-                .border_1()
-                .border_color(theme.border)
                 .child(div().text_size(TEXT).font_semibold().child("Tasks"))
                 .children(entries.iter().map(|entry| {
                     let (icon, color) = match entry.status.as_str() {
@@ -764,7 +755,7 @@ impl ThreadView {
                     h_flex()
                         .gap_2()
                         .text_size(TEXT)
-                        .child(Icon::new(icon).small().text_color(color))
+                        .child(Icon::new(icon).size_4().text_color(color))
                         .child(div().when(done, |this| this.line_through().text_color(theme.muted_foreground)).child(entry.content.clone()))
                 }))
                 .into_any_element(),
@@ -773,23 +764,19 @@ impl ThreadView {
                 let buttons = options.iter().enumerate().map(|(j, option)| {
                     let answer = json!({"outcome": {"outcome": "selected", "optionId": option.id}});
                     let request = request.clone();
-                    let button = Button::new(ElementId::NamedInteger("approve".into(), ((ix as u64) << 16) | j as u64))
-                        .small()
-                        .label(option.name.clone())
-                        .on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.answer(request.clone(), answer.clone(), cx)));
-                    match option.kind.as_str() {
-                        "allow_once" => button.primary(),
-                        "reject_once" | "reject_always" => button.danger(),
-                        _ => button.outline(),
-                    }
+                    let variant = match option.kind.as_str() {
+                        "allow_once" => Variant::Primary,
+                        "reject_once" | "reject_always" => Variant::Danger,
+                        _ => Variant::Secondary,
+                    };
+                    arc::button(ElementId::NamedInteger("approve".into(), ((ix as u64) << 16) | j as u64), variant, option.name.clone())
+                        .on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.answer(request.clone(), answer.clone(), cx)))
                 });
-                v_flex()
+                arc::card(cx)
                     .gap_2()
                     .p_3()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(if waiting { theme.warning } else { theme.border })
-                    .child(h_flex().gap_2().text_size(TEXT).child(Icon::new(IconName::TriangleAlert).small().text_color(theme.warning)).child(div().flex_1().min_w_0().child(title.clone())))
+                    .when(waiting, |this| this.border_color(theme.warning))
+                    .child(h_flex().gap_2().text_size(TEXT).child(Icon::new(IconName::TriangleAlert).size_4().text_color(theme.warning)).child(div().flex_1().min_w_0().child(title.clone())))
                     .children(tool_preview(tool, cx))
                     .map(|this| match answer {
                         Some(answer) => this.child(div().text_xs().text_color(theme.muted_foreground).child(answer.clone())),
@@ -803,26 +790,22 @@ impl ThreadView {
                 let buttons = choices.iter().enumerate().map(|(j, (value, name))| {
                     let answer = json!({"action": "accept", "content": {field.as_str(): value}});
                     let request = request.clone();
-                    let button = Button::new(ElementId::NamedInteger("choice".into(), ((ix as u64) << 16) | j as u64))
-                        .small()
-                        .label(name.clone())
-                        .on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.answer(request.clone(), answer.clone(), cx)));
-                    if j == 0 { button.primary() } else { button.outline() }
+                    let variant = if j == 0 { Variant::Primary } else { Variant::Secondary };
+                    arc::button(ElementId::NamedInteger("choice".into(), ((ix as u64) << 16) | j as u64), variant, name.clone())
+                        .on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.answer(request.clone(), answer.clone(), cx)))
                 });
                 let edit = choices.last().filter(|_| *proposal).map(|(value, _)| {
                     let answer = json!({"action": "accept", "content": {field.as_str(): value}});
                     let request = request.clone();
-                    Button::new(("edit-proposal", ix)).small().ghost().label("Edit").on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| {
+                    arc::button(("edit-proposal", ix), Variant::Ghost, "Edit").on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| {
                         this.answer(request.clone(), answer.clone(), cx);
                         cx.emit(ThreadEvent::Draft("Change the plan: ".into()));
                     }))
                 });
-                v_flex()
+                arc::card(cx)
                     .gap_2()
                     .p_3()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(if waiting { theme.warning } else { theme.border })
+                    .when(waiting, |this| this.border_color(theme.warning))
                     .child(TextView::new(message))
                     .map(|this| match answer {
                         Some(answer) => this.child(div().text_xs().text_color(theme.muted_foreground).child(answer.clone())),
@@ -840,8 +823,8 @@ impl ThreadView {
                 .content(MarkerContent::new().text(text.clone()))
                 .into_any_element(),
             Row::Note { text } => div().text_size(TEXT).text_color(theme.muted_foreground).child(text.clone()).into_any_element(),
-            Row::Banner { text, rate_limit: true } => Alert::warning(("banner", ix), text.clone()).title("Rate limited").into_any_element(),
-            Row::Banner { text, rate_limit: false } => Alert::error(("banner", ix), text.clone()).into_any_element(),
+            Row::Banner { text, rate_limit: true } => arc::Alert::new(("banner", ix), Tone::Warning, text.clone()).title("Rate limited").into_any_element(),
+            Row::Banner { text, rate_limit: false } => arc::Alert::new(("banner", ix), Tone::Danger, text.clone()).into_any_element(),
             Row::Footer { footer } => footer.clone().into_any_element(),
         }
     }
@@ -918,13 +901,11 @@ impl ThreadView {
                     }))
                     .child(picture),
             )
-            .child(div().absolute().top_3().right_3().child(Button::new("close-lightbox").small().ghost().icon(IconName::Close).accessibility_label("Close the image").on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.lightbox = None;
-                    cx.stop_propagation();
-                    cx.notify();
-                },
-            ))))
+            .child(div().absolute().top_3().right_3().child(arc::icon_button("close-lightbox", Variant::Ghost, IconName::Close, "Close the image").on_click(cx.listener(|this, _, _, cx| {
+                this.lightbox = None;
+                cx.stop_propagation();
+                cx.notify();
+            }))))
             .relative();
         deferred(anchored().position(point(px(0.), px(0.))).child(overlay)).with_priority(1).into_any_element()
     }
@@ -1017,8 +998,8 @@ fn disclosure(
         .text_size(TEXT)
         .text_color(color)
         .cursor_pointer()
-        .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).small())
-        .children(icon.map(|icon| Icon::new(icon).small()))
+        .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).size_4())
+        .children(icon.map(|icon| Icon::new(icon).size_4()))
         .child(div().min_w_0().truncate().child(label))
         .on_click(on_click)
 }
@@ -1096,7 +1077,7 @@ fn code(text: String, cx: &App) -> impl IntoElement {
 /// The changed file's path and the button that shows it in the diff pane.
 fn diff_header(path: &str, cx: &App) -> impl IntoElement {
     let path = SharedString::from(path.to_string());
-    let open = Button::new(SharedString::from(format!("open-diff-{path}"))).ghost().xsmall().label("Open diff").on_click({
+    let open = arc::button(SharedString::from(format!("open-diff-{path}")), Variant::Ghost, "Open diff").on_click({
         let path = path.clone();
         move |_, window, cx| window.dispatch_action(Box::new(OpenDiff { path: path.clone() }), cx)
     });
@@ -1188,7 +1169,8 @@ fn link_chip(mention: Mention, cx: &App) -> AnyElement {
 
 fn chip(icon: IconName, label: String, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    linear::hairline(h_flex())
+    h_flex()
+        .border_1()
         .h(CONTROL_SMALL)
         .gap_1()
         .px_2()
@@ -1196,7 +1178,7 @@ fn chip(icon: IconName, label: String, cx: &App) -> AnyElement {
         .border_color(theme.border)
         .text_xs()
         .text_color(theme.muted_foreground)
-        .child(Icon::new(icon).xsmall())
+        .child(Icon::new(icon).size_4())
         .child(label)
         .into_any_element()
 }
@@ -1330,7 +1312,7 @@ impl Render for TurnFooter {
         let Some((ended, reason)) = &self.ended else {
             let _ = self.clock.read(cx).second;
             tick_soon(&self.clock, cx);
-            return row.child(Spinner::new().xsmall()).child(format!("Working {}", seconds(now_ms().saturating_sub(self.started))));
+            return row.child(Spinner::new()).child(format!("Working {}", seconds(now_ms().saturating_sub(self.started))));
         };
         let took = seconds(ended.saturating_sub(self.started));
         let label = match reason.as_str() {
@@ -1462,7 +1444,7 @@ mod tests {
         let mut store = Store::open(&root).unwrap();
         let meta = Session::new_meta("/", Vec::new());
         let (mut log, _) = store.open_session(&meta.id).unwrap();
-        let choices = ["plan", "ask"].map(|value| crate::event::Choice { value: value.into(), name: value.into() }).to_vec();
+        let choices = ["plan", "ask"].map(|value| crate::event::Choice { value: value.into(), name: value.into(), description: String::new() }).to_vec();
         let mode = crate::event::ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: "plan".into(), choices, via_mode: true };
         let events = [
             Event::Config { options: vec![mode] },

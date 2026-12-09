@@ -334,7 +334,7 @@ fn start(run: &Arc<Run>, message: &str, resume: Option<&str>, runs: &Arc<Mutex<R
     // A child has no UI to ask in, so ask becomes auto.
     let mode = match launch.mode {
         Mode::FullAccess => "--full-access",
-        Mode::Ask | Mode::Auto => "--auto",
+        Mode::Ask | Mode::AcceptEdits | Mode::Auto => "--auto",
     };
     let mut args = vec!["--headless", "--model", &launch.model, "--thinking", &launch.thinking, mode, "--parent", &launch.parent_session];
     if launch.explore {

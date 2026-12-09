@@ -7,16 +7,17 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, StyledExt as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::session::{Session, Status};
 use crate::store::{Section, SessionMeta, Settings, Store, now_ms};
+use crate::ui::arc::{self, Variant};
 
 pub enum SidebarEvent {
     Open(String),
@@ -257,7 +258,7 @@ impl Sidebar {
         let toast = Notification::new().id::<Undo>().message(label.to_string()).action(move |_, _, cx| {
             let (sidebar, id) = (sidebar.clone(), id.clone());
             let note = cx.entity().downgrade();
-            Button::new("undo").small().label("Undo").on_click(move |_, window, cx| {
+            arc::button("undo", Variant::Secondary, "Undo").on_click(move |_, window, cx| {
                 let _ = sidebar.update(cx, |this, cx| this.change(&id, |meta| (meta.section, meta.archived) = (before.section, before.archived), cx));
                 let _ = note.update(cx, |note, cx| note.dismiss(window, cx));
             })
@@ -441,15 +442,15 @@ impl Sidebar {
         let folded = self.folded.contains(&cwd);
         let working = group.rows.iter().any(|(_, status)| matches!(status, Status::Working | Status::Starting));
         let icon = self.project_icon(&cwd, working, cx);
-        let name = self.store.borrow().project(&cwd).map(|project| project.name).filter(|name| !name.is_empty()).unwrap_or_else(|| crate::ui::projects::name_of(&cwd));
+        let name = self.store.borrow().project(&cwd).map(|project| project.name).filter(|name| !name.is_empty()).unwrap_or_else(|| crate::ui::projects::label_of(&cwd, &self.store.borrow().root));
         let sidebar = cx.entity().downgrade();
         let (fold, new_in) = (cwd.clone(), cwd.clone());
         heading
             .cursor_pointer()
             .child(icon)
             .child(div().flex_1().min_w_0().truncate().child(name))
-            .when(folded, |this| this.child(Icon::new(IconName::ChevronRight).small()))
-            .child(Button::new(SharedString::from(format!("new-in-{cwd}"))).small().ghost().icon(IconName::Plus).tooltip("New session in this project").on_click(cx.listener(move |_, _, _, cx| {
+            .when(folded, |this| this.child(Icon::new(IconName::ChevronRight).size_4()))
+            .child(arc::icon_button(SharedString::from(format!("new-in-{cwd}")), Variant::Ghost, IconName::Plus, "New session in this project").on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
                 cx.emit(SidebarEvent::New(new_in.clone()));
             })))
@@ -531,7 +532,7 @@ impl Sidebar {
             Some(path) => img(path).size_full().rounded_sm().into_any_element(),
             None => div().size_full().rounded_sm().bg(theme.muted).text_color(theme.foreground).text_size(rems(0.5625)).flex().items_center().justify_center().child(letter).into_any_element(),
         };
-        div().flex_none().size_3p5().rounded_sm().when(working, |this| this.p_px().border_1().border_color(theme.primary)).child(inner).into_any_element()
+        div().flex_none().size_4().rounded_sm().when(working, |this| this.p_px().border_1().border_color(theme.primary)).child(inner).into_any_element()
     }
 }
 
@@ -545,27 +546,24 @@ impl Render for Sidebar {
             let hidden: HashSet<&str> = sessions.iter().filter(|meta| !meta.archived && hidden_projects.iter().any(|project| project == meta.project())).map(|meta| meta.project()).collect();
             (sessions.iter().filter(|meta| meta.archived).count(), hidden.len())
         };
-        let scratch = Button::new("new-scratch")
-            .small()
-            .ghost()
-            .icon(IconName::FileText)
-            .tooltip("New scratch session, outside any project")
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::NewScratch)));
-        let projects = Button::new("projects").small().ghost().icon(IconName::LayoutDashboard).tooltip("Projects").on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::Projects)));
-        let sort = Button::new("sort")
-            .small()
-            .ghost()
-            .icon(if self.by_project { IconName::Folder } else { IconName::Inbox })
-            .tooltip(if self.by_project { "Grouped by project; sort by attention" } else { "Sorted by attention; group by project" })
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.by_project = !this.by_project;
-                cx.notify();
-            }));
+        let scratch =
+            arc::icon_button("new-scratch", Variant::Ghost, IconName::FileText, "New scratch session, outside any project").on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::NewScratch)));
+        let projects = arc::icon_button("projects", Variant::Ghost, IconName::LayoutDashboard, "Projects").on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::Projects)));
+        let sort = arc::icon_button(
+            "sort",
+            Variant::Ghost,
+            if self.by_project { IconName::Folder } else { IconName::Inbox },
+            if self.by_project { "Grouped by project; sort by attention" } else { "Sorted by attention; group by project" },
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.by_project = !this.by_project;
+            cx.notify();
+        }));
         let header = h_flex().px_2().py_1().text_xs().font_medium().text_color(theme.muted_foreground).child(div().flex_1().child("Sessions")).child(projects).child(scratch).child(sort);
         let mut list = v_flex().id("sessions").flex_1().min_h_0().overflow_y_scroll().gap_0p5();
         let groups = self.groups();
         if groups.is_empty() && !self.welcome {
-            list = list.child(div().id("start-hint").test_support().px_2().pt_2().text_sm().text_color(theme.muted_foreground).child("No sessions yet. Start one with \u{2318}N."));
+            list = list.child(arc::EmptyState::new("start-hint", IconName::Inbox, "No sessions yet").description("Start one with \u{2318}N."));
         }
         for group in groups {
             list = list.child(self.render_heading(&group, cx));
@@ -650,15 +648,15 @@ fn glyph(status: Status, cx: &App) -> AnyElement {
     let dot = |color: Hsla| div().size_2().rounded_full().bg(color);
     let ring = |color: Hsla| div().size_2().rounded_full().border_1().border_color(color);
     let glyph = match status {
-        Status::Working => Spinner::new().xsmall().into_any_element(),
+        Status::Working => Spinner::new().into_any_element(),
         Status::Starting => ring(theme.foreground).into_any_element(),
         Status::NeedsYou => dot(theme.warning).into_any_element(),
         Status::Done => dot(theme.success).into_any_element(),
         Status::Failed => dot(theme.danger).into_any_element(),
         Status::Idle => ring(theme.muted_foreground).into_any_element(),
-        Status::Asleep => Icon::new(IconName::Moon).xsmall().text_color(theme.muted_foreground).into_any_element(),
+        Status::Asleep => Icon::new(IconName::Moon).size_4().text_color(theme.muted_foreground).into_any_element(),
     };
-    div().flex_none().size_3p5().flex().items_center().justify_center().child(glyph).into_any_element()
+    div().flex_none().size_4().flex().items_center().justify_center().child(glyph).into_any_element()
 }
 
 /// `now`, `5m`, `3h`, `2d`.

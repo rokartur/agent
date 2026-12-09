@@ -5,16 +5,18 @@ use std::path::{Component, Path, PathBuf};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
     Ask,
+    AcceptEdits,
     Auto,
     FullAccess,
 }
 
-pub const MODES: [Mode; 3] = [Mode::Ask, Mode::Auto, Mode::FullAccess];
+pub const MODES: [Mode; 4] = [Mode::Ask, Mode::AcceptEdits, Mode::Auto, Mode::FullAccess];
 
 impl Mode {
     pub fn label(self) -> &'static str {
         match self {
             Mode::Ask => "ask",
+            Mode::AcceptEdits => "accept edits",
             Mode::Auto => "auto",
             Mode::FullAccess => "full access",
         }
@@ -23,6 +25,7 @@ impl Mode {
     pub fn description(self) -> &'static str {
         match self {
             Mode::Ask => "ask before commands, file edits, URL fetches, subagents, MCP and plugin tools",
+            Mode::AcceptEdits => "edits in the workspace run, ask before everything else",
             Mode::Auto => "edits in the workspace run, a reviewer model approves or denies the rest and edits to protected paths",
             Mode::FullAccess => "run every tool without asking",
         }
@@ -31,6 +34,7 @@ impl Mode {
     pub fn parse(text: &str) -> Option<Mode> {
         match text.trim().to_lowercase().as_str() {
             "ask" => Some(Mode::Ask),
+            "accept edits" | "accept-edits" | "edits" => Some(Mode::AcceptEdits),
             "auto" => Some(Mode::Auto),
             "full" | "full access" | "full-access" | "yolo" => Some(Mode::FullAccess),
             _ => None,
@@ -215,7 +219,8 @@ pub enum Step {
     Review(Request, Option<String>),
 }
 
-/// The decision order: a deny rule, a hook refusal, tools that never ask, full access, allow rules and grants, auto mode, the user.
+/// The decision order: a deny rule, a hook refusal, tools that never ask, full access, allow rules and grants, workspace
+/// edits in accept-edits and auto mode, the auto-mode reviewer, the user.
 /// In auto mode a reviewed script's calls run unreviewed, as in Claude Code: the reviewer saw the script, not the values it computes.
 pub fn decide(call: Call) -> Step {
     if let Some(Verdict::Deny(rule)) = &call.verdict {
@@ -229,15 +234,18 @@ pub fn decide(call: Call) -> Step {
     if call.mode == Mode::FullAccess || (!ask && (call.verdict == Some(Verdict::Allow) || call.grants.allows(&request))) {
         return Step::Allow;
     }
-    if call.mode != Mode::Auto || ask {
+    if ask || !matches!(call.mode, Mode::Auto | Mode::AcceptEdits) {
         return Step::AskUser(request);
     }
-    if call.script_reviewed {
+    if call.mode == Mode::Auto && call.script_reviewed {
         return Step::Allow;
     }
     // ImageGenerate counts as an edit but also uploads its prompt and images, so it stays reviewed.
     if call.tool != "ImageGenerate" && request.kind == Kind::Edit && edits_inside_workspace(call.files, call.cwd, call.extra_dirs) {
         return Step::Allow;
+    }
+    if call.mode == Mode::AcceptEdits {
+        return Step::AskUser(request);
     }
     let prompt = review_prompt(call.user_requests, call.follow_up, call.cwd, call.extra_dirs, &request, call.input);
     Step::Review(request, prompt)
@@ -605,6 +613,11 @@ mod tests {
             (decided("Edit", &read, &inside, None, None, Mode::Auto), "allow"),
             (decided("ImageGenerate", &image, &inside, None, None, Mode::Auto), "review"),
             (decided("Bash", &long, &[], None, None, Mode::Auto), "too long to review"),
+            (decided("Edit", &read, &inside, None, None, Mode::AcceptEdits), "allow"),
+            (decided("Edit", &read, &[cwd.join(".git/hooks/pre-commit")], None, None, Mode::AcceptEdits), "ask"),
+            (decided("ImageGenerate", &image, &inside, None, None, Mode::AcceptEdits), "ask"),
+            (decided("Bash", &pwd, &[], None, None, Mode::AcceptEdits), "ask"),
+            (decided("Edit", &read, &inside, Some(Verdict::Ask), None, Mode::AcceptEdits), "ask"),
         ];
         for (index, (got, want)) in rows.iter().enumerate() {
             assert_eq!(got, want, "row {index}");
@@ -615,6 +628,7 @@ mod tests {
             (decided("Bash", &long, &[], None, None, Mode::Auto), "allow"),
             (decided("Bash", &pwd, &[], Some(Verdict::Ask), None, Mode::Auto), "ask"),
             (decided("Bash", &pwd, &[], None, None, Mode::Ask), "ask"),
+            (decided("Bash", &pwd, &[], None, None, Mode::AcceptEdits), "ask"),
             (decided("Bash", &pwd, &[], None, refusal(), Mode::Auto), "Blocked by the before_tool hook"),
             (decided("Bash", &pwd, &[], Some(Verdict::Deny("Bash".into())), None, Mode::Auto), "Denied by the permission rule \"Bash\" in settings.json."),
         ];

@@ -263,14 +263,15 @@ fn config_options(result: &Value) -> Vec<ConfigOption> {
         for choice in option["options"].as_array().into_iter().flatten() {
             let grouped = choice["options"].as_array();
             for choice in grouped.into_iter().flatten().chain(grouped.is_none().then_some(choice)) {
-                choices.push(Choice { value: text(&choice["value"]), name: text(&choice["name"]) });
+                choices.push(Choice { value: text(&choice["value"]), name: text(&choice["name"]), description: text(&choice["description"]) });
             }
         }
         options.push(ConfigOption { id: text(&option["id"]), name: text(&option["name"]), category: text(&option["category"]), current: text(&option["currentValue"]), choices, via_mode: false });
     }
     let modes = &result["modes"];
     if modes.is_object() && !options.iter().any(|option| option.category == "mode") {
-        let choices = modes["availableModes"].as_array().into_iter().flatten().map(|mode| Choice { value: text(&mode["id"]), name: text(&mode["name"]) }).collect();
+        let choices =
+            modes["availableModes"].as_array().into_iter().flatten().map(|mode| Choice { value: text(&mode["id"]), name: text(&mode["name"]), description: text(&mode["description"]) }).collect();
         options.push(ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: text(&modes["currentModeId"]), choices, via_mode: true });
     }
     options

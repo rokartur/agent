@@ -495,14 +495,17 @@ fn the_editor_sets_the_permission_mode_model_and_effort_of_the_next_prompt() {
     let session = editor.request("session/new", json!({"cwd": home.project(), "mcpServers": []})).unwrap();
     let session_id = session["sessionId"].as_str().unwrap();
     let mode_ids: Vec<&str> = session["modes"]["availableModes"].as_array().unwrap().iter().map(|mode| mode["id"].as_str().unwrap()).collect();
-    assert_eq!(mode_ids, ["ask", "auto", "full-access"]);
+    assert_eq!(mode_ids, ["ask", "accept-edits", "auto", "full-access", "plan"]);
     let set = |editor: &mut Editor, config_id: &str, value: &str| editor.request("session/set_config_option", json!({"sessionId": session_id, "configId": config_id, "value": value}));
+    let mode_of = |options: &Value| options["configOptions"][0]["currentValue"].as_str().unwrap().to_string();
 
-    assert!(editor.request("session/set_mode", json!({"sessionId": session_id, "modeId": "plan"})).is_err());
+    assert!(editor.request("session/set_mode", json!({"sessionId": session_id, "modeId": "yolo-max"})).is_err());
     editor.request("session/set_mode", json!({"sessionId": session_id, "modeId": "ask"})).unwrap();
     // Zed ignores modes once a session has config options, so the mode is one of them too.
-    assert!(set(&mut editor, "mode", "plan").is_err());
-    set(&mut editor, "mode", "full-access").unwrap();
+    assert!(set(&mut editor, "mode", "yolo-max").is_err());
+    assert_eq!(mode_of(&set(&mut editor, "mode", "plan").unwrap()), "plan");
+    // Picking a permission mode leaves plan mode, so the turn below can write.
+    assert_eq!(mode_of(&set(&mut editor, "mode", "full-access").unwrap()), "full-access");
     assert!(set(&mut editor, "model", "gpt-unknown").is_err());
     assert!(set(&mut editor, "effort", "extreme").is_err());
     assert!(set(&mut editor, "speed", "fast").is_err());
