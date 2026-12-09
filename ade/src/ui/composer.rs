@@ -40,13 +40,16 @@ pub const WIDTH: f32 = 816.;
 /// What one attached image costs in context, roughly: the usual size of an image block in tokens.
 const IMAGE_TOKENS: u64 = 1600;
 
-/// Agents the picker offers when their command is on `PATH`: ACP agents, their mark and the command line that starts each.
-const KNOWN_AGENTS: [(&str, &str, &[&str]); 5] = [
+/// Agents the picker offers when their command is on `PATH`: ACP agents, their mark and the command line that starts each,
+/// and agent CLIs that run in their own TUI through the `terminal` adapter.
+const KNOWN_AGENTS: [(&str, &str, &[&str]); 7] = [
     ("agent", "brands/agent.svg", &["agent", "acp"]),
     ("Codex", "brands/openai.svg", &["codex", "app-server"]),
     ("Gemini CLI", "brands/geminicli.svg", &["gemini", "--experimental-acp"]),
     ("OpenCode", "brands/opencode.svg", &["opencode", "acp"]),
     ("Claude Code", "brands/claudecode.svg", &["claude-agent-acp"]),
+    ("Claude Code in a terminal", "brands/claudecode.svg", &["terminal", "claude"]),
+    ("Codex in a terminal", "brands/openai.svg", &["terminal", "codex"]),
 ];
 
 /// Provider marks for model names: the first word found in a model's name or id picks its mark.
@@ -1150,7 +1153,7 @@ fn ranked<'a>(paths: impl Iterator<Item = &'a str>, query: &str) -> Vec<&'a str>
 
 /// The known agents whose command is on `PATH`: name, mark and command line.
 pub fn agents_on_path() -> Vec<(&'static str, &'static str, &'static [&'static str])> {
-    KNOWN_AGENTS.into_iter().filter(|(_, _, command)| on_path(command[0])).collect()
+    KNOWN_AGENTS.into_iter().filter(|(_, _, command)| on_path(command.iter().find(|program| **program != "terminal").expect("a program"))).collect()
 }
 
 /// The composer's width and inset; thread rows take them too, so a banner lines up with the prompt field.

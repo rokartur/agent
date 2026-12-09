@@ -7,6 +7,7 @@ mod api;
 #[cfg(unix)]
 mod handover;
 mod headroom;
+mod hook;
 mod image;
 mod local_socket;
 mod mcp;
@@ -57,6 +58,7 @@ Commands:
   doctor [--provider <p>]     Ping every saved account and show its limits; exits 1 if one fails
   acp                         Serve the Agent Client Protocol on stdin and stdout, for editors like Zed
   acp --login                 Open /login, for an editor's terminal login
+  hook <agent> <event>        Tell the ADE terminal this agent runs in whether it works or waits; for agent hooks
 
 Flags:
   --model <id>                Model id, e.g. claude-opus-5-5
@@ -320,6 +322,7 @@ fn main() {
         Some("update") => Some(update_command(&args[1..])),
         Some("attach") => Some(serve::attach_command(&args[1..])),
         Some("service") => Some(service::command(&args[1..])),
+        Some("hook") => Some(hook::command(&args[1..])),
         Some("serve") if args.get(1).is_some_and(|arg| arg == "--tailnet") => Some(tailnet::serve_command(&args[2..])),
         _ => None,
     };

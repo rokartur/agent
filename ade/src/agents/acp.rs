@@ -61,6 +61,9 @@ async fn open(command: &[String], cwd: &str, method: &str, session: &str, events
             if message["params"]["update"]["sessionUpdate"] == "user_message_chunk" && !replayed.load(Ordering::Relaxed) {
                 return None;
             }
+            if crate::terminal::acp(&reader, &root.to_string_lossy(), message) {
+                return None;
+            }
             handle(&reader, &root, message)
         })
     });
@@ -80,7 +83,7 @@ async fn open(command: &[String], cwd: &str, method: &str, session: &str, events
 
 /// The initialize answer and the answer to `method`, which the agent must support.
 async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str) -> Result<(Value, Value), String> {
-    let capabilities = json!({"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": false, "elicitation": {"form": {}}, "session": {"notices": {}}});
+    let capabilities = json!({"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": true, "elicitation": {"form": {}}, "session": {"notices": {}}});
     let initialize = json!({"protocolVersion": PROTOCOL_VERSION, "clientCapabilities": capabilities, "clientInfo": {"name": "ade", "version": env!("CARGO_PKG_VERSION")}});
     let info = rpc::result(rpc.request("initialize", initialize)).await?;
     if info["protocolVersion"] != PROTOCOL_VERSION {

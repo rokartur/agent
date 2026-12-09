@@ -12,10 +12,14 @@ serde_json = "1"
 crc32fast = "1"
 base64 = "0.22"
 async-channel = "2"
+portable-pty = "0.9"
+# Pinned by revision: crates.io 0.2.2 pins a Ghostty commit that needs Zig 0.15.2; this one builds with Zig 0.17.1.
+libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "89a9fb1ff115026ec3c0c52953f9fe8ba520b96c", default-features = false }
 
-# The system accent color; each crate is already in gpui's tree for its platform.
+# The system accent color and the echo bench's native key events; each crate is already in gpui's tree for its platform.
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSColor", "NSColorSpace"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSColor", "NSColorSpace", "NSApplication", "NSEvent", "NSGraphicsContext", "NSResponder", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSString"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-registry = "0.6"
