@@ -35,6 +35,7 @@ use crate::ui::composer::{Composer, ComposerEvent};
 use crate::ui::diff::{DiffPane, DiffPaneEvent};
 use crate::ui::files::FilesView;
 use crate::ui::projects::{ProjectsEvent, ProjectsPage};
+use crate::ui::settings::{SettingsEvent, SettingsPage};
 use crate::ui::sidebar::{Sidebar, SidebarEvent};
 use crate::ui::term::{TerminalPanel, ToggleTerminal};
 use crate::ui::thread::{FindInThread, OpenDiff, ThreadEvent, ThreadView};
@@ -59,7 +60,7 @@ const BENCH_IDLE: Duration = Duration::from_secs(10);
 /// The kit fades streamed text in over 10 s after its last chunk, redrawing the thread while it does.
 const BENCH_SETTLE: Duration = Duration::from_secs(12);
 
-actions!(ade, [Quit, NewSession, PickAgent, PickModel, PickEffort, PickMode, PickWorkspace, PickBranch, ToggleSidebar, TogglePanel, NextTab, PreviousTab, PreviousRecentTab]);
+actions!(ade, [Quit, NewSession, OpenSettings, PickAgent, PickModel, PickEffort, PickMode, PickWorkspace, PickBranch, ToggleSidebar, TogglePanel, NextTab, PreviousTab, PreviousRecentTab]);
 
 #[derive(Clone, Copy)]
 enum Bench {
@@ -88,6 +89,8 @@ struct Ade {
     workspace: Entity<WorkspacePickers>,
     /// The projects page, shown in place of the thread while open.
     projects: Option<(Entity<ProjectsPage>, Subscription)>,
+    /// The settings page, shown in place of the thread while open.
+    settings_page: Option<(Entity<SettingsPage>, Subscription)>,
     terminals: Entity<TerminalPanel>,
     bench: Option<Bench>,
     title: SharedString,
@@ -154,6 +157,7 @@ impl Ade {
             recent_tab: FILES_TAB,
             workspace,
             projects: None,
+            settings_page: None,
             terminals,
             bench,
             title,
@@ -240,6 +244,7 @@ impl Ade {
         }
         self.hide_current(cx);
         self.projects = None;
+        self.settings_page = None;
         let (thread, composer, diff, shown) = views(&session, &self.store, window, cx);
         let files = cx.new(|cx| FilesView::new(session.clone(), cx));
         if self.tab == FILES_TAB {
@@ -588,6 +593,38 @@ impl Ade {
         cx.notify();
     }
 
+    /// Shows the settings page in place of the thread, scoped to the shown session's project when it has one.
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        let meta = &self.session.read(cx).meta;
+        let project = (self.project != ui::projects::NO_PROJECT).then(|| meta.project().to_string());
+        let page = cx.new(|cx| SettingsPage::new(self.store.clone(), project, cx));
+        let events = cx.subscribe_in(&page, window, |this, _, event: &SettingsEvent, window, cx| match event {
+            SettingsEvent::Changed => this.settings_changed(window, cx),
+            SettingsEvent::Close => {
+                this.settings_page = None;
+                cx.notify();
+            }
+        });
+        self.settings_page = Some((page, events));
+        cx.notify();
+    }
+
+    /// Reads the settings in effect again after the settings page wrote one, into each view that keeps a copy.
+    fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        let before = std::mem::replace(&mut self.settings, self.session.read(cx).settings());
+        let settings = self.settings.clone();
+        self.composer.update(cx, |composer, cx| composer.set_enter_sends(settings.enter_sends, cx));
+        self.thread.update(cx, |thread, cx| thread.set_tool_calls(settings.tool_calls, cx));
+        self.sidebar.update(cx, |_, cx| cx.notify());
+        // The pickers read git off the UI thread; a text field writes on each key, so rebuild them only when it matters.
+        if before.worktree.start_from != settings.worktree.start_from {
+            let project = self.session.read(cx).meta.project().to_string();
+            let layers = self.store.borrow().layers(&project);
+            self.workspace = cx.new(|cx| WorkspacePickers::new(&project, layers, window, cx));
+        }
+        cx.notify();
+    }
+
     fn delete(&mut self, id: &str, window: &mut Window, cx: &mut Context<Ade>) {
         if self.session.read(cx).meta.id == id {
             let next = self.sidebar.read(cx).order().into_iter().find(|other| other != id);
@@ -709,7 +746,12 @@ impl Ade {
                     });
                 })
             };
+            let open = ade.clone();
             let mut menu = menu
+                .item(PopupMenuItem::new("All settings").on_click(move |_, window, cx| {
+                    let _ = open.update(cx, |ade, cx| ade.open_settings(window, cx));
+                }))
+                .separator()
                 .label("Composer")
                 .item(item("Enter sends, shift-enter adds a line", settings.enter_sends, Box::new(|settings| settings.enter_sends = true)))
                 .item(item("cmd-enter sends, Enter adds a line", !settings.enter_sends, Box::new(|settings| settings.enter_sends = false)))
@@ -894,6 +936,8 @@ impl Render for Ade {
             .child("Drop files to attach them");
         let body = if let Some(welcome) = welcome {
             welcome
+        } else if let Some((page, _)) = &self.settings_page {
+            v_flex().size_full().child(page.clone())
         } else if let Some((page, _)) = &self.projects {
             v_flex().size_full().child(page.clone())
         } else if self.fresh {
@@ -976,6 +1020,7 @@ impl Render for Ade {
                 }
             }))
             .on_action(cx.listener(|this, _: &NewSession, window, cx| this.new_session(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &TogglePanel, _, cx| this.toggle_panel(cx)))
             .on_action(cx.listener(|this, _: &NextTab, _, cx| this.select_tab((this.tab + 1) % TABS, cx)))

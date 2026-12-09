@@ -7,14 +7,13 @@ use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, Unbind};
 use crate::ui::composer::SendInBackground;
 use crate::ui::term::{CloseFind, CopySelection, Find, FindPrevious, PageDown, PageUp, PasteClipboard, ScrollBottom, ScrollTop, SelectAll, SendBackTab, SendTab, ToggleTerminal};
 use crate::ui::thread::FindInThread;
-use crate::{NewSession, NextTab, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PreviousRecentTab, PreviousTab, Quit, TogglePanel, ToggleSidebar};
+use crate::{NewSession, NextTab, OpenSettings, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PreviousRecentTab, PreviousTab, Quit, TogglePanel, ToggleSidebar};
 
 /// Under the app's root, `~/.agents/app`.
 pub const FILE: &str = "keybindings.json";
 
 /// A command a key, the palette or the shortcut sheet runs. Its id is the GPUI action name, such as `ade::NewSession`.
 pub struct Command {
-    #[allow(dead_code, reason = "the palette and the shortcut sheet of #341 show it")]
     pub title: &'static str,
     /// The default key; `keybindings.json` overrides it.
     pub key: Option<&'static str>,
@@ -32,6 +31,7 @@ impl Command {
 pub const COMMANDS: &[Command] = &[
     Command { title: "Quit", key: Some("cmd-q"), context: None, action: || Box::new(Quit) },
     Command { title: "New session", key: Some("cmd-n"), context: None, action: || Box::new(NewSession) },
+    Command { title: "Open settings", key: Some("cmd-,"), context: None, action: || Box::new(OpenSettings) },
     Command { title: "Toggle sidebar", key: Some("cmd-b"), context: None, action: || Box::new(ToggleSidebar) },
     Command { title: "Toggle panel", key: Some("cmd-alt-b"), context: None, action: || Box::new(TogglePanel) },
     Command { title: "Next tab", key: Some("cmd-shift-]"), context: None, action: || Box::new(NextTab) },
@@ -99,7 +99,6 @@ pub fn bind(overrides: &Overrides, cx: &mut App) {
 }
 
 /// Sets the key of command `id`, None for no key, in `root`'s `keybindings.json`, and rebinds it in the running app.
-#[allow(dead_code, reason = "the shortcut recorder of #348 calls it")]
 pub fn write_binding(root: &Path, id: &str, key: Option<&str>, cx: &mut App) -> Result<(), String> {
     let command = find(id).ok_or_else(|| format!("no command {id}"))?;
     let path = root.join(FILE);
