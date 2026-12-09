@@ -6,6 +6,14 @@ cd "$(dirname "$0")/.."
 
 max_crates=${ADE_MAX_CRATES:-540}
 
+# libghostty-vt-sys builds with $ZIG when set; the pinned Ghostty commit needs the Zig named in Cargo.toml.
+want_zig=$(sed -n 's/.*builds with Zig \([0-9.]*[0-9]\).*/\1/p' Cargo.toml)
+have_zig=$("${ZIG:-zig}" version)
+if [ "$have_zig" != "$want_zig" ]; then
+    echo "FAIL zig $have_zig, Cargo.toml pins libghostty-vt to Zig $want_zig"
+    exit 1
+fi
+
 scripts/bundle.sh
 rm -f dist/Agent.zip
 ditto -c -k --keepParent dist/Agent.app dist/Agent.zip
