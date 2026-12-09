@@ -764,13 +764,13 @@ impl ThreadView {
                 let buttons = options.iter().enumerate().map(|(j, option)| {
                     let answer = json!({"outcome": {"outcome": "selected", "optionId": option.id}});
                     let request = request.clone();
-                    let variant = match option.kind.as_str() {
-                        "allow_once" => Variant::Primary,
-                        "reject_once" | "reject_always" => Variant::Danger,
-                        _ => Variant::Secondary,
+                    let id = ElementId::NamedInteger("approve".into(), ((ix as u64) << 16) | j as u64);
+                    let button = match option.kind.as_str() {
+                        "allow_once" => arc::button(id, Variant::Primary, option.name.clone()),
+                        "reject_once" | "reject_always" => arc::danger_button(id, option.name.clone(), cx),
+                        _ => arc::button(id, Variant::Secondary, option.name.clone()),
                     };
-                    arc::button(ElementId::NamedInteger("approve".into(), ((ix as u64) << 16) | j as u64), variant, option.name.clone())
-                        .on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.answer(request.clone(), answer.clone(), cx)))
+                    button.on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.answer(request.clone(), answer.clone(), cx)))
                 });
                 arc::card(cx)
                     .gap_2()

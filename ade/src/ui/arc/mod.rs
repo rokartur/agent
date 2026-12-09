@@ -9,7 +9,7 @@ mod empty_state;
 
 pub use alert::Alert;
 pub use badge::Badge;
-pub use button::{Variant, button, icon_button};
+pub use button::{Variant, button, danger_button, icon_button};
 pub use empty_state::EmptyState;
 
 use gpui_kit::component::{ActiveTheme as _, Colorize as _, Theme, v_flex};
