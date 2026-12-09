@@ -1,0 +1,62 @@
+//! The system's reduced motion setting and screen reader announcements.
+
+use gpui_kit::App;
+
+/// Sets the app's reduced motion from the system's now and on each change of it; kit spinners, shimmers and
+/// transitions then rest on one frame.
+pub fn follow_reduced_motion(cx: &mut App) {
+    cx.set_reduce_motion(system_reduces_motion());
+    #[cfg(target_os = "macos")]
+    {
+        let (changed, changes) = async_channel::unbounded();
+        observe_display_options(changed);
+        cx.spawn(async move |cx| {
+            while changes.recv().await.is_ok() {
+                cx.update(|cx| cx.set_reduce_motion(system_reduces_motion()));
+            }
+        })
+        .detach();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn system_reduces_motion() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+/// shortcut: macOS only; read the Windows and GNOME animation settings once ADE ships there.
+#[cfg(not(target_os = "macos"))]
+fn system_reduces_motion() -> bool {
+    false
+}
+
+/// Sends `()` on each change of the accessibility display options, reduced motion among them.
+#[cfg(target_os = "macos")]
+fn observe_display_options(changed: async_channel::Sender<()>) {
+    use objc2_app_kit::{NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification};
+    let block = block2::RcBlock::new(move |_: std::ptr::NonNull<objc2_foundation::NSNotification>| {
+        let _ = changed.try_send(());
+    });
+    let center = NSWorkspace::sharedWorkspace().notificationCenter();
+    // The block only sends on a channel, so it is sound on whatever thread the center calls it.
+    let observer = unsafe { center.addObserverForName_object_queue_usingBlock(Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification), None, None, &block) };
+    // Observed for the app's whole life, so the registration is never removed.
+    std::mem::forget(observer);
+}
+
+/// Has VoiceOver say `text` without moving its cursor.
+#[cfg(target_os = "macos")]
+pub fn announce(text: &str) {
+    use objc2_app_kit::{NSAccessibilityAnnouncementKey, NSAccessibilityAnnouncementRequestedNotification, NSAccessibilityPostNotificationWithUserInfo, NSApplication};
+    use objc2_foundation::{MainThreadMarker, NSDictionary, NSString};
+    // gpui tests run off the main thread, with no app to speak for.
+    let Some(main_thread) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(main_thread);
+    let text = NSString::from_str(text);
+    let info = NSDictionary::from_slices(&[unsafe { NSAccessibilityAnnouncementKey }], &[&*text as &objc2::runtime::AnyObject]);
+    unsafe { NSAccessibilityPostNotificationWithUserInfo(&app, NSAccessibilityAnnouncementRequestedNotification, Some(&info)) };
+}
+
+/// shortcut: macOS only; post through UI Automation and AT-SPI once ADE ships there.
+#[cfg(not(target_os = "macos"))]
+pub fn announce(_: &str) {}

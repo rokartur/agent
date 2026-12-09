@@ -1,3 +1,4 @@
+mod a11y;
 mod agents;
 mod event;
 mod fake;
@@ -58,7 +59,27 @@ const BENCH_IDLE: Duration = Duration::from_secs(10);
 /// The kit fades streamed text in over 10 s after its last chunk, redrawing the thread while it does.
 const BENCH_SETTLE: Duration = Duration::from_secs(12);
 
-actions!(ade, [Quit, NewSession, OpenSettings, PickAgent, PickModel, PickEffort, PickMode, PickWorkspace, PickBranch, ToggleSidebar, TogglePanel, NextTab, PreviousTab, PreviousRecentTab]);
+actions!(
+    ade,
+    [
+        Quit,
+        NewSession,
+        OpenSettings,
+        PickAgent,
+        PickModel,
+        PickEffort,
+        PickMode,
+        PickWorkspace,
+        PickBranch,
+        ToggleSidebar,
+        TogglePanel,
+        NextTab,
+        PreviousTab,
+        PreviousRecentTab,
+        FocusNextPane,
+        FocusPreviousPane
+    ]
+);
 
 #[derive(Clone, Copy)]
 enum Bench {
@@ -82,6 +103,7 @@ struct Ade {
     files: Entity<FilesView>,
     /// The panes and their tabs: the chat in the center, the diff and the files in the right dock, terminals below.
     dock: Entity<DockArea>,
+    chat_tab: Entity<Tab>,
     diff_tab: Entity<Tab>,
     files_tab: Entity<Tab>,
     /// The tab shown before the last tab command moved off it, for `PreviousRecentTab`.
@@ -96,6 +118,8 @@ struct Ade {
     palette: Option<(Entity<Palette>, Option<FocusHandle>, Subscription)>,
     bench: Option<Bench>,
     title: SharedString,
+    /// The shown session's status, copied with its title for the window title and the screen reader.
+    status: Status,
     /// The shown session's agent program and project directory name, copied so the title bar reads no session: a
     /// view that reads an entity is drawn again whenever it changes, and a streaming session changes every frame.
     agent: SharedString,
@@ -130,7 +154,7 @@ struct Ade {
 
 impl Ade {
     fn new(store: Rc<RefCell<Store>>, meta: SessionMeta, warm: bool, bench: Option<Bench>, window: &mut Window, cx: &mut Context<Ade>) -> Ade {
-        let sidebar = cx.new(|_| Sidebar::new(store.clone(), meta.id.clone()));
+        let sidebar = cx.new(|cx| Sidebar::new(store.clone(), meta.id.clone(), cx));
         let sidebar_events = cx.subscribe_in(&sidebar, window, Ade::on_sidebar);
         let session = open_session(&store, &sidebar, meta, cx);
         if warm {
@@ -148,7 +172,8 @@ impl Ade {
             }
         });
         let (diff_tab, files_tab) = (Tab::new(dock::DIFF, diff.clone(), cx), Tab::new(dock::FILES, files.clone(), cx));
-        let dock = dock::area(Tab::new(dock::CHAT, chat, cx), diff_tab.clone(), files_tab.clone(), window, cx);
+        let chat_tab = Tab::new(dock::CHAT, chat, cx);
+        let dock = dock::area(chat_tab.clone(), diff_tab.clone(), files_tab.clone(), window, cx);
         let root = store.borrow().root.clone();
         let terminals = cx.new(|cx| Terminals::new(session.read(cx).meta.cwd.clone(), &root, dock.clone(), window, cx));
         let title = ui::sidebar::title(&session.read(cx).meta).into();
@@ -166,6 +191,7 @@ impl Ade {
             diff,
             files,
             dock,
+            chat_tab,
             recent_tab: Some(PanelId::from(files_tab.entity_id())),
             diff_tab,
             files_tab,
@@ -176,6 +202,7 @@ impl Ade {
             terminals,
             bench,
             title,
+            status: Status::Idle,
             agent: SharedString::default(),
             project: SharedString::default(),
             fresh: true,
@@ -290,6 +317,7 @@ impl Ade {
         });
         let input = self.composer.read(cx).input.clone();
         input.update(cx, |input, cx| input.focus(window, cx));
+        self.status = self.session.read(cx).status();
         let meta = &self.session.read(cx).meta;
         self.title = ui::sidebar::title(meta).into();
         self.agent = ui::sidebar::agent_of(meta).to_string().into();
@@ -301,7 +329,7 @@ impl Ade {
             let layers = self.store.borrow().layers(&project);
             self.workspace = cx.new(|cx| WorkspacePickers::new(&project, layers, window, cx));
         }
-        window.set_window_title(&format!("{} - ADE", self.title));
+        window.set_window_title(&window_title(&self.title, self.status));
         self.settings = self.session.read(cx).settings();
         self.follow_cwd(window, cx);
         (self.branch, self.pr) = (None, None);
@@ -757,6 +785,41 @@ impl Ade {
         cx.notify();
     }
 
+    /// The panes FocusNextPane walks, in window order: the sidebar, then the shown tab of each dock group, the chat as
+    /// its thread and composer. A new pane joins by adding its handle here.
+    fn panes(&self, cx: &App) -> Vec<FocusHandle> {
+        let mut panes = Vec::new();
+        if self.show_sidebar {
+            panes.push(self.sidebar.read(cx).focus.clone());
+        }
+        if self.welcome.is_some() {
+            return panes;
+        }
+        let chat = PanelId::from(self.chat_tab.entity_id());
+        let page_open = self.projects.is_some() || self.settings_page.is_some();
+        for panel in dock::shown_panels(&self.dock, cx) {
+            if panel == chat && !page_open {
+                panes.push(self.thread.read(cx).focus.clone());
+                panes.push(self.composer.read(cx).input.read(cx).focus_handle(cx));
+            } else if let Some(view) = self.dock.read(cx).panel(panel) {
+                panes.push(view.focus_handle(cx));
+            }
+        }
+        panes
+    }
+
+    /// Focuses the pane `step` places after the one holding focus; with none holding it, the first or the last.
+    fn focus_pane(&mut self, step: isize, window: &mut Window, cx: &mut Context<Ade>) {
+        let panes = self.panes(cx);
+        let Some(last) = panes.len().checked_sub(1) else { return };
+        let next = match panes.iter().position(|pane| pane.contains_focused(window, cx)) {
+            Some(at) => (at as isize + step).rem_euclid(panes.len() as isize) as usize,
+            None if step > 0 => 0,
+            None => last,
+        };
+        panes[next].focus(window, cx);
+    }
+
     fn toggle_sidebar(&mut self, cx: &mut Context<Ade>) {
         self.show_sidebar = !self.show_sidebar;
         cx.notify();
@@ -1091,6 +1154,8 @@ impl Render for Ade {
             }))
             .on_action(cx.listener(|this, action: &ChangeSetting, _, cx| this.change_setting(action.0, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            .on_action(cx.listener(|this, _: &FocusNextPane, window, cx| this.focus_pane(1, window, cx)))
+            .on_action(cx.listener(|this, _: &FocusPreviousPane, window, cx| this.focus_pane(-1, window, cx)))
             .on_action(cx.listener(|this, _: &TogglePanel, window, cx| this.toggle_panel(window, cx)))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousTab, window, cx| this.step_tab(-1, window, cx)))
@@ -1137,6 +1202,30 @@ impl Render for ChatView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<ChatView>) -> impl IntoElement {
         let ade = self.ade.upgrade().expect("the window's Ade outlives its chat tab");
         ade.update(cx, |ade, cx| ade.render_chat(cx))
+    }
+}
+
+/// The window title: the session's, and its status while it has one worth naming.
+fn window_title(title: &str, status: Status) -> String {
+    let word = match status {
+        Status::Working => "working",
+        Status::Starting => "starting",
+        Status::NeedsYou => "needs you",
+        Status::Failed => "failed",
+        Status::Done | Status::Idle | Status::Asleep => return format!("{title} - ADE"),
+    };
+    format!("{title} ({word}) - ADE")
+}
+
+/// What a screen reader says when the shown session's status turns from `before` to `after`.
+fn announcement(before: Status, after: Status) -> Option<&'static str> {
+    match after {
+        _ if after == before => None,
+        Status::Working => Some("Agent working"),
+        Status::NeedsYou => Some("Agent needs you"),
+        Status::Failed => Some("Agent failed"),
+        Status::Done | Status::Idle if before == Status::Working => Some("Agent done"),
+        _ => None,
     }
 }
 
@@ -1191,9 +1280,13 @@ fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Win
     });
     let retitle = cx.observe_in(session, window, |this, session, window, cx| {
         let title: SharedString = ui::sidebar::title(&session.read(cx).meta).into();
-        if title != this.title {
-            window.set_window_title(&format!("{title} - ADE"));
-            this.title = title;
+        let status = session.read(cx).status();
+        if (&title, status) != (&this.title, this.status) {
+            if let Some(text) = announcement(this.status, status) {
+                a11y::announce(text);
+            }
+            window.set_window_title(&window_title(&title, status));
+            (this.title, this.status) = (title, status);
             cx.notify();
         }
         this.follow_cwd(window, cx);
@@ -1384,6 +1477,7 @@ fn main() {
         gpui_kit::init(cx);
         // Linux and Windows post notifications under this identity; macOS takes the bundle's.
         cx.set_app_identity("com.rokartur.agent", "Agent");
+        a11y::follow_reduced_motion(cx);
         #[cfg(target_os = "macos")]
         if let Some(icon) = std::env::current_exe().ok().and_then(|exe| dock_icon(&exe)) {
             let app = objc2_app_kit::NSApplication::sharedApplication(objc2_foundation::MainThreadMarker::new().expect("gpui runs on the main thread"));
@@ -1690,7 +1784,7 @@ mod tests {
     use std::rc::Rc;
 
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{AppContext as _, ExternalPaths, FileDropEvent, PlatformInput, TestAppContext, point, px, size};
+    use gpui_kit::{AppContext as _, ExternalPaths, FileDropEvent, Focusable as _, PlatformInput, TestAppContext, point, px, size};
 
     use super::Ade;
     use crate::event::Event;
@@ -2893,6 +2987,55 @@ exit 1
             }
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn f6_walks_focus_through_the_sidebar_thread_composer_and_right_panel_and_the_sidebar_opens_a_session_by_keys(cx: &mut TestAppContext) {
+        let (store, ade, window) = open_ade("ade-m7-focus", cx);
+        let other = crate::store::SessionMeta { id: "other".into(), title: "Other".into(), ..Session::new_meta("/", vec!["/nonexistent/agent".into()]) };
+        store.borrow_mut().save_session(other).unwrap();
+        cx.update(|cx| super::bind_keys(&Default::default(), cx));
+        let focused = |cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let ade = ade.read(cx);
+                let panes = [
+                    ("sidebar", ade.sidebar.read(cx).focus.clone()),
+                    ("thread", ade.thread.read(cx).focus.clone()),
+                    ("composer", ade.composer.read(cx).input.read(cx).focus_handle(cx)),
+                    ("panel", ade.diff_tab.read(cx).focus_handle(cx)),
+                ];
+                panes.into_iter().find(|(_, pane)| pane.contains_focused(window, cx)).map(|(name, _)| name)
+            })
+            .unwrap()
+        };
+        assert_eq!(focused(cx), Some("composer"));
+        for pane in ["panel", "sidebar", "thread", "composer"] {
+            cx.simulate_keystrokes(window, "f6");
+            assert_eq!(focused(cx), Some(pane));
+        }
+        cx.simulate_keystrokes(window, "shift-f6 shift-f6");
+        assert_eq!(focused(cx), Some("sidebar"));
+        // The shown session is an unsent draft the list leaves out, so down selects the one listed row.
+        cx.simulate_keystrokes(window, "down");
+        focused(cx);
+        cx.simulate_keystrokes(window, "enter");
+        assert_eq!(ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.id.clone()), "other");
+    }
+
+    #[gpui_kit::test]
+    fn the_shown_sessions_turn_status_reaches_the_window_title_and_the_screen_reader(cx: &mut TestAppContext) {
+        let (_, ade, window) = open_ade("ade-m7-status", cx);
+        let shown = |cx: &mut TestAppContext| ade.read_with(cx, |ade, _| (super::window_title(&ade.title, ade.status), ade.status));
+        let (idle, before) = shown(cx);
+        cx.update_window(window, |_, _, cx| ade.read(cx).session.clone().update(cx, |session, cx| session.push(vec![Event::TurnStart], cx))).unwrap();
+        let (working, during) = shown(cx);
+        assert_eq!(working, idle.replace(" - ADE", " (working) - ADE"));
+        assert_eq!(super::announcement(before, during), Some("Agent working"));
+        cx.update_window(window, |_, _, cx| ade.read(cx).session.clone().update(cx, |session, cx| session.push(vec![Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }], cx))).unwrap();
+        let (done, after) = shown(cx);
+        assert_eq!(done, idle);
+        assert_eq!(super::announcement(during, after), Some("Agent done"));
     }
 
     #[gpui_kit::test]

@@ -19,6 +19,8 @@ use crate::session::{Session, Status};
 use crate::store::{Section, SessionMeta, Settings, Store, now_ms};
 use crate::ui::arc::{self, Variant};
 
+actions!(sidebar, [SelectPrevious, SelectNext, OpenSelected]);
+
 pub enum SidebarEvent {
     Open(String),
     /// A new session in this directory.
@@ -51,6 +53,12 @@ pub struct Sidebar {
     favicons: HashMap<String, Option<PathBuf>>,
     /// The sessions whose folder was gone at start; the callout names those not opened since.
     missing_at_start: HashSet<String>,
+    pub focus: FocusHandle,
+    /// The row the keys moved to, when it is not the current session.
+    selected: Option<String>,
+    /// The selection moved: the next render scrolls it into view.
+    reveal: bool,
+    scroll: ScrollHandle,
     _observations: Vec<Subscription>,
 }
 
@@ -93,7 +101,7 @@ impl Render for Dragged {
 }
 
 impl Sidebar {
-    pub fn new(store: Rc<RefCell<Store>>, current: String) -> Sidebar {
+    pub fn new(store: Rc<RefCell<Store>>, current: String, cx: &mut Context<Sidebar>) -> Sidebar {
         let missing_at_start = store.borrow().sessions().into_iter().filter(|meta| !meta.archived && !Path::new(&meta.cwd).is_dir()).map(|meta| meta.id).collect();
         Sidebar {
             store,
@@ -107,6 +115,10 @@ impl Sidebar {
             folded: HashSet::new(),
             favicons: HashMap::new(),
             missing_at_start,
+            focus: cx.focus_handle(),
+            selected: None,
+            reveal: false,
+            scroll: ScrollHandle::new(),
             _observations: Vec::new(),
         }
     }
@@ -149,6 +161,26 @@ impl Sidebar {
     /// The listed sessions with their live status, in the order the sidebar draws them.
     pub fn rows(&self) -> Vec<(SessionMeta, Status)> {
         self.groups().into_iter().flat_map(|group| group.rows).collect()
+    }
+
+    fn selected(&self) -> &str {
+        self.selected.as_deref().unwrap_or(&self.current)
+    }
+
+    /// Moves the selection `step` rows through the unfolded groups, stopping at either end.
+    fn select(&mut self, step: isize, cx: &mut Context<Sidebar>) {
+        let shown: Vec<String> = self.groups().into_iter().filter(|group| !self.folded.contains(&group.title)).flat_map(|group| group.rows).map(|(meta, _)| meta.id).collect();
+        let Some(last) = shown.len().checked_sub(1) else { return };
+        let at = shown.iter().position(|id| id == self.selected()).map_or(0, |at| at.saturating_add_signed(step).min(last));
+        self.selected = Some(shown[at].clone());
+        self.reveal = true;
+        cx.notify();
+    }
+
+    fn open_selected(&mut self, cx: &mut Context<Sidebar>) {
+        let id = self.selected().to_string();
+        self.selected = None;
+        cx.emit(SidebarEvent::Open(id));
     }
 
     #[cfg(test)]
@@ -334,7 +366,7 @@ impl Sidebar {
         });
     }
 
-    fn render_row(&self, meta: SessionMeta, status: Status, kind: &Kind, cx: &mut Context<Sidebar>) -> AnyElement {
+    fn render_row(&self, meta: SessionMeta, status: Status, kind: &Kind, selected: bool, cx: &mut Context<Sidebar>) -> AnyElement {
         let theme = cx.theme();
         let current = meta.id == self.current;
         let id = meta.id.clone();
@@ -360,6 +392,8 @@ impl Sidebar {
             .min_h_7()
             .when(doing.is_some(), |this| this.py_1())
             .rounded(theme.radius)
+            .border_1()
+            .border_color(if selected { theme.ring } else { transparent_black() })
             .text_sm()
             .cursor_pointer()
             .when(current, |this| this.bg(theme.sidebar_accent))
@@ -571,8 +605,9 @@ impl Sidebar {
 }
 
 impl Render for Sidebar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Sidebar>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Sidebar>) -> impl IntoElement {
         let theme = cx.theme().clone();
+        let focused = self.focus.is_focused(window);
         let (archived, hidden) = {
             let store = self.store.borrow();
             let sessions = store.sessions();
@@ -594,18 +629,27 @@ impl Render for Sidebar {
             cx.notify();
         }));
         let header = h_flex().px_2().py_1().text_xs().font_medium().text_color(theme.muted_foreground).child(div().flex_1().child("Sessions")).child(projects).child(scratch).child(sort);
-        let mut list = v_flex().id("sessions").flex_1().min_h_0().overflow_y_scroll().gap_0p5();
+        let mut list = v_flex().id("sessions").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).gap_0p5();
+        // Children before the selected row, so a key that moves the selection scrolls it into view.
+        let mut child = 0;
         let groups = self.groups();
         if groups.is_empty() && !self.welcome {
             list = list.child(arc::EmptyState::new("start-hint", IconName::Inbox, "No sessions yet").description("Start one with \u{2318}N."));
+            child += 1;
         }
         for group in groups {
             list = list.child(self.render_heading(&group, cx));
+            child += 1;
             if self.folded.contains(&group.title) {
                 continue;
             }
             for (meta, status) in group.rows {
-                list = list.child(self.render_row(meta, status, &group.kind, cx));
+                let selected = focused && meta.id == self.selected();
+                if selected && std::mem::take(&mut self.reveal) {
+                    self.scroll.scroll_to_item(child);
+                }
+                list = list.child(self.render_row(meta, status, &group.kind, selected, cx));
+                child += 1;
             }
         }
         let toggle = |id: &'static str, label: String, flip: fn(&mut Sidebar)| {
@@ -622,7 +666,17 @@ impl Render for Sidebar {
             let label = if self.show_archived { "Hide archived".to_string() } else { format!("Archived ({archived})") };
             list = list.child(toggle("toggle-archived", label, |this| this.show_archived = !this.show_archived));
         }
-        v_flex().size_full().px_2().child(header).children(self.render_callout(cx)).child(list)
+        v_flex()
+            .size_full()
+            .px_2()
+            .track_focus(&self.focus)
+            .key_context("Sidebar")
+            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.select(-1, cx)))
+            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.select(1, cx)))
+            .on_action(cx.listener(|this, _: &OpenSelected, _, cx| this.open_selected(cx)))
+            .child(header)
+            .children(self.render_callout(cx))
+            .child(list)
     }
 }
 
@@ -737,7 +791,7 @@ mod tests {
             let meta = SessionMeta { id: id.into(), cwd: cwd.into(), updated, title: title.into(), draft: draft.into(), ..SessionMeta::default() };
             store.borrow_mut().save_session(meta).unwrap();
         }
-        let sidebar = cx.new(|_| Sidebar::new(store.clone(), String::new()));
+        let sidebar = cx.new(|cx| Sidebar::new(store.clone(), String::new(), cx));
         let order = |cx: &mut gpui_kit::TestAppContext| cx.update(|cx| sidebar.read(cx).order());
         assert_eq!(order(cx), ["e", "d", "c", "b", "a"]);
         sidebar.update(cx, |sidebar, cx| sidebar.drop_on("a", "c", None, cx));
@@ -755,7 +809,7 @@ mod tests {
         let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
         let meta = Session::new_meta("/p", Vec::new());
         let session = cx.new(|cx| Session::open(store.clone(), meta.clone(), cx).unwrap());
-        let sidebar = cx.new(|_| Sidebar::new(store.clone(), String::new()));
+        let sidebar = cx.new(|cx| Sidebar::new(store.clone(), String::new(), cx));
         sidebar.update(cx, |sidebar, cx| sidebar.track(&session, cx));
         assert_eq!(sidebar.read_with(cx, |sidebar, _| sidebar.shown[&meta.id].1.clone()), "New session");
     }
@@ -769,7 +823,7 @@ mod tests {
         for (id, cwd, archived) in [("gone", "/ade-sidebar-missing/gone", false), ("here", here.as_str(), false), ("old", "/ade-sidebar-missing/old", true)] {
             store.borrow_mut().save_session(SessionMeta { id: id.into(), cwd: cwd.into(), title: id.to_uppercase(), archived, ..SessionMeta::default() }).unwrap();
         }
-        let sidebar = cx.new(|_| Sidebar::new(store.clone(), String::new()));
+        let sidebar = cx.new(|cx| Sidebar::new(store.clone(), String::new(), cx));
         let notices = sidebar.read_with(cx, |sidebar, _| sidebar.callout_notices());
         assert_eq!(notices, [("gone".to_string(), "GONE: Folder /ade-sidebar-missing/gone is missing".to_string())]);
     }

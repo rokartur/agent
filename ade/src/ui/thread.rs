@@ -52,7 +52,7 @@ pub struct OpenDiff {
     pub path: SharedString,
 }
 
-actions!(thread, [FindInThread]);
+actions!(thread, [FindInThread, ScrollUp, ScrollDown, ScrollToTop, ScrollToBottom]);
 
 /// What the thread asks of the window: a draft for the composer, or another session to open.
 pub enum ThreadEvent {
@@ -84,7 +84,7 @@ pub struct ThreadView {
     find: Option<Find>,
     /// The session's folder is gone: the banner at the end offers another.
     missing: bool,
-    focus: FocusHandle,
+    pub focus: FocusHandle,
     _appended: Subscription,
     _setup_output: Subscription,
 }
@@ -682,6 +682,15 @@ impl ThreadView {
         }
     }
 
+    /// shortcut: steps a whole row, so a row taller than the pane is skipped past; step by a line once the scroller
+    /// exposes its viewport.
+    fn scroll_rows(&mut self, step: isize, cx: &mut Context<ThreadView>) {
+        self.scroller.update(cx, |scroller, cx| {
+            let top = scroller.logical_scroll_top().item_ix.saturating_add_signed(step).min(scroller.item_count().saturating_sub(1));
+            scroller.scroll_to_offset(ListOffset { item_ix: top, offset_in_item: px(0.) }, cx);
+        });
+    }
+
     fn open_lightbox(&mut self, image: Arc<Image>, window: &mut Window, cx: &mut Context<ThreadView>) {
         self.lightbox = Some((image, false));
         window.focus(&self.focus, cx);
@@ -879,7 +888,6 @@ impl ThreadView {
         let overlay = div()
             .id("lightbox")
             .test_support()
-            .track_focus(&self.focus)
             .occlude()
             .w(window.viewport_size().width)
             .h(window.viewport_size().height)
@@ -888,12 +896,6 @@ impl ThreadView {
             .items_center()
             .justify_center()
             .bg(black().opacity(0.85))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    this.lightbox = None;
-                    cx.notify();
-                }
-            }))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.lightbox = None;
                 cx.notify();
@@ -941,10 +943,22 @@ impl Render for ThreadView {
         let minimap = self.render_minimap(cx);
         let missing = self.missing.then(|| self.render_missing(cx));
         let setup = self.render_setup(cx);
+        let ring = arc::focus_ring(self.focus.is_focused(window), window, cx);
         div()
             .relative()
             .size_full()
+            .track_focus(&self.focus)
+            .key_context("Thread")
             .on_action(cx.listener(|this, action: &OpenLink, _, cx| this.open_link(&action.url, cx)))
+            .on_action(cx.listener(|this, _: &ScrollUp, _, cx| this.scroll_rows(-1, cx)))
+            .on_action(cx.listener(|this, _: &ScrollDown, _, cx| this.scroll_rows(1, cx)))
+            .on_action(cx.listener(|this, _: &ScrollToTop, _, cx| this.scroller.update(cx, |scroller, cx| _ = scroller.scroll_to_item(0, cx))))
+            .on_action(cx.listener(|this, _: &ScrollToBottom, _, cx| this.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx))))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && this.lightbox.take().is_some() {
+                    cx.notify();
+                }
+            }))
             .child(
                 MessageScroller::new("thread", self.scroller.clone(), move |ix, window, cx| {
                     let thread = view.read(cx);
@@ -972,6 +986,7 @@ impl Render for ThreadView {
             .children(setup)
             .children(minimap)
             .children(find)
+            .children(ring)
             .children(lightbox)
     }
 }
@@ -1326,6 +1341,10 @@ impl Render for TurnFooter {
         let color = cx.theme().muted_foreground;
         let row = h_flex().gap_2().text_xs().text_color(color);
         let Some((ended, reason)) = &self.ended else {
+            // Reduced motion rests the indicator on one frame: the spinner stands still and no clock ticks the seconds.
+            if cx.reduce_motion() {
+                return row.child(Spinner::new()).child("Working");
+            }
             let _ = self.clock.read(cx).second;
             tick_soon(&self.clock, cx);
             return row.child(Spinner::new()).child(format!("Working {}", seconds(now_ms().saturating_sub(self.started))));
@@ -1522,6 +1541,41 @@ mod tests {
             assert!(upper < 100 && (150..250).contains(&middle), "{upper} then {middle}");
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn with_reduced_motion_the_working_indicator_draws_no_frames(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        // Before the window's first frame, which would arm the clock.
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let root = std::env::temp_dir().join(format!("ade-m7-motion-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta("/", Vec::new());
+        let session = cx.new(|cx| Session::open(store, meta, cx).unwrap());
+        let running = Event::ToolCall { id: "t1".into(), title: "Bash".into(), kind: "execute".into(), status: "in_progress".into(), input: json!({}), content: Vec::new(), locations: Vec::new() };
+        session.update(cx, |session, cx| session.push(vec![Event::User { text: "hi".into(), attachments: Vec::new() }, Event::TurnStart, running], cx));
+        let mut view = None;
+        let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+            let thread = cx.new(|cx| ThreadView::new(session, ToolCalls::All, window, cx));
+            view = Some(thread.clone());
+            gpui_kit::base::Root::new(thread, window, cx)
+        });
+        let view = view.unwrap();
+        // The clock's ticks and the frames the spinner and shimmer ask for over 3 s.
+        let motion = |reduce: bool, cx: &mut TestAppContext| {
+            cx.update(|cx| cx.set_reduce_motion(reduce));
+            let second = |cx: &mut TestAppContext| view.read_with(cx, |view, cx| view.clock.read(cx).second);
+            let before = second(cx);
+            cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+            cx.executor().advance_clock(std::time::Duration::from_secs(3));
+            cx.run_until_parked();
+            let frames = cx.update_window(window.into(), |_, window, cx| window.simulate_next_frame(cx)).unwrap();
+            (second(cx) - before, frames)
+        };
+        assert_eq!(motion(true, cx), (0, 0));
+        let (ticks, frames) = motion(false, cx);
+        assert!(ticks > 0 && frames > 0, "{ticks} ticks, {frames} frames with motion on");
     }
 
     #[gpui_kit::test]
