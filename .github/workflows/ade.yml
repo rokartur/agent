@@ -24,8 +24,13 @@ jobs:
     defaults:
       run:
         working-directory: ade
+    env:
+      ICONS_DEPLOY_KEY: ${{ secrets.ICONS_DEPLOY_KEY }}
     steps:
       - uses: actions/checkout@v7
+      # A fork's pull request gets no secrets, so it builds and tests with the kit's Lucide icons.
+      - if: env.ICONS_DEPLOY_KEY != ''
+        run: scripts/iconly.sh
       # libghostty-vt-sys builds Ghostty with Zig; revision 89a9fb1 needs 0.17.x.
       - working-directory: ${{ runner.temp }}
         run: |
