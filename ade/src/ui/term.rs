@@ -1,6 +1,5 @@
 //! The terminal pane: the grid painted from `libghostty-vt`'s render state, keys and mouse encoded by it, selection,
-//! search and links; and the drawer under the thread with a tab per terminal of the worktree and a button per
-//! project script.
+//! search and links; each terminal of the worktree a tab of the window's dock, with a button per project script.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -10,10 +9,12 @@ use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::button::Button;
+use gpui_kit::component::dock::{BasePanel, DockArea, DockPlacement, Panel, PanelEvent, PanelId, PanelInfo, PanelState, TabGroup, panel_handle};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, resizable_panel, v_flex, v_resizable};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use libghostty_vt::color::{Palette, Rgb};
 use libghostty_vt::fmt::{Format, Formatter};
@@ -29,7 +30,8 @@ use libghostty_vt::terminal::ScrollViewport;
 use serde_json::Value;
 
 use crate::terminal::{self, Activity, Terminal};
-use crate::ui::arc::{self, CONTROL, TEXT, Variant};
+use crate::ui::arc::{self, Variant};
+use crate::ui::dock;
 use crate::ui::ghostty::{self, GhosttyTheme};
 use crate::ui::workspace::ask_to_run;
 use crate::workspace::{self, Ask};
@@ -59,6 +61,8 @@ pub struct TerminalView {
     pub terminal: Arc<Terminal>,
     /// The tab's title, read when output arrives: a tab strip that locked the screen each frame waited on the parser.
     title: String,
+    /// The activity the tab's dot last showed.
+    activity: Activity,
     focus: FocusHandle,
     render_state: RenderState<'static>,
     row_iterator: RowIterator<'static>,
@@ -91,6 +95,11 @@ pub struct TerminalView {
     generation: u64,
     /// The output count a presented frame last showed and when it was presented; the echo bench reads it.
     pub presented: Rc<Cell<(u64, Instant)>>,
+    /// The dock's tab group showing this tab, redrawn when the title or the activity dot changes.
+    group: WeakEntity<TabGroup>,
+    /// The shown tab of its group, in an open dock: on screen, so its scrollback stays.
+    displayed: bool,
+    terminals: WeakEntity<Terminals>,
     _watch: Task<()>,
 }
 
@@ -145,6 +154,7 @@ impl TerminalView {
         let ghostty = ghostty_theme().as_ref();
         TerminalView {
             title: tab_title(&terminal),
+            activity: terminal.activity(),
             terminal,
             focus: cx.focus_handle(),
             render_state: RenderState::new().expect("a render state"),
@@ -178,6 +188,9 @@ impl TerminalView {
             synced: 0,
             generation: 0,
             presented: Rc::new(Cell::new((0, Instant::now()))),
+            group: WeakEntity::new_invalid(),
+            displayed: false,
+            terminals: WeakEntity::new_invalid(),
             _watch: watch,
         }
     }
@@ -191,7 +204,12 @@ impl TerminalView {
         if let Some(text) = self.terminal.take_clipboard() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
-        self.title = tab_title(&self.terminal);
+        let tab = (tab_title(&self.terminal), self.terminal.activity());
+        // Only a new title or activity dot redraws the tab strip, not every output.
+        if (&tab.0, tab.1) != (&self.title, self.activity) {
+            (self.title, self.activity) = tab;
+            let _ = self.group.update(cx, |_, cx| cx.notify());
+        }
         cx.notify();
     }
 
@@ -756,14 +774,89 @@ impl EntityInputHandler for TerminalView {
     }
 }
 
-/// The drawer under the thread: a tab per terminal of the session's worktree, a button per project script.
-pub struct TerminalPanel {
+/// A terminal is a tab of the window's dock.
+impl BasePanel for TerminalView {
+    fn panel_name(&self) -> &'static str {
+        "Terminal"
+    }
+
+    /// The tab's own close button asks first while the process runs; the dock's would close at once.
+    fn closable(&self, _: &App) -> bool {
+        false
+    }
+
+    fn on_added_to(&mut self, group: WeakEntity<TabGroup>, _: &mut Window, _: &mut Context<TerminalView>) {
+        self.group = group;
+    }
+
+    fn set_active(&mut self, active: bool, _: &mut Window, _: &mut Context<TerminalView>) {
+        self.displayed = active;
+    }
+
+    fn dump(&self, _: &App) -> PanelState {
+        PanelState { info: PanelInfo::panel(serde_json::json!({ "terminal": self.terminal.id })), ..PanelState::new(self.panel_name()) }
+    }
+}
+
+impl Panel for TerminalView {
+    fn title(&mut self, _: &mut Window, cx: &mut Context<TerminalView>) -> impl IntoElement {
+        let theme = cx.theme();
+        let dot = match self.terminal.activity() {
+            Activity::Working => Some(theme.primary),
+            Activity::Done => Some(theme.success),
+            Activity::Idle => None,
+        };
+        let id = &self.terminal.id;
+        let closing = self.terminal.clone();
+        h_flex()
+            .id(SharedString::from(format!("tab-{id}")))
+            .test_support()
+            .gap_1()
+            .child(Icon::new(IconName::SquareTerminal).size_4())
+            .child(div().max_w(px(160.)).truncate().child(self.title.clone()))
+            .children(dot.map(|color| div().size(px(6.)).rounded_full().bg(color)))
+            .child(arc::icon_button(SharedString::from(format!("close-{id}")), Variant::Ghost, IconName::Close, "Close terminal").on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                close(closing.clone(), window, cx);
+            }))
+    }
+
+    /// A new shell and the project's scripts, on the toolbar of the shown terminal.
+    fn toolbar_buttons(&mut self, _: &mut Window, cx: &mut Context<TerminalView>) -> Option<Vec<Button>> {
+        let terminals = self.terminals.upgrade()?;
+        let mut buttons: Vec<Button> = terminals
+            .read(cx)
+            .scripts
+            .iter()
+            .map(|script| {
+                let (run, terminals) = (script.clone(), terminals.clone());
+                Button::new(SharedString::from(format!("script-{}", script.name)))
+                    .icon(IconName::Play)
+                    .label(script.name.clone())
+                    .tooltip(script.command.clone())
+                    .on_click(move |_, window, cx| terminals.update(cx, |terminals, cx| terminals.run_script(&run, window, cx)))
+            })
+            .collect();
+        buttons.push(Button::new("new-shell").icon(IconName::Plus).tooltip("New shell").on_click(move |_, window, cx| terminals.update(cx, |terminals, cx| terminals.new_shell(window, cx))));
+        Some(buttons)
+    }
+}
+
+impl EventEmitter<PanelEvent> for TerminalView {}
+
+impl Focusable for TerminalView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+/// The terminals of the session's worktree, each a tab of the window's dock; a new one opens in the bottom dock.
+pub struct Terminals {
     pub cwd: String,
-    open: bool,
+    dock: Entity<DockArea>,
     active: Option<String>,
     views: HashMap<String, Entity<TerminalView>>,
     scripts: Vec<Script>,
-    error: Option<String>,
     _watch: Task<()>,
     _drop_hidden: Task<()>,
 }
@@ -774,13 +867,13 @@ pub struct Script {
     pub command: String,
 }
 
-impl TerminalPanel {
-    /// The drawer of `cwd`; `root` holds the script approvals.
-    pub fn new(cwd: String, root: &Path, window: &mut Window, cx: &mut Context<TerminalPanel>) -> TerminalPanel {
+impl Terminals {
+    /// The terminals of `cwd`, put in `dock`; `root` holds the script approvals.
+    pub fn new(cwd: String, root: &Path, dock: Entity<DockArea>, window: &mut Window, cx: &mut Context<Terminals>) -> Terminals {
         let started = terminal::watch(&cwd);
         let watch = cx.spawn_in(window, async move |this, cx| {
             while started.recv().await.is_ok() {
-                if this.update_in(cx, |panel, window, cx| panel.sync(window, cx)).is_err() {
+                if this.update_in(cx, |terminals, window, cx| terminals.sync(window, cx)).is_err() {
                     break;
                 }
             }
@@ -788,63 +881,56 @@ impl TerminalPanel {
         let drop_hidden = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(60)).await;
-                if this.update(cx, |panel, cx| panel.drop_hidden(terminal::HIDDEN_LIMIT, cx)).is_err() {
+                if this.update(cx, |terminals, cx| terminals.drop_hidden(terminal::HIDDEN_LIMIT, cx)).is_err() {
                     break;
                 }
             }
         });
-        let mut panel = TerminalPanel { scripts: scripts(Path::new(&cwd)), cwd, open: false, active: None, views: HashMap::new(), error: None, _watch: watch, _drop_hidden: drop_hidden };
-        let stored = terminal::stored_shells(&panel.cwd);
-        if terminal::in_dir(&panel.cwd).is_empty() && stored.is_empty() {
-            panel.open_default_tabs(root, window, cx);
+        let mut terminals = Terminals { scripts: scripts(Path::new(&cwd)), cwd, dock, active: None, views: HashMap::new(), _watch: watch, _drop_hidden: drop_hidden };
+        let stored = terminal::stored_shells(&terminals.cwd);
+        if terminal::in_dir(&terminals.cwd).is_empty() && stored.is_empty() {
+            terminals.open_default_tabs(root, window, cx);
         }
         // After a restart, the worktree's shells come back with the scrollback they kept.
-        if !terminal::in_dir(&panel.cwd).iter().any(|terminal| terminal.name.starts_with("shell-")) {
+        if !terminal::in_dir(&terminals.cwd).iter().any(|terminal| terminal.name.starts_with("shell-")) {
             for name in stored {
-                if let Err(error) = terminal::spawn(&panel.cwd, &name, None, &[], true) {
-                    panel.error = Some(error);
+                if let Err(error) = terminal::spawn(&terminals.cwd, &name, None, &[], true) {
+                    report(error, window, cx);
                 }
             }
         }
-        panel.sync(window, cx);
-        panel.open = !panel.views.is_empty();
-        panel
+        terminals.sync(window, cx);
+        terminals
     }
 
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
-    /// Counts the terminal on screen as shown, then drops the scrollback of every terminal not shown for `limit`.
+    /// Counts the terminals on screen as shown, then drops the scrollback of every terminal not shown for `limit`.
     pub fn drop_hidden(&self, limit: Duration, cx: &App) {
-        if self.open
-            && let Some(view) = self.active_view()
-        {
-            view.read(cx).terminal.show();
+        for view in self.views.values().map(|view| view.read(cx)).filter(|view| view.displayed) {
+            view.terminal.show();
         }
         terminal::drop_hidden(limit);
     }
 
-    /// A folder's first drawer opens the default tabs of agent.json. A cloned repo writes that file, so each command
+    /// A folder's first terminals are the default tabs of agent.json. A cloned repo writes that file, so each command
     /// runs only once the user approved its text for the repo, as a setup script does.
-    fn open_default_tabs(&mut self, root: &Path, window: &mut Window, cx: &mut Context<TerminalPanel>) {
+    fn open_default_tabs(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Terminals>) {
         let repo = workspace::repo_of(Path::new(&self.cwd)).unwrap_or_else(|_| PathBuf::from(&self.cwd));
         for script in default_tabs(Path::new(&self.cwd), &self.scripts) {
             if workspace::approved(root, &repo, &script.command).unwrap_or(false) {
                 if let Err(error) = terminal::spawn(&self.cwd, &format!("script-{}", script.name), Some(&script_command(&script)), &[], false) {
-                    self.error = Some(error);
+                    report(error, window, cx);
                 }
                 continue;
             }
-            let (panel, root, repo) = (cx.weak_entity(), root.to_path_buf(), repo.clone());
+            let (terminals, root, repo) = (cx.weak_entity(), root.to_path_buf(), repo.clone());
             let ask = Ask { script: script.command.clone(), file: "agent.json" };
-            // Deferred: the drawer is built before the window's root, which a dialog needs.
+            // Deferred: the terminals are made before the window's root, which a dialog needs.
             window.defer(cx, move |window, cx| {
                 ask_to_run(ask, "in a default tab", true, window, cx, move |consent, window, cx| {
                     let Some(command) = consent else { return };
-                    let _ = panel.update(cx, |panel, cx| match workspace::approve(&root, &repo, &command) {
-                        Ok(()) => panel.run_script(&Script { command, ..script }, window, cx),
-                        Err(error) => panel.error = Some(error),
+                    let _ = terminals.update(cx, |terminals, cx| match workspace::approve(&root, &repo, &command) {
+                        Ok(()) => terminals.run_script(&Script { command, ..script }, window, cx),
+                        Err(error) => report(error, window, cx),
                     });
                 });
             });
@@ -855,37 +941,36 @@ impl TerminalPanel {
         self.views.get(self.active.as_ref()?)
     }
 
-    pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<TerminalPanel>) {
-        self.open = !self.open;
-        if self.open && self.views.is_empty() {
-            self.new_shell(window, cx);
+    /// Shows or hides the bottom dock; with no terminal yet, opens a shell.
+    pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Terminals>) {
+        if self.views.is_empty() {
+            return self.new_shell(window, cx);
         }
-        self.focus_active(window, cx);
-        cx.notify();
+        let open = self.dock.update(cx, |dock, cx| {
+            dock.toggle_dock(DockPlacement::Bottom, window, cx);
+            dock.is_dock_open(DockPlacement::Bottom)
+        });
+        if open {
+            self.focus_active(window, cx);
+        }
     }
 
-    /// A view for every terminal of the worktree, none for those that are gone.
-    fn sync(&mut self, window: &mut Window, cx: &mut Context<TerminalPanel>) {
+    /// A tab for every terminal of the worktree, none for those that are gone.
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Terminals>) {
         let terminals = terminal::in_dir(&self.cwd);
         // A start under an exited terminal's id replaces it, so the view must hold the registered terminal itself.
-        self.views.retain(|_, view| terminals.iter().any(|terminal| Arc::ptr_eq(terminal, &view.read(cx).terminal)));
+        let gone: Vec<String> = self.views.iter().filter(|(_, view)| !terminals.iter().any(|terminal| Arc::ptr_eq(terminal, &view.read(cx).terminal))).map(|(id, _)| id.clone()).collect();
+        for id in gone {
+            let view = self.views.remove(&id).expect("a listed view");
+            self.dock.update(cx, |dock, cx| dock.remove_panel(view, window, cx));
+        }
         for terminal in terminals {
             if !self.views.contains_key(&terminal.id) {
-                let id = terminal.id.clone();
-                let view = cx.new(|cx| TerminalView::new(terminal, window, cx));
-                // Only a new title or activity dot redraws the tab strip: the window draws again with it, not on every output.
-                let mut shown = (view.read(cx).title.clone(), view.read(cx).terminal.activity());
-                cx.observe(&view, move |_, view, cx| {
-                    let tab = (view.read(cx).title.clone(), view.read(cx).terminal.activity());
-                    if tab != shown {
-                        shown = tab;
-                        cx.notify();
-                    }
-                })
-                .detach();
+                let (id, owner) = (terminal.id.clone(), cx.weak_entity());
+                let view = cx.new(|cx| TerminalView { terminals: owner, ..TerminalView::new(terminal, window, cx) });
+                self.dock.update(cx, |dock, cx| dock.add_panel_view(panel_handle(view.clone()), DockPlacement::Bottom, Some(DRAWER_HEIGHT), window, cx));
                 self.views.insert(id.clone(), view);
                 self.active = Some(id);
-                self.open = true;
             }
         }
         if self.active.as_ref().is_none_or(|id| !self.views.contains_key(id)) {
@@ -894,18 +979,25 @@ impl TerminalPanel {
         cx.notify();
     }
 
+    /// Takes this worktree's tabs out of the dock, its terminals left running: the window shows another worktree.
+    pub fn remove_tabs(&mut self, window: &mut Window, cx: &mut Context<Terminals>) {
+        for (_, view) in self.views.drain() {
+            self.dock.update(cx, |dock, cx| dock.remove_panel(view, window, cx));
+        }
+    }
+
     fn ordered(&self) -> Vec<Entity<TerminalView>> {
         terminal::in_dir(&self.cwd).iter().filter_map(|terminal| self.views.get(&terminal.id).cloned()).collect()
     }
 
-    fn new_shell(&mut self, window: &mut Window, cx: &mut Context<TerminalPanel>) {
+    fn new_shell(&mut self, window: &mut Window, cx: &mut Context<Terminals>) {
         let taken: Vec<String> = terminal::in_dir(&self.cwd).iter().map(|terminal| terminal.name.clone()).chain(terminal::stored_shells(&self.cwd)).collect();
         let name = (1..).map(|number| format!("shell-{number}")).find(|name| !taken.contains(name)).expect("a free shell number");
         self.start(&name, None, window, cx);
     }
 
     /// Runs a project script in its own terminal; a click while it still runs shows that terminal.
-    fn run_script(&mut self, script: &Script, window: &mut Window, cx: &mut Context<TerminalPanel>) {
+    fn run_script(&mut self, script: &Script, window: &mut Window, cx: &mut Context<Terminals>) {
         let name = format!("script-{}", script.name);
         if let Some(running) = terminal::in_dir(&self.cwd).into_iter().find(|terminal| terminal.name == name) {
             if running.exit_status().is_none() {
@@ -917,127 +1009,54 @@ impl TerminalPanel {
         self.start(&name, Some(script_command(script)), window, cx);
     }
 
-    fn start(&mut self, name: &str, command: Option<Vec<String>>, window: &mut Window, cx: &mut Context<TerminalPanel>) {
+    fn start(&mut self, name: &str, command: Option<Vec<String>>, window: &mut Window, cx: &mut Context<Terminals>) {
         match terminal::spawn(&self.cwd, name, command.as_deref(), &[], command.is_none()) {
             Ok(terminal) => {
-                self.error = None;
                 self.sync(window, cx);
                 self.activate(terminal.id.clone(), window, cx);
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => report(error, window, cx),
         }
-        cx.notify();
     }
 
-    fn activate(&mut self, id: String, window: &mut Window, cx: &mut Context<TerminalPanel>) {
+    fn activate(&mut self, id: String, window: &mut Window, cx: &mut Context<Terminals>) {
+        let Some(view) = self.views.get(&id) else { return };
+        dock::reveal(&self.dock, PanelId::from(view.entity_id()), window, cx);
         self.active = Some(id);
-        self.open = true;
         self.focus_active(window, cx);
-        cx.notify();
     }
 
-    fn focus_active(&self, window: &mut Window, cx: &mut Context<TerminalPanel>) {
+    fn focus_active(&self, window: &mut Window, cx: &mut Context<Terminals>) {
         if let Some(view) = self.active_view().cloned() {
             view.update(cx, |view, cx| view.focus(window, cx));
         }
     }
+}
 
-    /// Closes a terminal; one whose process still runs asks first.
-    fn close(&mut self, terminal: Arc<Terminal>, window: &mut Window, cx: &mut Context<TerminalPanel>) {
-        if terminal.exit_status().is_some() {
+/// Closes a terminal; one whose process still runs asks first.
+fn close(terminal: Arc<Terminal>, window: &mut Window, cx: &mut App) {
+    if terminal.exit_status().is_some() {
+        terminal.remove(true);
+        return;
+    }
+    let title = tab_title(&terminal);
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let terminal = terminal.clone();
+        alert.title(format!("Close \"{title}\"?")).description("The process in this terminal stops and its scrollback is deleted.").ok_text("Close").show_cancel(true).on_ok(move |_, _, _| {
             terminal.remove(true);
-            return;
-        }
-        let title = tab_title(&terminal);
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let terminal = terminal.clone();
-            alert.title(format!("Close \"{title}\"?")).description("The process in this terminal stops and its scrollback is deleted.").ok_text("Close").show_cancel(true).on_ok(move |_, _, _| {
-                terminal.remove(true);
-                true
-            })
-        });
-    }
-
-    fn render_tab(&self, view: &Entity<TerminalView>, cx: &mut Context<TerminalPanel>) -> impl IntoElement + use<> {
-        let theme = cx.theme();
-        let terminal = view.read(cx).terminal.clone();
-        let title = view.read(cx).title.clone();
-        let active = self.active.as_deref() == Some(terminal.id.as_str());
-        let dot = match terminal.activity() {
-            Activity::Working => Some(theme.primary),
-            Activity::Done => Some(theme.success),
-            Activity::Idle => None,
-        };
-        let id = terminal.id.clone();
-        let closing = terminal.clone();
-        h_flex()
-            .id(SharedString::from(format!("tab-{id}")))
-            .group("tab")
-            .h(px(24.))
-            .pl_2()
-            .pr_1()
-            .gap_1()
-            .rounded(theme.radius)
-            .text_xs()
-            .when(active, |tab| tab.bg(theme.secondary).text_color(theme.foreground))
-            .when(!active, |tab| tab.text_color(theme.muted_foreground).hover(|tab| tab.bg(theme.secondary.opacity(0.5))))
-            .child(Icon::new(IconName::SquareTerminal).size_4())
-            .child(div().max_w(px(160.)).truncate().child(title))
-            .children(dot.map(|color| div().size(px(6.)).rounded_full().bg(color)))
-            .child(
-                arc::icon_button(SharedString::from(format!("close-{id}")), Variant::Ghost, IconName::Close, "Close terminal")
-                    .invisible()
-                    .group_hover("tab", |button| button.visible())
-                    .on_click(cx.listener(move |this, _, window, cx| this.close(closing.clone(), window, cx))),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| this.activate(id.clone(), window, cx)))
-    }
+            true
+        })
+    });
 }
 
-impl Render for TerminalPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<TerminalPanel>) -> impl IntoElement {
-        let views = self.ordered();
-        let tabs: Vec<_> = views.iter().map(|view| self.render_tab(view, cx)).collect();
-        let theme = cx.theme();
-        let scripts = self.scripts.iter().map(|script| {
-            let run = script.clone();
-            arc::button(SharedString::from(format!("script-{}", script.name)), Variant::Ghost, script.name.clone())
-                .icon(IconName::Play)
-                .tooltip(script.command.clone())
-                .on_click(cx.listener(move |this, _, window, cx| this.run_script(&run, window, cx)))
-        });
-        let active = self.active.as_ref().and_then(|id| self.views.get(id)).cloned();
-        let header = h_flex()
-            .h(CONTROL)
-            .flex_none()
-            .px_2()
-            .gap_1()
-            .text_size(TEXT)
-            .child(
-                arc::button("toggle-terminal", Variant::Ghost, "Terminal")
-                    .icon(if self.open { IconName::ChevronDown } else { IconName::ChevronUp })
-                    .tooltip("Show or hide terminals (Ctrl-`)")
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx))),
-            )
-            .child(h_flex().flex_1().min_w_0().gap_1().overflow_x_hidden().children(tabs))
-            .children(self.error.clone().map(|error| div().text_xs().text_color(theme.danger).truncate().child(error)))
-            .children(scripts)
-            .child(arc::icon_button("new-shell", Variant::Ghost, IconName::Plus, "New shell").on_click(cx.listener(|this, _, window, cx| this.new_shell(window, cx))));
-        v_flex().size_full().child(header).when(self.open, |panel| panel.children(active.map(|view| div().flex_1().min_h_0().px_2().pb_2().child(view))))
-    }
-}
-
-/// Puts the terminal drawer under `center`; the drawer's height can be dragged while it is open.
-pub fn with_drawer(center: impl IntoElement, panel: &Entity<TerminalPanel>, cx: &App) -> AnyElement {
-    if !panel.read(cx).is_open() {
-        return v_flex().size_full().child(div().flex_1().min_h_0().child(center)).child(div().h(CONTROL).flex_none().child(panel.clone())).into_any_element();
-    }
-    v_resizable("terminal-drawer").child(resizable_panel().child(center)).child(resizable_panel().size(DRAWER_HEIGHT).child(panel.clone())).into_any_element()
+/// Deferred: the terminals are made before the window's root, which shows notifications.
+fn report(error: String, window: &mut Window, cx: &mut App) {
+    window.defer(cx, move |window, cx| window.push_notification(Notification::error(error), cx));
 }
 
 /// `ade --bench-terminal`: 10 MB/s of colored compiler output into a visible terminal, 500 frames at 120 Hz; prints
 /// the frame times while it streams.
-pub fn bench_output(panel: &Entity<TerminalPanel>, window: &mut Window, cx: &mut App) {
+pub fn bench_output(panel: &Entity<Terminals>, window: &mut Window, cx: &mut App) {
     const FRAMES: u32 = 500;
     const FRAME: Duration = Duration::from_micros(8_333);
     let Some(terminal) = bench_terminal(panel, window, cx) else { return };
@@ -1083,7 +1102,7 @@ pub fn bench_output(panel: &Entity<TerminalPanel>, window: &mut Window, cx: &mut
 /// `ade --bench-echo`: types 1,000 keys into an idle `cat` through `dispatch_keystroke` and 1,000 as native key events,
 /// printing the time from each key to the end of `present()` for the frame that shows its echo; then 200 keys each into a
 /// program that does not echo and into one that has exited, printing the time each spends in the key handler.
-pub fn bench_echo(panel: Entity<TerminalPanel>, window: &mut Window, cx: &mut App) {
+pub fn bench_echo(panel: Entity<Terminals>, window: &mut Window, cx: &mut App) {
     let Some(terminal) = bench_terminal(&panel, window, cx) else { return };
     let handle = window.window_handle();
     cx.spawn(async move |cx| {
@@ -1100,7 +1119,7 @@ pub fn bench_echo(panel: Entity<TerminalPanel>, window: &mut Window, cx: &mut Ap
     .detach();
 }
 
-async fn echo_times(panel: &Entity<TerminalPanel>, terminal: &Terminal, handle: AnyWindowHandle, native: bool, cx: &mut AsyncApp) -> Vec<Duration> {
+async fn echo_times(panel: &Entity<Terminals>, terminal: &Terminal, handle: AnyWindowHandle, native: bool, cx: &mut AsyncApp) -> Vec<Duration> {
     let mut echoes = Vec::new();
     for i in 0..1000u64 {
         // 50 ms is three 60 Hz frames: a varying wait keeps the keys from landing at one phase of the display.
@@ -1132,7 +1151,7 @@ async fn echo_times(panel: &Entity<TerminalPanel>, terminal: &Terminal, handle: 
 }
 
 /// Starts `script` in a new terminal `name` and times 200 keys through the key handler.
-async fn handler_times(panel: &Entity<TerminalPanel>, handle: AnyWindowHandle, name: &str, script: &str, cx: &mut AsyncApp) -> Vec<Duration> {
+async fn handler_times(panel: &Entity<Terminals>, handle: AnyWindowHandle, name: &str, script: &str, cx: &mut AsyncApp) -> Vec<Duration> {
     let _ = cx.update_window(handle, |_, window, cx| {
         let command = vec!["sh".into(), "-c".into(), script.into()];
         panel.update(cx, |panel, cx| panel.start(name, Some(command), window, cx));
@@ -1189,7 +1208,7 @@ fn send_native_key() {
 
 /// `ade --bench-rss`: two terminals in the panel's worktree, each shown and then given 6,000 lines of colored compiler
 /// output, more than its scrollback keeps.
-pub fn bench_fill(panel: &Entity<TerminalPanel>, window: &mut Window, cx: &mut App) {
+pub fn bench_fill(panel: &Entity<Terminals>, window: &mut Window, cx: &mut App) {
     let mut output = Vec::new();
     for i in 0..6_000u32 {
         output.extend_from_slice(format!("\x1b[38;5;{}m{i:>6} \x1b[1mwarning\x1b[0m: unused variable `x{i}` in src/main.rs:{i}:{}\r\n", i % 256, i % 80).as_bytes());
@@ -1201,7 +1220,7 @@ pub fn bench_fill(panel: &Entity<TerminalPanel>, window: &mut Window, cx: &mut A
             panel.sync(window, cx);
             panel.activate(terminal.id.clone(), window, cx);
         });
-        // The first draw sizes the terminal to the drawer, so the output wraps at the width a user sees.
+        // The first draw sizes the terminal to its tab, so the output wraps at the width a user sees.
         window.refresh();
         window.draw(cx).clear(cx);
         terminal.ingest(&output);
@@ -1210,7 +1229,7 @@ pub fn bench_fill(panel: &Entity<TerminalPanel>, window: &mut Window, cx: &mut A
     }
 }
 
-fn bench_terminal(panel: &Entity<TerminalPanel>, window: &mut Window, cx: &mut App) -> Option<Arc<Terminal>> {
+fn bench_terminal(panel: &Entity<Terminals>, window: &mut Window, cx: &mut App) -> Option<Arc<Terminal>> {
     // Launched from a shell, the window starts behind it, and gpui-fast draws inactive windows at 30 Hz.
     cx.activate(true);
     window.activate_window();
@@ -1424,8 +1443,49 @@ mod tests {
     use gpui_kit::{AppContext as _, ElementInputHandler, TestAppContext, px, size};
     use libghostty_vt::key::Key;
 
-    use super::{Script, TerminalPanel, TerminalView, key_of, link_at, scripts};
+    use gpui_kit::component::WindowExt as _;
+    use gpui_kit::component::dock::{DockArea, DockPlacement, PanelId};
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AnyWindowHandle, Entity, point};
+
+    use super::{Script, TerminalView, Terminals, key_of, link_at, scripts};
+    use crate::ui::dock::{self, Tab};
     use crate::{terminal, workspace};
+
+    struct Blank;
+
+    impl gpui_kit::Render for Blank {
+        fn render(&mut self, _: &mut gpui_kit::Window, _: &mut gpui_kit::Context<Blank>) -> impl gpui_kit::IntoElement {
+            gpui_kit::div()
+        }
+    }
+
+    /// A window on the app's dock, empty tabs in the center and the right dock, with the terminals of `cwd`.
+    fn terminals_in(cwd: &str, root: &Path, cx: &mut TestAppContext) -> (Entity<Terminals>, Entity<DockArea>, AnyWindowHandle) {
+        let mut made = None;
+        let window = cx.open_window(size(px(1000.), px(600.)), |window, cx| {
+            let blank = cx.new(|_| Blank);
+            let [chat, diff, files] = [dock::CHAT, dock::DIFF, dock::FILES].map(|name| Tab::new(name, blank.clone(), cx));
+            let area = dock::area(chat, diff, files, window, cx);
+            made = Some((cx.new(|cx| Terminals::new(cwd.into(), root, area.clone(), window, cx)), area.clone()));
+            gpui_kit::base::Root::new(area, window, cx)
+        });
+        cx.run_until_parked();
+        let (terminals, area) = made.unwrap();
+        (terminals, area, window.into())
+    }
+
+    fn view_of(terminals: &Entity<Terminals>, terminal: &terminal::Terminal, cx: &mut TestAppContext) -> Entity<TerminalView> {
+        terminals.read_with(cx, |terminals, _| terminals.views[&terminal.id].clone())
+    }
+
+    fn wait_for_text(terminal: &terminal::Terminal, text: &str) {
+        let started = std::time::Instant::now();
+        while !terminal.text().contains(text) {
+            assert!(started.elapsed() < Duration::from_secs(10), "the program never printed {text:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 
     #[gpui_kit::test]
     fn output_redraws_the_tab_strip_only_when_a_title_changes(cx: &mut TestAppContext) {
@@ -1435,13 +1495,12 @@ mod tests {
         let cwd = std::env::temp_dir().join(format!("ade-tab-strip-{}", std::process::id())).to_string_lossy().into_owned();
         std::fs::create_dir_all(&cwd).unwrap();
         let terminal = terminal::spawn(&cwd, "shell-1", Some(&["sleep".into(), "60".into()]), &[], false).unwrap();
-        let window = cx.add_window(|window, cx| TerminalPanel::new(cwd.clone(), &std::env::temp_dir(), window, cx));
-        let panel = window.root(cx).unwrap();
-        cx.run_until_parked();
+        let (terminals, _, _) = terminals_in(&cwd, &std::env::temp_dir(), cx);
+        let view = view_of(&terminals, &terminal, cx);
+        let group = view.read_with(cx, |view, _| view.group.upgrade()).expect("the terminal's tab group");
         let redraws = Rc::new(Cell::new(0));
         let counted = redraws.clone();
-        let _counting = cx.update(|cx| cx.observe(&panel, move |_, _| counted.set(counted.get() + 1)));
-        let view = cx.update(|cx| panel.read(cx).active_view().unwrap().clone());
+        let _counting = cx.update(|cx| cx.observe(&group, move |_, _| counted.set(counted.get() + 1)));
         let outputs = Rc::new(Cell::new(0));
         let seen = outputs.clone();
         let _outputs = cx.update(|cx| cx.observe(&view, move |_, _| seen.set(seen.get() + 1)));
@@ -1462,7 +1521,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_folders_first_drawer_opens_the_default_tabs_of_agent_json(cx: &mut TestAppContext) {
+    fn a_folders_first_terminals_are_the_default_tabs_of_agent_json(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         cx.executor().allow_parking();
         let dir = std::env::temp_dir().join(format!("ade-s-default-tabs-{}", std::process::id()));
@@ -1471,40 +1530,125 @@ mod tests {
         std::fs::create_dir_all(&cwd).unwrap();
         std::fs::write(cwd.join("agent.json"), r#"{"scripts": [{"name": "dev", "command": "sleep 30"}, {"name": "test", "command": "true"}], "tabs": ["dev"]}"#).unwrap();
         let cwd = cwd.to_string_lossy().into_owned();
-        let open = |cx: &mut TestAppContext| {
-            let mut panel = None;
-            let (cwd, root) = (cwd.clone(), root.clone());
-            cx.open_window(size(px(800.), px(400.)), |window, cx| {
-                let view = cx.new(|cx| TerminalPanel::new(cwd, &root, window, cx));
-                panel = Some(view.clone());
-                gpui_kit::base::Root::new(view, window, cx)
-            });
-            cx.run_until_parked();
-            panel.unwrap()
-        };
         let names = || terminal::in_dir(&cwd).iter().map(|terminal| terminal.name.clone()).collect::<Vec<_>>();
-        open(cx);
+        terminals_in(&cwd, &root, cx);
         assert!(names().is_empty(), "a default tab ran a cloned repo's command unapproved");
         workspace::approve(&root, Path::new(&cwd), "sleep 30").unwrap();
-        let panel = open(cx);
+        let (terminals, area, _) = terminals_in(&cwd, &root, cx);
         assert_eq!(names(), ["script-dev"]);
-        panel.read_with(cx, |panel, _| assert!(panel.open && panel.views.len() == 1));
+        let view = terminals.read_with(cx, |terminals, _| terminals.views.values().next().cloned()).expect("the default tab's view");
+        area.read_with(cx, |area, _| {
+            assert!(area.is_dock_open(DockPlacement::Bottom));
+            assert!(area.layout(DockPlacement::Bottom).unwrap().contains_panel(PanelId::from(view.entity_id())), "the default tab is not in the bottom dock");
+        });
         for terminal in terminal::in_dir(&cwd) {
             terminal.remove(false);
         }
     }
 
-    /// Tests share one process: a panel woken from another test's thread fails gpui's test scheduler.
+    /// Tests share one process: terminals woken from another test's thread fail gpui's test scheduler.
     #[gpui_kit::test]
-    fn a_terminal_of_another_worktree_does_not_wake_the_panel(cx: &mut TestAppContext) {
+    fn a_terminal_of_another_worktree_does_not_wake_the_terminals(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
-        let window = cx.add_window(|window, cx| TerminalPanel::new("/ade-no-such-worktree".into(), &std::env::temp_dir(), window, cx));
-        cx.run_until_parked();
+        let (terminals, _, _) = terminals_in("/ade-no-such-worktree", &std::env::temp_dir(), cx);
         let other = std::env::temp_dir().join("panel-other").to_string_lossy().into_owned();
         std::fs::create_dir_all(&other).unwrap();
         std::thread::spawn(move || terminal::spawn(&other, "shell-1", Some(&["true".into()]), &[], false).unwrap().remove(false)).join().unwrap();
         cx.run_until_parked();
-        window.update(cx, |panel, _, _| assert!(panel.views.is_empty())).unwrap();
+        terminals.read_with(cx, |terminals, _| assert!(terminals.views.is_empty()));
+    }
+
+    /// #338: a tab dropped on the right edge of its own group splits the group; both tabs keep their view, their
+    /// process and their output.
+    #[gpui_kit::test]
+    fn a_tab_dropped_on_a_panes_edge_splits_it_and_both_tabs_keep_their_state(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let cwd = std::env::temp_dir().join(format!("ade-split-{}", std::process::id())).to_string_lossy().into_owned();
+        std::fs::create_dir_all(&cwd).unwrap();
+        let (terminals, area, window) = terminals_in(&cwd, &std::env::temp_dir(), cx);
+        let cat = || Some(vec!["cat".to_string()]);
+        cx.update_window(window, |_, window, cx| {
+            terminals.update(cx, |terminals, cx| {
+                terminals.start("one", cat(), window, cx);
+                terminals.start("two", cat(), window, cx);
+            })
+        })
+        .unwrap();
+        let [one, two] = ["one", "two"].map(|name| terminal::in_dir(&cwd).into_iter().find(|terminal| terminal.name == name).unwrap());
+        one.write(b"first\n");
+        two.write(b"second\n");
+        wait_for_text(&one, "first");
+        wait_for_text(&two, "second");
+        let views = [view_of(&terminals, &one, cx), view_of(&terminals, &two, cx)];
+        let ids = views.clone().map(|view| PanelId::from(view.entity_id()));
+        let group = |cx: &mut TestAppContext, panel| area.read_with(cx, |area, _| dock::group_of(area, panel));
+        assert_eq!(group(cx, ids[0]), group(cx, ids[1]), "both terminals start as tabs of one group");
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let tab = window.find(format!("tab-{}", two.id)).bounds();
+            let pane = window.find(format!("terminal-{}", two.id)).bounds();
+            window.drag(tab.center(), point(pane.right() - px(20.), pane.center().y), cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        assert_ne!(group(cx, ids[0]), group(cx, ids[1]), "the drop on the edge did not split the pane");
+        for (view, terminal) in views.iter().zip([&one, &two]) {
+            assert_eq!(view_of(&terminals, terminal, cx), *view, "a tab got a new view");
+            assert!(area.read_with(cx, |area, _| area.panel(PanelId::from(view.entity_id())).is_some()));
+            assert!(terminal.exit_status().is_none(), "the split stopped {}", terminal.name);
+        }
+        assert!(one.text().contains("first") && two.text().contains("second"), "a tab lost its output");
+        one.remove(true);
+        two.remove(true);
+    }
+
+    /// #338: the close button of a tab whose process runs asks first, and Cancel keeps both; an exited one closes at once.
+    #[gpui_kit::test]
+    fn closing_a_tab_with_a_running_terminal_asks_first(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let cwd = std::env::temp_dir().join(format!("ade-close-{}", std::process::id())).to_string_lossy().into_owned();
+        std::fs::create_dir_all(&cwd).unwrap();
+        let (terminals, area, window) = terminals_in(&cwd, &std::env::temp_dir(), cx);
+        cx.update_window(window, |_, window, cx| terminals.update(cx, |terminals, cx| terminals.start("busy", Some(vec!["sleep".into(), "60".into()]), window, cx))).unwrap();
+        let busy = terminal::in_dir(&cwd).into_iter().find(|terminal| terminal.name == "busy").unwrap();
+        let panel = PanelId::from(view_of(&terminals, &busy, cx).entity_id());
+        let shown = |cx: &mut TestAppContext| area.read_with(cx, |area, _| area.panel(panel).is_some());
+
+        let close = format!("close-{}", busy.id);
+        let asked = cx.update_window(window, |_, window, cx| {
+            window.click(close.clone(), cx);
+            window.has_active_dialog(cx)
+        });
+        assert!(asked.unwrap(), "closing a running terminal did not ask");
+        cx.update_window(window, |_, window, cx| window.click("cancel", cx)).unwrap();
+        cx.run_until_parked();
+        assert!(busy.exit_status().is_none() && shown(cx), "Cancel closed the terminal");
+
+        cx.update_window(window, |_, window, cx| {
+            window.click(close.clone(), cx);
+            window.render_frame(cx);
+            window.click("ok", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(terminal::find(&busy.id).is_none() && !shown(cx), "Close kept the terminal");
+
+        cx.update_window(window, |_, window, cx| terminals.update(cx, |terminals, cx| terminals.start("done", Some(vec!["true".into()]), window, cx))).unwrap();
+        let done = terminal::in_dir(&cwd).into_iter().find(|terminal| terminal.name == "done").unwrap();
+        done.wait();
+        cx.run_until_parked();
+        let asked = cx.update_window(window, |_, window, cx| {
+            window.click(format!("close-{}", done.id), cx);
+            window.has_active_dialog(cx)
+        });
+        assert!(!asked.unwrap(), "closing an exited terminal asked");
+        cx.run_until_parked();
+        assert!(terminal::find(&done.id).is_none());
     }
 
     /// `cat` on a PTY with echo on: what the program receives comes back to the grid.

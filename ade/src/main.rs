@@ -18,10 +18,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::{ResizeHandleRenderer, ResizeHandleState, Transition, transition};
+use gpui_kit::component::dock::{DockArea, DockPlacement, PanelId};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _, TitleBar, WindowExt as _, h_flex, h_resizable, resizable_panel, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -33,18 +33,15 @@ use crate::store::{SessionMeta, Store, ToolCalls};
 use crate::ui::arc::{self, SIDEBAR_WIDTH, TEXT, Variant};
 use crate::ui::composer::{Composer, ComposerEvent};
 use crate::ui::diff::{DiffPane, DiffPaneEvent};
+use crate::ui::dock::{self, Tab};
 use crate::ui::files::FilesView;
 use crate::ui::projects::{ProjectsEvent, ProjectsPage};
 use crate::ui::settings::{SettingsEvent, SettingsPage};
 use crate::ui::sidebar::{Sidebar, SidebarEvent};
-use crate::ui::term::{TerminalPanel, ToggleTerminal};
+use crate::ui::term::{Terminals, ToggleTerminal};
 use crate::ui::thread::{FindInThread, OpenDiff, ThreadEvent, ThreadView};
 use crate::ui::workspace::WorkspacePickers;
 
-/// The right panel's tabs; the others come with their milestones.
-const DIFF_TAB: usize = 0;
-const FILES_TAB: usize = 1;
-const TABS: usize = 2;
 const BENCH_FRAMES: usize = 500;
 // About three screens of thread text, so the frame bench lays out more than empty panes.
 const BENCH_ROWS: usize = 200;
@@ -82,16 +79,18 @@ struct Ade {
     composer: Entity<Composer>,
     diff: Entity<DiffPane>,
     files: Entity<FilesView>,
-    /// The right panel's tab: `DIFF_TAB` or `FILES_TAB`.
-    tab: usize,
-    /// The tab shown before `tab`, for `PreviousRecentTab`.
-    recent_tab: usize,
+    /// The panes and their tabs: the chat in the center, the diff and the files in the right dock, terminals below.
+    dock: Entity<DockArea>,
+    diff_tab: Entity<Tab>,
+    files_tab: Entity<Tab>,
+    /// The tab shown before the last tab command moved off it, for `PreviousRecentTab`.
+    recent_tab: Option<PanelId>,
     workspace: Entity<WorkspacePickers>,
     /// The projects page, shown in place of the thread while open.
     projects: Option<(Entity<ProjectsPage>, Subscription)>,
     /// The settings page, shown in place of the thread while open.
     settings_page: Option<(Entity<SettingsPage>, Subscription)>,
-    terminals: Entity<TerminalPanel>,
+    terminals: Entity<Terminals>,
     bench: Option<Bench>,
     title: SharedString,
     /// The shown session's agent program and project directory name, copied so the title bar reads no session: a
@@ -103,7 +102,6 @@ struct Ade {
     /// The title being edited in place, when it is.
     renaming: Option<(Entity<InputState>, Subscription)>,
     show_sidebar: bool,
-    show_panel: bool,
     /// The first-run pane, with the agents found on `PATH`: shown in place of the thread until a folder is picked.
     welcome: Option<Vec<(&'static str, Vec<String>)>>,
     /// A downloaded release: its version and the unpacked app, put in place on a click on the update pill.
@@ -137,8 +135,19 @@ impl Ade {
         }
         let (thread, composer, diff, shown) = views(&session, &store, window, cx);
         let files = cx.new(|cx| FilesView::new(session.clone(), cx));
+        let ade = cx.weak_entity();
+        let chat = cx.new(|_| ChatView { ade, _redraw: None });
+        cx.defer_in(window, {
+            let chat = chat.clone();
+            move |_, _, cx| {
+                let ade = cx.entity();
+                chat.update(cx, |chat, cx| chat._redraw = Some(cx.observe(&ade, |_, _, cx| cx.notify())));
+            }
+        });
+        let (diff_tab, files_tab) = (Tab::new(dock::DIFF, diff.clone(), cx), Tab::new(dock::FILES, files.clone(), cx));
+        let dock = dock::area(Tab::new(dock::CHAT, chat, cx), diff_tab.clone(), files_tab.clone(), window, cx);
         let root = store.borrow().root.clone();
-        let terminals = cx.new(|cx| TerminalPanel::new(session.read(cx).meta.cwd.clone(), &root, window, cx));
+        let terminals = cx.new(|cx| Terminals::new(session.read(cx).meta.cwd.clone(), &root, dock.clone(), window, cx));
         let title = ui::sidebar::title(&session.read(cx).meta).into();
         let settings = session.read(cx).settings();
         let project = session.read(cx).meta.project().to_string();
@@ -153,8 +162,10 @@ impl Ade {
             composer,
             diff,
             files,
-            tab: DIFF_TAB,
-            recent_tab: FILES_TAB,
+            dock,
+            recent_tab: Some(PanelId::from(files_tab.entity_id())),
+            diff_tab,
+            files_tab,
             workspace,
             projects: None,
             settings_page: None,
@@ -166,7 +177,6 @@ impl Ade {
             fresh: true,
             renaming: None,
             show_sidebar: true,
-            show_panel: true,
             welcome: None,
             update: None,
             quit_hold: None,
@@ -247,9 +257,8 @@ impl Ade {
         self.settings_page = None;
         let (thread, composer, diff, shown) = views(&session, &self.store, window, cx);
         let files = cx.new(|cx| FilesView::new(session.clone(), cx));
-        if self.tab == FILES_TAB {
-            files.update(cx, |files, cx| files.refresh(cx));
-        }
+        self.diff_tab.update(cx, |tab, cx| tab.set_view(diff.clone(), cx));
+        self.files_tab.update(cx, |tab, cx| tab.set_view(files.clone(), cx));
         (self.session, self.thread, self.composer, self.diff, self.files, self._shown) = (session, thread, composer, diff, files, shown);
         self.renaming = None;
         self.on_shown(window, cx);
@@ -303,7 +312,8 @@ impl Ade {
         let cwd = self.session.read(cx).meta.cwd.clone();
         if self.terminals.read(cx).cwd != cwd {
             let root = self.store.borrow().root.clone();
-            self.terminals = cx.new(|cx| TerminalPanel::new(cwd, &root, window, cx));
+            self.terminals.update(cx, |terminals, cx| terminals.remove_tabs(window, cx));
+            self.terminals = cx.new(|cx| Terminals::new(cwd, &root, self.dock.clone(), window, cx));
             cx.notify();
         }
     }
@@ -704,27 +714,22 @@ impl Ade {
         .detach();
     }
 
-    /// Shows the right panel's tab `tab`; the files are read again when their tab opens.
-    fn select_tab(&mut self, tab: usize, cx: &mut Context<Ade>) {
-        if tab != self.tab {
-            self.recent_tab = self.tab;
-        }
-        self.tab = tab;
-        self.show_panel = true;
-        if tab == FILES_TAB {
-            self.files.update(cx, |files, cx| files.refresh(cx));
-        }
-        cx.notify();
-    }
-
     fn toggle_sidebar(&mut self, cx: &mut Context<Ade>) {
         self.show_sidebar = !self.show_sidebar;
         cx.notify();
     }
 
-    fn toggle_panel(&mut self, cx: &mut Context<Ade>) {
-        self.show_panel = !self.show_panel;
-        cx.notify();
+    fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        self.dock.update(cx, |dock, cx| dock.toggle_dock(DockPlacement::Right, window, cx));
+    }
+
+    /// Shows the tab `by` steps away in the focused group, or in the diff's group when focus is outside the dock.
+    // shortcut: a tab picked with the mouse is not remembered for `PreviousRecentTab`; track `DockEvent` once that matters.
+    fn step_tab(&mut self, by: isize, window: &mut Window, cx: &mut Context<Ade>) {
+        let Some((shown, next)) = dock::step(&self.dock, PanelId::from(self.diff_tab.entity_id()), by, window, cx) else { return };
+        if shown != next {
+            self.recent_tab = Some(shown);
+        }
     }
 
     /// The settings as one menu: how Enter sends, resume on start, when an idle agent is released, and the skills
@@ -823,6 +828,75 @@ impl Ade {
         cx.notify();
     }
 
+    /// The chat tab: the projects page, the fresh session's centered composer, or the thread over the composer.
+    fn render_chat(&mut self, cx: &mut Context<Ade>) -> Stateful<Div> {
+        let theme = cx.theme();
+        let drop_overlay = div()
+            .absolute()
+            .inset_0()
+            .invisible()
+            .group_drag_over::<ExternalPaths>("center", |style| style.visible())
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme.radius_lg)
+            .border_2()
+            .border_color(theme.ring)
+            .bg(theme.background.opacity(0.9))
+            .text_sm()
+            .child("Drop files to attach them");
+        let body = if let Some((page, _)) = &self.settings_page {
+            v_flex().size_full().child(page.clone())
+        } else if let Some((page, _)) = &self.projects {
+            v_flex().size_full().child(page.clone())
+        } else if self.fresh {
+            let no_project = self.project == ui::projects::NO_PROJECT;
+            let heading = if no_project { "What should we work on?".to_string() } else { format!("What should we build in {}?", self.project) };
+            let subtitle = if no_project {
+                let (ade, store) = (cx.entity().downgrade(), self.store.clone());
+                arc::button("pick-project", Variant::Ghost, ui::projects::NO_PROJECT)
+                    .dropdown_menu(move |mut menu, _, _| {
+                        for (name, path) in ui::projects::named(&store.borrow()) {
+                            let ade = ade.clone();
+                            menu = menu.item(PopupMenuItem::new(name).on_click(move |_, window, cx| {
+                                let _ = ade.update(cx, |ade, cx| {
+                                    let command = ade.session.read(cx).meta.command.clone();
+                                    ade.new_in(&path, command, window, cx);
+                                });
+                            }));
+                        }
+                        menu
+                    })
+                    .into_any_element()
+            } else {
+                arc::button("without-project", Variant::Ghost, "or start without a project")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let command = this.session.read(cx).meta.command.clone();
+                        this.new_scratch(command, window, cx);
+                    }))
+                    .into_any_element()
+            };
+            // The empty thread under the composer still shows its setup card and missing-folder banner.
+            v_flex()
+                .size_full()
+                .child(div().flex_1())
+                .child(v_flex().items_center().gap_1().pb_4().child(div().text_3xl().child(heading)).child(subtitle))
+                .child(self.composer.clone())
+                .child(self.workspace.clone())
+                .child(div().flex_1().min_h_0().child(self.thread.clone()))
+        } else {
+            v_flex().size_full().child(div().flex_1().min_h_0().child(self.thread.clone())).child(self.workspace.clone()).child(self.composer.clone())
+        };
+        div()
+            .id("center")
+            .relative()
+            .size_full()
+            .group("center")
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.composer.update(cx, |composer, cx| composer.attach(paths.paths(), cx))))
+            .child(body)
+            .child(drop_overlay)
+    }
+
     fn render_title_bar(&self, cx: &mut Context<Ade>) -> TitleBar {
         let theme = cx.theme();
         let title = match &self.renaming {
@@ -895,7 +969,12 @@ impl Ade {
                 this.child(
                     arc::icon_button("toggle-panel", Variant::Ghost, IconName::PanelRight, "Right panel")
                         .tooltip_with_action("Right panel", &TogglePanel, None)
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
+                )
+                .child(
+                    arc::icon_button("toggle-terminal", Variant::Ghost, IconName::SquareTerminal, "Terminal")
+                        .tooltip_with_action("Terminal", &ToggleTerminal, None)
+                        .on_click(cx.listener(|this, _, window, cx| this.terminals.update(cx, |terminals, cx| terminals.toggle(window, cx)))),
                 )
                 .child(
                     arc::icon_button("new-session", Variant::Ghost, IconName::Plus, "New session")
@@ -918,80 +997,13 @@ impl Render for Ade {
         }
 
         let title_bar = self.render_title_bar(cx);
-        let welcome = self.welcome.as_ref().map(|agents| welcome(agents, cx));
-        let theme = cx.theme();
-        let drop_overlay = div()
-            .absolute()
-            .inset_0()
-            .invisible()
-            .group_drag_over::<ExternalPaths>("center", |style| style.visible())
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(theme.radius_lg)
-            .border_2()
-            .border_color(theme.ring)
-            .bg(theme.background.opacity(0.9))
-            .text_sm()
-            .child("Drop files to attach them");
-        let body = if let Some(welcome) = welcome {
-            welcome
-        } else if let Some((page, _)) = &self.settings_page {
-            v_flex().size_full().child(page.clone())
-        } else if let Some((page, _)) = &self.projects {
-            v_flex().size_full().child(page.clone())
-        } else if self.fresh {
-            let no_project = self.project == ui::projects::NO_PROJECT;
-            let heading = if no_project { "What should we work on?".to_string() } else { format!("What should we build in {}?", self.project) };
-            let subtitle = if no_project {
-                let (ade, store) = (cx.entity().downgrade(), self.store.clone());
-                arc::button("pick-project", Variant::Ghost, ui::projects::NO_PROJECT)
-                    .dropdown_menu(move |mut menu, _, _| {
-                        for (name, path) in ui::projects::named(&store.borrow()) {
-                            let ade = ade.clone();
-                            menu = menu.item(PopupMenuItem::new(name).on_click(move |_, window, cx| {
-                                let _ = ade.update(cx, |ade, cx| {
-                                    let command = ade.session.read(cx).meta.command.clone();
-                                    ade.new_in(&path, command, window, cx);
-                                });
-                            }));
-                        }
-                        menu
-                    })
-                    .into_any_element()
-            } else {
-                arc::button("without-project", Variant::Ghost, "or start without a project")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let command = this.session.read(cx).meta.command.clone();
-                        this.new_scratch(command, window, cx);
-                    }))
-                    .into_any_element()
-            };
-            // The empty thread under the composer still shows its setup card and missing-folder banner.
-            v_flex()
-                .size_full()
-                .child(div().flex_1())
-                .child(v_flex().items_center().gap_1().pb_4().child(div().text_3xl().child(heading)).child(subtitle))
-                .child(self.composer.clone())
-                .child(self.workspace.clone())
-                .child(div().flex_1().min_h_0().child(self.thread.clone()))
-        } else {
-            v_flex().size_full().child(div().flex_1().min_h_0().child(self.thread.clone())).child(self.workspace.clone()).child(self.composer.clone())
+        // The first-run pane takes the place of the dock: there is no session to chat in, diff or run terminals for.
+        let body = match &self.welcome {
+            Some(agents) => card(welcome(agents, cx), cx),
+            None => card(div().size_full().child(self.dock.clone()), cx),
         };
-        let center =
-            card(body, cx).group("center").on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.composer.update(cx, |composer, cx| composer.attach(paths.paths(), cx)))).child(drop_overlay);
-        let tab_content = if self.tab == FILES_TAB { self.files.clone().into_any_element() } else { self.diff.clone().into_any_element() };
-        let tabs = TabBar::new("panel-tabs")
-            .segmented()
-            .small()
-            .selected_index(self.tab)
-            .child(Tab::new().label("Diff"))
-            .child(Tab::new().label("Files"))
-            .on_click(cx.listener(|this, tab: &usize, _, cx| this.select_tab(*tab, cx)));
-        let diff = card(v_flex().size_full().child(h_flex().p_2().child(tabs)).child(div().flex_1().min_h_0().child(tab_content)), cx).id("diff").test_support();
-        // The first-run pane has no session to diff.
-        let show_panel = self.show_panel && self.welcome.is_none();
-        let panes = format!("panes-{}-{}", self.show_sidebar, show_panel);
+        let theme = cx.theme();
+        let panes = format!("panes-{}", self.show_sidebar);
         let update_pill = self.update.as_ref().map(|(release, _)| {
             let version = &release.version;
             div().p_2().child(
@@ -1022,16 +1034,18 @@ impl Render for Ade {
             .on_action(cx.listener(|this, _: &NewSession, window, cx| this.new_session(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
-            .on_action(cx.listener(|this, _: &TogglePanel, _, cx| this.toggle_panel(cx)))
-            .on_action(cx.listener(|this, _: &NextTab, _, cx| this.select_tab((this.tab + 1) % TABS, cx)))
-            .on_action(cx.listener(|this, _: &PreviousTab, _, cx| this.select_tab((this.tab + TABS - 1) % TABS, cx)))
-            .on_action(cx.listener(|this, _: &PreviousRecentTab, _, cx| this.select_tab(this.recent_tab, cx)))
+            .on_action(cx.listener(|this, _: &TogglePanel, window, cx| this.toggle_panel(window, cx)))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousTab, window, cx| this.step_tab(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousRecentTab, window, cx| {
+                if let Some(recent) = this.recent_tab {
+                    this.recent_tab = dock::reveal(&this.dock, recent, window, cx).filter(|shown| *shown != recent);
+                }
+            }))
             .on_action(cx.listener(|this, _: &FindInThread, window, cx| this.thread.update(cx, |thread, cx| thread.open_find(window, cx))))
-            .on_action(cx.listener(|this, action: &OpenDiff, _, cx| {
-                this.show_panel = true;
-                this.tab = DIFF_TAB;
+            .on_action(cx.listener(|this, action: &OpenDiff, window, cx| {
+                dock::reveal(&this.dock, PanelId::from(this.diff_tab.entity_id()), window, cx);
                 this.diff.update(cx, |diff, cx| diff.show_file(&action.path, cx));
-                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| this.terminals.update(cx, |terminals, cx| terminals.toggle(window, cx))))
             .on_action(cx.listener(|this, _: &PickAgent, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("agent", window, cx))))
@@ -1046,11 +1060,25 @@ impl Render for Ade {
                     h_resizable(SharedString::from(panes))
                         .with_handle_appearance(divider())
                         .when(self.show_sidebar, |this| this.child(resizable_panel().size(SIDEBAR_WIDTH).child(v_flex().size_full().child(self.sidebar.clone()).children(update_pill))))
-                        .child(resizable_panel().child(ui::term::with_drawer(center, &self.terminals, cx)))
-                        .when(show_panel, |this| this.child(resizable_panel().size(px(360.)).child(div().size_full().pl_2().child(diff)))),
+                        .child(resizable_panel().child(body)),
                 ),
             )
             .children(quit_hold)
+    }
+}
+
+/// The chat tab's content, drawn by `Ade`. The dock caches a tab until the tab's own entity changes, so it redraws
+/// whenever `Ade` does.
+struct ChatView {
+    ade: WeakEntity<Ade>,
+    /// Set once `Ade`, which makes this view, exists.
+    _redraw: Option<Subscription>,
+}
+
+impl Render for ChatView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<ChatView>) -> impl IntoElement {
+        let ade = self.ade.upgrade().expect("the window's Ade outlives its chat tab");
+        ade.update(cx, |ade, cx| ade.render_chat(cx))
     }
 }
 
@@ -1611,6 +1639,18 @@ mod tests {
     use crate::session::Session;
     use crate::store::{Section, Store};
     use crate::ui::diff::DiffPaneEvent;
+    use gpui_kit::component::dock::{DockPlacement, PanelId};
+    use gpui_kit::{App, Entity, Window};
+
+    fn right_dock_open(ade: &Entity<Ade>, cx: &App) -> bool {
+        ade.read(cx).dock.read(cx).is_dock_open(DockPlacement::Right)
+    }
+
+    fn show_right_dock(ade: &Entity<Ade>, shown: bool, window: &mut Window, cx: &mut App) {
+        if right_dock_open(ade, cx) != shown {
+            ade.update(cx, |ade, cx| ade.toggle_panel(window, cx));
+        }
+    }
 
     #[gpui_kit::test]
     fn clicking_the_title_renames_the_session_and_the_toggles_hide_the_side_panes(cx: &mut TestAppContext) {
@@ -1645,7 +1685,7 @@ mod tests {
             window.click("toggle-sidebar", cx);
             window.click("toggle-panel", cx);
             window.render_frame(cx);
-            assert!(!ade.read(cx).show_sidebar && !ade.read(cx).show_panel);
+            assert!(!ade.read(cx).show_sidebar && !right_dock_open(&ade, cx));
             let position = point(px(600.), px(300.));
             let paths = ExternalPaths(vec![std::env::temp_dir().join("dropped.txt")].into());
             window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }), cx);
@@ -1907,11 +1947,11 @@ mod tests {
         let (_, ade, window) = open_ade("first-run", cx);
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            assert!(window.try_find("start-hint").is_some() && window.try_find("diff").is_some());
+            assert!(window.try_find("start-hint").is_some() && window.try_find("Diff").is_some());
             let agents = vec![("agent", vec!["/nonexistent/agent".into()]), ("Gemini CLI", vec!["/nonexistent/gemini".into()])];
             ade.update(cx, |ade, cx| ade.show_welcome(agents, cx));
             window.render_frame(cx);
-            for gone in ["start-hint", "diff", "title", "new-session", "toggle-panel"] {
+            for gone in ["start-hint", "Diff", "title", "new-session", "toggle-panel"] {
                 assert!(window.try_find(gone).is_none(), "{gone} shows on the first-run pane");
             }
             let (first, second) = (window.find(("welcome-agent", 0usize)), window.find(("welcome-agent", 1usize)));
@@ -1934,7 +1974,8 @@ mod tests {
         // With the side panes the card is narrower than the column; without them, wider.
         for panes in [true, false] {
             cx.update_window(window, |_, window, cx| {
-                ade.update(cx, |ade, _| (ade.show_sidebar, ade.show_panel) = (panes, panes));
+                ade.update(cx, |ade, _| ade.show_sidebar = panes);
+                show_right_dock(&ade, panes, window, cx);
                 window.render_frame(cx);
                 let (row, composer) = (window.find(("row", 0usize)).bounds(), window.find("composer").bounds());
                 assert_eq!((row.left(), row.right()), (composer.left(), composer.right()), "side panes shown: {panes}");
@@ -2389,13 +2430,13 @@ done
     fn open_diff_shows_the_panel_and_jumps_once_the_file_is_listed(cx: &mut TestAppContext) {
         let (ade, window, worktree) = ade_in_worktree("ade-open-diff", cx);
         cx.update_window(window, |_, window, cx| {
-            ade.update(cx, |ade, _| ade.show_panel = false);
+            show_right_dock(&ade, false, window, cx);
             let path = worktree.path.join("later.txt").to_string_lossy().into_owned();
             window.dispatch_action(Box::new(crate::ui::thread::OpenDiff { path: path.into() }), cx);
         })
         .unwrap();
         let diff = ade.read_with(cx, |ade, _| ade.diff.clone());
-        assert!(ade.read_with(cx, |ade, _| ade.show_panel));
+        assert!(cx.read(|cx| right_dock_open(&ade, cx)), "OpenDiff left the right dock closed");
         cx.run_until_parked();
         assert_eq!(diff.read_with(cx, |diff, _| diff.jump.clone()).as_deref(), Some("later.txt"), "a file not in the diff yet was dropped");
         std::fs::write(worktree.path.join("later.txt"), "x").unwrap();
@@ -2416,10 +2457,11 @@ done
             })
             .unwrap()
         };
-        ade.update(cx, |ade, cx| {
-            ade.show_panel = true;
-            ade.select_tab(super::FILES_TAB, cx);
-        });
+        cx.update_window(window, |_, window, cx| {
+            let (dock, files) = ade.read_with(cx, |ade, _| (ade.dock.clone(), ade.files_tab.entity_id()));
+            crate::ui::dock::reveal(&dock, PanelId::from(files), window, cx);
+        })
+        .unwrap();
         assert!(shown(cx, "files-refresh") && !shown(cx, "diff-refresh"));
         cx.update_window(window, |_, window, cx| {
             let path = worktree.path.join("README.md").to_string_lossy().into_owned();
@@ -2483,7 +2525,8 @@ done
         cx.update_window(window, |_, window, cx| {
             let pickers = cx.new(|cx| super::WorkspacePickers::new(&project, Default::default(), window, cx));
             // The thread card alone, wider than the composer.
-            ade.update(cx, |ade, _| (ade.workspace, ade.show_sidebar, ade.show_panel) = (pickers, false, false));
+            ade.update(cx, |ade, _| (ade.workspace, ade.show_sidebar) = (pickers, false));
+            show_right_dock(&ade, false, window, cx);
         })
         .unwrap();
         crate::workspace::tests::wait_for("the pickers", || {
@@ -2719,12 +2762,18 @@ exit 1
                 window.dispatch_action(action, cx);
             })
             .unwrap();
-            ade.read_with(cx, |ade, _| ade.tab)
+            cx.run_until_parked();
+            ade.read_with(cx, |ade, cx| {
+                let tree = ade.dock.read(cx).layout(DockPlacement::Right).unwrap();
+                let group = tree.find_node(tree.find_panel_node(PanelId::from(ade.diff_tab.entity_id())).unwrap()).unwrap();
+                let gpui_kit::component::dock::PaneRef::Tabs { panels, active_ix } = group.kind() else { panic!("the diff is not in a tab group") };
+                if panels[active_ix] == PanelId::from(ade.diff_tab.entity_id()) { crate::ui::dock::DIFF } else { crate::ui::dock::FILES }
+            })
         };
-        assert_eq!(tab_after(Box::new(super::NextTab), cx), super::FILES_TAB);
-        assert_eq!(tab_after(Box::new(super::PreviousRecentTab), cx), super::DIFF_TAB);
-        assert_eq!(tab_after(Box::new(super::PreviousRecentTab), cx), super::FILES_TAB);
-        assert_eq!(tab_after(Box::new(super::PreviousTab), cx), super::DIFF_TAB);
+        assert_eq!(tab_after(Box::new(super::NextTab), cx), crate::ui::dock::FILES);
+        assert_eq!(tab_after(Box::new(super::PreviousRecentTab), cx), crate::ui::dock::DIFF);
+        assert_eq!(tab_after(Box::new(super::PreviousRecentTab), cx), crate::ui::dock::FILES);
+        assert_eq!(tab_after(Box::new(super::PreviousTab), cx), crate::ui::dock::DIFF);
     }
 
     #[gpui_kit::test]
