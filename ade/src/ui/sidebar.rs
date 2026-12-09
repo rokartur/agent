@@ -527,10 +527,23 @@ impl Sidebar {
     fn project_icon(&mut self, cwd: &str, working: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let favicon = self.favicons.entry(cwd.to_string()).or_insert_with(|| favicon(Path::new(cwd))).clone();
-        let letter = cwd.rsplit('/').find(|part| !part.is_empty()).and_then(|name| name.chars().next()).unwrap_or('/').to_uppercase().to_string();
+        let letter = monogram(cwd, &self.store.borrow().root);
         let inner = match favicon {
             Some(path) => img(path).size_full().rounded_sm().into_any_element(),
-            None => div().size_full().rounded_sm().bg(theme.muted).text_color(theme.foreground).text_size(rems(0.5625)).flex().items_center().justify_center().child(letter).into_any_element(),
+            None => div()
+                .size_full()
+                .rounded_sm()
+                .bg(theme.muted)
+                .text_color(theme.foreground)
+                .text_size(rems(0.5625))
+                .flex()
+                .items_center()
+                .justify_center()
+                .map(|this| match letter {
+                    Some(letter) => this.child(letter),
+                    None => this.child(Icon::new(IconName::FileText).size_3()),
+                })
+                .into_any_element(),
         };
         div().flex_none().size_4().rounded_sm().when(working, |this| this.p_px().border_1().border_color(theme.primary)).child(inner).into_any_element()
     }
@@ -620,12 +633,20 @@ fn projects(rows: Vec<(SessionMeta, Status)>, added: &[String], settings: &Setti
     groups
 }
 
-/// The sort key within a group: the place a drag gave, else newest first.
+/// The letter a project without a favicon shows; none for the scratch folder, which is "No project" and no folder name.
+fn monogram(cwd: &str, root: &Path) -> Option<String> {
+    if Path::new(cwd) == crate::workspace::scratch_root(root) {
+        return None;
+    }
+    Some(cwd.rsplit('/').find(|part| !part.is_empty()).and_then(|name| name.chars().next()).unwrap_or('/').to_uppercase().to_string())
+}
+
 /// A session in a worktree, not in its project's own folder; a scratch session's folder is no worktree.
 fn in_worktree(meta: &SessionMeta, root: &Path) -> bool {
     meta.cwd != meta.project() && meta.project() != crate::workspace::scratch_root(root).to_string_lossy()
 }
 
+/// The sort key within a group: the place a drag gave, else newest first.
 fn place(meta: &SessionMeta) -> i64 {
     meta.order.unwrap_or(-(meta.updated as i64))
 }
@@ -711,5 +732,13 @@ mod tests {
         let sidebar = cx.new(|_| Sidebar::new(store.clone(), String::new()));
         sidebar.update(cx, |sidebar, cx| sidebar.track(&session, cx));
         assert_eq!(sidebar.read_with(cx, |sidebar, _| sidebar.shown[&meta.id].1.clone()), "New session");
+    }
+
+    #[test]
+    fn the_no_project_group_shows_no_letter() {
+        let root = std::path::Path::new("/home/me/.agents/app");
+        let scratch = crate::workspace::scratch_root(root);
+        assert_eq!(super::monogram(&scratch.to_string_lossy(), root), None);
+        assert_eq!(super::monogram("/code/agent", root).as_deref(), Some("A"));
     }
 }
