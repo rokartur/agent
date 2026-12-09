@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 use std::task::Poll;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
@@ -17,6 +17,8 @@ use crate::store::{Log, SessionMeta, Store, now_ms};
 
 /// Mechanic 1: after a batch of agent events commits, the next waits this long, so a burst commits once a frame.
 const FRAME: Duration = Duration::from_millis(16);
+/// A start shorter than this shows no banner, so a warm or fast agent does not flash one.
+const STARTING_BANNER_AFTER: Duration = Duration::from_millis(500);
 
 pub struct Session {
     pub meta: SessionMeta,
@@ -44,8 +46,8 @@ pub struct Session {
     store: Rc<RefCell<Store>>,
     log: Log,
     agent: Option<Rc<Agent>>,
-    /// Closed when a start in progress ends; each caller that wants the agent waits on it.
-    starting: Option<async_channel::Receiver<()>>,
+    /// Closed when a start in progress ends; each caller that wants the agent waits on it. With the time the start began.
+    starting: Option<(async_channel::Receiver<()>, Instant)>,
     /// Closed when the session's worktree is set up (mechanic 21); the agent starts, and so the first prompt goes, after.
     setup: Option<async_channel::Receiver<()>>,
     /// Why the agent must not start: the session closed, or its worktree was not created. A start waiting on the
@@ -382,6 +384,11 @@ impl Session {
     /// Whether the agent process is starting, so the composer can say so.
     pub fn starting(&self) -> bool {
         self.starting.is_some()
+    }
+
+    /// Whether the start has taken long enough to show the composer's banner.
+    pub fn starting_slowly(&self) -> bool {
+        self.starting.as_ref().is_some_and(|(_, since)| since.elapsed() >= STARTING_BANNER_AFTER)
     }
 
     pub fn rename(&mut self, title: String, cx: &mut Context<Session>) {
@@ -822,7 +829,9 @@ pub fn command_of(meta: &SessionMeta) -> Vec<String> {
 async fn agent(this: WeakEntity<Session>, cx: &mut AsyncApp) -> Result<Rc<Agent>, String> {
     let gone = |_| "The session is closed.".to_string();
     loop {
-        let (agent, starting, held) = this.read_with(cx, |session, _| (session.agent.clone(), session.starting.clone(), session.setup.clone().filter(|setup| !setup.is_closed()))).map_err(gone)?;
+        let (agent, starting, held) = this
+            .read_with(cx, |session, _| (session.agent.clone(), session.starting.as_ref().map(|(done, _)| done.clone()), session.setup.clone().filter(|setup| !setup.is_closed())))
+            .map_err(gone)?;
         // A held session may move to another folder, and the agent it has with it.
         if let (Some(_), Some(held)) = (&agent, held) {
             let _ = held.recv().await;
@@ -837,7 +846,12 @@ async fn agent(this: WeakEntity<Session>, cx: &mut AsyncApp) -> Result<Rc<Agent>
     let (done, waiting) = async_channel::bounded::<()>(1);
     let events = this
         .update(cx, |session, cx| {
-            session.starting = Some(waiting);
+            session.starting = Some((waiting, Instant::now()));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(STARTING_BANNER_AFTER).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
             cx.notify();
             session.events.clone()
         })

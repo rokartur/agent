@@ -878,36 +878,25 @@ fn with_no_account_a_session_needs_the_terminal_login() {
 }
 
 #[test]
-fn a_cancelled_session_new_stops_waiting_for_a_hung_mcp_server() {
-    let home = Home::new("cancel");
-    let api = fake_api(Vec::new());
-    let mut editor = Editor::start(&home, &api);
-    let hung = json!([{"name": "hung", "command": "sleep", "args": ["100"], "env": []}]);
-    let started = std::time::Instant::now();
-
-    let id = editor.start_request("session/new", json!({"cwd": home.project(), "mcpServers": hung}));
-    std::thread::sleep(Duration::from_millis(300));
-    editor.send(&json!({"jsonrpc": "2.0", "method": "$/cancel_request", "params": {"requestId": id}}));
-    let answer = editor.answer(id, "session/new");
-
-    assert_eq!(answer["error"]["code"], -32800, "{answer}");
-    assert!(started.elapsed() < Duration::from_secs(10));
-}
-
-#[test]
-fn a_hung_mcp_server_delays_a_new_session_by_seconds_and_the_user_learns_of_it() {
+fn a_hung_mcp_server_delays_only_the_first_prompt_and_the_user_learns_of_it() {
     let home = Home::new("hung");
-    let api = fake_api(Vec::new());
+    let api = fake_api(vec![reply(&[text("first")], "end_turn"), reply(&[text("second")], "end_turn")]);
     let mut editor = Editor::start_with(&home, &api, json!({"session": {"notices": {}}}), "sk-fake");
     let hung = json!([{"name": "hung", "command": "sleep", "args": ["100"], "env": []}]);
     let started = std::time::Instant::now();
 
-    editor.request("session/new", json!({"cwd": home.project(), "mcpServers": hung})).unwrap();
+    let session = editor.request("session/new", json!({"cwd": home.project(), "mcpServers": hung})).unwrap();
     let opened = started.elapsed();
-    let notice = editor.until("notice", |message| message["params"]["update"]["sessionUpdate"] == "notice");
+    let session_id = session["sessionId"].as_str().unwrap().to_string();
+    editor.prompt(&session_id, "One.").unwrap();
+    let second = std::time::Instant::now();
+    editor.prompt(&session_id, "Two.").unwrap();
 
-    assert!(opened < Duration::from_secs(20), "{opened:?}");
-    assert!(notice["params"]["update"]["title"].as_str().unwrap().starts_with("MCP server hung did not connect"), "{notice}");
+    assert!(opened < Duration::from_secs(3), "{opened:?}");
+    assert!(second.elapsed() < Duration::from_secs(3), "{:?}", second.elapsed());
+    let notices = editor.updates("notice");
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0]["title"].as_str().unwrap().starts_with("MCP server hung did not connect"), "{notices:?}");
 }
 
 /// An MCP server over stdio with one tool, `echo`; it creates the file named by its first argument once it has listed its tools.
