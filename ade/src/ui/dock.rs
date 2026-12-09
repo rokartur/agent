@@ -2,10 +2,13 @@
 //! terminal in the bottom dock. A tab drags to another group, or to a group's edge to split it; a moved tab keeps its
 //! entity, so its state. `DockArea::dump` is the layout as a serializable value.
 
-use gpui_kit::component::dock::{BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, PaneRef, Panel, PanelEvent, PanelId, panel_handle};
+use gpui_kit::component::dock::{
+    BasePanel, DockArea, DockAreaState, DockLayout, DockPlacement, DockSkin, DockState, PaneRef, Panel, PanelEvent, PanelId, PanelInfo, PanelState, panel_handle, register_panel,
+};
 use gpui_kit::*;
 
 use crate::ui::files::FilesView;
+use crate::ui::term::TerminalView;
 
 /// Written into `DockArea::dump`, so a layout an older build saved can be told apart.
 const LAYOUT_VERSION: usize = 1;
@@ -15,6 +18,7 @@ const PLACEMENTS: [DockPlacement; 4] = [DockPlacement::Center, DockPlacement::Le
 pub const CHAT: &str = "Chat";
 pub const DIFF: &str = "Diff";
 pub const FILES: &str = "Files";
+pub const TERMINAL: &str = "Terminal";
 
 /// A tab whose content follows the shown session: the window swaps the view, the tab keeps its place in the layout.
 pub struct Tab {
@@ -100,6 +104,56 @@ pub fn area(chat: Entity<Tab>, diff: Entity<Tab>, files: Entity<Tab>, window: &m
     area
 }
 
+/// Puts a saved layout into `area`, with the window's own `tabs` (chat, diff, files) and the `terminals` in it. A
+/// terminal tab whose terminal is not among them, another worktree's or one that ended, is left out. Returns the
+/// terminals the layout has no tab for.
+pub fn restore(area: &Entity<DockArea>, mut state: DockAreaState, tabs: [&Entity<Tab>; 3], terminals: &[Entity<TerminalView>], window: &mut Window, cx: &mut App) -> Vec<Entity<TerminalView>> {
+    if state.version != Some(LAYOUT_VERSION) {
+        return Vec::new();
+    }
+    for tab in tabs {
+        let tab = tab.downgrade();
+        let name = tab.upgrade().expect("the window's tab").read(cx).name;
+        register_panel(cx, name, move |_, _, _| panel_handle(tab.upgrade().expect("the window's tab outlives its layout")));
+    }
+    let live: Vec<(String, WeakEntity<TerminalView>)> = terminals.iter().map(|view| (view.read(cx).terminal.id.clone(), view.downgrade())).collect();
+    let ids: Vec<String> = live.iter().map(|(id, _)| id.clone()).collect();
+    register_panel(cx, TERMINAL, move |build, _, _| {
+        let id = terminal_id(build.state());
+        let (_, view) = live.iter().find(|(live, _)| Some(live.as_str()) == id).expect("a terminal tab left in the layout");
+        panel_handle(view.upgrade().expect("a shown terminal"))
+    });
+    drop_gone_terminals(&mut state.center, &ids);
+    for dock in [&mut state.left_dock, &mut state.right_dock, &mut state.bottom_dock].into_iter().flatten() {
+        let mut panel = dock.panel().clone();
+        drop_gone_terminals(&mut panel, &ids);
+        *dock = DockState::new(panel, dock.placement(), dock.size(), dock.open());
+    }
+    if let Err(error) = area.update(cx, |area, cx| area.load(state, window, cx)) {
+        eprintln!("ade: cannot restore the layout: {error}");
+    }
+    terminals.iter().filter(|view| area.read(cx).panel(PanelId::from(view.entity_id())).is_none()).cloned().collect()
+}
+
+fn terminal_id(panel: &PanelState) -> Option<&str> {
+    match &panel.info {
+        PanelInfo::Panel(info) if panel.panel_name == TERMINAL => info["terminal"].as_str(),
+        _ => None,
+    }
+}
+
+/// The kit's load drops the groups this empties and clamps their shown tab.
+fn drop_gone_terminals(panel: &mut PanelState, live: &[String]) {
+    let gone = |child: &PanelState| child.panel_name == TERMINAL && terminal_id(child).is_none_or(|id| !live.iter().any(|live| live == id));
+    if let PanelInfo::Tabs { active_index } = &mut panel.info {
+        *active_index -= panel.children.iter().take(*active_index).filter(|child| gone(child)).count();
+    }
+    panel.children.retain(|child| !gone(child));
+    for child in &mut panel.children {
+        drop_gone_terminals(child, live);
+    }
+}
+
 /// Shows `panel` in its group, opening the dock it sits in when that is closed; returns the tab the group showed before.
 pub fn reveal(area: &Entity<DockArea>, panel: PanelId, window: &mut Window, cx: &mut App) -> Option<PanelId> {
     let shown = tabs_of(area.read(cx), panel).map(|(panels, active)| panels[active]);
@@ -163,4 +217,18 @@ fn tabs_of(area: &DockArea, panel: PanelId) -> Option<(Vec<PanelId>, usize)> {
 #[cfg(test)]
 pub fn group_of(area: &DockArea, panel: PanelId) -> Option<gpui_kit::component::dock::NodeId> {
     PLACEMENTS.into_iter().find_map(|placement| area.layout(placement)?.find_panel_node(panel))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PanelInfo, PanelState, TERMINAL, drop_gone_terminals};
+
+    #[test]
+    fn a_gone_terminal_leaves_its_group_and_the_shown_tab_stays() {
+        let terminal = |id: &str| PanelState { info: PanelInfo::panel(serde_json::json!({ "terminal": id })), ..PanelState::new(TERMINAL) };
+        let mut group = PanelState { info: PanelInfo::tabs(2), children: vec![terminal("a"), terminal("gone"), terminal("b")], ..PanelState::new("TabPanel") };
+        drop_gone_terminals(&mut group, &["a".into(), "b".into()]);
+        assert_eq!(group.children, [terminal("a"), terminal("b")]);
+        assert_eq!(group.info, PanelInfo::tabs(1));
+    }
 }

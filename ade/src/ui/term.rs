@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::Button;
-use gpui_kit::component::dock::{BasePanel, DockArea, DockPlacement, Panel, PanelEvent, PanelId, PanelInfo, PanelState, TabGroup, panel_handle};
+use gpui_kit::component::dock::{BasePanel, DockArea, DockAreaState, DockPlacement, Panel, PanelEvent, PanelId, PanelInfo, PanelState, TabGroup, panel_handle};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::notification::Notification;
@@ -780,7 +780,7 @@ impl EntityInputHandler for TerminalView {
 /// A terminal is a tab of the window's dock.
 impl BasePanel for TerminalView {
     fn panel_name(&self) -> &'static str {
-        "Terminal"
+        dock::TERMINAL
     }
 
     /// The tab's own close button asks first while the process runs; the dock's would close at once.
@@ -980,6 +980,13 @@ impl Terminals {
             self.active = self.ordered().last().map(|view| view.read(cx).terminal.id.clone());
         }
         cx.notify();
+    }
+
+    /// Puts the saved layout into the dock with this worktree's terminals; one the layout has no tab for opens below.
+    pub fn restore(&self, state: DockAreaState, tabs: [&Entity<dock::Tab>; 3], window: &mut Window, cx: &mut Context<Terminals>) {
+        for view in dock::restore(&self.dock, state, tabs, &self.ordered(), window, cx) {
+            self.dock.update(cx, |dock, cx| dock.add_panel_view(panel_handle(view), DockPlacement::Bottom, Some(DRAWER_HEIGHT), window, cx));
+        }
     }
 
     /// Takes this worktree's tabs out of the dock, its terminals left running: the window shows another worktree.
