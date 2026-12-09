@@ -18,11 +18,14 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::{ResizeHandleRenderer, ResizeHandleState, Transition, transition};
+use gpui_kit::base::{Disableable as _, ResizeHandleRenderer, ResizeHandleState, Transition, transition};
 use gpui_kit::component::dock::{DockArea, DockEvent, DockPlacement, PanelId};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
+use gpui_kit::component::popover::Popover;
+
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _, TitleBar, WindowExt as _, h_flex, h_resizable, resizable_panel, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -31,6 +34,7 @@ use gpui_kit::*;
 use crate::event::{Event, Record};
 use crate::session::{Appended, Attention, Session, Status};
 use crate::store::{SessionMeta, Store, ToolCalls};
+use crate::ui::activity::{ActivityEvent, ActivityPage};
 use crate::ui::arc::{self, SIDEBAR_WIDTH, TEXT, Variant};
 use crate::ui::composer::{Composer, ComposerEvent};
 use crate::ui::diff::{DiffPane, DiffPaneEvent};
@@ -77,7 +81,8 @@ actions!(
         PreviousTab,
         PreviousRecentTab,
         FocusNextPane,
-        FocusPreviousPane
+        FocusPreviousPane,
+        ShowActivity
     ]
 );
 
@@ -113,9 +118,12 @@ struct Ade {
     projects: Option<(Entity<ProjectsPage>, Subscription)>,
     /// The settings page, shown in place of the thread while open.
     settings_page: Option<(Entity<SettingsPage>, Subscription)>,
+    /// The activity page, shown in place of the thread while open.
+    activity: Option<(Entity<ActivityPage>, Subscription)>,
     terminals: Entity<Terminals>,
     /// The open palette and the focus it gives back when closed with nothing else focused.
     palette: Option<(Entity<Palette>, Option<FocusHandle>, Subscription)>,
+
     bench: Option<Bench>,
     title: SharedString,
     /// The shown session's status, copied with its title for the window title and the screen reader.
@@ -211,7 +219,9 @@ impl Ade {
             workspace,
             projects: None,
             settings_page: None,
+            activity: None,
             palette: None,
+
             terminals,
             bench,
             title,
@@ -245,7 +255,7 @@ impl Ade {
     /// A notification's click: the notification kept only the session id, so this shows that session wherever it is now.
     fn jump_to(&mut self, id: &str, window: &mut Window, cx: &mut Context<Ade>) {
         window.activate_window();
-        self.projects = None;
+        (self.projects, self.activity) = (None, None);
         self.open_id(id, window, cx);
         cx.notify();
     }
@@ -279,6 +289,10 @@ impl Ade {
         if count != self.badge {
             self.badge = count;
             notify::set_badge(count);
+            cx.notify();
+        }
+        if let Some((page, _)) = &self.activity {
+            page.update(cx, |page, cx| page.refresh(&self.sessions, cx));
         }
     }
 
@@ -298,8 +312,9 @@ impl Ade {
             return;
         }
         self.hide_current(cx);
-        self.projects = None;
+        (self.projects, self.activity) = (None, None);
         self.settings_page = None;
+
         let (thread, composer, diff, shown) = views(&session, &self.store, window, cx);
         let files = cx.new(|cx| FilesView::new(session.clone(), cx));
         self.diff_tab.update(cx, |tab, cx| tab.set_view(diff.clone(), cx));
@@ -645,7 +660,7 @@ impl Ade {
                 cx.notify();
             }
         });
-        self.projects = Some((page, events));
+        (self.projects, self.activity) = (Some((page, events)), None);
         cx.notify();
     }
 
@@ -661,7 +676,7 @@ impl Ade {
                 cx.notify();
             }
         });
-        self.settings_page = Some((page, events));
+        (self.settings_page, self.activity) = (Some((page, events)), None);
         cx.notify();
     }
 
@@ -679,6 +694,32 @@ impl Ade {
             self.workspace = cx.new(|cx| WorkspacePickers::new(&project, layers, window, cx));
         }
         cx.notify();
+    }
+
+    /// Shows the activity page in place of the thread.
+    fn open_activity(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        let page = cx.new(|_| ActivityPage::new(self.store.clone()));
+        page.update(cx, |page, cx| page.refresh(&self.sessions, cx));
+        let events = cx.subscribe_in(&page, window, |this, _, event: &ActivityEvent, window, cx| match event {
+            ActivityEvent::Open(id) => this.jump_to(id, window, cx),
+            ActivityEvent::MarkRead(ids) => this.mark_read(ids, cx),
+            ActivityEvent::Archive(ids) => {
+                this.sidebar.update(cx, |sidebar, cx| sidebar.file(ids, None, true, "Archive", window, cx));
+                this.count_badge(cx);
+            }
+            ActivityEvent::Close => {
+                this.activity = None;
+                cx.notify();
+            }
+        });
+        (self.projects, self.settings_page, self.activity) = (None, None, Some((page, events)));
+        cx.notify();
+    }
+
+    /// Clears the unread mark of `ids`; a session that needs an answer stays on the bell until it gets one.
+    fn mark_read(&mut self, ids: &[String], cx: &mut Context<Ade>) {
+        self.sidebar.update(cx, |sidebar, cx| sidebar.set_unread(ids, false, cx));
+        self.count_badge(cx);
     }
 
     fn delete(&mut self, id: &str, window: &mut Window, cx: &mut Context<Ade>) {
@@ -810,7 +851,7 @@ impl Ade {
             return panes;
         }
         let chat = PanelId::from(self.chat_tab.entity_id());
-        let page_open = self.projects.is_some() || self.settings_page.is_some();
+        let page_open = self.projects.is_some() || self.settings_page.is_some() || self.activity.is_some();
         for panel in dock::shown_panels(&self.dock, cx) {
             if panel == chat && !page_open {
                 panes.push(self.thread.read(cx).focus.clone());
@@ -929,6 +970,67 @@ impl Ade {
         })
     }
 
+    /// The bell: how many sessions wait on the user, and a popover listing them from `session::waiting`, each one click
+    /// from its session, with Mark all read and the way to the activity page.
+    fn bell(&self, cx: &mut Context<Ade>) -> impl IntoElement + use<> {
+        let trigger = match self.badge {
+            0 => arc::icon_button("bell", Variant::Ghost, IconName::Bell, "Notifications"),
+            count => arc::button("bell", Variant::Ghost, count.to_string()).icon(IconName::Bell).accessibility_label(format!("Notifications, {count} waiting")).tooltip("Notifications"),
+        };
+        let ade = cx.entity().downgrade();
+        Popover::new("bell-popover").anchor(Anchor::TopRight).trigger(trigger).content(move |_, _, cx| {
+            let popover = cx.entity().downgrade();
+            let rows: Vec<(String, String, Attention)> = match ade.upgrade() {
+                Some(ade) => {
+                    let ade = ade.read(cx);
+                    let store = ade.store.borrow();
+                    let waiting = session::waiting(&store, &ade.sessions, cx);
+                    waiting.into_iter().filter_map(|(id, attention)| store.session(&id).map(|meta| (id, ui::sidebar::title(&meta), attention))).collect()
+                }
+                None => Vec::new(),
+            };
+            let finished: Vec<String> = rows.iter().filter(|(_, _, attention)| *attention == Attention::Finished).map(|(id, ..)| id.clone()).collect();
+            let empty = rows.is_empty();
+            let theme = cx.theme();
+            let items = rows.into_iter().map(|(id, title, attention)| {
+                let (ade, popover) = (ade.clone(), popover.clone());
+                let (label, color) = match attention {
+                    Attention::NeedsYou => ("Needs you", theme.warning),
+                    Attention::Finished => ("Finished", theme.muted_foreground),
+                };
+                ListItem::new(SharedString::from(format!("bell-{id}")))
+                    .accessibility_label(format!("{title}, {label}"))
+                    .child(v_flex().min_w_0().child(div().truncate().text_size(TEXT).child(title)).child(div().text_xs().text_color(color).child(label)))
+                    .on_click(move |_, window, cx| {
+                        let _ = popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+                        let _ = ade.update(cx, |ade, cx| ade.jump_to(&id, window, cx));
+                    })
+            });
+            let (read_ade, show_ade, read_popover, show_popover) = (ade.clone(), ade.clone(), popover.clone(), popover.clone());
+            let footer = h_flex()
+                .gap_1()
+                .pt_1()
+                .child(arc::button("bell-mark-read", Variant::Ghost, "Mark all read").disabled(finished.is_empty()).on_click(move |_, window, cx| {
+                    let _ = read_ade.update(cx, |ade, cx| ade.mark_read(&finished, cx));
+                    let _ = read_popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+                }))
+                .child(div().flex_1())
+                .child(arc::button("bell-show-activity", Variant::Ghost, "Show activity").tooltip_with_action("Show activity", &ShowActivity, None).on_click(move |_, window, cx| {
+                    let _ = show_popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+                    let _ = show_ade.update(cx, |ade, cx| ade.open_activity(window, cx));
+                }));
+            let list = v_flex().id("bell-list").max_h(px(360.)).overflow_y_scroll().gap_0p5().children(items);
+            v_flex()
+                .id("bell-body")
+                .test_support()
+                .w(px(280.))
+                .gap_1()
+                .when(empty, |this| this.child(div().p_2().text_size(TEXT).text_color(theme.muted_foreground).child("Nothing waits on you.")))
+                .child(list)
+                .child(footer)
+        })
+    }
+
     fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
         let title = self.session.read(cx).meta.title.clone();
         let input = cx.new(|cx| InputState::new(window, cx).default_value(title));
@@ -968,6 +1070,8 @@ impl Ade {
         let body = if let Some((page, _)) = &self.settings_page {
             v_flex().size_full().child(page.clone())
         } else if let Some((page, _)) = &self.projects {
+            v_flex().size_full().child(page.clone())
+        } else if let Some((page, _)) = &self.activity {
             v_flex().size_full().child(page.clone())
         } else if self.fresh {
             let no_project = self.project == ui::projects::NO_PROJECT;
@@ -1083,6 +1187,7 @@ impl Ade {
                     .children(self.branch.clone().map(|branch| div().flex_none().text_xs().text_color(theme.muted_foreground).child(branch)))
                     .children(pr)
             }))
+            .when(!first_run, |this| this.child(self.bell(cx)))
             .child(tool_calls)
             .child(self.settings_menu(cx))
             .when(!first_run, |this| {
@@ -1167,6 +1272,7 @@ impl Render for Ade {
                 this.new_session(window, cx);
             }))
             .on_action(cx.listener(|this, action: &ChangeSetting, _, cx| this.change_setting(action.0, cx)))
+            .on_action(cx.listener(|this, _: &ShowActivity, window, cx| this.open_activity(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &FocusNextPane, window, cx| this.focus_pane(1, window, cx)))
             .on_action(cx.listener(|this, _: &FocusPreviousPane, window, cx| this.focus_pane(-1, window, cx)))
@@ -1906,7 +2012,7 @@ mod tests {
         })
         .unwrap();
         cx.update_window(window.into(), |_, window, cx| {
-            ade.update(cx, |ade, cx| ade.sidebar.update(cx, |sidebar, cx| sidebar.file("second", Section::Pinned, false, "Pinned", window, cx)));
+            ade.update(cx, |ade, cx| ade.sidebar.update(cx, |sidebar, cx| sidebar.file(&["second".into()], Some(Section::Pinned), false, "Pinned", window, cx)));
         })
         .unwrap();
         assert_eq!(store.borrow().session("second").unwrap().section, Section::Pinned);
@@ -1955,6 +2061,35 @@ mod tests {
         cx.simulate_system_notification_response(gpui_kit::SystemNotificationResponse { tag: posted[0].tag.clone(), action_id: None });
         cx.run_until_parked();
         assert_eq!(ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.id.clone()), "first");
+    }
+
+    #[gpui_kit::test]
+    fn the_bell_lists_a_turn_finished_elsewhere_and_mark_all_read_clears_it_from_the_bell_and_the_activity_page(cx: &mut TestAppContext) {
+        let (_, ade, window) = ade_with_two_sessions("m7-bell", cx);
+        open_id(&ade, "second", window, cx);
+        let first = ade.read_with(cx, |ade, _| ade.sessions[0].clone());
+        first.update(cx, |session, cx| session.push(vec![Event::TurnStart, Event::AgentText { text: "All done.".into() }, Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }], cx));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("bell", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("bell-first").is_some(), "the bell does not list the finished session");
+            window.click("bell-show-activity", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let feed = |cx: &mut TestAppContext| ade.read_with(cx, |ade, cx| ade.activity.as_ref().expect("the activity page").0.read(cx).entries().to_vec());
+        let entry = feed(cx).into_iter().find(|entry| entry.id == "first").expect("the finished turn in the feed");
+        assert_eq!((entry.kind, entry.unread, entry.reply.as_str()), (crate::ui::activity::Kind::Finished, true, "All done."));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("mark-all-read", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(ade.read_with(cx, |ade, _| ade.badge), 0);
+        assert!(feed(cx).iter().all(|entry| !entry.unread));
     }
 
     #[gpui_kit::test]

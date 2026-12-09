@@ -705,7 +705,7 @@ impl Store {
 
     /// The session's log and its records. A turn a crash left open gets its `aborted` end here (mechanic 6).
     pub fn open_session(&self, id: &str) -> Result<(Log, Vec<Record>), String> {
-        let (mut log, mut records) = Log::open::<Record>(&self.root.join("sessions").join(format!("{id}.log")))?;
+        let (mut log, mut records) = Log::open::<Record>(&self.session_log(id))?;
         let open_turn = records.iter().rev().find_map(|record| match record.event {
             Event::TurnStart => Some(true),
             Event::TurnEnd { .. } => Some(false),
@@ -720,9 +720,19 @@ impl Store {
         Ok((log, records))
     }
 
+    pub fn session_log(&self, id: &str) -> PathBuf {
+        self.root.join("sessions").join(format!("{id}.log"))
+    }
+
     pub fn blobs(&self) -> PathBuf {
         self.root.join("blobs")
     }
+}
+
+/// The whole records in the log at `path`, read only: unlike `Log::open` it never cuts a torn tail, since the session
+/// may be appending to it right now. A missing or unreadable log has none.
+pub fn read_records(path: &Path) -> Vec<Record> {
+    fs::read(path).map(|bytes| parse(&bytes).0).unwrap_or_default()
 }
 
 pub fn now_ms() -> u64 {

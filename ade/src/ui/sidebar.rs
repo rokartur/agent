@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::ButtonVariant;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, StyledExt as _, WindowExt as _, h_flex, v_flex};
@@ -48,6 +48,9 @@ pub struct Sidebar {
     pub welcome: bool,
     show_archived: bool,
     show_hidden: bool,
+    /// Rows picked with cmd-click or shift-click, in the order picked; the selection bar and a picked row's menu act on
+    /// all of them.
+    picked: Vec<String>,
     folded: HashSet<String>,
     /// Each project's favicon, looked up once per run.
     favicons: HashMap<String, Option<PathBuf>>,
@@ -112,6 +115,7 @@ impl Sidebar {
             welcome: false,
             show_archived: false,
             show_hidden: false,
+            picked: Vec::new(),
             folded: HashSet::new(),
             favicons: HashMap::new(),
             missing_at_start,
@@ -291,21 +295,97 @@ impl Sidebar {
         cx.notify();
     }
 
-    /// Moves a session to `section` or the archive, with a toast that undoes it for 5 s.
-    pub fn file(&mut self, id: &str, section: Section, archived: bool, label: &str, window: &mut Window, cx: &mut Context<Sidebar>) {
-        let Some(before) = self.store.borrow().session(id) else { return };
-        self.change(id, |meta| (meta.section, meta.archived) = (section, archived), cx);
-        let (sidebar, id) = (cx.entity().downgrade(), id.to_string());
-        let toast = Notification::new().id::<Undo>().message(label.to_string()).action(move |_, _, cx| {
-            let (sidebar, id) = (sidebar.clone(), id.clone());
+    /// Moves sessions to `section`, or each keeps its own on `None`, and in or out of the archive, with one toast that
+    /// undoes it for all of them for 5 s.
+    pub fn file(&mut self, ids: &[String], section: Option<Section>, archived: bool, label: &str, window: &mut Window, cx: &mut Context<Sidebar>) {
+        let before: Vec<SessionMeta> = ids.iter().filter_map(|id| self.store.borrow().session(id)).collect();
+        for meta in &before {
+            self.change(&meta.id, |meta| (meta.section, meta.archived) = (section.unwrap_or(meta.section), archived), cx);
+        }
+        self.picked.clear();
+        let message = if before.len() == 1 { label.to_string() } else { format!("{label}: {} sessions", before.len()) };
+        let sidebar = cx.entity().downgrade();
+        let toast = Notification::new().id::<Undo>().message(message).action(move |_, _, cx| {
+            let (sidebar, before) = (sidebar.clone(), before.clone());
             let note = cx.entity().downgrade();
             arc::button("undo", Variant::Secondary, "Undo").on_click(move |_, window, cx| {
-                let _ = sidebar.update(cx, |this, cx| this.change(&id, |meta| (meta.section, meta.archived) = (before.section, before.archived), cx));
+                let _ = sidebar.update(cx, |this, cx| {
+                    for meta in &before {
+                        this.change(&meta.id, |now| (now.section, now.archived) = (meta.section, meta.archived), cx);
+                    }
+                });
                 let _ = note.update(cx, |note, cx| note.dismiss(window, cx));
             })
         });
         // An action turns autohide off; the undo only lasts 5 s.
         window.push_notification(toast.autohide(true), cx);
+    }
+
+    /// Marks sessions read or unread; read ones leave the bell and the Dock badge.
+    pub fn set_unread(&mut self, ids: &[String], unread: bool, cx: &mut Context<Sidebar>) {
+        for id in ids {
+            self.change(id, |meta| meta.unread = unread, cx);
+        }
+    }
+
+    /// A plain click opens the session and drops the selection. cmd-click picks or unpicks a row, shift-click picks the
+    /// rows from the last one picked; the shown session is where a selection starts, as in Finder.
+    fn click_row(&mut self, id: &str, modifiers: Modifiers, cx: &mut Context<Sidebar>) {
+        if !modifiers.platform && !modifiers.shift {
+            self.picked.clear();
+            cx.emit(SidebarEvent::Open(id.to_string()));
+            return cx.notify();
+        }
+        let order = self.order();
+        if self.picked.is_empty() && order.contains(&self.current) && self.current != id {
+            self.picked.push(self.current.clone());
+        }
+        let anchor = self.picked.last().and_then(|last| order.iter().position(|row| row == last));
+        match (modifiers.shift, anchor, order.iter().position(|row| row == id)) {
+            (true, Some(from), Some(to)) => {
+                for row in &order[from.min(to)..=from.max(to)] {
+                    if !self.picked.contains(row) {
+                        self.picked.push(row.clone());
+                    }
+                }
+            }
+            _ => match self.picked.iter().position(|row| row == id) {
+                Some(at) => drop(self.picked.remove(at)),
+                None => self.picked.push(id.to_string()),
+            },
+        }
+        cx.notify();
+    }
+
+    /// Over the list while rows are picked: how many, Archive, the other actions for all of them, and a way out.
+    fn render_selection_bar(&self, cx: &mut Context<Sidebar>) -> Option<impl IntoElement + use<>> {
+        if self.picked.is_empty() {
+            return None;
+        }
+        let ids = self.picked.clone();
+        let archived = ids.iter().all(|id| self.store.borrow().session(id).is_some_and(|meta| meta.archived));
+        let label = if archived { "Unarchive" } else { "Archive" };
+        let (sidebar, menu_ids) = (cx.entity().downgrade(), ids.clone());
+        let bar = h_flex()
+            .id("selection-bar")
+            .gap_1()
+            .px_2()
+            .py_1()
+            .mb_1()
+            .rounded(cx.theme().radius)
+            .bg(cx.theme().sidebar_accent)
+            .text_xs()
+            .child(div().flex_1().child(format!("{} selected", ids.len())))
+            .child(arc::button("archive-selected", Variant::Ghost, label).on_click(cx.listener(move |this, _, window, cx| this.file(&ids, None, !archived, label, window, cx))))
+            .child(
+                arc::icon_button("selection-actions", Variant::Ghost, IconName::Ellipsis, "More actions")
+                    .dropdown_menu(move |menu, _, _| selection_menu(menu, sidebar.clone(), menu_ids.clone(), archived)),
+            )
+            .child(arc::icon_button("clear-selection", Variant::Ghost, IconName::Close, "Clear selection").on_click(cx.listener(|this, _, _, cx| {
+                this.picked.clear();
+                cx.notify();
+            })));
+        Some(bar)
     }
 
     /// Puts the dragged session just above `target`; a drop in another section of the attention list files it there too.
@@ -369,6 +449,8 @@ impl Sidebar {
     fn render_row(&self, meta: SessionMeta, status: Status, kind: &Kind, selected: bool, cx: &mut Context<Sidebar>) -> AnyElement {
         let theme = cx.theme();
         let current = meta.id == self.current;
+        let picked = self.picked.contains(&meta.id);
+        let selection = (picked && self.picked.len() > 1).then(|| self.picked.clone());
         let id = meta.id.clone();
         let sidebar = cx.entity().downgrade();
         let menu_meta = meta.clone();
@@ -396,12 +478,12 @@ impl Sidebar {
             .border_color(if selected { theme.ring } else { transparent_black() })
             .text_sm()
             .cursor_pointer()
-            .when(current, |this| this.bg(theme.sidebar_accent))
-            .when(!current, |this| this.hover(|this| this.bg(theme.sidebar_accent.opacity(0.5))))
+            .when(current || picked, |this| this.bg(theme.sidebar_accent))
+            .when(!current && !picked, |this| this.hover(|this| this.bg(theme.sidebar_accent.opacity(0.5))))
             .child(glyph(status, cx))
             .child(v_flex().flex_1().min_w_0().child(title_line).children(doing.map(|doing| div().min_w_0().truncate().text_xs().text_color(theme.muted_foreground).child(doing))))
             .child(div().flex_none().text_xs().text_color(theme.muted_foreground).child(ago(meta.updated)))
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(SidebarEvent::Open(id.clone()))))
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| this.click_row(&id, event.modifiers(), cx)))
             .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
             .when_some(drop_section, |this, section| {
                 let target = meta.id.clone();
@@ -409,11 +491,14 @@ impl Sidebar {
                     .on_drop(cx.listener(move |this, dragged: &Dragged, _, cx| this.drop_on(&dragged.id, &target, section, cx)))
             })
             .context_menu(move |menu, _, _| {
+                if let Some(ids) = &selection {
+                    return selection_menu(menu, sidebar.clone(), ids.clone(), menu_meta.archived);
+                }
                 let meta = menu_meta.clone();
                 let item = |label: &'static str, section: Section, archived: bool| {
-                    let (sidebar, id) = (sidebar.clone(), meta.id.clone());
+                    let (sidebar, ids) = (sidebar.clone(), vec![meta.id.clone()]);
                     PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                        let _ = sidebar.update(cx, |this, cx| this.file(&id, section, archived, label, window, cx));
+                        let _ = sidebar.update(cx, |this, cx| this.file(&ids, Some(section), archived, label, window, cx));
                     })
                 };
                 let unread = {
@@ -676,8 +761,32 @@ impl Render for Sidebar {
             .on_action(cx.listener(|this, _: &OpenSelected, _, cx| this.open_selected(cx)))
             .child(header)
             .children(self.render_callout(cx))
+            .children(self.render_selection_bar(cx))
             .child(list)
     }
+}
+
+/// The actions on several picked sessions at once, from the selection bar or a picked row's menu.
+fn selection_menu(menu: PopupMenu, sidebar: WeakEntity<Sidebar>, ids: Vec<String>, archived: bool) -> PopupMenu {
+    let item = |label: &'static str, run: fn(&mut Sidebar, &[String], &'static str, &mut Window, &mut Context<Sidebar>)| {
+        let (sidebar, ids) = (sidebar.clone(), ids.clone());
+        PopupMenuItem::new(label).on_click(move |_, window, cx| {
+            let _ = sidebar.update(cx, |this, cx| run(this, &ids, label, window, cx));
+        })
+    };
+    menu.item(item("Pin", |this, ids, label, window, cx| this.file(ids, Some(Section::Pinned), false, label, window, cx)))
+        .item(item("Move to Active", |this, ids, label, window, cx| this.file(ids, Some(Section::Active), false, label, window, cx)))
+        .item(item("Settle", |this, ids, label, window, cx| this.file(ids, Some(Section::Settled), false, label, window, cx)))
+        .item(item("Snooze", |this, ids, label, window, cx| this.file(ids, Some(Section::Snoozed), false, label, window, cx)))
+        .separator()
+        .item(item("Mark read", |this, ids, _, _, cx| this.set_unread(ids, false, cx)))
+        .item(item("Mark unread", |this, ids, _, _, cx| this.set_unread(ids, true, cx)))
+        .separator()
+        .item(if archived {
+            item("Unarchive", |this, ids, label, window, cx| this.file(ids, None, false, label, window, cx))
+        } else {
+            item("Archive", |this, ids, label, window, cx| this.file(ids, None, true, label, window, cx))
+        })
 }
 
 /// Rows grouped by project directory, with a group for each added project that has no session: pinned projects
@@ -717,7 +826,7 @@ fn monogram(cwd: &str, root: &Path) -> Option<String> {
 }
 
 /// A session in a worktree, not in its project's own folder; a scratch session's folder is no worktree.
-fn in_worktree(meta: &SessionMeta, root: &Path) -> bool {
+pub fn in_worktree(meta: &SessionMeta, root: &Path) -> bool {
     meta.cwd != meta.project() && meta.project() != crate::workspace::scratch_root(root).to_string_lossy()
 }
 
@@ -761,7 +870,7 @@ pub fn glyph(status: Status, cx: &App) -> AnyElement {
 }
 
 /// `now`, `5m`, `3h`, `2d`.
-fn ago(at: u64) -> String {
+pub fn ago(at: u64) -> String {
     let minutes = now_ms().saturating_sub(at) / 60_000;
     match minutes {
         0 => "now".into(),
@@ -780,7 +889,7 @@ mod tests {
 
     use super::Sidebar;
     use crate::session::Session;
-    use crate::store::{SessionMeta, Store};
+    use crate::store::{Section, SessionMeta, Store};
 
     #[gpui_kit::test]
     fn a_drop_reorders_drafts_come_first_and_a_hidden_project_leaves_the_list(cx: &mut gpui_kit::TestAppContext) {
@@ -826,6 +935,41 @@ mod tests {
         let sidebar = cx.new(|cx| Sidebar::new(store.clone(), String::new(), cx));
         let notices = sidebar.read_with(cx, |sidebar, _| sidebar.callout_notices());
         assert_eq!(notices, [("gone".to_string(), "GONE: Folder /ade-sidebar-missing/gone is missing".to_string())]);
+    }
+
+    #[gpui_kit::test]
+    fn three_picked_sessions_archive_with_one_action_and_one_undo_restores_all_three(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt as _;
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-sidebar-bulk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        for (id, updated, section) in [("a", 4, Section::Pinned), ("b", 3, Section::Settled), ("c", 2, Section::Active), ("d", 1, Section::Active)] {
+            store.borrow_mut().save_session(SessionMeta { id: id.into(), cwd: "/p".into(), title: id.into(), updated, section, ..SessionMeta::default() }).unwrap();
+        }
+        let window = cx.open_window(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(700.)), |window, cx| {
+            let sidebar = cx.new(|cx| Sidebar::new(store.clone(), String::new(), cx));
+            gpui_kit::base::Root::new(sidebar, window, cx)
+        });
+        let state = |cx: &mut gpui_kit::TestAppContext| cx.update(|_| store.borrow().sessions().into_iter().map(|meta| (meta.id, meta.section, meta.archived)).collect::<Vec<_>>());
+        let before = state(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click_with_modifiers("session-a", gpui_kit::Modifiers::command(), cx);
+            window.click_with_modifiers("session-c", gpui_kit::Modifiers::shift(), cx);
+            window.click("archive-selected", cx);
+        })
+        .unwrap();
+        let archived: Vec<_> = state(cx).into_iter().filter(|(_, _, archived)| *archived).map(|(id, section, _)| (id, section)).collect();
+        assert_eq!(archived, [("a".to_string(), Section::Pinned), ("b".to_string(), Section::Settled), ("c".to_string(), Section::Active)]);
+        // The toast slides in; its button takes clicks once it has.
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("undo", cx);
+        })
+        .unwrap();
+        assert_eq!(state(cx), before);
     }
 
     #[test]
