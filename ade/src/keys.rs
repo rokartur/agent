@@ -1,0 +1,143 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::rc::Rc;
+
+use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, Unbind};
+
+use crate::ui::composer::SendInBackground;
+use crate::ui::term::{CloseFind, CopySelection, Find, FindPrevious, PageDown, PageUp, PasteClipboard, ScrollBottom, ScrollTop, SelectAll, SendBackTab, SendTab, ToggleTerminal};
+use crate::ui::thread::FindInThread;
+use crate::{NewSession, NextTab, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PreviousRecentTab, PreviousTab, Quit, TogglePanel, ToggleSidebar};
+
+/// Under the app's root, `~/.agents/app`.
+pub const FILE: &str = "keybindings.json";
+
+/// A command a key, the palette or the shortcut sheet runs. Its id is the GPUI action name, such as `ade::NewSession`.
+pub struct Command {
+    #[allow(dead_code, reason = "the palette and the shortcut sheet of #341 show it")]
+    pub title: &'static str,
+    /// The default key; `keybindings.json` overrides it.
+    pub key: Option<&'static str>,
+    /// The key context the key works in; None is the whole window.
+    pub context: Option<&'static str>,
+    pub action: fn() -> Box<dyn Action>,
+}
+
+impl Command {
+    pub fn id(&self) -> &'static str {
+        (self.action)().name()
+    }
+}
+
+pub const COMMANDS: &[Command] = &[
+    Command { title: "Quit", key: Some("cmd-q"), context: None, action: || Box::new(Quit) },
+    Command { title: "New session", key: Some("cmd-n"), context: None, action: || Box::new(NewSession) },
+    Command { title: "Toggle sidebar", key: Some("cmd-b"), context: None, action: || Box::new(ToggleSidebar) },
+    Command { title: "Toggle panel", key: Some("cmd-alt-b"), context: None, action: || Box::new(TogglePanel) },
+    Command { title: "Next tab", key: Some("cmd-shift-]"), context: None, action: || Box::new(NextTab) },
+    Command { title: "Previous tab", key: Some("cmd-shift-["), context: None, action: || Box::new(PreviousTab) },
+    Command { title: "Previous recent tab", key: Some("ctrl-tab"), context: None, action: || Box::new(PreviousRecentTab) },
+    Command { title: "Find in thread", key: Some("cmd-f"), context: None, action: || Box::new(FindInThread) },
+    Command { title: "Pick agent", key: Some("cmd-shift-a"), context: None, action: || Box::new(PickAgent) },
+    Command { title: "Pick model", key: Some("cmd-shift-m"), context: None, action: || Box::new(PickModel) },
+    Command { title: "Pick effort", key: Some("cmd-shift-e"), context: None, action: || Box::new(PickEffort) },
+    Command { title: "Pick mode", key: Some("cmd-shift-x"), context: None, action: || Box::new(PickMode) },
+    Command { title: "Pick workspace", key: Some("cmd-shift-g"), context: None, action: || Box::new(PickWorkspace) },
+    Command { title: "Pick branch", key: Some("cmd-shift-b"), context: None, action: || Box::new(PickBranch) },
+    Command { title: "Send in background", key: Some("cmd-alt-enter"), context: Some("Composer"), action: || Box::new(SendInBackground) },
+    Command { title: "Toggle terminal", key: Some("ctrl-`"), context: None, action: || Box::new(ToggleTerminal) },
+    Command { title: "Copy terminal selection", key: Some("cmd-c"), context: Some("Terminal"), action: || Box::new(CopySelection) },
+    Command { title: "Paste into terminal", key: Some("cmd-v"), context: Some("Terminal"), action: || Box::new(PasteClipboard) },
+    Command { title: "Select all terminal text", key: Some("cmd-a"), context: Some("Terminal"), action: || Box::new(SelectAll) },
+    Command { title: "Find in terminal", key: Some("cmd-f"), context: Some("Terminal"), action: || Box::new(Find) },
+    Command { title: "Find previous in terminal", key: Some("shift-enter"), context: Some("TerminalFind"), action: || Box::new(FindPrevious) },
+    Command { title: "Close terminal find", key: Some("escape"), context: Some("TerminalFind"), action: || Box::new(CloseFind) },
+    Command { title: "Terminal page up", key: Some("shift-pageup"), context: Some("Terminal"), action: || Box::new(PageUp) },
+    Command { title: "Terminal page down", key: Some("shift-pagedown"), context: Some("Terminal"), action: || Box::new(PageDown) },
+    Command { title: "Terminal scroll to top", key: Some("cmd-home"), context: Some("Terminal"), action: || Box::new(ScrollTop) },
+    Command { title: "Terminal scroll to bottom", key: Some("cmd-end"), context: Some("Terminal"), action: || Box::new(ScrollBottom) },
+    // The kit's root binds tab to move focus; inside a terminal it goes to the program.
+    Command { title: "Send tab to terminal", key: Some("tab"), context: Some("Terminal"), action: || Box::new(SendTab) },
+    Command { title: "Send shift-tab to terminal", key: Some("shift-tab"), context: Some("Terminal"), action: || Box::new(SendBackTab) },
+];
+
+/// `keybindings.json`: a command id to its key, or to null for no key. Commands it leaves out keep their default.
+pub type Overrides = BTreeMap<String, Option<String>>;
+
+/// The key `command` runs on under `overrides`.
+pub fn key<'a>(command: &'a Command, overrides: &'a Overrides) -> Option<&'a str> {
+    match overrides.get(command.id()) {
+        Some(key) => key.as_deref(),
+        None => command.key,
+    }
+}
+
+/// `keybindings.json` under `root`; a broken file is reported and leaves every default in place.
+pub fn read(root: &Path) -> Overrides {
+    crate::store::read_json(&root.join(FILE))
+        .unwrap_or_else(|error| {
+            eprintln!("ade: {error}");
+            None
+        })
+        .unwrap_or_default()
+}
+
+/// Binds every command to its key under `overrides`. An unknown id or a key that does not parse is reported and skipped.
+pub fn bind(overrides: &Overrides, cx: &mut App) {
+    for id in overrides.keys().filter(|id| find(id).is_none()) {
+        eprintln!("ade: {FILE}: no command {id}");
+    }
+    let mut bindings = Vec::new();
+    for command in COMMANDS {
+        let Some(key) = key(command, overrides) else { continue };
+        match binding(key, (command.action)(), command, cx) {
+            Ok(binding) => bindings.push(binding),
+            Err(error) => eprintln!("ade: {FILE}: {error}"),
+        }
+    }
+    cx.bind_keys(bindings);
+}
+
+/// Sets the key of command `id`, None for no key, in `root`'s `keybindings.json`, and rebinds it in the running app.
+#[allow(dead_code, reason = "the shortcut recorder of #348 calls it")]
+pub fn write_binding(root: &Path, id: &str, key: Option<&str>, cx: &mut App) -> Result<(), String> {
+    let command = find(id).ok_or_else(|| format!("no command {id}"))?;
+    let path = root.join(FILE);
+    let mut overrides: Overrides = crate::store::read_json(&path)?.unwrap_or_default();
+    let new = key.map(|key| binding(key, (command.action)(), command, cx)).transpose()?;
+    let old = self::key(command, &overrides).map(|old| binding(old, Box::new(Unbind(id.into())), command, cx));
+    if key == command.key {
+        overrides.remove(id);
+    } else {
+        overrides.insert(id.to_string(), key.map(str::to_string));
+    }
+    crate::store::write_json(&path, &serde_json::to_value(&overrides).expect("a map of strings serializes"))?;
+    // An old key that did not parse was never bound, so there is nothing to unbind.
+    cx.bind_keys(old.and_then(Result::ok).into_iter().chain(new));
+    Ok(())
+}
+
+fn find(id: &str) -> Option<&'static Command> {
+    COMMANDS.iter().find(|command| command.id() == id)
+}
+
+fn binding(key: &str, action: Box<dyn Action>, command: &Command, cx: &App) -> Result<KeyBinding, String> {
+    let context = command.context.map(|context| Rc::new(KeyBindingContextPredicate::parse(context).expect("a valid key context")));
+    KeyBinding::load(key, action, context, false, None, cx).map_err(|error| format!("{}: {error}", command.id()))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+
+    #[gpui_kit::test]
+    fn every_command_has_its_own_id_and_a_default_key_that_parses(cx: &mut TestAppContext) {
+        let mut ids = std::collections::HashSet::new();
+        for command in super::COMMANDS {
+            assert!(ids.insert(command.id()), "two commands are {}", command.id());
+            if let Some(key) = command.key {
+                cx.update(|cx| super::binding(key, (command.action)(), command, cx)).unwrap();
+            }
+        }
+    }
+}

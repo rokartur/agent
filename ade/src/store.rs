@@ -345,7 +345,7 @@ fn drop_m2_defaults(user: &mut Value) -> bool {
 }
 
 /// Writes `value` to `path` through a temporary file and a rename, so a crash never leaves a torn file.
-fn write_json(path: &Path, value: &Value) -> Result<(), String> {
+pub fn write_json(path: &Path, value: &Value) -> Result<(), String> {
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".tmp");
     fs::write(&temporary, serde_json::to_vec_pretty(value).expect("a Value serializes")).map_err(|error| format!("Cannot write {}: {error}", path.display()))?;

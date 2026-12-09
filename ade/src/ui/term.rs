@@ -43,26 +43,9 @@ const FONT_SIZE: f32 = 13.;
 
 actions!(terminal, [CopySelection, PasteClipboard, SelectAll, Find, FindPrevious, CloseFind, PageUp, PageDown, ScrollTop, ScrollBottom, SendTab, SendBackTab, ToggleTerminal]);
 
-/// Starts the terminal module under `root` and binds the terminal's keys.
-pub fn init(root: &Path, cx: &mut App) {
+/// Starts the terminal module under `root`; its keys are in `keys::COMMANDS`.
+pub fn init(root: &Path) {
     terminal::init(root);
-    let context = Some("Terminal");
-    cx.bind_keys([
-        KeyBinding::new("cmd-c", CopySelection, context),
-        KeyBinding::new("cmd-v", PasteClipboard, context),
-        KeyBinding::new("cmd-a", SelectAll, context),
-        KeyBinding::new("cmd-f", Find, context),
-        KeyBinding::new("shift-pageup", PageUp, context),
-        KeyBinding::new("shift-pagedown", PageDown, context),
-        KeyBinding::new("cmd-home", ScrollTop, context),
-        KeyBinding::new("cmd-end", ScrollBottom, context),
-        // The kit's root binds tab to move focus; inside a terminal it goes to the program.
-        KeyBinding::new("tab", SendTab, context),
-        KeyBinding::new("shift-tab", SendBackTab, context),
-        KeyBinding::new("shift-enter", FindPrevious, Some("TerminalFind")),
-        KeyBinding::new("escape", CloseFind, Some("TerminalFind")),
-        KeyBinding::new("ctrl-`", ToggleTerminal, None),
-    ]);
 }
 
 /// Colors and font of every terminal: the user's Ghostty config where it sets them, the app theme elsewhere.
