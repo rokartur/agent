@@ -494,7 +494,12 @@ impl Composer {
             items
         } else if let Some(query) = token.strip_prefix('/').filter(|_| start == 0) {
             let query = query.to_lowercase();
-            let commands = session.commands.iter().filter(|command| command.name.to_lowercase().contains(&query)).take(MENU_ROWS);
+            let hidden = session.settings().hidden_skills;
+            let commands = session
+                .commands
+                .iter()
+                .filter(|command| command.name.to_lowercase().contains(&query) && !hidden.iter().any(|skill| command.name.strip_prefix("skill:") == Some(skill.as_str())))
+                .take(MENU_ROWS);
             commands
                 .map(|command| {
                     let text = format!("/{}", command.name);
@@ -503,7 +508,12 @@ impl Composer {
                 .collect()
         } else if let Some(query) = token.strip_prefix('$').filter(|_| start == 0) {
             let query = query.to_lowercase();
-            let skills = session.commands.iter().filter_map(|command| Some((command.name.strip_prefix("skill:")?, command))).filter(|(skill, _)| skill.to_lowercase().contains(&query));
+            let hidden = session.settings().hidden_skills;
+            let skills = session
+                .commands
+                .iter()
+                .filter_map(|command| Some((command.name.strip_prefix("skill:")?, command)))
+                .filter(|(skill, _)| skill.to_lowercase().contains(&query) && !hidden.iter().any(|hidden| hidden == skill));
             skills
                 .take(MENU_ROWS)
                 .map(|(skill, command)| {
@@ -518,19 +528,16 @@ impl Composer {
         cx.notify();
     }
 
-    /// `git ls-files` of the session's directory, once, off the UI thread.
+    /// The files of the session's directory, once, off the UI thread.
     fn load_files(&mut self, cx: &mut Context<Composer>) {
         if self.loading_files {
             return;
         }
         self.loading_files = true;
         let cwd = self.session.read(cx).meta.cwd.clone();
-        let listing = cx.background_spawn(async move { Command::new("git").args(["ls-files", "--cached", "--others", "--exclude-standard"]).current_dir(cwd).output() });
+        let listing = cx.background_spawn(async move { crate::ui::files::list(&PathBuf::from(cwd)) });
         cx.spawn(async move |this, cx| {
-            let files = match listing.await {
-                Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout).lines().map(String::from).collect(),
-                _ => Vec::new(),
-            };
+            let files = listing.await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
                 this.files = Some(files);
                 this.update_menu(cx);
@@ -1327,10 +1334,15 @@ mod gui_tests {
 
     /// A composer `width` wide on a session holding `events`, whose agent command does not exist.
     fn open(cx: &mut TestAppContext, name: &str, width: f32, events: Vec<Event>) -> (AnyWindowHandle, Entity<Composer>, Entity<Session>) {
+        open_with(cx, name, width, events, |_| {})
+    }
+
+    fn open_with(cx: &mut TestAppContext, name: &str, width: f32, events: Vec<Event>, settings: impl FnOnce(&mut crate::store::Settings)) -> (AnyWindowHandle, Entity<Composer>, Entity<Session>) {
         cx.update(gpui_kit::init);
         let root = std::env::temp_dir().join(format!("ade-composer-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let store = Store::open(&root).unwrap();
+        let mut store = Store::open(&root).unwrap();
+        store.change_settings(None, settings).unwrap();
         let meta = Session::new_meta("/", vec!["/nonexistent/agent".into()]);
         let (mut log, _) = store.open_session(&meta.id).unwrap();
         let records: Vec<Record> = (0..).zip(events).map(|(seq, event)| Record { seq, at: 0, event }).collect();
@@ -1474,6 +1486,26 @@ mod gui_tests {
             assert_eq!((input.tokens()[0].token().id().as_ref(), input.tokens()[0].token().label().as_ref()), ("src/main.rs", "main.rs"));
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_hidden_skill_is_left_out_of_the_slash_and_dollar_menus(cx: &mut TestAppContext) {
+        let skill = |name: &str| crate::event::Command { name: format!("skill:{name}"), description: String::new(), hint: String::new() };
+        let commands = vec![skill("review"), skill("ponytail")];
+        let (window, composer, _) = open_with(cx, "hidden-skill", 900., vec![Event::Commands { commands }], |settings| settings.hidden_skills = vec!["ponytail".into()]);
+        let input = cx.update(|cx| composer.read(cx).input.clone());
+        for (typed, shown) in [("/skill", "/skill:review"), ("$", "$review")] {
+            cx.update_window(window, |_, window, cx| {
+                input.update(cx, |input, cx| input.set_value("", window, cx));
+                input.update(cx, |input, cx| input.focus(window, cx));
+            })
+            .unwrap();
+            cx.simulate_input(window, typed);
+            cx.update(|cx| {
+                let chips: Vec<String> = composer.read(cx).menu.as_ref().unwrap().items.iter().map(|item| item.chip.clone()).collect();
+                assert_eq!(chips, [shown], "after {typed}");
+            });
+        }
     }
 
     #[gpui_kit::test]

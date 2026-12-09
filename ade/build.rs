@@ -10,5 +10,22 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=Info.plist");
         println!("cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{}/Info.plist", env!("CARGO_MANIFEST_DIR"));
+        dock_icon();
+    }
+}
+
+/// The bare binary's Dock icon: the AppIcon.icns bundle.sh puts in Agent.app. Skipped where only the Command Line
+/// Tools are installed, which have no actool; the binary then keeps the generic icon.
+fn dock_icon() {
+    println!("cargo:rerun-if-changed=Icon/AppIcon.icon");
+    let out = std::env::var("OUT_DIR").expect("cargo sets OUT_DIR");
+    let compiled = std::process::Command::new("xcrun")
+        .args(["actool", "Icon/AppIcon.icon", "--compile", &out, "--platform", "macosx", "--minimum-deployment-target", "11.0"])
+        .args(["--app-icon", "AppIcon", "--output-partial-info-plist", &format!("{out}/AppIcon.plist")])
+        .output()
+        .is_ok_and(|output| output.status.success());
+    let icns = format!("{out}/AppIcon.icns");
+    if compiled && std::path::Path::new(&icns).is_file() {
+        println!("cargo:rustc-env=ADE_DOCK_ICON={icns}");
     }
 }

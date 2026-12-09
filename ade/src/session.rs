@@ -347,10 +347,10 @@ impl Session {
         (!self.meta.archived && self.folder_missing()).then(|| format!("Folder {} is missing", self.meta.cwd))
     }
 
-    /// The folders where a turn of another session runs, as the index says.
+    /// The folders where a turn of another session of this process runs now.
     pub fn busy_elsewhere(&self) -> Vec<std::path::PathBuf> {
-        let sessions = self.store.borrow().sessions();
-        sessions.into_iter().filter(|meta| meta.working && meta.id != self.meta.id).map(|meta| meta.cwd.into()).collect()
+        let store = self.store.borrow();
+        store.sessions().into_iter().filter(|meta| store.running().contains(&meta.id) && meta.id != self.meta.id).map(|meta| meta.cwd.into()).collect()
     }
 
     fn watch_tui(&mut self, cx: &mut Context<Session>) {
@@ -420,10 +420,12 @@ impl Session {
             match &record.event {
                 Event::TurnStart => {
                     self.meta.working = true;
+                    self.store.borrow_mut().set_running(&self.meta.id, true);
                     self.meta.failed = false;
                 }
                 Event::TurnEnd { stop_reason, .. } => {
                     self.meta.working = false;
+                    self.store.borrow_mut().set_running(&self.meta.id, false);
                     self.meta.failed = stop_reason == "error";
                     self.meta.unread |= !self.visible;
                     ended = true;

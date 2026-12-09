@@ -31,6 +31,8 @@ use serde_json::Value;
 use crate::terminal::{self, Activity, Terminal};
 use crate::ui::arc::{self, CONTROL, TEXT, Variant};
 use crate::ui::ghostty::{self, GhosttyTheme};
+use crate::ui::workspace::ask_to_run;
+use crate::workspace::{self, Ask};
 
 /// Mechanic 12: after output repaints the terminal, the next repaint waits this long; the first after idle goes at once.
 const THROTTLE: Duration = Duration::from_millis(5);
@@ -776,7 +778,8 @@ pub struct Script {
 }
 
 impl TerminalPanel {
-    pub fn new(cwd: String, window: &mut Window, cx: &mut Context<TerminalPanel>) -> TerminalPanel {
+    /// The drawer of `cwd`; `root` holds the script approvals.
+    pub fn new(cwd: String, root: &Path, window: &mut Window, cx: &mut Context<TerminalPanel>) -> TerminalPanel {
         let started = terminal::watch(&cwd);
         let watch = cx.spawn_in(window, async move |this, cx| {
             while started.recv().await.is_ok() {
@@ -786,9 +789,13 @@ impl TerminalPanel {
             }
         });
         let mut panel = TerminalPanel { scripts: scripts(Path::new(&cwd)), cwd, open: false, active: None, views: HashMap::new(), error: None, _watch: watch };
+        let stored = terminal::stored_shells(&panel.cwd);
+        if terminal::in_dir(&panel.cwd).is_empty() && stored.is_empty() {
+            panel.open_default_tabs(root, window, cx);
+        }
         // After a restart, the worktree's shells come back with the scrollback they kept.
         if !terminal::in_dir(&panel.cwd).iter().any(|terminal| terminal.name.starts_with("shell-")) {
-            for name in terminal::stored_shells(&panel.cwd) {
+            for name in stored {
                 if let Err(error) = terminal::spawn(&panel.cwd, &name, None, &[], true) {
                     panel.error = Some(error);
                 }
@@ -801,6 +808,32 @@ impl TerminalPanel {
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// A folder's first drawer opens the default tabs of agent.json. A cloned repo writes that file, so each command
+    /// runs only once the user approved its text for the repo, as a setup script does.
+    fn open_default_tabs(&mut self, root: &Path, window: &mut Window, cx: &mut Context<TerminalPanel>) {
+        let repo = workspace::repo_of(Path::new(&self.cwd)).unwrap_or_else(|_| PathBuf::from(&self.cwd));
+        for script in default_tabs(Path::new(&self.cwd), &self.scripts) {
+            if workspace::approved(root, &repo, &script.command).unwrap_or(false) {
+                if let Err(error) = terminal::spawn(&self.cwd, &format!("script-{}", script.name), Some(&script_command(&script)), &[], false) {
+                    self.error = Some(error);
+                }
+                continue;
+            }
+            let (panel, root, repo) = (cx.weak_entity(), root.to_path_buf(), repo.clone());
+            let ask = Ask { script: script.command.clone(), file: "agent.json" };
+            // Deferred: the drawer is built before the window's root, which a dialog needs.
+            window.defer(cx, move |window, cx| {
+                ask_to_run(ask, "in a default tab", true, window, cx, move |consent, window, cx| {
+                    let Some(command) = consent else { return };
+                    let _ = panel.update(cx, |panel, cx| match workspace::approve(&root, &repo, &command) {
+                        Ok(()) => panel.run_script(&Script { command, ..script }, window, cx),
+                        Err(error) => panel.error = Some(error),
+                    });
+                });
+            });
+        }
     }
 
     fn active_view(&self) -> Option<&Entity<TerminalView>> {
@@ -866,8 +899,7 @@ impl TerminalPanel {
             }
             running.remove(true);
         }
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-        self.start(&name, Some(vec![shell, "-lc".into(), script.command.clone()]), window, cx);
+        self.start(&name, Some(script_command(script)), window, cx);
     }
 
     fn start(&mut self, name: &str, command: Option<Vec<String>>, window: &mut Window, cx: &mut Context<TerminalPanel>) {
@@ -1171,6 +1203,19 @@ pub fn scripts(dir: &Path) -> Vec<Script> {
     scripts
 }
 
+/// The scripts `tabs` of `agent.json` names, as `{"tabs": ["dev"]}`.
+fn default_tabs(dir: &Path, scripts: &[Script]) -> Vec<Script> {
+    let Ok(text) = std::fs::read_to_string(dir.join("agent.json")) else { return Vec::new() };
+    let Ok(json) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
+    let names = json["tabs"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    names.filter_map(|name| scripts.iter().find(|script| script.name == name).cloned()).collect()
+}
+
+fn script_command(script: &Script) -> Vec<String> {
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+    vec![shell, "-lc".into(), script.command.clone()]
+}
+
 /// The URL or path under column `col` of `line`, with a trailing `:line:col` and punctuation dropped.
 pub fn link_at(line: &str, col: usize) -> Option<String> {
     let chars: Vec<char> = line.chars().collect();
@@ -1333,6 +1378,7 @@ fn key_of(name: &str) -> Option<(Key, char)> {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::path::Path;
     use std::rc::Rc;
     use std::time::Duration;
 
@@ -1341,7 +1387,7 @@ mod tests {
     use libghostty_vt::key::Key;
 
     use super::{Script, TerminalPanel, TerminalView, key_of, link_at, scripts};
-    use crate::terminal;
+    use crate::{terminal, workspace};
 
     #[gpui_kit::test]
     fn output_redraws_the_tab_strip_only_when_a_title_changes(cx: &mut TestAppContext) {
@@ -1351,7 +1397,7 @@ mod tests {
         let cwd = std::env::temp_dir().join(format!("ade-tab-strip-{}", std::process::id())).to_string_lossy().into_owned();
         std::fs::create_dir_all(&cwd).unwrap();
         let terminal = terminal::spawn(&cwd, "shell-1", Some(&["sleep".into(), "60".into()]), &[], false).unwrap();
-        let window = cx.add_window(|window, cx| TerminalPanel::new(cwd.clone(), window, cx));
+        let window = cx.add_window(|window, cx| TerminalPanel::new(cwd.clone(), &std::env::temp_dir(), window, cx));
         let panel = window.root(cx).unwrap();
         cx.run_until_parked();
         let redraws = Rc::new(Cell::new(0));
@@ -1377,11 +1423,44 @@ mod tests {
         terminal.remove(false);
     }
 
+    #[gpui_kit::test]
+    fn a_folders_first_drawer_opens_the_default_tabs_of_agent_json(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let dir = std::env::temp_dir().join(format!("ade-s-default-tabs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (root, cwd) = (dir.join("app"), dir.join("repo"));
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(cwd.join("agent.json"), r#"{"scripts": [{"name": "dev", "command": "sleep 30"}, {"name": "test", "command": "true"}], "tabs": ["dev"]}"#).unwrap();
+        let cwd = cwd.to_string_lossy().into_owned();
+        let open = |cx: &mut TestAppContext| {
+            let mut panel = None;
+            let (cwd, root) = (cwd.clone(), root.clone());
+            cx.open_window(size(px(800.), px(400.)), |window, cx| {
+                let view = cx.new(|cx| TerminalPanel::new(cwd, &root, window, cx));
+                panel = Some(view.clone());
+                gpui_kit::base::Root::new(view, window, cx)
+            });
+            cx.run_until_parked();
+            panel.unwrap()
+        };
+        let names = || terminal::in_dir(&cwd).iter().map(|terminal| terminal.name.clone()).collect::<Vec<_>>();
+        open(cx);
+        assert!(names().is_empty(), "a default tab ran a cloned repo's command unapproved");
+        workspace::approve(&root, Path::new(&cwd), "sleep 30").unwrap();
+        let panel = open(cx);
+        assert_eq!(names(), ["script-dev"]);
+        panel.read_with(cx, |panel, _| assert!(panel.open && panel.views.len() == 1));
+        for terminal in terminal::in_dir(&cwd) {
+            terminal.remove(false);
+        }
+    }
+
     /// Tests share one process: a panel woken from another test's thread fails gpui's test scheduler.
     #[gpui_kit::test]
     fn a_terminal_of_another_worktree_does_not_wake_the_panel(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
-        let window = cx.add_window(|window, cx| TerminalPanel::new("/ade-no-such-worktree".into(), window, cx));
+        let window = cx.add_window(|window, cx| TerminalPanel::new("/ade-no-such-worktree".into(), &std::env::temp_dir(), window, cx));
         cx.run_until_parked();
         let other = std::env::temp_dir().join("panel-other").to_string_lossy().into_owned();
         std::fs::create_dir_all(&other).unwrap();

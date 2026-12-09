@@ -15,7 +15,9 @@ pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
 pub struct Release {
     pub version: String,
-    zip: String,
+    pub(crate) zip: String,
+    /// The release body: what the update pill shows before the restart.
+    pub notes: String,
 }
 
 /// The `.app` the running binary sits in, when it runs from one.
@@ -37,7 +39,8 @@ fn newer(release: &Value, current: &str) -> Option<Release> {
     let asset = release["assets"].as_array()?.iter().find(|asset| asset["name"] == "Agent.zip")?;
     // Pins the host, and keeps a value curl would read as an option out of its arguments.
     let zip = asset["browser_download_url"].as_str().filter(|url| url.starts_with(DOWNLOADS))?;
-    is_newer(version, current).then(|| Release { version: version.to_string(), zip: zip.to_string() })
+    let notes = release["body"].as_str().unwrap_or_default().trim().to_string();
+    is_newer(version, current).then(|| Release { version: version.to_string(), zip: zip.to_string(), notes })
 }
 
 /// Downloads and unpacks `release` beside `app`, so the swap is a rename on one volume. Returns the unpacked app;
@@ -199,6 +202,9 @@ mod tests {
         let release =
             |tag: &str, asset: &str| json!({"tag_name": tag, "assets": [{"name": asset, "browser_download_url": format!("https://github.com/rokartur/agent/releases/download/{tag}/Agent.zip")}]});
         assert_eq!(newer(&release("v0.1.122", "Agent.zip"), "0.1.121").unwrap().version, "0.1.122");
+        let mut noted = release("v0.1.122", "Agent.zip");
+        noted["body"] = json!("## Fixes\n- faster\n");
+        assert_eq!(newer(&noted, "0.1.121").unwrap().notes, "## Fixes\n- faster");
         let elsewhere = json!({"tag_name": "v0.1.122", "assets": [{"name": "Agent.zip", "browser_download_url": "https://example.com/Agent.zip"}]});
         assert!(newer(&elsewhere, "0.1.121").is_none());
         assert!(newer(&release("v0.1.121", "Agent.zip"), "0.1.121").is_none());

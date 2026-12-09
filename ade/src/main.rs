@@ -15,13 +15,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::{ResizeHandleRenderer, ResizeHandleState};
+use gpui_kit::base::{ResizeHandleRenderer, ResizeHandleState, Transition, transition};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _, TitleBar, WindowExt as _, h_flex, h_resizable, resizable_panel, resize_handle_appearance, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _, TitleBar, WindowExt as _, h_flex, h_resizable, resizable_panel, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -50,6 +50,8 @@ const BENCH_CHUNKS: usize = 2000;
 /// `gh pr view` for the title bar: a slow network leaves the pull request out instead of a read that never ends.
 const PR_LIMIT: Duration = Duration::from_secs(15);
 /// How long the idle and hidden CPU checks measure; the budget is per 60 s.
+/// How long cmd-q is held to quit while a turn runs.
+const QUIT_HOLD: Duration = Duration::from_millis(1200);
 const BENCH_IDLE: Duration = Duration::from_secs(10);
 /// The kit fades streamed text in over 10 s after its last chunk, redrawing the thread while it does.
 const BENCH_SETTLE: Duration = Duration::from_secs(12);
@@ -96,7 +98,9 @@ struct Ade {
     /// The first-run pane, with the agents found on `PATH`: shown in place of the thread until a folder is picked.
     welcome: Option<Vec<(&'static str, Vec<String>)>>,
     /// A downloaded release: its version and the unpacked app, put in place on a click on the update pill.
-    update: Option<(String, PathBuf)>,
+    update: Option<(update::Release, PathBuf)>,
+    /// When cmd-q went down while a turn ran: held for `QUIT_HOLD` it quits, a release lets go.
+    quit_hold: Option<Instant>,
     /// The session directory's git branch and the pull request open from it, read in the background.
     branch: Option<String>,
     pr: Option<(u64, String)>,
@@ -122,7 +126,8 @@ impl Ade {
         }
         let (thread, composer, diff, shown) = views(&session, &store, window, cx);
         let files = cx.new(|cx| FilesView::new(session.clone(), cx));
-        let terminals = cx.new(|cx| TerminalPanel::new(session.read(cx).meta.cwd.clone(), window, cx));
+        let root = store.borrow().root.clone();
+        let terminals = cx.new(|cx| TerminalPanel::new(session.read(cx).meta.cwd.clone(), &root, window, cx));
         let title = ui::sidebar::title(&session.read(cx).meta).into();
         let settings = session.read(cx).settings();
         let project = session.read(cx).meta.project().to_string();
@@ -151,6 +156,7 @@ impl Ade {
             show_panel: true,
             welcome: None,
             update: None,
+            quit_hold: None,
             branch: None,
             pr: None,
             branch_reads: 0,
@@ -236,7 +242,8 @@ impl Ade {
     fn follow_cwd(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
         let cwd = self.session.read(cx).meta.cwd.clone();
         if self.terminals.read(cx).cwd != cwd {
-            self.terminals = cx.new(|cx| TerminalPanel::new(cwd, window, cx));
+            let root = self.store.borrow().root.clone();
+            self.terminals = cx.new(|cx| TerminalPanel::new(cwd, &root, window, cx));
             cx.notify();
         }
     }
@@ -381,7 +388,7 @@ impl Ade {
     fn fetch_update(&mut self, app: PathBuf, cx: &mut Context<Ade>) {
         let fetch = cx.background_spawn(async move {
             let Some(release) = update::check()? else { return Ok(None) };
-            update::download(&release, &app).map(|staged| Some((release.version, staged)))
+            update::download(&release, &app).map(|staged| Some((release, staged)))
         });
         cx.spawn(async move |this, cx| match fetch.await {
             Ok(staged) => {
@@ -395,7 +402,63 @@ impl Ade {
         .detach();
     }
 
-    /// The update pill's click: the downloaded app goes in place of this one when its signature checks out, then the app restarts.
+    /// cmd-q quits at once while no turn runs; otherwise it is held for `QUIT_HOLD` under a progress overlay.
+    fn quit(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        if self.store.borrow().running().is_empty() {
+            cx.quit();
+            return;
+        }
+        if self.quit_hold.is_some() {
+            return;
+        }
+        self.quit_hold = Some(Instant::now());
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(16)).await;
+                let held = this.update(cx, |this, cx| {
+                    let Some(start) = this.quit_hold else { return false };
+                    if start.elapsed() >= QUIT_HOLD {
+                        cx.quit();
+                    }
+                    cx.notify();
+                    true
+                });
+                if !held.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn let_go_of_quit(&mut self, cx: &mut Context<Ade>) {
+        if self.quit_hold.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// The update pill's click: the release's notes, and Restart to install it.
+    fn show_update(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        let Some((release, _)) = &self.update else { return };
+        let (version, notes) = (release.version.clone(), release.notes.clone());
+        let ade = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let ade = ade.clone();
+            let notes = if notes.is_empty() { "This release has no notes.".to_string() } else { notes.clone() };
+            alert
+                .title(format!("Update to {version}"))
+                .description(div().id("release-notes").test_support().max_h(px(320.)).overflow_y_scroll().child(notes))
+                .ok_text("Restart")
+                .show_cancel(true)
+                .on_ok(move |_, window, cx| {
+                    let _ = ade.update(cx, |ade, cx| ade.install_update(window, cx));
+                    true
+                })
+        });
+    }
+
+    /// The downloaded app goes in place of this one when its signature checks out, then the app restarts.
     fn install_update(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
         let (Some((_, staged)), Some(app)) = (self.update.take(), update::bundle()) else { return };
         cx.notify();
@@ -567,11 +630,13 @@ impl Ade {
         cx.notify();
     }
 
-    /// The settings as one menu: how Enter sends, resume on start, and when an idle agent is released.
+    /// The settings as one menu: how Enter sends, resume on start, when an idle agent is released, and the skills
+    /// the composer offers.
     fn settings_menu(&self, cx: &mut Context<Ade>) -> impl IntoElement + use<> {
         let ade = cx.entity().downgrade();
         let settings = self.settings.clone();
-        arc::icon_button("settings", Variant::Ghost, IconName::Settings, "Settings").dropdown_menu(move |menu, _, _| {
+        let skills: Vec<String> = self.session.read(cx).commands.iter().filter_map(|command| command.name.strip_prefix("skill:").map(String::from)).collect();
+        arc::icon_button("settings", Variant::Ghost, IconName::Settings, "Settings").dropdown_menu(move |menu, window, cx| {
             let item = |label: &str, checked: bool, change: Box<dyn Fn(&mut store::Settings)>| {
                 let ade = ade.clone();
                 PopupMenuItem::new(label.to_string()).checked(checked).on_click(move |_, _, cx| {
@@ -594,7 +659,29 @@ impl Ade {
             for (label, minutes) in [("5 minutes", 5), ("30 minutes", 30), ("2 hours", 120), ("24 hours", 1440)] {
                 menu = menu.item(item(label, settings.hibernate_minutes == minutes, Box::new(move |settings| settings.hibernate_minutes = minutes)));
             }
-            menu
+            if skills.is_empty() {
+                return menu;
+            }
+            let (ade, skills, hidden) = (ade.clone(), skills.clone(), settings.hidden_skills.clone());
+            menu.separator().submenu("Skills in / and $", window, cx, move |mut menu, _, _| {
+                menu = menu.scrollable(true).max_h(px(320.));
+                for skill in &skills {
+                    let (ade, skill) = (ade.clone(), skill.clone());
+                    menu = menu.item(PopupMenuItem::new(skill.clone()).checked(!hidden.contains(&skill)).on_click(move |_, _, cx| {
+                        let _ = ade.update(cx, |ade, cx| {
+                            ade.change_settings(
+                                |settings| match settings.hidden_skills.iter().position(|hidden| *hidden == skill) {
+                                    Some(at) => drop(settings.hidden_skills.remove(at)),
+                                    None => settings.hidden_skills.push(skill.clone()),
+                                },
+                                cx,
+                            );
+                            cx.notify();
+                        });
+                    }));
+                }
+                menu
+            })
         })
     }
 
@@ -768,19 +855,33 @@ impl Render for Ade {
         // The first-run pane has no session to diff.
         let show_panel = self.show_panel && self.welcome.is_none();
         let panes = format!("panes-{}-{}", self.show_sidebar, show_panel);
-        let update_pill = self.update.as_ref().map(|(version, _)| {
+        let update_pill = self.update.as_ref().map(|(release, _)| {
+            let version = &release.version;
             div().p_2().child(
                 arc::button("update", Variant::Primary, format!("Update to {version}"))
                     .w_full()
                     .icon(IconName::ArrowUp)
-                    .tooltip(format!("Restart Agent to install {version}"))
-                    .on_click(cx.listener(|this, _, window, cx| this.install_update(window, cx))),
+                    .tooltip(format!("What is new in {version}"))
+                    .on_click(cx.listener(|this, _, window, cx| this.show_update(window, cx))),
             )
         });
+        let quit_hold = self.quit_hold.map(|start| quit_overlay(start, cx));
         v_flex()
+            .relative()
             .size_full()
             .bg(theme.sidebar)
             .child(title_bar)
+            .on_action(cx.listener(|this, _: &Quit, window, cx| this.quit(window, cx)))
+            .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
+                if event.keystroke.key == "q" {
+                    this.let_go_of_quit(cx);
+                }
+            }))
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
+                if !event.modifiers.platform {
+                    this.let_go_of_quit(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &NewSession, window, cx| this.new_session(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &TogglePanel, _, cx| this.toggle_panel(cx)))
@@ -796,8 +897,8 @@ impl Render for Ade {
             .on_action(cx.listener(|this, _: &PickModel, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("model", window, cx))))
             .on_action(cx.listener(|this, _: &PickEffort, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("thought_level", window, cx))))
             .on_action(cx.listener(|this, _: &PickMode, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("mode", window, cx))))
-            .on_action(cx.listener(|this, _: &PickWorkspace, window, cx| this.workspace.read(cx).picker(false).update(cx, |picker, cx| picker.focus(window, cx))))
-            .on_action(cx.listener(|this, _: &PickBranch, window, cx| this.workspace.read(cx).picker(true).update(cx, |picker, cx| picker.focus(window, cx))))
+            .on_action(cx.listener(|this, _: &PickWorkspace, window, cx| this.workspace.read(cx).picker(false, cx).focus(window, cx)))
+            .on_action(cx.listener(|this, _: &PickBranch, window, cx| this.workspace.read(cx).picker(true, cx).focus(window, cx)))
             .child(
                 div().flex_1().min_h_0().pb_2().px_1().child(
                     // Each pane holds half of the 8 px gap, so a handle sits in the middle of it, clear of both cards.
@@ -808,7 +909,17 @@ impl Render for Ade {
                         .when(show_panel, |this| this.child(resizable_panel().size(px(360.)).child(div().size_full().pl_2().child(diff)))),
                 ),
             )
+            .children(quit_hold)
     }
+}
+
+/// Over the window while cmd-q is held with a turn running: how far the hold is.
+fn quit_overlay(start: Instant, cx: &App) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    let progress = (start.elapsed().as_secs_f32() / QUIT_HOLD.as_secs_f32()).min(1.);
+    let bar = div().h_1().w_full().rounded_full().bg(theme.muted).child(div().h_full().rounded_full().bg(theme.primary).w(relative(progress)));
+    let card = v_flex().gap_2().p_4().w(px(300.)).rounded(theme.radius_lg).border_1().border_color(theme.border).bg(theme.popover).shadow_lg().text_sm();
+    div().id("quit-hold").test_support().absolute().inset_0().flex().items_center().justify_center().child(card.child("Agents are working. Keep holding Cmd-Q to quit.").child(bar))
 }
 
 /// The window's keys. ADE has no menu bar, so cmd-q is a binding; quitting runs the `on_app_quit` that closes sessions.
@@ -950,13 +1061,27 @@ fn card(content: impl IntoElement, cx: &App) -> Div {
     v_flex().relative().size_full().overflow_hidden().rounded(theme.radius_lg).bg(theme.background).shadow(arc::resting_shadow(cx)).child(content).child(mask).child(frame)
 }
 
-/// No divider at rest; the kit's pill still shows on hover and drag.
-/// shortcut: the pill pops in and out without its transition, since the kit only animates while it renders every state.
+/// The kit's divider pill without its resting hairline (the kit's `render_resize_handle_with(line: false)` is
+/// private): it grows and fades in on hover, press and drag. Its transitions ask for frames only while they move.
 fn divider() -> ResizeHandleRenderer {
-    let kit = resize_handle_appearance();
-    Rc::new(move |handle, window, cx| match handle.state() {
-        ResizeHandleState::Idle => Some(div().into_any_element()),
-        _ => kit(handle, window, cx),
+    Rc::new(|handle, window, cx| {
+        let (length, opacity) = match handle.state() {
+            ResizeHandleState::Idle => (px(0.), 0.),
+            ResizeHandleState::Hovered => (px(20.), 0.35),
+            ResizeHandleState::Pressed => (px(28.), 0.6),
+            ResizeHandleState::Dragging => (px(44.), 0.9),
+        };
+        let motion = cx.theme().motion_tokens();
+        let policy = Transition::new(motion.duration_fast).easing(motion.easing_move.clone());
+        let length = transition("divider-length", length, policy.clone(), window, cx);
+        let opacity = transition("divider-opacity", opacity, policy, window, cx).clamp(0., 1.);
+        // The pill is 3 px across the 1 px line, centred on it by hand as in the kit.
+        let (line, pill) = match handle.axis() {
+            Axis::Horizontal => (div().w(px(1.)).h_full().items_center(), div().w(px(3.)).h(length).ml(px(-1.))),
+            Axis::Vertical => (div().h(px(1.)).w_full().items_start().justify_center(), div().h(px(3.)).w(length).mt(px(-1.))),
+        };
+        let pill = pill.flex_none().rounded_full().bg(cx.theme().muted_foreground).opacity(opacity);
+        Some(line.flex_none().flex().when(length > px(0.5), |line| line.child(pill)).into_any_element())
     })
 }
 
@@ -1039,6 +1164,11 @@ fn main() {
     });
     app.run(move |cx| {
         gpui_kit::init(cx);
+        #[cfg(target_os = "macos")]
+        if let Some(icon) = std::env::current_exe().ok().and_then(|exe| dock_icon(&exe)) {
+            let app = objc2_app_kit::NSApplication::sharedApplication(objc2_foundation::MainThreadMarker::new().expect("gpui runs on the main thread"));
+            unsafe { app.setApplicationIconImage(Some(&icon)) };
+        }
         ui::term::init(&root, cx);
         bind_keys(cx);
         ui::composer::bind_keys(cx);
@@ -1247,6 +1377,20 @@ fn percentile(frames: &mut [Duration], p: usize) -> f64 {
     frames[(frames.len() - 1) * p / 100].as_secs_f64() * 1000.0
 }
 
+/// A bare `target/*/ade` has no bundle to take its Dock icon from; build.rs compiles Agent.app's when actool is installed.
+/// None in a bundle, and for a binary whose target folder is gone.
+#[cfg(target_os = "macos")]
+fn dock_icon(exe: &std::path::Path) -> Option<impl std::ops::Deref<Target = objc2_app_kit::NSImage> + use<>> {
+    use objc2_app_kit::{NSImage, NSImageRep};
+    if exe.to_string_lossy().contains(".app/Contents/MacOS/") {
+        return None;
+    }
+    let reps = NSImageRep::imageRepsWithContentsOfFile(&objc2_foundation::NSString::from_str(option_env!("ADE_DOCK_ICON")?))?;
+    let icon = NSImage::new();
+    icon.addRepresentations(&reps);
+    Some(icon)
+}
+
 #[cfg(not(target_os = "macos"))]
 fn ms_since_process_start() -> f64 {
     unimplemented!("--bench-start reads the process start time through proc_pidinfo, macOS only")
@@ -1269,7 +1413,7 @@ mod tests {
     use std::rc::Rc;
 
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{AppContext as _, ExternalPaths, FileDropEvent, Focusable as _, PlatformInput, TestAppContext, point, px, size};
+    use gpui_kit::{AppContext as _, ExternalPaths, FileDropEvent, PlatformInput, TestAppContext, point, px, size};
 
     use super::Ade;
     use crate::event::Event;
@@ -1459,9 +1603,14 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("update").is_none());
-            ade.update(cx, |ade, _| ade.update = Some(("0.1.122".into(), std::env::temp_dir().join("Agent.app"))));
+            let release = crate::update::Release { version: "0.1.122".into(), zip: String::new(), notes: "- faster start".into() };
+            ade.update(cx, |ade, _| ade.update = Some((release, std::env::temp_dir().join("Agent.app"))));
             window.render_frame(cx);
             assert_eq!(window.find("update").label(), Some("Update to 0.1.122"));
+            window.click("update", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("release-notes").is_some(), "the pill opens no release notes");
+            assert!(ade.read(cx).update.is_some(), "the click installed before the notes were read");
         })
         .unwrap();
     }
@@ -1518,6 +1667,14 @@ mod tests {
     fn the_login_shell_path_is_what_follows_the_marker() {
         let path = super::login_path("/bin/sh").unwrap();
         assert!(path.split(':').any(|dir| dir == "/usr/bin"), "{path}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_bare_binary_takes_the_app_icon_and_a_bundled_one_keeps_its_own() {
+        let bare = super::dock_icon(std::path::Path::new("/repo/ade/target/debug/ade"));
+        assert_eq!(bare.is_some(), option_env!("ADE_DOCK_ICON").is_some(), "the icon actool compiled loads");
+        assert!(super::dock_icon(std::path::Path::new("/Applications/Agent.app/Contents/MacOS/Agent")).is_none());
     }
 
     #[gpui_kit::test]
@@ -2026,7 +2183,7 @@ done
         for (keys, branch) in [("cmd-shift-g", false), ("cmd-shift-b", true)] {
             cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
             cx.simulate_keystrokes(window, keys);
-            let focused = cx.update_window(window, |_, window, cx| ade.read(cx).workspace.read(cx).picker(branch).read(cx).focus_handle(cx).contains_focused(window, cx)).unwrap();
+            let focused = cx.update_window(window, |_, window, cx| ade.read(cx).workspace.read(cx).picker(branch, cx).contains_focused(window, cx)).unwrap();
             assert!(focused, "{keys} left its picker unfocused");
         }
     }
@@ -2186,6 +2343,34 @@ exit 1
             let stored = store.borrow().session(id).unwrap();
             assert_eq!((stored.cwd.as_str(), stored.project()), (other.as_str(), other.as_str()), "{id}");
         }
+    }
+
+    #[gpui_kit::test]
+    fn cmd_q_while_a_turn_runs_holds_under_an_overlay_and_a_release_lets_go(cx: &mut TestAppContext) {
+        let (store, ade, window) = open_ade("quit-hold", cx);
+        cx.update(super::bind_keys);
+        store.borrow_mut().set_running("busy", true);
+        cx.update_window(window, |_, window, cx| {
+            let input = ade.read(cx).composer.read(cx).input.clone();
+            input.update(cx, |input, cx| input.focus(window, cx));
+            window.render_frame(cx);
+            window.dispatch_action(Box::new(super::Quit), cx);
+        })
+        .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(ade.read(cx).quit_hold.is_some(), "cmd-q did not start the hold");
+            assert!(window.try_find("quit-hold").is_some(), "no hold overlay");
+            window.press("cmd-q", cx);
+        })
+        .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(ade.read(cx).quit_hold.is_none());
+            assert!(window.try_find("quit-hold").is_none(), "the overlay outlived the release");
+        })
+        .unwrap();
+        store.borrow_mut().set_running("busy", false);
     }
 
     #[gpui_kit::test]

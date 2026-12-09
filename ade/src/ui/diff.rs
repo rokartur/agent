@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::base::{Disableable as _, TestSupportExt as _};
-use gpui_kit::component::button::ButtonVariant;
+use gpui_kit::component::button::{ButtonVariant, DropdownButton};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffFileStatus, DiffGutterMarker, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight, DiffState};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -49,6 +49,8 @@ pub struct DiffPane {
     pub jump: Option<String>,
     /// The files with uncommitted changes, and whether each has changes staged.
     files: Vec<(String, bool)>,
+    /// The files a merge, rebase or cherry-pick left conflicted, for the agent to resolve.
+    conflicts: Vec<String>,
     error: Option<SharedString>,
     /// The session's folder is in no git repository, such as a scratch session's: nothing to diff, and no error.
     outside_repo: bool,
@@ -62,7 +64,7 @@ pub struct DiffPane {
     acting: bool,
     /// A side turn is writing the commit message.
     writing: bool,
-    /// A push of the branch went through in this pane: Create PR is offered.
+    /// A push of the branch went through in this pane and nothing was committed since: Create PR is offered.
     pushed: bool,
     /// A commit went through: the next render empties the message, since clearing an input needs the window.
     committed: bool,
@@ -102,6 +104,7 @@ struct Changed {
     status: DiffFileStatus,
     added: usize,
     removed: usize,
+    conflict: bool,
     /// Its index in `DiffPane::files` and whether it is staged, when it has uncommitted changes.
     stage: Option<(usize, bool)>,
 }
@@ -158,6 +161,7 @@ impl DiffPane {
             agent_lines: HashMap::new(),
             images: Vec::new(),
             files: Vec::new(),
+            conflicts: Vec::new(),
             jump: None,
             error: None,
             outside_repo: false,
@@ -218,8 +222,9 @@ impl DiffPane {
             let images = changes.files.iter().filter(|file| file.is_binary() && crate::session::image_mime(file.path()).is_some()).map(|file| file.path().to_string()).collect::<Vec<_>>();
             let images = images.into_iter().map(|path| (review::image_sides(&shown, &path), path)).collect::<Vec<_>>();
             let files = workspace::files(&worktree.path)?;
+            let conflicts = workspace::conflicts(&worktree.path)?;
             let refs = workspace::start_points(&worktree.repo).unwrap_or_default();
-            Ok::<_, String>(Some(Some((worktree, changes, images, files, refs))))
+            Ok::<_, String>(Some(Some((worktree, changes, images, files, conflicts, refs))))
         });
         cx.spawn(async move |this, cx| {
             let read = read.await;
@@ -231,10 +236,11 @@ impl DiffPane {
                         (this.worktree, this.error) = (None, None);
                         this.files.clear();
                     }
-                    Ok(Some(Some((worktree, changes, images, files, refs)))) => {
+                    Ok(Some(Some((worktree, changes, images, files, conflicts, refs)))) => {
                         this.error = None;
                         this.omitted = changes.omitted;
                         this.files = files;
+                        this.conflicts = conflicts;
                         this.refs = refs;
                         if this.worktree.as_ref().is_some_and(|before| before.branch != worktree.branch) {
                             cx.emit(DiffPaneEvent::BranchChanged);
@@ -277,11 +283,16 @@ impl DiffPane {
     fn update_tree(&mut self, cx: &mut Context<DiffPane>) {
         let mut changed = HashMap::new();
         for file in self.state.read(cx).files() {
-            changed.insert(file.path().to_string(), Changed { status: file.status(), added: file.additions(), removed: file.deletions(), stage: None });
+            changed.insert(file.path().to_string(), Changed { status: file.status(), added: file.additions(), removed: file.deletions(), conflict: false, stage: None });
         }
         for (ix, (path, staged)) in self.files.iter().enumerate() {
-            let entry = changed.entry(path.clone()).or_insert(Changed { status: DiffFileStatus::Modified, added: 0, removed: 0, stage: None });
+            let entry = changed.entry(path.clone()).or_insert(Changed { status: DiffFileStatus::Modified, added: 0, removed: 0, conflict: false, stage: None });
             entry.stage = Some((ix, *staged));
+        }
+        for path in &self.conflicts {
+            let entry = changed.entry(path.clone()).or_insert(Changed { status: DiffFileStatus::Modified, added: 0, removed: 0, conflict: false, stage: None });
+            // Staging a conflicted file runs `git add`, which marks the conflict resolved with its markers still in it.
+            (entry.conflict, entry.stage) = (true, None);
         }
         let mut paths: Vec<String> = changed.keys().cloned().collect();
         paths.sort();
@@ -382,7 +393,7 @@ impl DiffPane {
             |this, done, _, cx| match done {
                 Done::Refresh => this.refresh(cx),
                 Done::Committed => {
-                    this.committed = true;
+                    (this.committed, this.pushed) = (true, false);
                     this.refresh(cx);
                 }
                 Done::Pushed => {
@@ -394,6 +405,11 @@ impl DiffPane {
             window,
             cx,
         );
+    }
+
+    /// Pushes the worktree's branch, with `force_with_lease` over a rewritten remote one.
+    fn push(&mut self, force_with_lease: bool, window: &mut Window, cx: &mut Context<DiffPane>) {
+        self.run(move |worktree, _| workspace::push(worktree, force_with_lease).map(|()| Done::Pushed), window, cx);
     }
 
     /// Commits the staged files, or with `all` every change, under the message the user wrote.
@@ -634,6 +650,9 @@ impl DiffPane {
             0 => "No changes".to_string(),
             count => format!("{count} file(s) +{added} -{removed}"),
         };
+        if !self.conflicts.is_empty() {
+            summary.push_str(&format!(", {} conflicted", self.conflicts.len()));
+        }
         if self.omitted > 0 {
             summary.push_str(&format!(", {} untracked not shown: too many or too large", self.omitted));
         }
@@ -736,6 +755,7 @@ impl DiffPane {
                 return row.child(h_flex().w_full().gap_1p5().text_size(TEXT).child(Icon::new(icon).size_4().text_color(theme.muted_foreground)).child(label));
             };
             let (letter, color) = match file.status {
+                _ if file.conflict => ("U", theme.danger),
                 DiffFileStatus::Added => ("A", theme.success),
                 DiffFileStatus::Deleted => ("D", theme.danger),
                 DiffFileStatus::Renamed => ("R", theme.info),
@@ -764,10 +784,42 @@ impl DiffPane {
         div().id("diff-files").flex_none().h(TREE_ROW * self.tree_rows.min(TREE_ROWS) as f32).child(files)
     }
 
+    /// The message, Write, and one split button whose main action follows the state: commit, then push, then open a
+    /// pull request; its menu holds every git action.
     fn render_git(&self, cx: &mut Context<DiffPane>) -> impl IntoElement {
         let has_branch = self.worktree.as_ref().is_some_and(|worktree| !worktree.branch.is_empty());
         let protected = self.worktree.as_ref().is_some_and(|worktree| workspace::protected(&worktree.branch));
         let idle = self.can_act(cx);
+        let staged = self.files.iter().any(|(_, staged)| *staged);
+        let changed = !self.files.is_empty();
+        let can_push = has_branch && !protected;
+        let can_open_pr = self.pushed && self.pr.is_none();
+        let main = if changed {
+            let all = !staged;
+            arc::button("diff-commit", Variant::Secondary, if all { "Commit all" } else { "Commit" }).on_click(cx.listener(move |this, _, window, cx| this.commit_with(all, window, cx)))
+        } else if can_push && !self.pushed {
+            arc::button("diff-push", Variant::Secondary, "Push").on_click(cx.listener(|this, _, window, cx| this.push(false, window, cx)))
+        } else if can_open_pr {
+            arc::button("diff-create-pr", Variant::Secondary, "Create PR").tooltip("The agent writes the title and body").on_click(cx.listener(|this, _, window, cx| this.create_pr(false, window, cx)))
+        } else if let Some(url) = self.pr.clone() {
+            arc::button("diff-open-pr", Variant::Secondary, "Open PR").tooltip(url.clone()).on_click(move |_, _, cx| cx.open_url(&url))
+        } else {
+            arc::button("diff-commit", Variant::Secondary, "Commit all").disabled(true)
+        };
+        let pane = cx.entity().downgrade();
+        let git = DropdownButton::new("diff-git").button(main.disabled(!idle)).menu_accessibility_label("Git actions").dropdown_menu(move |menu, _, _| {
+            let item = |label: &'static str, enabled: bool, action: fn(&mut DiffPane, &mut Window, &mut Context<DiffPane>)| {
+                let pane = pane.clone();
+                PopupMenuItem::new(label).disabled(!idle || !enabled).on_click(move |_, window, cx| {
+                    let _ = pane.update(cx, |pane, cx| action(pane, window, cx));
+                })
+            };
+            menu.item(item("Commit staged", staged, |pane, window, cx| pane.commit_with(false, window, cx)))
+                .item(item("Commit all", changed, |pane, window, cx| pane.commit_with(true, window, cx)))
+                .item(item("Push", can_push, |pane, window, cx| pane.push(false, window, cx)))
+                .item(item("Create PR", can_open_pr, |pane, window, cx| pane.create_pr(false, window, cx)))
+                .item(item("Create draft PR", can_open_pr, |pane, window, cx| pane.create_pr(true, window, cx)))
+        });
         h_flex()
             .gap_1()
             .px_2()
@@ -779,41 +831,15 @@ impl DiffPane {
                     .disabled(!idle || self.writing)
                     .on_click(cx.listener(|this, _, window, cx| this.write_message(window, cx))),
             )
-            .child(
-                arc::button("diff-commit-staged", Variant::Secondary, "Commit")
-                    .disabled(!idle || !self.files.iter().any(|(_, staged)| *staged))
-                    .on_click(cx.listener(|this, _, window, cx| this.commit_with(false, window, cx))),
-            )
-            .child(arc::button("diff-commit", Variant::Secondary, "Commit all").disabled(!idle).on_click(cx.listener(|this, _, window, cx| this.commit_with(true, window, cx))))
-            .when(has_branch, |this| {
-                this.child(
-                    arc::button("diff-push", Variant::Secondary, "Push")
-                        .disabled(!idle || protected)
-                        .when(protected, |button| button.tooltip("ADE does not push to this branch"))
-                        .on_click(cx.listener(|this, _, window, cx| this.run(|worktree, _| workspace::push(worktree, false).map(|()| Done::Pushed), window, cx))),
-                )
-            })
+            .child(git)
             .when(self.offer_force && !protected, |this| {
                 this.child(
                     arc::danger_button("diff-force-push", "Force push", cx)
                         .disabled(!idle)
                         .tooltip("Replace the remote branch, unless it moved since the last fetch")
-                        .on_click(cx.listener(|this, _, window, cx| this.run(|worktree, _| workspace::push(worktree, true).map(|()| Done::Pushed), window, cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.push(true, window, cx))),
                 )
             })
-            .when(self.pushed && self.pr.is_none(), |this| {
-                let pane = cx.entity().downgrade();
-                this.child(arc::button("diff-create-pr", Variant::Secondary, "Create PR").tooltip("The agent writes the title and body").disabled(!idle).dropdown_menu(move |menu, _, _| {
-                    let open = |label: &'static str, draft: bool| {
-                        let pane = pane.clone();
-                        PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                            let _ = pane.update(cx, |pane, cx| pane.create_pr(draft, window, cx));
-                        })
-                    };
-                    menu.item(open("Ready for review", false)).item(open("Draft", true))
-                }))
-            })
-            .when_some(self.pr.clone(), |this, url| this.child(arc::button("diff-open-pr", Variant::Ghost, "Open PR").tooltip(url.clone()).on_click(move |_, _, cx| cx.open_url(&url))))
     }
 }
 
@@ -968,7 +994,10 @@ mod tests {
 
     /// A pane in a window on a session working in `cwd`, read once.
     fn pane_on(repo: &Path, cwd: &Path, cx: &mut TestAppContext) -> (Entity<DiffPane>, Entity<Session>, gpui_kit::AnyWindowHandle) {
-        let store = Rc::new(RefCell::new(Store::open(&repo.parent().unwrap().join("store")).unwrap()));
+        pane_in(Rc::new(RefCell::new(Store::open(&repo.parent().unwrap().join("store")).unwrap())), repo, cwd, cx)
+    }
+
+    fn pane_in(store: Rc<RefCell<Store>>, repo: &Path, cwd: &Path, cx: &mut TestAppContext) -> (Entity<DiffPane>, Entity<Session>, gpui_kit::AnyWindowHandle) {
         let meta = Session::new_meta(&cwd.to_string_lossy(), vec!["/nonexistent/agent".into()]);
         let (mut pane, mut session) = (None, None);
         let root = app_root(repo);
@@ -1175,21 +1204,31 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_worktree_another_sessions_turn_runs_in_is_not_discarded(cx: &mut TestAppContext) {
+    fn a_worktree_another_sessions_turn_runs_in_is_not_discarded_but_a_stale_index_flag_does_not_block(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         cx.executor().allow_parking();
         let repo = repo("pane-busy");
         let worktree = new_worktree(&repo, "s1");
-        let mut store = Store::open(&repo.parent().unwrap().join("store")).unwrap();
-        let other = crate::store::SessionMeta { id: "other".into(), working: true, ..Session::new_meta(&worktree.path.to_string_lossy(), Vec::new()) };
-        store.save_session(other).unwrap();
-        drop(store);
-        let (pane, _, window) = pane_on(&repo, &worktree.path, cx);
-        cx.update_window(window, |_, window, cx| pane.update(cx, |pane, cx| pane.discard(false, window, cx))).unwrap();
-        settle(&pane, cx);
+        let cwd = worktree.path.to_string_lossy().into_owned();
+        let store = Rc::new(RefCell::new(Store::open(&repo.parent().unwrap().join("store")).unwrap()));
+        let crashed = crate::store::SessionMeta { id: "crashed".into(), working: true, ..Session::new_meta(&cwd, Vec::new()) };
+        store.borrow_mut().save_session(crashed).unwrap();
+        let other = crate::store::SessionMeta { id: "other".into(), ..Session::new_meta(&cwd, Vec::new()) };
+        let other = cx.new(|cx| Session::open(store.clone(), other, cx).unwrap());
+        other.update(cx, |session, cx| session.push(vec![Event::TurnStart], cx));
+        let (pane, _, window) = pane_in(store, &repo, &worktree.path, cx);
+        let discard = |cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| pane.update(cx, |pane, cx| pane.discard(false, window, cx))).unwrap();
+            settle(&pane, cx);
+        };
+        discard(cx);
         assert!(worktree.path.exists());
         let error = pane.read_with(cx, |pane, _| pane.error.clone()).unwrap_or_default();
         assert!(error.contains("Another session"), "{error}");
+
+        other.update(cx, |session, cx| session.push(vec![Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }], cx));
+        discard(cx);
+        assert!(!worktree.path.exists(), "{:?}", pane.read_with(cx, |pane, _| pane.error.clone()));
     }
     #[gpui_kit::test]
     fn write_fills_the_commit_message_from_a_side_turn(cx: &mut TestAppContext) {
@@ -1275,6 +1314,26 @@ b
             let new = &pane.changed["src/new.rs"];
             assert_eq!((new.status, new.added, new.removed), (DiffFileStatus::Added, 2, 0));
             assert_eq!(pane.tree_rows, 3, "two files and the src folder");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_merge_conflict_marks_the_conflicted_files_in_the_tree(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let repo = repo("m10-pane-conflict");
+        let worktree = new_worktree(&repo, "s1");
+        std::fs::write(repo.join("README.md"), "one\nmain\n").unwrap();
+        workspace::tests::commit_all(&repo, "on main");
+        std::fs::write(worktree.path.join("README.md"), "one\nbranch\n").unwrap();
+        workspace::tests::commit_all(&worktree.path, "on the branch");
+        std::fs::write(worktree.path.join("clean.txt"), "x\n").unwrap();
+        assert!(workspace::git(&worktree.path, &["-c", "user.name=ade", "-c", "user.email=ade@localhost", "merge", "main"]).is_err(), "the merge conflicts");
+        let (pane, _, _) = pane_on(&repo, &worktree.path, cx);
+        pane.read_with(cx, |pane, _| {
+            assert_eq!(pane.conflicts, ["README.md"]);
+            assert!(pane.changed["README.md"].conflict && !pane.changed["clean.txt"].conflict);
+            assert!(pane.changed["README.md"].stage.is_none() && pane.changed["clean.txt"].stage.is_some(), "a conflicted file has no stage checkbox");
         });
     }
 
@@ -1409,5 +1468,18 @@ agent
         cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
         assert_eq!(workspace::git(&worktree.path, &["log", "-1", "--format=%s"]).unwrap(), "Add a");
         assert_eq!(pane.read_with(cx, |pane, cx| pane.message.read(cx).value().to_string()), "");
+        let main = |cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                ["diff-commit", "diff-push", "diff-create-pr", "diff-open-pr"].into_iter().find_map(|id| window.try_find(id)).and_then(|button| button.label().map(String::from))
+            })
+            .unwrap()
+        };
+        assert_eq!(main(cx).as_deref(), Some("Push"), "the split button's main action after a commit");
+        pane.update(cx, |pane, cx| {
+            pane.pushed = true;
+            cx.notify();
+        });
+        assert_eq!(main(cx).as_deref(), Some("Create PR"), "after a push");
     }
 }

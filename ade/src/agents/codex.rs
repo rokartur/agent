@@ -24,8 +24,8 @@ pub struct Codex {
     turn: Mutex<Turn>,
     /// Codex's models from `model/list`.
     models: Vec<Value>,
-    /// The model and the reasoning effort the next turn asks for.
-    picked: Mutex<(String, String)>,
+    /// The model, the reasoning effort and the collaboration mode the next turn asks for.
+    picked: Mutex<(String, String, String)>,
     events: async_channel::Sender<Event>,
 }
 
@@ -109,7 +109,8 @@ async fn open(rpc: Arc<Rpc>, state: Arc<State>, ended: async_channel::Receiver<V
             Vec::new()
         }
     };
-    let mut picked = (text(&opened["model"]), text(&opened["reasoningEffort"]));
+    let mode = if opened["collaborationMode"]["mode"] == "plan" { "plan" } else { "code" };
+    let mut picked = (text(&opened["model"]), text(&opened["reasoningEffort"]), mode.to_string());
     // Without an effort in config.toml Codex 0.174.0 answers `reasoningEffort: null` and runs the model's default.
     if picked.1.is_empty()
         && let Some(model) = models.iter().find(|model| model["model"] == picked.0.as_str())
@@ -175,7 +176,8 @@ impl Codex {
         self.rpc.respond(request, Ok(answer_result(&method, &params, answer)))
     }
 
-    /// Picks the model or the effort of the next turns; a model without the picked effort falls back to its default.
+    /// Picks the model, the effort or the mode of the next turns; a model without the picked effort falls back to its
+    /// default.
     pub fn set_option(&self, option: &ConfigOption, value: &str) -> Result<Vec<ConfigOption>, String> {
         let mut picked = self.picked.lock().unwrap();
         match option.id.as_str() {
@@ -187,6 +189,7 @@ impl Codex {
                 }
             }
             "effort" => picked.1 = value.to_string(),
+            "mode" => picked.2 = value.to_string(),
             _ => return Err(format!("Codex has no picker {}.", option.id)),
         }
         Ok(config_options(&self.models, &picked))
@@ -224,13 +227,18 @@ fn open_request(cwd: &str, resume: &str) -> (&'static str, Value) {
     ("thread/resume", json!({"threadId": resume, "cwd": cwd, "excludeTurns": true}))
 }
 
-fn turn_params(thread: &str, input: Vec<Value>, (model, effort): &(String, String)) -> Value {
+fn turn_params(thread: &str, input: Vec<Value>, (model, effort, mode): &(String, String, String)) -> Value {
     let mut params = json!({"threadId": thread, "input": input});
     if !model.is_empty() {
         params["model"] = json!(model);
     }
     if !effort.is_empty() {
         params["effort"] = json!(effort);
+    }
+    // The mode sticks to the thread, so every turn names it; its settings need the model.
+    if !model.is_empty() {
+        let effort = Some(effort).filter(|effort| !effort.is_empty());
+        params["collaborationMode"] = json!({"mode": if mode == "plan" { "plan" } else { "default" }, "settings": {"model": model, "reasoning_effort": effort, "developer_instructions": null}});
     }
     params
 }
@@ -339,7 +347,7 @@ fn apply_notification(state: &State, method: &str, params: &Value) -> Option<Eve
         return None;
     }
     Some(match method {
-        "item/agentMessage/delta" => Event::AgentText { text: text(&params["delta"]) },
+        "item/agentMessage/delta" | "item/plan/delta" => Event::AgentText { text: text(&params["delta"]) },
         "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => Event::Thought { text: text(&params["delta"]) },
         "item/reasoning/summaryPartAdded" if params["summaryIndex"].as_u64().is_some_and(|index| index > 0) => Event::Thought { text: "\n\n".into() },
         "item/started" => {
@@ -554,9 +562,14 @@ fn approval_options(for_session: &str) -> Vec<PermissionOption> {
     vec![option("accept", "Allow", "allow_once"), option("acceptForSession", for_session, "allow_always"), option("decline", "Deny", "reject_once")]
 }
 
-/// The model and effort pickers: the listed models, and the efforts the picked model supports.
-fn config_options(models: &[Value], (model, effort): &(String, String)) -> Vec<ConfigOption> {
-    let mut options = Vec::new();
+/// Codex's collaboration modes, `ModeKind` of its schema. Its "default" is "code" here: the composer reads "default" as
+/// Claude's ask-before-acting mode, while Codex's approvals come from its approval policy, not from this mode.
+const MODES: [(&str, &str, &str); 2] = [("code", "Default", "Work on the task; approvals follow Codex's approval policy."), ("plan", "Plan", "")];
+
+/// The mode, model and effort pickers: Codex's modes, the listed models, and the efforts the picked model supports.
+fn config_options(models: &[Value], (model, effort, mode): &(String, String, String)) -> Vec<ConfigOption> {
+    let modes = MODES.iter().map(|(value, name, description)| Choice { value: value.to_string(), name: name.to_string(), description: description.to_string() }).collect();
+    let mut options = vec![ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: mode.clone(), choices: modes, via_mode: false }];
     let listed = models.iter().filter(|listed| listed["hidden"] != true || listed["model"] == model.as_str());
     let choices: Vec<Choice> = listed.map(|listed| Choice { value: text(&listed["model"]), name: text(&listed["displayName"]), description: String::new() }).collect();
     if !choices.is_empty() {
@@ -931,7 +944,7 @@ mod tests {
     fn start_reports_the_running_version_and_the_pickers() {
         let script = [
             r#"read line; echo '{"id":1,"result":{"userAgent":"ade/0.174.0 (Mac OS 15.5; arm64)"}}';"#,
-            r#"read line; read line; echo '{"id":2,"result":{"thread":{"id":"th","cliVersion":"0.1.0"},"model":"m","reasoningEffort":"low"}}';"#,
+            r#"read line; read line; echo '{"id":2,"result":{"thread":{"id":"th","cliVersion":"0.1.0"},"model":"m","reasoningEffort":"low","collaborationMode":{"mode":"plan","settings":{"model":"m"}}}}';"#,
             r#"read line; echo '{"id":3,"result":{"data":[{"model":"m","displayName":"M","supportedReasoningEfforts":[{"reasoningEffort":"low","description":""}]}]}}';"#,
             // Keeps stdout open; a closed one races "The agent exited." ahead of Started.
             "exec sleep 60",
@@ -941,7 +954,7 @@ mod tests {
         let got: Vec<Event> = std::iter::from_fn(|| received.try_recv().ok()).collect();
         let [Event::Started { version, .. }, Event::Config { options }, ..] = got.as_slice() else { panic!("started and the pickers, got {got:?}") };
         assert_eq!(version, "0.174.0");
-        assert_eq!(options.iter().map(|option| (option.id.as_str(), option.current.as_str())).collect::<Vec<_>>(), [("model", "m"), ("effort", "low")]);
+        assert_eq!(options.iter().map(|option| (option.id.as_str(), option.current.as_str())).collect::<Vec<_>>(), [("mode", "plan"), ("model", "m"), ("effort", "low")]);
         codex.close();
     }
 
@@ -956,7 +969,7 @@ mod tests {
         let (events, received) = async_channel::unbounded();
         let codex = block_on(start(&["sh".into(), "-c".into(), script.join(" ")], ".", "", events)).unwrap();
         let config = std::iter::from_fn(|| received.try_recv().ok()).find_map(|event| if let Event::Config { options } = event { Some(options) } else { None });
-        assert_eq!(config.unwrap()[1].current, "medium");
+        assert_eq!(config.unwrap()[2].current, "medium");
         assert_eq!(codex.picked.lock().unwrap().1, "medium");
         codex.close();
     }
@@ -1098,21 +1111,26 @@ mod tests {
     }
 
     #[test]
-    fn pickers_offer_the_models_and_the_efforts_of_the_picked_one() {
+    fn pickers_offer_the_modes_the_models_and_the_efforts_of_the_picked_one() {
         let (mut codex, written, _) = fake();
         let model = |name: &str, efforts: &[&str], default: &str| {
             let supported: Vec<Value> = efforts.iter().map(|effort| json!({"reasoningEffort": effort, "description": ""})).collect();
             json!({"model": name, "displayName": name.to_uppercase(), "hidden": false, "supportedReasoningEfforts": supported, "defaultReasoningEffort": default})
         };
         codex.models = vec![model("fast", &["low"], "low"), model("deep", &["low", "high"], "high")];
-        *codex.picked.lock().unwrap() = ("deep".into(), "high".into());
+        *codex.picked.lock().unwrap() = ("deep".into(), "high".into(), "code".into());
         let options = config_options(&codex.models, &codex.picked.lock().unwrap());
-        assert_eq!(options.iter().map(|option| (option.id.as_str(), option.choices.len())).collect::<Vec<_>>(), [("model", 2), ("effort", 2)]);
-        let options = codex.set_option(&options[0], "fast").unwrap();
-        assert_eq!((options[1].current.as_str(), options[1].choices.len()), ("low", 1), "fast has no high effort");
+        assert_eq!(options.iter().map(|option| (option.id.as_str(), option.choices.len())).collect::<Vec<_>>(), [("mode", 2), ("model", 2), ("effort", 2)]);
+        let options = codex.set_option(&options[1], "fast").unwrap();
+        assert_eq!((options[2].current.as_str(), options[2].choices.len()), ("low", 1), "fast has no high effort");
+        let options = codex.set_option(&options[0], "plan").unwrap();
+        assert_eq!(options[0].current, "plan");
         prompt(&codex, "completed").unwrap();
         let start = written.lock().unwrap().iter().find(|message| message["method"] == "turn/start").cloned().unwrap();
         assert_eq!((&start["params"]["model"], &start["params"]["effort"]), (&json!("fast"), &json!("low")));
+        let mode = json!({"mode": "plan", "settings": {"model": "fast", "reasoning_effort": "low", "developer_instructions": null}});
+        assert_eq!(start["params"]["collaborationMode"], mode);
+        assert_eq!(turn_params("th", Vec::new(), &("m".into(), "".into(), "code".into()))["collaborationMode"]["mode"], "default");
         codex.close();
     }
 
@@ -1128,13 +1146,27 @@ mod tests {
         assert_eq!(output, None);
     }
 
-    /// The recorded transcript has no plan: Codex 0.174.0 offers no `update_plan` tool outside plan mode.
+    /// No recorded transcript has `turn/plan/updated`: Codex offers no `update_plan` tool outside plan mode (0.174.0) or
+    /// in it (0.175.0, `codex-plan-transcript.jsonl`).
     #[test]
     fn a_plan_update_becomes_the_plan() {
         let (state, _) = State::new(quiet());
         let plan = json!({"plan": [{"step": "Write", "status": "completed"}, {"step": "Run", "status": "inProgress"}]});
         let entry = |content: &str, status: &str| PlanEntry { content: content.into(), status: status.into() };
         assert_eq!(apply_notification(&state, "turn/plan/updated", &plan), Some(Event::Plan { entries: vec![entry("Write", "completed"), entry("Run", "in_progress")] }));
+    }
+
+    /// Codex 0.175.0 `app-server`: one turn in plan mode, whose plan streams as a plan item; recorded by
+    /// `record_a_plan_transcript`.
+    const PLAN_TRANSCRIPT: &str = include_str!("../../tests/codex-plan-transcript.jsonl");
+
+    #[test]
+    fn a_plan_mode_turn_shows_its_plan() {
+        let start = lines(PLAN_TRANSCRIPT).find(|(_, message)| message["method"] == "turn/start").unwrap().1;
+        assert_eq!(start["params"]["collaborationMode"]["mode"], "plan");
+        let plan = lines(PLAN_TRANSCRIPT).find(|(_, message)| message["method"] == "item/completed" && message["params"]["item"]["type"] == "plan").unwrap().1;
+        let shown: String = events(PLAN_TRANSCRIPT).into_iter().filter_map(|event| if let Event::AgentText { text } = event { Some(text) } else { None }).collect();
+        assert!(shown.contains(plan["params"]["item"]["text"].as_str().unwrap()), "the plan is not shown: {shown}");
     }
 
     #[test]
@@ -1166,7 +1198,8 @@ mod tests {
         let mut checked = 0;
         let recorded = lines(TRANSCRIPT).enumerate().map(|(number, line)| (format!("codex-transcript.jsonl:{}", number + 1), line));
         let stopped = lines(STOP_TRANSCRIPT).enumerate().map(|(number, line)| (format!("codex-stop-transcript.jsonl:{}", number + 1), line));
-        for (what, (direction, message)) in recorded.chain(stopped) {
+        let planned = lines(PLAN_TRANSCRIPT).enumerate().map(|(number, line)| (format!("codex-plan-transcript.jsonl:{}", number + 1), line));
+        for (what, (direction, message)) in recorded.chain(stopped).chain(planned) {
             let (sender, receiver) = if direction == ">" { ("Client", "Server") } else { ("Server", "Client") };
             let id = message["id"].to_string();
             match (message["method"].as_str(), message.get("id")) {
@@ -1184,6 +1217,10 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 40, "only {checked} messages checked");
+        let (_, mut started) = lines(TRANSCRIPT).nth(15).unwrap();
+        assert_eq!(started["params"]["durationMs"], 814);
+        started["params"]["durationMs"] = json!(-1);
+        assert!(!valid(&root, schemas("ServerNotification"), &started), "the check fails on a value under the schema's minimum");
 
         let request = |method: &str, params: Value| json!({"id": 1, "method": method, "params": params});
         let blocks = [
@@ -1201,7 +1238,7 @@ mod tests {
             request(resume, resume_params),
             request("model/list", page_params(json!({}), Some("c"))),
             request("thread/backgroundTerminals/list", page_params(json!({"threadId": "th"}), Some("c"))),
-            request("turn/start", turn_params("th", input, &("gpt-5".into(), "high".into()))),
+            request("turn/start", turn_params("th", input, &("gpt-5".into(), "high".into(), "plan".into()))),
             request("turn/interrupt", interrupt_params("th", "t1")),
             request("thread/backgroundTerminals/terminate", terminate_params("th", "p1")),
         ];
@@ -1295,9 +1332,9 @@ mod tests {
         params.rsplit('/').next().unwrap().trim_end_matches("Params").to_string() + "Response"
     }
 
-    /// The JSON Schema keywords Codex's schema uses. `shortcut: format, pattern and minimum are not checked; add them
-    /// when a protocol change slips past them.`
+    /// The JSON Schema keywords Codex's schema uses, numeric `format`s among them. Codex 0.174.0 has no `pattern`.
     fn valid(root: &Value, schema: &Value, value: &Value) -> bool {
+        assert!(!schema["pattern"].is_string(), "Codex's schema now uses pattern, which valid does not check");
         if let Some(reference) = schema["$ref"].as_str() {
             let Some(target) = root.pointer(reference.trim_start_matches('#')) else { return false };
             if !valid(root, target, value) {
@@ -1312,6 +1349,19 @@ mod tests {
         }
         if schema["enum"].as_array().is_some_and(|options| !options.contains(value)) || schema.get("const").is_some_and(|constant| constant != value) {
             return false;
+        }
+        if let Some(number) = value.as_f64() {
+            let (low, high) = match schema["format"].as_str() {
+                Some("uint8") => (0.0, u8::MAX.into()),
+                Some("uint16") => (0.0, u16::MAX.into()),
+                Some("uint32") => (0.0, u32::MAX.into()),
+                Some("uint" | "uint64") => (0.0, f64::MAX),
+                Some("int32") => (i32::MIN.into(), i32::MAX.into()),
+                _ => (f64::MIN, f64::MAX),
+            };
+            if number < low || number > high || schema["minimum"].as_f64().is_some_and(|minimum| number < minimum) {
+                return false;
+            }
         }
         let matching = |key: &str| schema[key].as_array().map(|schemas| schemas.iter().filter(|schema| valid(root, schema, value)).count());
         let all = schema["allOf"].as_array().map(Vec::len);
@@ -1449,6 +1499,40 @@ pump(sys.stdin.buffer, codex.stdin, ">")
         assert!(!running(), "the approved command outlives Stop");
         codex.close();
         save(&dir, &work, "codex-stop-transcript.jsonl");
+    }
+
+    /// Records `tests/codex-plan-transcript.jsonl`: one turn in Codex's plan mode, picked through the mode picker, that
+    /// asks for a plan. Run by hand: `cargo test record_a_plan_transcript -- --ignored`.
+    #[test]
+    #[ignore = "runs the real codex and rewrites the recorded transcript"]
+    fn record_a_plan_transcript() {
+        let dir = std::env::temp_dir().join(format!("ade-codex-record-plan-{}", std::process::id()));
+        let work = dir.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let mut command: Vec<String> = ["python3", "-c", PROXY].map(String::from).into();
+        command.push(dir.join("raw.jsonl").to_string_lossy().into_owned());
+        command.extend(["codex", "app-server", "-c", r#"approval_policy="on-request""#, "-c", r#"sandbox_mode="read-only""#].map(String::from));
+        let (sender, receiver) = async_channel::unbounded();
+        let codex = block_on(start(&command, work.to_str().unwrap(), "", sender)).unwrap();
+        let mode = ConfigOption { id: "mode".into(), ..Default::default() };
+        codex.set_option(&mode, "plan").unwrap();
+        let prompt = "Plan how to add a hello.txt with the line `hello` to this empty folder. Track your steps with the update_plan tool, then propose the plan.";
+        let codex = &codex;
+        std::thread::scope(|scope| {
+            let events = receiver.clone();
+            scope.spawn(move || {
+                let ended = block_on(codex.prompt(vec![json!({"type": "text", "text": prompt})]));
+                eprintln!("turn ended: {ended:?}");
+                events.close();
+            });
+            while let Ok(event) = receiver.recv_blocking() {
+                if let Event::Question { request, .. } = event {
+                    codex.answer(&request, json!({"action": "cancel"})).unwrap();
+                }
+            }
+        });
+        codex.close();
+        save(&dir, &work, "codex-plan-transcript.jsonl");
     }
 
     /// Writes `dir/raw.jsonl` to `tests/name` without the machine's paths and the account's details, and removes `dir`.

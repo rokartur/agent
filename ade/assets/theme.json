@@ -6,6 +6,8 @@
     {
       "name": "rokartur/ui Light",
       "mode": "light",
+      "font.family": "Inter",
+      "mono_font.family": "JetBrains Mono",
       "radius": 10,
       "radius.lg": 16,
       "window.radius": 10,
@@ -97,6 +99,8 @@
     {
       "name": "rokartur/ui Dark",
       "mode": "dark",
+      "font.family": "Inter",
+      "mono_font.family": "JetBrains Mono",
       "radius": 10,
       "radius.lg": 16,
       "window.radius": 10,

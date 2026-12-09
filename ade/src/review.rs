@@ -185,7 +185,8 @@ pub fn comments_prompt(comments: &[Comment]) -> String {
     for comment in sorted {
         let lines = if comment.start == comment.end { format!("{}", comment.start) } else { format!("{}-{}", comment.start, comment.end) };
         let anchor = if comment.removed { format!("{} (removed line {lines})", comment.path) } else { format!("{}:{lines}", comment.path) };
-        prompt.push_str(&format!("\n- {anchor}: {}", comment.text.trim()));
+        // Indented continuation lines keep a comment one list item, so its own "\n- " does not split it.
+        prompt.push_str(&format!("\n- {anchor}: {}", comment.text.trim().replace('\n', "\n  ")));
     }
     prompt
 }
@@ -193,8 +194,7 @@ pub fn comments_prompt(comments: &[Comment]) -> String {
 /// The anchor and text of each comment in a prompt `comments_prompt` wrote; None for any other prompt.
 pub fn prompt_comments(prompt: &str) -> Option<Vec<(String, String)>> {
     let list = prompt.strip_prefix(COMMENTS_INTRO)?;
-    // shortcut: a comment whose text holds "\n- " shows as two; upgrade by keeping the comments on the User event.
-    list.split("\n- ").skip(1).map(|item| item.split_once(": ").map(|(anchor, text)| (anchor.to_string(), text.to_string()))).collect()
+    list.split("\n- ").skip(1).map(|item| item.split_once(": ").map(|(anchor, text)| (anchor.to_string(), text.replace("\n  ", "\n")))).collect()
 }
 
 #[cfg(test)]
@@ -209,9 +209,9 @@ mod tests {
     #[test]
     fn a_comments_prompt_reads_back_as_its_comments_and_a_typed_prompt_as_none() {
         let comment = |path: &str, start, removed, text: &str| Comment { path: path.into(), start, end: start, removed, text: text.into() };
-        let prompt = comments_prompt(&[comment("b.rs", 3, false, "name it"), comment("a.rs", 1, true, "why: gone?")]);
+        let prompt = comments_prompt(&[comment("b.rs", 3, false, "name it\n- and\n  test it"), comment("a.rs", 1, true, "why: gone?")]);
         let read = prompt_comments(&prompt).unwrap();
-        assert_eq!(read, [("a.rs (removed line 1)".to_string(), "why: gone?".to_string()), ("b.rs:3".into(), "name it".into())]);
+        assert_eq!(read, [("a.rs (removed line 1)".to_string(), "why: gone?".to_string()), ("b.rs:3".into(), "name it\n- and\n  test it".into())]);
         assert_eq!(prompt_comments("fix the build"), None);
     }
 

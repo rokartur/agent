@@ -627,6 +627,12 @@ pub fn files(path: &Path) -> Result<Vec<(String, bool)>, String> {
     Ok(files)
 }
 
+/// The files a merge, rebase or cherry-pick left conflicted, relative to the worktree's root.
+pub fn conflicts(path: &Path) -> Result<Vec<String>, String> {
+    let names = git(path, &["diff", "--name-only", "--no-relative", "--diff-filter=U", "-z"])?;
+    Ok(names.split('\0').filter(|name| !name.is_empty()).map(String::from).collect())
+}
+
 /// Stages all of `file`'s changes, or unstages them.
 pub fn stage(worktree: &Worktree, file: &str, staged: bool) -> Result<(), String> {
     let args: &[&str] = if staged { &["add", "--all", "--", file] } else { &["restore", "--staged", "--", file] };
@@ -839,27 +845,41 @@ pub fn protected(branch: &str) -> bool {
     matches!(branch, "main" | "master" | "develop") || branch.starts_with("release/")
 }
 
-/// Pushes the worktree's branch to `origin` under the same name, refused for a protected branch and for the one
-/// `origin/HEAD` names (`trunk`, `production`).
-/// shortcut: the remote is always `origin`; read the branch's upstream remote when a repo without one needs it.
+/// Pushes the worktree's branch to its remote under the same name, refused for a protected branch and for the one
+/// the remote's `HEAD` names (`trunk`, `production`).
 pub fn push(worktree: &Worktree, force_with_lease: bool) -> Result<(), String> {
     let branch = &worktree.branch;
     if branch.is_empty() {
         return Err("HEAD is detached; there is no branch to push.".into());
     }
-    let default = git(&worktree.path, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).unwrap_or_default();
-    if protected(branch) || default.strip_prefix("origin/") == Some(branch.as_str()) {
+    let remote = push_remote(&worktree.path, branch)?;
+    let default = git(&worktree.path, &["symbolic-ref", "--quiet", "--short", &format!("refs/remotes/{remote}/HEAD")]).unwrap_or_default();
+    if protected(branch) || default.strip_prefix(&format!("{remote}/")) == Some(branch.as_str()) {
         return Err(format!("ADE does not push to {branch}."));
     }
     let mut args = vec!["push"];
     if force_with_lease {
         args.push("--force-with-lease");
     }
-    args.extend(["origin", branch]);
+    args.extend([remote.as_str(), branch]);
     // The upstream is set apart from the push, so the config lock is not held while the network is slow.
     git_within(&worktree.path, &args, NETWORK_LIMIT)?;
     let _writing = writing();
-    git(&worktree.path, &["branch", &format!("--set-upstream-to=origin/{branch}"), branch]).map(drop)
+    git(&worktree.path, &["branch", &format!("--set-upstream-to={remote}/{branch}"), branch]).map(drop)
+}
+
+/// The remote `branch` tracks, else `origin`, else the repo's only remote.
+fn push_remote(dir: &Path, branch: &str) -> Result<String, String> {
+    if let Ok(remote) = git(dir, &["config", "--get", &format!("branch.{branch}.remote")])
+        && remote != "."
+    {
+        return Ok(remote);
+    }
+    let remotes = git(dir, &["remote"])?;
+    match remotes.lines().collect::<Vec<_>>()[..] {
+        [only] => Ok(only.to_string()),
+        _ => Ok("origin".into()),
+    }
 }
 
 /// Opens a pull request, a draft when `draft`, from the worktree's pushed branch with `gh`, the program `gh` names;
@@ -1356,17 +1376,22 @@ pub mod tests {
     }
 
     #[test]
-    fn push_to_the_branch_origin_head_names_is_refused() {
+    fn push_goes_to_the_only_remote_and_refuses_the_branch_its_head_names() {
         let repo = repo("ade-m3-push-trunk");
         let remote = repo.parent().unwrap().join("remote.git");
         git(&repo, &["init", "--quiet", "--bare", &remote.to_string_lossy()]).unwrap();
-        git(&repo, &["remote", "add", "origin", &remote.to_string_lossy()]).unwrap();
+        git(&repo, &["remote", "add", "upstream", &remote.to_string_lossy()]).unwrap();
         git(&repo, &["checkout", "--quiet", "-b", "trunk"]).unwrap();
-        git(&repo, &["push", "--quiet", "origin", "trunk"]).unwrap();
-        git(&repo, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]).unwrap();
+        git(&repo, &["push", "--quiet", "upstream", "trunk"]).unwrap();
+        git(&repo, &["symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/trunk"]).unwrap();
         commit_all_with(&repo, "local.txt");
         assert_eq!(push(&Worktree::of(&repo).unwrap(), false).unwrap_err(), "ADE does not push to trunk.");
         assert_ne!(git(&remote, &["rev-parse", "trunk"]).unwrap(), git(&repo, &["rev-parse", "HEAD"]).unwrap());
+
+        let worktree = new_worktree(&repo, "s1");
+        commit_all_with(&worktree.path, "a.txt");
+        push(&worktree, false).unwrap();
+        assert_eq!(git(&remote, &["rev-parse", "ade/s1"]).unwrap(), git(&worktree.path, &["rev-parse", "HEAD"]).unwrap());
     }
 
     #[test]
