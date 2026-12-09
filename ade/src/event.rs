@@ -246,6 +246,8 @@ pub struct Choice {
     pub value: String,
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
+    pub description: String,
 }
 
 /// One line of a session log.

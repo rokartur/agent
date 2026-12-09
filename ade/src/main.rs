@@ -16,23 +16,22 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::{ResizeHandleRenderer, ResizeHandleState};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _, Theme, TitleBar, WindowExt as _, h_flex, h_resizable, resizable_panel, resize_handle_appearance, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _, TitleBar, WindowExt as _, h_flex, h_resizable, resizable_panel, resize_handle_appearance, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::event::{Event, Record};
 use crate::session::{Appended, Session, Status};
 use crate::store::{SessionMeta, Store, ToolCalls};
+use crate::ui::arc::{self, SIDEBAR_WIDTH, TEXT, Variant};
 use crate::ui::composer::{Composer, ComposerEvent};
 use crate::ui::diff::{DiffPane, DiffPaneEvent};
 use crate::ui::files::FilesView;
-use crate::ui::linear::{self, CONTROL, SIDEBAR_WIDTH, TEXT};
 use crate::ui::projects::{ProjectsEvent, ProjectsPage};
 use crate::ui::sidebar::{Sidebar, SidebarEvent};
 use crate::ui::term::{TerminalPanel, ToggleTerminal};
@@ -217,7 +216,7 @@ impl Ade {
         self.title = ui::sidebar::title(meta).into();
         self.agent = meta.command.first().map_or("agent", |program| program.rsplit('/').next().unwrap_or(program)).to_string().into();
         // The project, not the folder: a worktree's folder is named after the session id.
-        self.project = ui::projects::name_of(meta.project()).into();
+        self.project = ui::projects::label_of(meta.project(), &self.store.borrow().root).into();
         self.fresh = self.thread.read(cx).rows.is_empty();
         if self.workspace.read(cx).project != meta.project() {
             let project = meta.project().to_string();
@@ -572,7 +571,7 @@ impl Ade {
     fn settings_menu(&self, cx: &mut Context<Ade>) -> impl IntoElement + use<> {
         let ade = cx.entity().downgrade();
         let settings = self.settings.clone();
-        Button::new("settings").ghost().with_size(CONTROL).rounded(CONTROL / 2.).icon(IconName::Settings).tooltip("Settings").dropdown_menu(move |menu, _, _| {
+        arc::icon_button("settings", Variant::Ghost, IconName::Settings, "Settings").dropdown_menu(move |menu, _, _| {
             let item = |label: &str, checked: bool, change: Box<dyn Fn(&mut store::Settings)>| {
                 let ade = ade.clone();
                 PopupMenuItem::new(label.to_string()).checked(checked).on_click(move |_, _, cx| {
@@ -650,29 +649,15 @@ impl Ade {
             .items_center()
             .justify_center()
             .child(agent.chars().next().unwrap_or('a').to_ascii_uppercase().to_string());
-        let pr = self.pr.clone().map(|(number, url)| {
-            Button::new("pr")
-                .xsmall()
-                .ghost()
-                .h(CONTROL)
-                .pl_2()
-                .pr(px(10.))
-                .rounded(CONTROL / 2.)
-                .icon(IconName::Github)
-                .label(format!("#{number}"))
-                .tooltip("Open the pull request")
-                .on_click(move |_, _, cx| cx.open_url(&url))
-        });
+        let pr = self
+            .pr
+            .clone()
+            .map(|(number, url)| arc::button("pr", Variant::Ghost, format!("#{number}")).icon(IconName::Github).tooltip("Open the pull request").on_click(move |_, _, cx| cx.open_url(&url)));
         let first_run = self.welcome.is_some();
         let ade = cx.entity().downgrade();
         let shown = self.settings.tool_calls;
-        let tool_calls = Button::new("tool-calls")
-            .ghost()
-            .with_size(CONTROL)
-            .rounded(CONTROL / 2.)
-            .icon(if shown == ToolCalls::All { IconName::Eye } else { IconName::EyeOff })
-            .tooltip("Tool calls in the thread")
-            .dropdown_menu(move |menu, _, _| {
+        let tool_calls =
+            arc::icon_button("tool-calls", Variant::Ghost, if shown == ToolCalls::All { IconName::Eye } else { IconName::EyeOff }, "Tool calls in the thread").dropdown_menu(move |menu, _, _| {
                 let mut menu = menu;
                 for (label, choice) in [("Show all", ToolCalls::All), ("Hide successful", ToolCalls::Failed), ("Hide all", ToolCalls::None), ("Zen: messages only", ToolCalls::Zen)] {
                     let ade = ade.clone();
@@ -687,11 +672,7 @@ impl Ade {
             });
         TitleBar::new()
             .child(
-                Button::new("toggle-sidebar")
-                    .ghost()
-                    .with_size(CONTROL)
-                    .rounded(CONTROL / 2.)
-                    .icon(IconName::PanelLeft)
+                arc::icon_button("toggle-sidebar", Variant::Ghost, IconName::PanelLeft, "Sessions")
                     .tooltip_with_action("Sessions", &ToggleSidebar, None)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
             )
@@ -706,20 +687,12 @@ impl Ade {
             .child(self.settings_menu(cx))
             .when(!first_run, |this| {
                 this.child(
-                    Button::new("toggle-panel")
-                        .ghost()
-                        .with_size(CONTROL)
-                        .rounded(CONTROL / 2.)
-                        .icon(IconName::PanelRight)
+                    arc::icon_button("toggle-panel", Variant::Ghost, IconName::PanelRight, "Right panel")
                         .tooltip_with_action("Right panel", &TogglePanel, None)
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx))),
                 )
                 .child(
-                    Button::new("new-session")
-                        .ghost()
-                        .with_size(CONTROL)
-                        .rounded(CONTROL / 2.)
-                        .icon(IconName::Plus)
+                    arc::icon_button("new-session", Variant::Ghost, IconName::Plus, "New session")
                         .tooltip_with_action("New session", &NewSession, None)
                         .on_click(cx.listener(|this, _, window, cx| this.new_session(window, cx))),
                 )
@@ -758,7 +731,7 @@ impl Render for Ade {
         } else if let Some((page, _)) = &self.projects {
             v_flex().size_full().child(page.clone())
         } else if self.fresh {
-            let heading = div().text_xl().font_semibold().child(format!("New session in {}", self.project));
+            let heading = div().text_xl().font_semibold().child(if self.project == ui::projects::NO_PROJECT { "New session".to_string() } else { format!("New session in {}", self.project) });
             // The empty thread under the composer still shows its setup card and missing-folder banner.
             v_flex()
                 .size_full()
@@ -770,30 +743,25 @@ impl Render for Ade {
         } else {
             v_flex().size_full().child(div().flex_1().min_h_0().child(self.thread.clone())).child(self.workspace.clone()).child(self.composer.clone())
         };
-        let center = card(theme, body)
-            .group("center")
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.composer.update(cx, |composer, cx| composer.attach(paths.paths(), cx))))
-            .child(drop_overlay);
+        let center =
+            card(body, cx).group("center").on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.composer.update(cx, |composer, cx| composer.attach(paths.paths(), cx)))).child(drop_overlay);
         let tab_content = if self.tab == FILES_TAB { self.files.clone().into_any_element() } else { self.diff.clone().into_any_element() };
         let tabs = TabBar::new("panel-tabs")
-            .underline()
+            .segmented()
             .small()
             .selected_index(self.tab)
             .child(Tab::new().label("Diff"))
             .child(Tab::new().label("Files"))
             .on_click(cx.listener(|this, tab: &usize, _, cx| this.select_tab(*tab, cx)));
-        let diff = card(theme, v_flex().size_full().child(tabs).child(div().flex_1().min_h_0().child(tab_content))).id("diff").test_support();
+        let diff = card(v_flex().size_full().child(h_flex().p_2().child(tabs)).child(div().flex_1().min_h_0().child(tab_content)), cx).id("diff").test_support();
         // The first-run pane has no session to diff.
         let show_panel = self.show_panel && self.welcome.is_none();
         let panes = format!("panes-{}-{}", self.show_sidebar, show_panel);
         let update_pill = self.update.as_ref().map(|(version, _)| {
             div().p_2().child(
-                Button::new("update")
-                    .small()
+                arc::button("update", Variant::Primary, format!("Update to {version}"))
                     .w_full()
-                    .primary()
                     .icon(IconName::ArrowUp)
-                    .label(format!("Update to {version}"))
                     .tooltip(format!("Restart Agent to install {version}"))
                     .on_click(cx.listener(|this, _, window, cx| this.install_update(window, cx))),
             )
@@ -938,18 +906,15 @@ fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Win
 /// The first-run pane: one button per agent found on `PATH`, each asking for the folder to start in.
 fn welcome(agents: &[(&'static str, Vec<String>)], cx: &mut Context<Ade>) -> Div {
     let hint = welcome_hint(!agents.is_empty(), ui::composer::on_path("claude"));
-    let heading = v_flex()
-        .items_center()
-        .gap_1()
-        .child(div().id("welcome-title").test_support().text_xl().font_semibold().child("Welcome to Agent"))
-        .child(div().id("welcome-hint").test_support().max_w_96().text_center().text_sm().text_color(cx.theme().muted_foreground).child(hint));
     let mut actions = v_flex().w_64().gap_2();
     for (at, (name, command)) in agents.iter().enumerate() {
         let command = command.clone();
-        actions =
-            actions.child(Button::new(("welcome-agent", at)).label(format!("Start {name}\u{2026}")).on_click(cx.listener(move |this, _, window, cx| this.pick_folder(command.clone(), window, cx))));
+        actions = actions.child(
+            arc::button(("welcome-agent", at), Variant::Secondary, format!("Start {name}\u{2026}")).on_click(cx.listener(move |this, _, window, cx| this.pick_folder(command.clone(), window, cx))),
+        );
     }
-    v_flex().size_full().justify_center().items_center().gap_6().child(heading).when(!agents.is_empty(), |this| this.child(actions))
+    let welcome = arc::EmptyState::new("welcome", IconName::Bot, "Welcome to Agent").description(hint).when(!agents.is_empty(), |this| this.child(actions));
+    v_flex().size_full().justify_center().items_center().child(welcome)
 }
 
 /// What the first-run pane asks for. `claude` on `PATH` without the bridge is no agent yet, so the bridge is what to install.
@@ -963,17 +928,18 @@ fn welcome_hint(agents_found: bool, claude: bool) -> &'static str {
     }
 }
 
-/// Linear's inset panel: the window shows the sidebar color around it. GPUI clips children to a rectangle, not to a
+/// The inset panel: the window shows the sidebar color around it. GPUI clips children to a rectangle, not to a
 /// rounded one, so the rounded edge is painted over them, last: a band of the window color outside the radius, then the border.
-fn card(theme: &Theme, content: impl IntoElement) -> Div {
-    // The band reaches the box's corner while it is wider than radius * (sqrt 2 - 1), 5 px at the 12 px radius.
+fn card(content: impl IntoElement, cx: &App) -> Div {
+    let theme = cx.theme();
+    // The band reaches the box's corner while it is wider than radius * (sqrt 2 - 1), 7 px at the 16 px radius.
     let band = px(8.);
     let mask = div().absolute().top(-band).left(-band).right(-band).bottom(-band).rounded(theme.radius_lg + band).border_8().border_color(theme.sidebar);
-    let frame = linear::hairline(div().absolute().inset_0().rounded(theme.radius_lg).border_color(theme.border));
-    v_flex().relative().size_full().overflow_hidden().rounded(theme.radius_lg).bg(theme.background).shadow(linear::card_shadow()).child(content).child(mask).child(frame)
+    let frame = div().absolute().inset_0().rounded(theme.radius_lg).border_1().border_color(theme.border);
+    v_flex().relative().size_full().overflow_hidden().rounded(theme.radius_lg).bg(theme.background).shadow(arc::resting_shadow(cx)).child(content).child(mask).child(frame)
 }
 
-/// Linear draws no divider at rest; the kit's pill still shows on hover and drag.
+/// No divider at rest; the kit's pill still shows on hover and drag.
 /// shortcut: the pill pops in and out without its transition, since the kit only animates while it renders every state.
 fn divider() -> ResizeHandleRenderer {
     let kit = resize_handle_appearance();
@@ -1025,6 +991,9 @@ fn main() {
         Some(bench) => bench_store(bench),
         None => home.join(".agents/app"),
     };
+    // A scratch folder is in no repository, even when the store sits inside one, such as a dotfiles checkout of ~/.agents.
+    // Safe: as for PATH above, no other thread has started. Children inherit it: the agent and the terminal see no repo either.
+    unsafe { std::env::set_var("GIT_CEILING_DIRECTORIES", workspace::git_ceiling(&root)) };
     let mut store = match Store::open(&root) {
         Ok(store) => store,
         Err(error) => {
@@ -1501,7 +1470,7 @@ mod tests {
             let (first, second) = (window.find(("welcome-agent", 0usize)), window.find(("welcome-agent", 1usize)));
             assert_eq!((first.label(), second.label()), (Some("Start agent\u{2026}"), Some("Start Gemini CLI\u{2026}")));
             assert_eq!((first.bounds().left(), first.bounds().size.width), (second.bounds().left(), second.bounds().size.width));
-            let (title, hint) = (window.find("welcome-title").bounds(), window.find("welcome-hint").bounds());
+            let (title, hint) = (window.find("welcome-title").bounds(), window.find("welcome-description").bounds());
             assert!(hint.top() - title.bottom() < first.bounds().top() - hint.bottom(), "the title must sit closer to its text than the text to the buttons");
         })
         .unwrap();

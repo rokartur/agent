@@ -1,9 +1,9 @@
+pub mod arc;
 pub mod composer;
 pub mod diff;
 pub mod files;
 pub mod ghostty;
 pub mod icons;
-pub mod linear;
 pub mod projects;
 pub mod sidebar;
 pub mod term;

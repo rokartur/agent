@@ -10,7 +10,6 @@ use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, resizable_panel, v_flex, v_resizable};
@@ -30,8 +29,8 @@ use libghostty_vt::terminal::ScrollViewport;
 use serde_json::Value;
 
 use crate::terminal::{self, Activity, Terminal};
+use crate::ui::arc::{self, CONTROL, TEXT, Variant};
 use crate::ui::ghostty::{self, GhosttyTheme};
-use crate::ui::linear::{CONTROL, TEXT};
 
 /// Mechanic 12: after output repaints the terminal, the next repaint waits this long; the first after idle goes at once.
 const THROTTLE: Duration = Duration::from_millis(5);
@@ -669,7 +668,7 @@ impl Render for TerminalView {
                 .border_color(theme.border)
                 .child(Input::new(&find.input).small().w(px(240.)))
                 .child(div().text_xs().text_color(theme.muted_foreground).child(find.status.clone()))
-                .child(Button::new("find-close").ghost().xsmall().icon(IconName::Close).tooltip("Close find").on_click(cx.listener(|this, _, window, cx| this.close_find(&CloseFind, window, cx))))
+                .child(arc::icon_button("find-close", Variant::Ghost, IconName::Close, "Close find").on_click(cx.listener(|this, _, window, cx| this.close_find(&CloseFind, window, cx))))
         });
         v_flex()
             .id(SharedString::from(format!("terminal-{}", self.terminal.id)))
@@ -935,15 +934,11 @@ impl TerminalPanel {
             .text_xs()
             .when(active, |tab| tab.bg(theme.secondary).text_color(theme.foreground))
             .when(!active, |tab| tab.text_color(theme.muted_foreground).hover(|tab| tab.bg(theme.secondary.opacity(0.5))))
-            .child(Icon::new(IconName::SquareTerminal).xsmall())
+            .child(Icon::new(IconName::SquareTerminal).size_4())
             .child(div().max_w(px(160.)).truncate().child(title))
             .children(dot.map(|color| div().size(px(6.)).rounded_full().bg(color)))
             .child(
-                Button::new(SharedString::from(format!("close-{id}")))
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Close)
-                    .tooltip("Close terminal")
+                arc::icon_button(SharedString::from(format!("close-{id}")), Variant::Ghost, IconName::Close, "Close terminal")
                     .invisible()
                     .group_hover("tab", |button| button.visible())
                     .on_click(cx.listener(move |this, _, window, cx| this.close(closing.clone(), window, cx))),
@@ -959,11 +954,8 @@ impl Render for TerminalPanel {
         let theme = cx.theme();
         let scripts = self.scripts.iter().map(|script| {
             let run = script.clone();
-            Button::new(SharedString::from(format!("script-{}", script.name)))
-                .ghost()
-                .xsmall()
+            arc::button(SharedString::from(format!("script-{}", script.name)), Variant::Ghost, script.name.clone())
                 .icon(IconName::Play)
-                .label(script.name.clone())
                 .tooltip(script.command.clone())
                 .on_click(cx.listener(move |this, _, window, cx| this.run_script(&run, window, cx)))
         });
@@ -975,18 +967,15 @@ impl Render for TerminalPanel {
             .gap_1()
             .text_size(TEXT)
             .child(
-                Button::new("toggle-terminal")
-                    .ghost()
-                    .xsmall()
+                arc::button("toggle-terminal", Variant::Ghost, "Terminal")
                     .icon(if self.open { IconName::ChevronDown } else { IconName::ChevronUp })
-                    .label("Terminal")
                     .tooltip("Show or hide terminals (Ctrl-`)")
                     .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx))),
             )
             .child(h_flex().flex_1().min_w_0().gap_1().overflow_x_hidden().children(tabs))
             .children(self.error.clone().map(|error| div().text_xs().text_color(theme.danger).truncate().child(error)))
             .children(scripts)
-            .child(Button::new("new-shell").ghost().xsmall().icon(IconName::Plus).tooltip("New shell").on_click(cx.listener(|this, _, window, cx| this.new_shell(window, cx))));
+            .child(arc::icon_button("new-shell", Variant::Ghost, IconName::Plus, "New shell").on_click(cx.listener(|this, _, window, cx| this.new_shell(window, cx))));
         v_flex().size_full().child(header).when(self.open, |panel| panel.children(active.map(|view| div().flex_1().min_h_0().px_2().pb_2().child(view))))
     }
 }
