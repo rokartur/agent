@@ -595,19 +595,8 @@ impl Sidebar {
                     .separator()
                     .item(delete)
             });
-        let (sidebar, read) = (cx.entity(), cx.entity().downgrade());
-        let (open_id, cwd) = (meta.id.clone(), meta.cwd.clone());
-        HoverCard::new(SharedString::from(format!("card-{}", meta.id)))
-            .anchor(Anchor::LeftCenter)
-            .trigger_style(StyleRefinement::default().w_full())
-            .trigger(row)
-            .on_open_change(move |open, _, cx| {
-                if *open {
-                    let _ = read.update(cx, |this, cx| this.read_card(open_id.clone(), cwd.clone(), cx));
-                }
-            })
-            .content(move |_, _, cx| sidebar.read(cx).render_card(&meta, cx))
-            .into_any_element()
+        let card = SharedString::from(format!("card-{}", meta.id));
+        session_card(cx.entity(), card, meta, row).anchor(Anchor::LeftCenter).trigger_style(StyleRefinement::default().w_full()).into_any_element()
     }
 
     /// Reads the branch of a hovered row's folder and the pull request open from it, off the UI thread.
@@ -1025,14 +1014,22 @@ pub fn in_worktree(meta: &SessionMeta, root: &Path) -> bool {
     meta.cwd != meta.project() && meta.project() != crate::workspace::scratch_root(root).to_string_lossy()
 }
 
+/// A session's hover card around `trigger`: a sidebar row's, and the chat tab title's.
+pub fn session_card(sidebar: Entity<Sidebar>, id: impl Into<ElementId>, meta: SessionMeta, trigger: impl IntoElement + 'static) -> HoverCard {
+    let (read, open_id, cwd) = (sidebar.downgrade(), meta.id.clone(), meta.cwd.clone());
+    HoverCard::new(id)
+        .trigger(trigger)
+        .on_open_change(move |open, _, cx| {
+            if *open {
+                let _ = read.update(cx, |this, cx| this.read_card(open_id.clone(), cwd.clone(), cx));
+            }
+        })
+        .content(move |_, _, cx| sidebar.read(cx).render_card(&meta, cx))
+}
+
 fn passes(filter: &Filter, meta: &SessionMeta, status: Status) -> bool {
     let status_passes = filter.status.as_ref().is_none_or(|wanted| STATUSES.iter().any(|(label, statuses)| label == wanted && statuses.contains(&status)));
     status_passes && filter.agent.as_ref().is_none_or(|agent| agent == agent_of(meta)) && filter.project.as_ref().is_none_or(|project| project == meta.project())
-}
-
-/// The agent's program name: `codex` for `/opt/homebrew/bin/codex app-server`.
-fn agent_of(meta: &SessionMeta) -> &str {
-    meta.command.first().map_or("agent", |program| program.rsplit('/').next().unwrap_or(program))
 }
 
 /// A saved view's name: its chips' values.

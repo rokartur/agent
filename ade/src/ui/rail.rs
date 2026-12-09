@@ -1,5 +1,5 @@
 //! The app rail: one icon per page, top to bottom in the order the user dragged them to. It lists only the pages that
-//! exist; the activity, usage and settings pages join it with their milestones.
+//! exist; the usage page joins it with its milestone.
 
 use std::rc::Rc;
 
@@ -19,8 +19,15 @@ pub struct Page {
 
 pub const SESSIONS: &str = "sessions";
 pub const PROJECTS: &str = "projects";
+pub const ACTIVITY: &str = "activity";
+pub const SETTINGS: &str = "settings";
 
-pub const PAGES: &[Page] = &[Page { id: SESSIONS, icon: IconName::Bot, name: "Sessions" }, Page { id: PROJECTS, icon: IconName::LayoutDashboard, name: "Projects" }];
+pub const PAGES: &[Page] = &[
+    Page { id: SESSIONS, icon: IconName::Bot, name: "Sessions" },
+    Page { id: PROJECTS, icon: IconName::LayoutDashboard, name: "Projects" },
+    Page { id: ACTIVITY, icon: IconName::Inbox, name: "Activity" },
+    Page { id: SETTINGS, icon: IconName::Settings, name: "Settings" },
+];
 
 /// The pages in rail order: those `saved` names, in its order, then the rest in their default order.
 pub fn order(saved: &[String]) -> Vec<&'static Page> {
@@ -90,9 +97,9 @@ mod tests {
     #[test]
     fn a_saved_order_comes_first_and_a_drop_takes_the_targets_place() {
         let ids = |saved: &[String]| super::order(saved).iter().map(|page| page.id).collect::<Vec<_>>();
-        assert_eq!(ids(&[]), ["sessions", "projects"]);
-        assert_eq!(ids(&["projects".into(), "gone".into()]), ["projects", "sessions"], "an unknown id is dropped");
-        assert_eq!(super::move_to(&[], "projects", "sessions"), ["projects", "sessions"]);
-        assert_eq!(super::move_to(&["projects".into()], "projects", "sessions"), ["sessions", "projects"]);
+        assert_eq!(ids(&[]), ["sessions", "projects", "activity", "settings"]);
+        assert_eq!(ids(&["projects".into(), "gone".into()]), ["projects", "sessions", "activity", "settings"], "an unknown id is dropped");
+        assert_eq!(super::move_to(&[], "projects", "sessions"), ["projects", "sessions", "activity", "settings"]);
+        assert_eq!(super::move_to(&["projects".into()], "projects", "sessions"), ["sessions", "projects", "activity", "settings"]);
     }
 }

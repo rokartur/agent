@@ -185,6 +185,15 @@ impl Ade {
         });
         let (diff_tab, files_tab) = (Tab::new(dock::DIFF, diff.clone(), cx), Tab::new(dock::FILES, files.clone(), cx));
         let chat_tab = Tab::new(dock::CHAT, chat, cx);
+        let ade = cx.weak_entity();
+        chat_tab.update(cx, |tab, _| {
+            tab.set_card(move |title, cx| {
+                let ade = ade.upgrade().expect("the window's Ade outlives its chat tab");
+                let ade = ade.read(cx);
+                let title = div().id("chat-title").test_support().child(title);
+                ui::sidebar::session_card(ade.sidebar.clone(), "chat-card", ade.session.read(cx).meta.clone(), title).anchor(Anchor::TopLeft).into_any_element()
+            })
+        });
         let dock = dock::area(chat_tab.clone(), diff_tab.clone(), files_tab.clone(), window, cx);
         let root = store.borrow().root.clone();
         let terminals = cx.new(|cx| Terminals::new(session.read(cx).meta.cwd.clone(), &root, dock.clone(), window, cx));
@@ -1240,15 +1249,26 @@ impl Ade {
     }
 
     fn open_page(&mut self, page: &str, window: &mut Window, cx: &mut Context<Ade>) {
-        if page == ui::rail::PROJECTS {
-            return self.open_projects(window, cx);
+        (self.projects, self.settings_page, self.activity) = (None, None, None);
+        match page {
+            ui::rail::ACTIVITY => self.open_activity(window, cx),
+            ui::rail::PROJECTS => self.open_projects(window, cx),
+            ui::rail::SETTINGS => self.open_settings(window, cx),
+            _ => cx.notify(),
         }
-        self.projects = None;
-        cx.notify();
     }
 
     fn render_rail(&self, cx: &mut Context<Ade>) -> impl IntoElement + use<> {
-        let current = if self.projects.is_some() { ui::rail::PROJECTS } else { ui::rail::SESSIONS };
+        // The order `render_chat` picks the shown page in.
+        let current = if self.settings_page.is_some() {
+            ui::rail::SETTINGS
+        } else if self.projects.is_some() {
+            ui::rail::PROJECTS
+        } else if self.activity.is_some() {
+            ui::rail::ACTIVITY
+        } else {
+            ui::rail::SESSIONS
+        };
         let (open, reorder, hide) = (cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade());
         ui::rail::rail(
             self.settings.rail.clone(),
@@ -2267,13 +2287,19 @@ mod tests {
             window.click("rail-projects", cx);
             window.render_frame(cx);
             assert!(ade.read(cx).projects.is_some());
+            window.click("rail-settings", cx);
+            window.render_frame(cx);
+            assert!(ade.read(cx).settings_page.is_some() && ade.read(cx).projects.is_none(), "one page shows at a time");
+            window.click("rail-activity", cx);
+            window.render_frame(cx);
+            assert!(ade.read(cx).activity.is_some() && ade.read(cx).settings_page.is_none());
             window.click("rail-sessions", cx);
             window.render_frame(cx);
-            assert!(ade.read(cx).projects.is_none());
+            assert!(ade.read(cx).projects.is_none() && ade.read(cx).settings_page.is_none() && ade.read(cx).activity.is_none());
             window.drag_to("rail-slot-projects", "rail-slot-sessions", cx);
         })
         .unwrap();
-        assert_eq!(store.borrow().settings(None).rail, ["projects", "sessions"]);
+        assert_eq!(store.borrow().settings(None).rail, ["projects", "sessions", "activity", "settings"]);
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             window.right_click("rail", cx);
@@ -3420,6 +3446,31 @@ exit 1
         let (done, after) = shown(cx);
         assert_eq!(done, idle);
         assert_eq!(super::announcement(during, after), Some("Agent done"));
+    }
+
+    #[gpui_kit::test]
+    fn hovering_the_chat_tab_title_shows_its_sessions_card(cx: &mut TestAppContext) {
+        let (_, ade, window) = ade_with_two_sessions("chat-tab-card", cx);
+        let first = ade.read_with(cx, |ade, _| ade.session.clone());
+        first.update(cx, |session, cx| session.push(vec![Event::User { text: "hi".into(), attachments: Vec::new() }, Event::AgentText { text: "Fixed the parser.".into() }], cx));
+        cx.update_window(window, |_, window, cx| {
+            // The chat alone in its group draws no title: give it a neighbor tab.
+            let dock = ade.read(cx).dock.clone();
+            let chat = dock.read(cx).layout(DockPlacement::Center).unwrap().panels().next().unwrap();
+            let group = crate::ui::dock::group_of(dock.read(cx), chat).unwrap();
+            let target = gpui_kit::component::dock::InsertTarget::Tabs { node: group, ix: None, activate: false };
+            dock.update(cx, |dock, cx| dock.move_panel(PanelId::from(ade.read(cx).files_tab.entity_id()), target, window, cx));
+            window.render_frame(cx);
+            window.hover("chat-title", cx);
+        })
+        .unwrap();
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("card-body-first").is_some(), "no card over the chat tab");
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
