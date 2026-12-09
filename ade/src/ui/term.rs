@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::dock::{BasePanel, DockArea, DockAreaState, DockPlacement, Panel, PanelEvent, PanelId, PanelInfo, PanelState, TabGroup, panel_handle};
+use gpui_kit::component::hover_card::HoverCard;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::notification::Notification;
@@ -562,10 +563,7 @@ impl TerminalView {
             cx.open_url(&link);
             return;
         }
-        let pwd = String::from_utf8_lossy(self.terminal.screen().vt.pwd().unwrap_or_default()).into_owned();
-        let pwd = pwd.strip_prefix("file://").map(|uri| uri.find('/').map_or(uri, |slash| &uri[slash..])).unwrap_or(&pwd).to_string();
-        let base = if pwd.is_empty() { PathBuf::from(&self.terminal.cwd) } else { PathBuf::from(pwd) };
-        let path = base.join(&link);
+        let path = cwd_of(&self.terminal).join(&link);
         if path.exists() {
             cx.open_with_system(&path);
         }
@@ -810,9 +808,9 @@ impl Panel for TerminalView {
             Activity::Idle => None,
         };
         let id = &self.terminal.id;
-        let closing = self.terminal.clone();
+        let (closing, hovered) = (self.terminal.clone(), self.terminal.clone());
         let floating = self.terminals.upgrade().is_none_or(|terminals| dock::placement_of(terminals.read(cx).dock.read(cx), PanelId::from(cx.entity_id())).is_none());
-        h_flex()
+        let title = h_flex()
             .id(SharedString::from(format!("tab-{id}")))
             .test_support()
             .gap_1()
@@ -822,7 +820,12 @@ impl Panel for TerminalView {
             .child(arc::icon_button(SharedString::from(format!("close-{id}")), Variant::Ghost, IconName::Close, "Close terminal").on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 close(closing.clone(), floating, window, cx);
-            }))
+            }));
+        // TopLeft: a lone tab's title fills its row, so a centered card would float off the tab.
+        HoverCard::new(SharedString::from(format!("tab-card-{id}")))
+            .anchor(Anchor::TopLeft)
+            .trigger(title)
+            .content(move |_, _, _| div().id(SharedString::from(format!("tab-card-body-{}", hovered.id))).test_support().max_w(px(360.)).text_sm().child(cwd_of(&hovered).display().to_string()))
     }
 
     /// A new shell and the project's scripts, on the toolbar of the shown terminal.
@@ -1306,6 +1309,13 @@ fn script_command(script: &Script) -> Vec<String> {
     vec![shell, "-lc".into(), script.command.clone()]
 }
 
+/// The shell's working directory as it last reported it (OSC 7), else the one it started in.
+fn cwd_of(terminal: &Terminal) -> PathBuf {
+    let pwd = String::from_utf8_lossy(terminal.screen().vt.pwd().unwrap_or_default()).into_owned();
+    let pwd = pwd.strip_prefix("file://").map(|uri| uri.find('/').map_or(uri, |slash| &uri[slash..])).unwrap_or(&pwd).to_string();
+    if pwd.is_empty() { PathBuf::from(&terminal.cwd) } else { PathBuf::from(pwd) }
+}
+
 /// The URL or path under column `col` of `line`, with a trailing `:line:col` and punctuation dropped.
 pub fn link_at(line: &str, col: usize) -> Option<String> {
     let chars: Vec<char> = line.chars().collect();
@@ -1637,6 +1647,33 @@ mod tests {
         assert!(one.text().contains("first") && two.text().contains("second"), "a tab lost its output");
         one.remove(true);
         two.remove(true);
+    }
+
+    #[gpui_kit::test]
+    fn hovering_a_terminal_tab_shows_its_working_directory(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let cwd = std::env::temp_dir().join(format!("ade-tab-card-{}", std::process::id())).to_string_lossy().into_owned();
+        std::fs::create_dir_all(&cwd).unwrap();
+        let (terminals, _, window) = terminals_in(&cwd, &std::env::temp_dir(), cx);
+        cx.update_window(window, |_, window, cx| terminals.update(cx, |terminals, cx| terminals.start("card", Some(vec!["cat".to_string()]), window, cx))).unwrap();
+        let terminal = terminal::in_dir(&cwd).into_iter().find(|terminal| terminal.name == "card").unwrap();
+        assert_eq!(super::cwd_of(&terminal), Path::new(&cwd), "a shell that reported no folder is in the one it started in");
+        terminal.ingest(b"\x1b]7;file://host/tmp/elsewhere\x07");
+        assert_eq!(super::cwd_of(&terminal), Path::new("/tmp/elsewhere"));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.hover(format!("tab-{}", terminal.id), cx);
+        })
+        .unwrap();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find(format!("tab-card-body-{}", terminal.id)).is_some(), "no card over the tab");
+        })
+        .unwrap();
+        terminal.remove(true);
     }
 
     /// #338: the close button of a tab whose process runs asks first, and Cancel keeps both; an exited one closes at once.

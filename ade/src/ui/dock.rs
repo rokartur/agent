@@ -27,12 +27,20 @@ pub struct Tab {
     view: AnyView,
     active: bool,
     focus: FocusHandle,
+    /// Wraps the title, in a hover card for the chat's.
+    card: Option<Box<Wrap>>,
 }
+
+type Wrap = dyn Fn(AnyElement, &App) -> AnyElement;
 
 impl Tab {
     pub fn new(name: &'static str, view: impl Into<AnyView>, cx: &mut App) -> Entity<Tab> {
         let view = view.into();
-        cx.new(|cx| Tab { name, view, active: false, focus: cx.focus_handle() })
+        cx.new(|cx| Tab { name, view, active: false, focus: cx.focus_handle(), card: None })
+    }
+
+    pub fn set_card(&mut self, card: impl Fn(AnyElement, &App) -> AnyElement + 'static) {
+        self.card = Some(Box::new(card));
     }
 
     pub fn set_view(&mut self, view: impl Into<AnyView>, cx: &mut Context<Tab>) {
@@ -65,8 +73,12 @@ impl BasePanel for Tab {
 }
 
 impl Panel for Tab {
-    fn title(&mut self, _: &mut Window, _: &mut Context<Tab>) -> impl IntoElement {
-        self.name
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Tab>) -> impl IntoElement {
+        let title = self.name.into_any_element();
+        match &self.card {
+            Some(card) => card(title, cx),
+            None => title,
+        }
     }
 
     fn inner_padding(&self, _: &App) -> bool {
