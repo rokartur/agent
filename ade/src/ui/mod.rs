@@ -4,6 +4,7 @@ pub mod diff;
 pub mod files;
 pub mod ghostty;
 pub mod icons;
+pub mod model_picker;
 pub mod projects;
 pub mod sidebar;
 pub mod term;
