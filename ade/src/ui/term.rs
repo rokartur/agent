@@ -43,7 +43,7 @@ const ECHO_WAIT: Duration = Duration::from_millis(2);
 const DRAWER_HEIGHT: Pixels = px(280.);
 const FONT_SIZE: f32 = 13.;
 
-actions!(terminal, [CopySelection, PasteClipboard, SelectAll, Find, FindPrevious, CloseFind, PageUp, PageDown, ScrollTop, ScrollBottom, SendTab, SendBackTab, ToggleTerminal]);
+actions!(terminal, [CopySelection, PasteClipboard, SelectAll, Find, FindPrevious, CloseFind, PageUp, PageDown, ScrollTop, ScrollBottom, SendTab, SendBackTab, ToggleTerminal, FloatTerminal]);
 
 /// Starts the terminal module under `root`; its keys are in `keys::COMMANDS`.
 pub fn init(root: &Path) {
@@ -811,6 +811,7 @@ impl Panel for TerminalView {
         };
         let id = &self.terminal.id;
         let closing = self.terminal.clone();
+        let floating = self.terminals.upgrade().is_none_or(|terminals| dock::placement_of(terminals.read(cx).dock.read(cx), PanelId::from(cx.entity_id())).is_none());
         h_flex()
             .id(SharedString::from(format!("tab-{id}")))
             .test_support()
@@ -820,7 +821,7 @@ impl Panel for TerminalView {
             .children(dot.map(|color| div().size(px(6.)).rounded_full().bg(color)))
             .child(arc::icon_button(SharedString::from(format!("close-{id}")), Variant::Ghost, IconName::Close, "Close terminal").on_click(move |_, window, cx| {
                 cx.stop_propagation();
-                close(closing.clone(), window, cx);
+                close(closing.clone(), floating, window, cx);
             }))
     }
 
@@ -940,6 +941,16 @@ impl Terminals {
         }
     }
 
+    /// Moves the shown terminal to a window of its own, opening a shell first when the worktree has none.
+    pub fn float(&mut self, window: &mut Window, cx: &mut Context<Terminals>) {
+        if self.views.is_empty() {
+            self.new_shell(window, cx);
+        }
+        if let Some(view) = self.active_view().cloned() {
+            pop_out(&self.dock, view, window, cx);
+        }
+    }
+
     fn active_view(&self) -> Option<&Entity<TerminalView>> {
         self.views.get(self.active.as_ref()?)
     }
@@ -1043,20 +1054,32 @@ impl Terminals {
     }
 }
 
-/// Closes a terminal; one whose process still runs asks first.
-fn close(terminal: Arc<Terminal>, window: &mut Window, cx: &mut App) {
-    if terminal.exit_status().is_some() {
+/// Closes a terminal; one whose process still runs asks first. A floating terminal's window closes with it.
+fn close(terminal: Arc<Terminal>, floating: bool, window: &mut Window, cx: &mut App) {
+    let remove = move |terminal: &Terminal, window: &mut Window| {
         terminal.remove(true);
+        if floating {
+            window.remove_window();
+        }
+    };
+    if terminal.exit_status().is_some() {
+        remove(&terminal, window);
         return;
     }
     let title = tab_title(&terminal);
     window.open_alert_dialog(cx, move |alert, _, _| {
         let terminal = terminal.clone();
-        alert.title(format!("Close \"{title}\"?")).description("The process in this terminal stops and its scrollback is deleted.").ok_text("Close").show_cancel(true).on_ok(move |_, _, _| {
-            terminal.remove(true);
+        alert.title(format!("Close \"{title}\"?")).description("The process in this terminal stops and its scrollback is deleted.").ok_text("Close").show_cancel(true).on_ok(move |_, window, _| {
+            remove(&terminal, window);
             true
         })
     });
+}
+
+/// Moves the terminal of `view` out of `main` into a window of its own.
+pub fn pop_out(main: &Entity<DockArea>, view: Entity<TerminalView>, window: &mut Window, cx: &mut App) {
+    let title = view.read(cx).title.clone().into();
+    dock::pop_out(main, view, title, window, cx);
 }
 
 /// Deferred: the terminals are made before the window's root, which shows notifications.

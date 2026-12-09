@@ -44,7 +44,7 @@ use crate::ui::palette::{ChangeSetting, CommandPalette, Dismissed, JumpPalette, 
 use crate::ui::projects::{ProjectsEvent, ProjectsPage};
 use crate::ui::settings::{SettingsEvent, SettingsPage};
 use crate::ui::sidebar::{Sidebar, SidebarEvent};
-use crate::ui::term::{Terminals, ToggleTerminal};
+use crate::ui::term::{FloatTerminal, TerminalView, Terminals, ToggleTerminal};
 use crate::ui::thread::{FindInThread, OpenDiff, ThreadEvent, ThreadView};
 use crate::ui::workspace::WorkspacePickers;
 
@@ -82,7 +82,8 @@ actions!(
         PreviousRecentTab,
         FocusNextPane,
         FocusPreviousPane,
-        ShowActivity
+        ShowActivity,
+        PopOutTab
     ]
 );
 
@@ -893,6 +894,18 @@ impl Ade {
         }
     }
 
+    /// Moves the focused tab, or the chat when focus is outside the dock, to a window of its own.
+    fn pop_out_tab(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        let panel = dock::focused(&self.dock, window, cx).unwrap_or(PanelId::from(self.chat_tab.entity_id()));
+        let Some(view) = self.dock.read(cx).panel(panel).map(|panel| panel.view()) else { return };
+        if let Ok(terminal) = view.clone().downcast::<TerminalView>() {
+            return ui::term::pop_out(&self.dock, terminal, window, cx);
+        }
+        let tab = view.downcast::<Tab>().expect("a dock tab is a Tab or a TerminalView");
+        let title = gpui_kit::component::dock::BasePanel::panel_name(tab.read(cx)).into();
+        dock::pop_out(&self.dock, tab, title, window, cx);
+    }
+
     /// The settings as one menu: how Enter sends, resume on start, when an idle agent is released, and the skills
     /// the composer offers.
     fn settings_menu(&self, cx: &mut Context<Ade>) -> impl IntoElement + use<> {
@@ -1290,6 +1303,8 @@ impl Render for Ade {
                 this.diff.update(cx, |diff, cx| diff.show_file(&action.path, cx));
             }))
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| this.terminals.update(cx, |terminals, cx| terminals.toggle(window, cx))))
+            .on_action(cx.listener(|this, _: &FloatTerminal, window, cx| this.terminals.update(cx, |terminals, cx| terminals.float(window, cx))))
+            .on_action(cx.listener(|this, _: &PopOutTab, window, cx| this.pop_out_tab(window, cx)))
             .on_action(cx.listener(|this, _: &PickAgent, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("agent", window, cx))))
             .on_action(cx.listener(|this, _: &PickModel, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("model", window, cx))))
             .on_action(cx.listener(|this, _: &PickEffort, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("thought_level", window, cx))))
@@ -1605,7 +1620,6 @@ fn main() {
         }
         ui::term::init(&root);
         bind_keys(&keys::read(&root), cx);
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
         let options = WindowOptions {
             // 14 + a 16 pt button + 14 centers the traffic lights in the 44 pt title bar.
             titlebar: Some(TitlebarOptions { title: Some("Agent".into()), traffic_light_position: Some(point(px(14.), px(14.))), ..TitleBar::title_bar_options() }),
@@ -1616,6 +1630,14 @@ fn main() {
             ..TitleBar::window_options()
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
+            // A pop-out window closes on its own; the main one quits.
+            let main = window.window_handle().window_id();
+            cx.on_window_closed(move |cx, closed| {
+                if closed == main {
+                    cx.quit();
+                }
+            })
+            .detach();
             ui::theme::install(window, cx);
             let ade = cx.new(|cx| Ade::new(store, meta, warm, bench, window, cx));
             ade.update(cx, |ade, cx| {
@@ -3219,6 +3241,62 @@ exit 1
         });
         cx.update_window(second.into(), |_, window, cx| window.render_frame(cx)).unwrap();
         assert_eq!(restored.unwrap().read_with(cx, |ade, cx| ade.dock.read(cx).dump(cx)), saved);
+    }
+
+    #[gpui_kit::test]
+    fn a_popped_out_chat_comes_back_to_the_main_window_with_its_draft_when_its_window_closes(cx: &mut TestAppContext) {
+        let (_, ade, window) = open_ade("ade-m7-pop-out", cx);
+        let chat = cx.read(|cx| PanelId::from(ade.read(cx).chat_tab.entity_id()));
+        let in_main = |cx: &mut TestAppContext| cx.read(|cx| crate::ui::dock::placement_of(ade.read(cx).dock.read(cx), chat));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let input = ade.read(cx).composer.read(cx).input.clone();
+            input.update(cx, |input, cx| input.set_value("half a thought", window, cx));
+            window.dispatch_action(Box::new(super::PopOutTab), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(in_main(cx), None, "the chat stayed in the main window");
+        let popped = cx.windows().into_iter().find(|handle| *handle != window).expect("no pop-out window opened");
+        cx.update_window(popped, |_, window, cx| window.render_frame(cx)).unwrap();
+
+        assert!(gpui_kit::VisualTestContext::from_window(popped, cx).simulate_close(), "the pop-out window refused to close");
+        cx.run_until_parked();
+        assert_eq!(in_main(cx), Some(DockPlacement::Center));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(ade.read(cx).composer.read(cx).input.read(cx).value().as_ref(), "half a thought");
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_layout_saved_while_the_chat_is_popped_out_has_the_chat_in_the_center_after_a_restart(cx: &mut TestAppContext) {
+        let (store, _, window) = open_ade("ade-m7-pop-out-layout", cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.dispatch_action(Box::new(super::PopOutTab), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        fn names(panel: &gpui_kit::component::dock::PanelState) -> Vec<String> {
+            std::iter::once(panel.panel_name.clone()).chain(panel.children.iter().flat_map(names)).collect()
+        }
+        let saved = store.borrow().layout().expect("no layout saved");
+        assert!(!names(&saved.center).iter().any(|name| name == crate::ui::dock::CHAT), "the popped-out chat is in the saved layout");
+
+        let root = store.borrow().root.clone();
+        let reopened = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta("/", vec!["/nonexistent/agent".into()]);
+        let mut restored = None;
+        let second = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(reopened.clone(), meta, false, None, window, cx));
+            restored = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        cx.update_window(second.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        let chat = restored.unwrap().read_with(cx, |ade, cx| crate::ui::dock::placement_of(ade.dock.read(cx), PanelId::from(ade.chat_tab.entity_id())));
+        assert_eq!(chat, Some(DockPlacement::Center));
     }
 
     #[gpui_kit::test]
