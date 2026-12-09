@@ -30,6 +30,7 @@ use serde_json::{Map, Value, json};
 use crate::event::{Choice, ConfigOption, Event, Tokens};
 use crate::session::{Queued, Session, default_command, image_mime};
 use crate::ui::arc::{self, CONTROL, CONTROL_SMALL, MENU_ROW, TEXT, Tone, Variant};
+use crate::ui::model_picker::{self, ModelPicker, Picked};
 
 /// How many matches the `@` and `/` menu shows.
 const MENU_ROWS: usize = 8;
@@ -69,7 +70,9 @@ pub struct Composer {
     pub input: Entity<TextareaState>,
     attachments: Vec<String>,
     agents: Entity<SelectState<SearchableVec<Pick>>>,
+    /// Pickers for the options but the model and the effort, which the model menu sets.
     pickers: Vec<(ConfigOption, Entity<SelectState<SearchableVec<Pick>>>)>,
+    pub(crate) models: Entity<ModelPicker>,
     files: Option<Vec<String>>,
     loading_files: bool,
     menu: Option<Menu>,
@@ -187,21 +190,25 @@ impl Pick {
         h_flex().py_1().gap_2p5().items_start().children(self.icon.map(|icon| div().pt_0p5().child(Icon::empty().path(icon).size_4()))).child(text).into_any_element()
     }
 
-    /// A mode picker choice; the names, lines and icons of the modes ADE knows, the agent's own for the rest.
     fn mode(choice: &Choice) -> Pick {
-        let known = match choice.value.as_str() {
-            "ask" | "default" => Some(("Supervised", "Ask before commands and file changes.", "icons/mode-supervised.svg")),
-            "acceptEdits" | "accept-edits" => Some(("Auto-accept edits", "Apply edits, ask before other actions.", "icons/mode-accept-edits.svg")),
-            "auto" => Some(("Auto", "A reviewer approves safe actions; risky ones ask.", "icons/mode-auto.svg")),
-            "full-access" | "bypassPermissions" => Some(("Full access", "Run commands and edits without asking.", "icons/mode-full-access.svg")),
-            "plan" => Some(("Plan mode", "Explore and propose a plan before changing anything.", "icons/mode-plan.svg")),
-            _ => None,
-        };
-        let (name, description, icon) = match known {
-            Some((name, description, icon)) => (SharedString::new_static(name), Some(SharedString::new_static(description)), Some(icon)),
-            None => (choice.name.clone().into(), Some(choice.description.clone().into()).filter(|line: &SharedString| !line.is_empty()), None),
-        };
+        let (name, description, icon) = mode_text(choice);
         Pick { value: choice.value.clone(), name, icon, description }
+    }
+}
+
+/// A mode's name, line under it and icon: ADE's own for the modes it knows, the agent's for the rest.
+pub(crate) fn mode_text(choice: &Choice) -> (SharedString, Option<SharedString>, Option<&'static str>) {
+    let known = match choice.value.as_str() {
+        "ask" | "default" => Some(("Supervised", "Ask before commands and file changes.", "icons/mode-supervised.svg")),
+        "acceptEdits" | "accept-edits" => Some(("Auto-accept edits", "Apply edits, ask before other actions.", "icons/mode-accept-edits.svg")),
+        "auto" => Some(("Auto", "A reviewer approves safe actions; risky ones ask.", "icons/mode-auto.svg")),
+        "full-access" | "bypassPermissions" => Some(("Full access", "Run commands and edits without asking.", "icons/mode-full-access.svg")),
+        "plan" => Some(("Plan mode", "Explore and propose a plan before changing anything.", "icons/mode-plan.svg")),
+        _ => None,
+    };
+    match known {
+        Some((name, description, icon)) => (SharedString::new_static(name), Some(SharedString::new_static(description)), Some(icon)),
+        None => (choice.name.clone().into(), Some(choice.description.clone().into()).filter(|line: &SharedString| !line.is_empty()), None),
     }
 }
 
@@ -237,7 +244,9 @@ impl Composer {
         let agents = cx.new(|cx| SelectState::new(SearchableVec::new(agents), selected, window, cx));
         let dictation = Rc::new(Remembered::new(SystemRecognizer::new()));
         let speech = cx.new(|cx| SpeechState::new(cx).recognizer(dictation.clone()));
+        let models = cx.new(|cx| ModelPicker::new(window, cx));
         let subscriptions = vec![
+            cx.subscribe_in(&models, window, Composer::on_pick),
             cx.subscribe_in(&input, window, Composer::on_input),
             cx.subscribe(&agents, |_, _, event: &SelectEvent<SearchableVec<Pick>>, cx| {
                 if let SelectEvent::Confirm(Some(command)) = event {
@@ -256,6 +265,7 @@ impl Composer {
             attachments: Vec::new(),
             agents,
             pickers: Vec::new(),
+            models,
             files: None,
             loading_files: false,
             menu: None,
@@ -284,10 +294,14 @@ impl Composer {
         if !running.is_empty() && self.versions.as_ref().is_none_or(|(checked, _)| *checked != running) {
             self.check_version(running, cx);
         }
+        let in_menu = config.iter().filter(|option| model_picker::CATEGORIES.contains(&option.category.as_str())).cloned().collect();
+        self.models.update(cx, |models, cx| models.set_options(in_menu, cx));
+        // The mode is in the menu and also under the box, as in T3 Code.
+        let own: Vec<ConfigOption> = config.into_iter().filter(|option| !matches!(option.category.as_str(), "model" | "thought_level")).collect();
         let shown: Vec<&ConfigOption> = self.pickers.iter().map(|(option, _)| option).collect();
-        let rebuilt = shown != config.iter().collect::<Vec<_>>();
+        let rebuilt = shown != own.iter().collect::<Vec<_>>();
         if rebuilt {
-            self.pickers = config.into_iter().map(|option| self.picker(option, window, cx)).collect();
+            self.pickers = own.into_iter().map(|option| self.picker(option, window, cx)).collect();
         }
         let drawn = Drawn::of(self.session.read(cx), open.clone());
         match open {
@@ -311,33 +325,40 @@ impl Composer {
             .iter()
             .map(|choice| match option.category.as_str() {
                 "mode" => Pick::mode(choice),
-                "model" => Pick { value: choice.value.clone(), name: choice.name.clone().into(), icon: model_mark(&choice.name, &choice.value), description: None },
                 _ => Pick { value: choice.value.clone(), name: choice.name.clone().into(), icon: None, description: None },
             })
             .collect();
         let selected = picks.iter().position(|pick| pick.value == option.current).map(|row| IndexPath::default().row(row));
         let state = cx.new(|cx| SelectState::new(SearchableVec::new(picks), selected, window, cx).searchable(option.choices.len() > 8));
         let picked = option.clone();
-        cx.subscribe_in(&state, window, move |this, state, event: &SelectEvent<SearchableVec<Pick>>, window, cx| {
-            let SelectEvent::Confirm(Some(value)) = event else { return };
-            if !(window.modifiers().shift && picked.category == "model") {
-                return this.session.update(cx, |session, cx| session.set_option(&picked.id, value.clone(), cx));
-            }
-            let input = this.input.read(cx);
-            let text = without_model_chips(&input.value(), input.tokens()).trim().to_string();
-            let current = this.session.read(cx).config.iter().find(|option| option.id == picked.id).map_or(picked.current.clone(), |option| option.current.clone());
-            state.update(cx, |state, cx| state.set_selected_value(&current, window, cx));
-            if !text.is_empty() {
-                let prompt = Queued { text, attachments: this.attachments.clone() };
-                cx.emit(ComposerEvent::SendToModel { option: picked.clone(), value: value.clone(), prompt });
+        cx.subscribe(&state, move |this, _, event: &SelectEvent<SearchableVec<Pick>>, cx| {
+            if let SelectEvent::Confirm(Some(value)) = event {
+                this.session.update(cx, |session, cx| session.set_option(&picked.id, value.clone(), cx));
             }
         })
         .detach();
         (option, state)
     }
 
-    /// Focuses the picker of the ACP category `category`, or the agent picker for `agent`.
+    /// Sets the option picked in the model menu; a shift-click on a model sends the draft to a new session on it instead.
+    fn on_pick(&mut self, _: &Entity<ModelPicker>, picked: &Picked, window: &mut Window, cx: &mut Context<Composer>) {
+        let Picked { option, value } = picked;
+        if !(window.modifiers().shift && option.category == "model") {
+            return self.session.update(cx, |session, cx| session.set_option(&option.id, value.clone(), cx));
+        }
+        let input = self.input.read(cx);
+        let text = without_model_chips(&input.value(), input.tokens()).trim().to_string();
+        if !text.is_empty() {
+            let prompt = Queued { text, attachments: self.attachments.clone() };
+            cx.emit(ComposerEvent::SendToModel { option: option.clone(), value: value.clone(), prompt });
+        }
+    }
+
+    /// Focuses the picker of the ACP category `category`, or the agent picker for `agent`; the model and the effort open the model menu.
     pub fn focus_picker(&self, category: &str, window: &mut Window, cx: &mut Context<Composer>) {
+        if matches!(category, "model" | "thought_level") {
+            return self.models.update(cx, |models, cx| models.show(window, cx));
+        }
         let picker = if category == "agent" { Some(&self.agents) } else { self.pickers.iter().find(|(option, _)| option.category == category).map(|(_, state)| state) };
         if let Some(picker) = picker {
             picker.update(cx, |picker, cx| picker.focus(window, cx));
@@ -878,20 +899,18 @@ impl Render for Composer {
         let narrow = self.width.get() < px(NARROW);
         let pickers: Vec<(String, String, String, PickerState)> = self.pickers.iter().map(|(option, state)| (option.id.clone(), option.name.clone(), option.category.clone(), state.clone())).collect();
         let agents = self.agents.clone();
-        // As T3 Code lays them out: model and effort in the box by the send button; under it the agent left, mode right.
+        let models = self.models.clone();
+        // As T3 Code lays them out: the model menu in the box by the send button; under it the agent left, mode right.
         let controls = move |width: Length| {
             // Select fills its parent's height and draws its field at the top, so a row taller than the field misaligns it.
             let agent = div().h_6().child(Select::new(&agents).id("picker-agent").small().w(width).menu_width(px(240.)).appearance(false).disabled(agent_fixed).placeholder("Agent"));
-            let mut inside = Vec::new();
+            let inside = models.clone();
             let mut under = Vec::new();
             for (id, name, category, state) in &pickers {
                 // A mode's menu row carries a line of description; the kit's rows do not wrap, so the menu fits the longest.
                 let menu_width = if category == "mode" { px(380.) } else { px(240.) };
-                let select = Select::new(state).id(SharedString::from(format!("picker-{id}"))).small().w(width).menu_width(menu_width).appearance(false);
-                // Next to the model the effort reads without its name, as T3 Code's "Opus Medium".
-                let select = if category == "thought_level" { select } else { select.title_prefix(format!("{name}: ")) };
-                let select = div().h_6().child(select);
-                if matches!(category.as_str(), "model" | "thought_level") { inside.push(select) } else { under.push(select) }
+                let select = Select::new(state).id(SharedString::from(format!("picker-{id}"))).small().w(width).menu_width(menu_width).appearance(false).title_prefix(format!("{name}: "));
+                under.push(div().h_6().child(select));
             }
             (agent, inside, under)
         };
@@ -918,7 +937,7 @@ impl Render for Composer {
             .child(measure)
             .child(arc::icon_button("attach", Variant::Ghost, IconName::Plus, "Attach files").rounded_full().on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))))
             .child(div().flex_1())
-            .when(!narrow, |this| this.children(inside))
+            .when(!narrow, |this| this.child(inside))
             .child(SpeechButton::new(&self.speech).rounded_full().size(CONTROL_SMALL))
             .child(send_menu)
             .child(action);
@@ -934,7 +953,7 @@ impl Render for Composer {
                 let trigger = arc::icon_button("options", Variant::Ghost, IconName::Settings2, "Agent, model and mode").rounded_full();
                 this.child(Popover::new("folded-pickers").anchor(Anchor::BottomLeft).trigger(trigger).content(move |_, _, _| {
                     let (agent, inside, under) = controls(px(220.).into());
-                    v_flex().gap_1().child(agent).children(inside).children(under)
+                    v_flex().gap_1().child(agent).child(inside).children(under)
                 }))
                 .child(div().flex_1())
             })
@@ -1109,7 +1128,7 @@ fn menu_label(name: &str, command: &crate::event::Command) -> String {
 }
 
 /// The version in `agent --version` output such as `agent 0.1.121`: its last word, when that starts with a digit.
-fn model_mark(name: &str, value: &str) -> Option<&'static str> {
+pub(crate) fn model_mark(name: &str, value: &str) -> Option<&'static str> {
     let text = format!("{name} {value}").to_lowercase();
     let words: Vec<&str> = text.split(|c: char| !c.is_ascii_alphanumeric()).collect();
     MODEL_MARKS.iter().find(|(names, _)| names.iter().any(|mark| words.iter().any(|word| word.starts_with(mark)))).map(|(_, icon)| *icon)
@@ -1317,7 +1336,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod gui_tests {
+pub(crate) mod gui_tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, px, size};
 
@@ -1333,7 +1352,7 @@ mod gui_tests {
     use crate::store::Store;
 
     /// A composer `width` wide on a session holding `events`, whose agent command does not exist.
-    fn open(cx: &mut TestAppContext, name: &str, width: f32, events: Vec<Event>) -> (AnyWindowHandle, Entity<Composer>, Entity<Session>) {
+    pub(crate) fn open(cx: &mut TestAppContext, name: &str, width: f32, events: Vec<Event>) -> (AnyWindowHandle, Entity<Composer>, Entity<Session>) {
         open_with(cx, name, width, events, |_| {})
     }
 
