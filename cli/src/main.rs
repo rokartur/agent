@@ -311,6 +311,9 @@ fn main() {
         // SAFETY: no other thread runs yet.
         unsafe { std::env::set_var("HOME", home) };
     }
+    // ureq 3.6 defaults to aws-lc-rs; ring keeps the C build and 0.8 MB out of the binary. rustls 0.23.48 deprecates it for lacking post-quantum key exchange.
+    #[allow(deprecated)]
+    rustls::crypto::ring::default_provider().install_default().expect("no crypto provider is installed yet");
     process::exit_on_signal(clean_up_on_signal);
     // An earlier agent with this pid that crashed left files that the spill and bg log `create_new` would refuse.
     tools::remove_spills();
