@@ -192,6 +192,27 @@ pub struct Settings {
     pub scripts: Scripts,
     #[serde(default)]
     pub worktree: WorktreeDefaults,
+    #[serde(default)]
+    pub notifications: Notifications,
+}
+
+/// System notifications per category, each with its sound, and the projects that post none. Flat keys: a nested
+/// category object would lose its sound's default when a layer sets only its switch.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Notifications {
+    pub finished: bool,
+    pub needs_you: bool,
+    /// A system sound's name (`Glass`) or a sound file's path; empty plays none.
+    pub finished_sound: String,
+    pub needs_you_sound: String,
+    pub muted_projects: Vec<String>,
+}
+
+impl Default for Notifications {
+    fn default() -> Notifications {
+        Notifications { finished: true, needs_you: true, finished_sound: "Glass".into(), needs_you_sound: "Funk".into(), muted_projects: Vec::new() }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
