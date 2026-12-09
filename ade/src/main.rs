@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::{ResizeHandleRenderer, ResizeHandleState, Transition, transition};
-use gpui_kit::component::dock::{DockArea, DockPlacement, PanelId};
+use gpui_kit::component::dock::{DockArea, DockEvent, DockPlacement, PanelId};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
@@ -150,6 +150,7 @@ struct Ade {
     /// The shown session's thread, composer and title.
     _shown: Vec<Subscription>,
     _sidebar: Subscription,
+    _layout_changes: Subscription,
 }
 
 impl Ade {
@@ -176,6 +177,18 @@ impl Ade {
         let dock = dock::area(chat_tab.clone(), diff_tab.clone(), files_tab.clone(), window, cx);
         let root = store.borrow().root.clone();
         let terminals = cx.new(|cx| Terminals::new(session.read(cx).meta.cwd.clone(), &root, dock.clone(), window, cx));
+        if let Some(layout) = store.borrow().layout() {
+            terminals.update(cx, |terminals, cx| terminals.restore(layout, [&chat_tab, &diff_tab, &files_tab], window, cx));
+        }
+        // After the restore: the layouts built on the way there would replace the saved one.
+        let layout_changes = cx.subscribe(&dock, |ade, dock, event, cx| {
+            if matches!(event, DockEvent::LayoutChanged) {
+                let layout = dock.read(cx).dump(cx);
+                if let Err(error) = ade.store.borrow_mut().save_layout(layout) {
+                    eprintln!("ade: {error}");
+                }
+            }
+        });
         let title = ui::sidebar::title(&session.read(cx).meta).into();
         let settings = session.read(cx).settings();
         let project = session.read(cx).meta.project().to_string();
@@ -219,6 +232,7 @@ impl Ade {
             badge: 0,
             _shown: shown,
             _sidebar: sidebar_events,
+            _layout_changes: layout_changes,
         };
         ade.on_shown(window, cx);
         let (handle, this) = (window.window_handle(), cx.weak_entity());
@@ -3036,6 +3050,40 @@ exit 1
         let (done, after) = shown(cx);
         assert_eq!(done, idle);
         assert_eq!(super::announcement(during, after), Some("Agent done"));
+    }
+
+    #[gpui_kit::test]
+    fn a_split_layout_comes_back_in_a_window_opened_on_the_same_store(cx: &mut TestAppContext) {
+        let (store, ade, window) = open_ade("ade-m7-layout", cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let dock = ade.read(cx).dock.clone();
+            let chat = dock.read(cx).layout(DockPlacement::Center).unwrap().panels().next().unwrap();
+            for (tab, side) in [(ade.read(cx).files_tab.entity_id(), gpui_kit::base::Placement::Right), (ade.read(cx).diff_tab.entity_id(), gpui_kit::base::Placement::Bottom)] {
+                let group = crate::ui::dock::group_of(dock.read(cx), chat).unwrap();
+                let target = gpui_kit::component::dock::InsertTarget::Split { node: group, placement: side, size: None };
+                dock.update(cx, |dock, cx| dock.move_panel(PanelId::from(tab), target, window, cx));
+            }
+            window.render_frame(cx);
+        })
+        .unwrap();
+        let saved = ade.read_with(cx, |ade, cx| ade.dock.read(cx).dump(cx));
+        assert_eq!(store.borrow().layout().as_ref(), Some(&saved), "the split was not written to the index");
+        fn splits(panel: &gpui_kit::component::dock::PanelState) -> usize {
+            usize::from(panel.info.axis().is_some()) + panel.children.iter().map(splits).sum::<usize>()
+        }
+        assert_eq!(splits(&saved.center), 2, "{:?}", saved.center);
+        let root = store.borrow().root.clone();
+        let reopened = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta("/", vec!["/nonexistent/agent".into()]);
+        let mut restored = None;
+        let second = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(reopened.clone(), meta, false, None, window, cx));
+            restored = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        cx.update_window(second.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        assert_eq!(restored.unwrap().read_with(cx, |ade, cx| ade.dock.read(cx).dump(cx)), saved);
     }
 
     #[gpui_kit::test]

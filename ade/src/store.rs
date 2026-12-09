@@ -12,6 +12,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use gpui_kit::component::dock::DockAreaState;
+
 use crate::event::{Event, Record};
 
 pub struct Log {
@@ -431,10 +433,28 @@ pub struct Project {
     pub settings: Value,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LayoutKind {
+    Layout,
+}
+
+/// The window's panes, splits and shown tabs: one record, the last one wins.
+#[derive(Serialize, Deserialize)]
+struct Layout {
+    kind: LayoutKind,
+    /// Written as `null`, which fails `SessionMeta::id`: builds before this record keep it unread instead of listing
+    /// it as a session with no id.
+    #[serde(skip_deserializing)]
+    id: (),
+    dock: DockAreaState,
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum IndexRecord {
     Project(Project),
+    Layout(Box<Layout>),
     Session(SessionMeta),
 }
 
@@ -445,6 +465,7 @@ pub struct Store {
     index: Log,
     sessions: Vec<SessionMeta>,
     projects: Vec<Project>,
+    layout: Option<DockAreaState>,
     written: usize,
     /// Settings errors already printed, so a broken file is reported once, not on every lookup.
     reported: RefCell<HashSet<String>>,
@@ -460,6 +481,7 @@ impl Store {
         let (index, records) = Log::open::<IndexRecord>(&root.join("index.log"))?;
         let written = records.len();
         let (mut sessions, mut projects): (Vec<SessionMeta>, Vec<Project>) = (Vec::new(), Vec::new());
+        let mut layout = None;
         for record in records {
             match record {
                 IndexRecord::Session(record) => match sessions.iter_mut().find(|session| session.id == record.id) {
@@ -470,6 +492,7 @@ impl Store {
                     Some(project) => *project = record,
                     None => projects.push(record),
                 },
+                IndexRecord::Layout(record) => layout = Some(record.dock),
             }
         }
         let path = root.join("settings.json");
@@ -478,7 +501,7 @@ impl Store {
         if drop_m2_defaults(&mut user) {
             write_json(&path, &user)?;
         }
-        Ok(Store { root: root.to_path_buf(), user, index, sessions, projects, written, reported: RefCell::default(), running: HashSet::new(), caffeinate: None })
+        Ok(Store { root: root.to_path_buf(), user, index, sessions, projects, layout, written, reported: RefCell::default(), running: HashSet::new(), caffeinate: None })
     }
 
     /// The settings in effect for `project`, or for the device when None. A broken `agent.json` or project override
@@ -581,8 +604,27 @@ impl Store {
         self.compact_when_grown()
     }
 
+    pub fn layout(&self) -> Option<DockAreaState> {
+        self.layout.clone()
+    }
+
+    /// Writes the layout when it differs from the last one written.
+    pub fn save_layout(&mut self, dock: DockAreaState) -> Result<(), String> {
+        if self.layout.as_ref() == Some(&dock) {
+            return Ok(());
+        }
+        self.index.append(&[Layout { kind: LayoutKind::Layout, id: (), dock: dock.clone() }])?;
+        self.written += 1;
+        self.layout = Some(dock);
+        self.compact_when_grown()
+    }
+
+    fn live(&self) -> usize {
+        self.sessions.len() + self.projects.len() + usize::from(self.layout.is_some())
+    }
+
     fn compact_when_grown(&mut self) -> Result<(), String> {
-        if self.written > 4 * (self.sessions.len() + self.projects.len()) {
+        if self.written > 4 * self.live() {
             self.compact()?;
         }
         Ok(())
@@ -651,10 +693,13 @@ impl Store {
         log.append_payloads(&self.index.unknown)?;
         log.append(&self.projects)?;
         log.append(&self.sessions)?;
+        if let Some(dock) = &self.layout {
+            log.append(&[Layout { kind: LayoutKind::Layout, id: (), dock: dock.clone() }])?;
+        }
         log.sync()?;
         fs::rename(&temporary, &path).map_err(|error| format!("Cannot replace {}: {error}", path.display()))?;
         self.index = Log::open::<IndexRecord>(&path)?.0;
-        self.written = self.sessions.len() + self.projects.len();
+        self.written = self.live();
         Ok(())
     }
 
@@ -748,6 +793,7 @@ mod tests {
         store.save_project(Project { path: "/code/app".into(), name: "App".into(), ..Project::default() }).unwrap();
         let meta = SessionMeta { id: "fixture".into(), cwd: "/code/app".into(), title: "Fixture".into(), updated: 1, ..SessionMeta::default() };
         store.save_session(meta).unwrap();
+        store.save_layout(DockAreaState::default()).unwrap();
         let (mut log, _) = store.open_session("fixture").unwrap();
         let records: Vec<Record> = EVENT_TYPES.iter().zip(0..).map(|(kind, seq)| Record { seq, at: seq, event: serde_json::from_value(serde_json::json!({"type": kind})).unwrap() }).collect();
         log.append(&records).unwrap();
@@ -870,6 +916,44 @@ mod tests {
         assert!(store.written < 10, "the index was compacted");
         let (_, read) = Log::open::<serde_json::Value>(&dir.join("index.log")).unwrap();
         assert!(read.contains(&future));
+    }
+
+    #[test]
+    fn a_layout_with_two_splits_and_a_focused_tab_comes_back_after_a_reopen() {
+        use gpui_kit::component::dock::{DockPlacement, DockState, PanelInfo, PanelState};
+        use gpui_kit::{Axis, px};
+        let node = |name: &str, info: PanelInfo, children: Vec<PanelState>| PanelState { panel_name: name.into(), children, info };
+        let tab = |name: &str| node(name, PanelInfo::panel(serde_json::Value::Null), Vec::new());
+        let tabs = |active: usize, panels: Vec<PanelState>| node("TabPanel", PanelInfo::tabs(active), panels);
+        let terminal = node("Terminal", PanelInfo::panel(serde_json::json!({"terminal": "0123-shell-1"})), Vec::new());
+        let right = node("StackPanel", PanelInfo::stack(vec![px(300.), px(200.)], Axis::Vertical), vec![tabs(1, vec![tab("Diff"), tab("Files")]), tabs(0, vec![terminal])]);
+        let center = node("StackPanel", PanelInfo::stack(vec![px(700.), px(500.)], Axis::Horizontal), vec![tabs(0, vec![tab("Chat")]), right]);
+        let layout = DockAreaState { version: Some(1), center, bottom_dock: Some(DockState::new(tabs(0, Vec::new()), DockPlacement::Bottom, px(240.), false)), ..DockAreaState::default() };
+        let dir = temp_dir("layout");
+        let mut store = Store::open(&dir).unwrap();
+        store.save_session(SessionMeta { id: "a".into(), ..SessionMeta::default() }).unwrap();
+        store.save_layout(DockAreaState::default()).unwrap();
+        store.save_layout(layout.clone()).unwrap();
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(store.layout(), Some(layout));
+        assert_eq!(store.sessions().len(), 1, "the layout record read as a session");
+    }
+
+    #[test]
+    fn a_layout_record_is_no_session_to_a_build_before_it() {
+        let record = serde_json::to_value(Layout { kind: LayoutKind::Layout, id: (), dock: DockAreaState::default() }).unwrap();
+        assert!(serde_json::from_value::<SessionMeta>(record.clone()).is_err() && serde_json::from_value::<Project>(record).is_err());
+    }
+
+    #[test]
+    fn compaction_keeps_the_layout() {
+        let dir = temp_dir("layout-compact");
+        let mut store = Store::open(&dir).unwrap();
+        for version in 0..10 {
+            store.save_layout(DockAreaState { version: Some(version), ..DockAreaState::default() }).unwrap();
+        }
+        assert!(store.written < 10, "the index was compacted");
+        assert_eq!(Store::open(&dir).unwrap().layout().and_then(|layout| layout.version), Some(9));
     }
 
     #[test]
