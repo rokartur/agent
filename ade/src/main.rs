@@ -784,6 +784,8 @@ impl Ade {
                         .on_click(cx.listener(|this, _, window, cx| this.new_session(window, cx))),
                 )
             })
+            .h(px(44.))
+            .pl(px(86.))
             .pr_2()
     }
 }
@@ -1188,7 +1190,8 @@ fn main() {
         ui::composer::bind_keys(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let options = WindowOptions {
-            titlebar: Some(TitlebarOptions { title: Some("Agent".into()), ..TitleBar::title_bar_options() }),
+            // 14 + a 16 pt button + 14 centers the traffic lights in the 44 pt title bar.
+            titlebar: Some(TitlebarOptions { title: Some("Agent".into()), traffic_light_position: Some(point(px(14.), px(14.))), ..TitleBar::title_bar_options() }),
             // Linux draws its own frame and buttons through TitleBar; macOS and Windows ignore this.
             window_decorations: Some(WindowDecorations::Client),
             // Benches on a chosen display (a 120 Hz virtual one), by its platform id; gpui opens on the primary.
