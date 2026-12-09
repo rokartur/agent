@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod arc;
 pub mod composer;
 pub mod diff;

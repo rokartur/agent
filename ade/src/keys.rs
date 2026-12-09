@@ -10,8 +10,8 @@ use crate::ui::sidebar::{OpenSelected, SelectNext, SelectPrevious};
 use crate::ui::term::{CloseFind, CopySelection, Find, FindPrevious, PageDown, PageUp, PasteClipboard, ScrollBottom, ScrollTop, SelectAll, SendBackTab, SendTab, ToggleTerminal};
 use crate::ui::thread::{FindInThread, ScrollDown, ScrollToBottom, ScrollToTop, ScrollUp};
 use crate::{
-    FocusNextPane, FocusPreviousPane, NewSession, NextTab, OpenSettings, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PreviousRecentTab, PreviousTab, Quit, TogglePanel,
-    ToggleSidebar,
+    FocusNextPane, FocusPreviousPane, NewSession, NextTab, OpenSettings, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PreviousRecentTab, PreviousTab, Quit, ShowActivity,
+    TogglePanel, ToggleSidebar,
 };
 
 /// Under the app's root, `~/.agents/app`.
@@ -44,6 +44,7 @@ pub const COMMANDS: &[Command] = &[
     Command { title: "Toggle panel", key: Some("cmd-alt-b"), context: None, action: || Box::new(TogglePanel) },
     Command { title: "Next tab", key: Some("cmd-shift-]"), context: None, action: || Box::new(NextTab) },
     Command { title: "Previous tab", key: Some("cmd-shift-["), context: None, action: || Box::new(PreviousTab) },
+    Command { title: "Show activity", key: Some("cmd-shift-i"), context: None, action: || Box::new(ShowActivity) },
     Command { title: "Previous recent tab", key: Some("ctrl-tab"), context: None, action: || Box::new(PreviousRecentTab) },
     Command { title: "Find in thread", key: Some("cmd-f"), context: None, action: || Box::new(FindInThread) },
     // F6 walks the panes as in VS Code and Windows; Tab stays with the controls inside a pane.
