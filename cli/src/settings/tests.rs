@@ -263,6 +263,7 @@ fn settings_survive_a_save() {
     settings.scroll_lines = 10;
     settings.menu_rows = 10;
     settings.copy_on_select = false;
+    settings.sessions_sidebar = false;
     settings.update_channel = "pre-release".into();
     settings.prune_sessions = "7d".into();
     settings.mid_turn = "queued".into();
