@@ -2223,11 +2223,6 @@ exit 1
     }
 }
 
-#[allow(dead_code)]
-fn seeded_lint() -> bool {
-    vec![1].len() == 0
-}
-
 #[cfg(test)]
 mod seeded {
     #[test]
