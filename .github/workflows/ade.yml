@@ -61,4 +61,4 @@ jobs:
         run: cargo test --locked
       # Ghostty's sources and Zig caches are half the saved target (about 490 MB); the crate links only ghostty-install.
       - if: steps.cache.outputs.cache-hit != 'true'
-        run: rm -rf target/debug/build/libghostty-vt-sys-*/out/{ghostty-src,zig-cache,zig-global-cache}
+        run: rm -rf target/debug/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}
