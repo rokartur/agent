@@ -688,6 +688,7 @@ impl Render for TerminalView {
         });
         v_flex()
             .id(SharedString::from(format!("terminal-{}", self.terminal.id)))
+            .test_support()
             .size_full()
             .on_action(cx.listener(Self::close_find))
             .on_action(cx.listener(|this, _: &FindPrevious, _, cx| this.step(false, cx)))

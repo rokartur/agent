@@ -113,8 +113,8 @@ pub fn reveal(area: &Entity<DockArea>, panel: PanelId, window: &mut Window, cx: 
     shown
 }
 
-/// Shows the tab `by` steps from the shown one, in the group holding focus or else the one holding `fallback`;
-/// returns the tab shown before and the one shown now.
+/// Shows the tab `by` steps from the shown one, in the group holding focus when it has several tabs, else in the one
+/// holding `fallback`; returns the tab shown before and the one shown now.
 pub fn step(area: &Entity<DockArea>, fallback: PanelId, by: isize, window: &mut Window, cx: &mut App) -> Option<(PanelId, PanelId)> {
     let dock = area.read(cx);
     let focused = PLACEMENTS
@@ -122,7 +122,8 @@ pub fn step(area: &Entity<DockArea>, fallback: PanelId, by: isize, window: &mut 
         .filter_map(|placement| dock.layout(placement))
         .flat_map(|tree| tree.panels().collect::<Vec<_>>())
         .find(|panel| dock.panel(*panel).is_some_and(|view| view.focus_handle(cx).contains_focused(window, cx)));
-    let (panels, active) = tabs_of(dock, focused.unwrap_or(fallback))?;
+    // A lone tab, the chat's most often, has nothing to step to: the keys then step the fallback's group.
+    let (panels, active) = focused.and_then(|panel| tabs_of(dock, panel)).filter(|(panels, _)| panels.len() > 1).or_else(|| tabs_of(dock, fallback))?;
     let next = panels[(active as isize + by).rem_euclid(panels.len() as isize) as usize];
     reveal(area, next, window, cx);
     Some((panels[active], next))
