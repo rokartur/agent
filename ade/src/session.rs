@@ -100,6 +100,30 @@ impl Status {
     }
 }
 
+/// Why a session waits on the user. System notifications, the Dock badge, the bell and the attention pill all read it
+/// through `waiting`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attention {
+    NeedsYou,
+    /// A turn ended while the session was not shown, and it has not been shown since.
+    Finished,
+}
+
+/// Each session that waits on the user, with why, in the index's order. An open session answers from its records, any
+/// other from its index record: only a running agent can wait on a request.
+pub fn waiting(store: &Store, open: &[gpui_kit::Entity<Session>], cx: &gpui_kit::App) -> Vec<(String, Attention)> {
+    let mut waiting = Vec::new();
+    for meta in store.sessions().into_iter().filter(|meta| !meta.archived) {
+        let session = open.iter().map(|session| session.read(cx)).find(|session| session.meta.id == meta.id);
+        if session.is_some_and(|session| session.needs_you().is_some()) {
+            waiting.push((meta.id, Attention::NeedsYou));
+        } else if session.map_or(meta.unread, |session| session.meta.unread) {
+            waiting.push((meta.id, Attention::Finished));
+        }
+    }
+    waiting
+}
+
 impl EventEmitter<Appended> for Session {}
 impl EventEmitter<SetupOutput> for Session {}
 

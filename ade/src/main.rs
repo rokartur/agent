@@ -3,6 +3,7 @@ mod event;
 mod fake;
 mod keys;
 mod link;
+mod notify;
 mod review;
 mod session;
 mod store;
@@ -27,7 +28,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::event::{Event, Record};
-use crate::session::{Appended, Session, Status};
+use crate::session::{Appended, Attention, Session, Status};
 use crate::store::{SessionMeta, Store, ToolCalls};
 use crate::ui::arc::{self, SIDEBAR_WIDTH, TEXT, Variant};
 use crate::ui::composer::{Composer, ComposerEvent};
@@ -116,6 +117,8 @@ struct Ade {
     /// The settings in effect for the shown session's project, read when it is shown and when they change, so a render
     /// never reads `agent.json`.
     settings: store::Settings,
+    /// The Dock badge's count of sessions waiting on the user.
+    badge: usize,
     /// The shown session's thread, composer and title.
     _shown: Vec<Subscription>,
     _sidebar: Subscription,
@@ -168,11 +171,56 @@ impl Ade {
             branch_reads: 0,
             gh: "gh".into(),
             settings,
+            badge: 0,
             _shown: shown,
             _sidebar: sidebar_events,
         };
         ade.on_shown(window, cx);
+        let (handle, this) = (window.window_handle(), cx.weak_entity());
+        cx.on_system_notification_response(move |response, cx| {
+            let _ = handle.update(cx, |_, window, cx| this.update(cx, |ade, cx| ade.jump_to(&response.tag, window, cx)));
+        });
         ade
+    }
+
+    /// A notification's click: the notification kept only the session id, so this shows that session wherever it is now.
+    fn jump_to(&mut self, id: &str, window: &mut Window, cx: &mut Context<Ade>) {
+        window.activate_window();
+        self.projects = None;
+        self.open_id(id, window, cx);
+        cx.notify();
+    }
+
+    /// Posts a notification when a batch makes `session` wait on the user, unless it shows in the active window, and
+    /// counts the badge again when the batch can change what waits.
+    fn on_appended(&mut self, session: Entity<Session>, range: &std::ops::Range<usize>, cx: &mut Context<Ade>) {
+        let records = &session.read(cx).records[range.clone()];
+        let asks = records.iter().any(|record| matches!(record.event, Event::Permission { .. } | Event::Question { .. }));
+        let ended = records.iter().any(|record| matches!(record.event, Event::TurnEnd { .. }));
+        if !asks && !ended && !records.iter().any(|record| matches!(record.event, Event::TurnStart | Event::Answered { .. })) {
+            return;
+        }
+        self.count_badge(cx);
+        let attention = if asks && session.read(cx).needs_you().is_some() {
+            Attention::NeedsYou
+        } else if ended {
+            Attention::Finished
+        } else {
+            return;
+        };
+        if session == self.session && cx.active_window().is_some() {
+            return;
+        }
+        let settings = self.store.borrow().settings(Some(session.read(cx).meta.project()));
+        notify::post(session.read(cx), attention, &settings, cx);
+    }
+
+    fn count_badge(&mut self, cx: &mut Context<Ade>) {
+        let count = session::waiting(&self.store.borrow(), &self.sessions, cx).len();
+        if count != self.badge {
+            self.badge = count;
+            notify::set_badge(count);
+        }
     }
 
     /// The open session `meta` names, opened and tracked by the sidebar when it is not yet.
@@ -242,6 +290,7 @@ impl Ade {
         if self.bench.is_none() {
             self.read_branch(cx);
         }
+        self.count_badge(cx);
     }
 
     /// Points the terminal drawer at the shown session's folder: a session moves into its worktree on its first prompt.
@@ -556,6 +605,7 @@ impl Ade {
             eprintln!("ade: {error}");
         }
         self.sidebar.update(cx, |sidebar, cx| sidebar.forget(id, cx));
+        self.count_badge(cx);
     }
 
     /// Mechanic 8: sessions a quit cut off mid-turn, reopened in the background and told to go on.
@@ -645,6 +695,7 @@ impl Ade {
     fn settings_menu(&self, cx: &mut Context<Ade>) -> impl IntoElement + use<> {
         let ade = cx.entity().downgrade();
         let settings = self.settings.clone();
+        let project = self.session.read(cx).meta.project().to_string();
         let skills: Vec<String> = self.session.read(cx).commands.iter().filter_map(|command| command.name.strip_prefix("skill:").map(String::from)).collect();
         arc::icon_button("settings", Variant::Ghost, IconName::Settings, "Settings").dropdown_menu(move |menu, window, cx| {
             let item = |label: &str, checked: bool, change: Box<dyn Fn(&mut store::Settings)>| {
@@ -669,6 +720,22 @@ impl Ade {
             for (label, minutes) in [("5 minutes", 5), ("30 minutes", 30), ("2 hours", 120), ("24 hours", 1440)] {
                 menu = menu.item(item(label, settings.hibernate_minutes == minutes, Box::new(move |settings| settings.hibernate_minutes = minutes)));
             }
+            let notifications = &settings.notifications;
+            let muted = notifications.muted_projects.contains(&project);
+            let project = project.clone();
+            menu = menu
+                .separator()
+                .label("Notify")
+                .item(item("When a turn finishes", notifications.finished, Box::new(|settings| settings.notifications.finished ^= true)))
+                .item(item("When an agent needs you", notifications.needs_you, Box::new(|settings| settings.notifications.needs_you ^= true)))
+                .item(item(
+                    "Mute this project",
+                    muted,
+                    Box::new(move |settings| match settings.notifications.muted_projects.iter().position(|muted| *muted == project) {
+                        Some(at) => drop(settings.notifications.muted_projects.remove(at)),
+                        None => settings.notifications.muted_projects.push(project.clone()),
+                    }),
+                ));
             if skills.is_empty() {
                 return menu;
             }
@@ -961,6 +1028,7 @@ fn bind_keys(overrides: &keys::Overrides, cx: &mut App) {
 fn open_session(store: &Rc<RefCell<Store>>, sidebar: &Entity<Sidebar>, meta: SessionMeta, cx: &mut Context<Ade>) -> Entity<Session> {
     let session = cx.new(|cx| Session::open(store.clone(), meta, cx).unwrap_or_else(|error| panic!("cannot open the session: {error}")));
     sidebar.update(cx, |sidebar, cx| sidebar.track(&session, cx));
+    cx.subscribe(&session, |ade, session, Appended(range), cx| ade.on_appended(session, range, cx)).detach();
     session
 }
 
@@ -1183,6 +1251,8 @@ fn main() {
     });
     app.run(move |cx| {
         gpui_kit::init(cx);
+        // Linux and Windows post notifications under this identity; macOS takes the bundle's.
+        cx.set_app_identity("com.rokartur.agent", "Agent");
         #[cfg(target_os = "macos")]
         if let Some(icon) = std::env::current_exe().ok().and_then(|exe| dock_icon(&exe)) {
             let app = objc2_app_kit::NSApplication::sharedApplication(objc2_foundation::MainThreadMarker::new().expect("gpui runs on the main thread"));
@@ -1589,6 +1659,75 @@ mod tests {
         })
         .unwrap();
         assert_eq!(store.borrow().session("second").unwrap().section, Section::Pinned);
+    }
+
+    fn ade_with_two_sessions(name: &str, cx: &mut TestAppContext) -> (Rc<RefCell<Store>>, gpui_kit::Entity<Ade>, gpui_kit::AnyWindowHandle) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_app_identity("com.rokartur.agent", "Agent");
+        });
+        let root = std::env::temp_dir().join(format!("ade-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let first = crate::store::SessionMeta { id: "first".into(), title: "First".into(), ..Session::new_meta("/", vec!["/nonexistent/agent".into()]) };
+        let second = crate::store::SessionMeta { id: "second".into(), title: "Second".into(), ..first.clone() };
+        store.borrow_mut().save_session(first.clone()).unwrap();
+        store.borrow_mut().save_session(second).unwrap();
+        let mut ade = None;
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), first, false, None, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        (store, ade.unwrap(), window.into())
+    }
+
+    fn open_id(ade: &gpui_kit::Entity<Ade>, id: &str, window: gpui_kit::AnyWindowHandle, cx: &mut TestAppContext) {
+        cx.update_window(window, |_, window, cx| ade.update(cx, |ade, cx| ade.open_id(id, window, cx))).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_notification_click_after_its_session_moved_still_focuses_that_session(cx: &mut TestAppContext) {
+        let (_, ade, window) = ade_with_two_sessions("notify-click", cx);
+        open_id(&ade, "second", window, cx);
+        let first = ade.read_with(cx, |ade, _| ade.sessions[0].clone());
+        first.update(cx, |session, cx| session.push(vec![Event::TurnStart, Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }], cx));
+        cx.run_until_parked();
+        let posted = cx.shown_system_notifications();
+        assert_eq!(posted.len(), 1);
+        assert_eq!((posted[0].tag.as_ref(), posted[0].title.as_ref(), posted[0].body.as_ref()), ("first", "First", "Finished"));
+        assert_eq!(ade.read_with(cx, |ade, _| ade.badge), 1);
+        // The session shows and is left again before the click, so where it showed at post time no longer holds it.
+        open_id(&ade, "first", window, cx);
+        assert_eq!(ade.read_with(cx, |ade, _| ade.badge), 0);
+        open_id(&ade, "second", window, cx);
+        cx.simulate_system_notification_response(gpui_kit::SystemNotificationResponse { tag: posted[0].tag.clone(), action_id: None });
+        cx.run_until_parked();
+        assert_eq!(ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.id.clone()), "first");
+    }
+
+    #[gpui_kit::test]
+    fn a_waiting_request_posts_needs_you_and_a_muted_project_or_category_posts_nothing(cx: &mut TestAppContext) {
+        let (store, ade, _) = ade_with_two_sessions("notify-mute", cx);
+        let second = ade.update(cx, |ade, cx| {
+            let meta = ade.store.borrow().session("second").unwrap();
+            ade.session_for(meta, cx)
+        });
+        let ask = |request: u64| Event::Permission { request: request.into(), title: "Run ls".into(), options: Vec::new(), tool: serde_json::Value::Null };
+        second.update(cx, |session, cx| session.push(vec![Event::TurnStart, ask(1)], cx));
+        cx.run_until_parked();
+        let posted = cx.shown_system_notifications();
+        assert_eq!((posted.len(), posted[0].tag.as_ref(), posted[0].body.as_ref()), (1, "second", "Run ls"));
+        let waiting = cx.update(|cx| crate::session::waiting(&store.borrow(), &ade.read(cx).sessions, cx));
+        assert_eq!(waiting, vec![("second".to_string(), crate::session::Attention::NeedsYou)]);
+
+        store.borrow_mut().change_settings(None, |settings| settings.notifications.needs_you = false).unwrap();
+        second.update(cx, |session, cx| session.push(vec![ask(2)], cx));
+        store.borrow_mut().change_settings(None, |settings| (settings.notifications.needs_you, settings.notifications.muted_projects) = (true, vec!["/".into()])).unwrap();
+        second.update(cx, |session, cx| session.push(vec![Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }], cx));
+        cx.run_until_parked();
+        assert_eq!(cx.shown_system_notifications().len(), 1);
+        assert_eq!(ade.read_with(cx, |ade, _| ade.badge), 1, "a muted session still counts");
     }
 
     #[gpui_kit::test]
