@@ -1,6 +1,6 @@
 # Plan: ADE, a native agent development environment
 
-Status: M0, M1, M2, M5 and M6 done (`ade/`): see "M2, measured", "M5 state" and "M6 state". Written 2026-12-07.
+Status: M0 to M6 and M8 done (`ade/`): see "M2, measured", "M3 state", "M4 state", "M5 state", "M6 state" and "M8 state". Written 2026-12-07.
 
 ## What it is
 
@@ -955,6 +955,9 @@ Shortcuts, each marked `shortcut:` in the code: a new session in another project
 **M4. Terminal.** `terminal.rs`, `ui/term.rs`, the `terminal` adapter, a shell per worktree, ACP `terminal/*` on a real PTY. Scrollback of 5,000 lines and 8 MiB kept on disk, detach without close, the activity dot from `agent hook` and the OSC title, the 5 ms throttle, search, links, Ghostty theme import, project scripts as buttons (mechanics 11 to 13).
 Check: a test feeds a recorded byte stream to the terminal state and compares the cell grid to a stored snapshot. The bench prints 10 MB/s into a visible terminal and reports p95 frame time. A bench measures key to painted echo while the terminal is idle and reports p95 against one frame. A test runs `agent hook claude Stop` against a socket and asserts one working-to-idle transition. `vim` and one agent TUI run by hand: keys, mouse, resize, selection, copy. The size gate still passes.
 
+M4 state on 2026-12-08. Built: a terminal drawer per worktree on `libghostty-vt` and a PTY (`portable-pty`), reused for the same worktree and name and replaced only after its program exits; it follows the shown session into and out of its worktree. ACP `terminal/*` runs on that PTY, and the `terminal` adapter runs an agent's own TUI (Claude Code and Codex in a terminal are in the agent list). Scrollback of 5,000 lines and 8 MiB on disk, detach without close, the activity dot from `agent hook` (`cli/src/hook.rs`) and the OSC title, search, links, Ghostty theme import, and the project's scripts from `agent.json` or `t3.json` as buttons. Text from input methods and dead keys reaches the program as UTF-8. Benches and size: see "M4, measured". By hand: `vim` and the Codex TUI in the drawer, all but scrolling in Codex.
+Not built: the 16-terminal RSS bench of risk 8; the setup card stays plain text; the default tabs from `agent.json`.
+
 **M5. Codex adapter.** `agents/codex.rs` against `codex app-server`.
 Check: the adapter test with a transcript recorded from codex-cli; the test also validates the recorded requests against the schema `codex app-server generate-json-schema --experimental` prints, committed as `ade/tests/codex-schema.json`, so a protocol change in a new Codex fails here and not in use. With `codex` on `PATH` a second test fails when the installed Codex prints another schema; the weekly `codex-schema` workflow does the same with the newest Codex from npm.
 
@@ -1045,7 +1048,4 @@ Each risk has a plan and a check that can fail. Ordered by what it costs if it f
 - No new binary on `PATH`: `serve`, `hook`, `status` and the scripting commands are subcommands of the existing `agent`. The cost: the app and the CLI release together, and the app checks the `agent` version at start.
 - Store: the own log.
 - Size: no fixed ceiling after M8, see "Budgets".
-
-## Open decisions
-
-1. Location: `ade/` in this repo (this plan, and where M0 is) or its own repository. Now that the app's commands live in the `agent` binary and both release together, its own repository would split one release over two repos; this repo is the default unless decided otherwise.
+- Location: `ade/` stays in this repo. The app's commands live in the `agent` binary and both release together; a repository of its own would split one release over two repos.
