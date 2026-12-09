@@ -228,7 +228,7 @@ pub struct WorktreeDefaults {
     /// Paths relative to the repo root, linked into each worktree instead of copied: `node_modules`, caches.
     pub shared: Vec<String>,
     pub branch_prefix: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Serialized as null when unset, so the settings page finds the key in the defaults.
     pub start_from: Option<String>,
 }
 
@@ -304,6 +304,26 @@ fn overwrite(into: &mut Value, layer: Value) {
         }
         (into, layer) => *into = layer,
     }
+}
+
+/// Sets the key at `path` in `settings` to `value`, or removes it.
+pub fn set_at(settings: &mut Value, path: &[&str], value: Option<Value>) {
+    if !settings.is_object() {
+        *settings = Value::Object(Map::new());
+    }
+    let (last, parents) = path.split_last().expect("a key path");
+    let mut object = settings.as_object_mut().expect("made an object above");
+    for key in parents {
+        let child = object.entry(key.to_string()).or_insert_with(|| Value::Object(Map::new()));
+        if !child.is_object() {
+            *child = Value::Object(Map::new());
+        }
+        object = child.as_object_mut().expect("made an object above");
+    }
+    match value {
+        Some(value) => object.insert(last.to_string(), value),
+        None => object.remove(*last),
+    };
 }
 
 /// `agent.json` in `dir`, Null when there is none.
@@ -517,6 +537,23 @@ impl Store {
             user = Value::Object(Map::new());
         }
         overwrite(&mut user, theirs);
+        self.save_user(user)
+    }
+
+    /// Sets the key at `path` in one layer, the project's override or `settings.json` when `project` is None; None
+    /// removes it, so the layers under it show through.
+    pub fn set_key(&mut self, project: Option<&str>, path: &[&str], value: Option<Value>) -> Result<(), String> {
+        let Some(project) = project else {
+            let mut user = self.user.clone();
+            set_at(&mut user, path, value);
+            return self.save_user(user);
+        };
+        let mut record = self.project(project).unwrap_or(Project { path: project.to_string(), ..Project::default() });
+        set_at(&mut record.settings, path, value);
+        self.save_project(record)
+    }
+
+    fn save_user(&mut self, user: Value) -> Result<(), String> {
         resolve(&[&user])?;
         write_json(&self.root.join("settings.json"), &user)?;
         self.user = user;

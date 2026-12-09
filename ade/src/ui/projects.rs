@@ -10,9 +10,9 @@ use gpui_kit::component::list::ListItem;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
-use crate::store::{Layers, Project, Settings, Store, repo_file};
+use crate::store::{Layers, Project, Settings, Store, repo_file, set_at};
 use crate::ui::arc::{self, TEXT, Variant};
 
 pub enum ProjectsEvent {
@@ -156,7 +156,7 @@ impl ProjectsPage {
                     },
                     (false, false) => Some(Value::String(text.to_string())),
                 };
-                set_override(&mut record.settings, field.path, value);
+                set_at(&mut record.settings, field.path, value);
             }
         }
         if self.store.borrow().project(&record.path).as_ref() == Some(&record) {
@@ -200,26 +200,6 @@ fn text_at(settings: &Value, path: &[&str]) -> String {
         Some(Value::Null) | None => String::new(),
         Some(value) => value.to_string(),
     }
-}
-
-/// Sets the key at `path` in the overrides to `value`, or removes it.
-fn set_override(settings: &mut Value, path: &[&str], value: Option<Value>) {
-    if !settings.is_object() {
-        *settings = Value::Object(Map::new());
-    }
-    let (last, parents) = path.split_last().expect("a key path");
-    let mut object = settings.as_object_mut().expect("made an object above");
-    for key in parents {
-        let child = object.entry(key.to_string()).or_insert_with(|| Value::Object(Map::new()));
-        if !child.is_object() {
-            *child = Value::Object(Map::new());
-        }
-        object = child.as_object_mut().expect("made an object above");
-    }
-    match value {
-        Some(value) => object.insert(last.to_string(), value),
-        None => object.remove(*last),
-    };
 }
 
 impl Render for ProjectsPage {
