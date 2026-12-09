@@ -1001,8 +1001,8 @@ impl Terminals {
     }
 
     /// Puts the saved layout into the dock with this worktree's terminals; one the layout has no tab for opens below.
-    pub fn restore(&self, state: DockAreaState, tabs: [&Entity<dock::Tab>; 3], window: &mut Window, cx: &mut Context<Terminals>) {
-        for view in dock::restore(&self.dock, state, tabs, &self.ordered(), window, cx) {
+    pub fn restore(&self, state: DockAreaState, tabs: [&Entity<dock::Tab>; 3], lanes: &[Entity<crate::ui::lane::Lane>], window: &mut Window, cx: &mut Context<Terminals>) {
+        for view in dock::restore(&self.dock, state, tabs, &self.ordered(), lanes, window, cx) {
             self.dock.update(cx, |dock, cx| dock.add_panel_view(panel_handle(view), DockPlacement::Bottom, Some(DRAWER_HEIGHT), window, cx));
         }
     }

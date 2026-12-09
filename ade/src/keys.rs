@@ -6,7 +6,7 @@ use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, Unbind};
 
 use crate::ui::composer::SendInBackground;
 use crate::ui::palette::{CommandPalette, JumpPalette, ShowShortcuts};
-use crate::ui::sidebar::{OpenSelected, SelectNext, SelectPrevious};
+use crate::ui::sidebar::{OpenSelected, OpenSelectedInLane, SelectNext, SelectPrevious};
 use crate::ui::term::{
     CloseFind, CopySelection, Find, FindPrevious, FloatTerminal, NewTerminal, PageDown, PageUp, PasteClipboard, ScrollBottom, ScrollTop, SelectAll, SendBackTab, SendTab, ToggleTerminal,
 };
@@ -60,6 +60,7 @@ pub const COMMANDS: &[Command] = &[
     Command { title: "Select previous session", key: Some("up"), context: Some("Sidebar"), action: || Box::new(SelectPrevious) },
     Command { title: "Select next session", key: Some("down"), context: Some("Sidebar"), action: || Box::new(SelectNext) },
     Command { title: "Open selected session", key: Some("enter"), context: Some("Sidebar"), action: || Box::new(OpenSelected) },
+    Command { title: "Open selected session in a new lane", key: Some("cmd-enter"), context: Some("Sidebar"), action: || Box::new(OpenSelectedInLane) },
     Command { title: "Thread scroll up", key: Some("up"), context: Some("Thread"), action: || Box::new(ScrollUp) },
     Command { title: "Thread scroll down", key: Some("down"), context: Some("Thread"), action: || Box::new(ScrollDown) },
     Command { title: "Thread scroll to top", key: Some("home"), context: Some("Thread"), action: || Box::new(ScrollToTop) },
