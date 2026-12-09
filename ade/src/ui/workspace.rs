@@ -75,6 +75,15 @@ impl WorkspacePickers {
         if branch { self.start_from.focus_handle(cx) } else { self.mode.focus_handle(cx) }
     }
 
+    pub fn in_repo(&self) -> bool {
+        self.repo.is_some()
+    }
+
+    /// Sets the workspace-mode picker to a new worktree.
+    pub fn choose_new_worktree(&self, window: &mut Window, cx: &mut App) {
+        self.mode.update(cx, |mode, cx| mode.set_selected_value(&NEW_WORKTREE.to_string(), window, cx));
+    }
+
     /// Closes once the pickers know whether the project is a repository; None when they already do.
     pub fn loading(&self) -> Option<async_channel::Receiver<()>> {
         (!self.loading.is_closed()).then(|| self.loading.clone())

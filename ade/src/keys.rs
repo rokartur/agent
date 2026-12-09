@@ -5,6 +5,7 @@ use std::rc::Rc;
 use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, Unbind};
 
 use crate::ui::composer::SendInBackground;
+use crate::ui::palette::{CommandPalette, JumpPalette, ShowShortcuts};
 use crate::ui::term::{CloseFind, CopySelection, Find, FindPrevious, PageDown, PageUp, PasteClipboard, ScrollBottom, ScrollTop, SelectAll, SendBackTab, SendTab, ToggleTerminal};
 use crate::ui::thread::FindInThread;
 use crate::{NewSession, NextTab, OpenSettings, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PreviousRecentTab, PreviousTab, Quit, TogglePanel, ToggleSidebar};
@@ -32,6 +33,9 @@ pub const COMMANDS: &[Command] = &[
     Command { title: "Quit", key: Some("cmd-q"), context: None, action: || Box::new(Quit) },
     Command { title: "New session", key: Some("cmd-n"), context: None, action: || Box::new(NewSession) },
     Command { title: "Open settings", key: Some("cmd-,"), context: None, action: || Box::new(OpenSettings) },
+    Command { title: "Jump to session", key: Some("cmd-j"), context: None, action: || Box::new(JumpPalette) },
+    Command { title: "Command palette", key: Some("cmd-k"), context: None, action: || Box::new(CommandPalette) },
+    Command { title: "Keyboard shortcuts", key: Some("cmd-/"), context: None, action: || Box::new(ShowShortcuts) },
     Command { title: "Toggle sidebar", key: Some("cmd-b"), context: None, action: || Box::new(ToggleSidebar) },
     Command { title: "Toggle panel", key: Some("cmd-alt-b"), context: None, action: || Box::new(TogglePanel) },
     Command { title: "Next tab", key: Some("cmd-shift-]"), context: None, action: || Box::new(NextTab) },

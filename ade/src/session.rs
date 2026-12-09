@@ -86,6 +86,18 @@ pub enum Status {
 }
 
 impl Status {
+    pub fn label(self) -> &'static str {
+        match self {
+            Status::NeedsYou => "Needs you",
+            Status::Failed => "Failed",
+            Status::Done => "Done",
+            Status::Working => "Working",
+            Status::Starting => "Starting",
+            Status::Idle => "Idle",
+            Status::Asleep => "Asleep",
+        }
+    }
+
     /// The status of a session that is not open: what its index record says.
     pub fn of(meta: &SessionMeta) -> Status {
         if meta.failed {

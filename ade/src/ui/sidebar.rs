@@ -143,7 +143,12 @@ impl Sidebar {
 
     /// The listed sessions in the order the sidebar draws them, archived ones last when shown.
     pub fn order(&self) -> Vec<String> {
-        self.groups().into_iter().flat_map(|group| group.rows).map(|(meta, _)| meta.id).collect()
+        self.rows().into_iter().map(|(meta, _)| meta.id).collect()
+    }
+
+    /// The listed sessions with their live status, in the order the sidebar draws them.
+    pub fn rows(&self) -> Vec<(SessionMeta, Status)> {
+        self.groups().into_iter().flat_map(|group| group.rows).collect()
     }
 
     #[cfg(test)]
@@ -679,8 +684,13 @@ pub fn title(meta: &SessionMeta) -> String {
     if meta.title.is_empty() { "New session".into() } else { meta.title.clone() }
 }
 
+/// The name of the session's agent program.
+pub fn agent_of(meta: &SessionMeta) -> &str {
+    meta.command.first().map_or("agent", |program| program.rsplit('/').next().unwrap_or(program))
+}
+
 /// One glyph per status: a spinner while working, amber needs you, green done and unread, red failed, gray otherwise.
-fn glyph(status: Status, cx: &App) -> AnyElement {
+pub fn glyph(status: Status, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let dot = |color: Hsla| div().size_2().rounded_full().bg(color);
     let ring = |color: Hsla| div().size_2().rounded_full().border_1().border_color(color);
