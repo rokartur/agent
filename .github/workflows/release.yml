@@ -44,7 +44,7 @@ jobs:
           path: cli/${{ matrix.asset }}
 
   ci:
-    uses: ./.github/workflows/ci.yml
+    uses: ./.github/workflows/cli.yml
 
   publish:
     needs: [build, ci]

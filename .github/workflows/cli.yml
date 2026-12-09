@@ -1,9 +1,12 @@
-name: ci
+name: cli
 
+# paths-ignore, not paths: a change outside these folders runs the checks, so a new folder the crate reads (as it reads plugins/) cannot skip them.
 on:
   push:
     branches: [main]
+    paths-ignore: &other [ade/**, .github/workflows/ade.yml, .github/workflows/codex-schema.yml, docs/**, plans/**, site/**, .agents/**, "*.md"]
   pull_request:
+    paths-ignore: *other
   # release.yml runs these checks before it publishes.
   workflow_call:
 
@@ -11,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: cli-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
