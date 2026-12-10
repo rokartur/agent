@@ -2,13 +2,14 @@
 
 use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
 use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::base::text::CodeBlock;
+use gpui_kit::base::text::{CodeBlock, RangeHighlight};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::marker::{Marker, MarkerAlignment, MarkerContent, MarkerVariant};
@@ -147,11 +148,13 @@ pub enum Row {
     },
 }
 
-/// The find bar: its query, the rows that match it, and the one shown.
+/// The find bar: its query, each match as its row and its byte range in the row's find text, and the one shown.
 struct Find {
     input: Entity<InputState>,
-    matches: Vec<usize>,
+    matches: Vec<(usize, Range<usize>)>,
     at: usize,
+    /// The markdown rows whose matches are painted, to clear when the matches move away or find closes.
+    painted: Vec<usize>,
     _input: Subscription,
 }
 
@@ -509,8 +512,7 @@ impl ThreadView {
         input.update(cx, |input, cx| input.focus(window, cx));
         let subscription = cx.subscribe(&input, |this, input, event: &InputEvent, cx| match event {
             InputEvent::Change => {
-                let query = input.read(cx).value().to_lowercase();
-                let matches = if query.is_empty() { Vec::new() } else { (0..this.rows.len()).filter(|ix| !this.hidden(*ix) && this.row_text(*ix).to_lowercase().contains(&query)).collect() };
+                let matches = this.search(&input.read(cx).value(), cx);
                 if let Some(find) = &mut this.find {
                     (find.matches, find.at) = (matches, 0);
                 }
@@ -519,7 +521,7 @@ impl ThreadView {
             InputEvent::PressEnter { shift, .. } => this.step_find(if *shift { -1 } else { 1 }, cx),
             _ => {}
         });
-        self.find = Some(Find { input, matches: Vec::new(), at: 0, _input: subscription });
+        self.find = Some(Find { input, matches: Vec::new(), at: 0, painted: Vec::new(), _input: subscription });
         cx.notify();
     }
 
@@ -528,34 +530,109 @@ impl ThreadView {
         if find.matches.is_empty() {
             return;
         }
-        let previous = find.matches[find.at];
+        let previous = find.matches[find.at].0;
         find.at = (find.at as isize + by).rem_euclid(find.matches.len() as isize) as usize;
         self.remeasure(previous, cx);
         self.show_match(cx);
     }
 
+    /// Each ASCII-case-insensitive match of `query` in the rows shown, from the top.
+    fn search(&self, query: &str, cx: &App) -> Vec<(usize, Range<usize>)> {
+        // ASCII-only lowering keeps every byte offset, so a match in the lowered text is a range of the text itself.
+        let query = query.to_ascii_lowercase();
+        let mut matches = Vec::new();
+        if query.is_empty() {
+            return matches;
+        }
+        for ix in (0..self.rows.len()).filter(|ix| !self.hidden(*ix)) {
+            for (at, _) in self.find_text(ix, cx).to_ascii_lowercase().match_indices(&query) {
+                matches.push((ix, at..at + query.len()));
+            }
+        }
+        matches
+    }
+
+    /// The text of row `ix` that find searches and paints: a markdown row's as rendered, the others' as `row_text`.
+    fn find_text(&self, ix: usize, cx: &App) -> String {
+        match &self.rows[ix] {
+            Row::Text { markdown, .. } => markdown.read(cx).rendered_text().as_str().to_string(),
+            _ => self.row_text(ix),
+        }
+    }
+
+    /// Scrolls to the match shown, opening its row when folded, and paints the matches of the markdown rows.
     fn show_match(&mut self, cx: &mut Context<ThreadView>) {
-        if let Some(ix) = self.current_match() {
+        if let Some((ix, _)) = self.current_match() {
+            if let Row::User { open, .. } | Row::Thought { open, .. } = &mut self.rows[ix] {
+                *open = true;
+            }
             self.scroller.update(cx, |scroller, cx| {
                 scroller.remeasure_items(ix..ix + 1, cx);
                 scroller.scroll_to_item(ix, cx);
             });
         }
+        self.paint_matches(cx);
         cx.notify();
+    }
+
+    fn paint_matches(&mut self, cx: &mut Context<ThreadView>) {
+        let Some(find) = &mut self.find else { return };
+        let (current, other) = (cx.theme().warning.opacity(0.6), cx.theme().warning.opacity(0.25));
+        let mut highlights: Vec<(usize, Vec<RangeHighlight>)> = find.painted.drain(..).map(|ix| (ix, Vec::new())).collect();
+        for (n, (ix, range)) in find.matches.iter().enumerate() {
+            if !matches!(self.rows[*ix], Row::Text { .. }) {
+                continue;
+            }
+            let highlight = RangeHighlight::new(range.clone(), if n == find.at { current } else { other });
+            match highlights.iter_mut().find(|(row, _)| row == ix) {
+                Some((_, row)) => row.push(highlight),
+                None => highlights.push((*ix, vec![highlight])),
+            }
+        }
+        for (ix, row) in highlights {
+            let Row::Text { markdown, .. } = &self.rows[ix] else { continue };
+            if !row.is_empty() {
+                find.painted.push(ix);
+            }
+            // A range the text streamed past is refused; the next search finds it again.
+            markdown.update(cx, |markdown, cx| _ = markdown.set_range_highlights(row, cx));
+        }
     }
 
     fn close_find(&mut self, window: &mut Window, cx: &mut Context<ThreadView>) {
         let shown = self.current_match();
+        if let Some(find) = &mut self.find {
+            find.matches.clear();
+        }
+        self.paint_matches(cx);
         self.find = None;
-        if let Some(ix) = shown {
+        if let Some((ix, _)) = shown {
             self.remeasure(ix, cx);
         }
         window.focus(&self.focus, cx);
         cx.notify();
     }
 
-    fn current_match(&self) -> Option<usize> {
-        self.find.as_ref().and_then(|find| find.matches.get(find.at).copied())
+    fn current_match(&self) -> Option<(usize, Range<usize>)> {
+        self.find.as_ref().and_then(|find| find.matches.get(find.at).cloned())
+    }
+
+    /// `text`, the start of row `ix`'s find text, with the matches inside it painted.
+    fn painted(&self, ix: usize, text: SharedString, cx: &App) -> StyledText {
+        let (current, other) = (cx.theme().warning.opacity(0.6), cx.theme().warning.opacity(0.25));
+        let len = text.len();
+        let highlights = self
+            .matches_in(ix)
+            .into_iter()
+            .filter(|(range, _)| range.end <= len)
+            .map(|(range, shown)| (range, HighlightStyle { background_color: Some(if shown { current } else { other }), ..Default::default() }));
+        StyledText::new(text).with_highlights(highlights)
+    }
+
+    /// The matches inside row `ix`, each with whether it is the one shown.
+    fn matches_in(&self, ix: usize) -> Vec<(Range<usize>, bool)> {
+        let Some(find) = &self.find else { return Vec::new() };
+        find.matches.iter().enumerate().filter(|(_, (row, _))| *row == ix).map(|(n, (_, range))| (range.clone(), n == find.at)).collect()
     }
 
     /// The text of row `ix` that find searches.
@@ -746,7 +823,7 @@ impl ThreadView {
                 let bubble = div().max_w(relative(0.85)).px_3().py_2().rounded(theme.radius).bg(theme.secondary);
                 let bubble = match crate::review::prompt_comments(text) {
                     Some(comments) => bubble.child(review_card(comments, cx)),
-                    None => bubble.child(shown).when(long, |this| this.child(fold)),
+                    None => bubble.child(self.painted(ix, shown, cx)).when(long, |this| this.child(fold)),
                 };
                 let chips: Vec<AnyElement> = mentions(text).into_iter().map(|mention| link_chip(mention, cx)).chain(attachments.iter().map(|path| attachment_preview(path, cx))).collect();
                 v_flex()
@@ -784,7 +861,10 @@ impl ThreadView {
                     theme.muted_foreground,
                     window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.toggle(ix, None, cx)),
                 );
-                v_flex().child(trigger).when(*open, |this| this.child(div().pl_5().text_size(TEXT).text_color(theme.muted_foreground).child(text.clone()))).into_any_element()
+                v_flex()
+                    .child(trigger)
+                    .when(*open, |this| this.child(div().pl_5().text_size(TEXT).text_color(theme.muted_foreground).child(self.painted(ix, text.clone().into(), cx))))
+                    .into_any_element()
             }
             Row::Image { image } => {
                 let shown = image.clone();
@@ -996,8 +1076,10 @@ impl Render for ThreadView {
                     if thread.hidden(ix) {
                         return div().into_any_element();
                     }
-                    let found = thread.current_match() == Some(ix);
-                    let matched = thread.find.as_ref().is_some_and(|find| find.matches.binary_search(&ix).is_ok());
+                    // Rows that paint their matched words get no tint of their own.
+                    let words = matches!(thread.rows[ix], Row::User { .. } | Row::Text { .. } | Row::Thought { .. });
+                    let found = thread.current_match().is_some_and(|(row, _)| row == ix);
+                    let matched = !words && !thread.matches_in(ix).is_empty();
                     let row = thread.render_row(&view, ix, window, cx);
                     let menu_view = view.downgrade();
                     let shown = column(div().id(("row", ix)).test_support())
@@ -1698,6 +1780,8 @@ mod tests {
             gpui_kit::base::Root::new(thread, window, cx)
         });
         let view = view.unwrap();
+        // Find searches markdown as rendered, once its background parse lands.
+        cx.run_until_parked();
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             view.update(cx, |view, cx| view.open_find(window, cx));
@@ -1706,15 +1790,17 @@ mod tests {
         cx.simulate_input(window.into(), "step 12");
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            // "Step 12", "Bash step 121" .. "Step 1298": every row whose text holds the query, from the top.
+            // "Step 12", "Bash step 121" .. "Step 1298": every match of the query, from the top.
             let find = view.read(cx).find.as_ref().unwrap();
-            assert_eq!((find.matches.len(), find.matches[0]), (111, 12));
+            assert_eq!((find.matches.len(), find.matches[0].clone()), (111, (12, 0..7)));
+            assert_eq!(find.matches[2], (121, 5..12), "the match inside a tool's title");
+            assert!(find.painted.contains(&12), "the matched words of a markdown row are not painted");
             window.press("enter", cx);
         })
         .unwrap();
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(view.read(cx).current_match(), Some(120));
+            assert_eq!(view.read(cx).current_match(), Some((120, 0..7)));
             assert!(window.try_find(("tools", 121usize)).is_some());
             window.press("escape", cx);
             assert!(view.read(cx).find.is_none());
@@ -1723,6 +1809,30 @@ mod tests {
             assert!(window.try_find(("tools", 121usize)).is_none());
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn find_steps_through_each_match_inside_a_row(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-thread-find-words-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let session = cx.new(|cx| Session::open(store, Session::new_meta(&root.to_string_lossy(), Vec::new()), cx).unwrap());
+        session.update(cx, |session, cx| session.push(vec![Event::User { text: "a cat, a Cat".into(), attachments: Vec::new() }], cx));
+        let mut view = None;
+        let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+            let thread = cx.new(|cx| ThreadView::new(session.clone(), ToolCalls::All, window, cx));
+            view = Some(thread.clone());
+            gpui_kit::base::Root::new(thread, window, cx)
+        });
+        let view = view.unwrap();
+        cx.update_window(window.into(), |_, window, cx| view.update(cx, |view, cx| view.open_find(window, cx))).unwrap();
+        cx.simulate_input(window.into(), "cat");
+        let shown = |cx: &mut TestAppContext| view.read_with(cx, |view, _| view.current_match());
+        assert_eq!(shown(cx), Some((0, 2..5)));
+        cx.update_window(window.into(), |_, window, cx| window.press("enter", cx)).unwrap();
+        assert_eq!(shown(cx), Some((0, 9..12)));
+        assert_eq!(view.read_with(cx, |view, _| view.matches_in(0)), [(2..5, false), (9..12, true)]);
     }
 
     #[test]
