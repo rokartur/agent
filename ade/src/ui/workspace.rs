@@ -142,7 +142,7 @@ fn choices(cwd: &Path, layers: &Layers) -> Option<Choices> {
     let worktrees = workspace::worktrees(&repo).unwrap_or_default().iter().map(|path| path.to_string_lossy().into_owned()).collect();
     let mut starts = workspace::start_points(&repo).unwrap_or_default();
     let configured = ProjectFile::read(&repo, layers).ok().and_then(|project| project.worktree.start_from);
-    let start = configured.or_else(|| workspace::git(&repo, &["branch", "--show-current"]).ok()).unwrap_or_default();
+    let start = configured.or_else(|| workspace::branch(&repo)).unwrap_or_default();
     if !start.is_empty() && !starts.contains(&start) {
         starts.insert(0, start.clone());
     }

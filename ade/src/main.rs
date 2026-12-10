@@ -54,8 +54,6 @@ const BENCH_ROWS: usize = 200;
 /// The M2 bench: this many fake agents, each streaming this many chunks at 200 a second.
 const BENCH_STREAMS: usize = 8;
 const BENCH_CHUNKS: usize = 2000;
-/// `gh pr view` for the title bar: a slow network leaves the pull request out instead of a read that never ends.
-const PR_LIMIT: Duration = Duration::from_secs(15);
 /// How long the idle and hidden CPU checks measure; the budget is per 60 s.
 /// How long cmd-q is held to quit while a turn runs.
 const QUIT_HOLD: Duration = Duration::from_millis(1200);
@@ -945,17 +943,11 @@ impl Ade {
         let (read, known, gh) = (self.branch_reads, self.branch.clone(), self.gh.clone());
         let cwd = PathBuf::from(&self.session.read(cx).meta.cwd);
         let task = cx.background_spawn(async move {
-            let branch = workspace::git(&cwd, &["branch", "--show-current"]).ok().filter(|branch| !branch.is_empty());
+            let branch = workspace::branch(&cwd);
             if branch == known {
                 return (branch, None);
             }
-            let mut command = std::process::Command::new(gh);
-            command.args(["pr", "view", "--json", "number,url"]).current_dir(&cwd);
-            let output = workspace::run(command, None, PR_LIMIT).ok().filter(|output| output.status.success() && branch.is_some());
-            let pr = output.and_then(|output| {
-                let pr: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
-                Some((pr["number"].as_u64()?, pr["url"].as_str()?.to_string()))
-            });
+            let pr = branch.as_ref().and_then(|_| workspace::pull_request(&cwd, &gh)).map(|pr| (pr.number, pr.url));
             (branch, Some(pr))
         });
         cx.spawn(async move |this, cx| {

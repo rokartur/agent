@@ -53,6 +53,9 @@ const IGNORED_SHOWN: usize = 20;
 const TAIL_LINES: usize = 20;
 /// fetch and push: a stalled remote fails instead of holding the session's gate.
 const NETWORK_LIMIT: Duration = Duration::from_secs(120);
+/// `gh pr view` for the title bar and a hover card: a slow network leaves the pull request out, and the branch read
+/// with it waits no longer than this.
+const PR_VIEW_LIMIT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Worktree {
@@ -923,12 +926,11 @@ pub fn create_pr(worktree: &Worktree, gh: &str, title: &str, body: &str, draft: 
     if worktree.branch.is_empty() {
         return Err("HEAD is detached; there is no branch to open a pull request from.".into());
     }
-    let mut command = Command::new(gh);
+    let mut command = gh_command(gh, &worktree.path);
     command.args(["pr", "create", &format!("--head={}", worktree.branch), &format!("--title={title}"), "--body-file=-"]);
     if draft {
         command.arg("--draft");
     }
-    command.current_dir(&worktree.path).env("GH_PROMPT_DISABLED", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
     let body = format!("{body}\n\n{}", open_in_ade(&worktree.branch));
     let output = run(command, Some(body.trim_start().as_bytes()), NETWORK_LIMIT)?;
     if !output.status.success() {
@@ -938,6 +940,36 @@ pub fn create_pr(worktree: &Worktree, gh: &str, title: &str, body: &str, draft: 
     // Only an https URL: the pane opens it in the browser on a click.
     let url = stdout.lines().rev().map(str::trim).find(|line| line.starts_with("https://"));
     url.map(String::from).ok_or_else(|| format!("gh pr create printed no URL: {}", stdout.trim()))
+}
+
+/// A `gh` command that cannot prompt and ignores the repository of a hook ADE was started from.
+fn gh_command(gh: &str, dir: &Path) -> Command {
+    let mut command = Command::new(gh);
+    command.current_dir(dir).env("GH_PROMPT_DISABLED", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
+    command
+}
+
+/// The branch checked out in `dir`; None when HEAD is detached or `dir` is not in a repository.
+pub fn branch(dir: &Path) -> Option<String> {
+    git(dir, &["branch", "--show-current"]).ok().filter(|branch| !branch.is_empty())
+}
+
+/// The pull request open from a branch, with its checks as `gh`'s `statusCheckRollup`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PullRequest {
+    pub number: u64,
+    pub url: String,
+    pub checks: serde_json::Value,
+}
+
+/// The pull request open from the branch of `dir`; None when there is none, or `gh` fails or takes longer than
+/// `PR_VIEW_LIMIT`.
+pub fn pull_request(dir: &Path, gh: &str) -> Option<PullRequest> {
+    let mut command = gh_command(gh, dir);
+    command.args(["pr", "view", "--json", "number,url,statusCheckRollup"]);
+    let output = run(command, None, PR_VIEW_LIMIT).ok().filter(|output| output.status.success())?;
+    let pr: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    Some(PullRequest { number: pr["number"].as_u64()?, url: pr["url"].as_str()?.into(), checks: pr["statusCheckRollup"].clone() })
 }
 
 /// The "Open in ADE" line of a pull request body: a prompt link that opens a draft asking to go on with the branch.

@@ -219,7 +219,7 @@ impl DiffPane {
             if !cwd.exists() {
                 return Ok(None);
             }
-            if workspace::git(&cwd, &["rev-parse", "--git-dir"]).is_err() {
+            if workspace::repo_of(&cwd).is_err() {
                 return Ok(Some(None));
             }
             let worktree = Worktree::of(&cwd)?;

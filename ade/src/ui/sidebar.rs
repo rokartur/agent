@@ -43,9 +43,6 @@ pub enum SidebarEvent {
 const STATUSES: &[(&str, &[Status])] =
     &[("Needs you", &[Status::NeedsYou]), ("Working", &[Status::Working, Status::Starting]), ("Done", &[Status::Done]), ("Failed", &[Status::Failed]), ("Idle", &[Status::Idle, Status::Asleep])];
 
-/// `gh pr view` for a hover card: a slow network leaves the pull request out instead of a read that never ends.
-const PR_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
-
 /// What a row's hover card adds to the index record, read when the card opens.
 #[derive(Clone, Default)]
 struct Card {
@@ -90,6 +87,8 @@ pub struct Sidebar {
     show_filters: bool,
     /// Each hover card's branch and pull request, as last read.
     cards: HashMap<String, Card>,
+    /// The `gh` program; tests point it at a fake one.
+    gh: String,
     _observations: Vec<Subscription>,
 }
 
@@ -160,6 +159,7 @@ impl Sidebar {
             query: String::new(),
             show_filters: false,
             cards: HashMap::new(),
+            gh: "gh".into(),
             _observations: Vec::new(),
         }
     }
@@ -641,16 +641,11 @@ impl Sidebar {
 
     /// Reads the branch of a hovered row's folder and the pull request open from it, off the UI thread.
     fn read_card(&mut self, id: String, cwd: String, cx: &mut Context<Sidebar>) {
+        let gh = self.gh.clone();
         let read = cx.background_spawn(async move {
             let cwd = PathBuf::from(cwd);
-            let branch = crate::workspace::git(&cwd, &["branch", "--show-current"]).ok().filter(|branch| !branch.is_empty());
-            let mut command = std::process::Command::new("gh");
-            command.args(["pr", "view", "--json", "number,statusCheckRollup"]).current_dir(&cwd);
-            let output = branch.as_ref().and_then(|_| crate::workspace::run(command, None, PR_LIMIT).ok()).filter(|output| output.status.success());
-            let pr = output.and_then(|output| {
-                let pr: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
-                Some((pr["number"].as_u64()?, checks(&pr["statusCheckRollup"])))
-            });
+            let branch = crate::workspace::branch(&cwd);
+            let pr = branch.as_ref().and_then(|_| crate::workspace::pull_request(&cwd, &gh)).map(|pr| (pr.number, checks(&pr.checks)));
             Card { branch, pr }
         });
         cx.spawn(async move |this, cx| {
@@ -1236,6 +1231,25 @@ mod tests {
         assert_eq!(order(cx), ["e", "d", "a", "c", "b"], "a drop into another project does nothing");
         sidebar.update(cx, |sidebar, cx| sidebar.change_settings(|settings| settings.hidden_projects.push("/q".into()), cx));
         assert_eq!(order(cx), ["e", "a", "c", "b"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_hover_card_shows_the_pull_request_the_configured_gh_reports(cx: &mut gpui_kit::TestAppContext) {
+        use std::os::unix::fs::PermissionsExt as _;
+        cx.executor().allow_parking();
+        let repo = crate::workspace::tests::repo("sidebar-card-gh");
+        let gh = repo.parent().unwrap().join("gh");
+        std::fs::write(&gh, "#!/bin/sh\necho '{\"number\": 7, \"url\": \"https://example.com/7\", \"statusCheckRollup\": [{\"conclusion\": \"SUCCESS\"}]}'\n").unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let store = Rc::new(RefCell::new(Store::open(&repo.parent().unwrap().join("app")).unwrap()));
+        let sidebar = cx.new(|cx| Sidebar { gh: gh.to_string_lossy().into_owned(), ..Sidebar::new(store, String::new(), cx) });
+        sidebar.update(cx, |sidebar, cx| sidebar.read_card("s".into(), repo.to_string_lossy().into_owned(), cx));
+        crate::workspace::tests::wait_for("the card", || {
+            cx.run_until_parked();
+            sidebar.read_with(cx, |sidebar, _| sidebar.cards.contains_key("s"))
+        });
+        let card = sidebar.read_with(cx, |sidebar, _| sidebar.cards["s"].clone());
+        assert_eq!((card.branch.as_deref(), card.pr), (Some("main"), Some((7, "1 passed".to_string()))));
     }
 
     #[gpui_kit::test]
