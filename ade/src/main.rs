@@ -1802,7 +1802,7 @@ fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Win
 
 /// The first-run pane: one button per agent found on `PATH`, each asking for the folder to start in.
 fn welcome(agents: &[(&'static str, Vec<String>)], cx: &mut Context<Ade>) -> Div {
-    let hint = welcome_hint(!agents.is_empty(), ui::composer::on_path("claude"));
+    let hint = welcome_hint(!agents.is_empty(), agents::claude_on_path());
     let mut actions = v_flex().w_64().gap_2();
     for (at, (name, command)) in agents.iter().enumerate() {
         let command = command.clone();
@@ -1962,7 +1962,7 @@ fn main() {
             ade.update(cx, |ade, cx| {
                 ade.resume(cut_off, cx);
                 if first_run {
-                    let agents = ui::composer::agents_on_path().into_iter().map(|(name, _, command)| (name, command.iter().map(|arg| arg.to_string()).collect())).collect();
+                    let agents = agents::on_path().into_iter().map(|(name, command)| (name, command.iter().map(|arg| arg.to_string()).collect())).collect();
                     ade.show_welcome(agents, cx);
                 }
                 if let Some(app) = update::bundle().filter(|_| bench.is_none()) {

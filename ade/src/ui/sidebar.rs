@@ -1159,7 +1159,7 @@ pub fn title(meta: &SessionMeta) -> String {
 
 /// The name of the session's agent program.
 pub fn agent_of(meta: &SessionMeta) -> &str {
-    meta.command.first().map_or("agent", |program| program.rsplit('/').next().unwrap_or(program))
+    crate::agents::name(&meta.command)
 }
 
 /// One glyph per status: a spinner while working, amber needs you, green done and unread, red failed, gray otherwise.

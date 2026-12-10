@@ -475,7 +475,7 @@ fn short_name(name: &str) -> &str {
 }
 
 fn is_terminal(command: &[String]) -> bool {
-    command.first().is_some_and(|program| program == TERMINAL)
+    crate::agents::abilities(command).in_terminal
 }
 
 /// The rail entry of the agent `command`.

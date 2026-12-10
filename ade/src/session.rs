@@ -827,7 +827,7 @@ impl Session {
 /// reply's text comes back. Nobody answers its requests, so each is turned down; once `deadline` ends, it is stopped.
 pub async fn side_turn(command: &[String], cwd: &str, ask: String, deadline: impl Future<Output = ()>) -> Result<String, String> {
     // A TUI agent's prompt ends at once with no text, and a second one would share the session TUI's scrollback.
-    if command.first().is_some_and(|program| program == "terminal") {
+    if !agents::abilities(command).side_turns {
         return Err("A terminal agent answers only in its terminal.".into());
     }
     let mut deadline = std::pin::pin!(deadline);
@@ -950,11 +950,7 @@ async fn agent(this: WeakEntity<Session>, cx: &mut AsyncApp) -> Result<Rc<Agent>
         return Err(reason);
     }
     let command = command_of(&meta);
-    let mut started = if replay {
-        agents::acp::load(&command, &meta.cwd, &meta.agent_session, events.clone()).await.map(Agent::Acp)
-    } else {
-        agents::start(&command, &meta.cwd, &meta.agent_session, events.clone()).await
-    };
+    let mut started = if replay { agents::load(&command, &meta.cwd, &meta.agent_session, events.clone()).await } else { agents::start(&command, &meta.cwd, &meta.agent_session, events.clone()).await };
     if let Err(error) = &started
         && !meta.agent_session.is_empty()
     {

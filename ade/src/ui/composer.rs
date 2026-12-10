@@ -41,16 +41,15 @@ pub const WIDTH: f32 = 816.;
 /// What one attached image costs in context, roughly: the usual size of an image block in tokens.
 const IMAGE_TOKENS: u64 = 1600;
 
-/// Agents the model menu offers when their command is on `PATH`: ACP agents, their mark and the command line that starts
-/// each, and agent CLIs that run in their own TUI through the `terminal` adapter.
-const KNOWN_AGENTS: [(&str, &str, &[&str]); 7] = [
-    ("agent", "brands/agent.svg", &["agent", "acp"]),
-    ("Codex", "brands/openai.svg", &["codex", "app-server"]),
-    ("Gemini CLI", "brands/geminicli.svg", &["gemini", "--experimental-acp"]),
-    ("OpenCode", "brands/opencode.svg", &["opencode", "acp"]),
-    ("Claude Code", "brands/claudecode.svg", &["claude-agent-acp"]),
-    ("Claude Code in a terminal", "brands/claudecode.svg", &["terminal", "claude"]),
-    ("Codex in a terminal", "brands/openai.svg", &["terminal", "codex"]),
+/// The mark of each agent in `agents::KNOWN`, by name; an agent without one gets ADE's.
+const AGENT_MARKS: [(&str, &str); 7] = [
+    ("agent", "brands/agent.svg"),
+    ("Codex", "brands/openai.svg"),
+    ("Gemini CLI", "brands/geminicli.svg"),
+    ("OpenCode", "brands/opencode.svg"),
+    ("Claude Code", "brands/claudecode.svg"),
+    ("Claude Code in a terminal", "brands/claudecode.svg"),
+    ("Codex in a terminal", "brands/openai.svg"),
 ];
 
 /// Provider marks for model names: the first word found in a model's name or id picks its mark.
@@ -230,7 +229,7 @@ impl Composer {
         let draft = session.read(cx).meta.draft.clone();
         let enter_sends = session.read(cx).enter_sends();
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 12).submit_on_enter(enter_sends).placeholder("Ask anything. @ files, $ skills, / commands").default_value(draft));
-        let harnesses = agents_on_path().into_iter().map(|(name, mark, command)| Harness { name, mark, command: command.iter().map(|arg| arg.to_string()).collect() }).collect();
+        let harnesses = crate::agents::on_path().into_iter().map(|(name, command)| Harness { name, mark: agent_mark(name), command: command.iter().map(|arg| arg.to_string()).collect() }).collect();
         let dictation = Rc::new(Remembered::new(SystemRecognizer::new()));
         let speech = cx.new(|cx| SpeechState::new(cx).recognizer(dictation.clone()));
         let models = cx.new(|cx| ModelPicker::new(harnesses, window, cx));
@@ -746,7 +745,7 @@ impl Composer {
     /// the agent's chat adapter when it has one on `PATH`.
     fn render_tui_exited(&self, cx: &mut Context<Composer>) -> AnyElement {
         let meta = &self.session.read(cx).meta;
-        let chat = crate::agents::terminal::chat_command(&meta.command[1..]).filter(|chat| !meta.agent_session.is_empty() && on_path(&chat[0]));
+        let chat = crate::agents::abilities(&meta.command).chat.filter(|chat| !meta.agent_session.is_empty() && crate::agents::program_on_path(&chat[0]));
         let chat = chat.map(|chat| {
             arc::button("resume-in-chat", Variant::Secondary, "Resume in chat").on_click(cx.listener(move |this, _, _, cx| {
                 this.session.update(cx, |session, cx| session.continue_in(chat.clone(), cx));
@@ -1200,19 +1199,13 @@ fn ranked<'a>(paths: impl Iterator<Item = &'a str>, query: &str) -> Vec<&'a str>
     matches.into_iter().take(MENU_ROWS).map(|(_, path)| path).collect()
 }
 
-/// The known agents whose command is on `PATH`: name, mark and command line.
-pub fn agents_on_path() -> Vec<(&'static str, &'static str, &'static [&'static str])> {
-    KNOWN_AGENTS.into_iter().filter(|(_, _, command)| on_path(command.iter().find(|program| **program != "terminal").expect("a program"))).collect()
+fn agent_mark(name: &str) -> &'static str {
+    AGENT_MARKS.into_iter().find(|(known, _)| *known == name).map_or("brands/agent.svg", |(_, mark)| mark)
 }
 
 /// The composer's width and inset; thread rows take them too, so a banner lines up with the prompt field.
 pub fn column<E: Styled>(element: E) -> E {
     element.w_full().max_w(px(WIDTH)).px_6()
-}
-
-pub fn on_path(program: &str) -> bool {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
 }
 
 /// The questions of an `elicitation/create` form schema: a property with choices is an item, and its `<name>_typed`
@@ -1336,7 +1329,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_agent_picker_offers_codex_on_its_own_adapter() {
-        let (_, _, codex) = KNOWN_AGENTS.iter().find(|(name, _, _)| *name == "Codex").expect("Codex is offered");
+        let (_, codex) = crate::agents::KNOWN.iter().find(|(name, _)| *name == "Codex").expect("Codex is offered");
         assert!(crate::agents::speaks_codex(&codex.iter().map(|arg| arg.to_string()).collect::<Vec<_>>()));
     }
 

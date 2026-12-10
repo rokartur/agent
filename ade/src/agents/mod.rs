@@ -9,6 +9,61 @@ use serde_json::Value;
 
 use crate::event::{Choice, ConfigOption, Event, Tokens};
 
+/// The agents ADE knows by name, each with the command line that starts it: ACP agents, Codex, and agent CLIs that
+/// run in their own TUI through the `terminal` adapter.
+pub const KNOWN: [(&str, &[&str]); 7] = [
+    ("agent", &["agent", "acp"]),
+    ("Codex", &["codex", "app-server"]),
+    ("Gemini CLI", &["gemini", "--experimental-acp"]),
+    ("OpenCode", &["opencode", "acp"]),
+    ("Claude Code", &["claude-agent-acp"]),
+    ("Claude Code in a terminal", &["terminal", "claude"]),
+    ("Codex in a terminal", &["terminal", "codex"]),
+];
+
+/// What an agent can do, read from its command line alone: no process starts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Abilities {
+    /// It replies in a terminal of its own, not in the thread.
+    pub in_terminal: bool,
+    /// A start can load its session and replay the conversation into the thread (ACP's `session/load`).
+    pub replays: bool,
+    /// A second process of it can answer a side turn: a title, a branch name, a commit message.
+    pub side_turns: bool,
+    /// The chat command that resumes a terminal agent's session, when it has one.
+    pub chat: Option<Vec<String>>,
+}
+
+pub fn abilities(command: &[String]) -> Abilities {
+    let tui = tui_of(command);
+    Abilities { in_terminal: tui.is_some(), replays: tui.is_none() && !speaks_codex(command), side_turns: tui.is_none(), chat: tui.and_then(terminal::chat_command) }
+}
+
+/// The name of the agent's program, as the sidebar shows and filters it.
+pub fn name(command: &[String]) -> &str {
+    command.first().map_or("agent", |program| program.rsplit('/').next().unwrap_or(program))
+}
+
+/// The known agents whose program is on `PATH`: name and command line.
+pub fn on_path() -> Vec<(&'static str, &'static [&'static str])> {
+    KNOWN.into_iter().filter(|(_, command)| program_on_path(command.iter().find(|program| **program != "terminal").expect("a program"))).collect()
+}
+
+pub fn program_on_path(program: &str) -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
+}
+
+/// Claude Code's own CLI is on `PATH`, which ADE runs only through its ACP bridge or a terminal.
+pub fn claude_on_path() -> bool {
+    program_on_path("claude")
+}
+
+/// The TUI command after `terminal`, when `command` picks the `terminal` adapter.
+fn tui_of(command: &[String]) -> Option<&[String]> {
+    command.split_first().filter(|(first, _)| *first == "terminal").map(|(_, tui)| tui)
+}
+
 pub enum Agent {
     Acp(acp::Acp),
     Codex(codex::Codex),
@@ -17,13 +72,21 @@ pub enum Agent {
 
 /// Starts `command` in `cwd`, resuming the agent's own session `resume` when it is not empty.
 pub async fn start(command: &[String], cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Agent, String> {
-    if let Some(("terminal", tui)) = command.split_first().map(|(first, rest)| (first.as_str(), rest)) {
+    if let Some(tui) = tui_of(command) {
         return terminal::start(tui, cwd, resume, events).map(Agent::Terminal);
     }
     if speaks_codex(command) {
         return codex::start(command, cwd, resume, events).await.map(Agent::Codex);
     }
     acp::start(command, cwd, resume, events).await.map(Agent::Acp)
+}
+
+/// Starts `command` on its agent session `resume`, replaying the conversation into the thread when the agent can.
+pub async fn load(command: &[String], cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Agent, String> {
+    if !abilities(command).replays {
+        return start(command, cwd, resume, events).await;
+    }
+    acp::load(command, cwd, resume, events).await.map(Agent::Acp)
 }
 
 /// The models `command` offers in `cwd`: it starts on a new session, lists its pickers, and closes.
@@ -191,6 +254,20 @@ pub(crate) mod tests {
             assert!(ends(&pid), "{name} still runs");
             let _ = std::fs::remove_file(&pid);
         }
+    }
+
+    #[test]
+    fn a_command_tells_what_its_agent_can_do() {
+        let command = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
+        let abilities = |line: &str| {
+            let Abilities { in_terminal, replays, side_turns, chat } = abilities(&command(line));
+            (in_terminal, replays, side_turns, chat.map(|chat| chat.join(" ")))
+        };
+        assert_eq!(abilities("agent acp"), (false, true, true, None));
+        assert_eq!(abilities("codex app-server"), (false, false, true, None));
+        assert_eq!(abilities("terminal /usr/local/bin/claude"), (true, false, false, Some("claude-agent-acp".into())));
+        assert_eq!(abilities("terminal codex"), (true, false, false, None));
+        assert_eq!((name(&command("/opt/bin/codex app-server")), name(&[])), ("codex", "agent"));
     }
 
     #[test]
