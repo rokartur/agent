@@ -58,11 +58,23 @@ pub struct OpenDiff {
 actions!(thread, [FindInThread, ScrollUp, ScrollDown, ScrollToTop, ScrollToBottom]);
 
 /// What the thread asks of the window: a draft for the composer, or another session to open.
+#[derive(Clone)]
 pub enum ThreadEvent {
     Draft(String),
     OpenSession(String),
     /// Show this subagent call's timeline in the right panel.
     OpenSubagent(String),
+    /// A new session with the first `turns` turns, in a new worktree: a copy of them, or a summary; `quote` drafts.
+    Fork {
+        turns: usize,
+        summary: bool,
+        quote: Option<String>,
+    },
+    /// A copy of the first `turns` turns beside the thread that reports back to none; `quote` drafts.
+    SideChat {
+        turns: usize,
+        quote: Option<String>,
+    },
     /// A prompt arrived: the window moves the composer from the middle to the bottom.
     Prompted,
 }
@@ -72,7 +84,7 @@ impl EventEmitter<ThreadEvent> for ThreadView {}
 pub struct ThreadView {
     pub rows: Vec<Row>,
     pub scroller: Entity<MessageScrollerState>,
-    session: Entity<Session>,
+    pub session: Entity<Session>,
     clock: Entity<Clock>,
     /// Mechanic 2: streamed text the row at `.0` has not shown yet.
     backlog: Option<(usize, String)>,
@@ -89,6 +101,8 @@ pub struct ThreadView {
     find: Option<Find>,
     /// The session's folder is gone: the banner at the end offers another.
     missing: bool,
+    /// Text selected in a reply row, which the selection toolbar under it quotes, forks or takes to a side chat.
+    selection: Option<(usize, String)>,
     pub focus: FocusHandle,
     _appended: Subscription,
     _setup_output: Subscription,
@@ -238,6 +252,7 @@ impl ThreadView {
             tool_calls,
             find: None,
             missing,
+            selection: None,
             focus: cx.focus_handle(),
             _appended: appended,
             _setup_output: setup_output,
@@ -903,8 +918,10 @@ impl ThreadView {
                 v_flex()
                     .group("row")
                     .gap_1()
+                    .on_mouse_up(MouseButton::Left, window.listener_for(entity, move |this: &mut ThreadView, _: &MouseUpEvent, _, cx| this.note_selection(ix, cx)))
                     .child(TextView::new(markdown).code_block_actions(code_block_actions).on_link_click(|url, _, window, cx| window.dispatch_action(Box::new(OpenLink { url: url.clone() }), cx)))
                     .when(!chips.is_empty(), |this| this.child(h_flex().gap_1().flex_wrap().children(chips)))
+                    .children(self.render_selection_bar(entity, ix, window))
                     .child(hover_actions(copy))
                     .into_any_element()
             }
@@ -1147,6 +1164,43 @@ impl Call {
 }
 
 impl ThreadView {
+    /// The turns up to and with row `ix`'s: a fork or a side chat from that row copies them.
+    pub fn turns_through(&self, ix: usize) -> usize {
+        self.rows[..=ix].iter().filter(|row| matches!(row, Row::User { .. })).count()
+    }
+
+    /// Keeps what a mouse-up left selected in reply row `ix`, so the toolbar under it shows.
+    fn note_selection(&mut self, ix: usize, cx: &mut Context<ThreadView>) {
+        let Some(Row::Text { markdown, .. }) = self.rows.get(ix) else { return };
+        let text = markdown.read(cx).selected_text();
+        let selection = (!text.trim().is_empty()).then_some((ix, text));
+        if selection != self.selection {
+            self.selection = selection;
+            self.remeasure(ix, cx);
+            cx.notify();
+        }
+    }
+
+    fn render_selection_bar(&self, entity: &Entity<ThreadView>, ix: usize, window: &mut Window) -> Option<AnyElement> {
+        let (_, text) = self.selection.as_ref().filter(|(at, _)| *at == ix)?;
+        let quote = quoted(text);
+        let turns = self.turns_through(ix);
+        let action = |id: &'static str, label: &'static str, event: ThreadEvent| {
+            arc::button((id, ix), Variant::Secondary, label).on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| {
+                this.selection = None;
+                cx.emit(event.clone());
+            }))
+        };
+        Some(
+            h_flex()
+                .gap_1()
+                .child(action("quote", "Quote", ThreadEvent::Draft(quote.clone())))
+                .child(action("side-chat", "Side chat", ThreadEvent::SideChat { turns, quote: Some(quote.clone()) }))
+                .child(action("fork", "Fork", ThreadEvent::Fork { turns, summary: false, quote: Some(quote) }))
+                .into_any_element(),
+        )
+    }
+
     /// Retires the prompt of row `ix` and all after it, and puts that prompt back in the composer.
     pub fn rewind_to(&mut self, ix: usize, cx: &mut Context<ThreadView>) {
         let nth = self.rows[..ix].iter().filter(|row| matches!(row, Row::User { .. })).count();
@@ -1195,6 +1249,12 @@ impl ThreadView {
         });
         Some(v_flex().gap_3().p_3().child(div().text_size(TEXT).font_semibold().child(call.title.clone())).children(rows).into_any_element())
     }
+}
+
+/// `text` as a markdown quote, then an empty line for what the user adds.
+fn quoted(text: &str) -> String {
+    let lines: Vec<String> = text.trim().lines().map(|line| format!("> {line}")).collect();
+    format!("{}\n\n", lines.join("\n"))
 }
 
 /// What a subagent handed back: the `message` of its last call that carries one (Claude Code's SubagentHandback).
@@ -1271,6 +1331,17 @@ fn row_menu(menu: PopupMenu, view: WeakEntity<ThreadView>, ix: usize, cx: &App) 
             cx.write_to_clipboard(ClipboardItem::new_string(view.read(cx).row_text(ix)));
         }
     }));
+    let turns = view.upgrade().map_or(0, |view| view.read(cx).turns_through(ix));
+    let emit = |label: &'static str, event: ThreadEvent| {
+        let view = view.clone();
+        PopupMenuItem::new(label).on_click(move |_, _, cx| {
+            let _ = view.update(cx, |_, cx| cx.emit(event.clone()));
+        })
+    };
+    let menu = menu
+        .item(emit("Fork from here", ThreadEvent::Fork { turns, summary: false, quote: None }))
+        .item(emit("Fork from here with a summary", ThreadEvent::Fork { turns, summary: true, quote: None }))
+        .item(emit("Open a side chat from here", ThreadEvent::SideChat { turns, quote: None }));
     if !prompt {
         return menu;
     }

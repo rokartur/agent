@@ -146,6 +146,12 @@ pub struct SessionMeta {
     /// a switch to another agent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub handoff: bool,
+    /// The session this one was forked from, or opened as a side chat of; it reports back to none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub forked_from: String,
+    /// A side chat: a copy of `forked_from` beside it, in the same folder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub side: bool,
 }
 
 impl SessionMeta {

@@ -251,6 +251,19 @@ impl Session {
         Some(reply.trim().to_string()).filter(|reply| !reply.is_empty())
     }
 
+    /// The events of the first `turns` turns and what came before them: a fork's copy. A turn the copy cuts open is
+    /// closed, so the fork does not show it as aborted.
+    pub fn fork_events(&self, turns: usize) -> Vec<Event> {
+        let end = self.records.iter().enumerate().filter(|(_, record)| matches!(record.event, Event::User { .. })).nth(turns).map_or(self.records.len(), |(at, _)| at);
+        // Without `Started`, which names the agent session the copy must not resume, and without the source's title.
+        let copied = |record: &&Record| !matches!(record.event, Event::Started { .. } | Event::Replay | Event::Title { .. });
+        let mut events: Vec<Event> = self.records[..end].iter().filter(copied).map(|record| record.event.clone()).collect();
+        if Turn::of(&self.records[..end]).open {
+            events.push(Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None });
+        }
+        events
+    }
+
     /// "Rewind to here" on the `nth` prompt shown: that prompt and all after it are retired (mechanic 5), the agent
     /// session is let go, and the next prompt starts a new one with the history that is left. The prompt's text.
     pub fn rewind(&mut self, nth: usize, cx: &mut Context<Session>) -> Option<String> {
@@ -791,7 +804,7 @@ impl Session {
         self.hibernation = None;
         let mut blocks = prompt_blocks(&text, &attachments);
         if std::mem::take(&mut self.meta.handoff) {
-            let history = event::history(&self.records, event::HANDOFF_BUDGET);
+            let history = event::history(self.records.iter().map(|record| &record.event), event::HANDOFF_BUDGET);
             if !history.is_empty() {
                 blocks.insert(0, json!({"type": "text", "text": history}));
             }
@@ -1238,7 +1251,7 @@ mod tests {
         let (_, kept) = store.borrow().open_session(&meta.id).unwrap();
         assert_eq!(kept.len(), 9, "the file still holds every row");
         assert_eq!(
-            event::history(&reopened.read_with(cx, |session, _| session.records.clone()), event::HANDOFF_BUDGET),
+            event::history(reopened.read_with(cx, |session, _| session.records.clone()).iter().map(|record| &record.event), event::HANDOFF_BUDGET),
             "Earlier in this conversation, with another agent session:\n\nUser: first\n\nAgent: one\n\n"
         );
     }

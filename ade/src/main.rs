@@ -86,6 +86,7 @@ actions!(
         ShowActivity,
         PopOutTab,
         ShowFiles,
+        SideChat,
         SplitRight,
         SplitDown,
         CloseOtherTabs,
@@ -337,6 +338,69 @@ impl Ade {
         }
         let settings = self.store.borrow().settings(Some(session.read(cx).meta.project()));
         notify::post(session.read(cx), attention, &settings, cx);
+    }
+
+    /// A fork of `source` with its first `turns` turns, in a new worktree from its HEAD, shown in the chat; or with
+    /// `side`, a side chat in its folder, shown in the right panel. Either starts a new agent session that gets the
+    /// copied history (mechanic 16), reports back to none, and drafts `quote`.
+    fn fork(&mut self, source: &Entity<Session>, turns: usize, side: bool, quote: Option<String>, window: &mut Window, cx: &mut Context<Ade>) -> Entity<Session> {
+        let events = source.read(cx).fork_events(turns);
+        self.fork_with(source, events, side, quote, window, cx)
+    }
+
+    fn fork_with(&mut self, source: &Entity<Session>, events: Vec<Event>, side: bool, quote: Option<String>, window: &mut Window, cx: &mut Context<Ade>) -> Entity<Session> {
+        let source = source.read(cx).meta.clone();
+        let kind = if side { "Side chat" } else { "Fork" };
+        let mut meta = SessionMeta {
+            project: source.project().to_string(),
+            forked_from: source.id.clone(),
+            side,
+            handoff: true,
+            title: format!("{kind} of {}", ui::sidebar::title(&source)),
+            draft: quote.unwrap_or_default(),
+            ..Session::new_meta(&source.cwd, session::command_of(&source))
+        };
+        let root = self.store.borrow().root.clone();
+        let creation = if side { None } else { fork_worktree(&mut meta, &source.cwd, &root) };
+        let records: Vec<Record> = (0..).zip(events).map(|(seq, event)| Record { seq, at: store::now_ms(), event }).collect();
+        let saved = self.store.borrow_mut().save_session(meta.clone());
+        let written = saved.and_then(|()| self.store.borrow().open_session(&meta.id)).and_then(|(mut log, _)| log.append(&records));
+        if let Err(error) = written {
+            eprintln!("ade: {error}");
+        }
+        let session = self.session_for(meta, cx);
+        match creation {
+            Some(creation) => ui::workspace::create_for(&session, creation, root, window, cx),
+            None => session.update(cx, |session, cx| session.warm(cx)),
+        }
+        if side {
+            let lane = new_lane(session.clone(), &self.dock, &self.terminals, window, cx);
+            dock::add_right(&self.dock, lane.clone(), window, cx);
+            self.lanes.retain(|lane| lane.upgrade().is_some());
+            self.lanes.push(lane.downgrade());
+        } else {
+            self.show(session.clone(), window, cx);
+        }
+        session
+    }
+
+    /// A fork that starts from a summary of `turns` turns of `source`, which a side turn of its agent writes.
+    fn fork_with_summary(&mut self, source: &Entity<Session>, turns: usize, window: &mut Window, cx: &mut Context<Ade>) {
+        let (command, cwd, id, title, history) = {
+            let session = source.read(cx);
+            let events = session.fork_events(turns);
+            (session::command_of(&session.meta), session.meta.cwd.clone(), session.meta.id.clone(), ui::sidebar::title(&session.meta), event::history(&events, 64_000))
+        };
+        let source = source.clone();
+        let ask = format!("Summarize this conversation for another agent that continues it: the task, what was decided and done, and what is left. Reply with the summary only.\n\n{history}");
+        cx.spawn_in(window, async move |this, cx| {
+            let summary = session::side_turn(&command, &cwd, ask, cx.background_executor().timer(session::SIDE_TURN_LIMIT)).await;
+            let _ = this.update_in(cx, |this, window, cx| match summary {
+                Ok(text) => drop(this.fork_with(&source, vec![Event::Report { session: id, title: format!("summary of {title}"), text: text.trim().to_string() }], false, None, window, cx)),
+                Err(error) => window.push_notification(Notification::error(format!("No summary for the fork: {error}")), cx),
+            });
+        })
+        .detach();
     }
 
     /// A child whose turn ended with a reply puts it in its parent's log, the parent opened for it when it is not.
@@ -1679,6 +1743,11 @@ impl Render for Ade {
             .on_action(cx.listener(|this, _: &PopOutTab, window, cx| this.pop_out_tab(window, cx)))
             .on_action(cx.listener(|this, _: &NewTerminal, window, cx| this.terminals.update(cx, |terminals, cx| terminals.new_shell(window, cx))))
             .on_action(cx.listener(|this, action: &RunScript, window, cx| this.terminals.update(cx, |terminals, cx| terminals.run_script_named(&action.name, window, cx))))
+            .on_action(cx.listener(|this, _: &SideChat, window, cx| {
+                let session = this.session.clone();
+                let turns = usize::MAX;
+                this.fork(&session, turns, true, None, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ShowFiles, window, cx| {
                 dock::reveal(&this.dock, PanelId::from(this.files_tab.entity_id()), window, cx);
             }))
@@ -1791,6 +1860,9 @@ fn watch(surface: &Entity<Surface>, window: &mut Window, cx: &mut Context<Ade>) 
     let composer_events = cx.subscribe_in(&composer, window, move |this, _, event: &ComposerEvent, window, cx| this.on_composer(&shown, event, window, cx));
     let thread_events = cx.subscribe_in(&thread, window, |this, thread, event: &ThreadEvent, window, cx| match event {
         ThreadEvent::OpenSession(id) => this.open_id(id, window, cx),
+        ThreadEvent::Fork { turns, summary: false, quote } => drop(this.fork(&session_of(thread, cx), *turns, false, quote.clone(), window, cx)),
+        ThreadEvent::Fork { turns, summary: true, .. } => this.fork_with_summary(&session_of(thread, cx), *turns, window, cx),
+        ThreadEvent::SideChat { turns, quote } => drop(this.fork(&session_of(thread, cx), *turns, true, quote.clone(), window, cx)),
         ThreadEvent::OpenSubagent(id) => {
             this.overview.update(cx, |overview, cx| overview.show_subagent(thread.clone(), id.clone(), cx));
             dock::reveal(&this.dock, PanelId::from(this.overview_tab.entity_id()), window, cx);
@@ -1807,6 +1879,20 @@ fn watch(surface: &Entity<Surface>, window: &mut Window, cx: &mut Context<Ade>) 
         }
     });
     vec![composer_events, thread_events, first_prompt]
+}
+
+fn session_of(thread: &Entity<ThreadView>, cx: &App) -> Entity<Session> {
+    thread.read(cx).session.clone()
+}
+
+/// A new worktree for a fork of the session in `cwd`, from its HEAD; None outside git.
+fn fork_worktree(meta: &mut SessionMeta, cwd: &str, root: &Path) -> Option<workspace::Creation> {
+    // shortcut: two git calls on the UI thread, about 10 ms; move them off it if a fork ever stalls a frame.
+    let repo = workspace::repo_of(Path::new(cwd)).ok()?;
+    let head = workspace::git(Path::new(cwd), &["rev-parse", "HEAD"]).ok()?;
+    let path = workspace::worktree_path(root, &repo, &meta.id);
+    meta.cwd = path.to_string_lossy().into_owned();
+    Some(workspace::Creation { repo, path, name: meta.id.clone(), start_from: head.trim().to_string() })
 }
 
 /// The surface and diff pane of the chat's `session`, and what the window listens to on them.
@@ -2457,6 +2543,69 @@ mod tests {
 
     fn open_id(ade: &gpui_kit::Entity<Ade>, id: &str, window: gpui_kit::AnyWindowHandle, cx: &mut TestAppContext) {
         cx.update_window(window, |_, window, cx| ade.update(cx, |ade, cx| ade.open_id(id, window, cx))).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_fork_from_a_reply_holds_the_events_up_to_it_and_none_after_in_its_own_worktree(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let repo = crate::workspace::tests::repo("fork");
+        let worktree = crate::workspace::tests::new_worktree(&repo, "s1");
+        let root = repo.parent().unwrap().join("store");
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let cwd = worktree.path.to_string_lossy().into_owned();
+        let meta = crate::store::SessionMeta { id: "s1".into(), project: repo.to_string_lossy().into_owned(), ..Session::new_meta(&cwd, vec!["/nonexistent/agent".into()]) };
+        let turn = |prompt: &str, reply: &str| {
+            [Event::User { text: prompt.into(), attachments: Vec::new() }, Event::TurnStart, Event::AgentText { text: reply.into() }, Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }]
+        };
+        let records: Vec<crate::event::Record> = (0..).zip(turn("first", "one").into_iter().chain(turn("second", "two"))).map(|(seq, event)| crate::event::Record { seq, at: 0, event }).collect();
+        store.borrow_mut().save_session(meta.clone()).unwrap();
+        store.borrow().open_session("s1").unwrap().0.append(&records).unwrap();
+        let mut ade = None;
+        cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), meta, false, None, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let ade = ade.unwrap();
+        let thread = ade.read_with(cx, |ade, cx| ade.thread(cx));
+        let turns = thread.read_with(cx, |thread, _| {
+            let reply = thread.rows.iter().position(|row| matches!(row, crate::ui::thread::Row::Text { source, .. } if source == "one")).unwrap();
+            thread.turns_through(reply)
+        });
+        thread.update(cx, |_, cx| cx.emit(crate::ui::thread::ThreadEvent::Fork { turns, summary: false, quote: None }));
+        cx.run_until_parked();
+
+        let fork = store.borrow().sessions().into_iter().find(|meta| meta.forked_from == "s1").expect("a fork");
+        let (_, records) = store.borrow().open_session(&fork.id).unwrap();
+        let texts: Vec<&str> = records
+            .iter()
+            .filter_map(|record| match &record.event {
+                Event::User { text, .. } | Event::AgentText { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["first", "one"]);
+        assert!(fork.handoff && fork.parent.is_empty());
+        assert_eq!(std::path::PathBuf::from(&fork.cwd), crate::workspace::worktree_path(&root, &repo, &fork.id), "the fork is placed in a worktree of its own");
+        assert_eq!(ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.id.clone()), fork.id);
+    }
+
+    #[gpui_kit::test]
+    fn mod_shift_s_opens_a_side_chat_copy_in_the_right_panel_that_reports_to_none(cx: &mut TestAppContext) {
+        let (store, ade, window) = ade_with_two_sessions("side-chat", cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.dispatch_action(Box::new(super::SideChat), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let side = store.borrow().sessions().into_iter().find(|meta| meta.side).expect("a side chat");
+        assert_eq!((side.forked_from.as_str(), side.cwd.as_str(), side.parent.as_str()), ("first", "/", ""));
+        ade.read_with(cx, |ade, cx| {
+            assert_eq!(ade.session.read(cx).meta.id, "first", "the chat keeps its session");
+            let lane = ade.lane_of(&side.id, cx).expect("the side chat's lane");
+            assert_eq!(crate::ui::dock::placement_of(ade.dock.read(cx), PanelId::from(lane.entity_id())), Some(DockPlacement::Right));
+        });
     }
 
     #[gpui_kit::test]
@@ -3706,12 +3855,12 @@ exit 1
     fn a_command_rebound_in_keybindings_json_runs_on_the_new_key_and_not_the_old(cx: &mut TestAppContext) {
         let (store, ade, window) = open_ade("ade-m7-rebind", cx);
         let root = store.borrow().root.clone();
-        std::fs::write(root.join(crate::keys::FILE), r#"{"ade::ToggleSidebar": "cmd-shift-s"}"#).unwrap();
+        std::fs::write(root.join(crate::keys::FILE), r#"{"ade::ToggleSidebar": "cmd-shift-u"}"#).unwrap();
         cx.update(|cx| super::bind_keys(&crate::keys::read(&root), cx));
         cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
         cx.simulate_keystrokes(window, "cmd-b");
         assert!(ade.read_with(cx, |ade, _| ade.show_sidebar), "the old key still toggles the sidebar");
-        cx.simulate_keystrokes(window, "cmd-shift-s");
+        cx.simulate_keystrokes(window, "cmd-shift-u");
         assert!(!ade.read_with(cx, |ade, _| ade.show_sidebar), "the new key does not toggle the sidebar");
     }
 
@@ -3726,12 +3875,12 @@ exit 1
             cx.simulate_keystrokes(window, keys);
             ade.read_with(cx, |ade, _| ade.show_sidebar)
         };
-        cx.update(|cx| crate::keys::write_binding(&root, "ade::ToggleSidebar", Some("cmd-shift-s"), cx)).unwrap();
+        cx.update(|cx| crate::keys::write_binding(&root, "ade::ToggleSidebar", Some("cmd-shift-u"), cx)).unwrap();
         assert!(sidebar_after("cmd-b", cx), "the old key still toggles the sidebar");
-        assert!(!sidebar_after("cmd-shift-s", cx), "the new key does not toggle the sidebar");
-        assert_eq!(crate::keys::read(&root).get("ade::ToggleSidebar"), Some(&Some("cmd-shift-s".to_string())));
+        assert!(!sidebar_after("cmd-shift-u", cx), "the new key does not toggle the sidebar");
+        assert_eq!(crate::keys::read(&root).get("ade::ToggleSidebar"), Some(&Some("cmd-shift-u".to_string())));
         cx.update(|cx| crate::keys::write_binding(&root, "ade::ToggleSidebar", None, cx)).unwrap();
-        assert!(sidebar_after("cmd-shift-s", cx), "an unassigned command still runs on its last key");
+        assert!(sidebar_after("cmd-shift-u", cx), "an unassigned command still runs on its last key");
         assert_eq!(crate::keys::read(&root).get("ade::ToggleSidebar"), Some(&None));
         cx.update(|cx| crate::keys::write_binding(&root, "ade::ToggleSidebar", Some("cmd-b"), cx)).unwrap();
         assert!(!sidebar_after("cmd-b", cx), "the default key, bound again, does not toggle the sidebar");

@@ -273,6 +273,13 @@ pub fn add_beside<P: Panel>(area: &Entity<DockArea>, panel: Entity<P>, beside: P
     });
 }
 
+/// Puts `panel` in the right dock, opened on it.
+pub fn add_right<P: Panel>(area: &Entity<DockArea>, panel: Entity<P>, window: &mut Window, cx: &mut App) {
+    let id = PanelId::from(panel.entity_id());
+    area.update(cx, |area, cx| area.add_panel_view(panel_handle(panel), DockPlacement::Right, Some(RIGHT_WIDTH), window, cx));
+    reveal(area, id, window, cx);
+}
+
 /// Puts `panel` in `old`'s group at `old`'s index, then takes `old` out of the dock.
 pub fn replace<O: Panel, P: Panel>(area: &Entity<DockArea>, old: Entity<O>, panel: Entity<P>, window: &mut Window, cx: &mut App) {
     let old_id = PanelId::from(old.entity_id());

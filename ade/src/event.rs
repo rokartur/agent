@@ -331,11 +331,11 @@ pub fn retire(mut records: Vec<Record>) -> Vec<Record> {
     records
 }
 
-/// The conversation in `records` as plain text for a new agent session, newest kept: at most `budget` bytes.
-pub fn history(records: &[Record], budget: usize) -> String {
+/// The conversation in `events` as plain text for a new agent session, newest kept: at most `budget` bytes.
+pub fn history<'a>(events: impl IntoIterator<Item = &'a Event>, budget: usize) -> String {
     let mut turns: Vec<String> = Vec::new();
-    for record in records {
-        match &record.event {
+    for event in events {
+        match event {
             Event::User { text, .. } => turns.push(format!("User: {text}")),
             Event::AgentText { text } => match turns.last_mut() {
                 Some(last) if last.starts_with("Agent: ") => last.push_str(text),
