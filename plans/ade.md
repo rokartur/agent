@@ -182,6 +182,27 @@ Stream bench against M2 for #332, 2026-12-09, the Studio's own display, release,
 
 16 parsed terminals hold 111 MB, about 7 MB each, and break the 200 MB target of Risks 8, so the drop ships (`HIDDEN_LIMIT` in `ade/src/terminal.rs`). A dropped terminal frees its memory at once and keeps a stand-in state with a page of scrollback that still answers the program. Parsing 5,207 lines back took 23.2 to 24.1 ms from the switch, including the wait for the frame that shows it, against the 33 ms estimate. Not covered: all 16 still peak at 204 MB when they fill within 10 minutes of each other, and the bench sessions have no events, so the 132 MB session budget comes on top of the 28 MB the shown pair adds.
 
+### M9, measured 2026-12-10
+
+`scripts/bench.sh 2fee688 9f56bbd` (#414): A is `main` before M9, B is M9 merged. Release, the Studio, 4 rounds of A B then B A. The Studio was busy with other sessions: the rounds started at loads of 1.46 to 2.43, which is under the 2.5 gate, but the 5- and 15-minute loads stayed at 3 to 7, so every range is wide. `ade --bench-crew` is new in M9: a coordinator gives two crew sessions one task each, both crew sessions stream as the stream bench's sessions do, and the coordinator reads both reports. Builds before M9 have no `--bench-crew`, so A has no crew row.
+
+| Metric | A median | B median | A range | B range |
+| :- | -: | -: | -: | -: |
+| Start | 369.5 ms | 377.2 ms | 254.7 to 903.1 | 242.4 to 847.1 |
+| Frame p95 | 1.449 ms | 1.431 ms | 1.292 to 1.509 | 1.297 to 1.724 |
+| Stream CPU (#332) | 4.38 s | 3.50 s | 3.41 to 5.88 | 1.64 to 5.24 |
+| Stream frame p95 | 9.73 ms | 6.46 ms | 7.88 to 18.15 | 2.44 to 10.44 |
+| Stream peak RSS | 134.3 MB | 120.3 MB | 131.0 to 139.0 | 108.9 to 137.8 |
+| Idle CPU per 60 s | 0.009 s | 0.284 s | 0.004 to 0.021 | 0.004 to 4.854 |
+| Hidden CPU per 60 s | 0.004 s | 0.005 s | 0.003 to 0.005 | 0.002 to 0.006 |
+| Terminals peak RSS (#333) | 179.3 MB | 178.6 MB | 176.4 to 180.1 | 176.5 to 180.4 |
+| Terminals shown RSS | 122.0 MB | 121.3 MB | 119.5 to 123.2 | 115.0 to 123.1 |
+| Crew of 2: CPU | | 9.70 s | | 4.21 to 10.59 |
+| Crew of 2: peak RSS | | 147.9 MB | | 145.4 to 149.3 |
+| Crew of 2: idle CPU per 60 s | | 0.013 s | | 0.002 to 0.016 |
+
+M9 merged and unused costs nothing measurable: start, frames, streams and terminal memory stay inside A's ranges. Idle CPU is the exception to recheck: B's median is 0.284 s because one B round took 4.85 s while the other three stayed at A's level. M9 adds no timer and no polling at idle; its new peer-message task waits on a channel. Rerun the idle bench on a quiet Studio before M10 to tell noise from a regression. A coordinator with two crew sessions peaks at 148 MB, inside the 200 MB target of Risks 8, and idles at 0.013 s CPU per 60 s.
+
 ### The parts added to the window
 
 Probe: a command-line binary that links one part at a time; the cost is the difference to the empty binary (0.289 MB). Source in `~/.cache/ade-probe2`.
