@@ -635,6 +635,21 @@ impl ThreadView {
         find.matches.iter().enumerate().filter(|(_, (row, _))| *row == ix).map(|(n, (_, range))| (range.clone(), n == find.at)).collect()
     }
 
+    /// The chips of the agent's `text`: its session links, and its `$name` words that name a skill of the session,
+    /// so a shell variable such as `$HOME` stays text.
+    fn agent_mentions(&self, text: &str, cx: &App) -> Vec<Mention> {
+        let commands = &self.session.read(cx).commands;
+        let skill = |name: &str| commands.iter().any(|command| command.name.strip_prefix("skill:") == Some(name));
+        mentions(text)
+            .into_iter()
+            .filter(|mention| match mention {
+                Mention::Skill(name) => skill(name),
+                Mention::Session(_) => true,
+                Mention::File(_) => false,
+            })
+            .collect()
+    }
+
     /// The text of row `ix` that find searches.
     fn row_text(&self, ix: usize) -> String {
         match &self.rows[ix] {
@@ -835,7 +850,8 @@ impl ThreadView {
                     .child(hover_actions(Clipboard::new(("copy-user", ix)).value(text.clone())))
                     .into_any_element()
             }
-            Row::Text { markdown, .. } => {
+            Row::Text { markdown, source } => {
+                let chips: Vec<AnyElement> = self.agent_mentions(source, cx).into_iter().map(|mention| link_chip(mention, cx)).collect();
                 let view = entity.downgrade();
                 let copy = Clipboard::new(("copy-text", ix)).value_fn(move |_, cx| {
                     let Some(view) = view.upgrade() else { return SharedString::default() };
@@ -848,6 +864,7 @@ impl ThreadView {
                     .group("row")
                     .gap_1()
                     .child(TextView::new(markdown).code_block_actions(code_block_actions).on_link_click(|url, _, window, cx| window.dispatch_action(Box::new(OpenLink { url: url.clone() }), cx)))
+                    .when(!chips.is_empty(), |this| this.child(h_flex().gap_1().flex_wrap().children(chips)))
                     .child(hover_actions(copy))
                     .into_any_element()
             }
@@ -1303,6 +1320,7 @@ fn link_chip(mention: Mention, cx: &App) -> AnyElement {
             let url: SharedString = format!("ade://session/{id}").into();
             div()
                 .id(ElementId::Name(url.clone()))
+                .test_support()
                 .cursor_pointer()
                 .child(chip(IconName::Inbox, "Session".into(), cx))
                 .on_click(move |_, window, cx| window.dispatch_action(Box::new(OpenLink { url: url.clone() }), cx))
@@ -1864,6 +1882,32 @@ mod tests {
         let found = mentions("look at @src/main.rs, and @ade/Cargo.toml @opus with $review-pr, see ade://session/abc. Costs $5");
         let expected = [Mention::File("src/main.rs".into()), Mention::File("ade/Cargo.toml".into()), Mention::Skill("review-pr".into()), Mention::Session("abc".into())];
         assert_eq!(found, expected);
+    }
+
+    #[gpui_kit::test]
+    fn the_agents_skills_and_session_links_draw_as_prompt_chips(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-thread-agent-chips-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let session = cx.new(|cx| Session::open(store, Session::new_meta(&root.to_string_lossy(), Vec::new()), cx).unwrap());
+        let commands = vec![crate::event::Command { name: "skill:review".into(), ..Default::default() }];
+        let text = "Ran $review, not $HOME, for @src/main.rs. See ade://session/abc";
+        session.update(cx, |session, cx| session.push(vec![Event::Commands { commands }, Event::AgentText { text: text.into() }], cx));
+        let mut view = None;
+        let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+            let thread = cx.new(|cx| ThreadView::new(session.clone(), ToolCalls::All, window, cx));
+            view = Some(thread.clone());
+            gpui_kit::base::Root::new(thread, window, cx)
+        });
+        cx.run_until_parked();
+        let found = view.unwrap().read_with(cx, |view, cx| view.agent_mentions(text, cx));
+        assert_eq!(found, [Mention::Skill("review".into()), Mention::Session("abc".into())]);
+        let chip = cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find("ade://session/abc").is_some()
+        });
+        assert!(chip.unwrap(), "the session link has no chip");
     }
 
     #[test]
