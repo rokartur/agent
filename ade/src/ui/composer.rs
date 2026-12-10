@@ -100,7 +100,7 @@ pub struct Composer {
 struct Drawn {
     working: bool,
     starting: bool,
-    has_agent: bool,
+    prompted: bool,
     tui_exited: bool,
     usage: Option<(u64, u64)>,
     cost: Option<f64>,
@@ -116,7 +116,7 @@ impl Drawn {
         Drawn {
             working: session.working(),
             starting: session.starting_slowly(),
-            has_agent: session.has_agent(),
+            prompted: session.prompted(),
             tui_exited: session.tui_exited(),
             usage: session.usage,
             cost: session.cost,
@@ -153,8 +153,6 @@ type Asked = (SharedString, Vec<SharedString>, bool);
 type PickerState = Entity<SelectState<SearchableVec<Pick>>>;
 
 pub enum ComposerEvent {
-    /// Show a new session that runs this agent command.
-    SwitchAgent(Vec<String>),
     /// A prompt went with `mod+enter`: show the next session.
     SentNext,
     /// A prompt went with `mod+alt+enter`: it runs in the background and a new draft opens.
@@ -246,9 +244,9 @@ impl Composer {
         let subscriptions = vec![
             cx.subscribe_in(&models, window, Composer::on_pick),
             cx.subscribe_in(&input, window, Composer::on_input),
-            cx.subscribe(&agents, |_, _, event: &SelectEvent<SearchableVec<Pick>>, cx| {
+            cx.subscribe(&agents, |this, _, event: &SelectEvent<SearchableVec<Pick>>, cx| {
                 if let SelectEvent::Confirm(Some(command)) = event {
-                    cx.emit(ComposerEvent::SwitchAgent(command.split(' ').map(String::from).collect()));
+                    this.session.update(cx, |session, cx| session.switch_agent(command.split(' ').map(String::from).collect(), cx));
                 }
             }),
             cx.observe_in(&session, window, |this, _, window, cx| this.sync(window, cx)),
@@ -833,7 +831,7 @@ impl Composer {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Composer>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let Drawn { working, starting, has_agent: agent_fixed, usage, cost, last_tokens, archived, .. } = self.drawn;
+        let Drawn { working, starting, prompted: agent_fixed, usage, cost, last_tokens, archived, .. } = self.drawn;
         let needs_you = self.render_needs_you(cx);
         let banners = self.render_banners(starting, working, usage, cx);
 
@@ -1362,6 +1360,7 @@ pub(crate) mod gui_tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
+    use gpui_kit::component::select::SelectEvent;
     use gpui_kit::component::speech::{RecognitionSession, SpeechButton, SpeechError, SpeechRecognizer, SpeechSink, SpeechState};
     use gpui_kit::{App, Context, IntoElement, Render, Window};
 
@@ -1584,6 +1583,53 @@ pub(crate) mod gui_tests {
             session.push(vec![Event::TurnEnd { stop_reason: "cancelled".into(), tokens: None }], cx);
         });
         cx.update(|cx| assert_eq!((session.read(cx).queued.len(), sent(cx, "later")), (1, 0)));
+    }
+
+    #[gpui_kit::test]
+    fn picking_an_agent_before_the_first_prompt_replaces_the_warm_one(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-composer-pick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let picked = root.join("picked.sh");
+        std::fs::write(
+            &picked,
+            r#"read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"picked","version":"picked"}}}'
+read -r line; echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"picked"}}'
+cat > /dev/null
+"#,
+        )
+        .unwrap();
+        let picked = format!("sh {}", picked.display());
+        let store = Rc::new(std::cell::RefCell::new(Store::open(&root.join("store")).unwrap()));
+        let meta = Session::new_meta(&root.to_string_lossy(), crate::fake::command());
+        let mut views = None;
+        cx.open_window(size(px(900.), px(600.)), |window, cx| {
+            let session = cx.new(|cx| Session::open(store, meta, cx).unwrap());
+            let composer = cx.new(|cx| Composer::new(session.clone(), window, cx));
+            views = Some((composer.clone(), session));
+            gpui_kit::base::Root::new(composer, window, cx)
+        });
+        let (composer, session) = views.unwrap();
+        let wait = |cx: &mut TestAppContext, what: &str, done: &dyn Fn(&Session) -> bool| {
+            crate::workspace::tests::wait_for(what, || {
+                // The session takes in the agent's events once a frame's timer fires.
+                cx.executor().advance_clock(std::time::Duration::from_secs(1));
+                cx.run_until_parked();
+                cx.update(|cx| done(session.read(cx)))
+            })
+        };
+        session.update(cx, |session, cx| session.warm(cx));
+        wait(cx, "the warm agent", &|session| session.agent_version == "0.0.0" && session.agent_pid().is_some());
+        let warm = cx.update(|cx| session.read(cx).agent_pid().unwrap()) as i32;
+
+        let agents = cx.update(|cx| composer.read(cx).agents.clone());
+        agents.update(cx, |_, cx| cx.emit(SelectEvent::Confirm(Some(picked.clone()))));
+        wait(cx, "the picked agent", &|session| session.agent_version == "picked" && session.agent_pid().is_some());
+        cx.update(|cx| assert_eq!(session.read(cx).meta.command.join(" "), picked));
+        crate::workspace::tests::wait_for("the warm agent to end", || unsafe { libc::kill(warm, 0) } == -1);
+        session.update(cx, |session, cx| _ = session.close(cx));
     }
 
     #[derive(Default)]

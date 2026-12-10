@@ -349,6 +349,11 @@ impl Session {
         self.agent.is_some()
     }
 
+    #[cfg(test)]
+    pub fn agent_pid(&self) -> Option<u32> {
+        self.agent.as_ref().map(|agent| agent.pid())
+    }
+
     /// Hides the setup card: the worktree is created, or was not.
     pub fn clear_setup_output(&mut self, cx: &mut Context<Session>) {
         self.setup_output.clear();
@@ -458,8 +463,21 @@ impl Session {
         self.restart_agent(cx);
     }
 
-    pub fn has_agent(&self) -> bool {
-        self.records.iter().any(|record| matches!(record.event, Event::Started { .. }))
+    /// A prompt went to the agent; until one does, the session's agent may still be swapped for another.
+    pub fn prompted(&self) -> bool {
+        self.records.iter().any(|record| matches!(record.event, Event::User { .. }))
+    }
+
+    /// Runs `command` in place of the agent started warm: it got no prompt, so no agent session carries over.
+    pub fn switch_agent(&mut self, command: Vec<String>, cx: &mut Context<Session>) {
+        if command == command_of(&self.meta) {
+            return;
+        }
+        self.meta.command = command;
+        self.meta.agent_session.clear();
+        (self.config, self.commands) = (Vec::new(), Vec::new());
+        self.save_meta();
+        self.restart_agent(cx);
     }
 
     /// Appends `events` to the log in one write and to the thread.
@@ -937,7 +955,7 @@ async fn agent(this: WeakEntity<Session>, cx: &mut AsyncApp) -> Result<Rc<Agent>
     let moved = this
         .update(cx, |session, cx| {
             session.starting = None;
-            let moved = session.meta.cwd != meta.cwd;
+            let moved = session.meta.cwd != meta.cwd || session.meta.command != meta.command;
             if !moved {
                 session.agent = started.as_ref().ok().cloned();
                 if session.agent.as_ref().is_some_and(|agent| agent.tui_working().is_some()) {
@@ -949,7 +967,7 @@ async fn agent(this: WeakEntity<Session>, cx: &mut AsyncApp) -> Result<Rc<Agent>
         })
         .map_err(gone)?;
     drop(done);
-    // The session moved to another folder while this agent started in the old one: a prompt must not reach it.
+    // The session moved to another folder or agent while this agent started: a prompt must not reach it.
     if moved {
         if let Ok(agent) = started {
             agent.close();

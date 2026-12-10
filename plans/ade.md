@@ -790,7 +790,7 @@ Technical approaches from the five codebases, each with the number it came with.
 19. **Additive permissions** (Paseo `permissions.md`): a paired device holds a set of allows (`read`, `write`, `manage`); a missing allow denies; there is no deny rule and no role. Not taken: ADR 0002 keeps one trust level per tailnet (ADR 0006).
 20. **Mark before execute** (Zeron): an automation run is recorded before it starts, so a crash does not run it twice.
 21. **Background creation** (Orca): `git fetch` and `git worktree add` run off the UI thread; the session row appears at once with a progress line, and the first prompt is held until setup ends.
-22. **Warm start** (Zeron `screens/chat/warm.luau`): a new session's agent process starts when its composer gets focus, while the first message is still being typed, so Enter gets an answer without the agent's own start time. A session that is never sent closes its process when the draft is dropped.
+22. **Warm start** (Zeron `screens/chat/warm.luau`): a new session's agent process starts when its composer gets focus, while the first message is still being typed, so Enter gets an answer without the agent's own start time. A session that is never sent closes its process when the draft is dropped. Until the first prompt the agent picker stays open: a pick stops the warm agent and warms the picked one in the same session.
 ## Agent adapters
 
 One internal event model, four ways in. The model is the set of ACP `session/update` variants, because ACP already names everything the UI draws: message chunk, tool call and its status, diff, plan, permission request, usage. The ACP adapter passes events through; the others translate into the same events.
