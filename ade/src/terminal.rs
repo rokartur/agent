@@ -692,7 +692,7 @@ mod tests {
     }
 
     /// Blocks until `done`, checking it after each output and restore of `terminal`. The ceiling only turns a hang into a
-    /// failure: the Debug build of libghostty parses 6,000 lines in about 5 s on an idle Studio, over 10 s under load.
+    /// failure: on a loaded machine a parse of 6,000 lines once took over 10 s.
     fn wait_for(what: &str, terminal: &Terminal, done: impl Fn() -> bool) {
         const CEILING: Duration = Duration::from_secs(120);
         let started = Instant::now();
