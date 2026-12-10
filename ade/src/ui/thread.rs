@@ -1235,6 +1235,17 @@ impl ThreadView {
         }
     }
 
+    /// Every subagent of the thread, as its call id and title.
+    pub fn subagents(&self) -> Vec<(String, String)> {
+        self.rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Subagent { call, .. } => Some((call.id.clone(), call.title.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The subagents still running, as their call id and title, for the bar above the composer.
     pub fn running_subagents(&self) -> Vec<(String, String)> {
         self.rows

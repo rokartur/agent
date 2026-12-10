@@ -178,6 +178,7 @@ struct Ade {
     /// The shown session's surface, diff and title.
     _shown: Vec<Subscription>,
     _sidebar: Subscription,
+    _overview: Subscription,
     _layout_changes: Subscription,
 }
 
@@ -203,6 +204,7 @@ impl Ade {
         let (diff_tab, files_tab) = (Tab::new(dock::DIFF, diff.clone(), cx), Tab::new(dock::FILES, files.clone(), cx));
         let overview = cx.new(|cx| ui::overview::Overview::new(surface.read(cx).thread.clone(), cx));
         let overview_tab = Tab::new(dock::OVERVIEW, overview.clone(), cx);
+        let overview_events = cx.subscribe_in(&overview, window, |this, _, ui::overview::OverviewEvent::OpenSession(id), window, cx| this.open_id(id, window, cx));
         let chat_tab = Tab::new(dock::CHAT, chat, cx);
         let ade = cx.weak_entity();
         chat_tab.update(cx, |tab, _| {
@@ -295,6 +297,7 @@ impl Ade {
             waiting: Vec::new(),
             _shown: shown,
             _sidebar: sidebar_events,
+            _overview: overview_events,
             _layout_changes: layout_changes,
         };
         ade.on_shown(window, cx);
