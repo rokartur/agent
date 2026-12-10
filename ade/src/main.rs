@@ -330,6 +330,15 @@ impl Ade {
         notify::post(session.read(cx), attention, &settings, cx);
     }
 
+    /// Stopping a session stops each open child of it; a child not open runs no agent.
+    fn stop_children(&mut self, parent: &Entity<Session>, cx: &mut Context<Ade>) {
+        let id = parent.read(cx).meta.id.clone();
+        let children: Vec<Entity<Session>> = self.sessions.iter().filter(|session| session.read(cx).meta.parent == id).cloned().collect();
+        for child in children {
+            child.update(cx, |child, cx| child.stop(cx));
+        }
+    }
+
     fn count_badge(&mut self, cx: &mut Context<Ade>) {
         let waiting = session::waiting(&self.store.borrow(), &self.sessions, cx);
         if waiting.len() != self.badge {
@@ -565,6 +574,18 @@ impl Ade {
         let session = self.session_for(meta, cx);
         self.show(session.clone(), window, cx);
         session
+    }
+
+    /// A child session of `parent` in `cwd`, shown, its agent started in `mode`; refused past ADR 0004's limits.
+    fn start_child(&mut self, parent: &Entity<Session>, cwd: &str, command: Vec<String>, mode: &str, window: &mut Window, cx: &mut Context<Ade>) -> Result<Entity<Session>, String> {
+        let mut meta = parent.read(cx).child_meta(cwd, command, mode)?;
+        meta.project = parent.read(cx).meta.project.clone();
+        let child = self.open_new(meta, window, cx);
+        child.update(cx, |child, cx| {
+            child.want_mode(mode.to_string());
+            child.warm(cx);
+        });
+        Ok(child)
     }
 
     /// A new session of `project` where the workspace pickers put it, listed and its agent started but not shown; in a
@@ -818,6 +839,17 @@ impl Ade {
             SidebarEvent::NewScratch => {
                 let command = self.session.read(cx).meta.command.clone();
                 self.new_scratch(command, window, cx);
+            }
+            SidebarEvent::NewChild(id) => {
+                let Some(meta) = self.store.borrow().session(id) else { return };
+                let parent = self.session_for(meta, cx);
+                let (cwd, command, mode) = {
+                    let parent = parent.read(cx);
+                    (parent.meta.cwd.clone(), session::command_of(&parent.meta), parent.mode().to_string())
+                };
+                if let Err(error) = self.start_child(&parent, &cwd, command, &mode, window, cx) {
+                    window.push_notification(Notification::error(error), cx);
+                }
             }
             SidebarEvent::Delete(id) => self.delete(id, window, cx),
             SidebarEvent::DiscardAndDelete(id) => {
@@ -1713,6 +1745,7 @@ fn open_session(store: &Rc<RefCell<Store>>, sidebar: &Entity<Sidebar>, meta: Ses
     let session = cx.new(|cx| Session::open(store.clone(), meta, cx).unwrap_or_else(|error| panic!("cannot open the session: {error}")));
     sidebar.update(cx, |sidebar, cx| sidebar.track(&session, cx));
     cx.subscribe(&session, |ade, session, Appended(range), cx| ade.on_appended(session, range, cx)).detach();
+    cx.subscribe(&session, |ade, session, _: &session::Stopped, cx| ade.stop_children(&session, cx)).detach();
     session
 }
 
@@ -2395,6 +2428,45 @@ mod tests {
 
     fn open_id(ade: &gpui_kit::Entity<Ade>, id: &str, window: gpui_kit::AnyWindowHandle, cx: &mut TestAppContext) {
         cx.update_window(window, |_, window, cx| ade.update(cx, |ade, cx| ade.open_id(id, window, cx))).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn stopping_a_parent_stops_its_child(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (_, ade, window) = ade_with_two_sessions("stop-children", cx);
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let parent = cx.update(|cx| ade.read(cx).sessions.iter().find(|session| session.read(cx).meta.id == "first").unwrap().clone());
+        parent.update(cx, |parent, _| (parent.meta.cwd, parent.meta.command) = (cwd.clone(), crate::fake::command()));
+        let child = cx.update_window(window, |_, window, cx| ade.update(cx, |ade, cx| ade.start_child(&parent, &cwd, crate::fake::command(), "", window, cx))).unwrap().unwrap();
+        assert_eq!(child.read_with(cx, |child, _| child.meta.parent.clone()), "first");
+        for session in [&parent, &child] {
+            session.update(cx, |session, cx| session.send("hold".into(), Vec::new(), cx));
+        }
+        let wait = |cx: &mut TestAppContext, done: &dyn Fn(&App) -> bool| {
+            for _ in 0..1000 {
+                cx.executor().advance_clock(std::time::Duration::from_millis(16));
+                cx.run_until_parked();
+                if cx.update(|cx| done(cx)) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("the fake agents did not answer in time");
+        };
+        wait(cx, &|cx| child.read(cx).agent_running() && parent.read(cx).agent_running());
+
+        parent.update(cx, |parent, cx| parent.stop(cx));
+        wait(cx, &|cx| !child.read(cx).working() && !parent.read(cx).working());
+        let ended = cx.update(|cx| {
+            child.read(cx).records.iter().rev().find_map(|record| match &record.event {
+                Event::TurnEnd { stop_reason, .. } => Some(stop_reason.clone()),
+                _ => None,
+            })
+        });
+        assert_eq!(ended.as_deref(), Some("cancelled"));
+        for session in [parent, child] {
+            session.update(cx, |session, cx| session.close(cx));
+        }
     }
 
     #[gpui_kit::test]

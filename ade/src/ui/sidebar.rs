@@ -32,6 +32,8 @@ pub enum SidebarEvent {
     New(String),
     /// A new scratch session, in a folder of its own outside any project.
     NewScratch,
+    /// A child session of this one, listed under it.
+    NewChild(String),
     Delete(String),
     /// Delete on a session in an ADE worktree: Discard it first, then delete the session.
     DiscardAndDelete(String),
@@ -210,7 +212,7 @@ impl Sidebar {
 
     /// Moves the selection `step` rows through the unfolded groups, stopping at either end.
     fn select(&mut self, step: isize, cx: &mut Context<Sidebar>) {
-        let shown: Vec<String> = self.groups().into_iter().filter(|group| !self.folded.contains(&group.title)).flat_map(|group| group.rows).map(|(meta, _)| meta.id).collect();
+        let shown: Vec<String> = self.groups().into_iter().filter(|group| !self.folded.contains(&group.title)).flat_map(|group| self.unfolded(group.rows)).map(|(meta, ..)| meta.id).collect();
         let Some(last) = shown.len().checked_sub(1) else { return };
         let at = shown.iter().position(|id| id == self.selected()).map_or(0, |at| at.saturating_add_signed(step).min(last));
         self.selected = Some(shown[at].clone());
@@ -290,7 +292,19 @@ impl Sidebar {
         if self.show_archived && !archived.is_empty() {
             groups.push(Group { title: "Archived".into(), kind: Kind::Archived, rows: archived });
         }
+        nest(&mut groups);
         groups
+    }
+
+    /// `rows` without the children of a folded parent, each marked whether it is a child drawn on its parent's rail.
+    fn unfolded(&self, rows: Vec<(SessionMeta, Status)>) -> Vec<(SessionMeta, Status, bool)> {
+        let ids: HashSet<String> = rows.iter().map(|(meta, _)| meta.id.clone()).collect();
+        rows.into_iter()
+            .filter_map(|(meta, status)| {
+                let nested = ids.contains(&meta.parent);
+                (!nested || !self.folded.contains(&meta.parent)).then_some((meta, status, nested))
+            })
+            .collect()
     }
 
     /// Writes `change` to the session's record: through the session when it is open, so its copy stays the one saved.
@@ -583,6 +597,12 @@ impl Sidebar {
                         let _ = sidebar.update(cx, |_, cx| cx.emit(SidebarEvent::OpenInLane(id.clone())));
                     })
                 };
+                let child = meta.parent.is_empty().then(|| {
+                    let (sidebar, id) = (sidebar.clone(), meta.id.clone());
+                    PopupMenuItem::new("New child session").on_click(move |_, _, cx| {
+                        let _ = sidebar.update(cx, |_, cx| cx.emit(SidebarEvent::NewChild(id.clone())));
+                    })
+                });
                 let unread = {
                     let (sidebar, id) = (sidebar.clone(), meta.id.clone());
                     PopupMenuItem::new("Mark unread").on_click(move |_, _, cx| {
@@ -621,6 +641,7 @@ impl Sidebar {
                 };
                 let section = |label, section| (meta.section != section || meta.archived).then(|| item(label, section, false));
                 menu.item(lane)
+                    .when_some(child, |menu, item| menu.item(item))
                     .separator()
                     .when_some(section("Pin", Section::Pinned), |menu, item| menu.item(item))
                     .when_some(section(if meta.section == Section::Pinned { "Unpin" } else { "Move to Active" }, Section::Active), |menu, item| menu.item(item))
@@ -677,6 +698,29 @@ impl Sidebar {
             .child(muted(place))
             .children(card.pr.map(|(number, checks)| muted(format!("#{number}: {checks}"))))
             .children(reply.map(|reply| div().pt_1().line_clamp(4).child(reply)))
+    }
+
+    /// The line under a parent's row that folds its children's rail.
+    fn render_fold(&self, id: String, count: usize, cx: &mut Context<Sidebar>) -> AnyElement {
+        let folded = self.folded.contains(&id);
+        let noun = if count == 1 { "child session" } else { "child sessions" };
+        let label = if folded { format!("Show {count} {noun}") } else { format!("Hide {count} {noun}") };
+        div()
+            .id(SharedString::from(format!("fold-{id}")))
+            .test_support()
+            .ml_3()
+            .pl_1p5()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .cursor_pointer()
+            .child(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.folded.remove(&id) {
+                    this.folded.insert(id.clone());
+                }
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     fn render_heading(&mut self, group: &Group, cx: &mut Context<Sidebar>) -> AnyElement {
@@ -980,13 +1024,23 @@ impl Render for Sidebar {
             if self.folded.contains(&group.title) {
                 continue;
             }
-            for (meta, status) in group.rows {
+            let children: HashMap<String, usize> = group.rows.iter().fold(HashMap::new(), |mut children, (meta, _)| {
+                *children.entry(meta.parent.clone()).or_default() += 1;
+                children
+            });
+            for (meta, status, nested) in self.unfolded(group.rows) {
                 let selected = focused && meta.id == self.selected();
                 if selected && std::mem::take(&mut self.reveal) {
                     self.scroll.scroll_to_item(child);
                 }
-                list = list.child(self.render_row(meta, status, &group.kind, selected, cx));
+                let id = meta.id.clone();
+                let row = self.render_row(meta, status, &group.kind, selected, cx);
+                list = list.child(if nested { div().ml_3().pl_1p5().border_l_1().border_color(theme.border).child(row).into_any_element() } else { row });
                 child += 1;
+                if let Some(count) = children.get(&id) {
+                    list = list.child(self.render_fold(id, *count, cx));
+                    child += 1;
+                }
             }
         }
         let toggle = |id: &'static str, label: String, flip: fn(&mut Sidebar)| {
@@ -1017,6 +1071,30 @@ impl Render for Sidebar {
             .children(self.render_callout(cx))
             .children(self.render_selection_bar(cx))
             .child(list)
+    }
+}
+
+/// Moves each child's row right under its parent's, when the parent is listed; a group left empty by the move goes.
+fn nest(groups: &mut Vec<Group>) {
+    let listed: HashSet<String> = groups.iter().flat_map(|group| group.rows.iter().map(|(meta, _)| meta.id.clone())).collect();
+    let mut children: HashMap<String, Vec<(SessionMeta, Status)>> = HashMap::new();
+    groups.retain_mut(|group| {
+        let had_rows = !group.rows.is_empty();
+        group.rows.retain(|(meta, status)| {
+            let child = listed.contains(&meta.parent);
+            if child {
+                children.entry(meta.parent.clone()).or_default().push((meta.clone(), *status));
+            }
+            !child
+        });
+        !had_rows || !group.rows.is_empty()
+    });
+    for group in groups.iter_mut() {
+        for (meta, status) in std::mem::take(&mut group.rows) {
+            let nested = children.remove(&meta.id);
+            group.rows.push((meta, status));
+            group.rows.extend(nested.into_iter().flatten());
+        }
     }
 }
 
@@ -1212,6 +1290,28 @@ mod tests {
     use super::Sidebar;
     use crate::session::Session;
     use crate::store::{Filter, Section, SessionMeta, Store};
+
+    #[gpui_kit::test]
+    fn a_child_is_listed_under_its_parent_and_folds_away(cx: &mut gpui_kit::TestAppContext) {
+        let root = std::env::temp_dir().join(format!("ade-sidebar-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        for (id, updated, parent) in [("parent", 1, ""), ("other", 2, ""), ("child", 3, "parent")] {
+            let meta = SessionMeta { id: id.into(), cwd: "/p".into(), updated, title: id.into(), parent: parent.into(), ..SessionMeta::default() };
+            store.borrow_mut().save_session(meta).unwrap();
+        }
+        let sidebar = cx.new(|cx| Sidebar::new(store.clone(), String::new(), cx));
+        assert_eq!(cx.update(|cx| sidebar.read(cx).order()), ["other", "parent", "child"]);
+        let shown = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update(|cx| {
+                let sidebar = sidebar.read(cx);
+                sidebar.groups().into_iter().flat_map(|group| sidebar.unfolded(group.rows)).map(|(meta, _, nested)| (meta.id, nested)).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(shown(cx), [("other".to_string(), false), ("parent".to_string(), false), ("child".to_string(), true)]);
+        sidebar.update(cx, |sidebar, _| sidebar.folded.insert("parent".into()));
+        assert_eq!(shown(cx), [("other".to_string(), false), ("parent".to_string(), false)]);
+    }
 
     #[gpui_kit::test]
     fn a_drop_reorders_drafts_come_first_and_a_hidden_project_leaves_the_list(cx: &mut gpui_kit::TestAppContext) {

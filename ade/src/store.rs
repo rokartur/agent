@@ -136,6 +136,12 @@ pub struct SessionMeta {
     /// The `seq` the thread showed when it was last left, for the "new since your last visit" line.
     #[serde(default)]
     pub seen: Option<u64>,
+    /// The session that started this one; empty for a session the user started.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub parent: String,
+    /// The loosest permission mode the session may run in: its parent's when it was started.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub max_mode: String,
 }
 
 impl SessionMeta {

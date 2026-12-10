@@ -246,6 +246,23 @@ pub fn with_mode(options: &[ConfigOption], mode: &str) -> Vec<ConfigOption> {
     options
 }
 
+/// `mode` asks no less than `limit`: the same mode, or a known one no looser. An unknown mode is within only itself.
+pub fn mode_within(mode: &str, limit: &str) -> bool {
+    mode == limit || matches!((mode_rank(mode), mode_rank(limit)), (Some(mode), Some(limit)) if mode <= limit)
+}
+
+/// The permission modes of ACP, Claude Code and ADE, from the one that asks the most.
+fn mode_rank(mode: &str) -> Option<u8> {
+    match mode {
+        "plan" => Some(0),
+        "ask" | "default" => Some(1),
+        "acceptEdits" | "accept-edits" => Some(2),
+        "auto" => Some(3),
+        "full-access" | "bypassPermissions" => Some(4),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Choice {
     #[serde(default)]

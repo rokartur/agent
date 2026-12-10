@@ -43,6 +43,8 @@ pub struct Session {
     replay: bool,
     /// The model a switch to another agent asked for, set once that agent lists its models.
     wanted_model: Option<String>,
+    /// The mode a child session was started in, set once its agent lists its modes.
+    wanted_mode: Option<String>,
     _tui_watch: Option<Task<()>>,
     store: Rc<RefCell<Store>>,
     log: Log,
@@ -67,6 +69,9 @@ pub struct Appended(pub Range<usize>);
 
 /// `Session::setup_output` changed.
 pub struct SetupOutput;
+
+/// The user stopped the session's turn; its children stop with it.
+pub struct Stopped;
 
 pub use crate::turn::Queued;
 
@@ -135,11 +140,14 @@ pub fn waiting(store: &Store, open: &[gpui_kit::Entity<Session>], cx: &gpui_kit:
 
 impl EventEmitter<Appended> for Session {}
 impl EventEmitter<SetupOutput> for Session {}
+impl EventEmitter<Stopped> for Session {}
 
 /// The setup script's lines the setup card keeps and shows: the last ones.
 pub const SETUP_LINES: usize = 12;
 /// A side turn (a title, a branch name, a commit message, a pull request) that runs past this is stopped.
 pub const SIDE_TURN_LIMIT: Duration = Duration::from_secs(120);
+/// ADR 0004: at most this many child sessions per session on one computer.
+pub const MAX_CHILDREN: usize = 8;
 
 impl Session {
     pub fn open(store: Rc<RefCell<Store>>, meta: SessionMeta, cx: &mut Context<Session>) -> Result<Session, String> {
@@ -168,6 +176,7 @@ impl Session {
             tui_working: false,
             replay: false,
             wanted_model: None,
+            wanted_mode: None,
             _tui_watch: None,
             store,
             log,
@@ -191,11 +200,40 @@ impl Session {
     }
 
     pub fn new_meta(cwd: &str, command: Vec<String>) -> SessionMeta {
-        SessionMeta { id: format!("{:x}{:x}", now_ms(), std::process::id()), cwd: cwd.into(), command, updated: now_ms(), ..SessionMeta::default() }
+        // The count keeps two sessions made in one millisecond, as a coordinator's crew, apart.
+        static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        SessionMeta { id: format!("{:x}{:x}{made:x}", now_ms(), std::process::id()), cwd: cwd.into(), command, updated: now_ms(), ..SessionMeta::default() }
     }
 
     pub fn working(&self) -> bool {
         self.turn.open
+    }
+
+    /// The permission mode the agent runs in, empty when it has no mode picker.
+    pub fn mode(&self) -> &str {
+        self.config.iter().find(|option| option.category == "mode").map_or("", |option| &option.current)
+    }
+
+    /// The record of a child session in `cwd` on `command`, to start in `mode`. ADR 0004: one generation, at most
+    /// `MAX_CHILDREN` per session, and never a mode looser than this session's.
+    pub fn child_meta(&self, cwd: &str, command: Vec<String>, mode: &str) -> Result<SessionMeta, String> {
+        if !self.meta.parent.is_empty() {
+            return Err("A child session cannot start sessions of its own.".into());
+        }
+        let children = self.store.borrow().sessions().iter().filter(|meta| meta.parent == self.meta.id && !meta.archived).count();
+        if children >= MAX_CHILDREN {
+            return Err(format!("A session runs at most {MAX_CHILDREN} child sessions."));
+        }
+        if !event::mode_within(mode, self.mode()) {
+            return Err(format!("A child cannot run in {mode}: this session runs in {}.", self.mode()));
+        }
+        Ok(SessionMeta { parent: self.meta.id.clone(), max_mode: self.mode().to_string(), ..Session::new_meta(cwd, command) })
+    }
+
+    /// Sets the mode once the agent lists its modes; a child's start calls it with the mode `child_meta` allowed.
+    pub fn want_mode(&mut self, mode: String) {
+        self.wanted_mode = Some(mode);
     }
 
     /// The permission request or question the agent waits on, if any: the "needs you" card.
@@ -515,6 +553,10 @@ impl Session {
         if configured && let Some(model) = self.wanted_model.take() {
             self.set_wanted_model(model, cx);
         }
+        // An agent that switches its own mode, as on leaving plan mode, is held to the limit too.
+        if configured || self.records[start..].iter().any(|record| matches!(record.event, Event::Mode { .. })) {
+            self.keep_mode_within_limit(cx);
+        }
         if !ended {
             return;
         }
@@ -537,6 +579,18 @@ impl Session {
             return self.push(vec![Event::Notice { text: format!("The agent does not offer {model}; it runs {}.", option.current) }], cx);
         }
         self.set_option(&option.id, model, cx);
+    }
+
+    /// Sets the mode a child was started in, and moves a child whose agent starts looser than its parent's mode to that mode.
+    fn keep_mode_within_limit(&mut self, cx: &mut Context<Session>) {
+        let Some(option) = self.config.iter().find(|option| option.category == "mode").cloned() else { return };
+        let wanted = self.wanted_mode.take().filter(|mode| *mode != option.current);
+        if let Some(mode) = wanted {
+            return self.set_option(&option.id, mode, cx);
+        }
+        if !self.meta.max_mode.is_empty() && !event::mode_within(&option.current, &self.meta.max_mode) {
+            self.set_option(&option.id, self.meta.max_mode.clone(), cx);
+        }
     }
 
     /// After the first turn, when the title is still the prompt's first line and the agent sent none of its own.
@@ -734,6 +788,7 @@ impl Session {
     pub fn stop(&mut self, cx: &mut Context<Session>) {
         self.turn.stop();
         self.cancel(cx);
+        cx.emit(Stopped);
     }
 
     /// Cancels the turn; the agent's open requests are answered as cancelled first, as ACP asks.
@@ -780,6 +835,10 @@ impl Session {
         let Some(option) = self.config.iter().find(|option| option.id == id).cloned() else { return };
         if option.current == value {
             return;
+        }
+        if option.category == "mode" && !self.meta.max_mode.is_empty() && !event::mode_within(&value, &self.meta.max_mode) {
+            let text = format!("A child session cannot run in {value}: its parent runs in {}.", self.meta.max_mode);
+            return self.push(vec![Event::Notice { text }], cx);
         }
         let events = self.events.clone();
         let chosen = value.clone();
@@ -1050,6 +1109,41 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("the fake agent did not answer in time");
+    }
+
+    #[gpui_kit::test]
+    fn a_child_never_runs_looser_than_its_parent_and_is_one_generation_deep(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let root = std::env::temp_dir().join(format!("ade-child-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let modes = ["ask", "auto", "full-access"].map(|value| event::Choice { value: value.into(), name: value.into(), description: String::new() }).to_vec();
+        let config = |current: &str| Event::Config {
+            options: vec![ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: current.into(), choices: modes.clone(), via_mode: true }],
+        };
+        let parent = cx.new(|cx| Session::open(store.clone(), Session::new_meta("/p", vec!["/nonexistent/agent".into()]), cx).unwrap());
+        parent.update(cx, |parent, cx| parent.push(vec![config("ask")], cx));
+
+        let refused = parent.read_with(cx, |parent, _| parent.child_meta("/p", Vec::new(), "full-access"));
+        assert!(refused.is_err(), "a child of an ask session cannot be created with full access");
+        let child = parent.read_with(cx, |parent, _| parent.child_meta("/p", vec!["/nonexistent/agent".into()], "ask")).unwrap();
+        assert_eq!((child.parent.as_str(), child.max_mode.as_str()), (parent.read_with(cx, |parent, _| parent.meta.id.clone()).as_str(), "ask"));
+        store.borrow_mut().save_session(child.clone()).unwrap();
+
+        let child = cx.new(|cx| Session::open(store.clone(), child, cx).unwrap());
+        child.update(cx, |child, cx| child.push(vec![config("full-access")], cx));
+        assert_eq!(child.read_with(cx, |child, _| child.mode().to_string()), "ask", "an agent that starts looser is moved to the parent's mode");
+        child.update(cx, |child, cx| child.set_option("mode", "auto".into(), cx));
+        assert_eq!(child.read_with(cx, |child, _| child.mode().to_string()), "ask", "the picker cannot loosen a child");
+        child.update(cx, |child, cx| child.push(vec![Event::Mode { id: "full-access".into() }], cx));
+        assert_eq!(child.read_with(cx, |child, _| child.mode().to_string()), "ask", "nor can the agent itself");
+        assert!(child.read_with(cx, |child, _| child.child_meta("/p", Vec::new(), "ask")).is_err(), "a child starts no children");
+
+        for _ in 1..MAX_CHILDREN {
+            let meta = parent.read_with(cx, |parent, _| parent.child_meta("/p", Vec::new(), "ask")).unwrap();
+            store.borrow_mut().save_session(meta).unwrap();
+        }
+        assert!(parent.read_with(cx, |parent, _| parent.child_meta("/p", Vec::new(), "ask")).is_err(), "at most {MAX_CHILDREN} children");
     }
 
     #[gpui_kit::test]
