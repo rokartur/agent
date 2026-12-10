@@ -12,7 +12,7 @@ use crate::ui::term::{
 };
 use crate::ui::thread::{FindInThread, ScrollDown, ScrollToBottom, ScrollToTop, ScrollUp};
 use crate::{
-    CloseOtherTabs, FocusNextPane, FocusPreviousPane, NewSession, NextTab, OpenSettings, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PopOutTab, PreviousRecentTab,
+    CloseOtherTabs, CloseTab, FocusNextPane, FocusPreviousPane, NewSession, NextTab, OpenSettings, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PopOutTab, PreviousRecentTab,
     PreviousTab, Quit, ShowActivity, ShowFiles, SplitDown, SplitRight, TogglePanel, ToggleSidebar,
 };
 
@@ -51,6 +51,7 @@ pub const COMMANDS: &[Command] = &[
     Command { title: "Pop out tab", key: Some("cmd-shift-o"), context: None, action: || Box::new(PopOutTab) },
     Command { title: "Split tab right", key: Some("cmd-\\"), context: None, action: || Box::new(SplitRight) },
     Command { title: "Split tab down", key: None, context: None, action: || Box::new(SplitDown) },
+    Command { title: "Close tab", key: Some("cmd-w"), context: None, action: || Box::new(CloseTab) },
     Command { title: "Close other tabs", key: None, context: None, action: || Box::new(CloseOtherTabs) },
     Command { title: "Show files", key: None, context: None, action: || Box::new(ShowFiles) },
     Command { title: "Find in thread", key: Some("cmd-f"), context: None, action: || Box::new(FindInThread) },

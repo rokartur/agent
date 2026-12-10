@@ -88,7 +88,8 @@ actions!(
         ShowFiles,
         SplitRight,
         SplitDown,
-        CloseOtherTabs
+        CloseOtherTabs,
+        CloseTab
     ]
 );
 
@@ -226,6 +227,8 @@ impl Ade {
         // After the restore: the layouts built on the way there would replace the saved one.
         let layout_changes = cx.subscribe(&dock, |ade, dock, event, cx| {
             if matches!(event, DockEvent::LayoutChanged) {
+                // The chat draws its header only beside another tab of the center.
+                ade.chat_tab.update(cx, |_, cx| cx.notify());
                 let layout = dock.read(cx).dump(cx);
                 if let Err(error) = ade.store.borrow_mut().save_layout(layout) {
                     eprintln!("ade: {error}");
@@ -478,9 +481,39 @@ impl Ade {
                 let next = Session::new_meta(session.read(cx).meta.project(), command.clone());
                 self.open_new(next, window, cx).update(cx, |session, cx| session.warm(cx));
             }
-            ComposerEvent::SentNext => self.next_session(window, cx),
-            ComposerEvent::SentNew => self.new_session(window, cx),
+            ComposerEvent::SentNext => self.next_session(session, window, cx),
+            ComposerEvent::SentNew => {
+                let meta = session.read(cx).meta.clone();
+                match self.lane_of(&meta.id, cx) {
+                    Some(lane) => {
+                        let next = self.place_new(meta.project(), meta.command.clone(), window, cx);
+                        self.replace_lane(lane, next, window, cx);
+                    }
+                    None => self.new_session(window, cx),
+                }
+            }
             ComposerEvent::SendToModel { option, value, prompt } => self.send_to_model(session, option.clone(), value.clone(), prompt.clone(), window, cx),
+        }
+    }
+
+    /// Shows `session` in `lane`'s place: the new lane takes its group and index, the old one closes.
+    fn replace_lane(&mut self, lane: Entity<Lane>, session: Entity<Session>, window: &mut Window, cx: &mut Context<Ade>) {
+        let next = new_lane(session, &self.dock, window, cx);
+        dock::replace(&self.dock, lane, next.clone(), window, cx);
+        next.read(cx).focus_handle(cx).focus(window, cx);
+        self.lanes.retain(|lane| lane.upgrade().is_some());
+        self.lanes.push(next.downgrade());
+    }
+
+    /// Closes the focused lane or terminal; the window's own tabs stay.
+    fn close_tab(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        let Some(panel) = dock::focused(&self.dock, window, cx) else { return };
+        let Some(view) = self.dock.read(cx).panel(panel).map(|panel| panel.view()) else { return };
+        if let Ok(lane) = view.clone().downcast::<Lane>() {
+            return self.dock.update(cx, |dock, cx| dock.remove_panel(lane, window, cx));
+        }
+        if let Ok(terminal) = view.downcast::<TerminalView>() {
+            ui::term::close(vec![terminal.read(cx).terminal.clone()], false, window, cx);
         }
     }
 
@@ -711,21 +744,27 @@ impl Ade {
         .detach();
     }
 
-    /// After a send with `mod+enter`: the next session that needs the user, else the next one in the sidebar.
-    fn next_session(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+    /// After a send with `mod+enter` from `from`'s composer: the next session that needs the user, else the one after
+    /// `from` in the sidebar, shown where `from` was. A session the chat or a lane shows already is skipped.
+    fn next_session(&mut self, from: &Entity<Session>, window: &mut Window, cx: &mut Context<Ade>) {
         let order = self.sidebar.read(cx).order();
-        let current = self.session.read(cx).meta.id.clone();
-        let waiting = order.iter().find(|id| {
+        let current = from.read(cx).meta.id.clone();
+        let mut shown = vec![self.session.read(cx).meta.id.clone()];
+        shown.extend(self.lanes.iter().filter_map(WeakEntity::upgrade).map(|lane| lane.read(cx).id(cx).to_string()));
+        let waiting = order.iter().filter(|id| !shown.contains(id)).find(|id| {
             let status = match self.sessions.iter().find(|session| session.read(cx).meta.id == **id) {
                 Some(session) => session.read(cx).status(),
                 None => self.store.borrow().session(id).map_or(Status::Idle, |meta| Status::of(&meta)),
             };
-            **id != current && matches!(status, Status::NeedsYou | Status::Done | Status::Failed)
+            matches!(status, Status::NeedsYou | Status::Done | Status::Failed)
         });
-        let after = order.iter().position(|id| *id == current).map(|at| &order[(at + 1) % order.len()]);
-        if let Some(id) = waiting.or(after).cloned() {
-            self.open_id(&id, window, cx);
-        }
+        let start = order.iter().position(|id| *id == current).map_or(0, |at| at + 1);
+        let after = order.iter().cycle().skip(start).take(order.len()).find(|id| !shown.contains(id));
+        let Some(id) = waiting.or(after).cloned() else { return };
+        let Some(lane) = self.lane_of(&current, cx) else { return self.open_id(&id, window, cx) };
+        let Some(meta) = self.store.borrow().session(&id) else { return };
+        let next = self.session_for(meta, cx);
+        self.replace_lane(lane, next, window, cx);
     }
 
     fn on_sidebar(&mut self, _: &Entity<Sidebar>, event: &SidebarEvent, window: &mut Window, cx: &mut Context<Ade>) {
@@ -1508,6 +1547,7 @@ impl Render for Ade {
             }))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| dock::split(&this.dock, this.focused_tab(window, cx), Placement::Right, window, cx)))
             .on_action(cx.listener(|this, _: &SplitDown, window, cx| dock::split(&this.dock, this.focused_tab(window, cx), Placement::Bottom, window, cx)))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| this.close_tab(window, cx)))
             .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| dock::close_others(&this.dock, this.focused_tab(window, cx), window, cx)))
             .on_action(cx.listener(|this, _: &PickAgent, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("agent", window, cx))))
             .on_action(cx.listener(|this, _: &PickModel, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("model", window, cx))))
@@ -3765,6 +3805,102 @@ exit 1
         let restored = restored.unwrap();
         assert_eq!(lane_count(&restored, cx), 1);
         assert!(restored.read_with(cx, |ade, cx| ade.lane_of("second", cx).is_some()));
+    }
+
+    fn ade_with_a_lane(name: &str, cx: &mut TestAppContext) -> (Rc<RefCell<Store>>, Entity<Ade>, gpui_kit::AnyWindowHandle) {
+        let (store, ade, window) = ade_with_two_sessions(name, cx);
+        let third = crate::store::SessionMeta { id: "third".into(), title: "Third".into(), ..store.borrow().session("first").unwrap() };
+        store.borrow_mut().save_session(third).unwrap();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            ade.update(cx, |ade, cx| ade.open_in_lane("second", window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        (store, ade, window)
+    }
+
+    /// #338: `mod+enter` and `mod+alt+enter` in a lane's composer move that lane on, not the chat.
+    #[gpui_kit::test]
+    fn sent_next_and_sent_new_from_a_lanes_composer_show_the_next_session_in_that_lane(cx: &mut TestAppContext) {
+        let (_, ade, window) = ade_with_a_lane("m7-lane-next", cx);
+        let chat = |cx: &mut TestAppContext| ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.id.clone());
+        let lanes = |cx: &mut TestAppContext| ade.read_with(cx, |ade, cx| ade.lanes.iter().filter_map(gpui_kit::WeakEntity::upgrade).map(|lane| lane.read(cx).id(cx).to_string()).collect::<Vec<_>>());
+        let emit = |event: super::ComposerEvent, cx: &mut TestAppContext| {
+            let composer = ade.read_with(cx, |ade, cx| ade.lanes.iter().find_map(gpui_kit::WeakEntity::upgrade).unwrap().read(cx).composer.clone());
+            cx.update_window(window, |_, _, cx| composer.update(cx, |_, cx| cx.emit(event))).unwrap();
+            cx.run_until_parked();
+        };
+
+        emit(super::ComposerEvent::SentNext, cx);
+        assert_eq!(chat(cx), "first", "mod+enter in the lane moved the chat");
+        assert_eq!(lanes(cx), ["third"], "the lane did not move on to the one session shown nowhere");
+        assert_eq!(lane_count(&ade, cx), 1);
+
+        emit(super::ComposerEvent::SentNew, cx);
+        assert_eq!(chat(cx), "first", "mod+alt+enter in the lane moved the chat");
+        let lanes = lanes(cx);
+        assert_eq!(lanes.len(), 1);
+        assert!(!["first", "second", "third"].contains(&lanes[0].as_str()), "the lane does not show a new session: {lanes:?}");
+        assert_eq!(lane_count(&ade, cx), 1);
+    }
+
+    /// #338: a lane's tab has the `+` menu and the context menu of the other tabs; Close other tabs closes a lane too.
+    #[gpui_kit::test]
+    fn a_lanes_tab_has_the_plus_menu_and_a_context_menu_that_copies_its_session_id_and_closes_the_others(cx: &mut TestAppContext) {
+        let (_, ade, window) = ade_with_a_lane("m7-lane-menu", cx);
+        cx.update_window(window, |_, window, cx| ade.update(cx, |ade, cx| ade.open_in_lane("third", window, cx))).unwrap();
+        cx.run_until_parked();
+        let pick = |cx: &mut TestAppContext, downs: usize| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.right_click("lane-title-second", cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                for _ in 0..downs {
+                    window.press("down", cx);
+                }
+                window.press("enter", cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        assert!(cx.update_window(window, |_, window, _| window.try_find("new-tab-lane-second").is_some()).unwrap(), "the lane's tab has no + button");
+
+        pick(cx, 1);
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("second"), "Copy tab ID");
+
+        // Both lanes in one group, then Close other tabs on the second's.
+        cx.update_window(window, |_, window, cx| {
+            let ade = ade.read(cx);
+            let [second, third] = ["second", "third"].map(|id| PanelId::from(ade.lane_of(id, cx).unwrap().entity_id()));
+            let node = crate::ui::dock::group_of(ade.dock.read(cx), second).unwrap();
+            let target = gpui_kit::component::dock::InsertTarget::Tabs { node, ix: None, activate: false };
+            ade.dock.clone().update(cx, |dock, cx| dock.move_panel(third, target, window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        pick(cx, 4);
+        assert!(ade.read_with(cx, |ade, cx| ade.lane_of("third", cx).is_none()), "Close other tabs kept the other lane");
+        assert_eq!(lane_count(&ade, cx), 1, "Close other tabs closed the lane it was picked on");
+    }
+
+    /// #338: Close tab closes the focused lane and leaves the chat as it was.
+    #[gpui_kit::test]
+    fn close_tab_closes_the_focused_lane(cx: &mut TestAppContext) {
+        let (_, ade, window) = ade_with_a_lane("m7-lane-close", cx);
+        assert_eq!(lane_count(&ade, cx), 1);
+        cx.update_window(window, |_, window, cx| {
+            assert!(ade.read(cx).lane_of("second", cx).unwrap().read(cx).focus_handle(cx).is_focused(window), "the new lane is not focused");
+            window.dispatch_action(Box::new(super::CloseTab), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(lane_count(&ade, cx), 0);
+        assert_eq!(ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.id.clone()), "first");
     }
 
     #[gpui_kit::test]

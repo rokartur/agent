@@ -3,7 +3,6 @@
 //! entity, so its state. `DockArea::dump` is the layout as a serializable value.
 
 use std::path::Path;
-use std::sync::Arc;
 
 use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{
@@ -14,7 +13,6 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, IconName, v_flex};
 use gpui_kit::*;
 
-use crate::terminal::Terminal;
 use crate::ui::arc::{self, Variant};
 use crate::ui::files::FilesView;
 use crate::ui::lane::Lane;
@@ -79,6 +77,12 @@ impl Tab {
         cx.notify();
     }
 
+    /// The chat alone in the center draws no title row and no folder line, as before the dock: its folder and branch
+    /// are in the window's title bar. Beside a lane it draws both, so the two threads start at one height.
+    fn header(&self, cx: &App) -> bool {
+        self.name != CHAT || self.area.upgrade().and_then(|area| area.read(cx).layout(DockPlacement::Center).map(|tree| tree.panels().count() > 1)).unwrap_or(false)
+    }
+
     /// The files are listed while their tab shows, not while it sits behind another.
     fn refresh_files(&self, cx: &mut Context<Tab>) {
         if let (true, Ok(files)) = (self.active, self.view.clone().downcast::<FilesView>()) {
@@ -120,9 +124,8 @@ impl Panel for Tab {
         false
     }
 
-    /// The chat alone in its group draws no title row, as before the dock.
-    fn title_bar(&self, _: &App) -> bool {
-        self.name != CHAT
+    fn title_bar(&self, cx: &App) -> bool {
+        self.header(cx)
     }
 }
 
@@ -137,15 +140,16 @@ impl Focusable for Tab {
 impl Render for Tab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Tab>) -> impl IntoElement {
         let ring = crate::ui::arc::focus_ring(self.focus.is_focused(window), window, cx);
-        // The chat's folder and branch are in the window's title bar.
-        let line = (self.name != CHAT).then(|| div().px_2().child(subtitle(self.name, &self.place.cwd, self.place.branch.as_deref(), cx)));
+        let line = self.header(cx).then(|| div().px_2().child(subtitle(self.name, &self.place.cwd, self.place.branch.as_deref(), cx)));
         v_flex().id(self.name).test_support().relative().size_full().children(line).child(div().flex_1().min_h_0().child(self.view.clone())).children(ring)
     }
 }
 
 /// The window's dock: `chat` in the center, `diff` and `files` as tabs of the right dock; terminals add the bottom dock.
 pub fn area(chat: Entity<Tab>, diff: Entity<Tab>, files: Entity<Tab>, window: &mut Window, cx: &mut App) -> Entity<DockArea> {
-    let (area, _) = DockSkin::dock_area("ade", Some(LAYOUT_VERSION), window, cx);
+    let (area, skin) = DockSkin::dock_area("ade", Some(LAYOUT_VERSION), window, cx);
+    // The window's title bar has the dock toggles; the kit's copy lands on whichever group sits rightmost, a lane's.
+    skin.set_toggle_button_visible(false, cx);
     for tab in [&chat, &diff, &files] {
         tab.update(cx, |tab, _| tab.area = area.downgrade());
     }
@@ -261,6 +265,19 @@ pub fn add_beside<P: Panel>(area: &Entity<DockArea>, panel: Entity<P>, beside: P
         if let Some(node) = node {
             area.move_panel(id, InsertTarget::Split { node, placement: Placement::Right, size: None }, window, cx);
         }
+    });
+}
+
+/// Puts `panel` in `old`'s group at `old`'s index, then takes `old` out of the dock.
+pub fn replace<O: Panel, P: Panel>(area: &Entity<DockArea>, old: Entity<O>, panel: Entity<P>, window: &mut Window, cx: &mut App) {
+    let old_id = PanelId::from(old.entity_id());
+    let (Some(node), Some((panels, _))) = (group_of(area.read(cx), old_id), tabs_of(area.read(cx), old_id)) else { return };
+    let ix = panels.iter().position(|panel| *panel == old_id);
+    let id = PanelId::from(panel.entity_id());
+    area.update(cx, |area, cx| {
+        area.add_panel_view(panel_handle(panel), DockPlacement::Center, None, window, cx);
+        area.move_panel(id, InsertTarget::Tabs { node, ix, activate: true }, window, cx);
+        area.remove_panel(old, window, cx);
     });
 }
 
@@ -423,7 +440,7 @@ pub fn tab_menu(menu: PopupMenu, area: &WeakEntity<DockArea>, panel: PanelId, id
     let menu = menu.item(PopupMenuItem::new("Copy tab ID").on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(id.clone()))));
     let Some(dock) = area.upgrade() else { return menu };
     let alone = tabs_of(dock.read(cx), panel).is_none_or(|(panels, _)| panels.len() < 2);
-    let others = !others_of(dock.read(cx), panel, cx).is_empty();
+    let others = !others_of(dock.read(cx), panel).is_empty();
     let act = |run: fn(&Entity<DockArea>, PanelId, &mut Window, &mut App)| {
         let area = area.clone();
         move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -447,15 +464,25 @@ pub fn split(area: &Entity<DockArea>, panel: PanelId, placement: Placement, wind
     area.update(cx, |area, cx| area.move_panel(panel, InsertTarget::Split { node, placement, size: None }, window, cx));
 }
 
-/// Closes the terminals beside `panel` in its group, asking first while one runs; the window's other tabs stay.
+/// Closes the lanes and terminals beside `panel` in its group, asking first while a terminal runs; the window's other
+/// tabs stay.
 pub fn close_others(area: &Entity<DockArea>, panel: PanelId, window: &mut Window, cx: &mut App) {
-    let others = others_of(area.read(cx), panel, cx);
-    term::close(others, false, window, cx);
+    let mut terminals = Vec::new();
+    for view in others_of(area.read(cx), panel) {
+        if let Ok(lane) = view.clone().downcast::<Lane>() {
+            area.update(cx, |area, cx| area.remove_panel(lane, window, cx));
+        } else if let Ok(terminal) = view.downcast::<TerminalView>() {
+            terminals.push(terminal.read(cx).terminal.clone());
+        }
+    }
+    term::close(terminals, false, window, cx);
 }
 
-fn others_of(area: &DockArea, panel: PanelId, cx: &App) -> Vec<Arc<Terminal>> {
+/// The lanes and terminals beside `panel` in its group: the tabs Close other tabs closes.
+fn others_of(area: &DockArea, panel: PanelId) -> Vec<AnyView> {
     let Some((panels, _)) = tabs_of(area, panel) else { return Vec::new() };
-    panels.into_iter().filter(|other| *other != panel).filter_map(|other| area.panel(other)?.view().downcast::<TerminalView>().ok()).map(|view| view.read(cx).terminal.clone()).collect()
+    let closable = |view: &AnyView| view.clone().downcast::<Lane>().is_ok() || view.clone().downcast::<TerminalView>().is_ok();
+    panels.into_iter().filter(|other| *other != panel).filter_map(|other| Some(area.panel(other)?.view())).filter(closable).collect()
 }
 
 #[cfg(test)]
