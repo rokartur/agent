@@ -203,6 +203,26 @@ Stream bench against M2 for #332, 2026-12-09, the Studio's own display, release,
 
 M9 merged and unused costs nothing measurable: start, frames, streams and terminal memory stay inside A's ranges. Idle CPU is the exception to recheck: B's lowest round matches A's, but its median, 0.284 s, puts at least two of its four rounds above A's highest, one at 4.85 s. M9 adds no timer and no polling at idle; its new peer-message task waits on a channel. Rerun the idle bench on a quiet Studio before M10 to tell noise from a regression. A coordinator with two crew sessions peaks at 148 MB, inside the 200 MB target of Risks 8, and idles at 0.013 s CPU per 60 s.
 
+### M10, measured 2026-12-10
+
+`scripts/bench.sh c529f1b <M10>` (#415): A is `main` before M10, B is the M10 branch. Release, the Studio, 4 rounds of A B then B A, each round started at a load of 1.38 to 2.49 while another session's idle bench shared the machine. A first run hung in round 4: the Studio's display slept after 10 minutes, the window stopped drawing and `--bench-streams` waited for frames that never came. The rerun held the display awake with `caffeinate -d`.
+
+| Metric | A median | B median | A range | B range |
+| :- | -: | -: | -: | -: |
+| Start | 264.7 ms | 270.0 ms | 231.6 to 840.0 | 229.7 to 738.7 |
+| Frame p95 | 1.560 ms | 2.075 ms | 1.330 to 1.746 | 2.067 to 2.089 |
+| Stream CPU | 4.39 s | 4.16 s | 0.86 to 5.11 | 3.97 to 4.37 |
+| Stream frame p95 | 11.98 ms | 8.94 ms | 3.41 to 15.21 | 5.96 to 11.84 |
+| Stream peak RSS | 132.9 MB | 132.4 MB | 114.3 to 134.6 | 131.4 to 133.6 |
+| Idle CPU per 60 s | 0.015 s | 0.010 s | 0.008 to 3.799 | 0.008 to 0.013 |
+| Hidden CPU per 60 s | 0.006 s | 0.005 s | 0.004 to 9.481 | 0.005 to 0.006 |
+| Terminals peak RSS | 176.9 MB | 176.9 MB | 176.3 to 177.1 | 176.1 to 177.7 |
+| Terminals shown RSS | 119.6 MB | 119.6 MB | 119.0 to 123.6 | 118.8 to 120.3 |
+
+Frame p95 put all four B rounds above A's highest, so `--bench-frames` ran again alone, A and B alternating four times on a quieter Studio: A 1.32 to 1.61 ms, B 1.34 to 1.60 ms, p50 A 1.25 to 1.28 ms and B 1.29 to 1.30 ms. The 2.07 ms rounds were the shared machine. B's p50 stays 0.01 to 0.05 ms higher; after these runs the sidebar reads its settings once per render instead of once per row, not measured again. The rest of M10 merged and unused stays inside A's ranges, and the idle check passes.
+
+With 5 open watches and one schedule, release ADE idles at 0.02 to 0.04 s CPU per 60 s and 95 to 96 MB RSS, against 0 to 0.01 s and 94 MB with none, three rounds each after 30 s to settle. Each watch polls once a minute in a `gh pr view` child, outside those numbers: 0.56 to 0.91 s wall, 0.09 s CPU and 47 MB peak per poll, so 5 watches add about 0.45 s CPU a minute in `gh`.
+
 ### The parts added to the window
 
 Probe: a command-line binary that links one part at a time; the cost is the difference to the empty binary (0.289 MB). Source in `~/.cache/ade-probe2`.
