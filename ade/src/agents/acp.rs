@@ -41,7 +41,6 @@ pub async fn start(command: &[String], cwd: &str, resume: &str, events: async_ch
 }
 
 /// Starts the agent on its stored session `session`, whose history it replays as events before it answers.
-#[allow(dead_code, reason = "the side chat of M9 and the import of M12 open sessions this way")]
 pub async fn load(command: &[String], cwd: &str, session: &str, events: async_channel::Sender<Event>) -> Result<Acp, String> {
     open(command, cwd, "session/load", session, events).await
 }
@@ -68,7 +67,7 @@ async fn open(command: &[String], cwd: &str, method: &str, session: &str, events
         })
     });
 
-    let opened = initialize_and_open(&rpc, cwd, method, session).await;
+    let opened = initialize_and_open(&rpc, cwd, method, session, &events).await;
     replaying.store(false, Ordering::Relaxed);
     // An agent that ignores the closed stdin would outlive a start that failed.
     let (info, opened) = opened.inspect_err(|_| {
@@ -76,13 +75,13 @@ async fn open(command: &[String], cwd: &str, method: &str, session: &str, events
     })?;
     let session = opened["sessionId"].as_str().unwrap_or(session).to_string();
     let version = text(&info["agentInfo"]["version"]);
-    let _ = events.send(Event::Started { agent_session: session.clone(), resumed: method == "session/resume", version }).await;
+    let _ = events.send(Event::Started { agent_session: session.clone(), resumed: method != "session/new", version }).await;
     let _ = events.send(Event::Config { options: config_options(&opened) }).await;
     Ok(Acp { rpc, session, capabilities: info["agentCapabilities"].clone() })
 }
 
 /// The initialize answer and the answer to `method`, which the agent must support.
-async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str) -> Result<(Value, Value), String> {
+async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, events: &async_channel::Sender<Event>) -> Result<(Value, Value), String> {
     let capabilities = json!({"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": true, "elicitation": {"form": {}}, "session": {"notices": {}}});
     let initialize = json!({"protocolVersion": PROTOCOL_VERSION, "clientCapabilities": capabilities, "clientInfo": {"name": "ade", "version": env!("CARGO_PKG_VERSION")}});
     let info = rpc::result(rpc.request("initialize", initialize)).await?;
@@ -95,6 +94,9 @@ async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str) 
     let mut params = json!({"cwd": cwd, "mcpServers": []});
     if method != "session/new" {
         params["sessionId"] = session.into();
+    }
+    if method == "session/load" {
+        let _ = events.send(Event::Replay).await;
     }
     let opened = rpc::result(rpc.request(method, params)).await?;
     Ok((info, opened))
@@ -408,9 +410,9 @@ mod tests {
         let cwd = std::env::temp_dir().to_string_lossy().into_owned();
         let acp = block_on(load(&crate::fake::command(), &cwd, "s1", events)).unwrap();
         acp.close();
-        let got: Vec<Event> = std::iter::from_fn(|| received.try_recv().ok()).take(2).collect();
-        assert_eq!(got[0], Event::User { text: "hello".into(), attachments: Vec::new() });
-        assert!(matches!(&got[1], Event::Started { agent_session, resumed: false, .. } if agent_session == "s1"), "{got:?}");
+        let got: Vec<Event> = std::iter::from_fn(|| received.try_recv().ok()).take(3).collect();
+        assert_eq!(got[..2], [Event::Replay, Event::User { text: "hello".into(), attachments: Vec::new() }]);
+        assert!(matches!(&got[2], Event::Started { agent_session, resumed: true, .. } if agent_session == "s1"), "{got:?}");
     }
 
     #[test]

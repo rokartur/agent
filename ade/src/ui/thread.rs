@@ -334,6 +334,10 @@ impl ThreadView {
                 }
                 self.config = options;
             }
+            // The agent's own copy of the conversation replaces ADE's, which holds only the prompts ADE typed into a TUI.
+            Event::Replay => {
+                (self.rows, self.backlog, self.changed_from) = (Vec::new(), None, 0);
+            }
             Event::Started { resumed: true, .. } => self.push(Row::Divider { text: "Resumed the agent's session".into() }, cx),
             Event::Usage { cost, .. } => self.cost = cost.or(self.cost),
             Event::TurnStart => {
@@ -1503,6 +1507,59 @@ mod tests {
                 assert_eq!(view.config[0].current, "ask");
             })
             .unwrap();
+    }
+
+    /// claude-agent-acp 0.116.0 answering ADE's initialize and `session/load` of a Claude Code session run in a TUI: one
+    /// prompt, a Write, the reply "done".
+    const CLAUDE_LOAD: &str = include_str!("../../tests/claude-acp-load.jsonl");
+
+    #[gpui_kit::test]
+    fn resuming_a_tui_session_in_chat_shows_the_conversation_the_agent_replays(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-thread-replay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // A stand-in bridge: the recorded answers to a load, and only the answer to anything else.
+        let (transcript, bridge) = (root.join("load.jsonl"), root.join("bridge.sh"));
+        std::fs::write(&transcript, CLAUDE_LOAD).unwrap();
+        let script =
+            format!("read -r line; sed -n 1p '{0}'\nread -r line\ncase \"$line\" in *'\"session/load\"'*) sed -n '2,$p' '{0}' ;; *) sed -n 8p '{0}' ;; esac\ncat > /dev/null\n", transcript.display());
+        std::fs::write(&bridge, script).unwrap();
+        let mut store = Store::open(&root.join("store")).unwrap();
+        let prompt = "Create plan.txt containing the word plan with the Write tool, then reply with the single word done.";
+        let meta = crate::store::SessionMeta { agent_session: "eb777931-7a57-4fb3-8751-c241773fe4ce".into(), ..Session::new_meta(&root.to_string_lossy(), vec!["terminal".into(), "claude".into()]) };
+        // What ADE records of a prompt it typed into the TUI: the prompt, and a turn that ends at once.
+        let (mut log, _) = store.open_session(&meta.id).unwrap();
+        let typed = [Event::User { text: prompt.into(), attachments: Vec::new() }, Event::TurnStart, Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }];
+        log.append(&(0..).zip(typed).map(|(seq, event)| Record { seq, at: 0, event }).collect::<Vec<_>>()).unwrap();
+        store.save_session(meta.clone()).unwrap();
+        let session = cx.new(|cx| Session::open(Rc::new(RefCell::new(store)), meta, cx).unwrap());
+        let window = cx.add_window(|window, cx| ThreadView::new(session.clone(), ToolCalls::All, window, cx));
+
+        session.update(cx, |session, cx| session.continue_in(vec!["sh".into(), bridge.to_string_lossy().into_owned()], cx));
+        let shown = |view: &ThreadView| -> Vec<String> {
+            let row = |row: &Row| match row {
+                Row::User { text, .. } => format!("user: {text}"),
+                Row::Text { source, .. } => format!("text: {source}"),
+                Row::Tools { calls, .. } => format!("tools: {}", calls.iter().map(|call| call.title.as_str()).collect::<Vec<_>>().join(", ")),
+                Row::Divider { text } => format!("divider: {text}"),
+                Row::Footer { .. } => "footer".into(),
+                _ => "other".into(),
+            };
+            view.rows.iter().map(row).collect()
+        };
+        let expected = [format!("user: {prompt}"), "tools: Write /private/tmp/ade-m6/repo2/plan.txt".into(), "text: done".into(), "divider: Resumed the agent's session".into()];
+        crate::workspace::tests::wait_for("the replayed reply", || {
+            // The session takes in the agent's events once a frame's timer fires.
+            cx.executor().advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+            window.update(cx, |view, _, _| shown(view).len() == expected.len()).unwrap()
+        });
+        window.update(cx, |view, _, _| assert_eq!(shown(view), expected)).unwrap();
+        let reopened = cx.add_window(|window, cx| ThreadView::new(session.clone(), ToolCalls::All, window, cx));
+        reopened.update(cx, |view, _, _| assert_eq!(shown(view), expected, "a thread opened later shows the same")).unwrap();
+        session.update(cx, |session, cx| _ = session.close(cx));
     }
 
     #[gpui_kit::test]

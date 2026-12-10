@@ -42,6 +42,8 @@ pub struct Session {
     hibernation: Option<Task<()>>,
     /// A `terminal` agent's TUI works: its prompts end at once, so its turns show only in its hooks or title.
     tui_working: bool,
+    /// The next start loads the agent session through `session/load`, so the chat shows what ran in the TUI.
+    replay: bool,
     _tui_watch: Option<Task<()>>,
     store: Rc<RefCell<Store>>,
     log: Log,
@@ -174,6 +176,7 @@ impl Session {
             stopping: false,
             hibernation: None,
             tui_working: false,
+            replay: false,
             _tui_watch: None,
             store,
             log,
@@ -454,11 +457,12 @@ impl Session {
         self.agent.as_ref().is_some_and(|agent| agent.tui_exited())
     }
 
-    /// Moves the agent session to `command`, the same agent in another view (its chat adapter or its TUI), in the same
-    /// folder: the running agent ends, and `command` resumes the agent's session by its id.
+    /// Moves the agent session from the TUI to `command`, the same agent's ACP chat adapter, in the same folder: the TUI
+    /// ends, and `command` loads the agent's session by its id, replaying the conversation into the thread.
     pub fn continue_in(&mut self, command: Vec<String>, cx: &mut Context<Session>) {
         self.meta.command = command;
         self.tui_working = false;
+        self.replay = true;
         self.save_meta();
         self.restart_agent(cx);
     }
@@ -932,19 +936,23 @@ async fn agent(this: WeakEntity<Session>, cx: &mut AsyncApp) -> Result<Rc<Agent>
         let _ = setup.recv().await;
     }
     // Read after the gates: the session's folder may have moved while they held it.
-    let (meta, refused) = this
+    let (meta, refused, replay) = this
         .update(cx, |session, _| {
             if session.refused.is_some() {
                 session.starting = None;
             }
-            (session.meta.clone(), session.refused.clone())
+            (session.meta.clone(), session.refused.clone(), std::mem::take(&mut session.replay))
         })
         .map_err(gone)?;
     if let Some(reason) = refused {
         return Err(reason);
     }
     let command = command_of(&meta);
-    let mut started = agents::start(&command, &meta.cwd, &meta.agent_session, events.clone()).await;
+    let mut started = if replay {
+        agents::acp::load(&command, &meta.cwd, &meta.agent_session, events.clone()).await.map(Agent::Acp)
+    } else {
+        agents::start(&command, &meta.cwd, &meta.agent_session, events.clone()).await
+    };
     if let Err(error) = &started
         && !meta.agent_session.is_empty()
     {
