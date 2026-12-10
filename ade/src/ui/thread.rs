@@ -1327,8 +1327,8 @@ impl ThreadView {
         }
         let commands = crate::terminal::in_dir(&session.meta.cwd).into_iter().filter(|terminal| terminal.name.starts_with("acp-") && terminal.exit_status().is_none());
         for (j, terminal) in commands.enumerate() {
-            let title = terminal.title();
-            chips.push(stoppable(("command-chip", j).into(), title.clone(), title, move |_, _, _| terminal.kill()));
+            let command = terminal.name.split_once(": ").map_or(terminal.name.clone(), |(_, command)| command.to_string());
+            chips.push(stoppable(("command-chip", j).into(), command.clone(), command, move |_, _, _| terminal.kill()));
         }
         let store = session.store();
         let timers: Vec<(String, String)> =

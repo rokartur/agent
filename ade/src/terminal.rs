@@ -721,7 +721,8 @@ fn acp_create(cwd: &str, params: &Value) -> Result<Arc<Terminal>, (i64, String)>
     env.extend(params["env"].as_array().into_iter().flatten().filter_map(|pair| Some((pair["name"].as_str()?.to_string(), pair["value"].as_str()?.to_string()))));
     let dir = params["cwd"].as_str().unwrap_or(cwd);
     static NEXT: AtomicU64 = AtomicU64::new(1);
-    let name = format!("acp-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    // The command in the name: the activity bar and a wake name it, and a command sets no title of its own.
+    let name = format!("acp-{}: {}", NEXT.fetch_add(1, Ordering::Relaxed), argv.join(" "));
     let terminal = spawn(dir, &name, Some(&argv), &env, false).map_err(|error| (INVALID_PARAMS, error))?;
     if let Some(limit) = params["outputByteLimit"].as_u64() {
         terminal.output_limit.store(limit as usize, Ordering::Relaxed);

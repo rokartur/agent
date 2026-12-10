@@ -22,6 +22,8 @@ pub enum Kind {
     Review,
     Merge,
     Conflict,
+    /// A command the agent left running in the background exited after its turn.
+    Command,
 }
 
 /// What a session does with an event of one kind: a prompt, a note the next prompt carries, or nothing.
@@ -42,6 +44,7 @@ pub struct Reactions {
     pub review: Reaction,
     pub merge: Reaction,
     pub conflict: Reaction,
+    pub command: Reaction,
 }
 
 impl Reactions {
@@ -51,6 +54,7 @@ impl Reactions {
             Kind::Review => self.review,
             Kind::Merge => self.merge,
             Kind::Conflict => self.conflict,
+            Kind::Command => self.command,
         }
     }
 }

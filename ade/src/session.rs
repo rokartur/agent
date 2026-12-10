@@ -65,6 +65,8 @@ pub struct Session {
     pub gh: String,
     /// Polls the pull request of `meta.wake` while it is set.
     watch: Option<Task<()>>,
+    /// The ids of the background commands whose exit wakes the session.
+    background: Vec<String>,
     events: async_channel::Sender<Event>,
     _intake: Task<()>,
 }
@@ -199,6 +201,7 @@ impl Session {
             setup_output: Vec::new(),
             gh: "gh".into(),
             watch: None,
+            background: Vec::new(),
             events,
             _intake: intake,
         };
@@ -428,6 +431,37 @@ impl Session {
                 self.send(text, Vec::new(), cx);
             }
         }
+    }
+
+    /// The commands the agent left running when its turn ended: each wakes the session when it exits.
+    fn watch_commands(&mut self, cx: &mut Context<Session>) {
+        let running = crate::terminal::in_dir(&self.meta.cwd).into_iter().filter(|terminal| terminal.name.starts_with("acp-") && terminal.exit_status().is_none());
+        for terminal in running.filter(|terminal| !self.background.contains(&terminal.id)).collect::<Vec<_>>() {
+            self.background.push(terminal.id.clone());
+            let (sender, exited) = async_channel::bounded(1);
+            let waited = terminal.clone();
+            // `wait` blocks until the process exits, which can be hours: a thread of its own, not the executor's.
+            std::thread::spawn(move || _ = sender.send_blocking(waited.wait().exit_code()));
+            cx.spawn(async move |this, cx| {
+                let Ok(code) = exited.recv().await else { return };
+                let _ = this.update(cx, |session, cx| session.on_command_exit(&terminal, code, cx));
+            })
+            .detach();
+        }
+    }
+
+    fn on_command_exit(&mut self, terminal: &crate::terminal::Terminal, code: u32, cx: &mut Context<Session>) {
+        self.background.retain(|id| *id != terminal.id);
+        // Within a turn the agent reads the exit from the terminal itself.
+        if self.turn.open {
+            return;
+        }
+        let output = terminal.text();
+        let lines: Vec<&str> = output.lines().filter(|line| !line.trim().is_empty()).collect();
+        let tail = lines[lines.len().saturating_sub(20)..].join("\n");
+        let text = format!("The background command `{}` exited with code {code}. Its last lines:\n{tail}", terminal.name.split_once(": ").map_or(terminal.name.as_str(), |(_, command)| command));
+        let reaction = self.settings().wake.of(wake::Kind::Command);
+        self.wake_up("command", text, reaction, cx);
     }
 
     /// The user's Link or Dismiss on the agent's link request.
@@ -767,6 +801,7 @@ impl Session {
         if !ended {
             return;
         }
+        self.watch_commands(cx);
         if self.wants_title() {
             self.regenerate_title(cx);
         }
@@ -1439,6 +1474,26 @@ mod tests {
         }
     }
 
+    #[gpui_kit::test]
+    fn a_background_command_that_exits_after_the_turn_wakes_the_session_with_its_last_lines(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        cx.executor().allow_parking();
+        let root = std::env::temp_dir().join(format!("ade-m10-command-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let store = Rc::new(RefCell::new(Store::open(&root.join("store")).unwrap()));
+        let meta = Session::new_meta(&root.to_string_lossy(), crate::fake::command());
+        let session = cx.new(|cx| Session::open(store.clone(), meta.clone(), cx).unwrap());
+        let argv = ["sh".to_string(), "-c".to_string(), "sleep 0.5; echo built".to_string()];
+        crate::terminal::spawn(&meta.cwd, "acp-test: sh -c build", Some(&argv), &[], false).unwrap();
+        session.update(cx, |session, cx| session.watch_commands(cx));
+        wait_until(cx, &session, |session| turns_ended(session) == 1);
+        let sent = cx.update(|cx| prompts(session.read(cx)));
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent[0].starts_with("The background command `sh -c build` exited with code 0. Its last lines:\n"), "{}", sent[0]);
+        assert!(sent[0].ends_with("built"), "{}", sent[0]);
+        session.update(cx, |session, cx| _ = session.close(cx));
+    }
     #[gpui_kit::test]
     fn after_two_sessions_push_one_branch_only_the_last_gets_its_review(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::AppContext as _;
