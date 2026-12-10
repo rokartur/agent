@@ -32,7 +32,10 @@ jobs:
     env:
       ICONS_DEPLOY_KEY: ${{ secrets.ICONS_DEPLOY_KEY }}
     steps:
+      # A self-hosted runner keeps ade/target between runs instead of restoring rust-cache.
       - uses: actions/checkout@v7
+        with:
+          clean: ${{ runner.environment == 'github-hosted' }}
       # A fork's pull request gets no secrets, so it builds and tests with the kit's Lucide icons.
       - if: env.ICONS_DEPLOY_KEY != ''
         run: scripts/iconly.sh
@@ -40,18 +43,21 @@ jobs:
       - if: matrix.task == 'lint'
         run: rustup component add clippy rustfmt
       - id: cache
+        if: runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ade
           key: ${{ matrix.task }}
       # libghostty-vt-sys builds Ghostty with Zig; revision 89a9fb1 needs 0.17.x. An exact cache hit holds its build, so Zig (15 s) is not needed:
-      # its build script reruns only on its own env vars and build.rs, and fails loudly without Zig.
+      # its build script reruns only on its own env vars and build.rs, and fails loudly without Zig. A self-hosted runner keeps it in its tool cache.
       - if: steps.cache.outputs.cache-hit != 'true'
-        working-directory: ${{ runner.temp }}
+        working-directory: ${{ runner.environment == 'github-hosted' && runner.temp || runner.tool_cache }}
         run: |
-          curl -fsSLO --retry 3 https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz
-          echo "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d  zig-aarch64-macos-0.17.1.tar.xz" | shasum -a 256 -c
-          tar xf zig-aarch64-macos-0.17.1.tar.xz
+          if [ ! -d zig-aarch64-macos-0.17.1 ]; then
+            curl -fsSLO --retry 3 https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz
+            echo "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d  zig-aarch64-macos-0.17.1.tar.xz" | shasum -a 256 -c
+            tar xf zig-aarch64-macos-0.17.1.tar.xz
+          fi
           echo "$PWD/zig-aarch64-macos-0.17.1" >> "$GITHUB_PATH"
       - if: matrix.task == 'lint'
         run: |
@@ -60,5 +66,5 @@ jobs:
       - if: matrix.task == 'test'
         run: cargo test --locked
       # Ghostty's sources and Zig caches are half the saved target (about 490 MB); the crate links only ghostty-install.
-      - if: steps.cache.outputs.cache-hit != 'true'
+      - if: runner.environment == 'github-hosted' && steps.cache.outputs.cache-hit != 'true'
         run: rm -rf target/debug/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}
