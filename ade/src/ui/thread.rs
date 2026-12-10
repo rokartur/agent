@@ -58,8 +58,8 @@ actions!(thread, [FindInThread, ScrollUp, ScrollDown, ScrollToTop, ScrollToBotto
 pub enum ThreadEvent {
     Draft(String),
     OpenSession(String),
-    /// The first row arrived: the window moves the composer from the middle to the bottom.
-    Started,
+    /// A prompt arrived: the window moves the composer from the middle to the bottom.
+    Prompted,
 }
 
 impl EventEmitter<ThreadEvent> for ThreadView {}
@@ -180,7 +180,8 @@ impl ThreadView {
             let before = this.rows.len();
             let missing = session.read(cx).folder_missing();
             // The missing-folder banner and the minimap change only with the first row and with each prompt.
-            if before == 0 || missing != this.missing || events.iter().any(|(_, event)| matches!(event, Event::User { .. })) {
+            let prompted = events.iter().any(|(_, event)| matches!(event, Event::User { .. }));
+            if before == 0 || missing != this.missing || prompted {
                 this.missing = missing;
                 cx.notify();
             }
@@ -191,8 +192,8 @@ impl ThreadView {
             let start = this.changed_from.min(before);
             let count = this.rows.len() - start;
             this.scroller.update(cx, |scroller, cx| scroller.splice(start..before, count, cx));
-            if before == 0 && !this.rows.is_empty() {
-                cx.emit(ThreadEvent::Started);
+            if prompted {
+                cx.emit(ThreadEvent::Prompted);
             }
             if this.backlog.is_some() && !this.revealing {
                 this.revealing = true;
@@ -313,7 +314,17 @@ impl ThreadView {
                 }
                 self.remeasure(ix, cx);
             }
-            Event::Notice { text } => self.push(Row::Note { text: text.into() }, cx),
+            Event::Notice { text } => {
+                let prompted = self.rows.iter().any(|row| matches!(row, Row::User { .. }));
+                match last.map(|last| &mut self.rows[last]) {
+                    // Before the first prompt the worktree's steps share one status line, as in T3 Code.
+                    Some(Row::Note { text: shown }) if !prompted => {
+                        *shown = text.into();
+                        self.remeasure(last.expect("a last row"), cx);
+                    }
+                    _ => self.push(Row::Note { text: text.into() }, cx),
+                }
+            }
             Event::Compacted => {
                 self.push(Row::Divider { text: "Compacted the conversation".into() }, cx);
                 if let Some(footer) = self.open_footer(cx) {
@@ -1819,6 +1830,28 @@ mod tests {
         assert_eq!(footer_at(cx), Some(2));
         apply(vec![Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }], cx);
         assert_eq!(footer_at(cx), Some(1));
+    }
+
+    #[gpui_kit::test]
+    fn the_worktree_steps_share_one_line_until_the_first_prompt(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-thread-status-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let session = cx.new(|cx| Session::open(store, Session::new_meta(&root.to_string_lossy(), Vec::new()), cx).unwrap());
+        let window = cx.add_window(|window, cx| ThreadView::new(session.clone(), ToolCalls::All, window, cx));
+        let note = |text: &str| Event::Notice { text: text.into() };
+        let events =
+            vec![note("Creating ade/1"), note("Worktree ready on ade/1"), Event::User { text: "hi".into(), attachments: Vec::new() }, note("Moved to /tmp/x"), note("Branch renamed to ade/fix")];
+        let notes = window
+            .update(cx, |view, _, cx| {
+                for event in events {
+                    view.apply(0, event, false, cx);
+                }
+                view.rows.iter().filter_map(|row| if let Row::Note { text } = row { Some(text.to_string()) } else { None }).collect::<Vec<_>>()
+            })
+            .unwrap();
+        assert_eq!(notes, ["Worktree ready on ade/1", "Moved to /tmp/x", "Branch renamed to ade/fix"]);
     }
 
     #[gpui_kit::test]

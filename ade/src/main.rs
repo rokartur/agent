@@ -412,7 +412,7 @@ impl Ade {
         self.title = ui::sidebar::title(meta).into();
         // The project, not the folder: a worktree's folder is named after the session id.
         self.project = ui::projects::label_of(meta.project(), &self.store.borrow().root).into();
-        self.fresh = self.thread.read(cx).rows.is_empty();
+        self.fresh = !self.session.read(cx).prompted();
         if self.workspace.read(cx).project != meta.project() {
             let project = meta.project().to_string();
             let layers = self.store.borrow().layers(&project);
@@ -1295,7 +1295,7 @@ impl Ade {
                     }))
                     .into_any_element()
             };
-            // The empty thread under the composer still shows its setup card and missing-folder banner.
+            // The thread under the box holds the worktree's status line, its setup card and the missing-folder banner.
             v_flex()
                 .size_full()
                 .child(div().flex_1())
@@ -1304,7 +1304,7 @@ impl Ade {
                 .child(self.workspace.clone())
                 .child(div().flex_1().min_h_0().child(self.thread.clone()))
         } else {
-            v_flex().size_full().child(div().flex_1().min_h_0().child(self.thread.clone())).child(self.workspace.clone()).child(self.composer.clone())
+            v_flex().size_full().child(div().flex_1().min_h_0().child(self.thread.clone())).child(self.composer.clone())
         };
         div()
             .id("center")
@@ -1729,7 +1729,7 @@ fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Win
     let thread_events = cx.subscribe_in(&thread, window, |this, _, event: &ThreadEvent, window, cx| match event {
         ThreadEvent::Draft(text) => this.composer.update(cx, |composer, cx| composer.set_draft(text.clone(), window, cx)),
         ThreadEvent::OpenSession(id) => this.open_id(id, window, cx),
-        ThreadEvent::Started => {
+        ThreadEvent::Prompted => {
             this.fresh = false;
             cx.notify();
         }
@@ -2616,7 +2616,13 @@ mod tests {
         let ade = ade.unwrap();
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            assert!(ade.read(cx).fresh);
+            let session = ade.read(cx).session.clone();
+            session.update(cx, |session, cx| session.push(vec![crate::event::Event::Notice { text: "Worktree ready on ade/1".into() }], cx));
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(ade.read(cx).fresh, "the worktree's status line moved the composer");
             let session = ade.read(cx).session.clone();
             session.update(cx, |session, cx| session.push(vec![crate::event::Event::User { text: "hi".into(), attachments: Vec::new() }], cx));
         })
