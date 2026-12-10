@@ -30,7 +30,7 @@ use serde_json::{Map, Value, json};
 use crate::event::{Choice, ConfigOption, Event, Tokens};
 use crate::session::{Queued, Session, default_command, image_mime};
 use crate::ui::arc::{self, CONTROL, CONTROL_SMALL, MENU_ROW, TEXT, Tone, Variant};
-use crate::ui::model_picker::{self, ModelPicker, Picked};
+use crate::ui::model_picker::{self, Harness, ModelPicker, Picked, SwitchAgent};
 
 /// How many matches the `@` and `/` menu shows.
 const MENU_ROWS: usize = 8;
@@ -41,8 +41,8 @@ pub const WIDTH: f32 = 816.;
 /// What one attached image costs in context, roughly: the usual size of an image block in tokens.
 const IMAGE_TOKENS: u64 = 1600;
 
-/// Agents the picker offers when their command is on `PATH`: ACP agents, their mark and the command line that starts each,
-/// and agent CLIs that run in their own TUI through the `terminal` adapter.
+/// Agents the model menu offers when their command is on `PATH`: ACP agents, their mark and the command line that starts
+/// each, and agent CLIs that run in their own TUI through the `terminal` adapter.
 const KNOWN_AGENTS: [(&str, &str, &[&str]); 7] = [
     ("agent", "brands/agent.svg", &["agent", "acp"]),
     ("Codex", "brands/openai.svg", &["codex", "app-server"]),
@@ -69,7 +69,6 @@ pub struct Composer {
     session: Entity<Session>,
     pub input: Entity<TextareaState>,
     attachments: Vec<String>,
-    agents: Entity<SelectState<SearchableVec<Pick>>>,
     /// Pickers for the options but the model and the effort, which the model menu sets.
     pickers: Vec<(ConfigOption, Entity<SelectState<SearchableVec<Pick>>>)>,
     pub(crate) models: Entity<ModelPicker>,
@@ -100,7 +99,6 @@ pub struct Composer {
 struct Drawn {
     working: bool,
     starting: bool,
-    prompted: bool,
     tui_exited: bool,
     usage: Option<(u64, u64)>,
     cost: Option<f64>,
@@ -116,7 +114,6 @@ impl Drawn {
         Drawn {
             working: session.working(),
             starting: session.starting_slowly(),
-            prompted: session.prompted(),
             tui_exited: session.tui_exited(),
             usage: session.usage,
             cost: session.cost,
@@ -233,21 +230,15 @@ impl Composer {
         let draft = session.read(cx).meta.draft.clone();
         let enter_sends = session.read(cx).enter_sends();
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 12).submit_on_enter(enter_sends).placeholder("Ask anything. @ files, $ skills, / commands").default_value(draft));
-        let command = session.read(cx).meta.command.clone();
-        let agents: Vec<Pick> =
-            agents_on_path().into_iter().map(|(name, icon, command)| Pick { value: command.join(" "), name: SharedString::new_static(name), icon: Some(icon), description: None }).collect();
-        let selected = agents.iter().position(|pick| pick.value == command.join(" ")).map(|row| IndexPath::default().row(row));
-        let agents = cx.new(|cx| SelectState::new(SearchableVec::new(agents), selected, window, cx));
+        let harnesses = agents_on_path().into_iter().map(|(name, mark, command)| Harness { name, mark, command: command.iter().map(|arg| arg.to_string()).collect() }).collect();
         let dictation = Rc::new(Remembered::new(SystemRecognizer::new()));
         let speech = cx.new(|cx| SpeechState::new(cx).recognizer(dictation.clone()));
-        let models = cx.new(|cx| ModelPicker::new(window, cx));
+        let models = cx.new(|cx| ModelPicker::new(harnesses, window, cx));
         let subscriptions = vec![
             cx.subscribe_in(&models, window, Composer::on_pick),
             cx.subscribe_in(&input, window, Composer::on_input),
-            cx.subscribe(&agents, |this, _, event: &SelectEvent<SearchableVec<Pick>>, cx| {
-                if let SelectEvent::Confirm(Some(command)) = event {
-                    this.session.update(cx, |session, cx| session.switch_agent(command.split(' ').map(String::from).collect(), cx));
-                }
+            cx.subscribe(&models, |this, _, SwitchAgent { command, model }, cx| {
+                this.session.update(cx, |session, cx| session.switch_agent(command.clone(), model.clone(), cx));
             }),
             cx.observe_in(&session, window, |this, _, window, cx| this.sync(window, cx)),
             cx.subscribe_in(&speech, window, Composer::on_speech),
@@ -259,7 +250,6 @@ impl Composer {
             session,
             input,
             attachments: Vec::new(),
-            agents,
             pickers: Vec::new(),
             models,
             files: None,
@@ -285,13 +275,17 @@ impl Composer {
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Composer>) {
         let session = self.session.read(cx);
         let config = session.config.clone();
+        let (command, cwd, prompted) = (crate::session::command_of(&session.meta), session.meta.cwd.clone(), session.prompted());
         let open = session.needs_you().cloned();
         let running = session.agent_version.clone();
         if !running.is_empty() && self.versions.as_ref().is_none_or(|(checked, _)| *checked != running) {
             self.check_version(running, cx);
         }
         let in_menu = config.iter().filter(|option| model_picker::CATEGORIES.contains(&option.category.as_str())).cloned().collect();
-        self.models.update(cx, |models, cx| models.set_options(in_menu, cx));
+        self.models.update(cx, |models, cx| {
+            models.set_options(in_menu, cx);
+            models.set_session(command, cwd, prompted, cx);
+        });
         let own: Vec<ConfigOption> = config.into_iter().filter(|option| !model_picker::CATEGORIES.contains(&option.category.as_str())).collect();
         let shown: Vec<&ConfigOption> = self.pickers.iter().map(|(option, _)| option).collect();
         let rebuilt = shown != own.iter().collect::<Vec<_>>();
@@ -349,14 +343,13 @@ impl Composer {
         }
     }
 
-    /// Focuses the picker of the ACP category `category`, or the agent picker for `agent`; the model, the effort and the
-    /// mode open the model menu.
+    /// Focuses the picker of the ACP category `category`; the agent, the model, the effort and the mode open the model
+    /// menu.
     pub fn focus_picker(&self, category: &str, window: &mut Window, cx: &mut Context<Composer>) {
-        if model_picker::CATEGORIES.contains(&category) {
+        if category == "agent" || model_picker::CATEGORIES.contains(&category) {
             return self.models.update(cx, |models, cx| models.show(window, cx));
         }
-        let picker = if category == "agent" { Some(&self.agents) } else { self.pickers.iter().find(|(option, _)| option.category == category).map(|(_, state)| state) };
-        if let Some(picker) = picker {
+        if let Some((_, picker)) = self.pickers.iter().find(|(option, _)| option.category == category) {
             picker.update(cx, |picker, cx| picker.focus(window, cx));
         }
     }
@@ -750,8 +743,7 @@ impl Composer {
         let meta = &self.session.read(cx).meta;
         let chat = crate::agents::terminal::chat_command(&meta.command[1..]).filter(|chat| !meta.agent_session.is_empty() && on_path(&chat[0]));
         let chat = chat.map(|chat| {
-            arc::button("resume-in-chat", Variant::Secondary, "Resume in chat").on_click(cx.listener(move |this, _, window, cx| {
-                this.agents.update(cx, |agents, cx| agents.set_selected_value(&chat.join(" "), window, cx));
+            arc::button("resume-in-chat", Variant::Secondary, "Resume in chat").on_click(cx.listener(move |this, _, _, cx| {
                 this.session.update(cx, |session, cx| session.continue_in(chat.clone(), cx));
             }))
         });
@@ -831,7 +823,7 @@ impl Composer {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Composer>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let Drawn { working, starting, prompted, usage, cost, last_tokens, archived, .. } = self.drawn;
+        let Drawn { working, starting, usage, cost, last_tokens, archived, .. } = self.drawn;
         let needs_you = self.render_needs_you(cx);
         let banners = self.render_banners(starting, working, usage, cx);
 
@@ -915,21 +907,19 @@ impl Render for Composer {
         let send_menu = self.render_send_menu(working, cx);
         let narrow = self.width.get() < px(NARROW);
         let pickers: Vec<(String, String, String, PickerState)> = self.pickers.iter().map(|(option, state)| (option.id.clone(), option.name.clone(), option.category.clone(), state.clone())).collect();
-        let agents = self.agents.clone();
         let models = self.models.clone();
-        // As T3 Code lays them out: the model menu in the box by the send button; under it the agent until the first prompt.
+        // As T3 Code lays them out: the model menu, which also picks the agent, in the box by the send button.
         let controls = move |width: Length| {
-            // Select fills its parent's height and draws its field at the top, so a row taller than the field misaligns it.
-            let agent = (!prompted).then(|| div().h_6().child(Select::new(&agents).id("picker-agent").small().w(width).menu_width(px(240.)).appearance(false).placeholder("Agent")));
             let inside = models.clone();
             let mut under = Vec::new();
             for (id, name, category, state) in &pickers {
                 // A mode's menu row carries a line of description; the kit's rows do not wrap, so the menu fits the longest.
                 let menu_width = if category == "mode" { px(380.) } else { px(240.) };
                 let select = Select::new(state).id(SharedString::from(format!("picker-{id}"))).small().w(width).menu_width(menu_width).appearance(false).title_prefix(format!("{name}: "));
+                // Select fills its parent's height and draws its field at the top, so a row taller than the field misaligns it.
                 under.push(div().h_6().child(select));
             }
-            (agent, inside, under)
+            (inside, under)
         };
         let width = self.width.clone();
         let measure = canvas(
@@ -943,7 +933,7 @@ impl Render for Composer {
         .absolute()
         .size_full();
         let focused = self.input.read(cx).focus_handle(cx).contains_focused(window, cx);
-        let (agent, inside, under) = controls(Length::Auto);
+        let (inside, under) = controls(Length::Auto);
         // T3 Code's padding inside its 16 px corner.
         let inset = px(10.);
         let toolbar = h_flex()
@@ -965,12 +955,12 @@ impl Render for Composer {
             .text_color(theme.muted_foreground)
             .map(|this| {
                 if !narrow {
-                    return this.children(agent).child(div().flex_1()).children(under);
+                    return this.child(div().flex_1()).children(under);
                 }
                 let trigger = arc::icon_button("options", Variant::Ghost, IconName::Settings2, "Agent, model and mode").rounded_full();
                 this.child(Popover::new("folded-pickers").anchor(Anchor::BottomLeft).trigger(trigger).content(move |_, _, _| {
-                    let (agent, inside, under) = controls(px(220.).into());
-                    v_flex().gap_1().children(agent).child(inside).children(under)
+                    let (inside, under) = controls(px(220.).into());
+                    v_flex().gap_1().child(inside).children(under)
                 }))
                 .child(div().flex_1())
             })
@@ -1359,7 +1349,6 @@ pub(crate) mod gui_tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    use gpui_kit::component::select::SelectEvent;
     use gpui_kit::component::speech::{RecognitionSession, SpeechButton, SpeechError, SpeechRecognizer, SpeechSink, SpeechState};
     use gpui_kit::{App, Context, IntoElement, Render, Window};
 
@@ -1367,6 +1356,7 @@ pub(crate) mod gui_tests {
     use crate::event::{Event, Record};
     use crate::session::Session;
     use crate::store::Store;
+    use crate::ui::model_picker::SwitchAgent;
 
     /// A composer `width` wide on a session holding `events`, whose agent command does not exist.
     pub(crate) fn open(cx: &mut TestAppContext, name: &str, width: f32, events: Vec<Event>) -> (AnyWindowHandle, Entity<Composer>, Entity<Session>) {
@@ -1491,23 +1481,15 @@ pub(crate) mod gui_tests {
     }
 
     #[gpui_kit::test]
-    fn the_model_picker_sits_by_the_send_button_and_holds_the_mode_and_the_agent_picker_goes_with_the_first_prompt(cx: &mut TestAppContext) {
+    fn the_model_picker_sits_by_the_send_button_and_holds_the_mode_and_the_agent(cx: &mut TestAppContext) {
         let option = |category: &str| crate::event::ConfigOption { id: category.into(), name: category.into(), category: category.into(), current: "a".into(), ..Default::default() };
-        let (window, composer, _) = open(cx, "model-in-box", 900., vec![Event::Config { options: vec![option("model"), option("mode")] }]);
+        let (window, _, _) = open(cx, "model-in-box", 900., vec![Event::Config { options: vec![option("model"), option("mode")] }]);
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             let (send, model) = (window.find("send").bounds(), window.find("picker-model").bounds());
             assert!(model.top() < send.bottom() && send.top() < model.bottom(), "the model picker at {model:?} is not in the send button's row at {send:?}");
             assert!(window.try_find("picker-mode").is_none(), "the mode has a second picker under the box");
-            assert!(window.try_find("picker-agent").is_some());
-            let session = composer.read(cx).session.clone();
-            session.update(cx, |session, cx| session.push(vec![Event::User { text: "hi".into(), attachments: Vec::new() }], cx));
-        })
-        .unwrap();
-        cx.run_until_parked();
-        cx.update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            assert!(window.try_find("picker-agent").is_none(), "the agent picker stayed after the first prompt");
+            assert!(window.try_find("picker-agent").is_none(), "the agent has a second picker under the box");
         })
         .unwrap();
     }
@@ -1632,8 +1614,8 @@ cat > /dev/null
         wait(cx, "the warm agent", &|session| session.agent_version == "0.0.0" && session.agent_pid().is_some());
         let warm = cx.update(|cx| session.read(cx).agent_pid().unwrap()) as i32;
 
-        let agents = cx.update(|cx| composer.read(cx).agents.clone());
-        agents.update(cx, |_, cx| cx.emit(SelectEvent::Confirm(Some(picked.clone()))));
+        let models = cx.update(|cx| composer.read(cx).models.clone());
+        models.update(cx, |_, cx| cx.emit(SwitchAgent { command: picked.split(' ').map(String::from).collect(), model: None }));
         wait(cx, "the picked agent", &|session| session.agent_version == "picked" && session.agent_pid().is_some());
         cx.update(|cx| assert_eq!(session.read(cx).meta.command.join(" "), picked));
         crate::workspace::tests::wait_for("the warm agent to end", || unsafe { libc::kill(warm, 0) } == -1);

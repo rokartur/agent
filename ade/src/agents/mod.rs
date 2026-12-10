@@ -7,7 +7,7 @@ pub mod terminal;
 
 use serde_json::Value;
 
-use crate::event::{ConfigOption, Event, Tokens};
+use crate::event::{Choice, ConfigOption, Event, Tokens};
 
 pub enum Agent {
     Acp(acp::Acp),
@@ -24,6 +24,15 @@ pub async fn start(command: &[String], cwd: &str, resume: &str, events: async_ch
         return codex::start(command, cwd, resume, events).await.map(Agent::Codex);
     }
     acp::start(command, cwd, resume, events).await.map(Agent::Acp)
+}
+
+/// The models `command` offers in `cwd`: it starts on a new session, lists its pickers, and closes.
+pub async fn models(command: &[String], cwd: &str) -> Result<Vec<Choice>, String> {
+    let (events, received) = async_channel::unbounded();
+    // Each adapter sends its pickers before its start returns; dropping the agent closes it.
+    drop(start(command, cwd, "", events).await?);
+    let options = std::iter::from_fn(|| received.try_recv().ok()).find_map(|event| if let Event::Config { options } = event { Some(options) } else { None });
+    Ok(options.into_iter().flatten().filter(|option| option.category == "model").flat_map(|option| option.choices).collect())
 }
 
 impl Agent {

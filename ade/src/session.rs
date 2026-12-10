@@ -44,6 +44,8 @@ pub struct Session {
     tui_working: bool,
     /// The next start loads the agent session through `session/load`, so the chat shows what ran in the TUI.
     replay: bool,
+    /// The model a switch to another agent asked for, set once that agent lists its models.
+    wanted_model: Option<String>,
     _tui_watch: Option<Task<()>>,
     store: Rc<RefCell<Store>>,
     log: Log,
@@ -165,6 +167,7 @@ impl Session {
             hibernation: None,
             tui_working: false,
             replay: false,
+            wanted_model: None,
             _tui_watch: None,
             store,
             log,
@@ -460,12 +463,14 @@ impl Session {
         self.records.iter().any(|record| matches!(record.event, Event::User { .. }))
     }
 
-    /// Runs `command` in place of the agent started warm: it got no prompt, so no agent session carries over.
-    pub fn switch_agent(&mut self, command: Vec<String>, cx: &mut Context<Session>) {
+    /// Runs `command` in place of the agent started warm, on `model` when given: it got no prompt, so no agent session
+    /// carries over.
+    pub fn switch_agent(&mut self, command: Vec<String>, model: Option<String>, cx: &mut Context<Session>) {
         if command == command_of(&self.meta) {
             return;
         }
         self.meta.command = command;
+        self.wanted_model = model;
         self.meta.agent_session.clear();
         (self.config, self.commands) = (Vec::new(), Vec::new());
         // A new channel: what the replaced agent still sends, its Started with its session id too, goes nowhere.
@@ -484,6 +489,7 @@ impl Session {
             self.note(&event);
             records.push(Record { seq, at: now_ms(), event });
         }
+        let configured = records.iter().any(|record| matches!(record.event, Event::Config { .. }));
         let mut changed = false;
         let mut ended = false;
         for record in &records {
@@ -522,6 +528,9 @@ impl Session {
         }
         cx.emit(Appended(start..self.records.len()));
         cx.notify();
+        if configured && let Some(model) = self.wanted_model.take() {
+            self.set_wanted_model(model, cx);
+        }
         if !ended {
             return;
         }
@@ -536,6 +545,15 @@ impl Session {
         }
         let next = self.queued.remove(0);
         self.send(next.text, next.attachments, cx);
+    }
+
+    /// Sets the model a switch asked for, or says so when the agent does not offer it.
+    fn set_wanted_model(&mut self, model: String, cx: &mut Context<Session>) {
+        let Some(option) = self.config.iter().find(|option| option.category == "model").cloned() else { return };
+        if !option.choices.iter().any(|choice| choice.value == model) {
+            return self.push(vec![Event::Notice { text: format!("The agent does not offer {model}; it runs {}.", option.current) }], cx);
+        }
+        self.set_option(&option.id, model, cx);
     }
 
     /// After the first turn, when the title is still the prompt's first line and the agent sent none of its own.
@@ -1202,7 +1220,7 @@ mod tests {
         let session = cx.new(|cx| Session::open(store, Session::new_meta(&root.to_string_lossy(), warm), cx).unwrap());
         session.update(cx, |session, cx| session.warm(cx));
         cx.run_until_parked();
-        session.update(cx, |session, cx| session.switch_agent(picked, cx));
+        session.update(cx, |session, cx| session.switch_agent(picked, None, cx));
         // The warm agent sends its Started before the picked one starts, so by then any of its events got in.
         wait_until(cx, &session, |session| session.agent_version == "picked" && session.agent.is_some());
         cx.update(|cx| {
