@@ -9,13 +9,8 @@ use gpui_kit::{App, Window};
 /// libadwaita's default blue, for a Linux desktop whose portal reports no accent.
 const FALLBACK_ACCENT: u32 = 0x3584e4;
 
-/// Inter 4.1 and JetBrains Mono 2.304 (OFL, licenses beside them), the families `assets/theme.json` names. GPUI picks a
-/// face by weight and does not vary a variable font, so these are static faces: @rokartur/ui sets 400 and 500 only.
-const FONTS: [&[u8]; 3] = [
-    include_bytes!("../../assets/fonts/inter/Inter-Regular.ttf"),
-    include_bytes!("../../assets/fonts/inter/Inter-Medium.ttf"),
-    include_bytes!("../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
-];
+/// JetBrains Mono 2.304 (OFL, license beside it), the mono family `assets/theme.json` names; the UI family is the system's.
+const FONTS: [&[u8]; 1] = [include_bytes!("../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf")];
 
 /// Installs the @rokartur/ui fonts and palette (`assets/theme.json`, its `styles.css` tokens in sRGB) with the system accent as
 /// the text selection color, and follows the system light and dark appearance.
@@ -112,7 +107,7 @@ mod tests {
                 assert_eq!(cx.theme().background, gpui_kit::rgb(background).into());
                 assert_eq!(cx.theme().selection, gpui_kit::rgba(0x00ff005c).into());
                 assert_eq!(cx.theme().radius_lg, gpui_kit::px(16.));
-                assert_eq!((cx.theme().font_family.as_ref(), cx.theme().mono_font_family.as_ref()), ("Inter", "JetBrains Mono"));
+                assert_eq!((cx.theme().font_family.as_ref(), cx.theme().mono_font_family.as_ref()), (".SystemUIFont", "JetBrains Mono"));
             }
         });
     }
