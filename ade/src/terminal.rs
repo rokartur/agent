@@ -691,6 +691,23 @@ mod tests {
         }
     }
 
+    /// Blocks until `done`, checking it after each output and restore of `terminal`. The ceiling only turns a hang into a
+    /// failure: on a loaded machine a parse of 6,000 lines once took over 10 s.
+    fn wait_for(what: &str, terminal: &Terminal, done: impl Fn() -> bool) {
+        const CEILING: Duration = Duration::from_secs(120);
+        let started = Instant::now();
+        let changed = terminal.changed();
+        let alarm = terminal.changed.0.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(CEILING);
+            let _ = alarm.try_send(());
+        });
+        while !done() {
+            assert!(started.elapsed() < CEILING, "waited {CEILING:?} for {what}");
+            changed.recv_blocking().unwrap();
+        }
+    }
+
     /// Every row's text, then each cell whose colors or weight differ from the default: `row col fg bg bold`.
     fn grid(vt: &Vt<'static>) -> String {
         let mut state = RenderState::new().unwrap();
@@ -760,7 +777,7 @@ mod tests {
         let cwd = std::env::temp_dir().join("ade-hidden").to_string_lossy().into_owned();
         let command: Vec<String> = ["sh", "-c", "i=0; while [ $i -lt 6000 ]; do i=$((i+1)); echo line $i; done; read reply; echo got $reply; sleep 5"].map(String::from).to_vec();
         let terminal = spawn(&cwd, "shell-hidden", Some(&command), &[], true).unwrap();
-        until("the last line", || terminal.text().contains("line 6000"));
+        wait_for("the last line", &terminal, || terminal.text().contains("line 6000"));
         let generation = terminal.show();
         drop_hidden(Duration::from_secs(60));
         assert_eq!(terminal.screen().generation, generation, "a terminal shown a moment ago keeps its scrollback");
@@ -768,9 +785,9 @@ mod tests {
         terminal.drop_parsed();
         assert!(!terminal.text().contains("line 5999"), "the dropped terminal holds no scrollback");
         terminal.write(b"yes\n");
-        until("output while dropped", || std::fs::read_to_string(root().join(format!("terminals/{}.log", terminal.id))).unwrap().contains("got yes"));
+        wait_for("output while dropped", &terminal, || std::fs::read_to_string(root().join(format!("terminals/{}.log", terminal.id))).unwrap().contains("got yes"));
         terminal.show();
-        until("the restore", || terminal.screen().generation == generation + 2);
+        wait_for("the restore", &terminal, || terminal.screen().generation == generation + 2);
         let text = terminal.text();
         assert!(text.contains("line 1001\n") && text.contains("line 6000\n") && text.contains("got yes"), "the restore parses the disk and what came after");
         terminal.remove(true);
