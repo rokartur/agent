@@ -149,19 +149,7 @@ pub const SIDE_TURN_LIMIT: Duration = Duration::from_secs(120);
 impl Session {
     pub fn open(store: Rc<RefCell<Store>>, meta: SessionMeta, cx: &mut Context<Session>) -> Result<Session, String> {
         let (log, records) = store.borrow().open_session(&meta.id)?;
-        let (events, receiver) = async_channel::unbounded();
-        let intake = cx.spawn(async move |this: WeakEntity<Session>, cx: &mut AsyncApp| {
-            while let Ok(first) = receiver.recv().await {
-                let mut batch = vec![first];
-                while let Ok(event) = receiver.try_recv() {
-                    batch.push(event);
-                }
-                if this.update(cx, |session, cx| session.push(batch, cx)).is_err() {
-                    break;
-                }
-                cx.background_executor().timer(FRAME).await;
-            }
-        });
+        let (events, intake) = intake(cx);
         let mut session = Session {
             meta,
             records: Vec::new(),
@@ -480,6 +468,8 @@ impl Session {
         self.meta.command = command;
         self.meta.agent_session.clear();
         (self.config, self.commands) = (Vec::new(), Vec::new());
+        // A new channel: what the replaced agent still sends, its Started with its session id too, goes nowhere.
+        (self.events, self._intake) = intake(cx);
         self.save_meta();
         self.restart_agent(cx);
     }
@@ -895,6 +885,24 @@ async fn before<T>(future: impl Future<Output = T>, mut deadline: std::pin::Pin<
     .await
 }
 
+/// The channel the agent's events come in on, and the task that appends them to the session, a batch a frame.
+fn intake(cx: &mut Context<Session>) -> (async_channel::Sender<Event>, Task<()>) {
+    let (events, receiver) = async_channel::unbounded();
+    let intake = cx.spawn(async move |this: WeakEntity<Session>, cx: &mut AsyncApp| {
+        while let Ok(first) = receiver.recv().await {
+            let mut batch = vec![first];
+            while let Ok(event) = receiver.try_recv() {
+                batch.push(event);
+            }
+            if this.update(cx, |session, cx| session.push(batch, cx)).is_err() {
+                break;
+            }
+            cx.background_executor().timer(FRAME).await;
+        }
+    });
+    (events, intake)
+}
+
 /// The command that starts the session's agent: its own, or `agent acp`.
 pub fn command_of(meta: &SessionMeta) -> Vec<String> {
     if meta.command.is_empty() { default_command() } else { meta.command.clone() }
@@ -1170,6 +1178,43 @@ mod tests {
             assert_eq!(started(session).last(), Some(&(id.clone(), true)), "the chat resumed the terminal's agent session");
             assert_eq!(session.meta.cwd, cwd);
             assert!(session.records.iter().any(|record| matches!(record.event, Event::AgentText { .. })));
+        });
+        session.update(cx, |session, cx| _ = session.close(cx));
+    }
+
+    #[gpui_kit::test]
+    fn an_agent_picked_while_the_warm_one_starts_gets_none_of_its_events(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        cx.executor().allow_parking();
+        let root = std::env::temp_dir().join(format!("ade-switch-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // An ACP agent named `name` that answers initialize after `delay` seconds and names its session `name`.
+        let agent = |name: &str, delay: &str| {
+            let script = root.join(format!("{name}.sh"));
+            let init = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"{name}","version":"{name}"}}}}}}"#);
+            let new = format!(r#"{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"{name}"}}}}"#);
+            std::fs::write(&script, format!("read -r line; sleep {delay}; echo '{init}'\nread -r line; echo '{new}'\ncat > /dev/null\n")).unwrap();
+            vec!["sh".to_string(), script.to_string_lossy().into_owned()]
+        };
+        let (warm, picked) = (agent("warm", "1"), agent("picked", "0"));
+        let store = Rc::new(RefCell::new(Store::open(&root.join("store")).unwrap()));
+        let session = cx.new(|cx| Session::open(store, Session::new_meta(&root.to_string_lossy(), warm), cx).unwrap());
+        session.update(cx, |session, cx| session.warm(cx));
+        cx.run_until_parked();
+        session.update(cx, |session, cx| session.switch_agent(picked, cx));
+        // The warm agent sends its Started before the picked one starts, so by then any of its events got in.
+        wait_until(cx, &session, |session| session.agent_version == "picked" && session.agent.is_some());
+        cx.update(|cx| {
+            let session = session.read(cx);
+            assert_eq!(session.meta.agent_session, "picked");
+            for record in &session.records {
+                match &record.event {
+                    Event::Started { agent_session, .. } => assert_eq!(agent_session, "picked"),
+                    Event::Notice { text } => assert!(!text.contains("Could not resume"), "{text}"),
+                    _ => {}
+                }
+            }
         });
         session.update(cx, |session, cx| _ = session.close(cx));
     }
