@@ -24,7 +24,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::event::{ConfigOption, Event, PermissionOption, PlanEntry, Tokens};
-use crate::session::{Appended, Session, SetupOutput};
+use crate::session::{Appended, SETUP_LINES, Session, SetupOutput};
 use crate::store::{ToolCalls, now_ms};
 use crate::ui::arc::{self, CONTROL_SMALL, TEXT, Tone, Variant};
 use crate::ui::composer::column;
@@ -37,6 +37,8 @@ const FOLDED_LINES: usize = 8;
 /// Unchanged lines kept around a diff preview's change, and the most lines the preview shows.
 const DIFF_CONTEXT: usize = 2;
 const DIFF_LINES: usize = 200;
+/// The setup card's terminal width: wider lines wrap as in a terminal of this size.
+const SETUP_COLUMNS: u16 = 120;
 
 /// A link clicked in an agent's message; markdown link handlers cannot hold the view, so it travels as an action.
 #[derive(Clone, Debug, PartialEq, Action)]
@@ -609,7 +611,8 @@ impl ThreadView {
             return None;
         }
         let theme = cx.theme();
-        let lines = output.iter().map(|line| div().child(line.clone()));
+        let rows = crate::ui::term::draw_lines(output, SETUP_COLUMNS, SETUP_LINES as u16, &font(theme.mono_font_family.clone()), theme.foreground);
+        let lines = rows.into_iter().map(|(text, runs)| div().whitespace_nowrap().child(StyledText::new(text).with_runs(runs)));
         let card = arc::card(cx)
             .id("setup-card")
             .test_support()

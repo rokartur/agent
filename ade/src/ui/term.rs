@@ -16,6 +16,7 @@ use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
+use libghostty_vt::Terminal as Vt;
 use libghostty_vt::color::{Palette, Rgb};
 use libghostty_vt::fmt::{Format, Formatter};
 use libghostty_vt::key::{self, Key};
@@ -1343,6 +1344,47 @@ pub fn link_at(line: &str, col: usize) -> Option<String> {
     (path.contains('/') || path.contains('.')).then(|| path.to_string())
 }
 
+/// `lines` of a program run without a terminal (the setup script), drawn as a terminal `cols` wide and `rows` high
+/// would show them, colors and `\r` overwrites included: per row its text and runs, the blank rows at the end dropped.
+pub fn draw_lines(lines: &[String], cols: u16, rows: u16, family: &Font, foreground: Hsla) -> Vec<(SharedString, Vec<TextRun>)> {
+    let mut vt = Vt::new(cols, rows).expect("a terminal state");
+    vt.vt_write(lines.join("\r\n").as_bytes());
+    let mut render_state = RenderState::new().expect("a render state");
+    let mut row_iterator = RowIterator::new().expect("a row iterator");
+    let mut cell_iterator = CellIterator::new().expect("a cell iterator");
+    let mut drawn = Vec::new();
+    let Ok(snapshot) = render_state.update(&vt) else { return drawn };
+    let Ok(mut row_iteration) = row_iterator.update(&snapshot) else { return drawn };
+    while let Some(row) = row_iteration.next() {
+        let Ok(mut cells) = cell_iterator.update(row) else { continue };
+        let (mut text, mut runs, mut grapheme) = (String::new(), Vec::<TextRun>::new(), String::new());
+        while let Some(cell) = cells.next() {
+            if cell.raw_cell().and_then(|raw| raw.wide()).is_ok_and(|wide| matches!(wide, CellWide::SpacerTail | CellWide::SpacerHead)) {
+                continue;
+            }
+            grapheme.clear();
+            if cell.graphemes_len().unwrap_or(0) == 0 || cell.graphemes_utf8(&mut grapheme).is_err() {
+                grapheme.push(' ');
+            }
+            let style = cell.style().ok();
+            let bold = style.is_some_and(|style| style.bold);
+            let font = Font { weight: if bold { FontWeight::BOLD } else { FontWeight::NORMAL }, ..family.clone() };
+            let color = cell.fg_color().ok().flatten().map_or(foreground, hsla_of);
+            let run = TextRun { len: grapheme.len(), font, color, background_color: cell.bg_color().ok().flatten().map(hsla_of), underline: None, strikethrough: None };
+            match runs.last_mut() {
+                Some(last) if TextRun { len: last.len, ..run.clone() } == *last => last.len += run.len,
+                _ => runs.push(run),
+            }
+            text.push_str(&grapheme);
+        }
+        drawn.push((text.into(), runs));
+    }
+    while drawn.last().is_some_and(|(text, _)| text.trim().is_empty()) {
+        drawn.pop();
+    }
+    drawn
+}
+
 fn build_row(mut cells: libghostty_vt::render::CellIteration<'_, '_>, colors: &Colors, family: &Font) -> RowPaint {
     let mut row = RowPaint::default();
     let mut segment = (0u16, String::new(), Vec::<TextRun>::new());
@@ -1500,7 +1542,7 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AnyWindowHandle, Entity, point};
 
-    use super::{TerminalView, Terminals, key_of, link_at};
+    use super::{TerminalView, Terminals, draw_lines, key_of, link_at};
     use crate::ui::dock::{self, Tab};
     use crate::{terminal, workspace};
 
@@ -1828,6 +1870,18 @@ mod tests {
         assert_eq!(link_at(line, 60).as_deref(), Some("docs/x.md"));
         assert_eq!(link_at(line, 1), None);
         assert_eq!(link_at(line, 3), None);
+    }
+
+    #[test]
+    fn script_lines_draw_with_their_colors_and_carriage_returns() {
+        let lines = ["\x1b[31mfailed\x1b[0m ok".to_string(), "[#   ] 25%\r[####] 100%".to_string()];
+        let rows = draw_lines(&lines, 40, 12, &gpui_kit::font("Menlo"), gpui_kit::black());
+        let texts: Vec<_> = rows.iter().map(|(text, _)| text.trim_end().to_string()).collect();
+        assert_eq!(texts, ["failed ok", "[####] 100%"]);
+        let (_, runs) = &rows[0];
+        assert_eq!(runs[0].len, "failed".len());
+        assert_ne!(runs[0].color, runs[1].color, "the red word has its own color");
+        assert_eq!(runs[1].color, gpui_kit::black());
     }
 
     #[test]
