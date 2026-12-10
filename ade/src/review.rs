@@ -107,17 +107,23 @@ pub fn wrote(path: &Path, old: &str, new: &str) -> Event {
     let first = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
     let room = old.len().min(new.len()) - first;
     let last = old.iter().rev().zip(new.iter().rev()).take(room).take_while(|(a, b)| a == b).count();
-    Event::Wrote { path: path.to_string_lossy().into_owned(), first, removed: old.len() - first - last, added: new.len() - first - last }
+    let added = &new[first..new.len() - last];
+    Event::Wrote { path: path.to_string_lossy().into_owned(), first, removed: old.len() - first - last, added: added.len(), hashes: line_hashes(added.iter().copied()) }
+}
+
+/// The CRC-32 of each line, what a mark of `Event::Wrote` matches its line by.
+pub fn line_hashes<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<u32> {
+    lines.map(|line| crc32fast::hash(line.as_bytes())).collect()
 }
 
 /// An edit the agent made as a unified diff (a Codex file change) as its writes: one splice per run of changed lines,
 /// in the order they apply, each at its line in the file as the runs before it left it.
 pub fn patched(path: &Path, diff: &str) -> Vec<Event> {
     let mut writes = Vec::new();
-    let mut run: Option<(usize, usize, usize)> = None;
-    let mut flush = |run: &mut Option<(usize, usize, usize)>| {
-        if let Some((first, removed, added)) = run.take() {
-            writes.push(Event::Wrote { path: path.to_string_lossy().into_owned(), first, removed, added });
+    let mut run: Option<(usize, usize, Vec<u32>)> = None;
+    let mut flush = |run: &mut Option<(usize, usize, Vec<u32>)>| {
+        if let Some((first, removed, hashes)) = run.take() {
+            writes.push(Event::Wrote { path: path.to_string_lossy().into_owned(), first, removed, added: hashes.len(), hashes });
         }
     };
     let (mut line, mut in_hunk) = (0, false);
@@ -132,11 +138,11 @@ pub fn patched(path: &Path, diff: &str) -> Vec<Event> {
             in_hunk = true;
         } else if !in_hunk {
             continue;
-        } else if text.starts_with('+') {
-            run.get_or_insert((line, 0, 0)).2 += 1;
+        } else if let Some(added) = text.strip_prefix('+') {
+            run.get_or_insert((line, 0, Vec::new())).2.push(crc32fast::hash(added.as_bytes()));
             line += 1;
         } else if text.starts_with('-') {
-            run.get_or_insert((line, 0, 0)).1 += 1;
+            run.get_or_insert((line, 0, Vec::new())).1 += 1;
         } else if text.starts_with(' ') || text.is_empty() {
             flush(&mut run);
             line += 1;
@@ -146,25 +152,59 @@ pub fn patched(path: &Path, diff: &str) -> Vec<Event> {
     writes
 }
 
-/// Replays the agent's writes under `root` into the lines each one left marked.
-/// shortcut: a person's edit after the agent's write is not replayed, so it can shift the marks below it; record
-/// the file's lines at each diff refresh when that drift shows in use.
+/// Replays the agent's writes under `root` into the lines each one left marked, then finds each marked line in the
+/// file as it is now: a person's edit since moves the marks below it, and a line the person changed loses its mark.
 fn agent_lines(records: &[Record], root: &Path) -> HashMap<String, Vec<usize>> {
-    let mut marks: HashMap<String, Vec<bool>> = HashMap::new();
+    // Per line of the file as the agent's writes left it: None for a line not the agent's, else its hash, or None
+    // inside for a record from before hashes, which keeps its place.
+    let mut marks: HashMap<String, Vec<Option<Option<u32>>>> = HashMap::new();
     for record in records {
-        let Event::Wrote { path, first, removed, added } = &record.event else { continue };
+        let Event::Wrote { path, first, removed, added, hashes } = &record.event else { continue };
         let Ok(relative) = Path::new(path).strip_prefix(root) else { continue };
         let lines = marks.entry(relative.to_string_lossy().into_owned()).or_default();
         if lines.len() < first + removed {
-            lines.resize(first + removed, false);
+            lines.resize(first + removed, None);
         }
-        lines.splice(*first..first + removed, std::iter::repeat_n(true, *added));
+        let written = (0..*added).map(|ix| Some(hashes.get(ix).copied()));
+        lines.splice(*first..first + removed, written);
     }
     let mut numbers = HashMap::new();
     for (path, lines) in marks {
-        numbers.insert(path, lines.iter().enumerate().filter(|(_, marked)| **marked).map(|(ix, _)| ix + 1).collect());
+        let Ok(bytes) = std::fs::read(root.join(&path)) else { continue };
+        let now = line_hashes(String::from_utf8_lossy(&bytes).lines());
+        numbers.insert(path, find_marks(&lines, &now));
     }
     numbers
+}
+
+/// The 1-based lines of `now` the agent's `marks` land on: each searched nearest where the marks before it put it.
+fn find_marks(marks: &[Option<Option<u32>>], now: &[u32]) -> Vec<usize> {
+    let mut found = Vec::new();
+    let (mut shift, mut next) = (0isize, 0usize);
+    for (at, mark) in marks.iter().enumerate() {
+        let Some(hash) = mark else { continue };
+        let expected = (at as isize + shift).max(next as isize) as usize;
+        let line = match hash {
+            None => Some(expected).filter(|&line| line < now.len()),
+            Some(hash) => nearest(now, next, expected, *hash),
+        };
+        let Some(line) = line else { continue };
+        found.push(line + 1);
+        shift = line as isize - at as isize;
+        next = line + 1;
+    }
+    found
+}
+
+/// The line of `now` at or after `from` with `hash` closest to `expected`.
+fn nearest(now: &[u32], from: usize, expected: usize, hash: u32) -> Option<usize> {
+    let after = now.get(expected..).unwrap_or_default().iter().position(|&line| line == hash).map(|ix| expected + ix);
+    // \`from\` is a line after the last mark found, so at most \`now.len()\`.
+    let before = now[from..expected.min(now.len())].iter().rposition(|&line| line == hash).map(|ix| from + ix);
+    match (before, after) {
+        (Some(before), Some(after)) => Some(if expected - before < after - expected { before } else { after }),
+        (before, after) => after.or(before),
+    }
 }
 
 /// The image at `path` before and after: the base commit's blob and the file on disk, each absent when missing.
@@ -323,6 +363,18 @@ mod tests {
     }
 
     #[test]
+    fn lines_a_person_inserts_above_move_the_agent_mark_with_its_line() {
+        let repo = workspace::tests::repo("ade-431-shift");
+        let worktree = workspace::tests::new_worktree(&repo, "s1");
+        let file = worktree.path.join("README.md");
+        let written = [write_through_acp(&worktree.path, &file, "one\nagent line\ntwo\n")];
+        std::fs::write(&file, "typed\nby hand\none\nagent line\ntwo\n").unwrap();
+        assert_eq!(changes(&worktree, &written).unwrap().marked("README.md"), [4]);
+        std::fs::write(&file, "typed\none\nagent line, edited\ntwo\n").unwrap();
+        assert!(changes(&worktree, &written).unwrap().marked("README.md").is_empty(), "a line the person changed keeps its mark");
+    }
+
+    #[test]
     fn paths_match_the_agents_marks_whatever_the_users_diff_config() {
         let repo = workspace::tests::repo("diff-config");
         for (key, value) in [("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("core.quotePath", "true"), ("diff.upper.textconv", "tr a-z A-Z")] {
@@ -380,12 +432,16 @@ mod tests {
 
     #[test]
     fn later_writes_move_and_replace_earlier_marks() {
-        let root = Path::new("/w");
-        let record = |old: &str, new: &str| Record { seq: 0, at: 0, event: wrote(&root.join("a.txt"), old, new) };
+        let root = std::env::temp_dir().join(format!("ade-replay-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let record = |old: &str, new: &str| {
+            std::fs::write(root.join("a.txt"), new).unwrap();
+            Record { seq: 0, at: 0, event: wrote(&root.join("a.txt"), old, new) }
+        };
         let appended = [record("p\nq\n", "p\nq\nr\n"), record("p\nq\nr\n", "z\np\nq\nr\n")];
-        assert_eq!(agent_lines(&appended, root)["a.txt"], [1, 4]);
+        assert_eq!(agent_lines(&appended, &root)["a.txt"], [1, 4]);
         let deleted = [record("", "a\nb\nc\n"), record("a\nb\nc\n", "a\nc\n")];
-        assert_eq!(agent_lines(&deleted, root)["a.txt"], [1, 2]);
+        assert_eq!(agent_lines(&deleted, &root)["a.txt"], [1, 2]);
     }
 
     #[test]

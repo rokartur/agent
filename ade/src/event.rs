@@ -154,6 +154,10 @@ pub enum Event {
         removed: usize,
         #[serde(default)]
         added: usize,
+        /// The CRC-32 of each added line, so the mark follows its line when a person edits above it. Empty in
+        /// records written before it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hashes: Vec<u32>,
     },
     TurnStart,
     /// `stop_reason` is ACP's, or `aborted` for a turn a crash left open.

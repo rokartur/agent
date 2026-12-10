@@ -680,7 +680,7 @@ fn writes(change: &Value) -> Vec<Event> {
     let path = path.canonicalize().unwrap_or(path);
     let diff = change["diff"].as_str().unwrap_or_default();
     match change["kind"]["type"].as_str() {
-        Some("add") => vec![Event::Wrote { path: path.to_string_lossy().into_owned(), first: 0, removed: 0, added: diff.lines().count() }],
+        Some("add") => vec![Event::Wrote { path: path.to_string_lossy().into_owned(), first: 0, removed: 0, added: diff.lines().count(), hashes: crate::review::line_hashes(diff.lines()) }],
         Some("delete") => Vec::new(),
         _ => crate::review::patched(&path, diff),
     }
@@ -1051,7 +1051,7 @@ mod tests {
         apply_notification(&state, "item/completed", &item("declined"));
         assert!(received.try_recv().is_err());
         apply_notification(&state, "item/completed", &item("completed"));
-        assert_eq!(received.try_recv().ok(), Some(Event::Wrote { path: "/w/a.txt".into(), first: 1, removed: 0, added: 1 }));
+        assert_eq!(received.try_recv().ok(), Some(Event::Wrote { path: "/w/a.txt".into(), first: 1, removed: 0, added: 1, hashes: vec![crc32fast::hash(b"agent")] }));
     }
 
     #[test]
