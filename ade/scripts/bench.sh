@@ -49,6 +49,13 @@ bench() {
         record "$name" terms_peak_mb "$(sed -nE 's/.*peak RSS ([0-9.]+) MB.*/\1/p' "$work/rss")"
         record "$name" terms_shown_mb "$(sed -nE 's/^showing.*resident ([0-9.]+) MB/\1/p' "$work/rss")"
     fi
+    # Refs from before M9 have no --bench-crew.
+    if "${ade[@]}" --bench-crew >"$work/crew"; then
+        line=$(head -1 "$work/crew")
+        record "$name" crew_cpu_s "$(sed -E 's/.* ([0-9.]+) s CPU.*/\1/' <<<"$line")"
+        record "$name" crew_rss_mb "$(sed -E 's/.*peak RSS ([0-9.]+) MB.*/\1/' <<<"$line")"
+        record "$name" crew_idle_cpu_s "$(sed -nE 's/^idle: ([0-9.]+) s.*/\1/p' "$work/crew")"
+    fi
 }
 
 build "$1" A
@@ -76,7 +83,7 @@ done
 
 echo "A = $1 ${ADE_BENCH_ENV_A:-}, B = $2 ${ADE_BENCH_ENV_B:-}, $rounds rounds, load $(sysctl -n vm.loadavg)"
 printf '%-14s %10s %10s %10s %10s\n' metric "A median" "B median" "A range" "B range"
-for metric in start_ms frame_p95_ms stream_cpu_s stream_gcycles stream_p95_ms stream_rss_mb idle_cpu_s hidden_cpu_s terms_peak_mb terms_shown_mb; do
+for metric in start_ms frame_p95_ms stream_cpu_s stream_gcycles stream_p95_ms stream_rss_mb idle_cpu_s hidden_cpu_s terms_peak_mb terms_shown_mb crew_cpu_s crew_rss_mb crew_idle_cpu_s; do
     stats() {
         awk -v n="$1" -v m="$metric" '$1 == n && $2 == m { print $3 }' "$work/results" | sort -n |
             awk '{ v[NR] = $1 } END { printf "%s %s-%s", (NR % 2 ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2), v[1], v[NR] }'

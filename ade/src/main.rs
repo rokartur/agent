@@ -107,6 +107,8 @@ enum Bench {
     Terminal,
     Echo,
     Rss,
+    /// A coordinator whose two crew sessions stream as the stream bench's do; it reads both reports.
+    Crew,
 }
 
 struct Ade {
@@ -2148,6 +2150,7 @@ fn main() {
             "--bench-terminal" => bench = Some(Bench::Terminal),
             "--bench-echo" => bench = Some(Bench::Echo),
             "--bench-rss" => bench = Some(Bench::Rss),
+            "--bench-crew" => bench = Some(Bench::Crew),
             "--fake-agent" => return fake::run(),
             // Older macOS passes a process serial number to an app Finder starts.
             arg if arg.starts_with("-psn_") => {}
@@ -2326,6 +2329,12 @@ fn bench_store(bench: Bench) -> PathBuf {
             log.append(&records).expect("the bench records are written");
             store.save_session(meta).expect("the bench session is indexed");
         }
+        Bench::Crew => {
+            let exe = std::env::current_exe().expect("the running binary").to_string_lossy().into_owned();
+            let command: Vec<String> = ["env".into(), format!("ADE_FAKE_CHUNKS={BENCH_CHUNKS}"), exe, "--fake-agent".into()].into();
+            let meta = SessionMeta { id: "coordinator".into(), title: "Coordinator".into(), coordinator: true, ..Session::new_meta(&root.to_string_lossy(), command) };
+            store.save_session(meta).expect("the bench session is indexed");
+        }
         Bench::Streams => {
             let exe = std::env::current_exe().expect("the running binary").to_string_lossy().into_owned();
             let command: Vec<String> = ["env".into(), format!("ADE_FAKE_CHUNKS={BENCH_CHUNKS}"), exe, "--fake-agent".into()].into();
@@ -2407,6 +2416,18 @@ fn run_bench(bench: Bench, ade: Entity<Ade>, window: &mut Window, cx: &mut App) 
                 session.update(cx, |session, cx| session.send("go".into(), Vec::new(), cx));
             }
             return measure_streams(sessions, Vec::new(), (usage().0, cycles()), window, cx);
+        }
+        Bench::Crew => {
+            let at_start = (usage().0, cycles());
+            let sessions = ade.update(cx, |ade, cx| {
+                let meta = ade.store.borrow().session("coordinator").expect("the bench coordinator");
+                let coordinator = ade.session_for(meta, cx);
+                for task in ["one", "two"] {
+                    ade.add_task(&coordinator, task.into(), Vec::new(), "go".into(), cx);
+                }
+                ade.sessions.clone()
+            });
+            return measure_streams(sessions, Vec::new(), at_start, window, cx);
         }
     }
     cx.quit();
