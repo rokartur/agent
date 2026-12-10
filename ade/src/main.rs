@@ -573,6 +573,7 @@ impl Ade {
         let mut meta = Session::new_meta(project, command);
         let root = self.store.borrow().root.clone();
         let scratch = workspace::scratch_root(&root);
+        let mut other_project = None;
         let creating = if Path::new(project) == scratch {
             // Each scratch session gets a folder of its own, never the shared root.
             let dir = scratch.join(&meta.id);
@@ -581,8 +582,13 @@ impl Ade {
             }
             (meta.cwd, meta.project) = (dir.to_string_lossy().into_owned(), project.to_string());
             None
-        } else {
+        } else if self.workspace.read(cx).project == project {
             self.workspace.read(cx).place(&mut meta, &root, cx)
+        } else {
+            // Another project than the shown one: its own pickers, at their defaults, place the session once read.
+            let layers = self.store.borrow().layers(project);
+            other_project = Some(cx.new(|cx| WorkspacePickers::new(project, layers, window, cx)));
+            None
         };
         if let Err(error) = self.store.borrow_mut().save_session(meta.clone()) {
             eprintln!("ade: {error}");
@@ -590,7 +596,12 @@ impl Ade {
         let session = self.session_for(meta, cx);
         match creating {
             Some(creation) => ui::workspace::create_for(&session, creation, root, window, cx),
-            None => session.update(cx, |session, cx| session.warm(cx)),
+            None => {
+                if let Some(pickers) = other_project {
+                    self.place_when_read(&session, pickers, window, cx);
+                }
+                session.update(cx, |session, cx| session.warm(cx));
+            }
         }
         session
     }
@@ -599,7 +610,11 @@ impl Ade {
     /// session moves into a new worktree, made as `place_new` makes one, and its agent restarts there before the prompt.
     /// Before the pickers have read the repository, the prompt is held until they have.
     fn move_to_new_worktree(&mut self, session: &Entity<Session>, window: &mut Window, cx: &mut Context<Ade>) {
-        let pickers = self.workspace.clone();
+        self.place_when_read(session, self.workspace.clone(), window, cx);
+    }
+
+    /// Places `session` where `pickers` say, holding its agent until they have read the repository.
+    fn place_when_read(&mut self, session: &Entity<Session>, pickers: Entity<WorkspacePickers>, window: &mut Window, cx: &mut Context<Ade>) {
         let Some(loading) = pickers.read(cx).loading() else { return self.place_first_prompt(session, &pickers, window, cx) };
         let (release, gate) = async_channel::bounded::<()>(1);
         session.update(cx, |session, _| session.hold_until(gate));
@@ -3285,6 +3300,33 @@ done
         })
         .unwrap();
         assert!(shown(cx, "diff-refresh") && !shown(cx, "files-refresh"));
+    }
+
+    #[gpui_kit::test]
+    fn a_new_session_in_a_project_not_shown_starts_in_the_worktree_its_pickers_name(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let shown = crate::workspace::tests::repo("ade-428-shown");
+        let other = crate::workspace::tests::repo("ade-428-other");
+        let root = other.parent().unwrap().join("store");
+        let (command, log) = slow_agent(&other);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta(&shown.to_string_lossy(), command.clone());
+        let mut placed = None;
+        cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), meta, true, None, window, cx));
+            placed = Some(view.update(cx, |ade, cx| ade.place_new(&other.to_string_lossy(), command, window, cx)));
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let session = placed.unwrap();
+        let worktrees = root.join("worktrees/repo").to_string_lossy().into_owned();
+        crate::workspace::tests::wait_for("the worktree", || {
+            cx.run_until_parked();
+            session.read_with(cx, |session, _| session.meta.cwd.starts_with(&worktrees))
+        });
+        session.update(cx, |session, cx| session.send("hi".into(), Vec::new(), cx));
+        assert_prompted_in_a_worktree(&log, &root, &other, cx);
+        session.update(cx, |session, cx| _ = session.close(cx));
     }
 
     #[gpui_kit::test]

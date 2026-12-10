@@ -103,8 +103,7 @@ impl WorkspacePickers {
     /// Points `meta` at the directory the choice names. For a new worktree it returns what `create_for` creates once
     /// the session is open.
     pub fn place(&self, meta: &mut SessionMeta, store_root: &Path, cx: &App) -> Option<Creation> {
-        // shortcut: a session of another project than the shown one starts in its folder and moves on its first prompt
-        // once shown; upgrade with pickers per project.
+        // A session of another project, or one already moved out of this project's folder, stays where it is.
         if meta.cwd != self.project {
             return None;
         }
