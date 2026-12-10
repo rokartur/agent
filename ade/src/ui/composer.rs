@@ -944,8 +944,8 @@ impl Render for Composer {
         .size_full();
         let focused = self.input.read(cx).focus_handle(cx).contains_focused(window, cx);
         let (agent, inside, under) = controls(Length::Auto);
-        // Zeron insets the controls so their circles sit concentric with the 26 px corner: 26 - 1 - 28 / 2.
-        let inset = px(11.);
+        // T3 Code's padding inside its 16 px corner.
+        let inset = px(10.);
         let toolbar = h_flex()
             .relative()
             .gap_2()
@@ -977,10 +977,9 @@ impl Render for Composer {
             .children(meter);
         let field = v_flex()
             .border_1()
-            .rounded(px(26.))
-            .shadow(arc::resting_shadow(cx))
+            .rounded(theme.radius_lg)
             .border_color(theme.border)
-            .bg(theme.secondary)
+            .bg(theme.muted.opacity(0.6))
             .when(!self.attachments.is_empty(), |this| this.child(attachments))
             .child(div().px_4().pt_4().pb_1().text_size(TEXT).child(Textarea::new(&self.input).appearance(false)))
             .child(toolbar);
@@ -994,7 +993,7 @@ impl Render for Composer {
                 .gap_2()
                 .px_4()
                 .py_2p5()
-                .rounded(px(22.))
+                .rounded(theme.radius_lg)
                 .border_1()
                 .border_color(theme.border)
                 .text_sm()
@@ -1010,7 +1009,7 @@ impl Render for Composer {
                 .test_support()
                 .px(px(18.))
                 .py_2()
-                .rounded(px(22.))
+                .rounded(theme.radius_lg)
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.secondary)
