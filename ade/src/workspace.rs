@@ -56,6 +56,9 @@ const NETWORK_LIMIT: Duration = Duration::from_secs(120);
 /// `gh pr view` for the title bar and a hover card: a slow network leaves the pull request out, and the branch read
 /// with it waits no longer than this.
 const PR_VIEW_LIMIT: Duration = Duration::from_secs(15);
+/// The most of a pull request's diff an `@` mention attaches: the default handoff budget, so one diff cannot fill the
+/// context.
+const PR_DIFF_BYTES: usize = 64_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Worktree {
@@ -977,6 +980,42 @@ pub fn pull_request(dir: &Path, gh: &str) -> Option<PullRequest> {
     let output = run(command, None, PR_VIEW_LIMIT).ok().filter(|output| output.status.success())?;
     let pr: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
     Some(PullRequest { number: pr["number"].as_u64()?, url: pr["url"].as_str()?.into(), checks: pr["statusCheckRollup"].clone() })
+}
+
+/// The open pull requests of the repository of `dir`, number and title; none when `gh` fails or `dir` has no remote.
+pub fn open_pull_requests(dir: &Path, gh: &str) -> Vec<(u64, String)> {
+    let mut command = gh_command(gh, dir);
+    command.args(["pr", "list", "--state", "open", "--limit", "100", "--json", "number,title"]);
+    let Some(output) = run(command, None, PR_VIEW_LIMIT).ok().filter(|output| output.status.success()) else { return Vec::new() };
+    let listed: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap_or_default();
+    listed.iter().filter_map(|pr| Some((pr["number"].as_u64()?, pr["title"].as_str()?.to_string()))).collect()
+}
+
+/// Pull request `number` of the repository of `repo` as Markdown, its title, body and diff, written to `path` for a
+/// prompt to attach.
+pub fn write_pull_request(repo: &Path, gh: &str, number: u64, path: &Path) -> Result<(), String> {
+    let read = |args: &[&str]| {
+        let mut command = gh_command(gh, repo);
+        command.args(args);
+        let output = run(command, None, PR_VIEW_LIMIT)?;
+        if !output.status.success() {
+            return Err(format!("gh {} {} failed: {}", args[0], args[1], String::from_utf8_lossy(&output.stderr).trim()));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    let number_arg = number.to_string();
+    let pr: serde_json::Value = serde_json::from_str(&read(&["pr", "view", &number_arg, "--json", "title,body"])?).map_err(|error| format!("gh pr view printed no JSON: {error}"))?;
+    let mut diff = read(&["pr", "diff", &number_arg])?;
+    if diff.len() > PR_DIFF_BYTES {
+        diff.truncate(crate::event::floor_char_boundary(&diff, PR_DIFF_BYTES));
+        diff.push_str("\n[The diff is cut here, at 64,000 bytes.]\n");
+    }
+    let (title, body) = (pr["title"].as_str().unwrap_or_default(), pr["body"].as_str().unwrap_or_default());
+    let text = format!("# Pull request #{number}: {title}\n\n{body}\n\n```diff\n{diff}```\n");
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
+    }
+    std::fs::write(path, text).map_err(|error| format!("Cannot write {}: {error}", path.display()))
 }
 
 /// The "Open in ADE" line of a pull request body: a prompt link that opens a draft asking to go on with the branch.

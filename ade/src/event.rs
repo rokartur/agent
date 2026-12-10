@@ -420,7 +420,7 @@ fn longest_string(value: &mut Value) -> Option<&mut String> {
     }
 }
 
-fn floor_char_boundary(text: &str, mut index: usize) -> usize {
+pub fn floor_char_boundary(text: &str, mut index: usize) -> usize {
     while !text.is_char_boundary(index) {
         index -= 1;
     }

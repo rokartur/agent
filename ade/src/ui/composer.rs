@@ -11,6 +11,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, Escape, InlineToken, InlineTokenSpan, InputEvent, MoveDown, MoveUp, Paste, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::message_scroller::MessageScrollerState;
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::questionnaire::{
@@ -22,7 +23,7 @@ use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::speech::{AudioFormat, RecognitionSession, SpeechButton, SpeechError, SpeechEvent, SpeechRecognizer, SpeechSink, SpeechState, SystemRecognizer};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
@@ -76,6 +77,11 @@ pub struct Composer {
     pub(crate) models: Entity<ModelPicker>,
     files: Option<Vec<String>>,
     loading_files: bool,
+    /// The open pull requests of the session's repository, number and title.
+    pulls: Option<Vec<(u64, String)>>,
+    loading_pulls: bool,
+    /// The `gh` program; tests point it at a fake one.
+    gh: String,
     menu: Option<Menu>,
     question: Option<(Value, Entity<QuestionnaireState>, Vec<Asked>)>,
     /// The running agent's version and, once `--version` answered, the one installed on `PATH`.
@@ -257,6 +263,9 @@ impl Composer {
             models,
             files: None,
             loading_files: false,
+            pulls: None,
+            loading_pulls: false,
+            gh: "gh".into(),
             menu: None,
             question: None,
             versions: None,
@@ -497,6 +506,9 @@ impl Composer {
         let cursor = input.cursor().min(text.len());
         let start = text[..cursor].rfind(char::is_whitespace).map_or(0, |at| at + 1);
         let token = &text[start..cursor];
+        if token.starts_with('@') && self.pulls.is_none() {
+            self.load_pulls(cx);
+        }
         let session = self.session.read(cx);
         let items: Vec<MenuItem> = if let Some(query) = token.strip_prefix('@') {
             let Some(files) = &self.files else {
@@ -505,6 +517,7 @@ impl Composer {
             };
             let mut items = model_mentions(&session.config, query);
             items.extend(thread_mentions(&session.store().borrow().sessions(), &session.meta.id, query));
+            items.extend(pull_mentions(self.pulls.as_deref().unwrap_or_default(), query));
             for path in ranked(files.iter().map(String::as_str), query) {
                 let name = path.rsplit('/').next().unwrap_or(path).to_string();
                 items.push(MenuItem { label: path.to_string(), text: format!("@{path}"), chip: name, id: path.to_string(), model: None });
@@ -565,10 +578,45 @@ impl Composer {
         .detach();
     }
 
+    /// The open pull requests of the session's repository, once, off the UI thread.
+    fn load_pulls(&mut self, cx: &mut Context<Composer>) {
+        if self.loading_pulls {
+            return;
+        }
+        self.loading_pulls = true;
+        let (cwd, gh) = (PathBuf::from(&self.session.read(cx).meta.cwd), self.gh.clone());
+        let listing = cx.background_spawn(async move { crate::workspace::open_pull_requests(&cwd, &gh) });
+        cx.spawn(async move |this, cx| {
+            let pulls = listing.await;
+            let _ = this.update(cx, |this, cx| {
+                this.pulls = Some(pulls);
+                this.update_menu(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Fetches pull request `number` off the UI thread and attaches its title, body and diff.
+    fn attach_pull(&mut self, number: u64, window: &mut Window, cx: &mut Context<Composer>) {
+        let session = self.session.read(cx);
+        let (cwd, gh) = (PathBuf::from(&session.meta.cwd), self.gh.clone());
+        let path = session.store().borrow().root.join("pulls").join(format!("{}-{number}.md", session.meta.id));
+        let fetched = cx.background_spawn(async move { crate::workspace::write_pull_request(&cwd, &gh, number, &path).map(|()| path) });
+        cx.spawn_in(window, async move |this, cx| {
+            let fetched = fetched.await;
+            let _ = this.update_in(cx, |this, window, cx| match fetched {
+                Ok(path) => this.attach(&[path], cx),
+                Err(error) => window.push_notification(Notification::error(error), cx),
+            });
+        })
+        .detach();
+    }
+
     /// Replaces the token at the cursor with the picked item's chip and a space; a model mention also sets the model.
     fn accept(&mut self, window: &mut Window, cx: &mut Context<Composer>) {
         let Some(mut menu) = self.menu.take() else { return };
         let item = menu.items.swap_remove(menu.selected);
+        let pull = item.id.strip_prefix("pr:").and_then(|number| number.parse().ok());
         let chip = InlineToken::new(item.id, item.text).with_label(item.chip);
         self.input.update(cx, |input, cx| {
             if input.replace_range_with_token(menu.range, chip, window, cx).is_ok() {
@@ -577,6 +625,9 @@ impl Composer {
         });
         if let Some((option, value)) = item.model {
             self.session.update(cx, |session, cx| session.set_option(&option, value, cx));
+        }
+        if let Some(number) = pull {
+            self.attach_pull(number, window, cx);
         }
         cx.notify();
     }
@@ -1136,6 +1187,16 @@ fn thread_mentions(sessions: &[SessionMeta], own: &str, query: &str) -> Vec<Menu
         .collect()
 }
 
+/// The open pull requests whose number or title holds `query`: picking one attaches its title, body and diff.
+fn pull_mentions(pulls: &[(u64, String)], query: &str) -> Vec<MenuItem> {
+    let query = query.trim_start_matches('#').to_lowercase();
+    let matching = pulls.iter().filter(|(number, title)| !query.is_empty() && (number.to_string().starts_with(&query) || title.to_lowercase().contains(&query)));
+    matching
+        .take(THREAD_ROWS)
+        .map(|(number, title)| MenuItem { label: format!("#{number} {title}  pull request"), text: format!("@#{number}"), chip: format!("#{number}"), id: format!("pr:{number}"), model: None })
+        .collect()
+}
+
 /// The prompt without its model chips: a mention sets the model when picked, so the agent does not need it.
 fn without_model_chips(text: &str, chips: &[InlineTokenSpan]) -> String {
     let mut kept = text.to_string();
@@ -1527,6 +1588,47 @@ pub(crate) mod gui_tests {
             assert_eq!((input.tokens()[0].token().id().as_ref(), input.tokens()[0].token().label().as_ref()), ("src/main.rs", "main.rs"));
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn picking_a_pull_request_from_the_at_menu_attaches_its_title_body_and_diff(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt as _;
+        cx.executor().allow_parking();
+        let (window, composer, _) = open(cx, "at-pr", 900., Vec::new());
+        let gh = std::env::temp_dir().join(format!("ade-composer-at-pr-{}/gh", std::process::id()));
+        let script = r#"#!/bin/sh
+case "$1 $2" in
+  "pr list") echo '[{"number": 12, "title": "Fix the login redirect"}, {"number": 13, "title": "Add dark mode"}]' ;;
+  "pr view") echo '{"title": "Fix the login redirect", "body": "Safari drops the cookie."}' ;;
+  "pr diff") printf -- '--- a/login.rs
++++ b/login.rs
+' ;;
+esac
+"#;
+        std::fs::write(&gh, script).unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        cx.update_window(window, |_, window, cx| {
+            composer.update(cx, |composer, _| (composer.files, composer.gh) = (Some(Vec::new()), gh.to_string_lossy().into_owned()));
+            let input = composer.read(cx).input.clone();
+            input.update(cx, |input, cx| input.focus(window, cx));
+        })
+        .unwrap();
+        cx.simulate_input(window, "see @login");
+        let listed = |cx: &mut TestAppContext| cx.update(|cx| composer.read(cx).menu.as_ref().map(|menu| menu.items.iter().map(|item| item.id.clone()).collect::<Vec<_>>()));
+        crate::workspace::tests::wait_for("the pull requests", || {
+            cx.run_until_parked();
+            listed(cx).is_some()
+        });
+        assert_eq!(listed(cx), Some(vec!["pr:12".to_string()]));
+        cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap();
+        crate::workspace::tests::wait_for("the attachment", || {
+            cx.run_until_parked();
+            cx.update(|cx| !composer.read(cx).attachments.is_empty())
+        });
+        let attached = cx.update(|cx| composer.read(cx).attachments.clone());
+        let text = std::fs::read_to_string(&attached[0]).unwrap();
+        assert_eq!(text, "# Pull request #12: Fix the login redirect\n\nSafari drops the cookie.\n\n```diff\n--- a/login.rs\n+++ b/login.rs\n```\n");
+        assert_eq!(cx.update(|cx| composer.read(cx).input.read(cx).value().to_string()), "see @#12 ");
     }
 
     #[gpui_kit::test]
