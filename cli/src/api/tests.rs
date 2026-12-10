@@ -428,6 +428,9 @@ fn doctor_pings_openrouter_on_free_models_without_a_thinking_field() {
 
 #[test]
 fn each_provider_gets_its_endpoint_and_parser() {
+    // main() installs it; run alone (nextest, a filtered cargo test) the test panics in ureq without it.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let home = std::env::temp_dir().join(format!("agent-outgoing-{}", std::process::id()));
     let client = Client::new(&home).unwrap();
     let custom = |name: &str, api| CustomProvider { name: name.into(), base_url: "http://x".into(), api_key_env: String::new(), api, models: Vec::new() };
