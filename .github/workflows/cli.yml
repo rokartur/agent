@@ -28,17 +28,14 @@ jobs:
     timeout-minutes: 15
     strategy:
       matrix:
-        runner: [ubuntu-latest, [self-hosted, macOS, ARM64, studio], windows-latest]
+        runner: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
         working-directory: cli
         shell: bash
     steps:
-      # A self-hosted runner keeps cli/target between runs instead of restoring rust-cache.
       - uses: actions/checkout@v7
-        with:
-          clean: ${{ runner.environment == 'github-hosted' }}
       # C: is slow on Windows runners and D: holds the checkout, as uv's setup-dev-drive.ps1 found: cargo's registry and temp files go to D: too.
       - if: runner.os == 'Windows'
         run: printf '%s\n' 'CARGO_HOME=D:\.cargo' "TEMP=$RUNNER_TEMP" "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -46,8 +43,7 @@ jobs:
         with:
           toolchain: stable
           components: clippy, rustfmt
-      - if: runner.environment == 'github-hosted'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: cli
       - run: cargo fmt --check
@@ -58,17 +54,14 @@ jobs:
     timeout-minutes: 15
     strategy:
       matrix:
-        runner: [ubuntu-latest, [self-hosted, macOS, ARM64, studio], windows-latest]
+        runner: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
         working-directory: cli
         shell: bash
     steps:
-      # A self-hosted runner keeps cli/target between runs instead of restoring rust-cache.
       - uses: actions/checkout@v7
-        with:
-          clean: ${{ runner.environment == 'github-hosted' }}
       # C: is slow on Windows runners and D: holds the checkout, as uv's setup-dev-drive.ps1 found: cargo's registry and temp files go to D: too.
       - if: runner.os == 'Windows'
         run: printf '%s\n' 'CARGO_HOME=D:\.cargo' "TEMP=$RUNNER_TEMP" "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -94,7 +87,7 @@ jobs:
             sudo apt-get update && sudo apt-get install -y --no-install-recommends --fix-broken
           fi
           sudo ln -s "$(command -v fdfind)" /usr/local/bin/fd
-      # Release tarballs, as brew install took 7-11 s; the Studio runner is arm64.
+      # Release tarballs, as brew install took 7-11 s; macos-latest is arm64.
       - if: runner.os == 'macOS'
         working-directory: ${{ runner.temp }}
         run: |
@@ -125,8 +118,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
-      - if: runner.environment == 'github-hosted'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: cli
       - run: cargo test --locked --no-run
