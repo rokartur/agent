@@ -9,6 +9,7 @@ mod review;
 mod session;
 mod store;
 mod terminal;
+mod turn;
 mod ui;
 mod update;
 mod workspace;
@@ -310,8 +311,8 @@ impl Ade {
     fn on_appended(&mut self, session: Entity<Session>, range: &std::ops::Range<usize>, cx: &mut Context<Ade>) {
         let records = &session.read(cx).records[range.clone()];
         let asks = records.iter().any(|record| matches!(record.event, Event::Permission { .. } | Event::Question { .. }));
-        let ended = records.iter().any(|record| matches!(record.event, Event::TurnEnd { .. }));
-        if !asks && !ended && !records.iter().any(|record| matches!(record.event, Event::TurnStart | Event::Answered { .. })) {
+        let (started, ended) = turn::bounds(records);
+        if !asks && !started && !ended && !records.iter().any(|record| matches!(record.event, Event::Answered { .. })) {
             return;
         }
         self.count_badge(cx);
@@ -2115,7 +2116,7 @@ fn run_bench(bench: Bench, ade: Entity<Ade>, window: &mut Window, cx: &mut App) 
 fn measure_streams(sessions: Vec<Entity<Session>>, mut frames: Vec<Duration>, at_start: (f64, u64), window: &mut Window, cx: &mut App) {
     let done = sessions.iter().all(|session| {
         let session = session.read(cx);
-        !session.working() && session.records.iter().any(|record| matches!(record.event, Event::TurnEnd { .. }))
+        !session.working() && session.turn.ends > 0
     });
     if !done {
         let started = Instant::now();

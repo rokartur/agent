@@ -156,9 +156,10 @@ impl DiffPane {
         let changed = cx.subscribe(&session, |this: &mut DiffPane, session, Appended(range), cx| {
             let records = &session.read(cx).records[range.clone()];
             // Started: the agent starts only once the worktree is set up. Notice and Error: the creation's last step.
-            if records.iter().any(|record| matches!(record.event, Event::Wrote { .. } | Event::TurnEnd { .. } | Event::Started { .. } | Event::Notice { .. } | Event::Error { .. })) {
+            let (started, ended) = crate::turn::bounds(records);
+            if ended || records.iter().any(|record| matches!(record.event, Event::Wrote { .. } | Event::Started { .. } | Event::Notice { .. } | Event::Error { .. })) {
                 this.refresh(cx);
-            } else if records.iter().any(|record| record.event == Event::TurnStart) {
+            } else if started {
                 // The actions wait while the turn runs.
                 cx.notify();
             }

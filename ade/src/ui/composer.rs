@@ -117,7 +117,7 @@ impl Drawn {
             tui_exited: session.tui_exited(),
             usage: session.usage,
             cost: session.cost,
-            last_tokens: session.last_tokens,
+            last_tokens: session.turn.tokens,
             queued: session.queued.clone(),
             needs_you,
             archived: session.meta.archived,

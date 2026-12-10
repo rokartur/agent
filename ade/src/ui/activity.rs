@@ -15,6 +15,7 @@ use gpui_kit::*;
 use crate::event::{Event, Record};
 use crate::session::{self, Attention, Session};
 use crate::store::{SessionMeta, Store, read_records};
+use crate::turn::Turn;
 use crate::ui::arc::{self, TEXT, Variant};
 
 /// shortcut: each refresh reads the logs of the newest 100 sessions for their replies; keep the reply in the index if
@@ -60,7 +61,7 @@ pub struct Summary {
 /// The reply is the last unbroken run of agent text: a tool call or thought before it ends it, and a prompt after it
 /// leaves none.
 pub fn summary(records: &[Record]) -> Summary {
-    let ended = records.iter().rev().find(|record| matches!(record.event, Event::TurnEnd { .. })).map(|record| record.at);
+    let ended = Turn::of(records).ended_at;
     let mut chunks = Vec::new();
     for record in records.iter().rev() {
         match &record.event {

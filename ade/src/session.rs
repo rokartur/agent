@@ -12,8 +12,9 @@ use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 use serde_json::{Value, json};
 
 use crate::agents::{self, Agent};
-use crate::event::{self, Command, ConfigOption, Event, Record, Tokens};
+use crate::event::{self, Command, ConfigOption, Event, Record};
 use crate::store::{Log, SessionMeta, Store, now_ms};
+use crate::turn::{Effect, Turn};
 
 /// Mechanic 1: after a batch of agent events commits, the next waits this long, so a burst commits once a frame.
 const FRAME: Duration = Duration::from_millis(16);
@@ -31,8 +32,8 @@ pub struct Session {
     pub cost: Option<f64>,
     /// The version the running agent reported, empty before it starts.
     pub agent_version: String,
-    /// The last turn's tokens, when the agent reported them.
-    pub last_tokens: Option<Tokens>,
+    /// The Turn state folded from `records`.
+    pub turn: Turn,
     /// Prompts that go one at a time as turns end. ACP cannot steer a running turn, so steering queues too.
     pub queued: Vec<Queued>,
     /// Shown in the window: a turn that ends here is read, and the agent does not hibernate.
@@ -150,7 +151,16 @@ pub const SIDE_TURN_LIMIT: Duration = Duration::from_secs(120);
 
 impl Session {
     pub fn open(store: Rc<RefCell<Store>>, meta: SessionMeta, cx: &mut Context<Session>) -> Result<Session, String> {
-        let (log, records) = store.borrow().open_session(&meta.id)?;
+        let (mut log, mut records) = store.borrow().open_session(&meta.id)?;
+        let mut turn = Turn::of(&records);
+        // Mechanic 6: a Turn a crash or a quit left open ends as aborted; the index learns it at the next save.
+        if turn.open {
+            let seq = records.last().map_or(0, |record| record.seq + 1);
+            let aborted = Record { seq, at: now_ms(), event: Event::TurnEnd { stop_reason: "aborted".into(), tokens: None } };
+            log.append(std::slice::from_ref(&aborted))?;
+            turn.apply(std::slice::from_ref(&aborted), false);
+            records.push(aborted);
+        }
         let (events, intake) = intake(cx);
         let mut session = Session {
             meta,
@@ -160,7 +170,7 @@ impl Session {
             usage: None,
             cost: None,
             agent_version: String::new(),
-            last_tokens: None,
+            turn,
             queued: Vec::new(),
             visible: false,
             stopping: false,
@@ -186,8 +196,7 @@ impl Session {
         // A stored version names a process that has exited; the next start reports its own.
         session.agent_version.clear();
         session.records = records;
-        // The store ended a turn a quit cut off as aborted; the index learns it at the next save.
-        session.meta.working = session.working();
+        session.meta.working = false;
         Ok(session)
     }
 
@@ -196,23 +205,12 @@ impl Session {
     }
 
     pub fn working(&self) -> bool {
-        let last_turn = self.records.iter().rev().find(|record| matches!(record.event, Event::TurnStart | Event::TurnEnd { .. }));
-        last_turn.is_some_and(|record| record.event == Event::TurnStart)
+        self.turn.open
     }
 
     /// The permission request or question the agent waits on, if any: the "needs you" card.
     pub fn needs_you(&self) -> Option<&Event> {
-        if !self.working() {
-            return None;
-        }
-        let turn = self.records.iter().rposition(|record| record.event == Event::TurnStart).unwrap_or(0);
-        let records = &self.records[turn..];
-        records.iter().map(|record| &record.event).find(|event| match event {
-            Event::Permission { request, .. } | Event::Question { request, .. } => {
-                !records.iter().any(|record| matches!(&record.event, Event::Answered { request: answered, .. } if answered == request))
-            }
-            _ => false,
-        })
+        self.turn.request()
     }
 
     /// What the sidebar row says under the title: the worktree creation's step, the request the agent waits on, else
@@ -230,13 +228,7 @@ impl Session {
             Some(Event::Question { message, .. }) => return Some(message.clone()),
             _ => {}
         }
-        if !self.working() {
-            return None;
-        }
-        self.records.iter().rev().take_while(|record| record.event != Event::TurnStart).find_map(|record| match &record.event {
-            Event::ToolCall { title, .. } => Some(title.clone()),
-            _ => None,
-        })
+        self.turn.tool().map(String::from)
     }
 
     /// Whether the agent still waits on the permission request or question `request`.
@@ -490,25 +482,22 @@ impl Session {
             records.push(Record { seq, at: now_ms(), event });
         }
         let configured = records.iter().any(|record| matches!(record.event, Event::Config { .. }));
-        let mut changed = false;
-        let mut ended = false;
+        let effects = self.turn.apply(&records, self.visible);
+        let ended = effects.contains(&Effect::Running(false));
+        let mut changed = !effects.is_empty();
+        for effect in effects {
+            match effect {
+                Effect::Running(running) => {
+                    self.meta.working = running;
+                    self.store.borrow_mut().set_running(&self.meta.id, running);
+                }
+                Effect::Failed(failed) => self.meta.failed = failed,
+                Effect::Unread => self.meta.unread = true,
+                Effect::Seen(seq) => self.meta.seen = Some(seq),
+            }
+        }
         for record in &records {
             match &record.event {
-                Event::TurnStart => {
-                    self.meta.working = true;
-                    self.store.borrow_mut().set_running(&self.meta.id, true);
-                    self.meta.failed = false;
-                }
-                Event::TurnEnd { stop_reason, .. } => {
-                    self.meta.working = false;
-                    self.store.borrow_mut().set_running(&self.meta.id, false);
-                    self.meta.failed = stop_reason == "error";
-                    self.meta.unread |= !self.visible;
-                    ended = true;
-                    if self.visible {
-                        self.meta.seen = Some(record.seq);
-                    }
-                }
                 Event::Started { .. } => self.meta.asleep = false,
                 Event::Title { .. } | Event::User { .. } => {}
                 _ => continue,
@@ -537,7 +526,7 @@ impl Session {
         if self.wants_title() {
             self.regenerate_title(cx);
         }
-        if self.first_turn_ended() {
+        if self.turn.first_ended() {
             self.name_branch(cx);
         }
         if std::mem::take(&mut self.stopping) || self.queued.is_empty() {
@@ -558,27 +547,10 @@ impl Session {
 
     /// After the first turn, when the title is still the prompt's first line and the agent sent none of its own.
     fn wants_title(&self) -> bool {
-        let mut turns = 0;
-        let mut prompt = None;
-        for record in &self.records {
-            match &record.event {
-                Event::Title { .. } => return false,
-                Event::TurnEnd { stop_reason, .. } if stop_reason == "error" => return false,
-                Event::TurnEnd { .. } => turns += 1,
-                Event::User { text, .. } if prompt.is_none() => prompt = Some(first_line(text)),
-                _ => {}
-            }
+        if !self.turn.first_ended() || self.records.iter().any(|record| matches!(record.event, Event::Title { .. })) {
+            return false;
         }
-        turns == 1 && prompt.is_some_and(|prompt| prompt == self.meta.title)
-    }
-
-    /// The first turn just ended, without an error.
-    fn first_turn_ended(&self) -> bool {
-        let mut ends = self.records.iter().filter_map(|record| match &record.event {
-            Event::TurnEnd { stop_reason, .. } => Some(stop_reason),
-            _ => None,
-        });
-        ends.next().is_some_and(|reason| reason != "error") && ends.next().is_none()
+        self.first_prompt().is_some_and(|prompt| first_line(&prompt) == self.meta.title)
     }
 
     /// The text of the session's first prompt.
@@ -674,7 +646,6 @@ impl Session {
                 self.agent_version = version.clone();
             }
             Event::Title { title } => self.meta.title = title.clone(),
-            Event::TurnEnd { tokens: Some(tokens), .. } => self.last_tokens = Some(*tokens),
             Event::User { text, .. } if self.meta.title.is_empty() => self.meta.title = first_line(text),
             _ => {}
         }
@@ -1086,6 +1057,26 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("the fake agent did not answer in time");
+    }
+
+    #[gpui_kit::test]
+    fn a_turn_left_open_by_a_crash_ends_as_aborted(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let root = std::env::temp_dir().join(format!("ade-aborted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta("/p", Vec::new());
+        let (mut log, _) = store.borrow().open_session(&meta.id).unwrap();
+        log.append(&[Record { seq: 0, at: 0, event: Event::TurnStart }, Record { seq: 1, at: 0, event: Event::AgentText { text: "half".into() } }]).unwrap();
+        drop(log);
+        let open = |cx: &mut gpui_kit::TestAppContext| cx.new(|cx| Session::open(store.clone(), meta.clone(), cx).unwrap());
+        let session = open(cx);
+        session.read_with(cx, |session, _| {
+            assert_eq!(session.records.last().unwrap().event, Event::TurnEnd { stop_reason: "aborted".into(), tokens: None });
+            assert_eq!(session.records.last().unwrap().seq, 2);
+            assert!(!session.working());
+        });
+        assert_eq!(open(cx).read_with(cx, |session, _| session.records.len()), 3);
     }
 
     #[gpui_kit::test]

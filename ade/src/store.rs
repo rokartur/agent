@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 
 use gpui_kit::component::dock::DockAreaState;
 
-use crate::event::{Event, Record};
+use crate::event::Record;
 
 pub struct Log {
     file: File,
@@ -733,21 +733,9 @@ impl Store {
         Ok(())
     }
 
-    /// The session's log and its records. A turn a crash left open gets its `aborted` end here (mechanic 6).
+    /// The session's log and its records.
     pub fn open_session(&self, id: &str) -> Result<(Log, Vec<Record>), String> {
-        let (mut log, mut records) = Log::open::<Record>(&self.session_log(id))?;
-        let open_turn = records.iter().rev().find_map(|record| match record.event {
-            Event::TurnStart => Some(true),
-            Event::TurnEnd { .. } => Some(false),
-            _ => None,
-        });
-        if open_turn == Some(true) {
-            let seq = records.last().map_or(0, |record| record.seq + 1);
-            let aborted = Record { seq, at: now_ms(), event: Event::TurnEnd { stop_reason: "aborted".into(), tokens: None } };
-            log.append(std::slice::from_ref(&aborted))?;
-            records.push(aborted);
-        }
-        Ok((log, records))
+        Log::open::<Record>(&self.session_log(id))
     }
 
     pub fn session_log(&self, id: &str) -> PathBuf {
@@ -772,6 +760,7 @@ pub fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event::Event;
 
     #[test]
     #[cfg(target_os = "macos")]
@@ -1029,20 +1018,6 @@ mod tests {
         assert!(!dir.join("sessions/a.log").exists() && dir.join("sessions/b.log").exists());
         let sessions = Store::open(&dir).unwrap().sessions();
         assert_eq!(sessions.iter().map(|session| session.id.as_str()).collect::<Vec<_>>(), ["b"]);
-    }
-
-    #[test]
-    fn a_turn_left_open_by_a_crash_ends_as_aborted() {
-        let dir = temp_dir("aborted");
-        let store = Store::open(&dir).unwrap();
-        let (mut log, _) = store.open_session("s").unwrap();
-        log.append(&[Record { seq: 0, at: 0, event: Event::TurnStart }, text(1, "half")]).unwrap();
-        drop(log);
-        let (_, records) = store.open_session("s").unwrap();
-        assert_eq!(records.last().unwrap().event, Event::TurnEnd { stop_reason: "aborted".into(), tokens: None });
-        assert_eq!(records.last().unwrap().seq, 2);
-        let (_, again) = store.open_session("s").unwrap();
-        assert_eq!(again.len(), 3);
     }
 
     /// A store in a fresh directory and a project folder next to it.
