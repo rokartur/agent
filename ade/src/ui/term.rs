@@ -1010,7 +1010,7 @@ impl Terminals {
     }
 
     /// Puts the saved layout into the dock with this worktree's terminals; one the layout has no tab for opens below.
-    pub fn restore(&self, state: DockAreaState, tabs: [&Entity<dock::Tab>; 3], lanes: &[Entity<crate::ui::lane::Lane>], window: &mut Window, cx: &mut Context<Terminals>) {
+    pub fn restore(&self, state: DockAreaState, tabs: [&Entity<dock::Tab>; 4], lanes: &[Entity<crate::ui::lane::Lane>], window: &mut Window, cx: &mut Context<Terminals>) {
         for view in dock::restore(&self.dock, state, tabs, &self.ordered(), lanes, window, cx) {
             self.dock.update(cx, |dock, cx| dock.add_panel_view(panel_handle(view), DockPlacement::Bottom, Some(DRAWER_HEIGHT), window, cx));
         }
@@ -1559,8 +1559,8 @@ mod tests {
         let mut made = None;
         let window = cx.open_window(size(px(1000.), px(600.)), |window, cx| {
             let blank = cx.new(|_| Blank);
-            let [chat, diff, files] = [dock::CHAT, dock::DIFF, dock::FILES].map(|name| Tab::new(name, blank.clone(), cx));
-            let area = dock::area(chat, diff, files, window, cx);
+            let [chat, diff, files, overview] = [dock::CHAT, dock::DIFF, dock::FILES, dock::OVERVIEW].map(|name| Tab::new(name, blank.clone(), cx));
+            let area = dock::area(chat, diff, files, overview, window, cx);
             made = Some((cx.new(|cx| Terminals::new(cwd.into(), root, Default::default(), area.clone(), window, cx)), area.clone()));
             gpui_kit::base::Root::new(area, window, cx)
         });

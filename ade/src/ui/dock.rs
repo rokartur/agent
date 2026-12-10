@@ -27,6 +27,7 @@ const PLACEMENTS: [DockPlacement; 4] = [DockPlacement::Center, DockPlacement::Le
 pub const CHAT: &str = "Chat";
 pub const DIFF: &str = "Diff";
 pub const FILES: &str = "Files";
+pub const OVERVIEW: &str = "Overview";
 pub const TERMINAL: &str = "Terminal";
 pub const LANE: &str = "Lane";
 
@@ -147,30 +148,31 @@ impl Render for Tab {
     }
 }
 
-/// The window's dock: `chat` in the center, `diff` and `files` as tabs of the right dock; terminals add the bottom dock.
-pub fn area(chat: Entity<Tab>, diff: Entity<Tab>, files: Entity<Tab>, window: &mut Window, cx: &mut App) -> Entity<DockArea> {
+/// The window's dock: `chat` in the center, `diff`, `files` and `overview` as tabs of the right dock; terminals add the
+/// bottom dock.
+pub fn area(chat: Entity<Tab>, diff: Entity<Tab>, files: Entity<Tab>, overview: Entity<Tab>, window: &mut Window, cx: &mut App) -> Entity<DockArea> {
     let (area, skin) = DockSkin::dock_area("ade", Some(LAYOUT_VERSION), window, cx);
     // The window's title bar has the dock toggles; the kit's copy lands on whichever group sits rightmost, a lane's.
     skin.set_toggle_button_visible(false, cx);
-    for tab in [&chat, &diff, &files] {
+    for tab in [&chat, &diff, &files, &overview] {
         tab.update(cx, |tab, _| tab.area = area.downgrade());
     }
     area.update(cx, |area, cx| {
         area.set_center(DockLayout::tabs().panel_view(panel_handle(chat), cx), window, cx);
-        area.set_dock(DockPlacement::Right, DockLayout::tabs().panel_view(panel_handle(diff), cx).panel_view(panel_handle(files), cx), window, cx);
+        area.set_dock(DockPlacement::Right, DockLayout::tabs().panel_view(panel_handle(diff), cx).panel_view(panel_handle(files), cx).panel_view(panel_handle(overview), cx), window, cx);
         area.set_dock_size(DockPlacement::Right, RIGHT_WIDTH, window, cx);
     });
     area
 }
 
-/// Puts a saved layout into `area`, with the window's own `tabs` (chat, diff, files), the `terminals` and the `lanes`
+/// Puts a saved layout into `area`, with the window's own `tabs` (chat, diff, files, overview), the `terminals` and the `lanes`
 /// in it; a tab the layout lacks goes to its default dock. A terminal tab whose terminal is not among them, another
 /// worktree's or one that ended, is left out, and so is a lane whose session is not. Returns the terminals the layout
 /// has no tab for.
 pub fn restore(
     area: &Entity<DockArea>,
     mut state: DockAreaState,
-    tabs: [&Entity<Tab>; 3],
+    tabs: [&Entity<Tab>; 4],
     terminals: &[Entity<TerminalView>],
     lanes: &[Entity<Lane>],
     window: &mut Window,
@@ -213,7 +215,8 @@ pub fn restore(
         eprintln!("ade: cannot restore the layout: {error}");
     }
     // A layout saved while a tab was popped out has no place for it.
-    for (tab, placement, size) in [(tabs[0], DockPlacement::Center, None), (tabs[1], DockPlacement::Right, Some(RIGHT_WIDTH)), (tabs[2], DockPlacement::Right, Some(RIGHT_WIDTH))] {
+    let right = Some(RIGHT_WIDTH);
+    for (tab, placement, size) in [(tabs[0], DockPlacement::Center, None), (tabs[1], DockPlacement::Right, right), (tabs[2], DockPlacement::Right, right), (tabs[3], DockPlacement::Right, right)] {
         if area.read(cx).panel(PanelId::from(tab.entity_id())).is_none() {
             area.update(cx, |area, cx| area.add_panel_view(panel_handle(tab.clone()), placement, size, window, cx));
         }

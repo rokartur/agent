@@ -45,6 +45,9 @@ pub enum Event {
         /// shows them yet, and `input` names the same file.
         #[serde(default)]
         locations: Vec<Value>,
+        /// The subagent call this call runs under, as Claude Code's `parentToolUseId`; empty for the agent's own.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        parent: String,
     },
     /// Only the fields the agent sent; the thread view merges it into its call.
     ToolUpdate {
@@ -298,6 +301,8 @@ pub fn without_secrets(schema: &Value, mut answer: Value) -> Value {
 }
 
 pub const SECRET: &str = "[secret]";
+/// The `kind` of a tool call that runs a subagent: its calls carry its id as their `parent`.
+pub const SUBAGENT: &str = "subagent";
 
 const TOOL_LIMIT: usize = 64 << 10;
 const ITEM_LIMIT: usize = 256 << 10;
@@ -357,6 +362,7 @@ mod tests {
             input: json!({"command": "ls"}),
             content: vec![json!({"type": "content", "content": {"type": "text", "text": output}})],
             locations: Vec::new(),
+            parent: String::new(),
         };
         let stored = bound(call);
         let bytes = serde_json::to_vec(&stored).unwrap();
@@ -369,7 +375,16 @@ mod tests {
     #[test]
     fn strings_up_to_one_kib_stay_whole() {
         let fields: Vec<String> = (0..400).map(|i| format!("{i:01024}")).collect();
-        let stored = bound(Event::ToolCall { id: "t".into(), title: String::new(), kind: String::new(), status: String::new(), input: json!(fields), content: Vec::new(), locations: Vec::new() });
+        let stored = bound(Event::ToolCall {
+            id: "t".into(),
+            title: String::new(),
+            kind: String::new(),
+            status: String::new(),
+            input: json!(fields),
+            content: Vec::new(),
+            locations: Vec::new(),
+            parent: String::new(),
+        });
         let Event::ToolCall { input, .. } = stored else { panic!() };
         assert!(input.as_array().unwrap().iter().all(|field| field.as_str().unwrap().len() == 1024));
     }

@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use super::rpc::{self, METHOD_NOT_FOUND, Rpc};
 use super::text;
-use crate::event::{Choice, Command, ConfigOption, Event, PermissionOption, PlanEntry, Tokens};
+use crate::event::{Choice, Command, ConfigOption, Event, PermissionOption, PlanEntry, SUBAGENT, Tokens};
 
 const PROTOCOL_VERSION: u64 = 1;
 const INVALID_PARAMS: i64 = -32602;
@@ -222,7 +222,12 @@ pub fn event(update: &Value) -> Option<Event> {
         "tool_call" => Event::ToolCall {
             id: text(&update["toolCallId"]),
             title: text(&update["title"]),
-            kind: text(&update["kind"]),
+            // Claude Code's Agent call, Task before 2.1, starts a subagent whose calls name it as their parent.
+            kind: match update["_meta"]["claudeCode"]["toolName"].as_str() {
+                Some("Agent" | "Task") => SUBAGENT.into(),
+                _ => text(&update["kind"]),
+            },
+            parent: text(&update["_meta"]["claudeCode"]["parentToolUseId"]),
             status: text(&update["status"]),
             input: update["rawInput"].clone(),
             content: update["content"].as_array().cloned().unwrap_or_default(),

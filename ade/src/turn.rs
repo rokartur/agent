@@ -142,7 +142,7 @@ mod tests {
     }
 
     fn tool(title: &str) -> Event {
-        Event::ToolCall { id: title.into(), title: title.into(), kind: String::new(), status: String::new(), input: Value::Null, content: Vec::new(), locations: Vec::new() }
+        Event::ToolCall { id: title.into(), title: title.into(), kind: String::new(), status: String::new(), input: Value::Null, content: Vec::new(), locations: Vec::new(), parent: String::new() }
     }
 
     #[test]

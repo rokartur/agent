@@ -122,6 +122,8 @@ struct Ade {
     lanes: Vec<WeakEntity<Lane>>,
     diff_tab: Entity<Tab>,
     files_tab: Entity<Tab>,
+    overview: Entity<ui::overview::Overview>,
+    overview_tab: Entity<Tab>,
     /// The tab shown before the last tab command moved off it, for `PreviousRecentTab`.
     recent_tab: Option<PanelId>,
     workspace: Entity<WorkspacePickers>,
@@ -195,6 +197,8 @@ impl Ade {
             }
         });
         let (diff_tab, files_tab) = (Tab::new(dock::DIFF, diff.clone(), cx), Tab::new(dock::FILES, files.clone(), cx));
+        let overview = cx.new(|cx| ui::overview::Overview::new(surface.read(cx).thread.clone(), cx));
+        let overview_tab = Tab::new(dock::OVERVIEW, overview.clone(), cx);
         let chat_tab = Tab::new(dock::CHAT, chat, cx);
         let ade = cx.weak_entity();
         chat_tab.update(cx, |tab, _| {
@@ -205,7 +209,7 @@ impl Ade {
                 ui::sidebar::session_card(ade.sidebar.clone(), "chat-card", ade.session.read(cx).meta.clone(), title).anchor(Anchor::TopLeft).into_any_element()
             })
         });
-        let dock = dock::area(chat_tab.clone(), diff_tab.clone(), files_tab.clone(), window, cx);
+        let dock = dock::area(chat_tab.clone(), diff_tab.clone(), files_tab.clone(), overview_tab.clone(), window, cx);
         let root = store.borrow().root.clone();
         let terminals = cx.new(|cx| Terminals::new(session.read(cx).meta.cwd.clone(), &root, session.read(cx).layers(), dock.clone(), window, cx));
         let mut sessions = vec![session.clone()];
@@ -220,7 +224,7 @@ impl Ade {
                 sessions.push(lane_session.clone());
                 lanes.push(new_lane(lane_session, &dock, &terminals, window, cx));
             }
-            terminals.update(cx, |terminals, cx| terminals.restore(layout, [&chat_tab, &diff_tab, &files_tab], &lanes, window, cx));
+            terminals.update(cx, |terminals, cx| terminals.restore(layout, [&chat_tab, &diff_tab, &files_tab, &overview_tab], &lanes, window, cx));
             // A layout of another version is not loaded, and its lanes with it.
             let unplaced: Vec<_> = lanes.iter().filter(|lane| dock::placement_of(dock.read(cx), PanelId::from(lane.entity_id())).is_none()).cloned().collect();
             for lane in unplaced {
@@ -258,6 +262,8 @@ impl Ade {
             recent_tab: Some(PanelId::from(files_tab.entity_id())),
             diff_tab,
             files_tab,
+            overview,
+            overview_tab,
             workspace,
             projects: None,
             settings_page: None,
@@ -387,6 +393,8 @@ impl Ade {
         let files = cx.new(|cx| FilesView::new(session.clone(), cx));
         self.diff_tab.update(cx, |tab, cx| tab.set_view(diff.clone(), cx));
         self.files_tab.update(cx, |tab, cx| tab.set_view(files.clone(), cx));
+        let thread = surface.read(cx).thread.clone();
+        self.overview.update(cx, |overview, cx| overview.set_thread(thread, cx));
         (self.session, self.surface, self.diff, self.files, self._shown) = (session, surface, diff, files, shown);
         self.renaming = None;
         self.on_shown(window, cx);
@@ -463,7 +471,7 @@ impl Ade {
     fn show_place(&mut self, cx: &mut Context<Ade>) {
         let meta = &self.session.read(cx).meta;
         let place = dock::Place { session: meta.id.clone(), cwd: meta.cwd.clone(), branch: self.branch.clone(), terminals: Some(self.terminals.downgrade()) };
-        for tab in [&self.chat_tab, &self.diff_tab, &self.files_tab] {
+        for tab in [&self.chat_tab, &self.diff_tab, &self.files_tab, &self.overview_tab] {
             tab.update(cx, |tab, cx| tab.set_place(place.clone(), cx));
         }
         self.terminals.update(cx, |terminals, cx| terminals.set_branch(place.branch, cx));
@@ -1763,10 +1771,13 @@ fn watch(surface: &Entity<Surface>, window: &mut Window, cx: &mut Context<Ade>) 
     let (session, thread, composer) = (session.clone(), thread.clone(), composer.clone());
     let shown = session.clone();
     let composer_events = cx.subscribe_in(&composer, window, move |this, _, event: &ComposerEvent, window, cx| this.on_composer(&shown, event, window, cx));
-    let thread_events = cx.subscribe_in(&thread, window, |this, _, event: &ThreadEvent, window, cx| {
-        if let ThreadEvent::OpenSession(id) = event {
-            this.open_id(id, window, cx);
+    let thread_events = cx.subscribe_in(&thread, window, |this, thread, event: &ThreadEvent, window, cx| match event {
+        ThreadEvent::OpenSession(id) => this.open_id(id, window, cx),
+        ThreadEvent::OpenSubagent(id) => {
+            this.overview.update(cx, |overview, cx| overview.show_subagent(thread.clone(), id.clone(), cx));
+            dock::reveal(&this.dock, PanelId::from(this.overview_tab.entity_id()), window, cx);
         }
+        _ => {}
     });
     // Runs before the prompt's agent task, which reads the session's folder and setup gate only once polled.
     let first_prompt = cx.subscribe_in(&session, window, |this, session, Appended(range), window, cx| {
@@ -2428,6 +2439,17 @@ mod tests {
 
     fn open_id(ade: &gpui_kit::Entity<Ade>, id: &str, window: gpui_kit::AnyWindowHandle, cx: &mut TestAppContext) {
         cx.update_window(window, |_, window, cx| ade.update(cx, |ade, cx| ade.open_id(id, window, cx))).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_subagent_card_opens_its_timeline_in_the_overview_tab(cx: &mut TestAppContext) {
+        let (_, ade, window) = ade_with_two_sessions("open-subagent", cx);
+        cx.update_window(window, |_, window, cx| show_right_dock(&ade, false, window, cx)).unwrap();
+        let thread = ade.read_with(cx, |ade, cx| ade.thread(cx));
+        thread.update(cx, |_, cx| cx.emit(crate::ui::thread::ThreadEvent::OpenSubagent("toolu_1".into())));
+        cx.run_until_parked();
+        ade.read_with(cx, |ade, cx| assert_eq!(ade.overview.read(cx).subagent(), Some("toolu_1")));
+        cx.update(|cx| assert!(right_dock_open(&ade, cx)));
     }
 
     #[gpui_kit::test]

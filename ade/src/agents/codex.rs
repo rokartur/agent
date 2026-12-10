@@ -619,7 +619,7 @@ fn tool_call(item: &Value) -> Option<Event> {
         _ => (text(&item["tool"]), item["arguments"].clone(), Vec::new()),
     };
     let status = item.get("status").map_or_else(|| "in_progress".into(), status);
-    Some(Event::ToolCall { id: text(&item["id"]), title, kind: kind.into(), status, input, content, locations: Vec::new() })
+    Some(Event::ToolCall { id: text(&item["id"]), title, kind: kind.into(), status, input, content, locations: Vec::new(), parent: String::new() })
 }
 
 /// A finished tool item: its status, its output and the exit code of a command.

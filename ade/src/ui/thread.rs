@@ -24,7 +24,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use crate::event::{ConfigOption, Event, PermissionOption, PlanEntry, Tokens};
+use crate::event::{ConfigOption, Event, PermissionOption, PlanEntry, SUBAGENT, Tokens};
 use crate::session::{Appended, SETUP_LINES, Session, SetupOutput};
 use crate::store::{ToolCalls, now_ms};
 use crate::ui::arc::{self, CONTROL_SMALL, TEXT, Tone, Variant};
@@ -61,6 +61,8 @@ actions!(thread, [FindInThread, ScrollUp, ScrollDown, ScrollToTop, ScrollToBotto
 pub enum ThreadEvent {
     Draft(String),
     OpenSession(String),
+    /// Show this subagent call's timeline in the right panel.
+    OpenSubagent(String),
     /// A prompt arrived: the window moves the composer from the middle to the bottom.
     Prompted,
 }
@@ -112,6 +114,11 @@ pub enum Row {
     Tools {
         calls: Vec<Call>,
         open: bool,
+    },
+    /// A provider's subagent: the call that started it and the calls it made, its timeline.
+    Subagent {
+        call: Call,
+        steps: Vec<Call>,
     },
     Plan {
         entries: Vec<PlanEntry>,
@@ -271,8 +278,18 @@ impl ThreadView {
                 let Some(format) = ImageFormat::from_mime_type(&mime) else { return };
                 self.push(Row::Image { image: Arc::new(Image::from_bytes(format, bytes)) }, cx);
             }
-            Event::ToolCall { id, title, kind, status, input, content, .. } => {
+            Event::ToolCall { id, title, kind, status, input, content, parent, .. } => {
                 let call = Call { id, title, kind, status, input, content, output: None, open: false };
+                if call.kind == SUBAGENT {
+                    return self.push(Row::Subagent { call, steps: Vec::new() }, cx);
+                }
+                let owner = self.rows.iter().rposition(|row| matches!(row, Row::Subagent { call, .. } if !parent.is_empty() && call.id == parent));
+                if let Some(ix) = owner {
+                    if let Row::Subagent { steps, .. } = &mut self.rows[ix] {
+                        steps.push(call);
+                    }
+                    return self.remeasure(ix, cx);
+                }
                 match last.map(|last| &mut self.rows[last]) {
                     Some(Row::Tools { calls, .. }) => {
                         calls.push(call);
@@ -284,6 +301,7 @@ impl ThreadView {
             Event::ToolUpdate { id, status, title, content, output, input } => {
                 let found = self.rows.iter_mut().enumerate().rev().find_map(|(ix, row)| match row {
                     Row::Tools { calls, .. } => calls.iter_mut().find(|call| call.id == id).map(|call| (ix, call)),
+                    Row::Subagent { call, steps } => std::iter::once(call).chain(steps.iter_mut()).find(|call| call.id == id).map(|call| (ix, call)),
                     _ => None,
                 });
                 // `agent acp` closes an edit hook's check with an update of no call; its permission card has the answer.
@@ -657,6 +675,7 @@ impl ThreadView {
             Row::Text { source, .. } => source.clone(),
             Row::Thought { text, .. } => text.clone(),
             Row::Tools { calls, .. } => calls.iter().map(|call| call.title.as_str()).collect::<Vec<_>>().join("\n"),
+            Row::Subagent { call, steps } => std::iter::once(call).chain(steps).map(|call| call.title.as_str()).collect::<Vec<_>>().join("\n"),
             Row::Plan { entries } => entries.iter().map(|entry| entry.content.as_str()).collect::<Vec<_>>().join("\n"),
             Row::Permission { title, .. } => title.to_string(),
             Row::Question { .. } | Row::Image { .. } | Row::Footer { .. } => String::new(),
@@ -894,6 +913,31 @@ impl ThreadView {
                     .into_any_element()
             }
             Row::Tools { calls, open } => self.render_tools(entity, ix, calls, *open, window, cx),
+            Row::Subagent { call, steps } => {
+                let (status, color) = match call.status.as_str() {
+                    "failed" => ("failed", theme.danger),
+                    "completed" => ("done", theme.muted_foreground),
+                    _ => ("running", theme.muted_foreground),
+                };
+                let count = if steps.len() == 1 { "1 step".to_string() } else { format!("{} steps", steps.len()) };
+                let id = call.id.clone();
+                let open = arc::button(("open-subagent", ix), Variant::Ghost, "Open")
+                    .on_click(window.listener_for(entity, move |_: &mut ThreadView, _, _, cx| cx.emit(ThreadEvent::OpenSubagent(id.clone()))));
+                arc::card(cx)
+                    .gap_1()
+                    .p_3()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .text_size(TEXT)
+                            .child(Icon::new(IconName::Bot).size_4().text_color(theme.muted_foreground))
+                            .child(div().flex_1().min_w_0().truncate().font_medium().child(call.title.clone()))
+                            .child(open),
+                    )
+                    .child(div().text_xs().text_color(color).child(format!("Subagent, {count}, {status}")))
+                    .children(report(steps).map(|report| div().text_size(TEXT).text_color(theme.muted_foreground).child(report)))
+                    .into_any_element()
+            }
             Row::Plan { entries } => arc::card(cx)
                 .gap_1()
                 .p_3()
@@ -1063,6 +1107,54 @@ impl Call {
     }
 }
 
+impl ThreadView {
+    /// The subagents still running, as their call id and title, for the bar above the composer.
+    pub fn running_subagents(&self) -> Vec<(String, String)> {
+        self.rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Subagent { call, .. } if call.running() => Some((call.id.clone(), call.title.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The bar of running subagents over the bottom of the thread, just above the composer; a chip opens its timeline.
+    fn render_subagent_bar(&self, cx: &mut Context<ThreadView>) -> Option<impl IntoElement + use<>> {
+        let running = self.running_subagents();
+        if running.is_empty() {
+            return None;
+        }
+        let chips = running
+            .into_iter()
+            .enumerate()
+            .map(|(j, (id, title))| arc::button(("subagent-chip", j), Variant::Secondary, title).on_click(cx.listener(move |_, _, _, cx| cx.emit(ThreadEvent::OpenSubagent(id.clone())))));
+        Some(h_flex().absolute().bottom_2().left_0().right_0().justify_center().gap_1().flex_wrap().children(chips))
+    }
+
+    /// A subagent's timeline: its title, then each call it made with its detail, read only.
+    pub fn render_timeline(&self, id: &str, cx: &App) -> Option<AnyElement> {
+        let theme = cx.theme();
+        let (call, steps) = self.rows.iter().find_map(|row| match row {
+            Row::Subagent { call, steps } if call.id == id => Some((call, steps)),
+            _ => None,
+        })?;
+        let rows = steps.iter().map(|step| {
+            let color = if step.status == "failed" { theme.danger } else { theme.foreground };
+            v_flex()
+                .gap_1()
+                .child(h_flex().gap_2().text_size(TEXT).text_color(color).child(Icon::new(kind_icon(&step.kind)).size_4()).child(div().min_w_0().truncate().child(step.title.clone())))
+                .child(call_detail(step, cx))
+        });
+        Some(v_flex().gap_3().p_3().child(div().text_size(TEXT).font_semibold().child(call.title.clone())).children(rows).into_any_element())
+    }
+}
+
+/// What a subagent handed back: the `message` of its last call that carries one (Claude Code's SubagentHandback).
+fn report(steps: &[Call]) -> Option<String> {
+    steps.iter().rev().find_map(|step| step.input["message"].as_str()).map(String::from)
+}
+
 impl Render for ThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<ThreadView>) -> impl IntoElement {
         let view = cx.entity();
@@ -1071,6 +1163,7 @@ impl Render for ThreadView {
         let minimap = self.render_minimap(cx);
         let missing = self.missing.then(|| self.render_missing(cx));
         let setup = self.render_setup(cx);
+        let subagents = self.render_subagent_bar(cx);
         let ring = arc::focus_ring(self.focus.is_focused(window), window, cx);
         div()
             .relative()
@@ -1114,6 +1207,7 @@ impl Render for ThreadView {
             )
             .children(missing)
             .children(setup)
+            .children(subagents)
             .children(minimap)
             .children(find)
             .children(ring)
@@ -1531,9 +1625,9 @@ mod tests {
 
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{App, AppContext as _, TestAppContext, point, px, size};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
-    use super::{Mention, Row, ThreadView, answer_label, diff_lines, is_document, mentions, single_choice};
+    use super::{Call, Mention, Row, ThreadView, answer_label, diff_lines, is_document, mentions, report, single_choice};
     use crate::event::{Event, Record};
     use crate::session::Session;
     use crate::store::{Store, ToolCalls};
@@ -1559,6 +1653,7 @@ mod tests {
                         input: json!({"command": "ls"}),
                         content: vec![output],
                         locations: Vec::new(),
+                        parent: String::new(),
                     }
                 };
                 Record { seq: i, at: 0, event }
@@ -1610,6 +1705,44 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_recorded_subagent_shows_as_one_card_whose_timeline_holds_its_calls(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-thread-subagent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut store = Store::open(&root).unwrap();
+        let meta = Session::new_meta("/", Vec::new());
+        let (mut log, _) = store.open_session(&meta.id).unwrap();
+        // What claude-agent-acp 0.116.0 wrote for one Agent call that ran `ls` and handed back; commands lists cut.
+        let transcript = include_str!("../../tests/claude-acp-subagent.jsonl");
+        let events = transcript.lines().filter_map(|line| crate::agents::acp::event(&serde_json::from_str::<Value>(line).unwrap()["params"]["update"]));
+        let records: Vec<Record> = (0..).zip(events).map(|(seq, event)| Record { seq, at: 0, event }).collect();
+        log.append(&records).unwrap();
+        store.save_session(meta.clone()).unwrap();
+        let session = cx.new(|cx| Session::open(Rc::new(RefCell::new(store)), meta, cx).unwrap());
+        let window = cx.add_window(|window, cx| ThreadView::new(session, ToolCalls::All, window, cx));
+        window
+            .update(cx, |view, _, cx| {
+                let cards: Vec<(&Call, &Vec<Call>)> = view
+                    .rows
+                    .iter()
+                    .filter_map(|row| match row {
+                        Row::Subagent { call, steps } => Some((call, steps)),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(cards.len(), 1);
+                let (call, steps) = cards[0];
+                assert_eq!((call.title.as_str(), call.status.as_str()), ("Count files in directory", "completed"));
+                assert_eq!(steps.iter().map(|step| step.title.as_str()).collect::<Vec<_>>(), ["ls /tmp/ade-m9-sub", "SubagentHandback"]);
+                assert!(report(steps).is_some_and(|report| report.contains("2 files")));
+                assert!(!view.rows.iter().any(|row| matches!(row, Row::Tools { .. })), "the subagent's calls stay off the thread");
+                assert!(view.running_subagents().is_empty());
+                assert!(view.render_timeline(&call.id, cx).is_some());
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn a_late_input_and_the_agents_own_mode_change_reach_the_call_and_the_picker(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let root = std::env::temp_dir().join(format!("ade-thread-late-{}", std::process::id()));
@@ -1621,7 +1754,16 @@ mod tests {
         let mode = crate::event::ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: "plan".into(), choices, via_mode: true };
         let events = [
             Event::Config { options: vec![mode] },
-            Event::ToolCall { id: "t1".into(), title: "Bash".into(), kind: "execute".into(), status: "pending".into(), input: json!({}), content: Vec::new(), locations: Vec::new() },
+            Event::ToolCall {
+                id: "t1".into(),
+                title: "Bash".into(),
+                kind: "execute".into(),
+                status: "pending".into(),
+                input: json!({}),
+                content: Vec::new(),
+                locations: Vec::new(),
+                parent: String::new(),
+            },
             Event::ToolUpdate { id: "t1".into(), status: None, title: None, content: None, output: None, input: Some(json!({"command": "ls"})) },
             Event::Mode { id: "ask".into() },
         ];
@@ -1744,7 +1886,16 @@ mod tests {
         let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
         let meta = Session::new_meta("/", Vec::new());
         let session = cx.new(|cx| Session::open(store, meta, cx).unwrap());
-        let running = Event::ToolCall { id: "t1".into(), title: "Bash".into(), kind: "execute".into(), status: "in_progress".into(), input: json!({}), content: Vec::new(), locations: Vec::new() };
+        let running = Event::ToolCall {
+            id: "t1".into(),
+            title: "Bash".into(),
+            kind: "execute".into(),
+            status: "in_progress".into(),
+            input: json!({}),
+            content: Vec::new(),
+            locations: Vec::new(),
+            parent: String::new(),
+        };
         session.update(cx, |session, cx| session.push(vec![Event::User { text: "hi".into(), attachments: Vec::new() }, Event::TurnStart, running], cx));
         let mut view = None;
         let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {

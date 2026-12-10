@@ -8,6 +8,7 @@ pub mod ghostty;
 pub mod icons;
 pub mod lane;
 pub mod model_picker;
+pub mod overview;
 pub mod palette;
 pub mod projects;
 pub mod settings;
