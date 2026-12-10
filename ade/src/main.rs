@@ -475,12 +475,6 @@ impl Ade {
     /// A composer's event, from the chat's or a lane's: `session` is the one it writes to.
     fn on_composer(&mut self, session: &Entity<Session>, event: &ComposerEvent, window: &mut Window, cx: &mut Context<Ade>) {
         match event {
-            ComposerEvent::SwitchAgent(command) => {
-                // In the project, not the old session's worktree: two sessions in one worktree, and a Discard from one
-                // would remove the other's work.
-                let next = Session::new_meta(session.read(cx).meta.project(), command.clone());
-                self.open_new(next, window, cx).update(cx, |session, cx| session.warm(cx));
-            }
             ComposerEvent::SentNext => self.next_session(session, window, cx),
             ComposerEvent::SentNew => {
                 let meta = session.read(cx).meta.clone();
@@ -1668,6 +1662,11 @@ fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Win
     let retitle = cx.observe_in(session, window, |this, session, window, cx| {
         let title: SharedString = ui::sidebar::title(&session.read(cx).meta).into();
         let status = session.read(cx).status();
+        let agent: SharedString = ui::sidebar::agent_of(&session.read(cx).meta).to_string().into();
+        if agent != this.agent {
+            this.agent = agent;
+            cx.notify();
+        }
         if (&title, status) != (&this.title, this.status) {
             if let Some(text) = announcement(this.status, status) {
                 a11y::announce(text);
@@ -3098,7 +3097,7 @@ done
         session.update(cx, |session, cx| session.warm(cx));
         crate::workspace::tests::wait_for("the agent", || {
             cx.run_until_parked();
-            session.read_with(cx, |session, _| session.has_agent())
+            session.read_with(cx, |session, _| session.agent_running())
         });
         let (release, gate) = async_channel::bounded::<()>(1);
         session.update(cx, |session, cx| {
@@ -3257,20 +3256,6 @@ done
             assert!((attach.left() - picker.left()).abs() < px(40.), "the picker at {picker:?} is not under the composer's edge at {attach:?}");
         })
         .unwrap();
-    }
-
-    #[gpui_kit::test]
-    fn switching_agents_in_a_worktree_starts_the_new_session_in_the_project(cx: &mut TestAppContext) {
-        let (ade, _, worktree) = ade_in_worktree("ade-m3-switch-agent", cx);
-        let project = worktree.repo.to_string_lossy().into_owned();
-        let composer = ade.update(cx, |ade, cx| {
-            ade.session.update(cx, |session, _| session.meta.project = project.clone());
-            ade.composer.clone()
-        });
-        composer.update(cx, |_, cx| cx.emit(super::ComposerEvent::SwitchAgent(vec!["/nonexistent/other".into()])));
-        cx.run_until_parked();
-        let meta = ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.clone());
-        assert_eq!((meta.cwd.as_str(), meta.project()), (project.as_str(), project.as_str()), "the new session shares the old one's worktree");
     }
 
     #[gpui_kit::test]

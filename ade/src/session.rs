@@ -42,6 +42,8 @@ pub struct Session {
     hibernation: Option<Task<()>>,
     /// A `terminal` agent's TUI works: its prompts end at once, so its turns show only in its hooks or title.
     tui_working: bool,
+    /// The next start loads the agent session through `session/load`, so the chat shows what ran in the TUI.
+    replay: bool,
     _tui_watch: Option<Task<()>>,
     store: Rc<RefCell<Store>>,
     log: Log,
@@ -147,19 +149,7 @@ pub const SIDE_TURN_LIMIT: Duration = Duration::from_secs(120);
 impl Session {
     pub fn open(store: Rc<RefCell<Store>>, meta: SessionMeta, cx: &mut Context<Session>) -> Result<Session, String> {
         let (log, records) = store.borrow().open_session(&meta.id)?;
-        let (events, receiver) = async_channel::unbounded();
-        let intake = cx.spawn(async move |this: WeakEntity<Session>, cx: &mut AsyncApp| {
-            while let Ok(first) = receiver.recv().await {
-                let mut batch = vec![first];
-                while let Ok(event) = receiver.try_recv() {
-                    batch.push(event);
-                }
-                if this.update(cx, |session, cx| session.push(batch, cx)).is_err() {
-                    break;
-                }
-                cx.background_executor().timer(FRAME).await;
-            }
-        });
+        let (events, intake) = intake(cx);
         let mut session = Session {
             meta,
             records: Vec::new(),
@@ -174,6 +164,7 @@ impl Session {
             stopping: false,
             hibernation: None,
             tui_working: false,
+            replay: false,
             _tui_watch: None,
             store,
             log,
@@ -349,6 +340,11 @@ impl Session {
         self.agent.is_some()
     }
 
+    #[cfg(test)]
+    pub fn agent_pid(&self) -> Option<u32> {
+        self.agent.as_ref().map(|agent| agent.pid())
+    }
+
     /// Hides the setup card: the worktree is created, or was not.
     pub fn clear_setup_output(&mut self, cx: &mut Context<Session>) {
         self.setup_output.clear();
@@ -449,17 +445,33 @@ impl Session {
         self.agent.as_ref().is_some_and(|agent| agent.tui_exited())
     }
 
-    /// Moves the agent session to `command`, the same agent in another view (its chat adapter or its TUI), in the same
-    /// folder: the running agent ends, and `command` resumes the agent's session by its id.
+    /// Moves the agent session from the TUI to `command`, the same agent's ACP chat adapter, in the same folder: the TUI
+    /// ends, and `command` loads the agent's session by its id, replaying the conversation into the thread.
     pub fn continue_in(&mut self, command: Vec<String>, cx: &mut Context<Session>) {
         self.meta.command = command;
         self.tui_working = false;
+        self.replay = true;
         self.save_meta();
         self.restart_agent(cx);
     }
 
-    pub fn has_agent(&self) -> bool {
-        self.records.iter().any(|record| matches!(record.event, Event::Started { .. }))
+    /// A prompt went to the agent; until one does, the session's agent may still be swapped for another.
+    pub fn prompted(&self) -> bool {
+        self.records.iter().any(|record| matches!(record.event, Event::User { .. }))
+    }
+
+    /// Runs `command` in place of the agent started warm: it got no prompt, so no agent session carries over.
+    pub fn switch_agent(&mut self, command: Vec<String>, cx: &mut Context<Session>) {
+        if command == command_of(&self.meta) {
+            return;
+        }
+        self.meta.command = command;
+        self.meta.agent_session.clear();
+        (self.config, self.commands) = (Vec::new(), Vec::new());
+        // A new channel: what the replaced agent still sends, its Started with its session id too, goes nowhere.
+        (self.events, self._intake) = intake(cx);
+        self.save_meta();
+        self.restart_agent(cx);
     }
 
     /// Appends `events` to the log in one write and to the thread.
@@ -873,6 +885,24 @@ async fn before<T>(future: impl Future<Output = T>, mut deadline: std::pin::Pin<
     .await
 }
 
+/// The channel the agent's events come in on, and the task that appends them to the session, a batch a frame.
+fn intake(cx: &mut Context<Session>) -> (async_channel::Sender<Event>, Task<()>) {
+    let (events, receiver) = async_channel::unbounded();
+    let intake = cx.spawn(async move |this: WeakEntity<Session>, cx: &mut AsyncApp| {
+        while let Ok(first) = receiver.recv().await {
+            let mut batch = vec![first];
+            while let Ok(event) = receiver.try_recv() {
+                batch.push(event);
+            }
+            if this.update(cx, |session, cx| session.push(batch, cx)).is_err() {
+                break;
+            }
+            cx.background_executor().timer(FRAME).await;
+        }
+    });
+    (events, intake)
+}
+
 /// The command that starts the session's agent: its own, or `agent acp`.
 pub fn command_of(meta: &SessionMeta) -> Vec<String> {
     if meta.command.is_empty() { default_command() } else { meta.command.clone() }
@@ -914,19 +944,23 @@ async fn agent(this: WeakEntity<Session>, cx: &mut AsyncApp) -> Result<Rc<Agent>
         let _ = setup.recv().await;
     }
     // Read after the gates: the session's folder may have moved while they held it.
-    let (meta, refused) = this
+    let (meta, refused, replay) = this
         .update(cx, |session, _| {
             if session.refused.is_some() {
                 session.starting = None;
             }
-            (session.meta.clone(), session.refused.clone())
+            (session.meta.clone(), session.refused.clone(), std::mem::take(&mut session.replay))
         })
         .map_err(gone)?;
     if let Some(reason) = refused {
         return Err(reason);
     }
     let command = command_of(&meta);
-    let mut started = agents::start(&command, &meta.cwd, &meta.agent_session, events.clone()).await;
+    let mut started = if replay {
+        agents::acp::load(&command, &meta.cwd, &meta.agent_session, events.clone()).await.map(Agent::Acp)
+    } else {
+        agents::start(&command, &meta.cwd, &meta.agent_session, events.clone()).await
+    };
     if let Err(error) = &started
         && !meta.agent_session.is_empty()
     {
@@ -937,7 +971,7 @@ async fn agent(this: WeakEntity<Session>, cx: &mut AsyncApp) -> Result<Rc<Agent>
     let moved = this
         .update(cx, |session, cx| {
             session.starting = None;
-            let moved = session.meta.cwd != meta.cwd;
+            let moved = session.meta.cwd != meta.cwd || session.meta.command != meta.command;
             if !moved {
                 session.agent = started.as_ref().ok().cloned();
                 if session.agent.as_ref().is_some_and(|agent| agent.tui_working().is_some()) {
@@ -949,7 +983,7 @@ async fn agent(this: WeakEntity<Session>, cx: &mut AsyncApp) -> Result<Rc<Agent>
         })
         .map_err(gone)?;
     drop(done);
-    // The session moved to another folder while this agent started in the old one: a prompt must not reach it.
+    // The session moved to another folder or agent while this agent started: a prompt must not reach it.
     if moved {
         if let Ok(agent) = started {
             agent.close();
@@ -1144,6 +1178,43 @@ mod tests {
             assert_eq!(started(session).last(), Some(&(id.clone(), true)), "the chat resumed the terminal's agent session");
             assert_eq!(session.meta.cwd, cwd);
             assert!(session.records.iter().any(|record| matches!(record.event, Event::AgentText { .. })));
+        });
+        session.update(cx, |session, cx| _ = session.close(cx));
+    }
+
+    #[gpui_kit::test]
+    fn an_agent_picked_while_the_warm_one_starts_gets_none_of_its_events(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        cx.executor().allow_parking();
+        let root = std::env::temp_dir().join(format!("ade-switch-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // An ACP agent named `name` that answers initialize after `delay` seconds and names its session `name`.
+        let agent = |name: &str, delay: &str| {
+            let script = root.join(format!("{name}.sh"));
+            let init = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"{name}","version":"{name}"}}}}}}"#);
+            let new = format!(r#"{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"{name}"}}}}"#);
+            std::fs::write(&script, format!("read -r line; sleep {delay}; echo '{init}'\nread -r line; echo '{new}'\ncat > /dev/null\n")).unwrap();
+            vec!["sh".to_string(), script.to_string_lossy().into_owned()]
+        };
+        let (warm, picked) = (agent("warm", "1"), agent("picked", "0"));
+        let store = Rc::new(RefCell::new(Store::open(&root.join("store")).unwrap()));
+        let session = cx.new(|cx| Session::open(store, Session::new_meta(&root.to_string_lossy(), warm), cx).unwrap());
+        session.update(cx, |session, cx| session.warm(cx));
+        cx.run_until_parked();
+        session.update(cx, |session, cx| session.switch_agent(picked, cx));
+        // The warm agent sends its Started before the picked one starts, so by then any of its events got in.
+        wait_until(cx, &session, |session| session.agent_version == "picked" && session.agent.is_some());
+        cx.update(|cx| {
+            let session = session.read(cx);
+            assert_eq!(session.meta.agent_session, "picked");
+            for record in &session.records {
+                match &record.event {
+                    Event::Started { agent_session, .. } => assert_eq!(agent_session, "picked"),
+                    Event::Notice { text } => assert!(!text.contains("Could not resume"), "{text}"),
+                    _ => {}
+                }
+            }
         });
         session.update(cx, |session, cx| _ = session.close(cx));
     }

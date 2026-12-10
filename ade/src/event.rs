@@ -127,6 +127,8 @@ pub enum Event {
     },
     /// The agent compacted the conversation to fit its context window.
     Compacted,
+    /// `session/load` replays the agent session's conversation next, in place of the rows shown before it.
+    Replay,
     Error {
         #[serde(default)]
         text: String,
