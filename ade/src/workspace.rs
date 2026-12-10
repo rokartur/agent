@@ -152,6 +152,13 @@ impl ProjectFile {
     }
 }
 
+/// `agent.json` in `repo` as a layer of the settings lookup, for a page that names where each value comes from: Null
+/// when there is none, an error when it does not resolve as settings.
+pub fn settings_layer(repo: &Path) -> Result<Value, String> {
+    Layers::default().over(repo)?;
+    repo_file(repo)
+}
+
 /// A git command that cannot prompt and ignores the repository of a hook ADE was started from.
 fn git_command(dir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
@@ -1678,6 +1685,16 @@ pub mod tests {
         let repo = repo("broken-json");
         std::fs::write(repo.join("agent.json"), "{").unwrap();
         assert!(ProjectFile::read(&repo, &Layers::default()).is_err());
+    }
+
+    #[test]
+    fn a_settings_page_gets_agent_json_as_a_layer_and_an_error_for_a_wrong_type() {
+        let repo = repo("settings-layer");
+        assert_eq!(settings_layer(&repo), Ok(Value::Null));
+        std::fs::write(repo.join("agent.json"), r#"{"hibernate_minutes": 5}"#).unwrap();
+        assert_eq!(settings_layer(&repo).unwrap()["hibernate_minutes"], 5);
+        std::fs::write(repo.join("agent.json"), r#"{"scripts": [{"name": "dev", "command": "bun dev"}]}"#).unwrap();
+        assert!(settings_layer(&repo).unwrap_err().contains("agent.json"));
     }
 
     #[test]

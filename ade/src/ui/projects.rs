@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
 
-use crate::store::{Layers, Project, Settings, Store, repo_file, set_at};
+use crate::store::{Project, Settings, Store, set_at};
 use crate::ui::arc::{self, TEXT, Variant};
 
 pub enum ProjectsEvent {
@@ -103,7 +103,7 @@ impl ProjectsPage {
             (store.project(&project).unwrap_or_default(), store.layers(&project).user)
         };
         let path = std::path::Path::new(&project);
-        let file = Layers { project: Value::Null, user: user.clone() }.over(path).and_then(|_| repo_file(path));
+        let file = crate::workspace::settings_layer(path);
         self.error = file.as_ref().err().map(|error| error.clone().into());
         let file = file.unwrap_or_default();
         let defaults = serde_json::to_value(Settings::default()).expect("Settings serialize");

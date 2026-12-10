@@ -13,7 +13,7 @@ use gpui_kit::*;
 use serde_json::Value;
 
 use crate::keys;
-use crate::store::{Layers, Settings, Store, repo_file};
+use crate::store::{Layers, Settings, Store};
 use crate::ui::arc::{self, TEXT, Variant};
 use crate::ui::projects::name_of;
 
@@ -63,7 +63,7 @@ pub struct SettingsPage {
 
 impl SettingsPage {
     pub fn new(store: Rc<RefCell<Store>>, project: Option<String>, cx: &mut Context<SettingsPage>) -> SettingsPage {
-        let repo = project.as_deref().map(|project| repo_file(std::path::Path::new(project)));
+        let repo = project.as_deref().map(|project| crate::workspace::settings_layer(std::path::Path::new(project)));
         let error = repo.as_ref().and_then(|repo| repo.as_ref().err()).map(|error| error.clone().into());
         let defaults = serde_json::to_value(Settings::default()).expect("Settings serialize");
         let bindings = keys::read(&store.borrow().root);
