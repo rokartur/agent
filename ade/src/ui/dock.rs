@@ -2,8 +2,6 @@
 //! terminal in the bottom dock. A tab drags to another group, or to a group's edge to split it; a moved tab keeps its
 //! entity, so its state. `DockArea::dump` is the layout as a serializable value.
 
-use std::path::Path;
-
 use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{
     BasePanel, DockArea, DockAreaState, DockLayout, DockPlacement, DockSkin, DockState, InsertTarget, NodeId, PaneRef, Panel, PanelEvent, PanelId, PanelInfo, PanelState, panel_handle, register_panel,
@@ -16,7 +14,8 @@ use gpui_kit::*;
 use crate::ui::arc::{self, Variant};
 use crate::ui::files::FilesView;
 use crate::ui::lane::Lane;
-use crate::ui::term::{self, NewTerminal, RunScript, TerminalView};
+use crate::ui::term::{self, NewTerminal, RunScript, TerminalView, Terminals};
+use crate::workspace::QuickCommand;
 use crate::{NewSession, ShowFiles};
 
 /// Written into `DockArea::dump`, so a layout an older build saved can be told apart.
@@ -50,6 +49,8 @@ pub struct Place {
     pub session: String,
     pub cwd: String,
     pub branch: Option<String>,
+    /// The terminals of that folder, which run the quick commands of the `+` menu.
+    pub terminals: Option<WeakEntity<Terminals>>,
 }
 
 type Wrap = dyn Fn(AnyElement, &App) -> AnyElement;
@@ -117,7 +118,7 @@ impl Panel for Tab {
     }
 
     fn title_suffix(&mut self, _: &mut Window, _: &mut Context<Tab>) -> Option<impl IntoElement> {
-        Some(new_tab_button(self.name, &self.place.cwd, &self.focus))
+        Some(new_tab_button(self.name, self.place.terminals.clone().unwrap_or_else(WeakEntity::new_invalid), &self.focus))
     }
 
     fn inner_padding(&self, _: &App) -> bool {
@@ -389,9 +390,12 @@ pub fn group_of(area: &DockArea, panel: PanelId) -> Option<NodeId> {
 }
 
 /// The `+` at the end of a pane's header, opening the new tab menu. `key` tells the panes apart.
-pub fn new_tab_button(key: &str, cwd: &str, focus: &FocusHandle) -> impl IntoElement + use<> {
-    let (focus, cwd) = (focus.clone(), cwd.to_string());
-    arc::icon_button(SharedString::from(format!("new-tab-{key}")), Variant::Ghost, IconName::Plus, "New tab").dropdown_menu(move |menu, _, _| new_tab_menu(menu, &focus, &cwd))
+pub fn new_tab_button(key: &str, terminals: WeakEntity<Terminals>, focus: &FocusHandle) -> impl IntoElement + use<> {
+    let focus = focus.clone();
+    arc::icon_button(SharedString::from(format!("new-tab-{key}")), Variant::Ghost, IconName::Plus, "New tab").dropdown_menu(move |menu, _, cx| {
+        let commands = terminals.upgrade().map_or(Ok(Vec::new()), |terminals| terminals.read(cx).commands.clone());
+        new_tab_menu(menu, &focus, commands)
+    })
 }
 
 /// The pane's second line, under its tab strip: the folder and branch it works in. Not in the strip, where it would
@@ -422,12 +426,13 @@ pub fn subtitle(key: &str, cwd: &str, branch: Option<&str>, cx: &App) -> impl In
 
 /// What the `+` of a pane opens: a session, a terminal, the files, and the project's scripts. Each is an action
 /// dispatched from the pane, so the window runs it as it runs the same key.
-fn new_tab_menu(menu: PopupMenu, pane: &FocusHandle, cwd: &str) -> PopupMenu {
+fn new_tab_menu(menu: PopupMenu, pane: &FocusHandle, commands: Result<Vec<QuickCommand>, String>) -> PopupMenu {
     let menu = menu.action_context(pane.clone()).menu("New session", Box::new(NewSession)).menu("New terminal", Box::new(NewTerminal)).menu("Files", Box::new(ShowFiles));
-    let scripts = term::scripts(Path::new(cwd));
-    if scripts.is_empty() {
-        return menu;
-    }
+    let scripts = match commands {
+        Ok(scripts) if scripts.is_empty() => return menu,
+        Ok(scripts) => scripts,
+        Err(error) => return menu.separator().label(error),
+    };
     let mut menu = menu.separator().label("Quick commands");
     for script in scripts {
         menu = menu.menu(script.name.clone(), Box::new(RunScript { name: script.name.into() }));

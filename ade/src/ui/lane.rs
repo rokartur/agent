@@ -10,6 +10,7 @@ use crate::session::Session;
 use crate::ui::arc::{self, Variant};
 use crate::ui::composer::Composer;
 use crate::ui::dock::{self, LANE};
+use crate::ui::term::Terminals;
 use crate::ui::thread::{ThreadEvent, ThreadView};
 
 pub struct Lane {
@@ -18,6 +19,8 @@ pub struct Lane {
     pub composer: Entity<Composer>,
     /// The dock its close button takes it out of.
     dock: WeakEntity<DockArea>,
+    /// The window's terminals, which run the quick commands of its `+` menu.
+    pub terminals: WeakEntity<Terminals>,
     /// The session's title and folder as last drawn: the tab redraws when they change, not on every streamed chunk.
     title: SharedString,
     cwd: String,
@@ -26,7 +29,7 @@ pub struct Lane {
 
 impl Lane {
     /// Shows `session` until the lane leaves the dock.
-    pub fn new(session: Entity<Session>, dock: WeakEntity<DockArea>, window: &mut Window, cx: &mut Context<Lane>) -> Lane {
+    pub fn new(session: Entity<Session>, dock: WeakEntity<DockArea>, terminals: WeakEntity<Terminals>, window: &mut Window, cx: &mut Context<Lane>) -> Lane {
         let tool_calls = session.read(cx).settings().tool_calls;
         let thread = cx.new(|cx| ThreadView::new(session.clone(), tool_calls, window, cx));
         let composer = cx.new(|cx| Composer::new(session.clone(), window, cx));
@@ -48,7 +51,7 @@ impl Lane {
         });
         let meta = &session.read(cx).meta;
         let (title, cwd) = (crate::ui::sidebar::title(meta).into(), meta.cwd.clone());
-        Lane { session, thread, composer, dock, title, cwd, _subscriptions: [drafts, retitle] }
+        Lane { session, thread, composer, dock, terminals, title, cwd, _subscriptions: [drafts, retitle] }
     }
 
     pub fn id<'a>(&self, cx: &'a App) -> &'a str {
@@ -107,7 +110,7 @@ impl Panel for Lane {
     }
 
     fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Lane>) -> Option<impl IntoElement> {
-        Some(dock::new_tab_button(&format!("lane-{}", self.id(cx)), &self.cwd, &self.focus_handle(cx)))
+        Some(dock::new_tab_button(&format!("lane-{}", self.id(cx)), self.terminals.clone(), &self.focus_handle(cx)))
     }
 }
 

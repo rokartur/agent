@@ -209,7 +209,7 @@ impl Ade {
         });
         let dock = dock::area(chat_tab.clone(), diff_tab.clone(), files_tab.clone(), window, cx);
         let root = store.borrow().root.clone();
-        let terminals = cx.new(|cx| Terminals::new(session.read(cx).meta.cwd.clone(), &root, dock.clone(), window, cx));
+        let terminals = cx.new(|cx| Terminals::new(session.read(cx).meta.cwd.clone(), &root, session.read(cx).layers(), dock.clone(), window, cx));
         let mut sessions = vec![session.clone()];
         let mut lanes = Vec::new();
         let layout = store.borrow().layout();
@@ -220,7 +220,7 @@ impl Ade {
                 let Some(meta) = store.borrow().session(&id) else { continue };
                 let lane_session = open_session(&store, &sidebar, meta, cx);
                 sessions.push(lane_session.clone());
-                lanes.push(new_lane(lane_session, &dock, window, cx));
+                lanes.push(new_lane(lane_session, &dock, &terminals, window, cx));
             }
             terminals.update(cx, |terminals, cx| terminals.restore(layout, [&chat_tab, &diff_tab, &files_tab], &lanes, window, cx));
             // A layout of another version is not loaded, and its lanes with it.
@@ -433,9 +433,12 @@ impl Ade {
     fn follow_cwd(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
         let cwd = self.session.read(cx).meta.cwd.clone();
         if self.terminals.read(cx).cwd != cwd {
-            let root = self.store.borrow().root.clone();
+            let (root, layers) = (self.store.borrow().root.clone(), self.session.read(cx).layers());
             self.terminals.update(cx, |terminals, cx| terminals.remove_tabs(window, cx));
-            self.terminals = cx.new(|cx| Terminals::new(cwd, &root, self.dock.clone(), window, cx));
+            self.terminals = cx.new(|cx| Terminals::new(cwd, &root, layers, self.dock.clone(), window, cx));
+            for lane in self.lanes.iter().filter_map(WeakEntity::upgrade) {
+                lane.update(cx, |lane, _| lane.terminals = self.terminals.downgrade());
+            }
             self.show_place(cx);
             cx.notify();
         }
@@ -444,7 +447,7 @@ impl Ade {
     /// Puts the shown session's folder and branch in the header of each pane.
     fn show_place(&mut self, cx: &mut Context<Ade>) {
         let meta = &self.session.read(cx).meta;
-        let place = dock::Place { session: meta.id.clone(), cwd: meta.cwd.clone(), branch: self.branch.clone() };
+        let place = dock::Place { session: meta.id.clone(), cwd: meta.cwd.clone(), branch: self.branch.clone(), terminals: Some(self.terminals.downgrade()) };
         for tab in [&self.chat_tab, &self.diff_tab, &self.files_tab] {
             tab.update(cx, |tab, cx| tab.set_place(place.clone(), cx));
         }
@@ -486,7 +489,7 @@ impl Ade {
         }
         let Some(meta) = self.store.borrow().session(id) else { return };
         let session = self.session_for(meta, cx);
-        let lane = new_lane(session, &self.dock, window, cx);
+        let lane = new_lane(session, &self.dock, &self.terminals, window, cx);
         let center = self.dock.read(cx).layout(DockPlacement::Center);
         let last = self.lanes.iter().filter_map(WeakEntity::upgrade).map(|lane| PanelId::from(lane.entity_id())).rfind(|lane| center.is_some_and(|tree| tree.contains_panel(*lane)));
         dock::add_beside(&self.dock, lane.clone(), last.unwrap_or(PanelId::from(self.chat_tab.entity_id())), window, cx);
@@ -519,7 +522,7 @@ impl Ade {
 
     /// Shows `session` in `lane`'s place: the new lane takes its group and index, the old one closes.
     fn replace_lane(&mut self, lane: Entity<Lane>, session: Entity<Session>, window: &mut Window, cx: &mut Context<Ade>) {
-        let next = new_lane(session, &self.dock, window, cx);
+        let next = new_lane(session, &self.dock, &self.terminals, window, cx);
         dock::replace(&self.dock, lane, next.clone(), window, cx);
         next.read(cx).focus_handle(cx).focus(window, cx);
         self.lanes.retain(|lane| lane.upgrade().is_some());
@@ -1707,8 +1710,8 @@ fn open_session(store: &Rc<RefCell<Store>>, sidebar: &Entity<Sidebar>, meta: Ses
 }
 
 /// A lane of `session`, not yet in the dock; its composer's events act as the chat's do, on its own session.
-fn new_lane(session: Entity<Session>, dock: &Entity<DockArea>, window: &mut Window, cx: &mut Context<Ade>) -> Entity<Lane> {
-    let lane = cx.new(|cx| Lane::new(session.clone(), dock.downgrade(), window, cx));
+fn new_lane(session: Entity<Session>, dock: &Entity<DockArea>, terminals: &Entity<Terminals>, window: &mut Window, cx: &mut Context<Ade>) -> Entity<Lane> {
+    let lane = cx.new(|cx| Lane::new(session.clone(), dock.downgrade(), terminals.downgrade(), window, cx));
     let (thread, composer) = (lane.read(cx).thread.clone(), lane.read(cx).composer.clone());
     cx.subscribe_in(&composer, window, move |this, _, event: &ComposerEvent, window, cx| this.on_composer(&session, event, window, cx)).detach();
     cx.subscribe_in(&thread, window, |this, _, event: &ThreadEvent, window, cx| {

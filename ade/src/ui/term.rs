@@ -27,14 +27,14 @@ use libghostty_vt::search::{MatchBuffer, Search};
 use libghostty_vt::selection::gesture::{DragEvent, Geometry, Gesture, PressEvent, ReleaseEvent};
 use libghostty_vt::style::Underline;
 use libghostty_vt::terminal::ScrollViewport;
-use serde_json::Value;
 
+use crate::store::Layers;
 use crate::terminal::{self, Activity, Terminal};
 use crate::ui::arc::{self, Variant};
 use crate::ui::dock;
 use crate::ui::ghostty::{self, GhosttyTheme};
 use crate::ui::workspace::ask_to_run;
-use crate::workspace::{self, Ask};
+use crate::workspace::{self, Ask, ProjectFile, QuickCommand};
 
 /// Mechanic 12: after output repaints the terminal, the next repaint waits this long; the first after idle goes at once.
 const THROTTLE: Duration = Duration::from_millis(5);
@@ -845,9 +845,8 @@ impl Panel for TerminalView {
             .content(move |_, _, _| div().id(SharedString::from(format!("tab-card-body-{}", hovered.id))).test_support().max_w(px(360.)).text_sm().child(cwd_of(&hovered).display().to_string()))
     }
 
-    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<TerminalView>) -> Option<impl IntoElement> {
-        let terminals = self.terminals.upgrade()?.read(cx);
-        Some(dock::new_tab_button(&self.terminal.id, &terminals.cwd, &self.focus))
+    fn title_suffix(&mut self, _: &mut Window, _: &mut Context<TerminalView>) -> Option<impl IntoElement> {
+        Some(dock::new_tab_button(&self.terminal.id, self.terminals.clone(), &self.focus))
     }
 }
 
@@ -867,20 +866,15 @@ pub struct Terminals {
     dock: Entity<DockArea>,
     active: Option<String>,
     views: HashMap<String, Entity<TerminalView>>,
-    scripts: Vec<Script>,
+    /// The project's quick commands, read off the UI thread; the error when its `agent.json` or `t3.json` is broken.
+    pub commands: Result<Vec<QuickCommand>, String>,
     _watch: Task<()>,
     _drop_hidden: Task<()>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Script {
-    pub name: String,
-    pub command: String,
-}
-
 impl Terminals {
-    /// The terminals of `cwd`, put in `dock`; `root` holds the script approvals.
-    pub fn new(cwd: String, root: &Path, dock: Entity<DockArea>, window: &mut Window, cx: &mut Context<Terminals>) -> Terminals {
+    /// The terminals of `cwd`, put in `dock`; `root` holds the script approvals, `layers` the settings over its project.
+    pub fn new(cwd: String, root: &Path, layers: Layers, dock: Entity<DockArea>, window: &mut Window, cx: &mut Context<Terminals>) -> Terminals {
         let started = terminal::watch(&cwd);
         let watch = cx.spawn_in(window, async move |this, cx| {
             while started.recv().await.is_ok() {
@@ -897,11 +891,25 @@ impl Terminals {
                 }
             }
         });
-        let mut terminals = Terminals { scripts: scripts(Path::new(&cwd)), cwd, branch: None, dock, active: None, views: HashMap::new(), _watch: watch, _drop_hidden: drop_hidden };
-        let stored = terminal::stored_shells(&terminals.cwd);
-        if terminal::in_dir(&terminals.cwd).is_empty() && stored.is_empty() {
-            terminals.open_default_tabs(root, window, cx);
-        }
+        let stored = terminal::stored_shells(&cwd);
+        let first = terminal::in_dir(&cwd).is_empty() && stored.is_empty();
+        let read = cx.background_spawn({
+            let cwd = PathBuf::from(&cwd);
+            async move { ProjectFile::read(&cwd, &layers) }
+        });
+        let root = root.to_path_buf();
+        cx.spawn_in(window, async move |this, cx| {
+            let project = read.await;
+            let _ = this.update_in(cx, |terminals, window, cx| {
+                if first && let Ok(project) = &project {
+                    terminals.open_default_tabs(&project.tabs, &root, window, cx);
+                }
+                terminals.commands = project.map(|project| project.commands);
+                cx.notify();
+            });
+        })
+        .detach();
+        let mut terminals = Terminals { commands: Ok(Vec::new()), cwd, branch: None, dock, active: None, views: HashMap::new(), _watch: watch, _drop_hidden: drop_hidden };
         // After a restart, the worktree's shells come back with the scrollback they kept.
         if !terminal::in_dir(&terminals.cwd).iter().any(|terminal| terminal.name.starts_with("shell-")) {
             for name in stored {
@@ -924,9 +932,9 @@ impl Terminals {
 
     /// A folder's first terminals are the default tabs of agent.json. A cloned repo writes that file, so each command
     /// runs only once the user approved its text for the repo, as a setup script does.
-    fn open_default_tabs(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Terminals>) {
+    fn open_default_tabs(&mut self, tabs: &[QuickCommand], root: &Path, window: &mut Window, cx: &mut Context<Terminals>) {
         let repo = workspace::repo_of(Path::new(&self.cwd)).unwrap_or_else(|_| PathBuf::from(&self.cwd));
-        for script in default_tabs(Path::new(&self.cwd), &self.scripts) {
+        for script in tabs.iter().cloned() {
             if workspace::approved(root, &repo, &script.command).unwrap_or(false) {
                 if let Err(error) = terminal::spawn(&self.cwd, &format!("script-{}", script.name), Some(&script_command(&script)), &[], false) {
                     report(error, window, cx);
@@ -940,7 +948,7 @@ impl Terminals {
                 ask_to_run(ask, "in a default tab", true, window, cx, move |consent, window, cx| {
                     let Some(command) = consent else { return };
                     let _ = terminals.update(cx, |terminals, cx| match workspace::approve(&root, &repo, &command) {
-                        Ok(()) => terminals.run_script(&Script { command, ..script }, window, cx),
+                        Ok(()) => terminals.run_script(&QuickCommand { command, ..script }, window, cx),
                         Err(error) => report(error, window, cx),
                     });
                 });
@@ -1033,13 +1041,14 @@ impl Terminals {
 
     /// Runs the project script `name` as the folder's config names it now.
     pub fn run_script_named(&mut self, name: &str, window: &mut Window, cx: &mut Context<Terminals>) {
-        if let Some(script) = scripts(Path::new(&self.cwd)).into_iter().find(|script| script.name == name) {
+        let script = self.commands.as_ref().ok().and_then(|commands| commands.iter().find(|script| script.name == name)).cloned();
+        if let Some(script) = script {
             self.run_script(&script, window, cx);
         }
     }
 
     /// Runs a project script in its own terminal; a click while it still runs shows that terminal.
-    fn run_script(&mut self, script: &Script, window: &mut Window, cx: &mut Context<Terminals>) {
+    fn run_script(&mut self, script: &QuickCommand, window: &mut Window, cx: &mut Context<Terminals>) {
         let name = format!("script-{}", script.name);
         if let Some(running) = terminal::in_dir(&self.cwd).into_iter().find(|terminal| terminal.name == name) {
             if running.exit_status().is_none() {
@@ -1304,31 +1313,7 @@ fn tab_title(terminal: &Terminal) -> String {
     if title.trim().is_empty() { terminal.name.clone() } else { title }
 }
 
-/// The project's scripts: `agent.json`, then T3 Code's `t3.json`, each `{"scripts": [{"name", "command"}]}`.
-pub fn scripts(dir: &Path) -> Vec<Script> {
-    let mut scripts: Vec<Script> = Vec::new();
-    for file in ["agent.json", "t3.json"] {
-        let Ok(text) = std::fs::read_to_string(dir.join(file)) else { continue };
-        let Ok(json) = serde_json::from_str::<Value>(&text) else { continue };
-        for script in json["scripts"].as_array().into_iter().flatten() {
-            let (Some(name), Some(command)) = (script["name"].as_str(), script["command"].as_str()) else { continue };
-            if !scripts.iter().any(|known| known.name == name) {
-                scripts.push(Script { name: name.into(), command: command.into() });
-            }
-        }
-    }
-    scripts
-}
-
-/// The scripts `tabs` of `agent.json` names, as `{"tabs": ["dev"]}`.
-fn default_tabs(dir: &Path, scripts: &[Script]) -> Vec<Script> {
-    let Ok(text) = std::fs::read_to_string(dir.join("agent.json")) else { return Vec::new() };
-    let Ok(json) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
-    let names = json["tabs"].as_array().into_iter().flatten().filter_map(Value::as_str);
-    names.filter_map(|name| scripts.iter().find(|script| script.name == name).cloned()).collect()
-}
-
-fn script_command(script: &Script) -> Vec<String> {
+fn script_command(script: &QuickCommand) -> Vec<String> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
     vec![shell, "-lc".into(), script.command.clone()]
 }
@@ -1515,7 +1500,7 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AnyWindowHandle, Entity, point};
 
-    use super::{Script, TerminalView, Terminals, key_of, link_at, scripts};
+    use super::{TerminalView, Terminals, key_of, link_at};
     use crate::ui::dock::{self, Tab};
     use crate::{terminal, workspace};
 
@@ -1534,7 +1519,7 @@ mod tests {
             let blank = cx.new(|_| Blank);
             let [chat, diff, files] = [dock::CHAT, dock::DIFF, dock::FILES].map(|name| Tab::new(name, blank.clone(), cx));
             let area = dock::area(chat, diff, files, window, cx);
-            made = Some((cx.new(|cx| Terminals::new(cwd.into(), root, area.clone(), window, cx)), area.clone()));
+            made = Some((cx.new(|cx| Terminals::new(cwd.into(), root, Default::default(), area.clone(), window, cx)), area.clone()));
             gpui_kit::base::Root::new(area, window, cx)
         });
         cx.run_until_parked();
@@ -1595,7 +1580,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let (root, cwd) = (dir.join("app"), dir.join("repo"));
         std::fs::create_dir_all(&cwd).unwrap();
-        std::fs::write(cwd.join("agent.json"), r#"{"scripts": [{"name": "dev", "command": "sleep 30"}, {"name": "test", "command": "true"}], "tabs": ["dev"]}"#).unwrap();
+        std::fs::write(cwd.join("agent.json"), r#"{"commands": [{"name": "dev", "command": "sleep 30"}, {"name": "test", "command": "true"}], "tabs": ["dev"]}"#).unwrap();
         let cwd = cwd.to_string_lossy().into_owned();
         let names = || terminal::in_dir(&cwd).iter().map(|terminal| terminal.name.clone()).collect::<Vec<_>>();
         terminals_in(&cwd, &root, cx);
@@ -1843,17 +1828,6 @@ mod tests {
         assert_eq!(link_at(line, 60).as_deref(), Some("docs/x.md"));
         assert_eq!(link_at(line, 1), None);
         assert_eq!(link_at(line, 3), None);
-    }
-
-    #[test]
-    fn scripts_come_from_agent_json_then_t3_json() {
-        let dir = std::env::temp_dir().join(format!("ade-scripts-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("agent.json"), r#"{"scripts": [{"name": "dev", "command": "bun dev"}]}"#).unwrap();
-        std::fs::write(dir.join("t3.json"), r#"{"scripts": [{"name": "dev", "command": "npm run dev"}, {"name": "test", "command": "bun test", "runOnWorktreeCreate": false}]}"#).unwrap();
-        let found = scripts(&dir);
-        assert_eq!(found, vec![Script { name: "dev".into(), command: "bun dev".into() }, Script { name: "test".into(), command: "bun test".into() }]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

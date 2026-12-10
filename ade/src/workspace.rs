@@ -6,12 +6,16 @@
 //! ```json
 //! {
 //!   "scripts": { "setup": "bun install", "cleanup": "docker compose down" },
-//!   "worktree": { "shared": ["node_modules"], "branchPrefix": "ade/", "startFrom": "origin/main" }
+//!   "worktree": { "shared": ["node_modules"], "branchPrefix": "ade/", "startFrom": "origin/main" },
+//!   "commands": [{ "name": "dev", "command": "bun dev" }],
+//!   "tabs": ["dev"]
 //! }
 //! ```
 //!
 //! Each key goes through the settings lookup (`store::resolve`): a project's override or `settings.json` sets it
 //! first. Without `scripts.setup`, the scripts of a T3 Code `t3.json` marked `runOnWorktreeCreate` run instead.
+//! `commands` and `tabs` come from the repo alone: `commands` fill the new tab menu, `tabs` name the ones a folder's
+//! first terminals run.
 //! `.worktreeinclude` at the repo root lists, in `.gitignore` syntax, the ignored files copied into each new worktree.
 
 use std::collections::VecDeque;
@@ -24,7 +28,9 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::store::{Layers, Scripts, WorktreeDefaults, read_json};
+use serde_json::Value;
+
+use crate::store::{Layers, Scripts, WorktreeDefaults, read_json, repo_file};
 
 /// The git config key on a session's branch that holds the commit it started from, the base of its diff.
 const BASE_KEY: &str = "adeBase";
@@ -87,6 +93,25 @@ pub struct ProjectFile {
     /// Where `scripts.setup` and `scripts.cleanup` came from, for the approval dialog.
     pub setup_file: &'static str,
     pub cleanup_file: &'static str,
+    /// The commands the new tab menu runs: `commands` of `agent.json`, then the `scripts` of `t3.json`.
+    pub commands: Vec<QuickCommand>,
+    /// The commands `tabs` of `agent.json` names, opened as a folder's first terminals.
+    pub tabs: Vec<QuickCommand>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct QuickCommand {
+    pub name: String,
+    pub command: String,
+}
+
+/// The keys of `agent.json` that only the repo sets, outside the settings lookup.
+#[derive(Default, Deserialize)]
+struct RepoOnly {
+    #[serde(default)]
+    commands: Vec<QuickCommand>,
+    #[serde(default)]
+    tabs: Vec<String>,
 }
 
 impl ProjectFile {
@@ -95,24 +120,33 @@ impl ProjectFile {
     pub fn read(repo: &Path, layers: &Layers) -> Result<ProjectFile, String> {
         let settings = layers.over(repo)?;
         let source = |pointer: &str| if [&layers.project, &layers.user].iter().any(|layer| layer.pointer(pointer).is_some()) { "ADE settings" } else { "agent.json" };
-        let mut file = ProjectFile { scripts: settings.scripts, worktree: settings.worktree, setup_file: source("/scripts/setup"), cleanup_file: source("/scripts/cleanup") };
+        let repo_only = match repo_file(repo)? {
+            Value::Null => RepoOnly::default(),
+            file => serde_json::from_value(file).map_err(|error| format!("{}: {error}", repo.join("agent.json").display()))?,
+        };
+        let t3 = read_json::<Value>(&repo.join("t3.json"))?.unwrap_or_default();
+        let t3_scripts = || t3["scripts"].as_array().into_iter().flatten();
+        let mut commands = repo_only.commands;
+        for script in t3_scripts() {
+            let (Some(name), Some(command)) = (script["name"].as_str(), script["command"].as_str()) else { continue };
+            if !commands.iter().any(|known| known.name == name) {
+                commands.push(QuickCommand { name: name.into(), command: command.into() });
+            }
+        }
+        let tabs = repo_only.tabs.iter().filter_map(|name| commands.iter().find(|command| command.name == *name).cloned()).collect();
+        let mut file = ProjectFile { scripts: settings.scripts, worktree: settings.worktree, setup_file: source("/scripts/setup"), cleanup_file: source("/scripts/cleanup"), commands, tabs };
         // A cloned repo writes agent.json: a shared link may only land inside the worktree.
         if let Some(name) = file.worktree.shared.iter().find(|name| !Path::new(name).components().all(|part| matches!(part, std::path::Component::Normal(_)))) {
             return Err(format!("agent.json: shared path {name} must be relative and stay inside the repo"));
         }
         if file.scripts.setup.is_empty() {
-            file.scripts.setup = t3_setup(repo)?;
+            // T3 Code's scripts that run on worktree creation, joined into one command.
+            let on_create = t3_scripts().filter(|script| script["runOnWorktreeCreate"] == true);
+            file.scripts.setup = on_create.filter_map(|script| script["command"].as_str()).collect::<Vec<_>>().join(" && ");
             file.setup_file = "t3.json";
         }
         Ok(file)
     }
-}
-
-/// T3 Code's project scripts that run on worktree creation, joined into one command.
-fn t3_setup(repo: &Path) -> Result<String, String> {
-    let Some(t3) = read_json::<serde_json::Value>(&repo.join("t3.json"))? else { return Ok(String::new()) };
-    let scripts = t3["scripts"].as_array().into_iter().flatten().filter(|script| script["runOnWorktreeCreate"] == true);
-    Ok(scripts.filter_map(|script| script["command"].as_str()).collect::<Vec<_>>().join(" && "))
 }
 
 /// A git command that cannot prompt and ignores the repository of a hook ADE was started from.
@@ -1612,6 +1646,19 @@ pub mod tests {
         let repo = repo("broken-json");
         std::fs::write(repo.join("agent.json"), "{").unwrap();
         assert!(ProjectFile::read(&repo, &Layers::default()).is_err());
+    }
+
+    #[test]
+    fn agent_json_holds_a_setup_script_named_commands_and_default_tabs_at_once() {
+        let repo = repo("commands");
+        let agent = r#"{"scripts": {"setup": "bun install"}, "commands": [{"name": "dev", "command": "bun dev"}], "tabs": ["dev"]}"#;
+        std::fs::write(repo.join("agent.json"), agent).unwrap();
+        std::fs::write(repo.join("t3.json"), r#"{"scripts": [{"name": "dev", "command": "npm run dev"}, {"name": "test", "command": "bun test", "runOnWorktreeCreate": false}]}"#).unwrap();
+        let project = ProjectFile::read(&repo, &Layers::default()).unwrap();
+        let dev = QuickCommand { name: "dev".into(), command: "bun dev".into() };
+        assert_eq!(project.scripts.setup, "bun install");
+        assert_eq!(project.commands, [dev.clone(), QuickCommand { name: "test".into(), command: "bun test".into() }]);
+        assert_eq!(project.tabs, [dev]);
     }
     #[test]
     fn a_branch_is_named_once_from_the_task_and_keeps_its_base_and_merge_target() {
