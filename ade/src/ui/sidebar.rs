@@ -71,6 +71,8 @@ pub struct Sidebar {
     /// all of them.
     picked: Vec<String>,
     folded: HashSet<String>,
+    /// Coordinators whose whole crew is listed; the others list only the crew rows that need the user.
+    crew_shown: HashSet<String>,
     /// Each project's favicon, looked up once per run.
     favicons: HashMap<String, Option<PathBuf>>,
     /// The sessions whose folder was gone at start; the callout names those not opened since.
@@ -152,6 +154,7 @@ impl Sidebar {
             picked: Vec::new(),
             // As T3 Code's list: what is put away waits folded at the bottom.
             folded: HashSet::from(["Settled".to_string(), "Snoozed".to_string()]),
+            crew_shown: HashSet::new(),
             favicons: HashMap::new(),
             missing_at_start,
             focus: cx.focus_handle(),
@@ -306,13 +309,16 @@ impl Sidebar {
         groups
     }
 
-    /// `rows` without the children of a folded parent, each marked whether it is a child drawn on its parent's rail.
+    /// `rows` without the children of a folded parent, nor a coordinator's crew rows that need nothing from the user
+    /// until that crew is shown, each marked whether it is a child drawn on its parent's rail.
     fn unfolded(&self, rows: Vec<(SessionMeta, Status)>) -> Vec<(SessionMeta, Status, bool)> {
+        let coordinators: HashSet<String> = rows.iter().filter(|(meta, _)| meta.coordinator).map(|(meta, _)| meta.id.clone()).collect();
         let ids: HashSet<String> = rows.iter().map(|(meta, _)| meta.id.clone()).collect();
         rows.into_iter()
             .filter_map(|(meta, status)| {
                 let nested = ids.contains(&meta.parent);
-                (!nested || !self.folded.contains(&meta.parent)).then_some((meta, status, nested))
+                let quiet_crew = coordinators.contains(&meta.parent) && !self.crew_shown.contains(&meta.parent) && !matches!(status, Status::NeedsYou | Status::Failed);
+                (!nested || !self.folded.contains(&meta.parent) && !quiet_crew).then_some((meta, status, nested))
             })
             .collect()
     }
@@ -755,7 +761,10 @@ impl Sidebar {
     }
 
     /// The line under a parent's row that folds its children's rail.
-    fn render_fold(&self, id: String, count: usize, cx: &mut Context<Sidebar>) -> AnyElement {
+    fn render_fold(&self, id: String, count: usize, coordinator: bool, cx: &mut Context<Sidebar>) -> AnyElement {
+        if coordinator {
+            return self.render_crew_fold(id, count, cx);
+        }
         let folded = self.folded.contains(&id);
         let noun = if count == 1 { "child session" } else { "child sessions" };
         let label = if folded { format!("Show {count} {noun}") } else { format!("Hide {count} {noun}") };
@@ -771,6 +780,28 @@ impl Sidebar {
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.folded.remove(&id) {
                     this.folded.insert(id.clone());
+                }
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// The line under a coordinator's row: its crew lists only what needs the user until this line shows all of it.
+    fn render_crew_fold(&self, id: String, count: usize, cx: &mut Context<Sidebar>) -> AnyElement {
+        let shown = self.crew_shown.contains(&id);
+        let label = if shown { "Show only crew that needs you".to_string() } else { format!("Show all {count} crew") };
+        div()
+            .id(SharedString::from(format!("crew-{id}")))
+            .test_support()
+            .ml_3()
+            .pl_1p5()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .cursor_pointer()
+            .child(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.crew_shown.remove(&id) {
+                    this.crew_shown.insert(id.clone());
                 }
                 cx.notify();
             }))
@@ -1087,12 +1118,12 @@ impl Render for Sidebar {
                 if selected && std::mem::take(&mut self.reveal) {
                     self.scroll.scroll_to_item(child);
                 }
-                let id = meta.id.clone();
+                let (id, coordinator) = (meta.id.clone(), meta.coordinator);
                 let row = self.render_row(meta, status, &group.kind, selected, cx);
                 list = list.child(if nested { div().ml_3().pl_1p5().border_l_1().border_color(theme.border).child(row).into_any_element() } else { row });
                 child += 1;
                 if let Some(count) = children.get(&id) {
-                    list = list.child(self.render_fold(id, *count, cx));
+                    list = list.child(self.render_fold(id, *count, coordinator, cx));
                     child += 1;
                 }
             }
@@ -1379,6 +1410,27 @@ mod tests {
         assert_eq!(shown(cx), [("other".to_string(), false), ("parent".to_string(), false), ("child".to_string(), true)]);
         sidebar.update(cx, |sidebar, _| sidebar.folded.insert("parent".into()));
         assert_eq!(shown(cx), [("other".to_string(), false), ("parent".to_string(), false)]);
+    }
+
+    #[gpui_kit::test]
+    fn a_coordinator_lists_only_the_crew_that_needs_you_until_its_crew_is_shown(cx: &mut gpui_kit::TestAppContext) {
+        let root = std::env::temp_dir().join(format!("ade-sidebar-crew-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        for (id, updated, parent, failed) in [("captain", 1, "", false), ("quiet", 2, "captain", false), ("broken", 3, "captain", true)] {
+            let meta = SessionMeta { id: id.into(), cwd: "/p".into(), updated, title: id.into(), parent: parent.into(), coordinator: id == "captain", failed, ..SessionMeta::default() };
+            store.borrow_mut().save_session(meta).unwrap();
+        }
+        let sidebar = cx.new(|cx| Sidebar::new(store.clone(), String::new(), cx));
+        let shown = |cx: &mut gpui_kit::TestAppContext| {
+            cx.update(|cx| {
+                let sidebar = sidebar.read(cx);
+                sidebar.groups().into_iter().flat_map(|group| sidebar.unfolded(group.rows)).map(|(meta, ..)| meta.id).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(shown(cx), ["captain", "broken"]);
+        sidebar.update(cx, |sidebar, _| sidebar.crew_shown.insert("captain".into()));
+        assert_eq!(shown(cx), ["captain", "broken", "quiet"]);
     }
 
     #[gpui_kit::test]
