@@ -2352,7 +2352,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.13.0"
-source = "git+https://github.com/rokartur/gpui-kit?rev=5b11a5935057b01631bc53b44f142271970a5cfb#5b11a5935057b01631bc53b44f142271970a5cfb"
+source = "git+https://github.com/rokartur/gpui-kit?rev=5db2c47053f0238707548da624e4fc313524febf#5db2c47053f0238707548da624e4fc313524febf"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -2396,7 +2396,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.13.0"
-source = "git+https://github.com/rokartur/gpui-kit?rev=5b11a5935057b01631bc53b44f142271970a5cfb#5b11a5935057b01631bc53b44f142271970a5cfb"
+source = "git+https://github.com/rokartur/gpui-kit?rev=5db2c47053f0238707548da624e4fc313524febf#5db2c47053f0238707548da624e4fc313524febf"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2450,7 +2450,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "0.13.0"
-source = "git+https://github.com/rokartur/gpui-kit?rev=5b11a5935057b01631bc53b44f142271970a5cfb#5b11a5935057b01631bc53b44f142271970a5cfb"
+source = "git+https://github.com/rokartur/gpui-kit?rev=5db2c47053f0238707548da624e4fc313524febf#5db2c47053f0238707548da624e4fc313524febf"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -2804,7 +2804,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit"
 version = "0.13.0"
-source = "git+https://github.com/rokartur/gpui-kit?rev=5b11a5935057b01631bc53b44f142271970a5cfb#5b11a5935057b01631bc53b44f142271970a5cfb"
+source = "git+https://github.com/rokartur/gpui-kit?rev=5db2c47053f0238707548da624e4fc313524febf#5db2c47053f0238707548da624e4fc313524febf"
 dependencies = [
  "gpui-base",
  "gpui-component",
@@ -2820,7 +2820,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit-assets"
 version = "0.13.0"
-source = "git+https://github.com/rokartur/gpui-kit?rev=5b11a5935057b01631bc53b44f142271970a5cfb#5b11a5935057b01631bc53b44f142271970a5cfb"
+source = "git+https://github.com/rokartur/gpui-kit?rev=5db2c47053f0238707548da624e4fc313524febf#5db2c47053f0238707548da624e4fc313524febf"
 dependencies = [
  "anyhow",
  "gpui-fast",

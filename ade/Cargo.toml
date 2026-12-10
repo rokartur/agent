@@ -39,11 +39,11 @@ gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fa
 # does not ask tccd on every frame; drop this once a release carries it. One rev for the family: the git crates
 # depend on each other by path, and two copies of gpui-kit-assets cannot link.
 [patch.crates-io]
-gpui-kit = { git = "https://github.com/rokartur/gpui-kit", rev = "5b11a5935057b01631bc53b44f142271970a5cfb" }
-gpui-kit-assets = { git = "https://github.com/rokartur/gpui-kit", rev = "5b11a5935057b01631bc53b44f142271970a5cfb" }
-gpui-base = { git = "https://github.com/rokartur/gpui-kit", rev = "5b11a5935057b01631bc53b44f142271970a5cfb" }
-gpui-component = { git = "https://github.com/rokartur/gpui-kit", rev = "5b11a5935057b01631bc53b44f142271970a5cfb" }
-gpui-component-macros = { git = "https://github.com/rokartur/gpui-kit", rev = "5b11a5935057b01631bc53b44f142271970a5cfb" }
+gpui-kit = { git = "https://github.com/rokartur/gpui-kit", rev = "5db2c47053f0238707548da624e4fc313524febf" }
+gpui-kit-assets = { git = "https://github.com/rokartur/gpui-kit", rev = "5db2c47053f0238707548da624e4fc313524febf" }
+gpui-base = { git = "https://github.com/rokartur/gpui-kit", rev = "5db2c47053f0238707548da624e4fc313524febf" }
+gpui-component = { git = "https://github.com/rokartur/gpui-kit", rev = "5db2c47053f0238707548da624e4fc313524febf" }
+gpui-component-macros = { git = "https://github.com/rokartur/gpui-kit", rev = "5db2c47053f0238707548da624e4fc313524febf" }
 
 [profile.release]
 opt-level = "s"
