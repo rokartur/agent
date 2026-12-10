@@ -87,6 +87,7 @@ actions!(
         PopOutTab,
         ShowFiles,
         SideChat,
+        ReviewChanges,
         SplitRight,
         SplitDown,
         CloseOtherTabs,
@@ -95,6 +96,8 @@ actions!(
         GoForward
     ]
 );
+
+const REVIEW_PROMPT: &str = "Review the changes in this folder: the branch's commits since it left its base branch, the staged and unstaged edits, and the untracked files. Do not edit any file. Reply with the findings only, most severe first, each as `path:line`, severity (bug, security, simplicity, style), what is wrong and the smallest fix. No findings: reply \"No findings\".";
 
 #[derive(Clone, Copy)]
 enum Bench {
@@ -674,6 +677,21 @@ impl Ade {
         child.update(cx, |child, cx| {
             child.want_mode(mode.to_string());
             child.warm(cx);
+        });
+        Ok(child)
+    }
+
+    /// A child of `parent` on its agent and folder, in plan mode, reviews the changes; its findings come back to the
+    /// parent's thread as one report card.
+    fn review(&mut self, parent: &Entity<Session>, window: &mut Window, cx: &mut Context<Ade>) -> Result<Entity<Session>, String> {
+        let (cwd, command) = (parent.read(cx).meta.cwd.clone(), session::command_of(&parent.read(cx).meta));
+        // An agent without the ACP plan mode runs the review in the parent's mode; the prompt forbids edits.
+        let own = parent.read(cx).mode().to_string();
+        let mode = if event::mode_within("plan", &own) { "plan" } else { own.as_str() };
+        let child = self.start_child(parent, &cwd, command, mode, window, cx)?;
+        child.update(cx, |child, cx| {
+            child.meta.title = "Review".into();
+            child.send(REVIEW_PROMPT.into(), Vec::new(), cx);
         });
         Ok(child)
     }
@@ -1748,6 +1766,12 @@ impl Render for Ade {
                 let turns = usize::MAX;
                 this.fork(&session, turns, true, None, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ReviewChanges, window, cx| {
+                let session = this.session.clone();
+                if let Err(error) = this.review(&session, window, cx) {
+                    window.push_notification(Notification::error(error), cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ShowFiles, window, cx| {
                 dock::reveal(&this.dock, PanelId::from(this.files_tab.entity_id()), window, cx);
             }))
@@ -2645,6 +2669,40 @@ mod tests {
             _ => None,
         });
         assert_eq!(report, Some((child_id, "chunk 0 chunk 1 chunk 2 chunk 3".to_string())));
+        child.update(cx, |child, cx| child.close(cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_review_childs_findings_arrive_in_the_parent_thread_as_one_card(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (store, ade, window) = ade_with_two_sessions("review-child", cx);
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let parent = cx.update(|cx| ade.read(cx).sessions.iter().find(|session| session.read(cx).meta.id == "first").unwrap().clone());
+        let fake: Vec<String> = ["env", "ADE_FAKE_CHUNKS=2"].map(String::from).into_iter().chain(crate::fake::command()).collect();
+        parent.update(cx, |parent, _| (parent.meta.cwd, parent.meta.command) = (cwd.clone(), fake));
+        let child = cx.update_window(window, |_, window, cx| ade.update(cx, |ade, cx| ade.review(&parent, window, cx))).unwrap().unwrap();
+        let reports = |cx: &mut TestAppContext| cx.update(|cx| parent.read(cx).records.iter().filter(|record| matches!(record.event, Event::Report { .. })).count());
+        for _ in 0..1000 {
+            if reports(cx) > 0 && !child.read_with(cx, |child, _| child.working()) {
+                break;
+            }
+            cx.executor().advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let child_meta = child.read_with(cx, |child, _| child.meta.clone());
+        assert_eq!(child_meta.parent, "first");
+        let (_, records) = store.borrow().open_session(&child_meta.id).unwrap();
+        assert!(records.iter().any(|record| matches!(&record.event, Event::User { text, .. } if text == super::REVIEW_PROMPT)));
+        let (_, records) = store.borrow().open_session("first").unwrap();
+        let reports: Vec<_> = records
+            .iter()
+            .filter_map(|record| match &record.event {
+                Event::Report { session, title, text } => Some((session.clone(), title.clone(), text.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reports, [(child_meta.id, "Review".to_string(), "chunk 0 chunk 1".to_string())]);
         child.update(cx, |child, cx| child.close(cx));
     }
 

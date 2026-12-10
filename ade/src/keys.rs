@@ -13,7 +13,7 @@ use crate::ui::term::{
 use crate::ui::thread::{FindInThread, ScrollDown, ScrollToBottom, ScrollToTop, ScrollUp};
 use crate::{
     CloseOtherTabs, CloseTab, FocusNextPane, FocusPreviousPane, GoBack, GoForward, NewSession, NextTab, OpenSettings, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PopOutTab,
-    PreviousRecentTab, PreviousTab, Quit, ShowActivity, ShowFiles, SideChat, SplitDown, SplitRight, TogglePanel, ToggleSidebar,
+    PreviousRecentTab, PreviousTab, Quit, ReviewChanges, ShowActivity, ShowFiles, SideChat, SplitDown, SplitRight, TogglePanel, ToggleSidebar,
 };
 
 /// Under the app's root, `~/.agents/app`.
@@ -57,6 +57,7 @@ pub const COMMANDS: &[Command] = &[
     Command { title: "Close other tabs", key: None, context: None, action: || Box::new(CloseOtherTabs) },
     Command { title: "Show files", key: None, context: None, action: || Box::new(ShowFiles) },
     Command { title: "Open a side chat", key: Some("cmd-shift-s"), context: None, action: || Box::new(SideChat) },
+    Command { title: "Review the changes", key: None, context: None, action: || Box::new(ReviewChanges) },
     Command { title: "Find in thread", key: Some("cmd-f"), context: None, action: || Box::new(FindInThread) },
     // F6 walks the panes as in VS Code and Windows; Tab stays with the controls inside a pane.
     Command { title: "Focus next pane", key: Some("f6"), context: None, action: || Box::new(FocusNextPane) },
