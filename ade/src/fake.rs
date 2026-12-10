@@ -1,7 +1,8 @@
 //! A stand-in ACP agent for the benches and tests: `ade --fake-agent`. It streams `ADE_FAKE_CHUNKS` text chunks
 //! (default 3) at `ADE_FAKE_RATE` per second (default 200) for each prompt, and holds a prompt whose text is `hold`
 //! until it is cancelled. `session/resume` keeps the session id it was given; `session/load` replays one prompt, `hello`.
-//! Each prompt is echoed back as a `user_message_chunk`, as some agents do.
+//! Each prompt is echoed back as a `user_message_chunk`, as some agents do. `ADE_FAKE_MODELS`, a comma list, gives it a
+//! model picker on the first of them.
 
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +16,12 @@ pub fn run() {
     let cancelled = Arc::new(AtomicBool::new(false));
     let chunks = env_number("ADE_FAKE_CHUNKS", 3);
     let pause = Duration::from_secs_f64(1. / env_number("ADE_FAKE_RATE", 200) as f64);
+    let models = std::env::var("ADE_FAKE_MODELS").unwrap_or_default();
+    let pickers = |current: &str| {
+        let choices: Vec<Value> = models.split(',').filter(|model| !model.is_empty()).map(|model| json!({"value": model, "name": model})).collect();
+        let picker = json!({"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": current, "options": choices});
+        if choices.is_empty() { json!([]) } else { json!([picker]) }
+    };
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
         let id = message["id"].clone();
@@ -25,7 +32,8 @@ pub fn run() {
                 "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}, "close": {}}},
                 "agentInfo": {"name": "fake", "version": "0.0.0"},
             }),
-            "session/new" => json!({"sessionId": format!("fake-{}", std::process::id())}),
+            "session/new" => json!({"sessionId": format!("fake-{}", std::process::id()), "configOptions": pickers(models.split(',').next().unwrap_or_default())}),
+            "session/set_config_option" => json!({"configOptions": pickers(params["value"].as_str().unwrap_or_default())}),
             "session/resume" => json!({"sessionId": params["sessionId"]}),
             "session/load" => {
                 let update = json!({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "hello"}});
