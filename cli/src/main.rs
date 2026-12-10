@@ -11,6 +11,7 @@ mod hook;
 mod image;
 mod local_socket;
 mod mcp;
+mod message;
 mod plugins;
 mod process;
 mod serve;
@@ -330,6 +331,7 @@ fn main() {
         Some("service") => Some(service::command(&args[1..])),
         Some("hook") => Some(hook::command(&args[1..])),
         Some("status") => Some(status::command(&args[1..])),
+        Some("message") => Some(message::command(&args[1..])),
         Some("serve") if args.get(1).is_some_and(|arg| arg == "--tailnet") => Some(tailnet::serve_command(&args[2..])),
         _ => None,
     };

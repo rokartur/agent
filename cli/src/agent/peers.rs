@@ -155,17 +155,22 @@ pub fn list(home: &Path) -> Vec<Peer> {
             continue;
         }
         let Some(card) = std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) else { continue };
-        let text = |key: &str| card[key].as_str().unwrap_or_default().to_string();
-        peers.push(Peer {
-            pid,
-            session: text("session"),
-            title: text("title"),
-            cwd: text("cwd"),
-            busy: card["busy"] == true,
-            started_by: text("started_by"),
-            first_session: text("first_session"),
-            socket: dir.join(format!("{pid}.sock")),
-        });
+        // ADE's card lists each of its threads, all behind its one socket.
+        let socket = card["socket"].as_str().map_or_else(|| dir.join(format!("{pid}.sock")), PathBuf::from);
+        let sessions = card["sessions"].as_array().cloned().unwrap_or_else(|| vec![card.clone()]);
+        for card in sessions {
+            let text = |key: &str| card[key].as_str().unwrap_or_default().to_string();
+            peers.push(Peer {
+                pid,
+                session: text("session"),
+                title: text("title"),
+                cwd: text("cwd"),
+                busy: card["busy"] == true,
+                started_by: text("started_by"),
+                first_session: text("first_session"),
+                socket: socket.clone(),
+            });
+        }
     }
     peers.sort_by_key(|peer| peer.pid);
     peers
@@ -184,7 +189,7 @@ pub fn find(home: &Path, to: &str) -> Result<Option<Peer>, String> {
 
 /// Sends `text` (or, when empty, only the idle subscription) to `peer`.
 pub fn send(peer: &Peer, from: &str, from_cwd: &Path, text: &str, notify_when_idle: Option<&Path>) -> Result<String, String> {
-    let message = json!({"kind": "message", "from": from, "from_cwd": from_cwd, "text": text, "notify_when_idle": notify_when_idle.is_some(), "reply_to": notify_when_idle});
+    let message = json!({"kind": "message", "to": peer.session, "from": from, "from_cwd": from_cwd, "text": text, "notify_when_idle": notify_when_idle.is_some(), "reply_to": notify_when_idle});
     let reply = deliver(&peer.socket, &message).map_err(|e| format!("Not sent: session {} is offline ({e}).", peer.session))?;
     if reply["ok"] != true {
         return Err(format!("Not sent: {}.", reply["message"].as_str().unwrap_or("refused")));
@@ -225,6 +230,21 @@ mod tests {
         let huge = "x".repeat(MAX_MESSAGE_CHARS + 1);
         assert_eq!(send(&peer, "other", Path::new("/e"), &huge, None).unwrap_err(), "Not sent: message too large for cross-session delivery.");
         drop(inbox);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_card_with_sessions_lists_each_behind_its_socket() {
+        let home = std::env::temp_dir().join(format!("agent-peers-many-{}", std::process::id()));
+        std::fs::create_dir_all(dir(&home)).unwrap();
+        // The parent process is alive; list() skips this one.
+        let pid = std::os::unix::process::parent_id();
+        let card = json!({"pid": pid, "socket": "/app/ade.sock", "sessions": [{"session": "t1", "title": "api", "cwd": "/a"}, {"session": "t2", "title": "web", "cwd": "/b", "busy": true}]});
+        std::fs::write(dir(&home).join(format!("{pid}.json")), card.to_string()).unwrap();
+        let listed: Vec<(String, bool, PathBuf)> = list(&home).into_iter().map(|peer| (peer.session, peer.busy, peer.socket)).collect();
+        assert_eq!(listed, [("t1".to_string(), false, PathBuf::from("/app/ade.sock")), ("t2".to_string(), true, PathBuf::from("/app/ade.sock"))]);
+        assert_eq!(find(&home, "web").unwrap().unwrap().session, "t2");
         std::fs::remove_dir_all(&home).unwrap();
     }
 }

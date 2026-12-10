@@ -10,7 +10,7 @@ use std::process::{Child, Command, Stdio};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use gpui_kit::component::dock::DockAreaState;
 
@@ -425,6 +425,9 @@ fn split(keys: Value, overrides: &Value) -> (Value, Value) {
 }
 
 /// The keys every M2 `settings.json` holds: M2 wrote all of them, which hid the same keys in `agent.json`.
+/// The newest threads the peer card lists; an older one comes back on the list once it is touched.
+const PEER_THREADS: usize = 200;
+
 const M2_KEYS: [&str; 6] = ["resume_on_start", "tool_calls", "hibernate_minutes", "enter_sends", "hidden_projects", "pinned_projects"];
 
 /// Drops the top-level keys of an M2 `settings.json` that equal their default; true when it dropped any.
@@ -525,6 +528,8 @@ pub struct Store {
     running: HashSet<String>,
     /// `caffeinate -i`, while any turn runs: the Mac does not idle-sleep under a working agent.
     caffeinate: Option<Child>,
+    /// The peer card listing the threads, `~/.agents/peers/<pid>.json`, and the socket that takes their messages.
+    peer_card: Option<(PathBuf, PathBuf)>,
 }
 
 impl Store {
@@ -553,7 +558,7 @@ impl Store {
         if drop_m2_defaults(&mut user) {
             write_json(&path, &user)?;
         }
-        Ok(Store { root: root.to_path_buf(), user, index, sessions, projects, layout, written, reported: RefCell::default(), running: HashSet::new(), caffeinate: None })
+        Ok(Store { root: root.to_path_buf(), user, index, sessions, projects, layout, written, reported: RefCell::default(), running: HashSet::new(), caffeinate: None, peer_card: None })
     }
 
     /// The settings in effect for `project`, or for the device when None. A broken `agent.json` or project override
@@ -688,6 +693,7 @@ impl Store {
     /// Drops the session from the index and unlinks its log.
     pub fn delete_session(&mut self, id: &str) -> Result<(), String> {
         self.sessions.retain(|session| session.id != id);
+        self.write_peer_card();
         self.compact()?;
         let path = self.root.join("sessions").join(format!("{id}.log"));
         match fs::remove_file(&path) {
@@ -703,6 +709,28 @@ impl Store {
         sessions
     }
 
+    /// Lists the threads in a peer card in `peers`, kept current from now on, so SendMessage and `agent message` reach
+    /// them over `socket`.
+    #[cfg(unix)]
+    pub fn publish_peers(&mut self, peers: &Path, socket: PathBuf) -> Result<(), String> {
+        use std::os::unix::fs::DirBuilderExt as _;
+        // Only this user may reach the sockets listed: a message reaches an agent.
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(peers).map_err(|error| format!("Cannot create {}: {error}", peers.display()))?;
+        self.peer_card = Some((peers.join(format!("{}.json", std::process::id())), socket));
+        self.write_peer_card();
+        Ok(())
+    }
+
+    fn write_peer_card(&self) {
+        let Some((card, socket)) = &self.peer_card else { return };
+        let listed = self.sessions().into_iter().filter(|meta| !meta.archived).take(PEER_THREADS);
+        let sessions: Vec<Value> = listed.map(|meta| json!({"session": meta.id, "title": meta.title, "cwd": meta.cwd, "busy": self.running.contains(&meta.id)})).collect();
+        let text = json!({"pid": std::process::id(), "socket": socket, "sessions": sessions}).to_string();
+        if let Err(error) = fs::write(card, text) {
+            eprintln!("ade: cannot write {}: {error}", card.display());
+        }
+    }
+
     pub fn running(&self) -> &HashSet<String> {
         &self.running
     }
@@ -715,6 +743,7 @@ impl Store {
         } else {
             self.running.remove(id);
         }
+        self.write_peer_card();
         self.keep_awake();
     }
 
@@ -742,6 +771,7 @@ impl Store {
             Some(session) => *session = meta,
             None => self.sessions.push(meta),
         }
+        self.write_peer_card();
         self.compact_when_grown()
     }
 

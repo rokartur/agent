@@ -29,11 +29,14 @@ use serde_json::{Map, Value, json};
 
 use crate::event::{Choice, ConfigOption, Event, Tokens};
 use crate::session::{Queued, Session, default_command, image_mime};
+use crate::store::SessionMeta;
 use crate::ui::arc::{self, CONTROL, CONTROL_SMALL, MENU_ROW, TEXT, Tone, Variant};
 use crate::ui::model_picker::{self, Harness, ModelPicker, Picked, SwitchAgent};
 
 /// How many matches the `@` and `/` menu shows.
 const MENU_ROWS: usize = 8;
+/// How many of those rows threads may take, above the files.
+const THREAD_ROWS: usize = 3;
 /// Below this width the pickers fold into one menu.
 const NARROW: f32 = 560.;
 /// The composer's widest; the workspace pickers above it take the same width.
@@ -501,6 +504,7 @@ impl Composer {
                 return;
             };
             let mut items = model_mentions(&session.config, query);
+            items.extend(thread_mentions(&session.store().borrow().sessions(), &session.meta.id, query));
             for path in ranked(files.iter().map(String::as_str), query) {
                 let name = path.rsplit('/').next().unwrap_or(path).to_string();
                 items.push(MenuItem { label: path.to_string(), text: format!("@{path}"), chip: name, id: path.to_string(), model: None });
@@ -1118,6 +1122,17 @@ fn model_mentions(config: &[ConfigOption], query: &str) -> Vec<MenuItem> {
             id: format!("model:{}", choice.value),
             model: Some((option.id.clone(), choice.value.clone())),
         })
+        .collect()
+}
+
+/// The other threads whose title holds `query`: picking one puts `@thread:<id>` in the prompt, which attaches its
+/// transcript when sent.
+fn thread_mentions(sessions: &[SessionMeta], own: &str, query: &str) -> Vec<MenuItem> {
+    let query = query.to_lowercase();
+    let matching = sessions.iter().filter(|meta| !query.is_empty() && meta.id != own && !meta.archived && meta.title.to_lowercase().contains(&query));
+    matching
+        .take(THREAD_ROWS)
+        .map(|meta| MenuItem { label: format!("{}  thread", meta.title), text: format!("@thread:{}", meta.id), chip: meta.title.clone(), id: format!("thread:{}", meta.id), model: None })
         .collect()
 }
 

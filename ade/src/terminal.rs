@@ -286,6 +286,38 @@ pub fn watch(cwd: &str) -> async_channel::Receiver<()> {
     receiver
 }
 
+/// A message another session sends one of ADE's threads with SendMessage or `agent message` (`agent/peers.rs`).
+pub struct PeerMessage {
+    pub to: String,
+    pub from: String,
+    pub from_cwd: String,
+    pub text: String,
+}
+static PEER_MESSAGES: Mutex<Option<async_channel::Sender<PeerMessage>>> = Mutex::new(None);
+/// As in `agent/peers.rs`: about a million characters.
+const MAX_MESSAGE_CHARS: usize = 1_000_000;
+
+/// The peer messages from now on; a later call takes them over.
+pub fn peer_messages() -> async_channel::Receiver<PeerMessage> {
+    let (sender, receiver) = async_channel::unbounded();
+    *PEER_MESSAGES.lock().unwrap() = Some(sender);
+    receiver
+}
+
+fn post_message(hook: &Value) -> Result<String, String> {
+    let field = |key: &str| hook[key].as_str().unwrap_or_default().to_string();
+    let message = PeerMessage { to: field("to"), from: field("from"), from_cwd: field("from_cwd"), text: field("text") };
+    if message.to.is_empty() || message.text.trim().is_empty() {
+        return Err("an ADE thread takes a message with text only".into());
+    }
+    if message.text.chars().count() > MAX_MESSAGE_CHARS {
+        return Err("message too large for cross-session delivery".into());
+    }
+    let sender = PEER_MESSAGES.lock().unwrap().clone().ok_or("ADE has no window open")?;
+    sender.try_send(message).map_err(|_| "ADE has no window open".to_string())?;
+    Ok("Delivered.".into())
+}
+
 /// `agent status` lines, the newest of each folder last, and the sidebars that show them.
 static STATUSES: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
 static STATUS_WATCHERS: Mutex<Vec<async_channel::Sender<()>>> = Mutex::new(Vec::new());
@@ -576,6 +608,11 @@ fn listen(path: PathBuf) {
             return;
         }
     };
+    // Only this user may connect: a peer message becomes a prompt.
+    if let Err(error) = fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600)) {
+        eprintln!("ade: cannot make {} private: {error}", path.display());
+        return;
+    }
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             // A client that connects and sends nothing must not stop the next hook.
@@ -586,11 +623,22 @@ fn listen(path: PathBuf) {
 }
 
 /// Applies each `{"terminal", "token", "state"}` line to its terminal, a wrong token ignored, and keeps each
-/// `{"status", "cwd"}` line of `agent status`.
-pub fn read_hooks(stream: impl Read) -> Vec<Transition> {
+/// `{"status", "cwd"}` line of `agent status`, and answers each `{"kind": "message", "to", ...}` line of
+/// `peers::send` with `{"ok", "message"}`.
+pub fn read_hooks(stream: impl Read + Write) -> Vec<Transition> {
     let mut transitions = Vec::new();
-    for line in BufReader::new(stream).lines().map_while(Result::ok) {
+    let mut reader = BufReader::new(stream);
+    loop {
+        let mut line = String::new();
+        if !matches!(reader.read_line(&mut line), Ok(1..)) {
+            break;
+        }
         let Ok(hook) = serde_json::from_str::<Value>(&line) else { continue };
+        if hook["kind"] == "message" {
+            let reply = post_message(&hook);
+            let _ = writeln!(reader.get_mut(), "{}", json!({"ok": reply.is_ok(), "message": reply.unwrap_or_else(|error| error)}));
+            continue;
+        }
         if let (Some(text), Some(dir)) = (hook["status"].as_str(), hook["cwd"].as_str()) {
             post_status(dir, text);
             continue;

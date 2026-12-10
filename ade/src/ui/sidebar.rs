@@ -1312,7 +1312,7 @@ mod tests {
         let sidebar = cx.new(|cx| Sidebar::new(store.clone(), String::new(), cx));
         assert_eq!(cx.update(|cx| sidebar.read(cx).state_line(&meta, Status::Idle)), "Idle");
         // The line `agent status hi` sends from a folder inside the worktree.
-        crate::terminal::read_hooks(&b"{\"cwd\":\"/repo/.worktrees/status-test/src\",\"status\":\"hi\"}\n"[..]);
+        crate::terminal::read_hooks(std::io::Cursor::new(b"{\"cwd\":\"/repo/.worktrees/status-test/src\",\"status\":\"hi\"}\n".to_vec()));
         assert_eq!(cx.update(|cx| sidebar.read(cx).state_line(&meta, Status::Idle)), "hi");
     }
 

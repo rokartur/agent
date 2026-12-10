@@ -840,6 +840,14 @@ impl Session {
                 blocks.insert(0, json!({"type": "text", "text": history}));
             }
         }
+        for id in text.split_whitespace().filter_map(|word| word.strip_prefix("@thread:")) {
+            let store = self.store.borrow();
+            let Some(meta) = store.session(id) else { continue };
+            let records = event::retire(crate::store::read_records(&store.session_log(id)));
+            let title = crate::ui::sidebar::title(&meta);
+            let transcript = event::transcript(&title, id, records.iter().map(|record| &record.event), self.settings().handoff_budget());
+            blocks.push(json!({"type": "text", "text": transcript}));
+        }
         blocks
     }
 
@@ -1295,6 +1303,24 @@ mod tests {
         assert_eq!(blocks[1]["text"], "go on");
         assert!(!session.read_with(cx, |session, _| session.meta.handoff), "only the next prompt carries it");
         assert_eq!(session.update(cx, |session, _| session.prompt("again", &[])).len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn an_at_thread_attaches_that_threads_transcript(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let root = std::env::temp_dir().join(format!("ade-at-thread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let other = SessionMeta { id: "other".into(), title: "API work".into(), ..Session::new_meta("/p", vec!["/nonexistent/agent".into()]) };
+        store.borrow_mut().save_session(other).unwrap();
+        let (mut log, _) = store.borrow().open_session("other").unwrap();
+        let events = [Event::User { text: "rename the endpoint".into(), attachments: Vec::new() }, Event::AgentText { text: "renamed to /v2/items".into() }];
+        log.append(&(0..).zip(events).map(|(seq, event)| Record { seq, at: 0, event }).collect::<Vec<_>>()).unwrap();
+        let session = cx.new(|cx| Session::open(store.clone(), Session::new_meta("/p", vec!["/nonexistent/agent".into()]), cx).unwrap());
+
+        let blocks = session.update(cx, |session, _| session.prompt("follow @thread:other and @thread:missing", &[]));
+        assert_eq!(blocks.len(), 2, "{blocks:?}");
+        assert_eq!(blocks[1]["text"], "The thread \"API work\" (session other), as attached with @thread:other:\n\nUser: rename the endpoint\n\nAgent: renamed to /v2/items\n\n");
     }
 
     #[gpui_kit::test]

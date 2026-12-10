@@ -340,6 +340,15 @@ pub fn retire(mut records: Vec<Record>) -> Vec<Record> {
 
 /// The conversation in `events` as plain text for a new agent session, newest kept: at most `budget` bytes.
 pub fn history<'a>(events: impl IntoIterator<Item = &'a Event>, budget: usize) -> String {
+    excerpt("Earlier in this conversation, with another agent session:\n\n", events, budget)
+}
+
+/// Another thread's conversation, as `@thread:<id>` attaches it to a prompt: at most `budget` bytes, newest kept.
+pub fn transcript<'a>(title: &str, id: &str, events: impl IntoIterator<Item = &'a Event>, budget: usize) -> String {
+    excerpt(&format!("The thread \"{title}\" (session {id}), as attached with @thread:{id}:\n\n"), events, budget)
+}
+
+fn excerpt<'a>(header: &str, events: impl IntoIterator<Item = &'a Event>, budget: usize) -> String {
     let mut turns: Vec<String> = Vec::new();
     for event in events {
         match event {
@@ -353,7 +362,6 @@ pub fn history<'a>(events: impl IntoIterator<Item = &'a Event>, budget: usize) -
             _ => {}
         }
     }
-    let header = "Earlier in this conversation, with another agent session:\n\n";
     let mut kept: Vec<&str> = Vec::new();
     let mut used = header.len();
     for turn in turns.iter().rev() {
