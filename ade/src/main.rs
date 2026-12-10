@@ -1498,7 +1498,7 @@ impl Ade {
                     .child(div().flex_1().min_w_0().truncate().child(place))
                     .child(arc::icon_button("close-details", Variant::Ghost, IconName::Close, "Close thread details").on_click(cx.listener(|this, _, _, cx| this.show_details(false, cx)))),
             )
-            .children(folder.map(|folder| div().px_1().child(ui::diff::open_in(folder))))
+            .children(folder.map(|folder| row("details-open-in").pl_2().pr_0().child(icon(IconName::ExternalLink)).child(ui::diff::open_in(folder))))
             .child(div().my_1().h_px().bg(theme.border))
             .child(row("details-branch").child(icon(IconName::Network)).child(div().flex_1().min_w_0().truncate().child(branch)).children(pr))
             .child(
