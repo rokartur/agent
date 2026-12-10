@@ -798,7 +798,7 @@ One internal event model, four ways in. The model is the set of ACP `session/upd
 | Adapter | Talks to | Protocol | Verified here |
 | :- | :- | :- | :- |
 | `acp` | `agent acp` (default), Gemini CLI, OpenCode, Copilot, Cursor | ACP: JSON-RPC 2.0 over stdio | `agent acp` yes (`cli/src/acp.rs`); the others are not installed on this machine |
-| `codex` | `codex app-server` | Codex's own JSON-RPC over stdio: `thread/*`, `turn/*`, `item/*` notifications, approval requests | yes, codex-cli 0.174.0; `codex app-server generate-json-schema` prints the schema |
+| `codex` | `codex app-server` | Codex's own JSON-RPC over stdio: `thread/*`, `turn/*`, `item/*` notifications, approval requests | yes, codex-cli 0.175.0; `codex app-server generate-json-schema` prints the schema |
 | `claude` | `claude` in stream-json mode, the interface the Claude Agent SDK wraps | JSONL over stdio | yes on the Studio, Claude Code 2.1.339; M6 runs it through the `claude-agent-acp` bridge and the `acp` adapter, so no `claude` adapter is written (see "M6 state") |
 | `terminal` | any CLI at all | none: the agent's own TUI in a terminal pane | needs M4 |
 

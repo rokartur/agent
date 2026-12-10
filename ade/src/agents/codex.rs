@@ -1175,7 +1175,7 @@ mod tests {
         assert_eq!(user_input(&link), json!({"type": "text", "text": "/w/blob.bin"}));
     }
 
-    /// `codex app-server generate-json-schema --experimental` of codex-cli 0.174.0, the bundle of every type; the weekly
+    /// `codex app-server generate-json-schema --experimental` of codex-cli 0.175.0, the bundle of every type; the weekly
     /// `codex-schema` workflow fails when the newest Codex prints another.
     const SCHEMA: &str = include_str!("../../tests/codex-schema.json");
 
