@@ -199,6 +199,16 @@ pub fn send(peer: &Peer, from: &str, from_cwd: &Path, text: &str, notify_when_id
     Ok(format!("{what} session {} in {}.{notice}", peer.session, peer.cwd))
 }
 
+/// Writes `message` to `peer` and returns its answer, or why it refused.
+pub fn request(peer: &Peer, message: &Value) -> Result<String, String> {
+    let reply = deliver(&peer.socket, message).map_err(|e| format!("Not sent: session {} is offline ({e}).", peer.session))?;
+    let text = reply["message"].as_str().unwrap_or_default().to_string();
+    if reply["ok"] != true {
+        return Err(format!("Not sent: {}.", if text.is_empty() { "refused" } else { &text }));
+    }
+    Ok(text)
+}
+
 fn deliver(socket: &Path, message: &Value) -> Result<Value, String> {
     let mut stream = local_socket::connect(socket).map_err(|e| e.to_string())?;
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;

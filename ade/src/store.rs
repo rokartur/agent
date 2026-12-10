@@ -152,6 +152,9 @@ pub struct SessionMeta {
     /// A side chat: a copy of `forked_from` beside it, in the same folder.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub side: bool,
+    /// A coordinator: it starts crew sessions, its children, and keeps its files in `Store::coordinator_dir`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub coordinator: bool,
 }
 
 impl SessionMeta {
@@ -797,6 +800,11 @@ impl Store {
     /// The session's log and its records.
     pub fn open_session(&self, id: &str) -> Result<(Log, Vec<Record>), String> {
         Log::open::<Record>(&self.session_log(id))
+    }
+
+    /// The coordinator's folder: `AGENTS.md` its rules, `CREW.md` its crew's, `NOTES.md` and `reports/`.
+    pub fn coordinator_dir(&self, id: &str) -> PathBuf {
+        self.root.join("coordinators").join(id)
     }
 
     pub fn session_log(&self, id: &str) -> PathBuf {

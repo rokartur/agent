@@ -136,6 +136,11 @@ pub enum Row {
         markdown: Entity<TextViewState>,
         source: String,
     },
+    /// A coordinator's decision gate.
+    Gate {
+        markdown: Entity<TextViewState>,
+        source: String,
+    },
     /// A provider's subagent: the call that started it and the calls it made, its timeline.
     Subagent {
         call: Call,
@@ -432,6 +437,14 @@ impl ThreadView {
             }
             Event::Rewind { .. } => self.push(Row::Divider { text: "Rewound the conversation".into() }, cx),
             Event::Handoff { from, to } => self.push(Row::Divider { text: format!("Handed off from {from} to {to}").into() }, cx),
+            Event::Task { name, after, .. } if after.is_empty() => self.push(Row::Divider { text: format!("Task {name}").into() }, cx),
+            Event::Task { name, after, .. } => self.push(Row::Divider { text: format!("Task {name}, after {}", after.join(", ")).into() }, cx),
+            Event::Decided => {}
+            Event::Dispatched { task, .. } => self.push(Row::Divider { text: format!("Crew session started for {task}").into() }, cx),
+            Event::Gate { question } => {
+                let markdown = cx.new(|cx| TextViewState::markdown(&question, cx).selectable(true));
+                self.push(Row::Gate { markdown, source: question }, cx);
+            }
             Event::Report { session, title, text } => {
                 let markdown = cx.new(|cx| TextViewState::markdown(&text, cx).selectable(true));
                 self.push(Row::Report { session, title: title.into(), markdown, source: text }, cx);
@@ -712,7 +725,7 @@ impl ThreadView {
             Row::Thought { text, .. } => text.clone(),
             Row::Tools { calls, .. } => calls.iter().map(|call| call.title.as_str()).collect::<Vec<_>>().join("\n"),
             Row::Subagent { call, steps } => std::iter::once(call).chain(steps).map(|call| call.title.as_str()).collect::<Vec<_>>().join("\n"),
-            Row::Report { source, .. } => source.clone(),
+            Row::Report { source, .. } | Row::Gate { source, .. } => source.clone(),
             Row::Plan { entries } => entries.iter().map(|entry| entry.content.as_str()).collect::<Vec<_>>().join("\n"),
             Row::Permission { title, .. } => title.to_string(),
             Row::Question { .. } | Row::Image { .. } | Row::Footer { .. } => String::new(),
@@ -970,6 +983,18 @@ impl ThreadView {
                     .child(TextView::new(markdown))
                     .into_any_element()
             }
+            Row::Gate { markdown, .. } => arc::card(cx)
+                .gap_2()
+                .p_3()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .text_size(TEXT)
+                        .child(Icon::new(IconName::TriangleAlert).size_4().text_color(theme.warning))
+                        .child(div().flex_1().min_w_0().font_medium().child("Needs your decision: answer in the composer")),
+                )
+                .child(TextView::new(markdown))
+                .into_any_element(),
             Row::Subagent { call, steps } => {
                 let (status, color) = match call.status.as_str() {
                     "failed" => ("failed", theme.danger),

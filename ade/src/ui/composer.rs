@@ -458,7 +458,12 @@ impl Composer {
     /// Sends the prompt, or queues it while a turn runs; true when there was one.
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Composer>) -> bool {
         let Some(prompt) = self.take_prompt(window, cx) else { return false };
-        self.session.update(cx, |session, cx| session.send(prompt.text, prompt.attachments, cx));
+        self.session.update(cx, |session, cx| {
+            if session.gate().is_some() {
+                session.push(vec![Event::Decided], cx);
+            }
+            session.send(prompt.text, prompt.attachments, cx);
+        });
         true
     }
 

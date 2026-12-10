@@ -318,6 +318,24 @@ impl Sidebar {
     }
 
     /// Writes `change` to the session's record: through the session when it is open, so its copy stays the one saved.
+    /// The open coordinators `meta` can join as crew, id, title and the mode that caps it: a thread with no parent and
+    /// no children of its own that is no coordinator.
+    fn crews_for(&self, meta: &SessionMeta, cx: &App) -> Vec<(String, String, String)> {
+        let has_children = self.store.borrow().sessions().iter().any(|other| other.parent == meta.id);
+        if !meta.parent.is_empty() || meta.coordinator || has_children {
+            return Vec::new();
+        }
+        let mut crews: Vec<(String, String, String)> = self
+            .open
+            .values()
+            .map(|session| session.read(cx))
+            .filter(|session| session.meta.coordinator && session.meta.id != meta.id)
+            .map(|session| (session.meta.id.clone(), title(&session.meta), session.mode().to_string()))
+            .collect();
+        crews.sort();
+        crews
+    }
+
     fn change(&mut self, id: &str, change: impl FnOnce(&mut SessionMeta), cx: &mut Context<Sidebar>) {
         let stored = self.store.borrow().session(id);
         if let Some(session) = self.open.get(id) {
@@ -523,6 +541,7 @@ impl Sidebar {
         let id = meta.id.clone();
         let sidebar = cx.entity().downgrade();
         let menu_meta = meta.clone();
+        let crews = self.crews_for(&meta, cx);
         let doing = self.state_line(&meta, status);
         let regenerate = self.open.get(&meta.id).cloned();
         let root = self.store.borrow().root.clone();
@@ -554,7 +573,13 @@ impl Sidebar {
             .child(chip)
             .child(div().flex_1().min_w_0().truncate().child(crate::ui::projects::label_of(meta.project(), &root)))
             .child(div().flex_none().child(ago(meta.updated)));
-        let title_line = div().min_w_0().truncate().text_sm().text_color(theme.sidebar_foreground).when(status == Status::Done, |this| this.font_medium()).child(title(&meta));
+        let title_text = div().flex_1().min_w_0().truncate().child(title(&meta));
+        // A coordinator's monogram, in the accent color.
+        let avatar = meta.coordinator.then(|| {
+            let initial = title(&meta).chars().next().unwrap_or('C').to_uppercase().to_string();
+            div().flex_none().size_4().rounded_full().bg(theme.primary).text_color(theme.primary_foreground).text_size(rems(0.5625)).flex().items_center().justify_center().child(initial)
+        });
+        let title_line = h_flex().gap_1p5().min_w_0().text_sm().text_color(theme.sidebar_foreground).when(status == Status::Done, |this| this.font_medium()).children(avatar).child(title_text);
         let state =
             h_flex().gap_1p5().text_xs().text_color(muted).child(glyph(status, cx)).child(div().flex_1().min_w_0().truncate().child(doing)).child(div().flex_none().child(agent_of(&meta).to_string()));
         let attach = meta.id.clone();
@@ -608,6 +633,22 @@ impl Sidebar {
                         let _ = sidebar.update(cx, |_, cx| cx.emit(SidebarEvent::NewChild(id.clone())));
                     })
                 });
+                let coordinator = meta.parent.is_empty().then(|| {
+                    let (sidebar, id, promote) = (sidebar.clone(), meta.id.clone(), !meta.coordinator);
+                    PopupMenuItem::new(if promote { "Make coordinator" } else { "Make a regular thread" }).on_click(move |_, _, cx| {
+                        let _ = sidebar.update(cx, |this, cx| this.change(&id, |meta| meta.coordinator = promote, cx));
+                    })
+                });
+                let joins: Vec<PopupMenuItem> = crews
+                    .iter()
+                    .map(|(coordinator, name, mode)| {
+                        let (sidebar, id, coordinator, mode) = (sidebar.clone(), meta.id.clone(), coordinator.clone(), mode.clone());
+                        PopupMenuItem::new(format!("Move into the crew of {name}")).on_click(move |_, _, cx| {
+                            let (coordinator, mode) = (coordinator.clone(), mode.clone());
+                            let _ = sidebar.update(cx, |this, cx| this.change(&id, |meta| (meta.parent, meta.max_mode) = (coordinator, mode), cx));
+                        })
+                    })
+                    .collect();
                 let unread = {
                     let (sidebar, id) = (sidebar.clone(), meta.id.clone());
                     PopupMenuItem::new("Mark unread").on_click(move |_, _, cx| {
@@ -647,6 +688,8 @@ impl Sidebar {
                 let section = |label, section| (meta.section != section || meta.archived).then(|| item(label, section, false));
                 menu.item(lane)
                     .when_some(child, |menu, item| menu.item(item))
+                    .when_some(coordinator, |menu, item| menu.item(item))
+                    .when(!joins.is_empty(), |menu| joins.into_iter().fold(menu, |menu, item| menu.item(item)))
                     .separator()
                     .when_some(section("Pin", Section::Pinned), |menu, item| menu.item(item))
                     .when_some(section(if meta.section == Section::Pinned { "Unpin" } else { "Move to Active" }, Section::Active), |menu, item| menu.item(item))

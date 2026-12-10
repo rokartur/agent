@@ -286,9 +286,14 @@ pub fn watch(cwd: &str) -> async_channel::Receiver<()> {
     receiver
 }
 
-/// A message another session sends one of ADE's threads with SendMessage or `agent message` (`agent/peers.rs`).
+/// A message another session sends one of ADE's threads with SendMessage or `agent message` (`agent/peers.rs`), or
+/// a coordinator's `agent crew`: `kind` is `message`, `task` or `gate`.
 pub struct PeerMessage {
+    pub kind: String,
     pub to: String,
+    /// A task's name and the tasks it waits on.
+    pub task: String,
+    pub after: Vec<String>,
     pub from: String,
     pub from_cwd: String,
     pub text: String,
@@ -306,9 +311,13 @@ pub fn peer_messages() -> async_channel::Receiver<PeerMessage> {
 
 fn post_message(hook: &Value) -> Result<String, String> {
     let field = |key: &str| hook[key].as_str().unwrap_or_default().to_string();
-    let message = PeerMessage { to: field("to"), from: field("from"), from_cwd: field("from_cwd"), text: field("text") };
+    let after = hook["after"].as_array().into_iter().flatten().filter_map(|task| task.as_str()).map(String::from).collect();
+    let message = PeerMessage { kind: field("kind"), to: field("to"), task: field("task"), after, from: field("from"), from_cwd: field("from_cwd"), text: field("text") };
     if message.to.is_empty() || message.text.trim().is_empty() {
         return Err("an ADE thread takes a message with text only".into());
+    }
+    if message.kind == "task" && message.task.is_empty() {
+        return Err("a task needs a name".into());
     }
     if message.text.chars().count() > MAX_MESSAGE_CHARS {
         return Err("message too large for cross-session delivery".into());
@@ -634,7 +643,7 @@ pub fn read_hooks(stream: impl Read + Write) -> Vec<Transition> {
             break;
         }
         let Ok(hook) = serde_json::from_str::<Value>(&line) else { continue };
-        if hook["kind"] == "message" {
+        if matches!(hook["kind"].as_str(), Some("message" | "task" | "gate")) {
             let reply = post_message(&hook);
             let _ = writeln!(reader.get_mut(), "{}", json!({"ok": reply.is_ok(), "message": reply.unwrap_or_else(|error| error)}));
             continue;

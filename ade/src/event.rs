@@ -183,6 +183,29 @@ pub enum Event {
         #[serde(default)]
         text: String,
     },
+    /// A coordinator's task: a crew session runs `prompt` once each task in `after` has reported.
+    Task {
+        #[serde(default)]
+        name: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        after: Vec<String>,
+        #[serde(default)]
+        prompt: String,
+    },
+    /// The crew session `session` was started for the coordinator's task `task`.
+    Dispatched {
+        #[serde(default)]
+        task: String,
+        #[serde(default)]
+        session: String,
+    },
+    /// A coordinator's decision gate: it needs the user until `Decided`.
+    Gate {
+        #[serde(default)]
+        question: String,
+    },
+    /// The user answered the open gate with a prompt.
+    Decided,
     TurnStart,
     /// `stop_reason` is ACP's, or `aborted` for a turn a crash left open.
     TurnEnd {
@@ -341,6 +364,42 @@ pub fn retire(mut records: Vec<Record>) -> Vec<Record> {
 /// The conversation in `events` as plain text for a new agent session, newest kept: at most `budget` bytes.
 pub fn history<'a>(events: impl IntoIterator<Item = &'a Event>, budget: usize) -> String {
     excerpt("Earlier in this conversation, with another agent session:\n\n", events, budget)
+}
+
+/// The coordinator's tasks to start now, name and prompt: not started yet, each task they wait on reported.
+pub fn ready_tasks(events: &[&Event]) -> Vec<(String, String)> {
+    let mut dispatched: Vec<(&str, &str)> = Vec::new();
+    let mut reported: Vec<&str> = Vec::new();
+    for event in events {
+        match event {
+            Event::Dispatched { task, session } => dispatched.push((task, session)),
+            Event::Report { session, .. } => reported.push(session),
+            _ => {}
+        }
+    }
+    let done = |task: &str| dispatched.iter().any(|(name, session)| *name == task && reported.contains(session));
+    let mut ready = Vec::new();
+    for event in events {
+        if let Event::Task { name, after, prompt } = event
+            && !dispatched.iter().any(|(task, _)| task == name)
+            && after.iter().all(|task| done(task))
+        {
+            ready.push((name.clone(), prompt.clone()));
+        }
+    }
+    ready
+}
+
+/// The question of the decision gate the user has not answered since, if any.
+pub fn open_gate<'a>(events: impl DoubleEndedIterator<Item = &'a Event>) -> Option<&'a str> {
+    for event in events.rev() {
+        match event {
+            Event::Gate { question } => return Some(question),
+            Event::Decided => return None,
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Another thread's conversation, as `@thread:<id>` attaches it to a prompt: at most `budget` bytes, newest kept.

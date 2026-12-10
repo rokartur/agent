@@ -129,7 +129,7 @@ pub fn waiting(store: &Store, open: &[gpui_kit::Entity<Session>], cx: &gpui_kit:
     let mut waiting = Vec::new();
     for meta in store.sessions().into_iter().filter(|meta| !meta.archived) {
         let session = open.iter().map(|session| session.read(cx)).find(|session| session.meta.id == meta.id);
-        if session.is_some_and(|session| session.needs_you().is_some()) {
+        if session.is_some_and(Session::waits_on_user) {
             waiting.push((meta.id, Attention::NeedsYou));
         } else if session.map_or(meta.unread, |session| session.meta.unread) {
             waiting.push((meta.id, Attention::Finished));
@@ -311,7 +311,20 @@ impl Session {
             Some(Event::Question { message, .. }) => return Some(message.clone()),
             _ => {}
         }
+        if let Some(question) = self.gate() {
+            return Some(question.to_string());
+        }
         self.turn.tool().map(String::from)
+    }
+
+    /// The coordinator's decision gate the user has not answered yet.
+    pub fn gate(&self) -> Option<&str> {
+        event::open_gate(self.records.iter().map(|record| &record.event))
+    }
+
+    /// The agent waits on a request, or a coordinator on a decision.
+    pub fn waits_on_user(&self) -> bool {
+        self.needs_you().is_some() || self.gate().is_some()
     }
 
     /// Whether the agent still waits on the permission request or question `request`.
@@ -320,7 +333,7 @@ impl Session {
     }
 
     pub fn status(&self) -> Status {
-        if self.needs_you().is_some() {
+        if self.waits_on_user() {
             Status::NeedsYou
         } else if self.starting() {
             Status::Starting
@@ -848,7 +861,26 @@ impl Session {
             let transcript = event::transcript(&title, id, records.iter().map(|record| &record.event), self.settings().handoff_budget());
             blocks.push(json!({"type": "text", "text": transcript}));
         }
+        if self.meta.coordinator {
+            blocks.insert(0, json!({"type": "text", "text": self.coordinator_prompt()}));
+        }
+        let crew_rules = self.store.borrow().session(&self.meta.parent).filter(|parent| parent.coordinator).map(|parent| self.store.borrow().coordinator_dir(&parent.id).join("CREW.md"));
+        if let Some(rules) = crew_rules.and_then(|path| std::fs::read_to_string(path).ok()).filter(|rules| !rules.trim().is_empty()) {
+            blocks.insert(0, json!({"type": "text", "text": format!("The rules of your coordinator for its crew, CREW.md:\n\n{rules}")}));
+        }
         blocks
+    }
+
+    /// What a coordinator reads each turn: its role, its folder, made when missing, and the commands that run its crew.
+    fn coordinator_prompt(&self) -> String {
+        let (id, dir) = (&self.meta.id, self.store.borrow().coordinator_dir(&self.meta.id));
+        if let Err(error) = coordinator_folder(&dir) {
+            eprintln!("ade: {error}");
+        }
+        format!(
+            "You are a coordinator in ADE, session {id}. You plan the work, hand each piece to a crew session and read the crew's reports; you do not do the work yourself. Your folder is {}: AGENTS.md holds your rules, read it first; CREW.md holds the rules each crew session reads every turn; keep your notes in NOTES.md; each crew report is saved in reports/.\n\nStart a task in a new crew session: `agent crew {id} task <name> [--after <name>]... <prompt>`. A task with --after waits until those tasks have reported.\nAsk the user to decide: `agent crew {id} gate <question>`, then end your turn: the answer is your next prompt.\nEach crew report comes to you as a prompt.",
+            dir.display()
+        )
     }
 
     /// Starts the agent now, so a new session shows its pickers and commands before the first prompt.
@@ -1131,6 +1163,19 @@ pub fn default_command() -> Vec<String> {
 }
 
 /// The prompt as ACP content blocks: the text, then each attachment as an image, an embedded text file, or a link.
+/// Makes a coordinator's folder, keeping the files already there.
+fn coordinator_folder(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir.join("reports")).map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
+    for (file, text) in [("AGENTS.md", "# Coordinator rules\n"), ("CREW.md", ""), ("NOTES.md", "")] {
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(file)) {
+            Ok(mut created) => std::io::Write::write_all(&mut created, text.as_bytes()).map_err(|error| format!("Cannot write {file}: {error}"))?,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(format!("Cannot create {file} in {}: {error}", dir.display())),
+        }
+    }
+    Ok(())
+}
+
 pub fn prompt_blocks(text: &str, attachments: &[String]) -> Vec<Value> {
     let mut blocks = vec![json!({"type": "text", "text": text})];
     for path in attachments {
