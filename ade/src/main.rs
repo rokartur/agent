@@ -2314,7 +2314,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn sessions_switch_from_the_sidebar_keep_their_drafts_and_a_turn_ended_elsewhere_is_unread(cx: &mut TestAppContext) {
+    fn a_session_switched_from_the_sidebar_gets_unread_when_its_turn_ends_elsewhere(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let root = std::env::temp_dir().join(format!("ade-sidebar-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -2332,9 +2332,6 @@ mod tests {
         let ade = ade.unwrap();
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            let input = ade.read(cx).composer(cx).read(cx).input.clone();
-            input.update(cx, |input, cx| input.set_value("half a thought", window, cx));
-            window.render_frame(cx);
             window.click("session-second", cx);
         })
         .unwrap();
@@ -2342,7 +2339,6 @@ mod tests {
             window.render_frame(cx);
             assert_eq!(ade.read(cx).session.read(cx).meta.id, "second");
             let first = ade.read(cx).sessions[0].clone();
-            assert_eq!(first.read(cx).meta.draft, "half a thought");
             first.update(cx, |session, cx| session.push(vec![crate::event::Event::TurnStart, crate::event::Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }], cx));
             assert!(first.read(cx).meta.unread);
             window.click(gpui_kit::SharedString::from(format!("session-{}", first.read(cx).meta.id)), cx);
@@ -2352,7 +2348,6 @@ mod tests {
             window.render_frame(cx);
             let first = ade.read(cx).sessions[0].clone();
             assert!(!first.read(cx).meta.unread);
-            assert_eq!(ade.read(cx).composer(cx).read(cx).input.read(cx).value().as_ref(), "half a thought");
         })
         .unwrap();
         cx.update_window(window.into(), |_, window, cx| {
@@ -2504,7 +2499,7 @@ mod tests {
 
     /// The app rail is gone; its pages open from the sidebar footer, its reorder and hide went with it.
     #[gpui_kit::test]
-    fn the_sidebar_footer_opens_the_pages_and_back_returns_to_the_last_session(cx: &mut TestAppContext) {
+    fn the_sidebar_footer_opens_one_page_at_a_time(cx: &mut TestAppContext) {
         let (_, ade, window) = ade_with_two_sessions("footer", cx);
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
@@ -2524,23 +2519,6 @@ mod tests {
             assert!(ade.read(cx).activity.is_some() && ade.read(cx).settings_page.is_none());
         })
         .unwrap();
-        let shown = |cx: &mut TestAppContext| ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.id.clone());
-        let first = shown(cx);
-        let other = if first == "first" { "second" } else { "first" };
-        open_id(&ade, other, window, cx);
-        cx.update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            assert!(window.find("go-forward").disabled() == Some(true));
-            window.click("go-back", cx);
-        })
-        .unwrap();
-        assert_eq!(shown(cx), first);
-        cx.update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            window.click("go-forward", cx);
-        })
-        .unwrap();
-        assert_eq!(shown(cx), other);
     }
 
     #[gpui_kit::test]

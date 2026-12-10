@@ -69,7 +69,7 @@ mod tests {
     use crate::store::Store;
 
     #[gpui_kit::test]
-    fn hide_saves_the_draft_and_hides_the_session(cx: &mut TestAppContext) {
+    fn hide_saves_the_draft_and_the_next_surface_of_the_session_shows_it(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let root = std::env::temp_dir().join(format!("ade-surface-hide-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -89,5 +89,7 @@ mod tests {
         });
         let id = session.read_with(cx, |session, _| session.meta.id.clone());
         assert_eq!(store.borrow().session(&id).unwrap().draft, "half a thought");
+        let again = cx.add_window(|window, cx| Surface::new(session.clone(), window, cx));
+        again.update(cx, |surface, _, cx| assert_eq!(surface.composer.read(cx).input.read(cx).value().as_ref(), "half a thought")).unwrap();
     }
 }
