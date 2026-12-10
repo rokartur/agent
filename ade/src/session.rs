@@ -543,11 +543,16 @@ impl Session {
         self.records.iter().any(|record| matches!(record.event, Event::User { .. }))
     }
 
-    /// Runs `command` in place of the agent started warm, on `model` when given: it got no prompt, so no agent session
-    /// carries over.
+    /// Runs `command` in place of the agent, on `model` when given. No agent session carries over: after a prompt the
+    /// switch is a handoff, and the next prompt carries the thread's history (mechanic 16).
     pub fn switch_agent(&mut self, command: Vec<String>, model: Option<String>, cx: &mut Context<Session>) {
-        if command == command_of(&self.meta) {
+        if command == command_of(&self.meta) || self.working() {
             return;
+        }
+        if self.prompted() {
+            let (from, to) = (agents::name(&command_of(&self.meta)).to_string(), agents::name(&command).to_string());
+            self.meta.handoff = true;
+            self.push(vec![Event::Handoff { from, to }], cx);
         }
         self.meta.command = command;
         self.wanted_model = model;
@@ -802,13 +807,7 @@ impl Session {
         }
         self.meta.archived = false;
         self.hibernation = None;
-        let mut blocks = prompt_blocks(&text, &attachments);
-        if std::mem::take(&mut self.meta.handoff) {
-            let history = event::history(self.records.iter().map(|record| &record.event), event::HANDOFF_BUDGET);
-            if !history.is_empty() {
-                blocks.insert(0, json!({"type": "text", "text": history}));
-            }
-        }
+        let blocks = self.prompt(&text, &attachments);
         self.push(vec![Event::User { text, attachments }, Event::TurnStart], cx);
         let events = self.events.clone();
         cx.spawn(async move |this, cx| {
@@ -830,6 +829,18 @@ impl Session {
             let _ = events.send(Event::TurnEnd { stop_reason, tokens }).await;
         })
         .detach();
+    }
+
+    /// The prompt's blocks; after a handoff the first carries the history so far, at most the handoff budget.
+    fn prompt(&mut self, text: &str, attachments: &[String]) -> Vec<Value> {
+        let mut blocks = prompt_blocks(text, attachments);
+        if std::mem::take(&mut self.meta.handoff) {
+            let history = event::history(self.records.iter().map(|record| &record.event), self.settings().handoff_budget());
+            if !history.is_empty() {
+                blocks.insert(0, json!({"type": "text", "text": history}));
+            }
+        }
+        blocks
     }
 
     /// Starts the agent now, so a new session shows its pickers and commands before the first prompt.
@@ -1254,6 +1265,36 @@ mod tests {
             event::history(reopened.read_with(cx, |session, _| session.records.clone()).iter().map(|record| &record.event), event::HANDOFF_BUDGET),
             "Earlier in this conversation, with another agent session:\n\nUser: first\n\nAgent: one\n\n"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_handoff_of_a_200000_token_thread_sends_at_most_16000_tokens(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let root = std::env::temp_dir().join(format!("ade-handoff-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = Session::new_meta("/p", vec!["/nonexistent/agent".into()]);
+        let (mut log, _) = store.borrow().open_session(&meta.id).unwrap();
+        // 100 turns of 2,000 bytes: 200,000 tokens at 1 token per byte.
+        let events = (0..100).flat_map(|i| [Event::User { text: format!("prompt {i}"), attachments: Vec::new() }, Event::AgentText { text: "x".repeat(2_000 - 10) }]);
+        let records: Vec<Record> = (0..).zip(events).map(|(seq, event)| Record { seq, at: 0, event }).collect();
+        assert!(records.iter().map(|record| serde_json::to_string(&record.event).unwrap().len()).sum::<usize>() >= 200_000);
+        log.append(&records).unwrap();
+        drop(log);
+        let session = cx.new(|cx| Session::open(store.clone(), meta, cx).unwrap());
+
+        session.update(cx, |session, cx| session.switch_agent(vec!["/nonexistent/other".into()], None, cx));
+        session.read_with(cx, |session, _| {
+            assert!(session.meta.handoff);
+            assert!(matches!(&session.records.last().unwrap().event, Event::Handoff { to, .. } if to == "other"));
+        });
+        let blocks = session.update(cx, |session, _| session.prompt("go on", &[]));
+        let history = blocks[0]["text"].as_str().unwrap();
+        assert!(history.len() <= 16_000 && history.len() > 16_000 - 2_100, "{} bytes", history.len());
+        assert!(history.contains("prompt 99") && !history.contains("prompt 0\n"), "the newest turns are kept");
+        assert_eq!(blocks[1]["text"], "go on");
+        assert!(!session.read_with(cx, |session, _| session.meta.handoff), "only the next prompt carries it");
+        assert_eq!(session.update(cx, |session, _| session.prompt("again", &[])).len(), 1);
     }
 
     #[gpui_kit::test]

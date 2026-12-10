@@ -431,6 +431,7 @@ impl ThreadView {
                 }
             }
             Event::Rewind { .. } => self.push(Row::Divider { text: "Rewound the conversation".into() }, cx),
+            Event::Handoff { from, to } => self.push(Row::Divider { text: format!("Handed off from {from} to {to}").into() }, cx),
             Event::Report { session, title, text } => {
                 let markdown = cx.new(|cx| TextViewState::markdown(&text, cx).selectable(true));
                 self.push(Row::Report { session, title: title.into(), markdown, source: text }, cx);

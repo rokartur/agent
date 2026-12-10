@@ -194,6 +194,9 @@ pub struct Settings {
     /// Mechanic 7: a done session that is not shown releases its agent after this long, 1 to 1440.
     #[serde(default = "default_hibernate_minutes")]
     pub hibernate_minutes: u64,
+    /// Mechanic 16: the history in tokens a new agent session gets after a rewind, fork or switch of agent, 1,024 to 64,000.
+    #[serde(default = "default_handoff_tokens")]
+    pub handoff_tokens: u64,
     /// Enter sends and shift-enter breaks the line; when false, `mod+enter` sends and Enter breaks the line.
     #[serde(default = "default_true")]
     pub enter_sends: bool,
@@ -284,6 +287,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_handoff_tokens() -> u64 {
+    crate::event::HANDOFF_BUDGET as u64
+}
+
 fn default_hibernate_minutes() -> u64 {
     30
 }
@@ -295,6 +302,11 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The handoff budget in bytes: 1 token per UTF-8 byte without a tokenizer.
+    pub fn handoff_budget(&self) -> usize {
+        self.handoff_tokens.clamp(1_024, 64_000) as usize
+    }
+
     pub fn hibernate_after(&self) -> std::time::Duration {
         std::time::Duration::from_secs(self.hibernate_minutes.clamp(1, 1440) * 60)
     }

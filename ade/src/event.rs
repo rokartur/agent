@@ -167,6 +167,13 @@ pub enum Event {
         #[serde(default)]
         from: u64,
     },
+    /// Mechanic 16: the session switched to another agent mid-thread; the next prompt carries the history.
+    Handoff {
+        #[serde(default)]
+        from: String,
+        #[serde(default)]
+        to: String,
+    },
     /// A child session's final reply, in its parent's log.
     Report {
         #[serde(default)]

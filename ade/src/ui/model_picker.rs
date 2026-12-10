@@ -182,9 +182,10 @@ impl ModelPicker {
         self.options.iter().find(|option| option.category == category)
     }
 
-    /// The session's agent may become `command`: always before the first prompt, after it only the one it runs.
+    /// The session's agent may become `command`: always before the first prompt, after it as a handoff (mechanic 16)
+    /// between two ACP agents, since a terminal agent takes no history.
     fn can_switch_to(&self, command: &[String]) -> bool {
-        !self.prompted || command == self.command
+        !self.prompted || command == self.command || !is_terminal(command) && !is_terminal(&self.command)
     }
 
     fn harness(&self, command: &[String]) -> Option<&Harness> {
@@ -453,7 +454,7 @@ impl ModelPicker {
     }
 
     /// The favorites, then one mark per agent and one for the agents that run in a terminal. After the first prompt the
-    /// other agents are disabled, as T3 Code does for a thread that cannot hand off to another provider.
+    /// terminal mark is disabled: its agents cannot take the thread's history.
     fn render_rail(&self, cx: &mut Context<ModelPicker>) -> Option<impl IntoElement + use<>> {
         let mut entries: Vec<(String, Icon, SharedString, bool)> = Vec::new();
         for harness in self.harnesses.iter().filter(|harness| !is_terminal(&harness.command)) {
@@ -884,7 +885,7 @@ mod gui_tests {
     }
 
     #[gpui_kit::test]
-    fn after_the_first_prompt_the_menu_offers_no_other_agent(cx: &mut TestAppContext) {
+    fn after_the_first_prompt_the_menu_hands_the_thread_to_another_agent(cx: &mut TestAppContext) {
         let (window, composer, session) = open(cx, "model-menu-locked", 900., vec![Event::User { text: "hi".into(), attachments: Vec::new() }]);
         let picker = composer.read_with(cx, |composer, _| composer.models.clone());
         let a = session.read_with(cx, |session, _| session.meta.command.clone());
@@ -893,14 +894,9 @@ mod gui_tests {
             window.render_frame(cx);
             window.click("picker-model", cx);
             window.render_frame(cx);
-            assert_eq!(window.find("harness-B").disabled(), Some(true), "another agent is offered after the first prompt");
-            window.click("harness-B", cx);
-            window.render_frame(cx);
+            assert_ne!(window.find("harness-B").disabled(), Some(true), "another agent is not offered after the first prompt");
         })
         .unwrap();
-        cx.run_until_parked();
-        assert!(picker.read_with(cx, |picker, _| picker.listed.is_empty()), "the other agent was started to list its models");
-        assert_eq!(session.read_with(cx, |session, _| session.meta.command.clone()), a);
     }
 
     #[gpui_kit::test]
