@@ -136,6 +136,18 @@ pub enum Row {
         markdown: Entity<TextViewState>,
         source: String,
     },
+    /// What started a turn or was kept for the next prompt: a watch's event or a schedule.
+    Trigger {
+        kind: String,
+        text: SharedString,
+        context: bool,
+    },
+    /// The agent asks to link the session to a pull request or an issue; `answer` once the user picked.
+    LinkRequest {
+        kind: String,
+        number: u64,
+        answer: Option<bool>,
+    },
     /// A coordinator's decision gate.
     Gate {
         markdown: Entity<TextViewState>,
@@ -449,6 +461,16 @@ impl ThreadView {
                 let markdown = cx.new(|cx| TextViewState::markdown(&text, cx).selectable(true));
                 self.push(Row::Report { session, title: title.into(), markdown, source: text }, cx);
             }
+            Event::Woke { kind, text, context } => self.push(Row::Trigger { kind, text: text.into(), context }, cx),
+            Event::LinkRequest { kind, number } => self.push(Row::LinkRequest { kind, number, answer: None }, cx),
+            Event::LinkAnswered { kind, number, linked } => {
+                let ix = self.rows.iter().rposition(|row| matches!(row, Row::LinkRequest { kind: asked, number: n, .. } if *asked == kind && *n == number));
+                let Some(ix) = ix else { return };
+                if let Row::LinkRequest { answer, .. } = &mut self.rows[ix] {
+                    *answer = Some(linked);
+                }
+                self.remeasure(ix, cx);
+            }
             Event::Commands { .. } | Event::Title { .. } | Event::Started { .. } | Event::Wrote { .. } => {}
         }
     }
@@ -720,7 +742,7 @@ impl ThreadView {
     /// The text of row `ix` that find searches.
     fn row_text(&self, ix: usize) -> String {
         match &self.rows[ix] {
-            Row::User { text, .. } | Row::Divider { text } | Row::Note { text } | Row::Banner { text, .. } => text.to_string(),
+            Row::User { text, .. } | Row::Divider { text } | Row::Note { text } | Row::Banner { text, .. } | Row::Trigger { text, .. } => text.to_string(),
             Row::Text { source, .. } => source.clone(),
             Row::Thought { text, .. } => text.clone(),
             Row::Tools { calls, .. } => calls.iter().map(|call| call.title.as_str()).collect::<Vec<_>>().join("\n"),
@@ -728,7 +750,7 @@ impl ThreadView {
             Row::Report { source, .. } | Row::Gate { source, .. } => source.clone(),
             Row::Plan { entries } => entries.iter().map(|entry| entry.content.as_str()).collect::<Vec<_>>().join("\n"),
             Row::Permission { title, .. } => title.to_string(),
-            Row::Question { .. } | Row::Image { .. } | Row::Footer { .. } => String::new(),
+            Row::Question { .. } | Row::Image { .. } | Row::Footer { .. } | Row::LinkRequest { .. } => String::new(),
         }
     }
 
@@ -982,6 +1004,40 @@ impl ThreadView {
                     )
                     .child(TextView::new(markdown))
                     .into_any_element()
+            }
+            Row::Trigger { kind, text, context } => {
+                let (icon, lead) = match (kind.as_str(), context) {
+                    ("schedule", _) => (IconName::Calendar, "Started by a schedule".to_string()),
+                    (_, true) => (IconName::Inbox, format!("Kept for the next prompt ({kind})")),
+                    _ => (IconName::Bell, format!("Woke on {kind}")),
+                };
+                h_flex()
+                    .gap_2()
+                    .text_size(TEXT)
+                    .text_color(theme.muted_foreground)
+                    .child(Icon::new(icon).size_4())
+                    .child(div().flex_none().font_medium().child(lead))
+                    .child(div().min_w_0().truncate().child(text.clone()))
+                    .into_any_element()
+            }
+            Row::LinkRequest { kind, number, answer } => {
+                let noun = if kind == "pr" { "pull request" } else { "issue" };
+                let label = format!("The agent asks to link {noun} #{number} to this session");
+                let row = h_flex().gap_2().text_size(TEXT).child(Icon::new(IconName::Github).size_4().text_color(theme.muted_foreground)).child(div().flex_1().min_w_0().child(label));
+                let row = match answer {
+                    Some(true) => row.child(div().text_color(theme.muted_foreground).child("Linked")),
+                    Some(false) => row.child(div().text_color(theme.muted_foreground).child("Dismissed")),
+                    None => {
+                        let answer = |linked: bool| {
+                            let kind = kind.clone();
+                            let number = *number;
+                            window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.session.update(cx, |session, cx| session.answer_link(&kind, number, linked, cx)))
+                        };
+                        row.child(arc::button(("link-request", ix), Variant::Secondary, "Link").on_click(answer(true)))
+                            .child(arc::button(("dismiss-link-request", ix), Variant::Ghost, "Dismiss").on_click(answer(false)))
+                    }
+                };
+                arc::card(cx).p_3().child(row).into_any_element()
             }
             Row::Gate { markdown, .. } => arc::card(cx)
                 .gap_2()
@@ -1257,16 +1313,41 @@ impl ThreadView {
             .collect()
     }
 
-    /// The bar of running subagents over the bottom of the thread, just above the composer; a chip opens its timeline.
-    fn render_subagent_bar(&self, cx: &mut Context<ThreadView>) -> Option<impl IntoElement + use<>> {
-        let running = self.running_subagents();
-        if running.is_empty() {
+    /// The activity bar over the bottom of the thread, just above the composer: what still runs for the session, each
+    /// with a stop button. A subagent's chip opens its timeline; it stops with the turn.
+    fn render_activity_bar(&self, cx: &mut Context<ThreadView>) -> Option<impl IntoElement + use<>> {
+        let session = self.session.read(cx);
+        let mut chips: Vec<AnyElement> = Vec::new();
+        for (j, (id, title)) in self.running_subagents().into_iter().enumerate() {
+            chips.push(arc::button(("subagent-chip", j), Variant::Secondary, title).on_click(cx.listener(move |_, _, _, cx| cx.emit(ThreadEvent::OpenSubagent(id.clone())))).into_any_element());
+        }
+        if let Some(wake) = &session.meta.wake {
+            let stop = cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.stop_watch(cx)));
+            chips.push(stoppable("watch-chip".into(), wake.status(), "the watch".into(), stop));
+        }
+        let commands = crate::terminal::in_dir(&session.meta.cwd).into_iter().filter(|terminal| terminal.name.starts_with("acp-") && terminal.exit_status().is_none());
+        for (j, terminal) in commands.enumerate() {
+            let title = terminal.title();
+            chips.push(stoppable(("command-chip", j).into(), title.clone(), title, move |_, _, _| terminal.kill()));
+        }
+        let store = session.store();
+        let timers: Vec<(String, String)> =
+            store.borrow().schedules().iter().filter(|schedule| schedule.enabled && schedule.session == session.meta.id).map(|schedule| (schedule.id.clone(), schedule.name.clone())).collect();
+        for (j, (id, name)) in timers.into_iter().enumerate() {
+            let store = store.clone();
+            let stop = cx.listener(move |_, _, _, cx| {
+                let mut schedules = store.borrow().schedules().to_vec();
+                schedules.iter_mut().filter(|schedule| schedule.id == id).for_each(|schedule| schedule.enabled = false);
+                if let Err(error) = store.borrow_mut().save_schedules(schedules) {
+                    eprintln!("ade: {error}");
+                }
+                cx.notify();
+            });
+            chips.push(stoppable(("timer-chip", j).into(), format!("Schedule: {name}"), format!("schedule {name}"), stop));
+        }
+        if chips.is_empty() {
             return None;
         }
-        let chips = running
-            .into_iter()
-            .enumerate()
-            .map(|(j, (id, title))| arc::button(("subagent-chip", j), Variant::Secondary, title).on_click(cx.listener(move |_, _, _, cx| cx.emit(ThreadEvent::OpenSubagent(id.clone())))));
         Some(h_flex().absolute().bottom_2().left_0().right_0().justify_center().gap_1().flex_wrap().children(chips))
     }
 
@@ -1307,7 +1388,7 @@ impl Render for ThreadView {
         let minimap = self.render_minimap(cx);
         let missing = self.missing.then(|| self.render_missing(cx));
         let setup = self.render_setup(cx);
-        let subagents = self.render_subagent_bar(cx);
+        let subagents = self.render_activity_bar(cx);
         let ring = arc::focus_ring(self.focus.is_focused(window), window, cx);
         div()
             .relative()
@@ -1752,6 +1833,12 @@ impl Render for TurnFooter {
             .children(self.cost.filter(|cost| *cost >= 0.0005).map(|cost| format!("${cost:.3}")))
             .when(self.compacted, |this| this.child("compacted"))
     }
+}
+
+/// An activity bar chip: what runs, and its stop button.
+fn stoppable(id: ElementId, label: String, name: String, stop: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
+    let button = arc::icon_button(SharedString::from(format!("stop-{id}")), Variant::Ghost, IconName::Close, format!("Stop {name}")).on_click(stop);
+    h_flex().gap_0p5().child(arc::button(id, Variant::Secondary, label)).child(button).into_any_element()
 }
 
 fn seconds(ms: u64) -> String {

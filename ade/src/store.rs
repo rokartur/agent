@@ -155,6 +155,19 @@ pub struct SessionMeta {
     /// A coordinator: it starts crew sessions, its children, and keeps its files in `Store::coordinator_dir`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub coordinator: bool,
+    /// The pull request the session sleeps on; None when it waits on nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake: Option<crate::wake::Wake>,
+    /// When the session last pushed its branch: of the sessions watching one branch, the last to push gets its events.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pushed: u64,
+    /// The pull requests and issues linked to the session, each `pr` or `issue` and its number.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<(String, u64)>,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 impl SessionMeta {
@@ -230,6 +243,20 @@ pub struct Settings {
     /// Sidebar filters saved as views.
     #[serde(default)]
     pub views: Vec<Filter>,
+    /// What a session waiting on its pull request does with each kind of event.
+    #[serde(default)]
+    pub wake: crate::wake::Reactions,
+    /// A sidebar row with a pull request shows it as a card under the title, or stays one row.
+    #[serde(default)]
+    pub sidebar_card: CardStyle,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardStyle {
+    #[default]
+    Row,
+    PullRequest,
 }
 
 /// The sidebar's filter chips; `None` lets every session through.
@@ -513,7 +540,7 @@ struct Layout {
 enum IndexRecord {
     Project(Project),
     Layout(Box<Layout>),
-    Session(SessionMeta),
+    Session(Box<SessionMeta>),
 }
 
 pub struct Store {
@@ -533,6 +560,7 @@ pub struct Store {
     caffeinate: Option<Child>,
     /// The peer card listing the threads, `~/.agents/peers/<pid>.json`, and the socket that takes their messages.
     peer_card: Option<(PathBuf, PathBuf)>,
+    schedules: Vec<crate::wake::Schedule>,
 }
 
 impl Store {
@@ -545,8 +573,8 @@ impl Store {
         for record in records {
             match record {
                 IndexRecord::Session(record) => match sessions.iter_mut().find(|session| session.id == record.id) {
-                    Some(session) => *session = record,
-                    None => sessions.push(record),
+                    Some(session) => *session = *record,
+                    None => sessions.push(*record),
                 },
                 IndexRecord::Project(record) => match projects.iter_mut().find(|project| project.path == record.path) {
                     Some(project) => *project = record,
@@ -561,7 +589,8 @@ impl Store {
         if drop_m2_defaults(&mut user) {
             write_json(&path, &user)?;
         }
-        Ok(Store { root: root.to_path_buf(), user, index, sessions, projects, layout, written, reported: RefCell::default(), running: HashSet::new(), caffeinate: None, peer_card: None })
+        let schedules = crate::wake::load(root)?;
+        Ok(Store { root: root.to_path_buf(), user, index, sessions, projects, layout, written, reported: RefCell::default(), running: HashSet::new(), caffeinate: None, peer_card: None, schedules })
     }
 
     /// The settings in effect for `project`, or for the device when None. A broken `agent.json` or project override
@@ -813,6 +842,22 @@ impl Store {
 
     pub fn blobs(&self) -> PathBuf {
         self.root.join("blobs")
+    }
+
+    pub fn schedules(&self) -> &[crate::wake::Schedule] {
+        &self.schedules
+    }
+
+    /// Replaces the schedules and writes `schedules.json`.
+    pub fn save_schedules(&mut self, schedules: Vec<crate::wake::Schedule>) -> Result<(), String> {
+        crate::wake::save(&self.root, &schedules)?;
+        self.schedules = schedules;
+        Ok(())
+    }
+
+    /// The schedules due at `now`, marked as run and written before any of them starts (mechanic 20).
+    pub fn take_due(&mut self, now: u64) -> Result<Vec<crate::wake::Schedule>, String> {
+        crate::wake::take_due(&self.root, &mut self.schedules, now)
     }
 }
 

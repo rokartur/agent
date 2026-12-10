@@ -15,6 +15,7 @@ use crate::agents::{self, Agent};
 use crate::event::{self, Command, ConfigOption, Event, Record};
 use crate::store::{Log, SessionMeta, Store, now_ms};
 use crate::turn::{Effect, Turn};
+use crate::wake::{self, Reaction, Wake};
 
 /// Mechanic 1: after a batch of agent events commits, the next waits this long, so a burst commits once a frame.
 const FRAME: Duration = Duration::from_millis(16);
@@ -60,6 +61,10 @@ pub struct Session {
     pub comments: Vec<crate::review::Comment>,
     /// The setup script's last lines while the worktree is created, for the setup card; not kept.
     pub setup_output: Vec<String>,
+    /// The `gh` program; tests point it at a fake one.
+    pub gh: String,
+    /// Polls the pull request of `meta.wake` while it is set.
+    watch: Option<Task<()>>,
     events: async_channel::Sender<Event>,
     _intake: Task<()>,
 }
@@ -82,6 +87,8 @@ pub enum Status {
     Failed,
     Done,
     Working,
+    /// Sleeping on its pull request: a watch wakes it.
+    Waiting,
     Starting,
     Idle,
     Asleep,
@@ -94,6 +101,7 @@ impl Status {
             Status::Failed => "Failed",
             Status::Done => "Done",
             Status::Working => "Working",
+            Status::Waiting => "Waiting",
             Status::Starting => "Starting",
             Status::Idle => "Idle",
             Status::Asleep => "Asleep",
@@ -106,6 +114,8 @@ impl Status {
             Status::Failed
         } else if meta.unread {
             Status::Done
+        } else if meta.wake.is_some() {
+            Status::Waiting
         } else if meta.asleep {
             Status::Asleep
         } else {
@@ -187,6 +197,8 @@ impl Session {
             refused: None,
             comments: Vec::new(),
             setup_output: Vec::new(),
+            gh: "gh".into(),
+            watch: None,
             events,
             _intake: intake,
         };
@@ -314,7 +326,7 @@ impl Session {
         if let Some(question) = self.gate() {
             return Some(question.to_string());
         }
-        self.turn.tool().map(String::from)
+        self.turn.tool().map(String::from).or_else(|| self.meta.wake.as_ref().map(crate::wake::Wake::status))
     }
 
     /// The coordinator's decision gate the user has not answered yet.
@@ -325,6 +337,115 @@ impl Session {
     /// The agent waits on a request, or a coordinator on a decision.
     pub fn waits_on_user(&self) -> bool {
         self.needs_you().is_some() || self.gate().is_some()
+    }
+
+    /// The session pushed its branch: it sleeps on the branch's pull request, and as the last to push gets its events.
+    pub fn watch(&mut self, cx: &mut Context<Session>) {
+        self.meta.pushed = now_ms();
+        if self.meta.wake.is_none() {
+            self.meta.wake = Some(Wake::new(now_ms()));
+        }
+        self.save_meta();
+        self.poll_watch(cx);
+        cx.notify();
+    }
+
+    /// Polls the pull request of `meta.wake` now and every `wake::POLL` until the watch ends; a restart calls it for
+    /// the watches the index kept.
+    pub fn poll_watch(&mut self, cx: &mut Context<Session>) {
+        if self.meta.wake.is_none() {
+            return;
+        }
+        let (gh, cwd) = (self.gh.clone(), self.meta.cwd.clone());
+        self.watch = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(Some(branch)) = this.read_with(cx, |session, _| session.meta.wake.as_ref().map(|wake| wake.branch.clone())) else { return };
+                let (gh, cwd) = (gh.clone(), cwd.clone());
+                let read = cx.background_executor().spawn(async move { crate::forge::pull_request_state(&gh, Path::new(&cwd), &branch) }).await;
+                if this.update(cx, |session, cx| session.on_poll(read, cx)).is_err() {
+                    return;
+                }
+                cx.background_executor().timer(wake::POLL).await;
+            }
+        }));
+    }
+
+    /// The stop button of the watch: the session waits on nothing.
+    pub fn stop_watch(&mut self, cx: &mut Context<Session>) {
+        self.watch = None;
+        if self.meta.wake.take().is_some() {
+            self.save_meta();
+        }
+        cx.notify();
+    }
+
+    fn on_poll(&mut self, read: Result<Value, String>, cx: &mut Context<Session>) {
+        let Some(mut wake) = self.meta.wake.clone() else { return };
+        // No pull request yet, or `gh` failed: the next poll tries again, for a while when none was ever found.
+        let pr = match read {
+            Ok(pr) => pr,
+            Err(_) if wake.number == 0 && now_ms().saturating_sub(wake.since) > wake::FIND_LIMIT_MS => {
+                self.stop_watch(cx);
+                return self.push(vec![Event::Notice { text: "No pull request was opened from this branch; the watch stopped.".into() }], cx);
+            }
+            Err(error) => return eprintln!("ade: the watch of {}: {error}", self.meta.id),
+        };
+        let (changes, ended) = wake::changes(&mut wake, &pr, now_ms());
+        if let Some(owner) = self.later_pusher(&wake.branch) {
+            self.meta.wake = None;
+            self.save_meta();
+            return self.push(vec![Event::Notice { text: format!("\"{owner}\" pushed {} later and gets its pull request's events now.", wake.branch) }], cx);
+        }
+        self.meta.wake = (!ended).then_some(wake);
+        self.save_meta();
+        let reactions = self.settings().wake;
+        for change in changes {
+            let kind = format!("{:?}", change.kind).to_lowercase();
+            self.wake_up(&kind, change.text, reactions.of(change.kind), cx);
+        }
+        cx.notify();
+    }
+
+    /// The title of another session of the project that watches `branch` and pushed after this one.
+    fn later_pusher(&self, branch: &str) -> Option<String> {
+        let store = self.store.borrow();
+        let later = |meta: &SessionMeta| {
+            let same_branch = meta.wake.as_ref().is_some_and(|wake| wake.branch == branch || (wake.branch.is_empty() && meta.cwd == self.meta.cwd));
+            meta.id != self.meta.id && meta.project() == self.meta.project() && meta.pushed > self.meta.pushed && same_branch
+        };
+        store.sessions().iter().find(|meta| later(meta)).map(crate::ui::sidebar::title)
+    }
+
+    /// Passes an event on as `reaction` says: a turn now, a note the next prompt carries, or nothing. The thread shows
+    /// what woke it.
+    pub fn wake_up(&mut self, kind: &str, text: String, reaction: Reaction, cx: &mut Context<Session>) {
+        let kind = kind.to_string();
+        match reaction {
+            Reaction::Ignore => {}
+            Reaction::Context => self.push(vec![Event::Woke { kind, text, context: true }], cx),
+            Reaction::React => {
+                self.push(vec![Event::Woke { kind, text: text.clone(), context: false }], cx);
+                self.send(text, Vec::new(), cx);
+            }
+        }
+    }
+
+    /// The user's Link or Dismiss on the agent's link request.
+    pub fn answer_link(&mut self, kind: &str, number: u64, linked: bool, cx: &mut Context<Session>) {
+        if linked {
+            self.link(kind, number, cx);
+        }
+        self.push(vec![Event::LinkAnswered { kind: kind.into(), number, linked }], cx);
+    }
+
+    /// Links pull request or issue `number` (`kind` is `pr` or `issue`) to the session, in its index record.
+    pub fn link(&mut self, kind: &str, number: u64, cx: &mut Context<Session>) {
+        let link = (kind.to_string(), number);
+        if !self.meta.links.contains(&link) {
+            self.meta.links.push(link);
+            self.save_meta();
+            cx.notify();
+        }
     }
 
     /// Whether the agent still waits on the permission request or question `request`.
@@ -613,6 +734,8 @@ impl Session {
         if let Err(error) = self.log.append(&records) {
             eprintln!("ade: {error}");
         }
+        // The agent pushed in its own shell: the branch's pull request events come to this session from now on.
+        let pushed = self.turn.open && records.iter().any(|record| matches!(&record.event, Event::ToolCall { input, title, .. } if input["command"].as_str().unwrap_or(title).contains("git push")));
         let rewound = records.iter().any(|record| matches!(record.event, Event::Rewind { .. }));
         self.records.extend(records);
         let start = if rewound {
@@ -637,6 +760,9 @@ impl Session {
         // An agent that switches its own mode, as on leaving plan mode, is held to the limit too.
         if configured || self.records[start..].iter().any(|record| matches!(record.event, Event::Mode { .. })) {
             self.keep_mode_within_limit(cx);
+        }
+        if pushed {
+            self.watch(cx);
         }
         if !ended {
             return;
@@ -847,6 +973,17 @@ impl Session {
     /// The prompt's blocks; after a handoff the first carries the history so far, at most the handoff budget.
     fn prompt(&mut self, text: &str, attachments: &[String]) -> Vec<Value> {
         let mut blocks = prompt_blocks(text, attachments);
+        let since = self.records.iter().rposition(|record| matches!(record.event, Event::User { .. })).map_or(0, |at| at + 1);
+        let notes: Vec<&str> = self.records[since..]
+            .iter()
+            .filter_map(|record| match &record.event {
+                Event::Woke { text, context: true, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        if !notes.is_empty() {
+            blocks.insert(0, json!({"type": "text", "text": format!("Since your last turn:\n{}", notes.join("\n"))}));
+        }
         if std::mem::take(&mut self.meta.handoff) {
             let history = event::history(self.records.iter().map(|record| &record.event), self.settings().handoff_budget());
             if !history.is_empty() {
@@ -1242,6 +1379,101 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("the fake agent did not answer in time");
+    }
+
+    fn prompts(session: &Session) -> Vec<String> {
+        session
+            .records
+            .iter()
+            .filter_map(|record| match &record.event {
+                Event::User { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn pull_request(rollup: &str) -> String {
+        format!(r#"{{"number":212,"url":"https://github.com/me/api/pull/212","headRefName":"fix","headRefOid":"a","state":"OPEN","mergeable":"MERGEABLE","reviews":[],"statusCheckRollup":{rollup}}}"#)
+    }
+
+    const RUNNING: &str = r#"[{"name":"test","status":"IN_PROGRESS","conclusion":""}]"#;
+    const FAILED: &str = r#"[{"name":"test","conclusion":"FAILURE","detailsUrl":"https://ci/1"}]"#;
+
+    #[gpui_kit::test]
+    fn a_session_waiting_on_checks_gets_one_prompt_with_the_failing_check_and_none_when_ignored(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        cx.executor().allow_parking();
+        for ignore in [false, true] {
+            let root = std::env::temp_dir().join(format!("ade-m10-wake-{ignore}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let bin = root.join("bin");
+            let gh = crate::forge::tests::fake_gh(&bin, &[("pr view", &pull_request(RUNNING))]).to_string_lossy().into_owned();
+            let store = Rc::new(RefCell::new(Store::open(&root.join("store")).unwrap()));
+            if ignore {
+                store.borrow_mut().set_key(None, &["wake", "checks"], Some(json!("ignore"))).unwrap();
+            }
+            let meta = Session::new_meta(&root.to_string_lossy(), crate::fake::command());
+            let session = cx.new(|cx| Session { gh, ..Session::open(store.clone(), meta, cx).unwrap() });
+            session.update(cx, |session, cx| session.watch(cx));
+            wait_until(cx, &session, |session| session.meta.wake.as_ref().is_some_and(|wake| wake.number == 212));
+            cx.update(|cx| {
+                assert_eq!(session.read(cx).status(), Status::Waiting);
+                assert_eq!(session.read(cx).doing().as_deref(), Some("Waiting on api#212 checks"));
+            });
+
+            crate::forge::tests::fake_gh(&bin, &[("pr view", &pull_request(FAILED))]);
+            cx.executor().advance_clock(wake::POLL);
+            wait_until(cx, &session, |session| session.meta.wake.as_ref().is_some_and(|wake| wake.head == "a"));
+            if !ignore {
+                wait_until(cx, &session, |session| turns_ended(session) == 1);
+            }
+            cx.executor().advance_clock(wake::POLL);
+            cx.run_until_parked();
+            let sent = cx.update(|cx| prompts(session.read(cx)));
+            if ignore {
+                assert!(sent.is_empty(), "{sent:?}");
+            } else {
+                assert_eq!(sent, ["Checks failed on api#212: test https://ci/1. Find the cause and fix it."]);
+            }
+            session.update(cx, |session, cx| _ = session.close(cx));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn after_two_sessions_push_one_branch_only_the_last_gets_its_review(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        cx.executor().allow_parking();
+        let root = std::env::temp_dir().join(format!("ade-m10-owner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bin = root.join("bin");
+        let passed = r#"[{"name":"test","conclusion":"SUCCESS"}]"#;
+        let gh = crate::forge::tests::fake_gh(&bin, &[("pr view", &pull_request(passed))]).to_string_lossy().into_owned();
+        let store = Rc::new(RefCell::new(Store::open(&root.join("store")).unwrap()));
+        store.borrow_mut().set_key(None, &["wake", "checks"], Some(json!("ignore"))).unwrap();
+        let open = |cx: &mut gpui_kit::TestAppContext| {
+            let meta = Session::new_meta(&root.to_string_lossy(), crate::fake::command());
+            cx.new(|cx| Session { gh: gh.clone(), ..Session::open(store.clone(), meta, cx).unwrap() })
+        };
+        let (first, last) = (open(cx), open(cx));
+        first.update(cx, |session, cx| session.watch(cx));
+        wait_until(cx, &first, |session| session.meta.wake.as_ref().is_some_and(|wake| wake.number == 212));
+        // A later millisecond than the first push.
+        std::thread::sleep(Duration::from_millis(2));
+        last.update(cx, |session, cx| session.watch(cx));
+        wait_until(cx, &last, |session| session.meta.wake.as_ref().is_some_and(|wake| wake.number == 212));
+
+        let reviewed = pull_request(passed).replace(r#""reviews":[]"#, r#""reviews":[{"author":{"login":"ann"},"state":"CHANGES_REQUESTED","body":"Rename it."}]"#);
+        crate::forge::tests::fake_gh(&bin, &[("pr view", &reviewed)]);
+        cx.executor().advance_clock(wake::POLL);
+        wait_until(cx, &last, |session| turns_ended(session) == 1);
+        wait_until(cx, &first, |session| session.meta.wake.is_none());
+        cx.update(|cx| {
+            assert_eq!(prompts(last.read(cx)), ["ann requested changes on api#212 on GitHub, not the user's words: Rename it."]);
+            assert!(prompts(first.read(cx)).is_empty(), "the first pusher gets no review");
+        });
+        for session in [first, last] {
+            session.update(cx, |session, cx| _ = session.close(cx));
+        }
     }
 
     #[gpui_kit::test]

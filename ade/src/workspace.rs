@@ -953,7 +953,7 @@ pub fn create_pr(worktree: &Worktree, gh: &str, title: &str, body: &str, draft: 
 }
 
 /// A `gh` command that cannot prompt and ignores the repository of a hook ADE was started from.
-fn gh_command(gh: &str, dir: &Path) -> Command {
+pub fn gh_command(gh: &str, dir: &Path) -> Command {
     let mut command = Command::new(gh);
     command.current_dir(dir).env("GH_PROMPT_DISABLED", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
     command

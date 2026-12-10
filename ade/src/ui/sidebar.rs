@@ -19,7 +19,7 @@ use gpui_kit::*;
 
 use crate::event::Event;
 use crate::session::{Session, Status};
-use crate::store::{Filter, Section, SessionMeta, Settings, Store, now_ms};
+use crate::store::{CardStyle, Filter, Section, SessionMeta, Settings, Store, now_ms};
 use crate::ui::arc::{self, Variant};
 
 actions!(sidebar, [SelectPrevious, SelectNext, OpenSelected, OpenSelectedInLane]);
@@ -42,8 +42,14 @@ pub enum SidebarEvent {
 }
 
 /// The status chip's choices and the statuses each lets through.
-const STATUSES: &[(&str, &[Status])] =
-    &[("Needs you", &[Status::NeedsYou]), ("Working", &[Status::Working, Status::Starting]), ("Done", &[Status::Done]), ("Failed", &[Status::Failed]), ("Idle", &[Status::Idle, Status::Asleep])];
+const STATUSES: &[(&str, &[Status])] = &[
+    ("Needs you", &[Status::NeedsYou]),
+    ("Working", &[Status::Working, Status::Starting]),
+    ("Waiting", &[Status::Waiting]),
+    ("Done", &[Status::Done]),
+    ("Failed", &[Status::Failed]),
+    ("Idle", &[Status::Idle, Status::Asleep]),
+];
 
 /// What a row's hover card adds to the index record, read when the card opens.
 #[derive(Clone, Default)]
@@ -539,7 +545,7 @@ impl Sidebar {
         });
     }
 
-    fn render_row(&self, meta: SessionMeta, status: Status, kind: &Kind, selected: bool, cx: &mut Context<Sidebar>) -> AnyElement {
+    fn render_row(&self, meta: SessionMeta, status: Status, kind: &Kind, selected: bool, card_style: CardStyle, cx: &mut Context<Sidebar>) -> AnyElement {
         let theme = cx.theme();
         let current = meta.id == self.current;
         let picked = self.picked.contains(&meta.id);
@@ -588,6 +594,15 @@ impl Sidebar {
         let title_line = h_flex().gap_1p5().min_w_0().text_sm().text_color(theme.sidebar_foreground).when(status == Status::Done, |this| this.font_medium()).children(avatar).child(title_text);
         let state =
             h_flex().gap_1p5().text_xs().text_color(muted).child(glyph(status, cx)).child(div().flex_1().min_w_0().truncate().child(doing)).child(div().flex_none().child(agent_of(&meta).to_string()));
+        let pr_card = meta.wake.as_ref().filter(|wake| card_style == CardStyle::PullRequest && wake.number > 0).map(|wake| {
+            h_flex()
+                .gap_1p5()
+                .text_xs()
+                .text_color(muted)
+                .child(Icon::new(IconName::Github).size_3())
+                .child(div().flex_1().min_w_0().truncate().child(format!("{} {}", wake.label, wake.branch)))
+                .child(div().flex_none().child(wake.waiting.clone()))
+        });
         let attach = meta.id.clone();
         let row = v_flex()
             .id(SharedString::from(format!("session-{}", meta.id)))
@@ -603,6 +618,7 @@ impl Sidebar {
             .when(!current && !picked, |this| this.hover(|this| this.bg(theme.sidebar_accent.opacity(0.5))))
             .child(place)
             .child(title_line)
+            .children(pr_card)
             .child(state)
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| this.click_row(&id, event.modifiers(), cx)))
             .drag_over::<ExternalPaths>(|style, _, _, cx| style.bg(cx.theme().sidebar_accent))
@@ -1100,6 +1116,7 @@ impl Render for Sidebar {
             list = list.child(arc::EmptyState::new("start-hint", IconName::Inbox, "No sessions yet").description("Start one with \u{2318}N."));
             child += 1;
         }
+        let card_style = self.store.borrow().settings(None).sidebar_card;
         for group in groups {
             // The flat list's main run goes unnamed, as T3 Code's.
             if group.kind != Kind::Section(Some(Section::Active)) {
@@ -1119,7 +1136,7 @@ impl Render for Sidebar {
                     self.scroll.scroll_to_item(child);
                 }
                 let (id, coordinator) = (meta.id.clone(), meta.coordinator);
-                let row = self.render_row(meta, status, &group.kind, selected, cx);
+                let row = self.render_row(meta, status, &group.kind, selected, card_style, cx);
                 list = list.child(if nested { div().ml_3().pl_1p5().border_l_1().border_color(theme.border).child(row).into_any_element() } else { row });
                 child += 1;
                 if let Some(count) = children.get(&id) {
@@ -1272,17 +1289,9 @@ fn view_name(view: &Filter, root: &Path) -> String {
     if parts.is_empty() { "All sessions".into() } else { parts.join(", ") }
 }
 
-/// `gh`'s `statusCheckRollup` as "3 passed, 1 failed, 2 running"; check runs carry a `conclusion`, commit statuses a `state`.
-fn checks(rollup: &serde_json::Value) -> String {
-    let (mut passed, mut failed, mut running) = (0, 0, 0);
-    for check in rollup.as_array().into_iter().flatten() {
-        let outcome = check["conclusion"].as_str().filter(|conclusion| !conclusion.is_empty()).or(check["state"].as_str()).unwrap_or("");
-        match outcome {
-            "SUCCESS" | "NEUTRAL" | "SKIPPED" => passed += 1,
-            "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE" => failed += 1,
-            _ => running += 1,
-        }
-    }
+/// `gh`'s `statusCheckRollup` as "3 passed, 1 failed, 2 running".
+pub fn checks(rollup: &serde_json::Value) -> String {
+    let (running, passed, failed) = crate::forge::tally(rollup);
     let parts: Vec<String> = [(passed, "passed"), (failed, "failed"), (running, "running")].into_iter().filter(|(count, _)| *count > 0).map(|(count, word)| format!("{count} {word}")).collect();
     if parts.is_empty() { "No checks".into() } else { parts.join(", ") }
 }
@@ -1336,6 +1345,7 @@ pub fn glyph(status: Status, cx: &App) -> AnyElement {
         Status::NeedsYou => dot(theme.warning).into_any_element(),
         Status::Done => dot(theme.success).into_any_element(),
         Status::Failed => dot(theme.danger).into_any_element(),
+        Status::Waiting => Icon::new(IconName::Bell).size_4().text_color(theme.muted_foreground).into_any_element(),
         Status::Idle => ring(theme.muted_foreground).into_any_element(),
         Status::Asleep => Icon::new(IconName::Moon).size_4().text_color(theme.muted_foreground).into_any_element(),
     };
@@ -1349,6 +1359,7 @@ fn status_word(status: Status) -> &'static str {
         Status::NeedsYou => "Needs you",
         Status::Done => "Done",
         Status::Failed => "Failed",
+        Status::Waiting => "Waiting",
         Status::Idle => "Idle",
         Status::Asleep => "Asleep",
     }

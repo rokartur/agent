@@ -416,6 +416,7 @@ impl DiffPane {
                 }
                 Done::Pushed => {
                     this.pushed = true;
+                    this.session.update(cx, |session, cx| session.watch(cx));
                     this.refresh(cx);
                 }
                 Done::Removed { repo, notice, delete } => cx.emit(DiffPaneEvent::Removed { repo, notice, delete }),

@@ -2,6 +2,7 @@ mod a11y;
 mod agents;
 mod event;
 mod fake;
+mod forge;
 mod keys;
 mod link;
 mod notify;
@@ -13,6 +14,7 @@ mod terminal;
 mod turn;
 mod ui;
 mod update;
+mod wake;
 mod workspace;
 
 use std::cell::RefCell;
@@ -60,6 +62,10 @@ const BENCH_CHUNKS: usize = 2000;
 /// How long the idle and hidden CPU checks measure; the budget is per 60 s.
 /// How long cmd-q is held to quit while a turn runs.
 const QUIT_HOLD: Duration = Duration::from_millis(1200);
+/// The schedule timer looks again at least this often.
+const SCHEDULE_TICK: Duration = Duration::from_secs(60);
+/// A schedule's precheck that runs past this skips the run.
+const PRECHECK_LIMIT: Duration = Duration::from_secs(60);
 const BENCH_IDLE: Duration = Duration::from_secs(10);
 /// The kit fades streamed text in over 10 s after its last chunk, redrawing the thread while it does.
 const BENCH_SETTLE: Duration = Duration::from_secs(12);
@@ -84,6 +90,9 @@ actions!(
         FocusNextPane,
         FocusPreviousPane,
         ShowActivity,
+        ShowPullRequests,
+        ShowIssues,
+        ShowSchedules,
         PopOutTab,
         ShowFiles,
         SideChat,
@@ -139,6 +148,10 @@ struct Ade {
     settings_page: Option<(Entity<SettingsPage>, Subscription)>,
     /// The activity page, shown in place of the thread while open.
     activity: Option<(Entity<ActivityPage>, Subscription)>,
+    /// The pull requests and issues page, shown in place of the thread while open.
+    forge: Option<(Entity<ui::forge::ForgePage>, Subscription)>,
+    /// The schedules page, shown in place of the thread while open.
+    schedules: Option<(Entity<ui::schedules::SchedulesPage>, Subscription)>,
     terminals: Entity<Terminals>,
     /// The open palette and the focus it gives back when closed with nothing else focused.
     palette: Option<(Entity<Palette>, Option<FocusHandle>, Subscription)>,
@@ -276,6 +289,8 @@ impl Ade {
             projects: None,
             settings_page: None,
             activity: None,
+            forge: None,
+            schedules: None,
             palette: None,
 
             terminals,
@@ -303,6 +318,14 @@ impl Ade {
             _layout_changes: layout_changes,
         };
         ade.on_shown(window, cx);
+        ade.resume_watches(cx);
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(wait) = this.update(cx, |ade, cx| ade.run_due_schedules(cx)) else { return };
+                cx.background_executor().timer(wait).await;
+            }
+        })
+        .detach();
         let messages = terminal::peer_messages();
         cx.spawn(async move |this, cx| {
             while let Ok(message) = messages.recv().await {
@@ -322,7 +345,7 @@ impl Ade {
     /// A notification's click: the notification kept only the session id, so this shows that session wherever it is now.
     fn jump_to(&mut self, id: &str, window: &mut Window, cx: &mut Context<Ade>) {
         window.activate_window();
-        (self.projects, self.activity) = (None, None);
+        (self.projects, self.activity, self.forge, self.schedules) = (None, None, None, None);
         self.open_id(id, window, cx);
         cx.notify();
     }
@@ -581,8 +604,7 @@ impl Ade {
         let id = session.read(cx).meta.id.clone();
         self.close_lane(&id, window, cx);
         self.surface.update(cx, |surface, cx| surface.hide(cx));
-        (self.projects, self.activity) = (None, None);
-        self.settings_page = None;
+        self.close_pages();
 
         let (surface, diff, shown) = views(&session, &self.store, window, cx);
         let files = cx.new(|cx| FilesView::new(session.clone(), cx));
@@ -1099,7 +1121,8 @@ impl Ade {
                 cx.notify();
             }
         });
-        (self.projects, self.settings_page, self.activity) = (Some((page, events)), None, None);
+        self.close_pages();
+        self.projects = Some((page, events));
         cx.notify();
     }
 
@@ -1115,7 +1138,8 @@ impl Ade {
                 cx.notify();
             }
         });
-        (self.projects, self.settings_page, self.activity) = (None, Some((page, events)), None);
+        self.close_pages();
+        self.settings_page = Some((page, events));
         cx.notify();
     }
 
@@ -1150,8 +1174,135 @@ impl Ade {
                 cx.notify();
             }
         });
-        (self.projects, self.settings_page, self.activity) = (None, None, Some((page, events)));
+        self.close_pages();
+        self.activity = Some((page, events));
         cx.notify();
+    }
+
+    fn close_pages(&mut self) {
+        (self.projects, self.settings_page, self.activity, self.forge, self.schedules) = (None, None, None, None, None);
+    }
+
+    /// A page shows in place of the thread.
+    fn page_open(&self) -> bool {
+        self.projects.is_some() || self.settings_page.is_some() || self.activity.is_some() || self.forge.is_some() || self.schedules.is_some()
+    }
+
+    /// Shows the pull requests, or the issues, of the shown session's repository in place of the thread.
+    fn open_forge(&mut self, kind: ui::forge::Kind, window: &mut Window, cx: &mut Context<Ade>) {
+        let page = cx.new(|cx| ui::forge::ForgePage::new(self.session.clone(), self.gh.clone(), kind, window, cx));
+        let events = cx.subscribe(&page, |this, _, event: &ui::forge::ForgeEvent, cx| match event {
+            ui::forge::ForgeEvent::Close => {
+                this.forge = None;
+                cx.notify();
+            }
+        });
+        self.close_pages();
+        self.forge = Some((page, events));
+        cx.notify();
+    }
+
+    fn open_schedules(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        let meta = self.session.read(cx).meta.clone();
+        let project = if self.project == ui::projects::NO_PROJECT { String::new() } else { meta.project().to_string() };
+        let page = cx.new(|cx| ui::schedules::SchedulesPage::new(self.store.clone(), project, meta.command, window, cx));
+        let events = cx.subscribe(&page, |this, _, event: &ui::schedules::SchedulesEvent, cx| match event {
+            ui::schedules::SchedulesEvent::RunNow(id) => {
+                let schedule = this.store.borrow().schedules().iter().find(|schedule| schedule.id == *id).cloned();
+                if let Some(schedule) = schedule {
+                    this.run_schedule(schedule, cx);
+                }
+            }
+            ui::schedules::SchedulesEvent::Close => {
+                this.schedules = None;
+                cx.notify();
+            }
+        });
+        self.close_pages();
+        self.schedules = Some((page, events));
+        cx.notify();
+    }
+
+    /// Opens the sessions the index says wait on a pull request, so their watches poll again after a restart.
+    fn resume_watches(&mut self, cx: &mut Context<Ade>) {
+        let waiting: Vec<SessionMeta> = self.store.borrow().sessions().into_iter().filter(|meta| meta.wake.is_some() && !meta.archived).collect();
+        for meta in waiting {
+            let session = self.session_for(meta, cx);
+            session.update(cx, |session, cx| session.poll_watch(cx));
+        }
+    }
+
+    /// Starts each schedule due now, each marked as run before it starts (mechanic 20); how long until the next is due.
+    fn run_due_schedules(&mut self, cx: &mut Context<Ade>) -> Duration {
+        let now = store::now_ms();
+        let due = self.store.borrow_mut().take_due(now);
+        match due {
+            Ok(due) => {
+                for schedule in due {
+                    self.run_schedule(schedule, cx);
+                }
+            }
+            Err(error) => eprintln!("ade: {error}"),
+        }
+        let next = wake::next_due(self.store.borrow().schedules(), now).map_or(SCHEDULE_TICK, |next| Duration::from_millis(next.saturating_sub(now)));
+        // Re-read at least once a minute: a schedule added or switched on meanwhile has its own next run.
+        next.min(SCHEDULE_TICK)
+    }
+
+    /// One run of `schedule`: its precheck, off the UI thread, then its prompt in its own session or a new one, with a
+    /// trigger row naming the schedule.
+    fn run_schedule(&mut self, schedule: wake::Schedule, cx: &mut Context<Ade>) {
+        let precheck = schedule.precheck.clone();
+        let dir = schedule.project.clone();
+        let check = cx.background_spawn(async move {
+            if precheck.is_empty() {
+                return Ok(());
+            }
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", &precheck]).current_dir(&dir);
+            match workspace::run(command, None, PRECHECK_LIMIT) {
+                Ok(output) if output.status.success() => Ok(()),
+                Ok(output) => Err(format!("its precheck exited with {}", output.status)),
+                Err(error) => Err(error),
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let checked = check.await;
+            let _ = this.update(cx, |ade, cx| match checked {
+                Ok(()) => ade.start_schedule_turn(schedule, cx),
+                Err(error) => eprintln!("ade: schedule {} skipped: {error}", schedule.name),
+            });
+        })
+        .detach();
+    }
+
+    fn start_schedule_turn(&mut self, schedule: wake::Schedule, cx: &mut Context<Ade>) {
+        let reused = schedule.reuse.then(|| self.store.borrow().session(&schedule.session)).flatten().filter(|meta| !meta.archived);
+        let meta = match reused {
+            Some(meta) => meta,
+            None => {
+                let meta = SessionMeta { title: schedule.name.clone(), coordinator: schedule.coordinator, ..Session::new_meta(&schedule.project, schedule.command.clone()) };
+                if let Err(error) = self.store.borrow_mut().save_session(meta.clone()) {
+                    return eprintln!("ade: {error}");
+                }
+                if schedule.reuse {
+                    let mut schedules = self.store.borrow().schedules().to_vec();
+                    if let Some(kept) = schedules.iter_mut().find(|kept| kept.id == schedule.id) {
+                        kept.session = meta.id.clone();
+                    }
+                    if let Err(error) = self.store.borrow_mut().save_schedules(schedules) {
+                        eprintln!("ade: {error}");
+                    }
+                }
+                meta
+            }
+        };
+        let session = self.session_for(meta, cx);
+        session.update(cx, |session, cx| {
+            session.push(vec![Event::Woke { kind: "schedule".into(), text: schedule.name.clone(), context: false }], cx);
+            session.send(schedule.prompt.clone(), Vec::new(), cx);
+        });
+        self.sidebar.update(cx, |_, cx| cx.notify());
     }
 
     /// Clears the unread mark of `ids`; a session that needs an answer stays on the bell until it gets one.
@@ -1284,7 +1435,7 @@ impl Ade {
             return panes;
         }
         let chat = PanelId::from(self.chat_tab.entity_id());
-        let page_open = self.projects.is_some() || self.settings_page.is_some() || self.activity.is_some();
+        let page_open = self.page_open();
         for panel in dock::shown_panels(&self.dock, cx) {
             if panel == chat && !page_open {
                 panes.push(self.thread(cx).read(cx).focus.clone());
@@ -1505,7 +1656,7 @@ impl Ade {
 
     /// The chat tab: the projects page, the fresh session's centered composer, or the thread over the composer.
     fn render_chat(&mut self, cx: &mut Context<Ade>) -> Stateful<Div> {
-        let page_open = self.settings_page.is_some() || self.projects.is_some() || self.activity.is_some();
+        let page_open = self.page_open();
         let details = (!page_open && !self.fresh && self.settings.thread_details).then(|| self.render_details(cx));
         let theme = cx.theme();
         let drop_overlay = div()
@@ -1527,6 +1678,10 @@ impl Ade {
         } else if let Some((page, _)) = &self.projects {
             v_flex().size_full().child(page.clone())
         } else if let Some((page, _)) = &self.activity {
+            v_flex().size_full().child(page.clone())
+        } else if let Some((page, _)) = &self.forge {
+            v_flex().size_full().child(page.clone())
+        } else if let Some((page, _)) = &self.schedules {
             v_flex().size_full().child(page.clone())
         } else if self.fresh {
             let no_project = self.project == ui::projects::NO_PROJECT;
@@ -1715,6 +1870,11 @@ impl Ade {
             .gap_1()
             .child(self.settings_menu(cx))
             .child(arc::icon_button("projects", Variant::Ghost, IconName::LayoutDashboard, "Projects").on_click(cx.listener(|this, _, window, cx| this.open_projects(window, cx))))
+            .child(
+                arc::icon_button("pull-requests", Variant::Ghost, IconName::Github, "Pull requests and issues")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_forge(ui::forge::Kind::PullRequests, window, cx))),
+            )
+            .child(arc::icon_button("schedules", Variant::Ghost, IconName::Calendar, "Schedules").on_click(cx.listener(|this, _, window, cx| this.open_schedules(window, cx))))
             .child(self.bell(cx))
             .child(div().flex_1())
             .child(awake_button)
@@ -1863,6 +2023,9 @@ impl Render for Ade {
             }))
             .on_action(cx.listener(|this, action: &ChangeSetting, _, cx| this.change_setting(action.0, cx)))
             .on_action(cx.listener(|this, _: &ShowActivity, window, cx| this.open_activity(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowPullRequests, window, cx| this.open_forge(ui::forge::Kind::PullRequests, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowIssues, window, cx| this.open_forge(ui::forge::Kind::Issues, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowSchedules, window, cx| this.open_schedules(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &FocusNextPane, window, cx| this.focus_pane(1, window, cx)))
             .on_action(cx.listener(|this, _: &FocusPreviousPane, window, cx| this.focus_pane(-1, window, cx)))
@@ -1948,6 +2111,7 @@ fn window_title(title: &str, status: Status) -> String {
     let word = match status {
         Status::Working => "working",
         Status::Starting => "starting",
+        Status::Waiting => "waiting",
         Status::NeedsYou => "needs you",
         Status::Failed => "failed",
         Status::Done | Status::Idle | Status::Asleep => return format!("{title} - ADE"),

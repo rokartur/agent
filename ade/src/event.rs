@@ -206,6 +206,32 @@ pub enum Event {
     },
     /// The user answered the open gate with a prompt.
     Decided,
+    /// What woke the session or started its turn: a watch's event or a schedule. With `context`, the next prompt
+    /// carries `text` instead of a turn starting now.
+    Woke {
+        #[serde(default)]
+        kind: String,
+        #[serde(default)]
+        text: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        context: bool,
+    },
+    /// The agent asked to link the session to pull request or issue `number`; `kind` is `pr` or `issue`.
+    LinkRequest {
+        #[serde(default)]
+        kind: String,
+        #[serde(default)]
+        number: u64,
+    },
+    /// The user answered the link request of the same kind and number.
+    LinkAnswered {
+        #[serde(default)]
+        kind: String,
+        #[serde(default)]
+        number: u64,
+        #[serde(default)]
+        linked: bool,
+    },
     TurnStart,
     /// `stop_reason` is ACP's, or `aborted` for a turn a crash left open.
     TurnEnd {
