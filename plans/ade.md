@@ -201,7 +201,7 @@ Stream bench against M2 for #332, 2026-12-09, the Studio's own display, release,
 | Crew of 2: peak RSS | | 147.9 MB | | 145.4 to 149.3 |
 | Crew of 2: idle CPU per 60 s | | 0.013 s | | 0.002 to 0.016 |
 
-M9 merged and unused costs nothing measurable: start, frames, streams and terminal memory stay inside A's ranges. Idle CPU is the exception to recheck: B's median is 0.284 s because one B round took 4.85 s while the other three stayed at A's level. M9 adds no timer and no polling at idle; its new peer-message task waits on a channel. Rerun the idle bench on a quiet Studio before M10 to tell noise from a regression. A coordinator with two crew sessions peaks at 148 MB, inside the 200 MB target of Risks 8, and idles at 0.013 s CPU per 60 s.
+M9 merged and unused costs nothing measurable: start, frames, streams and terminal memory stay inside A's ranges. Idle CPU is the exception to recheck: B's lowest round matches A's, but its median, 0.284 s, puts at least two of its four rounds above A's highest, one at 4.85 s. M9 adds no timer and no polling at idle; its new peer-message task waits on a channel. Rerun the idle bench on a quiet Studio before M10 to tell noise from a regression. A coordinator with two crew sessions peaks at 148 MB, inside the 200 MB target of Risks 8, and idles at 0.013 s CPU per 60 s.
 
 ### The parts added to the window
 
