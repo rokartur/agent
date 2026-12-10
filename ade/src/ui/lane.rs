@@ -1,7 +1,8 @@
 //! A lane: another session's thread and composer as a column of the center, beside the main chat. The window title,
 //! the diff, the files and the terminals stay with the main chat's session.
 
-use gpui_kit::component::dock::{BasePanel, DockArea, Panel, PanelEvent, PanelInfo, PanelState};
+use gpui_kit::component::dock::{BasePanel, DockArea, Panel, PanelEvent, PanelId, PanelInfo, PanelState};
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{IconName, h_flex, v_flex};
 use gpui_kit::*;
 
@@ -90,14 +91,23 @@ impl Panel for Lane {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Lane>) -> impl IntoElement {
         let id = self.id(cx).to_string();
         let (dock, lane) = (self.dock.clone(), cx.entity().downgrade());
-        h_flex().id(SharedString::from(format!("lane-title-{id}"))).test_support().gap_1().child(div().max_w(px(240.)).truncate().child(self.title.clone())).child(
-            arc::icon_button(SharedString::from(format!("close-lane-{id}")), Variant::Ghost, IconName::Close, "Close lane").on_click(move |_, window, cx| {
+        let (area, panel, menu_id) = (self.dock.clone(), PanelId::from(cx.entity_id()), id.clone());
+        h_flex()
+            .id(SharedString::from(format!("lane-title-{id}")))
+            .test_support()
+            .gap_1()
+            .child(div().max_w(px(240.)).truncate().child(self.title.clone()))
+            .child(arc::icon_button(SharedString::from(format!("close-lane-{id}")), Variant::Ghost, IconName::Close, "Close lane").on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 if let (Some(dock), Some(lane)) = (dock.upgrade(), lane.upgrade()) {
                     dock.update(cx, |dock, cx| dock.remove_panel(lane, window, cx));
                 }
-            }),
-        )
+            }))
+            .context_menu(move |menu, _, cx| dock::tab_menu(menu, &area, panel, &menu_id, cx))
+    }
+
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Lane>) -> Option<impl IntoElement> {
+        Some(dock::new_tab_button(&format!("lane-{}", self.id(cx)), &self.cwd, &self.focus_handle(cx)))
     }
 }
 
