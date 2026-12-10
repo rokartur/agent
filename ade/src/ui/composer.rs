@@ -292,8 +292,7 @@ impl Composer {
         }
         let in_menu = config.iter().filter(|option| model_picker::CATEGORIES.contains(&option.category.as_str())).cloned().collect();
         self.models.update(cx, |models, cx| models.set_options(in_menu, cx));
-        // The mode is in the menu and also under the box, as in T3 Code.
-        let own: Vec<ConfigOption> = config.into_iter().filter(|option| !matches!(option.category.as_str(), "model" | "thought_level")).collect();
+        let own: Vec<ConfigOption> = config.into_iter().filter(|option| !model_picker::CATEGORIES.contains(&option.category.as_str())).collect();
         let shown: Vec<&ConfigOption> = self.pickers.iter().map(|(option, _)| option).collect();
         let rebuilt = shown != own.iter().collect::<Vec<_>>();
         if rebuilt {
@@ -350,9 +349,10 @@ impl Composer {
         }
     }
 
-    /// Focuses the picker of the ACP category `category`, or the agent picker for `agent`; the model and the effort open the model menu.
+    /// Focuses the picker of the ACP category `category`, or the agent picker for `agent`; the model, the effort and the
+    /// mode open the model menu.
     pub fn focus_picker(&self, category: &str, window: &mut Window, cx: &mut Context<Composer>) {
-        if matches!(category, "model" | "thought_level") {
+        if model_picker::CATEGORIES.contains(&category) {
             return self.models.update(cx, |models, cx| models.show(window, cx));
         }
         let picker = if category == "agent" { Some(&self.agents) } else { self.pickers.iter().find(|(option, _)| option.category == category).map(|(_, state)| state) };
@@ -831,7 +831,7 @@ impl Composer {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Composer>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let Drawn { working, starting, prompted: agent_fixed, usage, cost, last_tokens, archived, .. } = self.drawn;
+        let Drawn { working, starting, prompted, usage, cost, last_tokens, archived, .. } = self.drawn;
         let needs_you = self.render_needs_you(cx);
         let banners = self.render_banners(starting, working, usage, cx);
 
@@ -917,10 +917,10 @@ impl Render for Composer {
         let pickers: Vec<(String, String, String, PickerState)> = self.pickers.iter().map(|(option, state)| (option.id.clone(), option.name.clone(), option.category.clone(), state.clone())).collect();
         let agents = self.agents.clone();
         let models = self.models.clone();
-        // As T3 Code lays them out: the model menu in the box by the send button; under it the agent left, mode right.
+        // As T3 Code lays them out: the model menu in the box by the send button; under it the agent until the first prompt.
         let controls = move |width: Length| {
             // Select fills its parent's height and draws its field at the top, so a row taller than the field misaligns it.
-            let agent = div().h_6().child(Select::new(&agents).id("picker-agent").small().w(width).menu_width(px(240.)).appearance(false).disabled(agent_fixed).placeholder("Agent"));
+            let agent = (!prompted).then(|| div().h_6().child(Select::new(&agents).id("picker-agent").small().w(width).menu_width(px(240.)).appearance(false).placeholder("Agent")));
             let inside = models.clone();
             let mut under = Vec::new();
             for (id, name, category, state) in &pickers {
@@ -944,8 +944,8 @@ impl Render for Composer {
         .size_full();
         let focused = self.input.read(cx).focus_handle(cx).contains_focused(window, cx);
         let (agent, inside, under) = controls(Length::Auto);
-        // Zeron insets the controls so their circles sit concentric with the 26 px corner: 26 - 1 - 28 / 2.
-        let inset = px(11.);
+        // T3 Code's padding inside its 16 px corner.
+        let inset = px(10.);
         let toolbar = h_flex()
             .relative()
             .gap_2()
@@ -965,22 +965,21 @@ impl Render for Composer {
             .text_color(theme.muted_foreground)
             .map(|this| {
                 if !narrow {
-                    return this.child(agent).child(div().flex_1()).children(under);
+                    return this.children(agent).child(div().flex_1()).children(under);
                 }
                 let trigger = arc::icon_button("options", Variant::Ghost, IconName::Settings2, "Agent, model and mode").rounded_full();
                 this.child(Popover::new("folded-pickers").anchor(Anchor::BottomLeft).trigger(trigger).content(move |_, _, _| {
                     let (agent, inside, under) = controls(px(220.).into());
-                    v_flex().gap_1().child(agent).child(inside).children(under)
+                    v_flex().gap_1().children(agent).child(inside).children(under)
                 }))
                 .child(div().flex_1())
             })
             .children(meter);
         let field = v_flex()
             .border_1()
-            .rounded(px(26.))
-            .shadow(arc::resting_shadow(cx))
+            .rounded(theme.radius_lg)
             .border_color(theme.border)
-            .bg(theme.secondary)
+            .bg(theme.muted.opacity(0.6))
             .when(!self.attachments.is_empty(), |this| this.child(attachments))
             .child(div().px_4().pt_4().pb_1().text_size(TEXT).child(Textarea::new(&self.input).appearance(false)))
             .child(toolbar);
@@ -994,7 +993,7 @@ impl Render for Composer {
                 .gap_2()
                 .px_4()
                 .py_2p5()
-                .rounded(px(22.))
+                .rounded(theme.radius_lg)
                 .border_1()
                 .border_color(theme.border)
                 .text_sm()
@@ -1010,7 +1009,7 @@ impl Render for Composer {
                 .test_support()
                 .px(px(18.))
                 .py_2()
-                .rounded(px(22.))
+                .rounded(theme.radius_lg)
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.secondary)
@@ -1492,14 +1491,23 @@ pub(crate) mod gui_tests {
     }
 
     #[gpui_kit::test]
-    fn the_model_picker_sits_by_the_send_button_and_the_mode_picker_under_the_box(cx: &mut TestAppContext) {
+    fn the_model_picker_sits_by_the_send_button_and_holds_the_mode_and_the_agent_picker_goes_with_the_first_prompt(cx: &mut TestAppContext) {
         let option = |category: &str| crate::event::ConfigOption { id: category.into(), name: category.into(), category: category.into(), current: "a".into(), ..Default::default() };
-        let (window, _, _) = open(cx, "model-in-box", 900., vec![Event::Config { options: vec![option("model"), option("mode")] }]);
+        let (window, composer, _) = open(cx, "model-in-box", 900., vec![Event::Config { options: vec![option("model"), option("mode")] }]);
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            let (send, model, mode) = (window.find("send").bounds(), window.find("picker-model").bounds(), window.find("picker-mode").bounds());
+            let (send, model) = (window.find("send").bounds(), window.find("picker-model").bounds());
             assert!(model.top() < send.bottom() && send.top() < model.bottom(), "the model picker at {model:?} is not in the send button's row at {send:?}");
-            assert!(mode.top() > send.bottom(), "the mode picker at {mode:?} is not under the box");
+            assert!(window.try_find("picker-mode").is_none(), "the mode has a second picker under the box");
+            assert!(window.try_find("picker-agent").is_some());
+            let session = composer.read(cx).session.clone();
+            session.update(cx, |session, cx| session.push(vec![Event::User { text: "hi".into(), attachments: Vec::new() }], cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("picker-agent").is_none(), "the agent picker stayed after the first prompt");
         })
         .unwrap();
     }

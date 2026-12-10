@@ -12,8 +12,8 @@ use crate::ui::term::{
 };
 use crate::ui::thread::{FindInThread, ScrollDown, ScrollToBottom, ScrollToTop, ScrollUp};
 use crate::{
-    CloseOtherTabs, CloseTab, FocusNextPane, FocusPreviousPane, NewSession, NextTab, OpenSettings, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PopOutTab, PreviousRecentTab,
-    PreviousTab, Quit, ShowActivity, ShowFiles, SplitDown, SplitRight, TogglePanel, ToggleSidebar,
+    CloseOtherTabs, CloseTab, FocusNextPane, FocusPreviousPane, GoBack, GoForward, NewSession, NextTab, OpenSettings, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PopOutTab,
+    PreviousRecentTab, PreviousTab, Quit, ShowActivity, ShowFiles, SplitDown, SplitRight, TogglePanel, ToggleSidebar,
 };
 
 /// Under the app's root, `~/.agents/app`.
@@ -47,6 +47,8 @@ pub const COMMANDS: &[Command] = &[
     Command { title: "Next tab", key: Some("cmd-shift-]"), context: None, action: || Box::new(NextTab) },
     Command { title: "Previous tab", key: Some("cmd-shift-["), context: None, action: || Box::new(PreviousTab) },
     Command { title: "Show activity", key: Some("cmd-shift-i"), context: None, action: || Box::new(ShowActivity) },
+    Command { title: "Back to the previous session", key: Some("cmd-["), context: None, action: || Box::new(GoBack) },
+    Command { title: "Forward to the next session", key: Some("cmd-]"), context: None, action: || Box::new(GoForward) },
     Command { title: "Previous recent tab", key: Some("ctrl-tab"), context: None, action: || Box::new(PreviousRecentTab) },
     Command { title: "Pop out tab", key: Some("cmd-shift-o"), context: None, action: || Box::new(PopOutTab) },
     Command { title: "Split tab right", key: Some("cmd-\\"), context: None, action: || Box::new(SplitRight) },
