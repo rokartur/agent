@@ -13,7 +13,6 @@ pub struct Icons;
 const BRANDS: &[(&str, &[u8])] = &[
     ("brands/agent.svg", include_bytes!("../../assets/brands/agent.svg")),
     ("brands/claude.svg", include_bytes!("../../assets/brands/claude.svg")),
-    ("brands/claudecode.svg", include_bytes!("../../assets/brands/claudecode.svg")),
     ("brands/deepseek.svg", include_bytes!("../../assets/brands/deepseek.svg")),
     ("brands/gemini.svg", include_bytes!("../../assets/brands/gemini.svg")),
     ("brands/geminicli.svg", include_bytes!("../../assets/brands/geminicli.svg")),

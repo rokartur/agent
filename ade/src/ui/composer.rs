@@ -47,8 +47,8 @@ const AGENT_MARKS: [(&str, &str); 7] = [
     ("Codex", "brands/openai.svg"),
     ("Gemini CLI", "brands/geminicli.svg"),
     ("OpenCode", "brands/opencode.svg"),
-    ("Claude Code", "brands/claudecode.svg"),
-    ("Claude Code in a terminal", "brands/claudecode.svg"),
+    ("Claude Code", "brands/claude.svg"),
+    ("Claude Code in a terminal", "brands/claude.svg"),
     ("Codex in a terminal", "brands/openai.svg"),
 ];
 
@@ -232,7 +232,8 @@ impl Composer {
         let harnesses = crate::agents::on_path().into_iter().map(|(name, command)| Harness { name, mark: agent_mark(name), command: command.iter().map(|arg| arg.to_string()).collect() }).collect();
         let dictation = Rc::new(Remembered::new(SystemRecognizer::new()));
         let speech = cx.new(|cx| SpeechState::new(cx).recognizer(dictation.clone()));
-        let models = cx.new(|cx| ModelPicker::new(harnesses, window, cx));
+        let store = session.read(cx).store();
+        let models = cx.new(|cx| ModelPicker::new(harnesses, store, window, cx));
         let subscriptions = vec![
             cx.subscribe_in(&models, window, Composer::on_pick),
             cx.subscribe_in(&input, window, Composer::on_input),
@@ -280,12 +281,12 @@ impl Composer {
         if !running.is_empty() && self.versions.as_ref().is_none_or(|(checked, _)| *checked != running) {
             self.check_version(running, cx);
         }
-        let in_menu = config.iter().filter(|option| model_picker::CATEGORIES.contains(&option.category.as_str())).cloned().collect();
+        let in_menu = config.iter().filter(|option| model_picker::holds(option)).cloned().collect();
         self.models.update(cx, |models, cx| {
             models.set_options(in_menu, cx);
             models.set_session(command, cwd, prompted, cx);
         });
-        let own: Vec<ConfigOption> = config.into_iter().filter(|option| !model_picker::CATEGORIES.contains(&option.category.as_str())).collect();
+        let own: Vec<ConfigOption> = config.into_iter().filter(|option| !model_picker::holds(option)).collect();
         let shown: Vec<&ConfigOption> = self.pickers.iter().map(|(option, _)| option).collect();
         let rebuilt = shown != own.iter().collect::<Vec<_>>();
         if rebuilt {

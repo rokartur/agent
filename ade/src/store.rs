@@ -190,6 +190,9 @@ pub struct Settings {
     /// Skill names left out of the composer's `/` and `$` menus.
     #[serde(default)]
     pub hidden_skills: Vec<String>,
+    /// Models starred in the model menu, each `<agent>/<model id>`, such as `Codex/gpt-6-luna`.
+    #[serde(default)]
+    pub favorite_models: Vec<String>,
     #[serde(default)]
     pub scripts: Scripts,
     #[serde(default)]

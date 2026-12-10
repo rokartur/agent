@@ -676,6 +676,10 @@ impl Session {
         self.store.borrow().layers(self.meta.project())
     }
 
+    pub fn store(&self) -> Rc<RefCell<Store>> {
+        self.store.clone()
+    }
+
     pub fn blobs(&self) -> std::path::PathBuf {
         self.store.borrow().blobs()
     }
