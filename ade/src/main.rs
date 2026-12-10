@@ -5,6 +5,7 @@ mod fake;
 mod keys;
 mod link;
 mod notify;
+mod placement;
 mod review;
 mod session;
 mod store;
@@ -146,11 +147,8 @@ struct Ade {
     /// The title being edited in place, when it is.
     renaming: Option<(Entity<InputState>, Subscription)>,
     show_sidebar: bool,
-    /// The sessions shown before and after the current one, for back and forward; the last is the nearest.
-    back: Vec<String>,
-    forward: Vec<String>,
-    /// The next `show` is a step back or forward, which moves the history itself.
-    navigating: bool,
+    /// Which sessions the chat and the lanes show, and the chat's back and forward history.
+    placement: placement::Placement,
     /// The first-run pane, with the agents found on `PATH`: shown in place of the thread until a folder is picked.
     welcome: Option<Vec<(&'static str, Vec<String>)>>,
     /// A downloaded release: its version and the unpacked app, put in place on a click on the update pill.
@@ -245,6 +243,7 @@ impl Ade {
         let project = session.read(cx).meta.project().to_string();
         let layers = store.borrow().layers(&project);
         let workspace = cx.new(|cx| WorkspacePickers::new(&project, layers, window, cx));
+        let id = session.read(cx).meta.id.clone();
         let mut ade = Ade {
             store,
             sidebar,
@@ -273,9 +272,7 @@ impl Ade {
             fresh: true,
             renaming: None,
             show_sidebar: true,
-            back: Vec::new(),
-            forward: Vec::new(),
-            navigating: false,
+            placement: placement::Placement::new(&id),
             welcome: None,
             update: None,
             quit_hold: None,
@@ -325,7 +322,8 @@ impl Ade {
         } else {
             return;
         };
-        if (session == self.session || self.lane_of(&session.read(cx).meta.id, cx).is_some()) && cx.active_window().is_some() {
+        self.sync_lanes(cx);
+        if self.placement.shown(&session.read(cx).meta.id) && cx.active_window().is_some() {
             return;
         }
         let settings = self.store.borrow().settings(Some(session.read(cx).meta.project()));
@@ -358,15 +356,16 @@ impl Ade {
         session
     }
 
-    /// Shows `session` in the thread and composer; the one shown before keeps running and keeps its draft.
+    /// Shows `session` in the chat, picked rather than stepped to in the history.
     fn show(&mut self, session: Entity<Session>, window: &mut Window, cx: &mut Context<Ade>) {
-        let step = std::mem::take(&mut self.navigating);
+        self.placement.show(&session.read(cx).meta.id);
+        self.display(session, window, cx);
+    }
+
+    /// Puts `session` in the thread and composer; the one shown before keeps running and keeps its draft.
+    fn display(&mut self, session: Entity<Session>, window: &mut Window, cx: &mut Context<Ade>) {
         if session == self.session {
             return;
-        }
-        if !step {
-            self.back.push(self.session.read(cx).meta.id.clone());
-            self.forward.clear();
         }
         // A session shows in one place: its lane closes as the chat takes it.
         let id = session.read(cx).meta.id.clone();
@@ -469,18 +468,11 @@ impl Ade {
 
     /// Shows the session before the current one in the history, or after it; a deleted one is skipped.
     fn go(&mut self, back: bool, window: &mut Window, cx: &mut Context<Ade>) {
-        let Some(id) = (if back { self.back.pop() } else { self.forward.pop() }) else { return };
-        let meta = self.store.borrow().session(&id);
-        let Some(meta) = meta else { return self.go(back, window, cx) };
-        let current = self.session.read(cx).meta.id.clone();
-        if back {
-            self.forward.push(current);
-        } else {
-            self.back.push(current);
-        }
-        self.navigating = true;
+        let store = self.store.clone();
+        let Some(id) = self.placement.go(back, |id| store.borrow().session(id).is_some()) else { return };
+        let Some(meta) = store.borrow().session(&id) else { return };
         let session = self.session_for(meta, cx);
-        self.show(session, window, cx);
+        self.display(session, window, cx);
     }
 
     /// Shows session `id` in a new lane right of the last one, or of the chat; a session the chat or a lane already
@@ -503,6 +495,11 @@ impl Ade {
         lane.read(cx).focus_handle(cx).focus(window, cx);
         self.lanes.retain(|lane| lane.upgrade().is_some());
         self.lanes.push(lane.downgrade());
+    }
+
+    /// Copies the ids of the lanes into the placement: the dock closes a lane without telling the window.
+    fn sync_lanes(&mut self, cx: &App) {
+        self.placement.lanes = self.lanes.iter().filter_map(WeakEntity::upgrade).map(|lane| lane.read(cx).id(cx).to_string()).collect();
     }
 
     fn lane_of(&self, id: &str, cx: &App) -> Option<Entity<Lane>> {
@@ -780,18 +777,15 @@ impl Ade {
     fn next_session(&mut self, from: &Entity<Session>, window: &mut Window, cx: &mut Context<Ade>) {
         let order = self.sidebar.read(cx).order();
         let current = from.read(cx).meta.id.clone();
-        let mut shown = vec![self.session.read(cx).meta.id.clone()];
-        shown.extend(self.lanes.iter().filter_map(WeakEntity::upgrade).map(|lane| lane.read(cx).id(cx).to_string()));
-        let waiting = order.iter().filter(|id| !shown.contains(id)).find(|id| {
-            let status = match self.sessions.iter().find(|session| session.read(cx).meta.id == **id) {
+        self.sync_lanes(cx);
+        let waits = |id: &str| {
+            let status = match self.sessions.iter().find(|session| session.read(cx).meta.id == id) {
                 Some(session) => session.read(cx).status(),
                 None => self.store.borrow().session(id).map_or(Status::Idle, |meta| Status::of(&meta)),
             };
             matches!(status, Status::NeedsYou | Status::Done | Status::Failed)
-        });
-        let start = order.iter().position(|id| *id == current).map_or(0, |at| at + 1);
-        let after = order.iter().cycle().skip(start).take(order.len()).find(|id| !shown.contains(id));
-        let Some(id) = waiting.or(after).cloned() else { return };
+        };
+        let Some(id) = self.placement.next_after_send(&current, &order, waits) else { return };
         let Some(lane) = self.lane_of(&current, cx) else { return self.open_id(&id, window, cx) };
         let Some(meta) = self.store.borrow().session(&id) else { return };
         let next = self.session_for(meta, cx);
@@ -903,12 +897,11 @@ impl Ade {
 
     fn delete(&mut self, id: &str, window: &mut Window, cx: &mut Context<Ade>) {
         self.close_lane(id, window, cx);
-        if self.session.read(cx).meta.id == id {
-            let next = self.sidebar.read(cx).order().into_iter().find(|other| other != id);
-            match next {
-                Some(next) => self.open_id(&next, window, cx),
-                None => self.new_session(window, cx),
-            }
+        let order = self.sidebar.read(cx).order();
+        match self.placement.after_delete(id, &order) {
+            Some(Some(next)) => self.open_id(&next, window, cx),
+            Some(None) => self.new_session(window, cx),
+            None => {}
         }
         if let Some(at) = self.sessions.iter().position(|session| session.read(cx).meta.id == id) {
             self.sessions.remove(at).update(cx, |session, cx| {
@@ -1337,13 +1330,13 @@ impl Ade {
             .child(
                 arc::icon_button("go-back", Variant::Ghost, IconName::ArrowLeft, "Back")
                     .tooltip_with_action("Back", &GoBack, None)
-                    .disabled(self.back.is_empty())
+                    .disabled(self.placement.back.is_empty())
                     .on_click(cx.listener(|this, _, window, cx| this.go(true, window, cx))),
             )
             .child(
                 arc::icon_button("go-forward", Variant::Ghost, IconName::ArrowRight, "Forward")
                     .tooltip_with_action("Forward", &GoForward, None)
-                    .disabled(self.forward.is_empty())
+                    .disabled(self.placement.forward.is_empty())
                     .on_click(cx.listener(|this, _, window, cx| this.go(false, window, cx))),
             )
     }
