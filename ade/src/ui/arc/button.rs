@@ -1,8 +1,14 @@
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _};
+use std::sync::Arc;
+use std::time::Duration;
+
 use gpui_kit::*;
 
 use super::{CONTROL, CONTROL_SMALL};
+
+/// How long a changed label takes to fade in, as @rokartur/ui's buttons do.
+const LABEL_FADE: Duration = Duration::from_millis(150);
 
 /// @rokartur/ui's button variants but Danger, which is `danger_button`. Secondary is the kit's default button: the one with a border.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -12,9 +18,41 @@ pub enum Variant {
     Ghost,
 }
 
-/// A button with a label, 28 px high; an `.icon(...)` added to it draws at 16 px.
+/// A button with a label, 28 px high; an `.icon(...)` added to it draws at 16 px. A new label fades in.
+/// GPUI cannot scale the button on press: its scene carries no transformation for quads, only for SVGs and glyphs.
 pub fn button(id: impl Into<ElementId>, variant: Variant, label: impl Into<SharedString>) -> Button {
-    styled(Button::new(id), variant).h(CONTROL).label(label)
+    let (id, label) = (id.into(), label.into());
+    let fading = FadingLabel { id: ElementId::NamedChild(Arc::new(id.clone()), "label".into()), label: label.clone() };
+    styled(Button::new(id), variant).h(CONTROL).accessibility_label(label).child(fading)
+}
+
+/// Records `label` as the one drawn and answers whether the label ever changed.
+fn note_label((shown, changed): &mut (SharedString, bool), label: &SharedString) -> bool {
+    if shown != label {
+        (*shown, *changed) = (label.clone(), true);
+    }
+    *changed
+}
+
+/// A button's label, styled as the kit's own, that fades in when it changes; the first one shows at once.
+#[derive(IntoElement)]
+struct FadingLabel {
+    id: ElementId,
+    label: SharedString,
+}
+
+impl RenderOnce for FadingLabel {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // The label last drawn, and whether it ever changed: a button that never changed its label does not fade.
+        let last = window.use_keyed_state(self.id.clone(), cx, |_, _| (self.label.clone(), false));
+        let changed = last.update(cx, |last, _| note_label(last, &self.label));
+        let text = div().min_w_0().whitespace_nowrap().text_ellipsis().child(self.label.clone());
+        if !changed || cx.reduce_motion() {
+            return text.into_any_element();
+        }
+        let key = ElementId::NamedChild(Arc::new(self.id), self.label);
+        text.with_animation(key, Animation::new(LABEL_FADE).with_easing(ease_out_quint()), |text, delta| text.opacity(delta)).into_any_element()
+    }
 }
 
 /// @rokartur/ui's danger button: danger text on the surface with the border color, the border turning danger on hover.
@@ -39,5 +77,20 @@ fn styled(button: Button, variant: Variant) -> Button {
         Variant::Primary => button.primary(),
         Variant::Secondary => button,
         Variant::Ghost => button.ghost(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::SharedString;
+
+    use super::note_label;
+
+    #[test]
+    fn a_label_fades_only_once_it_changed() {
+        let mut last = (SharedString::from("Copy"), false);
+        assert!(!note_label(&mut last, &"Copy".into()), "the first label shows at once");
+        assert!(note_label(&mut last, &"Copied".into()));
+        assert!(note_label(&mut last, &"Copied".into()), "a changed label keeps its finished fade");
     }
 }
