@@ -1,5 +1,5 @@
 //! The review model: a worktree's changes against the commit its session started from, the lines the agent wrote
-//! through `fs/write_text_file`, and diff comments folded into one prompt.
+//! through `fs/write_text_file` or a Codex file change, and diff comments folded into one prompt.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -108,6 +108,42 @@ pub fn wrote(path: &Path, old: &str, new: &str) -> Event {
     let room = old.len().min(new.len()) - first;
     let last = old.iter().rev().zip(new.iter().rev()).take(room).take_while(|(a, b)| a == b).count();
     Event::Wrote { path: path.to_string_lossy().into_owned(), first, removed: old.len() - first - last, added: new.len() - first - last }
+}
+
+/// An edit the agent made as a unified diff (a Codex file change) as its writes: one splice per run of changed lines,
+/// in the order they apply, each at its line in the file as the runs before it left it.
+pub fn patched(path: &Path, diff: &str) -> Vec<Event> {
+    let mut writes = Vec::new();
+    let mut run: Option<(usize, usize, usize)> = None;
+    let mut flush = |run: &mut Option<(usize, usize, usize)>| {
+        if let Some((first, removed, added)) = run.take() {
+            writes.push(Event::Wrote { path: path.to_string_lossy().into_owned(), first, removed, added });
+        }
+    };
+    let (mut line, mut in_hunk) = (0, false);
+    for text in diff.lines() {
+        if let Some(header) = text.strip_prefix("@@ ") {
+            flush(&mut run);
+            // `@@ -a,b +c,d @@`: the hunk starts at line c of the new file, or after it when d is 0.
+            let new = header.split_once('+').and_then(|(_, rest)| rest.split(' ').next()).unwrap_or_default();
+            let (start, count) = new.split_once(',').unwrap_or((new, "1"));
+            let start = start.parse::<usize>().unwrap_or(1);
+            line = if count == "0" { start } else { start.saturating_sub(1) };
+            in_hunk = true;
+        } else if !in_hunk {
+            continue;
+        } else if text.starts_with('+') {
+            run.get_or_insert((line, 0, 0)).2 += 1;
+            line += 1;
+        } else if text.starts_with('-') {
+            run.get_or_insert((line, 0, 0)).1 += 1;
+        } else if text.starts_with(' ') || text.is_empty() {
+            flush(&mut run);
+            line += 1;
+        }
+    }
+    flush(&mut run);
+    writes
 }
 
 /// Replays the agent's writes under `root` into the lines each one left marked.
@@ -223,6 +259,32 @@ mod tests {
         fn marked(&self, path: &str) -> &[usize] {
             self.agent_lines.get(path).map_or(&[], Vec::as_slice)
         }
+    }
+
+    #[test]
+    fn a_unified_diff_becomes_one_write_per_run_of_changed_lines() {
+        let diff = "--- a/x\n+++ b/x\n@@ -1,4 +1,4 @@\n one\n-two\n+TWO\n+2b\n three\n-four\n@@ -10,2 +10,0 @@\n-ten\n-eleven\n@@ -20 +18 @@\n-x\n+y\n";
+        let runs: Vec<_> = patched(Path::new("/w/x"), diff)
+            .into_iter()
+            .map(|write| {
+                let Event::Wrote { first, removed, added, .. } = write else { panic!("not a write") };
+                (first, removed, added)
+            })
+            .collect();
+        assert_eq!(runs, [(1, 1, 2), (4, 1, 0), (10, 2, 0), (17, 1, 1)]);
+    }
+
+    #[test]
+    fn a_file_codex_changed_carries_the_agent_mark_in_the_diff() {
+        let repo = workspace::tests::repo("ade-426-codex-mark");
+        let worktree = workspace::tests::new_worktree(&repo, "s1");
+        let file = worktree.path.join("README.md");
+        let before = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, format!("agent\n{before}")).unwrap();
+        let diff = format!("@@ -1 +1,2 @@\n+agent\n {}", before.lines().next().unwrap());
+        let root = worktree.path.canonicalize().unwrap();
+        let wrote: Vec<Record> = patched(&root.join("README.md"), &diff).into_iter().map(|event| Record { seq: 0, at: 0, event }).collect();
+        assert_eq!(changes(&worktree, &wrote).unwrap().marked("README.md"), [1]);
     }
 
     /// What `acp::handle` makes of an agent's `fs/write_text_file` request for `path`.

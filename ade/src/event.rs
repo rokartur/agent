@@ -144,7 +144,7 @@ pub enum Event {
         #[serde(default)]
         version: String,
     },
-    /// The agent wrote `path` through `fs/write_text_file`: from line `first` (0-based), `removed` lines became `added`.
+    /// The agent wrote `path` through `fs/write_text_file` or a Codex file change: from line `first` (0-based), `removed` lines became `added`.
     Wrote {
         #[serde(default)]
         path: String,

@@ -1,6 +1,7 @@
 //! The `codex` adapter: `codex app-server`, Codex's own JSON-RPC on stdio, translated into the events ACP names.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -363,6 +364,11 @@ fn apply_notification(state: &State, method: &str, params: &Value) -> Option<Eve
         "item/completed" => {
             let item = &params["item"];
             state.changes.lock().unwrap().remove(&text(&item["id"]));
+            if item["type"] == "fileChange" && item["status"] == "completed" {
+                for write in item["changes"].as_array().into_iter().flatten().flat_map(writes) {
+                    let _ = state.events.send_blocking(write);
+                }
+            }
             state.commands.lock().unwrap().remove(&text(&item["id"]));
             state.tails.lock().unwrap().remove(&text(&item["id"]));
             tool_update(item)?
@@ -665,6 +671,19 @@ fn change_content(change: &Value) -> Value {
         _ => hunk_texts(diff),
     };
     json!({"type": "diff", "path": change["path"], "oldText": old, "newText": new})
+}
+
+/// An applied file change as the agent's writes, the agent marks of the review. A deleted file has no lines to mark.
+fn writes(change: &Value) -> Vec<Event> {
+    let path = PathBuf::from(change["kind"]["move_path"].as_str().map_or_else(|| text(&change["path"]), str::to_string));
+    // The review's root is canonical (`/private/var` on macOS), so the path must be too.
+    let path = path.canonicalize().unwrap_or(path);
+    let diff = change["diff"].as_str().unwrap_or_default();
+    match change["kind"]["type"].as_str() {
+        Some("add") => vec![Event::Wrote { path: path.to_string_lossy().into_owned(), first: 0, removed: 0, added: diff.lines().count() }],
+        Some("delete") => Vec::new(),
+        _ => crate::review::patched(&path, diff),
+    }
 }
 
 /// The old and the new side of a unified diff's hunks; the lines before the first `@@` are headers.
@@ -1021,6 +1040,18 @@ mod tests {
         assert_eq!(options[1].name, "Allow writes under /w for the session");
         assert_eq!(tool["content"], json!([{"type": "diff", "path": "/w/a.txt", "oldText": "hello\n", "newText": "bye\n"}]));
         rpc.kill();
+    }
+
+    #[test]
+    fn an_applied_file_change_marks_the_agents_lines_and_a_declined_one_does_not() {
+        let (events, received) = async_channel::unbounded();
+        let (state, _) = State::new(events);
+        let change = json!({"path": "/w/a.txt", "kind": {"type": "update", "move_path": null}, "diff": "@@ -1,2 +1,3 @@\n one\n+agent\n two\n"});
+        let item = |status: &str| json!({"item": {"type": "fileChange", "id": "i1", "changes": [change], "status": status}});
+        apply_notification(&state, "item/completed", &item("declined"));
+        assert!(received.try_recv().is_err());
+        apply_notification(&state, "item/completed", &item("completed"));
+        assert_eq!(received.try_recv().ok(), Some(Event::Wrote { path: "/w/a.txt".into(), first: 1, removed: 0, added: 1 }));
     }
 
     #[test]
