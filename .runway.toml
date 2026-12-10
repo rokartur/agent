@@ -1,0 +1,24 @@
+# git-runway reads this file from the main checkout, never from a submitted branch.
+target = "main"
+push = "origin"       # push every verified batch to this remote
+# batch = 8           # most items verified together
+# jobs = 4            # worktrees used at once to isolate a failing item
+worktrees = ".agents/worktrees"
+# shortcut: git-coworktree exists only on Artur's machines, drop this key elsewhere
+worktree_cmd = "coworktree"
+
+# shortcut: offload exists only on Artur's MacBook, use the plain commands when another machine runs the queue.
+# The gates check macOS only: Linux and Windows run in CI after the push.
+# timeout: offload runs two commands at once, so a gate can wait for a slot before it starts.
+[[gate]]
+name = "cli"
+run = "offload 'cd cli && cargo fmt --check && cargo gc clippy --all-targets --locked -- -D warnings && cargo gc test --locked'"
+# plugins: cli/src/plugins.rs includes its files. .runway.toml: a changed gate proves itself.
+paths = ["cli/**", "plugins/**", ".runway.toml"]
+timeout = 3600
+
+[[gate]]
+name = "ade"
+run = "offload 'cd ade && cargo fmt --check && cargo gc clippy --all-targets --locked -- -D warnings && cargo gc test --locked'"
+paths = ["ade/**", ".runway.toml"]
+timeout = 3600
