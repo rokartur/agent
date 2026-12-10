@@ -271,7 +271,11 @@ mod tests {
         });
         let page = page.unwrap();
         cx.update_window(window.into(), |_, window, cx| page.update(cx, |page, cx| page.add_project(path.clone(), window, cx))).unwrap();
-        let sidebar = cx.new(|cx| Sidebar::new(store.clone(), String::new(), cx));
+        let sidebar = cx.new(|cx| {
+            let mut sidebar = Sidebar::new(store.clone(), String::new(), cx);
+            sidebar.by_project = true;
+            sidebar
+        });
         assert_eq!(cx.update(|cx| sidebar.read(cx).project_titles()), std::slice::from_ref(&path));
         let prefix = |cx: &mut TestAppContext| cx.update(|_| store.borrow().settings(Some(&path)).worktree.branch_prefix);
         assert_eq!(prefix(cx), "repo/");

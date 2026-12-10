@@ -199,11 +199,9 @@ pub struct Settings {
     /// `caffeinate` keeps the Mac awake while a turn runs.
     #[serde(default = "default_true")]
     pub keep_awake: bool,
-    /// The app rail's page ids, top first; a page left out follows in its default place.
-    #[serde(default)]
-    pub rail: Vec<String>,
-    #[serde(default)]
-    pub rail_hidden: bool,
+    /// The thread details card over the chat's top right.
+    #[serde(default = "default_true")]
+    pub thread_details: bool,
     /// Sidebar filters saved as views.
     #[serde(default)]
     pub views: Vec<Filter>,

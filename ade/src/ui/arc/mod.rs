@@ -21,7 +21,9 @@ pub const TEXT: Pixels = px(13.);
 pub const CONTROL: Pixels = px(28.);
 /// Icon-only buttons.
 pub const CONTROL_SMALL: Pixels = px(24.);
-pub const SIDEBAR_WIDTH: Pixels = px(244.);
+pub const SIDEBAR_WIDTH: Pixels = px(256.);
+/// The sidebar's and the panes' top bars, as T3 Code's.
+pub const BAR: Pixels = px(52.);
 pub const MENU_ROW: Pixels = px(32.);
 
 /// The status colors of badges, alerts and tags.

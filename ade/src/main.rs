@@ -26,8 +26,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::popover::Popover;
 
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _, TitleBar, WindowExt as _, h_flex, h_resizable, resizable_panel, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, TitleBar, WindowExt as _, h_flex, h_resizable, resizable_panel, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -35,7 +34,7 @@ use crate::event::{Event, Record};
 use crate::session::{Appended, Attention, Session, Status};
 use crate::store::{SessionMeta, Store, ToolCalls};
 use crate::ui::activity::{ActivityEvent, ActivityPage};
-use crate::ui::arc::{self, SIDEBAR_WIDTH, TEXT, Variant};
+use crate::ui::arc::{self, BAR, CONTROL, SIDEBAR_WIDTH, TEXT, Variant};
 use crate::ui::composer::{Composer, ComposerEvent};
 use crate::ui::diff::{DiffPane, DiffPaneEvent};
 use crate::ui::dock::{self, Tab};
@@ -89,7 +88,9 @@ actions!(
         SplitRight,
         SplitDown,
         CloseOtherTabs,
-        CloseTab
+        CloseTab,
+        GoBack,
+        GoForward
     ]
 );
 
@@ -137,15 +138,19 @@ struct Ade {
     title: SharedString,
     /// The shown session's status, copied with its title for the window title and the screen reader.
     status: Status,
-    /// The shown session's agent program and project directory name, copied so the title bar reads no session: a
-    /// view that reads an entity is drawn again whenever it changes, and a streaming session changes every frame.
-    agent: SharedString,
+    /// The shown session's project directory name, copied so the top bar reads no session: a view that reads an
+    /// entity is drawn again whenever it changes, and a streaming session changes every frame.
     project: SharedString,
     /// The shown thread has no rows yet: the composer sits in the middle of the card, as in T3 Code and Zeron.
     fresh: bool,
     /// The title being edited in place, when it is.
     renaming: Option<(Entity<InputState>, Subscription)>,
     show_sidebar: bool,
+    /// The sessions shown before and after the current one, for back and forward; the last is the nearest.
+    back: Vec<String>,
+    forward: Vec<String>,
+    /// The next `show` is a step back or forward, which moves the history itself.
+    navigating: bool,
     /// The first-run pane, with the agents found on `PATH`: shown in place of the thread until a folder is picked.
     welcome: Option<Vec<(&'static str, Vec<String>)>>,
     /// A downloaded release: its version and the unpacked app, put in place on a click on the update pill.
@@ -265,11 +270,13 @@ impl Ade {
             bench,
             title,
             status: Status::Idle,
-            agent: SharedString::default(),
             project: SharedString::default(),
             fresh: true,
             renaming: None,
             show_sidebar: true,
+            back: Vec::new(),
+            forward: Vec::new(),
+            navigating: false,
             welcome: None,
             update: None,
             quit_hold: None,
@@ -354,8 +361,13 @@ impl Ade {
 
     /// Shows `session` in the thread and composer; the one shown before keeps running and keeps its draft.
     fn show(&mut self, session: Entity<Session>, window: &mut Window, cx: &mut Context<Ade>) {
+        let step = std::mem::take(&mut self.navigating);
         if session == self.session {
             return;
+        }
+        if !step {
+            self.back.push(self.session.read(cx).meta.id.clone());
+            self.forward.clear();
         }
         // A session shows in one place: its lane closes as the chat takes it.
         let id = session.read(cx).meta.id.clone();
@@ -398,7 +410,6 @@ impl Ade {
         self.status = self.session.read(cx).status();
         let meta = &self.session.read(cx).meta;
         self.title = ui::sidebar::title(meta).into();
-        self.agent = ui::sidebar::agent_of(meta).to_string().into();
         // The project, not the folder: a worktree's folder is named after the session id.
         self.project = ui::projects::label_of(meta.project(), &self.store.borrow().root).into();
         self.fresh = self.thread.read(cx).rows.is_empty();
@@ -442,6 +453,22 @@ impl Ade {
 
     fn open_id(&mut self, id: &str, window: &mut Window, cx: &mut Context<Ade>) {
         let Some(meta) = self.store.borrow().session(id) else { return };
+        let session = self.session_for(meta, cx);
+        self.show(session, window, cx);
+    }
+
+    /// Shows the session before the current one in the history, or after it; a deleted one is skipped.
+    fn go(&mut self, back: bool, window: &mut Window, cx: &mut Context<Ade>) {
+        let Some(id) = (if back { self.back.pop() } else { self.forward.pop() }) else { return };
+        let meta = self.store.borrow().session(&id);
+        let Some(meta) = meta else { return self.go(back, window, cx) };
+        let current = self.session.read(cx).meta.id.clone();
+        if back {
+            self.forward.push(current);
+        } else {
+            self.back.push(current);
+        }
+        self.navigating = true;
         let session = self.session_for(meta, cx);
         self.show(session, window, cx);
     }
@@ -778,7 +805,6 @@ impl Ade {
                 self.open_id(id, window, cx);
                 self.diff.update(cx, |diff, cx| diff.discard_for_delete(window, cx));
             }
-            SidebarEvent::Projects => self.open_projects(window, cx),
             SidebarEvent::Attach(id, paths) => {
                 self.jump_to(id, window, cx);
                 self.composer.update(cx, |composer, cx| composer.attach(paths, cx));
@@ -804,7 +830,7 @@ impl Ade {
                 cx.notify();
             }
         });
-        (self.projects, self.activity) = (Some((page, events)), None);
+        (self.projects, self.settings_page, self.activity) = (Some((page, events)), None, None);
         cx.notify();
     }
 
@@ -820,7 +846,7 @@ impl Ade {
                 cx.notify();
             }
         });
-        (self.settings_page, self.activity) = (Some((page, events)), None);
+        (self.projects, self.settings_page, self.activity) = (None, Some((page, events)), None);
         cx.notify();
     }
 
@@ -1067,7 +1093,7 @@ impl Ade {
         let settings = self.settings.clone();
         let project = self.session.read(cx).meta.project().to_string();
         let skills: Vec<String> = self.session.read(cx).commands.iter().filter_map(|command| command.name.strip_prefix("skill:").map(String::from)).collect();
-        arc::icon_button("settings", Variant::Ghost, IconName::Settings, "Settings").dropdown_menu(move |menu, window, cx| {
+        arc::icon_button("settings", Variant::Ghost, IconName::Settings, "Settings").dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, window, cx| {
             let item = |label: &str, checked: bool, change: Box<dyn Fn(&mut store::Settings)>| {
                 let ade = ade.clone();
                 PopupMenuItem::new(label.to_string()).checked(checked).on_click(move |_, _, cx| {
@@ -1090,7 +1116,6 @@ impl Ade {
                 .item(item("cmd-enter sends, Enter adds a line", !settings.enter_sends, Box::new(|settings| settings.enter_sends = false)))
                 .separator()
                 .item(item("Resume interrupted sessions on start", settings.resume_on_start, Box::new(|settings| settings.resume_on_start = !settings.resume_on_start)))
-                .item(item("Show the app rail", !settings.rail_hidden, Box::new(|settings| settings.rail_hidden ^= true)))
                 .separator()
                 .label("Release an idle agent after");
             for (label, minutes) in [("5 minutes", 5), ("30 minutes", 30), ("2 hours", 120), ("24 hours", 1440)] {
@@ -1146,7 +1171,7 @@ impl Ade {
             count => arc::button("bell", Variant::Ghost, count.to_string()).icon(IconName::Bell).accessibility_label(format!("Notifications, {count} waiting")).tooltip("Notifications"),
         };
         let ade = cx.entity().downgrade();
-        Popover::new("bell-popover").anchor(Anchor::TopRight).trigger(trigger).content(move |_, _, cx| {
+        Popover::new("bell-popover").anchor(Anchor::BottomLeft).trigger(trigger).content(move |_, _, cx| {
             let popover = cx.entity().downgrade();
             let rows: Vec<(String, String, Attention)> = match ade.upgrade() {
                 Some(ade) => {
@@ -1220,6 +1245,8 @@ impl Ade {
 
     /// The chat tab: the projects page, the fresh session's centered composer, or the thread over the composer.
     fn render_chat(&mut self, cx: &mut Context<Ade>) -> Stateful<Div> {
+        let page_open = self.settings_page.is_some() || self.projects.is_some() || self.activity.is_some();
+        let details = (!page_open && !self.fresh && self.settings.thread_details).then(|| self.render_details(cx));
         let theme = cx.theme();
         let drop_overlay = div()
             .absolute()
@@ -1286,46 +1313,50 @@ impl Ade {
             .group("center")
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.composer.update(cx, |composer, cx| composer.attach(paths.paths(), cx))))
             .child(body)
+            .children(details)
             .child(drop_overlay)
     }
 
-    fn render_title_bar(&self, cx: &mut Context<Ade>) -> TitleBar {
-        let theme = cx.theme();
-        let title = match &self.renaming {
-            Some((input, _)) => Input::new(input).small().w(px(320.)).into_any_element(),
-            None => div()
-                .id("title")
-                .test_support()
-                .min_w_0()
-                .truncate()
-                .text_size(TEXT)
-                .font_medium()
-                .cursor_text()
-                .tooltip(|window, cx| Tooltip::new("Rename").build(window, cx))
-                .child(self.title.clone())
-                // The title bar moves the window on a press nothing prevented, so a drag would beat the click.
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .on_click(cx.listener(|this, _, window, cx| this.start_rename(window, cx)))
-                .into_any_element(),
-        };
-        let (agent, project) = (self.agent.clone(), self.project.clone());
-        let mark = div()
+    /// The sidebar's top, as in T3 Code: the traffic lights, then the sidebar toggle, back and forward.
+    fn render_sidebar_header(&self, cx: &mut Context<Ade>) -> TitleBar {
+        let nav = self.render_nav(cx);
+        TitleBar::new().window_controls(false).h(BAR).pr_2().border_0().bg(cx.theme().sidebar).child(nav)
+    }
+
+    fn render_nav(&self, cx: &mut Context<Ade>) -> Div {
+        h_flex()
             .flex_none()
-            .size(px(18.))
-            .rounded(px(5.))
-            .bg(theme.primary)
-            .text_color(theme.primary_foreground)
-            .text_xs()
-            .font_semibold()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(agent.chars().next().unwrap_or('a').to_ascii_uppercase().to_string());
+            .gap_0p5()
+            .child(
+                arc::icon_button("toggle-sidebar", Variant::Ghost, IconName::PanelLeft, "Sessions")
+                    .tooltip_with_action("Sessions", &ToggleSidebar, None)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+            )
+            .child(
+                arc::icon_button("go-back", Variant::Ghost, IconName::ArrowLeft, "Back")
+                    .tooltip_with_action("Back", &GoBack, None)
+                    .disabled(self.back.is_empty())
+                    .on_click(cx.listener(|this, _, window, cx| this.go(true, window, cx))),
+            )
+            .child(
+                arc::icon_button("go-forward", Variant::Ghost, IconName::ArrowRight, "Forward")
+                    .tooltip_with_action("Forward", &GoForward, None)
+                    .disabled(self.forward.is_empty())
+                    .on_click(cx.listener(|this, _, window, cx| this.go(false, window, cx))),
+            )
+    }
+
+    /// The panes' top bar: the project and the title menu leading, the pane toggles trailing. With the sidebar hidden
+    /// it takes the sidebar's buttons, after the kit's start padding that keeps the traffic lights clear.
+    fn render_pane_bar(&self, cx: &mut Context<Ade>) -> TitleBar {
+        let nav = (!self.show_sidebar).then(|| self.render_nav(cx));
+        let title = self.render_title(cx);
+        let theme = cx.theme();
+        let first_run = self.welcome.is_some();
         let pr = self
             .pr
             .clone()
             .map(|(number, url)| arc::button("pr", Variant::Ghost, format!("#{number}")).icon(IconName::Github).tooltip("Open the pull request").on_click(move |_, _, cx| cx.open_url(&url)));
-        let first_run = self.welcome.is_some();
         let ade = cx.entity().downgrade();
         let shown = self.settings.tool_calls;
         let tool_calls =
@@ -1342,27 +1373,19 @@ impl Ade {
                 }
                 menu
             });
-        TitleBar::new()
-            .child(
-                arc::icon_button("toggle-sidebar", Variant::Ghost, IconName::PanelLeft, "Sessions")
-                    .tooltip_with_action("Sessions", &ToggleSidebar, None)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
-            )
-            .child(h_flex().flex_1().min_w_0().justify_center().gap_2().when(!first_run, |this| {
-                this.child(mark)
-                    .child(div().flex_none().text_sm().text_color(theme.muted_foreground).child(format!("{project} /")))
-                    .child(title)
-                    .children(self.branch.clone().map(|branch| div().flex_none().text_xs().text_color(theme.muted_foreground).child(branch)))
-                    .children(pr)
-            }))
-            .when(!first_run, |this| this.child(self.bell(cx)))
-            .child(tool_calls)
-            .child(self.settings_menu(cx))
-            .when(!first_run, |this| {
-                this.child(
-                    arc::icon_button("toggle-panel", Variant::Ghost, IconName::PanelRight, "Right panel")
-                        .tooltip_with_action("Right panel", &TogglePanel, None)
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
+        let crumb = h_flex().flex_1().min_w_0().gap_2().text_size(TEXT).children(nav).when(!first_run, |this| {
+            this.child(div().flex_none().text_color(theme.muted_foreground).child(self.project.clone()))
+                .child(div().flex_none().text_color(theme.muted_foreground).child("/"))
+                .child(title)
+                .children(self.branch.clone().map(|branch| div().flex_none().text_xs().text_color(theme.muted_foreground).child(branch)))
+                .children(pr)
+        });
+        let toggles = h_flex().flex_none().gap_0p5().when(!first_run, |this| {
+            this.child(tool_calls)
+                .child(
+                    arc::icon_button("toggle-details", Variant::Ghost, IconName::Info, "Thread details")
+                        .selected(self.settings.thread_details)
+                        .on_click(cx.listener(|this, _, _, cx| this.show_details(!this.settings.thread_details, cx))),
                 )
                 .child(
                     arc::icon_button("toggle-terminal", Variant::Ghost, IconName::SquareTerminal, "Terminal")
@@ -1370,86 +1393,134 @@ impl Ade {
                         .on_click(cx.listener(|this, _, window, cx| this.terminals.update(cx, |terminals, cx| terminals.toggle(window, cx)))),
                 )
                 .child(
-                    arc::icon_button("new-session", Variant::Ghost, IconName::Plus, "New session")
-                        .tooltip_with_action("New session", &NewSession, None)
-                        .on_click(cx.listener(|this, _, window, cx| this.new_session(window, cx))),
+                    arc::icon_button("toggle-panel", Variant::Ghost, IconName::PanelRight, "Right panel")
+                        .tooltip_with_action("Right panel", &TogglePanel, None)
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
                 )
-            })
-            .h(px(44.))
-            .pl(px(86.))
-            .pr_2()
+        });
+        TitleBar::new().h(BAR).pr_2().border_0().bg(theme.background).when(self.show_sidebar, |bar| bar.pl_4()).child(crumb).child(toggles)
     }
 
-    fn open_page(&mut self, page: &str, window: &mut Window, cx: &mut Context<Ade>) {
-        (self.projects, self.settings_page, self.activity) = (None, None, None);
-        match page {
-            ui::rail::ACTIVITY => self.open_activity(window, cx),
-            ui::rail::PROJECTS => self.open_projects(window, cx),
-            ui::rail::SETTINGS => self.open_settings(window, cx),
-            _ => cx.notify(),
+    /// The title as a menu button, as T3 Code's thread actions: a click opens Rename and the other session commands
+    /// instead of starting an edit.
+    fn render_title(&self, cx: &mut Context<Ade>) -> AnyElement {
+        if let Some((input, _)) = &self.renaming {
+            return Input::new(input).small().w(px(320.)).into_any_element();
         }
+        let ade = cx.entity().downgrade();
+        let menu = arc::button("title", Variant::Ghost, self.title.clone()).dropdown_menu(move |menu, _, _| {
+            let act = |label: &'static str, run: fn(&mut Ade, &mut Window, &mut Context<Ade>)| {
+                let ade = ade.clone();
+                PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                    let _ = ade.update(cx, |ade, cx| run(ade, window, cx));
+                })
+            };
+            // Deferred: the menu gives focus back as it closes, which would blur the rename field at once.
+            menu.item(act("Rename", |_, window, cx| cx.defer_in(window, |this, window, cx| this.start_rename(window, cx))))
+                .item(act("Regenerate title", |ade, _, cx| ade.session.update(cx, |session, cx| session.regenerate_title(cx))))
+                .item(act("Copy session ID", |ade, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(ade.session.read(cx).meta.id.clone()))))
+                .separator()
+                .item(act("Archive", |ade, window, cx| {
+                    let ids = [ade.session.read(cx).meta.id.clone()];
+                    ade.sidebar.update(cx, |sidebar, cx| sidebar.file(&ids, None, true, "Archive", window, cx));
+                }))
+        });
+        div().min_w_0().overflow_hidden().child(menu).into_any_element()
     }
 
-    fn render_rail(&self, cx: &mut Context<Ade>) -> impl IntoElement + use<> {
-        // The order `render_chat` picks the shown page in.
-        let current = if self.settings_page.is_some() {
-            ui::rail::SETTINGS
-        } else if self.projects.is_some() {
-            ui::rail::PROJECTS
-        } else if self.activity.is_some() {
-            ui::rail::ACTIVITY
-        } else {
-            ui::rail::SESSIONS
+    /// The sidebar's bottom row in place of the app rail and the status bar: settings, projects and the bell, then
+    /// keep-awake at the end.
+    fn render_sidebar_footer(&self, cx: &mut Context<Ade>) -> Div {
+        let (keep_awake, awake) = {
+            let store = self.store.borrow();
+            (store.settings(None).keep_awake, store.awake())
         };
-        let (open, reorder, hide) = (cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade());
-        ui::rail::rail(
-            self.settings.rail.clone(),
-            current,
-            move |page, window, cx| {
-                let _ = open.update(cx, |ade, cx| ade.open_page(page, window, cx));
-            },
-            move |order, cx| {
-                let _ = reorder.update(cx, |ade, cx| {
-                    ade.change_settings(|settings| settings.rail = order, cx);
-                    cx.notify();
-                });
-            },
-            move |cx| {
-                let _ = hide.update(cx, |ade, cx| {
-                    ade.change_settings(|settings| settings.rail_hidden = true, cx);
-                    cx.notify();
-                });
-            },
-        )
+        let tooltip = match (keep_awake, awake) {
+            (true, true) => "Keeping the Mac awake while agents work. Click to let it sleep.",
+            (true, false) => "Keeps the Mac awake while agents work. Click to let it sleep.",
+            (false, _) => "The Mac may sleep while agents work. Click to keep it awake.",
+        };
+        let awake_button = if awake { arc::button("keep-awake", Variant::Ghost, "Awake").icon(IconName::Sun) } else { arc::icon_button("keep-awake", Variant::Ghost, IconName::Sun, "Keep awake") };
+        let awake_button = awake_button.selected(keep_awake).when(!keep_awake, |this| this.opacity(0.5)).tooltip(tooltip).on_click(cx.listener(|this, _, _, cx| {
+            let mut store = this.store.borrow_mut();
+            if let Err(error) = store.change_settings(None, |settings| settings.keep_awake ^= true) {
+                eprintln!("ade: {error}");
+            }
+            store.keep_awake();
+            cx.notify();
+        }));
+        h_flex()
+            .flex_none()
+            .h(px(44.))
+            .px_2()
+            .gap_1()
+            .child(self.settings_menu(cx))
+            .child(arc::icon_button("projects", Variant::Ghost, IconName::LayoutDashboard, "Projects").on_click(cx.listener(|this, _, window, cx| this.open_projects(window, cx))))
+            .child(self.bell(cx))
+            .child(div().flex_1())
+            .child(awake_button)
     }
 
-    fn render_status_bar(&self, cx: &mut Context<Ade>) -> impl IntoElement + use<> {
-        let store = self.store.borrow();
-        let waiting = self.waiting.iter().filter_map(|(id, attention)| Some((id.clone(), ui::sidebar::title(&store.session(id)?).into(), *attention))).collect();
-        let (open, toggle) = (cx.entity().downgrade(), cx.entity().downgrade());
+    /// The thread details over the chat's top right, as T3 Code's: where the session works, Open in, the branch and its
+    /// pull request, and the changes. Closed, it stays closed (`thread_details`) until the top bar's button opens it.
+    fn render_details(&self, cx: &mut Context<Ade>) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        ui::status::status_bar(
-            waiting,
-            store.settings(None).keep_awake,
-            store.awake(),
-            move |id, window, cx| {
-                let _ = open.update(cx, |ade, cx| ade.jump_to(id, window, cx));
-            },
-            move |_, cx| {
-                let _ = toggle.update(cx, |ade, cx| {
-                    let mut store = ade.store.borrow_mut();
-                    if let Err(error) = store.change_settings(None, |settings| settings.keep_awake ^= true) {
-                        eprintln!("ade: {error}");
-                    }
-                    store.keep_awake();
-                    cx.notify();
-                });
-            },
-            cx,
-        )
-        .border_0()
-        .bg(theme.sidebar)
-        .px_3()
+        let diff = self.diff.read(cx);
+        let (files, added, removed) = diff.totals(cx);
+        let folder = diff.worktree.as_ref().map(|worktree| worktree.path.clone());
+        let place = match &diff.worktree {
+            Some(worktree) if worktree.path != worktree.repo => "Worktree",
+            Some(_) => "Local checkout",
+            None => "Not a git repository",
+        };
+        let row = |id: &'static str| h_flex().id(id).test_support().gap_2().px_2().h(CONTROL).rounded(theme.radius).text_size(TEXT);
+        let muted = theme.muted_foreground;
+        let icon = |name: IconName| Icon::new(name).size_4().text_color(muted);
+        let branch = self.branch.clone().unwrap_or_else(|| "No branch".into());
+        let pr = self.pr.clone().map(|(number, url)| arc::button("details-pr", Variant::Ghost, format!("#{number}")).icon(IconName::Github).on_click(move |_, _, cx| cx.open_url(&url)));
+        v_flex()
+            .id("thread-details")
+            .test_support()
+            .absolute()
+            .top_3()
+            .right_3()
+            .w(px(236.))
+            .p_1()
+            .gap_0p5()
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .shadow_lg()
+            .child(
+                row("details-place")
+                    .child(icon(IconName::Folder))
+                    .child(div().flex_1().min_w_0().truncate().child(place))
+                    .child(arc::icon_button("close-details", Variant::Ghost, IconName::Close, "Close thread details").on_click(cx.listener(|this, _, _, cx| this.show_details(false, cx)))),
+            )
+            .children(folder.map(|folder| div().px_1().child(ui::diff::open_in(folder))))
+            .child(div().my_1().h_px().bg(theme.border))
+            .child(row("details-branch").child(icon(IconName::Network)).child(div().flex_1().min_w_0().truncate().child(branch)).children(pr))
+            .child(
+                row("details-changes")
+                    .cursor_pointer()
+                    .hover(|this| this.bg(theme.accent))
+                    .child(icon(IconName::File))
+                    .child(div().flex_1().child(if files == 0 { "No changes".to_string() } else { format!("Changes in {files} file(s)") }))
+                    .child(div().text_xs().text_color(muted).child(format!("+{added} -{removed}")))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        dock::reveal(&this.dock, PanelId::from(this.diff_tab.entity_id()), window, cx);
+                    })),
+            )
+    }
+
+    /// Opens or closes the thread details on every project: the choice is this device's.
+    fn show_details(&mut self, shown: bool, cx: &mut Context<Ade>) {
+        if let Err(error) = self.store.borrow_mut().change_settings(None, |settings| settings.thread_details = shown) {
+            eprintln!("ade: {error}");
+        }
+        self.settings = self.session.read(cx).settings();
+        cx.notify();
     }
 }
 
@@ -1461,13 +1532,13 @@ impl Render for Ade {
             window.on_next_frame(move |window, cx| run_bench(bench, ade, window, cx));
         }
 
-        let title_bar = self.render_title_bar(cx);
-        let rail = (!self.settings.rail_hidden && self.welcome.is_none()).then(|| self.render_rail(cx));
-        let status_bar = self.render_status_bar(cx);
+        let sidebar_header = self.show_sidebar.then(|| self.render_sidebar_header(cx));
+        let sidebar_footer = self.show_sidebar.then(|| self.render_sidebar_footer(cx));
+        let pane_bar = self.render_pane_bar(cx);
         // The first-run pane takes the place of the dock: there is no session to chat in, diff or run terminals for.
         let body = match &self.welcome {
-            Some(agents) => card(welcome(agents, cx), cx),
-            None => card(div().size_full().child(self.dock.clone()), cx),
+            Some(agents) => welcome(agents, cx),
+            None => div().size_full().child(self.dock.clone()),
         };
         let theme = cx.theme();
         let panes = format!("panes-{}", self.show_sidebar);
@@ -1486,8 +1557,9 @@ impl Render for Ade {
         v_flex()
             .relative()
             .size_full()
-            .bg(theme.sidebar)
-            .child(title_bar)
+            .bg(theme.background)
+            .on_action(cx.listener(|this, _: &GoBack, window, cx| this.go(true, window, cx)))
+            .on_action(cx.listener(|this, _: &GoForward, window, cx| this.go(false, window, cx)))
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.quit(window, cx)))
             .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
                 if event.keystroke.key == "q" {
@@ -1550,17 +1622,20 @@ impl Render for Ade {
             .on_action(cx.listener(|this, _: &PickWorkspace, window, cx| this.workspace.read(cx).picker(false, cx).focus(window, cx)))
             .on_action(cx.listener(|this, _: &PickBranch, window, cx| this.workspace.read(cx).picker(true, cx).focus(window, cx)))
             .child(
-                h_flex().flex_1().min_h_0().px_1().children(rail).child(
-                    div().flex_1().min_w_0().h_full().child(
-                        // Each pane holds half of the 8 px gap, so a handle sits in the middle of it, clear of both cards.
-                        h_resizable(SharedString::from(panes))
-                            .with_handle_appearance(divider())
-                            .when(self.show_sidebar, |this| this.child(resizable_panel().size(SIDEBAR_WIDTH).child(v_flex().size_full().child(self.sidebar.clone()).children(update_pill))))
-                            .child(resizable_panel().child(body)),
-                    ),
+                div().flex_1().min_h_0().child(
+                    h_resizable(SharedString::from(panes))
+                        .with_handle_appearance(divider())
+                        .when(self.show_sidebar, |this| {
+                            let sidebar = v_flex().size_full().bg(theme.sidebar).border_r_1().border_color(theme.sidebar_border);
+                            this.child(
+                                resizable_panel()
+                                    .size(SIDEBAR_WIDTH)
+                                    .child(sidebar.children(sidebar_header).child(div().flex_1().min_h_0().child(self.sidebar.clone())).children(update_pill).children(sidebar_footer)),
+                            )
+                        })
+                        .child(resizable_panel().child(v_flex().size_full().child(pane_bar).child(div().flex_1().min_h_0().child(body)))),
                 ),
             )
-            .child(status_bar)
             .children(palette)
             .children(quit_hold)
     }
@@ -1662,11 +1737,6 @@ fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Win
     let retitle = cx.observe_in(session, window, |this, session, window, cx| {
         let title: SharedString = ui::sidebar::title(&session.read(cx).meta).into();
         let status = session.read(cx).status();
-        let agent: SharedString = ui::sidebar::agent_of(&session.read(cx).meta).to_string().into();
-        if agent != this.agent {
-            this.agent = agent;
-            cx.notify();
-        }
         if (&title, status) != (&this.title, this.status) {
             if let Some(text) = announcement(this.status, status) {
                 a11y::announce(text);
@@ -1682,6 +1752,7 @@ fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Win
     let diff_events = cx.subscribe_in(&diff, window, |this, _, event: &DiffPaneEvent, window, cx| match event {
         DiffPaneEvent::Prompt(text) => this.session.update(cx, |session, cx| session.send(text.clone(), Vec::new(), cx)),
         DiffPaneEvent::BranchChanged => this.read_branch(cx),
+        DiffPaneEvent::Read => cx.notify(),
         DiffPaneEvent::Removed { notice, delete: true, .. } => {
             let id = this.session.read(cx).meta.id.clone();
             this.delete(&id, window, cx);
@@ -1744,17 +1815,6 @@ fn welcome_hint(agents_found: bool, claude: bool) -> &'static str {
     } else {
         "No agent CLI found on PATH. Install agent, Codex, Gemini CLI, OpenCode or Claude Code, then open Agent again."
     }
-}
-
-/// The inset panel: the window shows the sidebar color around it. GPUI clips children to a rectangle, not to a
-/// rounded one, so the rounded edge is painted over them, last: a band of the window color outside the radius, then the border.
-fn card(content: impl IntoElement, cx: &App) -> Div {
-    let theme = cx.theme();
-    // The band reaches the box's corner while it is wider than radius * (sqrt 2 - 1), 7 px at the 16 px radius.
-    let band = px(8.);
-    let mask = div().absolute().top(-band).left(-band).right(-band).bottom(-band).rounded(theme.radius_lg + band).border_8().border_color(theme.sidebar);
-    let frame = div().absolute().inset_0().rounded(theme.radius_lg).border_1().border_color(theme.border);
-    v_flex().relative().size_full().overflow_hidden().rounded(theme.radius_lg).bg(theme.background).shadow(arc::resting_shadow(cx)).child(content).child(mask).child(frame)
 }
 
 /// The kit's divider pill without its resting hairline (the kit's `render_resize_handle_with(line: false)` is
@@ -1872,8 +1932,8 @@ fn main() {
         ui::term::init(&root);
         bind_keys(&keys::read(&root), cx);
         let options = WindowOptions {
-            // 14 + a 16 pt button + 14 centers the traffic lights in the 44 pt title bar.
-            titlebar: Some(TitlebarOptions { title: Some("Agent".into()), traffic_light_position: Some(point(px(14.), px(14.))), ..TitleBar::title_bar_options() }),
+            // 18 + a 16 pt button + 18 centers the traffic lights in the 52 pt top bars.
+            titlebar: Some(TitlebarOptions { title: Some("Agent".into()), traffic_light_position: Some(point(px(16.), px(18.))), ..TitleBar::title_bar_options() }),
             // Linux draws its own frame and buttons through TitleBar; macOS and Windows ignore this.
             window_decorations: Some(WindowDecorations::Client),
             // Benches on a chosen display (a 120 Hz virtual one), by its platform id; gpui opens on the primary.
@@ -2201,7 +2261,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn clicking_the_title_renames_the_session_and_the_toggles_hide_the_side_panes(cx: &mut TestAppContext) {
+    fn the_title_menu_renames_the_session_and_the_toggles_hide_the_side_panes(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let root = std::env::temp_dir().join(format!("ade-header-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -2217,6 +2277,14 @@ mod tests {
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             window.click("title", cx);
+            window.render_frame(cx);
+            assert!(ade.read(cx).renaming.is_none(), "a click opens the menu, it does not start an edit");
+            window.press("down", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             assert!(ade.read(cx).renaming.is_some());
         })
@@ -2392,9 +2460,10 @@ mod tests {
         assert_eq!(ade.read_with(cx, |ade, _| ade.badge), 1, "a muted session still counts");
     }
 
+    /// The status bar's attention pill is gone; its count and its list are the bell's in the sidebar footer.
     #[gpui_kit::test]
-    fn the_attention_pill_counts_the_sessions_that_need_you_and_its_popover_opens_each(cx: &mut TestAppContext) {
-        let (store, ade, window) = ade_with_two_sessions("attention-pill", cx);
+    fn the_bell_counts_the_sessions_that_need_you_and_its_popover_opens_each(cx: &mut TestAppContext) {
+        let (store, ade, window) = ade_with_two_sessions("attention-bell", cx);
         let third = crate::store::SessionMeta { id: "third".into(), title: "Third".into(), unread: true, ..store.borrow().session("first").unwrap() };
         store.borrow_mut().save_session(third).unwrap();
         let second = ade.update(cx, |ade, cx| {
@@ -2404,15 +2473,15 @@ mod tests {
         let ask = Event::Permission { request: 1u64.into(), title: "Run ls".into(), options: Vec::new(), tool: serde_json::Value::Null };
         second.update(cx, |session, cx| session.push(vec![Event::TurnStart, ask], cx));
         cx.run_until_parked();
-        let pick = |presses: usize, cx: &mut TestAppContext| {
+        let pick = |id: &'static str, cx: &mut TestAppContext| {
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
-                window.click("attention", cx);
+                window.click("bell", cx);
                 window.render_frame(cx);
-                for _ in 0..presses {
-                    window.press("down", cx);
+                if id == "second" {
+                    assert!(window.find("bell-second").bounds().top() < window.find("bell-third").bounds().top(), "the one that needs an answer is listed first");
                 }
-                window.press("enter", cx);
+                window.click(gpui_kit::SharedString::from(format!("bell-{id}")), cx);
             })
             .unwrap();
             cx.run_until_parked();
@@ -2420,58 +2489,58 @@ mod tests {
         let label = |cx: &mut TestAppContext| {
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
-                window.try_find("attention").map(|pill| pill.label().unwrap_or_default().to_string())
+                window.find("bell").label().unwrap_or_default().to_string()
             })
             .unwrap()
         };
         let shown = |cx: &mut TestAppContext| ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.id.clone());
-        assert_eq!(label(cx).as_deref(), Some("2 waiting"));
-        pick(1, cx);
-        assert_eq!(shown(cx), "second", "the one that needs an answer is listed first");
-        pick(2, cx);
+        assert_eq!(label(cx), "Notifications, 2 waiting");
+        pick("second", cx);
+        assert_eq!(shown(cx), "second");
+        pick("third", cx);
         assert_eq!(shown(cx), "third");
-        assert_eq!(label(cx).as_deref(), Some("1 waiting"), "a finished session stops waiting once shown");
+        assert_eq!(label(cx), "Notifications, 1 waiting", "a finished session stops waiting once shown");
     }
 
+    /// The app rail is gone; its pages open from the sidebar footer, its reorder and hide went with it.
     #[gpui_kit::test]
-    fn the_rail_opens_its_pages_takes_a_new_order_and_hides(cx: &mut TestAppContext) {
-        let (store, ade, window) = open_ade("rail", cx);
+    fn the_sidebar_footer_opens_the_pages_and_back_returns_to_the_last_session(cx: &mut TestAppContext) {
+        let (_, ade, window) = ade_with_two_sessions("footer", cx);
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            window.click("rail-projects", cx);
+            window.click("projects", cx);
             window.render_frame(cx);
             assert!(ade.read(cx).projects.is_some());
-            window.click("rail-settings", cx);
-            window.render_frame(cx);
-            assert!(ade.read(cx).settings_page.is_some() && ade.read(cx).projects.is_none(), "one page shows at a time");
-            window.click("rail-activity", cx);
-            window.render_frame(cx);
-            assert!(ade.read(cx).activity.is_some() && ade.read(cx).settings_page.is_none());
-            window.click("rail-sessions", cx);
-            window.render_frame(cx);
-            assert!(ade.read(cx).projects.is_none() && ade.read(cx).settings_page.is_none() && ade.read(cx).activity.is_none());
-            window.drag_to("rail-slot-projects", "rail-slot-sessions", cx);
-        })
-        .unwrap();
-        assert_eq!(store.borrow().settings(None).rail, ["projects", "sessions", "activity", "settings"]);
-        cx.update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            window.right_click("rail", cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-        cx.update_window(window, |_, window, cx| {
+            window.click("settings", cx);
             window.render_frame(cx);
             window.press("down", cx);
             window.press("enter", cx);
+            window.render_frame(cx);
+            assert!(ade.read(cx).settings_page.is_some() && ade.read(cx).projects.is_none(), "one page shows at a time");
+            window.click("bell", cx);
+            window.render_frame(cx);
+            window.click("bell-show-activity", cx);
+            window.render_frame(cx);
+            assert!(ade.read(cx).activity.is_some() && ade.read(cx).settings_page.is_none());
         })
         .unwrap();
-        assert!(store.borrow().settings(None).rail_hidden);
+        let shown = |cx: &mut TestAppContext| ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.id.clone());
+        let first = shown(cx);
+        let other = if first == "first" { "second" } else { "first" };
+        open_id(&ade, other, window, cx);
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            assert!(window.try_find("rail").is_none());
+            assert!(window.find("go-forward").disabled() == Some(true));
+            window.click("go-back", cx);
         })
         .unwrap();
+        assert_eq!(shown(cx), first);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("go-forward", cx);
+        })
+        .unwrap();
+        assert_eq!(shown(cx), other);
     }
 
     #[gpui_kit::test]
@@ -2863,7 +2932,8 @@ mod tests {
         let ade = ade.unwrap();
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            window.click("new-scratch", cx);
+            let sidebar = ade.read(cx).sidebar.clone();
+            sidebar.update(cx, |_, cx| cx.emit(crate::ui::sidebar::SidebarEvent::NewScratch));
         })
         .unwrap();
         let scratch = root.join("scratch");

@@ -9,6 +9,7 @@ use std::rc::Rc;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant};
 use gpui_kit::component::hover_card::HoverCard;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::spinner::Spinner;
@@ -31,8 +32,6 @@ pub enum SidebarEvent {
     New(String),
     /// A new scratch session, in a folder of its own outside any project.
     NewScratch,
-    /// Show the projects page.
-    Projects,
     Delete(String),
     /// Delete on a session in an ADE worktree: Discard it first, then delete the session.
     DiscardAndDelete(String),
@@ -84,6 +83,9 @@ pub struct Sidebar {
     reveal: bool,
     scroll: ScrollHandle,
     filter: Filter,
+    /// The search field over the list, made on the first render, which has the window it needs; and its text, lowercased.
+    search: Option<(Entity<InputState>, Subscription)>,
+    query: String,
     /// The filter chips show; they also show while any filter is set.
     show_filters: bool,
     /// Each hover card's branch and pull request, as last read.
@@ -140,12 +142,13 @@ impl Sidebar {
             open: HashMap::new(),
             shown: HashMap::new(),
             current,
-            by_project: true,
+            by_project: false,
             welcome: false,
             show_archived: false,
             show_hidden: false,
             picked: Vec::new(),
-            folded: HashSet::new(),
+            // As T3 Code's list: what is put away waits folded at the bottom.
+            folded: HashSet::from(["Settled".to_string(), "Snoozed".to_string()]),
             favicons: HashMap::new(),
             missing_at_start,
             focus: cx.focus_handle(),
@@ -153,6 +156,8 @@ impl Sidebar {
             reveal: false,
             scroll: ScrollHandle::new(),
             filter: Filter::default(),
+            search: None,
+            query: String::new(),
             show_filters: false,
             cards: HashMap::new(),
             _observations: Vec::new(),
@@ -230,14 +235,14 @@ impl Sidebar {
         let settings = self.store.borrow().settings(None);
         let (mut added, mut added_hidden): (Vec<String>, Vec<String>) =
             self.store.borrow().projects().into_iter().map(|project| project.path).partition(|path| !settings.hidden_projects.contains(path));
-        if self.filter != Filter::default() {
+        if self.filter != Filter::default() || !self.query.is_empty() {
             // A project without sessions has nothing a filter lets through.
             (added, added_hidden) = (Vec::new(), Vec::new());
         }
         let (mut rows, mut drafts, mut hidden, mut archived) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for meta in self.store.borrow().sessions() {
             let status = self.status(&meta);
-            if !passes(&self.filter, &meta, status) {
+            if !passes(&self.filter, &meta, status) || !title(&meta).to_lowercase().contains(&self.query) {
                 continue;
             }
             if meta.archived {
@@ -505,25 +510,50 @@ impl Sidebar {
             Kind::Section(Some(section)) => Some(Some(*section)),
             _ => None,
         };
-        let title_line = div().min_w_0().truncate().when(status == Status::Done, |this| this.font_medium()).child(title(&meta));
+        // Three lines, as T3 Code's rows: the project and the age, the title, then what the agent does or its status.
+        let muted = theme.muted_foreground;
+        let chip = div()
+            .flex_none()
+            .size_4()
+            .rounded(px(4.))
+            .bg(theme.muted)
+            .text_color(theme.foreground)
+            .text_size(rems(0.5625))
+            .flex()
+            .items_center()
+            .justify_center()
+            .children(monogram(meta.project(), &root));
+        let place = h_flex()
+            .gap_1p5()
+            .text_xs()
+            .text_color(muted)
+            .child(chip)
+            .child(div().flex_1().min_w_0().truncate().child(crate::ui::projects::label_of(meta.project(), &root)))
+            .child(div().flex_none().child(ago(meta.updated)));
+        let title_line = div().min_w_0().truncate().text_sm().text_color(theme.sidebar_foreground).when(status == Status::Done, |this| this.font_medium()).child(title(&meta));
+        let state = h_flex()
+            .gap_1p5()
+            .text_xs()
+            .text_color(muted)
+            .child(glyph(status, cx))
+            .child(div().flex_1().min_w_0().truncate().child(doing.unwrap_or_else(|| status_word(status).to_string())))
+            .child(div().flex_none().child(agent_of(&meta).to_string()));
         let attach = meta.id.clone();
-        let row = h_flex()
+        let row = v_flex()
             .id(SharedString::from(format!("session-{}", meta.id)))
             .test_support()
-            .gap_2()
-            .px_2()
-            .min_h_7()
-            .when(doing.is_some(), |this| this.py_1())
-            .rounded(theme.radius)
+            .gap_0p5()
+            .px_2p5()
+            .py_2()
+            .rounded(px(8.))
             .border_1()
             .border_color(if selected { theme.ring } else { transparent_black() })
-            .text_sm()
             .cursor_pointer()
             .when(current || picked, |this| this.bg(theme.sidebar_accent))
             .when(!current && !picked, |this| this.hover(|this| this.bg(theme.sidebar_accent.opacity(0.5))))
-            .child(glyph(status, cx))
-            .child(v_flex().flex_1().min_w_0().child(title_line).children(doing.map(|doing| div().min_w_0().truncate().text_xs().text_color(theme.muted_foreground).child(doing))))
-            .child(div().flex_none().text_xs().text_color(theme.muted_foreground).child(ago(meta.updated)))
+            .child(place)
+            .child(title_line)
+            .child(state)
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| this.click_row(&id, event.modifiers(), cx)))
             .drag_over::<ExternalPaths>(|style, _, _, cx| style.bg(cx.theme().sidebar_accent))
             .on_drop(cx.listener(move |_, paths: &ExternalPaths, _, cx| {
@@ -659,7 +689,18 @@ impl Sidebar {
         let heading =
             h_flex().id(SharedString::from(format!("group-{}", group.title))).test_support().gap_2().px_2().pt_2().pb_0p5().min_h_6().text_xs().font_medium().text_color(theme.muted_foreground);
         let Kind::Project { pinned, hidden } = group.kind else {
-            let heading = heading.child(div().flex_1().min_w_0().truncate().child(group.title.clone()));
+            let (fold, folded) = (group.title.clone(), self.folded.contains(&group.title));
+            let heading = heading
+                .cursor_pointer()
+                .child(div().flex_1().min_w_0().truncate().child(group.title.clone()))
+                .child(group.rows.len().to_string())
+                .child(Icon::new(if folded { IconName::ChevronRight } else { IconName::ChevronDown }).size_3p5())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.folded.remove(&fold) {
+                        this.folded.insert(fold.clone());
+                    }
+                    cx.notify();
+                }));
             let Kind::Section(Some(section)) = group.kind else { return heading.into_any_element() };
             return heading
                 .drag_over::<Dragged>(|style, _, _, cx| style.text_color(cx.theme().foreground))
@@ -720,12 +761,15 @@ impl Sidebar {
             .into_any_element()
     }
 
-    /// Shows or hides the filter chips, picks a saved view, and saves or deletes the one the chips set.
+    /// The project filter, as T3 Code's, then grouping, the filter chips, the saved views and a scratch session.
     fn views_menu(&self, cx: &mut Context<Sidebar>) -> impl IntoElement + use<> {
-        let (sidebar, filter, show) = (cx.entity().downgrade(), self.filter.clone(), self.show_filters);
+        let (sidebar, filter, show, by_project) = (cx.entity().downgrade(), self.filter.clone(), self.show_filters, self.by_project);
         let root = self.store.borrow().root.clone();
         let views = self.store.borrow().settings(None).views;
-        arc::icon_button("views", Variant::Ghost, IconName::Search, "Filters and saved views").dropdown_menu(move |mut menu, _, _| {
+        let mut projects: Vec<String> = self.store.borrow().sessions().iter().filter(|meta| !meta.archived).map(|meta| meta.project().to_string()).collect();
+        projects.sort();
+        projects.dedup();
+        arc::icon_button("views", Variant::Ghost, IconName::FolderOpen, "Projects, filters and views").dropdown_menu(move |mut menu, _, _| {
             let item = |label: String, change: Change| {
                 let sidebar = sidebar.clone();
                 PopupMenuItem::new(label).on_click(move |_, _, cx| {
@@ -735,7 +779,18 @@ impl Sidebar {
                     });
                 })
             };
-            menu = menu.item(item(if show { "Hide filters" } else { "Show filters" }.into(), Box::new(|this, _| this.show_filters ^= true)));
+            let all = filter.project.is_none();
+            menu = menu.item(item("All projects".into(), Box::new(|this, _| this.filter.project = None)).checked(all));
+            for project in &projects {
+                let picked = project.clone();
+                let name = crate::ui::projects::label_of(project, &root);
+                menu = menu.item(item(name, Box::new(move |this, _| this.filter.project = Some(picked.clone()))).checked(filter.project.as_ref() == Some(project)));
+            }
+            menu = menu
+                .separator()
+                .item(item("Group by project".into(), Box::new(|this, _| this.by_project ^= true)).checked(by_project))
+                .item(item(if show { "Hide filters" } else { "Show filters" }.into(), Box::new(|this, _| this.show_filters ^= true)))
+                .item(item("New scratch session".into(), Box::new(|_, cx| cx.emit(SidebarEvent::NewScratch))));
             if !views.is_empty() {
                 menu = menu.separator().label("Saved views");
             }
@@ -800,6 +855,22 @@ impl Sidebar {
             }
             menu
         })
+    }
+
+    /// The search field, made on the first render: an input needs the window.
+    fn search_field(&mut self, window: &mut Window, cx: &mut Context<Sidebar>) -> Entity<InputState> {
+        if let Some((input, _)) = &self.search {
+            return input.clone();
+        }
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let typed = cx.subscribe(&input, |this, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.query = input.read(cx).value().trim().to_lowercase();
+                cx.notify();
+            }
+        });
+        self.search = Some((input.clone(), typed));
+        input
     }
 
     /// One callout over the list for sessions whose worktree is being set up or whose folder is gone.
@@ -882,30 +953,20 @@ impl Render for Sidebar {
             let hidden: HashSet<&str> = sessions.iter().filter(|meta| !meta.archived && hidden_projects.iter().any(|project| project == meta.project())).map(|meta| meta.project()).collect();
             (sessions.iter().filter(|meta| meta.archived).count(), hidden.len())
         };
-        let scratch =
-            arc::icon_button("new-scratch", Variant::Ghost, IconName::FileText, "New scratch session, outside any project").on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::NewScratch)));
-        let projects = arc::icon_button("projects", Variant::Ghost, IconName::LayoutDashboard, "Projects").on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::Projects)));
-        let sort = arc::icon_button(
-            "sort",
-            Variant::Ghost,
-            if self.by_project { IconName::Folder } else { IconName::Inbox },
-            if self.by_project { "Grouped by project; sort by attention" } else { "Sorted by attention; group by project" },
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.by_project = !this.by_project;
-            cx.notify();
-        }));
+        let search = self.search_field(window, cx);
         let header = h_flex()
-            .px_2()
-            .py_1()
-            .text_xs()
-            .font_medium()
-            .text_color(theme.muted_foreground)
-            .child(div().flex_1().child("Sessions"))
-            .child(projects)
-            .child(scratch)
+            .gap_1()
+            .pl_1()
+            .pb_2()
+            .child(div().flex_1().min_w_0().child(Input::new(&search).small().appearance(false).cleanable(true).prefix(Icon::new(IconName::Search).size_4().text_color(theme.muted_foreground))))
             .child(self.views_menu(cx))
-            .child(sort);
+            .when(!self.welcome, |this| {
+                this.child(
+                    arc::icon_button("new-session", Variant::Ghost, IconName::Plus, "New session")
+                        .tooltip_with_action("New session", &crate::NewSession, None)
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::NewSession), cx)),
+                )
+            });
         let chips = (self.show_filters || self.filter != Filter::default()).then(|| self.render_chips(cx));
         let mut list = v_flex().id("sessions").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).gap_0p5();
         // Children before the selected row, so a key that moves the selection scrolls it into view.
@@ -916,8 +977,11 @@ impl Render for Sidebar {
             child += 1;
         }
         for group in groups {
-            list = list.child(self.render_heading(&group, cx));
-            child += 1;
+            // The flat list's main run goes unnamed, as T3 Code's.
+            if group.kind != Kind::Section(Some(Section::Active)) {
+                list = list.child(self.render_heading(&group, cx));
+                child += 1;
+            }
             if self.folded.contains(&group.title) {
                 continue;
             }
@@ -1120,6 +1184,18 @@ pub fn glyph(status: Status, cx: &App) -> AnyElement {
     div().flex_none().size_4().flex().items_center().justify_center().child(glyph).into_any_element()
 }
 
+fn status_word(status: Status) -> &'static str {
+    match status {
+        Status::Working => "Working",
+        Status::Starting => "Starting",
+        Status::NeedsYou => "Needs you",
+        Status::Done => "Done",
+        Status::Failed => "Failed",
+        Status::Idle => "Idle",
+        Status::Asleep => "Asleep",
+    }
+}
+
 /// `now`, `5m`, `3h`, `2d`.
 pub fn ago(at: u64) -> String {
     let minutes = now_ms().saturating_sub(at) / 60_000;
@@ -1151,7 +1227,7 @@ mod tests {
             let meta = SessionMeta { id: id.into(), cwd: cwd.into(), updated, title: title.into(), draft: draft.into(), ..SessionMeta::default() };
             store.borrow_mut().save_session(meta).unwrap();
         }
-        let sidebar = cx.new(|cx| Sidebar::new(store.clone(), String::new(), cx));
+        let sidebar = cx.new(|cx| Sidebar { by_project: true, ..Sidebar::new(store.clone(), String::new(), cx) });
         let order = |cx: &mut gpui_kit::TestAppContext| cx.update(|cx| sidebar.read(cx).order());
         assert_eq!(order(cx), ["e", "d", "c", "b", "a"]);
         sidebar.update(cx, |sidebar, cx| sidebar.drop_on("a", "c", None, cx));
@@ -1199,7 +1275,7 @@ mod tests {
             store.borrow_mut().save_session(SessionMeta { id: id.into(), cwd: "/p".into(), title: id.into(), updated, section, ..SessionMeta::default() }).unwrap();
         }
         let window = cx.open_window(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(700.)), |window, cx| {
-            let sidebar = cx.new(|cx| Sidebar::new(store.clone(), String::new(), cx));
+            let sidebar = cx.new(|cx| Sidebar { by_project: true, ..Sidebar::new(store.clone(), String::new(), cx) });
             gpui_kit::base::Root::new(sidebar, window, cx)
         });
         let state = |cx: &mut gpui_kit::TestAppContext| cx.update(|_| store.borrow().sessions().into_iter().map(|meta| (meta.id, meta.section, meta.archived)).collect::<Vec<_>>());
@@ -1232,7 +1308,7 @@ mod tests {
         for (id, cwd, updated, command, unread) in [("a", "/p", 1, codex.clone(), true), ("b", "/p", 2, Vec::new(), false), ("c", "/q", 3, codex, false)] {
             store.borrow_mut().save_session(SessionMeta { id: id.into(), cwd: cwd.into(), updated, title: id.into(), command, unread, ..SessionMeta::default() }).unwrap();
         }
-        let sidebar = cx.new(|cx| Sidebar::new(store.clone(), String::new(), cx));
+        let sidebar = cx.new(|cx| Sidebar { by_project: true, ..Sidebar::new(store.clone(), String::new(), cx) });
         let filtered = |filter: Filter, cx: &mut gpui_kit::TestAppContext| {
             sidebar.update(cx, |sidebar, _| sidebar.filter = filter);
             cx.update(|cx| sidebar.read(cx).order())

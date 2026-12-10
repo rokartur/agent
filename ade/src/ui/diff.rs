@@ -130,6 +130,8 @@ pub enum DiffPaneEvent {
     Removed { repo: PathBuf, notice: Option<String>, delete: bool },
     /// A refresh found HEAD on another branch than the last one did, or detached.
     BranchChanged,
+    /// A refresh read the changes again: `totals` may differ.
+    Read,
 }
 
 impl EventEmitter<DiffPaneEvent> for DiffPane {}
@@ -249,6 +251,7 @@ impl DiffPane {
                         this.images = images.into_iter().map(|((before, after), path)| (path.clone(), image(&path, before), image(&path, after))).collect();
                         this.agent_lines = changes.agent_lines;
                         this.state.update(cx, |state, cx| state.set_files(changes.files, cx));
+                        cx.emit(DiffPaneEvent::Read);
                         this.update_tree(cx);
                         this.update_matches(cx);
                         this.scroll_to_jump(cx);
@@ -271,6 +274,12 @@ impl DiffPane {
         })
         .detach();
         cx.notify();
+    }
+
+    /// The changed files, and the lines added and removed in them.
+    pub fn totals(&self, cx: &App) -> (usize, usize, usize) {
+        let files = self.state.read(cx).files();
+        files.iter().fold((files.len(), 0, 0), |(count, added, removed), file| (count, added + file.additions(), removed + file.deletions()))
     }
 
     /// Takes the diff against where `against` parts with HEAD, or against the start commit when None.
@@ -679,11 +688,11 @@ impl DiffPane {
                     .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
                     .child(summary),
             )
-            .child(arc::button("diff-split", Variant::Ghost, if split { "Unified" } else { "Split" }).on_click(cx.listener(move |this, _, _, cx| {
+            .child(arc::icon_button("diff-split", Variant::Ghost, IconName::PanelRight, "Side by side").selected(split).on_click(cx.listener(move |this, _, _, cx| {
                 let mode = if split { DiffMode::Unified } else { DiffMode::Split };
                 this.state.update(cx, |state, cx| state.set_mode(mode, cx));
             })))
-            .child(arc::button("diff-refresh", Variant::Ghost, "Refresh").disabled(self.reading).on_click(cx.listener(|this, _, _, cx| this.refresh(cx))))
+            .child(arc::icon_button("diff-refresh", Variant::Ghost, IconName::RefreshCw, "Refresh").disabled(self.reading).on_click(cx.listener(|this, _, _, cx| this.refresh(cx))))
             .when_some(self.worktree.as_ref().map(|worktree| worktree.path.clone()), |this, path| this.child(open_in(path)))
             .when(comments > 0, |this| {
                 this.child(arc::button("diff-send-comments", Variant::Primary, format!("Send {comments} comment(s)")).disabled(!idle).on_click(cx.listener(|this, _, _, cx| this.send_comments(cx))))
@@ -733,7 +742,7 @@ impl DiffPane {
             .when(detached, |this| this.child(div().id("detached-head").test_support().child(arc::Badge::new(Tone::Warning, "Detached HEAD"))))
             .child(div().flex_1().min_w_0().child(Input::new(&self.find).small()))
             .child(div().id("diff-found").test_support().flex_none().w(FOUND_WIDTH).text_right().text_xs().text_color(theme.muted_foreground).child(found))
-            .child(arc::button("diff-whitespace", Variant::Ghost, "Whitespace").selected(self.whitespace).tooltip("Mark tabs and trailing whitespace").on_click(cx.listener(|this, _, _, cx| {
+            .child(arc::icon_button("diff-whitespace", Variant::Ghost, IconName::Eye, "Mark tabs and trailing whitespace").selected(self.whitespace).on_click(cx.listener(|this, _, _, cx| {
                 this.whitespace = !this.whitespace;
                 cx.notify();
             })))
@@ -844,7 +853,7 @@ impl DiffPane {
 }
 
 /// The "Open in" menu: each editor and terminal installed, and the file manager, opened on `path`.
-fn open_in(path: PathBuf) -> impl IntoElement {
+pub fn open_in(path: PathBuf) -> impl IntoElement {
     arc::button("diff-open-in", Variant::Ghost, "Open in").dropdown_menu(move |menu, _, _| {
         let mut menu = menu;
         for (label, command) in workspace::openers(&path, &workspace::application_dirs()) {
