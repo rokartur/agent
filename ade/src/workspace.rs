@@ -980,8 +980,7 @@ pub fn pull_request(dir: &Path, gh: &str) -> Option<PullRequest> {
 }
 
 /// The "Open in ADE" line of a pull request body: a prompt link that opens a draft asking to go on with the branch.
-/// shortcut: GitHub drops links of schemes it does not know, so the line may show as text; an https page that
-/// forwards to `agent://` needs hosting, which ADE has none of.
+/// GitHub drops links of schemes it does not know, so it links `site/open/`, which forwards to `agent://new`.
 pub fn open_in_ade(branch: &str) -> String {
     let prompt = format!("Check out the branch {branch} and continue the work on it.");
     let mut encoded = String::new();
@@ -992,7 +991,7 @@ pub fn open_in_ade(branch: &str) -> String {
             encoded.push_str(&format!("%{byte:02X}"));
         }
     }
-    format!("[Open in ADE](agent://new?prompt={encoded})")
+    format!("[Open in ADE](https://agent.rokartur.com/open/?prompt={encoded})")
 }
 
 /// Where `reference` and the worktree's HEAD part: the commit the diff is taken against when the user picks it.
@@ -1097,6 +1096,12 @@ pub mod tests {
         pub fn new(repo: &Path, path: &Path, name: &str, start_from: &str) -> Creation {
             Creation { repo: repo.to_path_buf(), path: path.to_path_buf(), name: name.into(), start_from: start_from.into() }
         }
+    }
+
+    #[test]
+    fn open_in_ade_links_the_https_page_github_keeps_as_a_link() {
+        let line = open_in_ade("ade/s1");
+        assert_eq!(line, "[Open in ADE](https://agent.rokartur.com/open/?prompt=Check%20out%20the%20branch%20ade%2Fs1%20and%20continue%20the%20work%20on%20it.)");
     }
 
     #[test]

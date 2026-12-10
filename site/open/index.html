@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Open in ADE</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 17px/1.55 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; color: #0a0a0a; }
+  main { max-width: 32rem; padding: 2rem; }
+  p { color: #595959; }
+</style>
+</head>
+<body>
+<main>
+<h1>Open in ADE</h1>
+<p>ADE should open with a new draft. If it did not, <a id="open" href="agent://new">open it here</a>. Nothing is sent until you send it.</p>
+</main>
+<script>
+  // GitHub links only http(s) pages, so PR bodies link here and this page hands the prompt to the agent:// scheme.
+  const prompt = new URLSearchParams(location.search).get("prompt") ?? "";
+  const target = "agent://new?prompt=" + encodeURIComponent(prompt);
+  document.getElementById("open").href = target;
+  location.replace(target);
+</script>
+</body>
+</html>
