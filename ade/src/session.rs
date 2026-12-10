@@ -231,6 +231,25 @@ impl Session {
         Ok(SessionMeta { parent: self.meta.id.clone(), max_mode: self.mode().to_string(), ..Session::new_meta(cwd, command) })
     }
 
+    /// The reply of the last turn when it ended on its own with nothing queued: what a child reports to its parent.
+    pub fn final_report(&self) -> Option<String> {
+        let ended = self.records.iter().rev().find_map(|record| match &record.event {
+            Event::TurnEnd { stop_reason, .. } => Some(stop_reason.as_str()),
+            _ => None,
+        });
+        if ended != Some("end_turn") || !self.turn.queued.is_empty() {
+            return None;
+        }
+        let prompt = self.records.iter().rposition(|record| matches!(record.event, Event::User { .. }))?;
+        let mut reply = String::new();
+        for record in &self.records[prompt..] {
+            if let Event::AgentText { text } = &record.event {
+                reply.push_str(text);
+            }
+        }
+        Some(reply.trim().to_string()).filter(|reply| !reply.is_empty())
+    }
+
     /// Sets the mode once the agent lists its modes; a child's start calls it with the mode `child_meta` allowed.
     pub fn want_mode(&mut self, mode: String) {
         self.wanted_mode = Some(mode);

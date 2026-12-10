@@ -92,6 +92,8 @@ pub struct Sidebar {
     /// The `gh` program; tests point it at a fake one.
     gh: String,
     _observations: Vec<Subscription>,
+    /// Draws the rows again when `agent status` posts.
+    _statuses: Task<()>,
 }
 
 /// What a views menu item does to the sidebar.
@@ -163,6 +165,14 @@ impl Sidebar {
             cards: HashMap::new(),
             gh: "gh".into(),
             _observations: Vec::new(),
+            _statuses: cx.spawn(async move |this, cx| {
+                let posted = crate::terminal::watch_statuses();
+                while posted.recv().await.is_ok() {
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        return;
+                    }
+                }
+            }),
         }
     }
 
@@ -513,7 +523,7 @@ impl Sidebar {
         let id = meta.id.clone();
         let sidebar = cx.entity().downgrade();
         let menu_meta = meta.clone();
-        let doing = self.shown.get(&meta.id).filter(|_| self.open.contains_key(&meta.id)).and_then(|(_, _, doing, _)| doing.clone());
+        let doing = self.state_line(&meta, status);
         let regenerate = self.open.get(&meta.id).cloned();
         let root = self.store.borrow().root.clone();
         let store = self.store.clone();
@@ -545,13 +555,8 @@ impl Sidebar {
             .child(div().flex_1().min_w_0().truncate().child(crate::ui::projects::label_of(meta.project(), &root)))
             .child(div().flex_none().child(ago(meta.updated)));
         let title_line = div().min_w_0().truncate().text_sm().text_color(theme.sidebar_foreground).when(status == Status::Done, |this| this.font_medium()).child(title(&meta));
-        let state = h_flex()
-            .gap_1p5()
-            .text_xs()
-            .text_color(muted)
-            .child(glyph(status, cx))
-            .child(div().flex_1().min_w_0().truncate().child(doing.unwrap_or_else(|| status_word(status).to_string())))
-            .child(div().flex_none().child(agent_of(&meta).to_string()));
+        let state =
+            h_flex().gap_1p5().text_xs().text_color(muted).child(glyph(status, cx)).child(div().flex_1().min_w_0().truncate().child(doing)).child(div().flex_none().child(agent_of(&meta).to_string()));
         let attach = meta.id.clone();
         let row = v_flex()
             .id(SharedString::from(format!("session-{}", meta.id)))
@@ -698,6 +703,12 @@ impl Sidebar {
             .child(muted(place))
             .children(card.pr.map(|(number, checks)| muted(format!("#{number}: {checks}"))))
             .children(reply.map(|reply| div().pt_1().line_clamp(4).child(reply)))
+    }
+
+    /// A row's third line: the tool the agent runs, else the last `agent status` from its folder, else its status.
+    fn state_line(&self, meta: &SessionMeta, status: Status) -> String {
+        let doing = self.shown.get(&meta.id).filter(|_| self.open.contains_key(&meta.id)).and_then(|(_, _, doing, _)| doing.clone());
+        doing.or_else(|| crate::terminal::status_for(&meta.cwd)).unwrap_or_else(|| status_word(status).to_string())
     }
 
     /// The line under a parent's row that folds its children's rail.
@@ -1288,8 +1299,22 @@ mod tests {
     use gpui_kit::AppContext as _;
 
     use super::Sidebar;
-    use crate::session::Session;
+    use crate::session::{Session, Status};
     use crate::store::{Filter, Section, SessionMeta, Store};
+
+    #[gpui_kit::test]
+    fn agent_status_from_a_sessions_worktree_shows_on_its_row(cx: &mut gpui_kit::TestAppContext) {
+        let root = std::env::temp_dir().join(format!("ade-sidebar-status-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = SessionMeta { id: "s".into(), cwd: "/repo/.worktrees/status-test".into(), title: "S".into(), ..SessionMeta::default() };
+        store.borrow_mut().save_session(meta.clone()).unwrap();
+        let sidebar = cx.new(|cx| Sidebar::new(store.clone(), String::new(), cx));
+        assert_eq!(cx.update(|cx| sidebar.read(cx).state_line(&meta, Status::Idle)), "Idle");
+        // The line `agent status hi` sends from a folder inside the worktree.
+        crate::terminal::read_hooks(&b"{\"cwd\":\"/repo/.worktrees/status-test/src\",\"status\":\"hi\"}\n"[..]);
+        assert_eq!(cx.update(|cx| sidebar.read(cx).state_line(&meta, Status::Idle)), "hi");
+    }
 
     #[gpui_kit::test]
     fn a_child_is_listed_under_its_parent_and_folds_away(cx: &mut gpui_kit::TestAppContext) {

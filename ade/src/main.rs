@@ -318,6 +318,9 @@ impl Ade {
         if !asks && !started && !ended && !records.iter().any(|record| matches!(record.event, Event::Answered { .. })) {
             return;
         }
+        if ended {
+            self.report_to_parent(&session, cx);
+        }
         self.count_badge(cx);
         // The keep-awake segment shows the store's `caffeinate`, which a turn's start and end move.
         cx.notify();
@@ -334,6 +337,21 @@ impl Ade {
         }
         let settings = self.store.borrow().settings(Some(session.read(cx).meta.project()));
         notify::post(session.read(cx), attention, &settings, cx);
+    }
+
+    /// A child whose turn ended with a reply puts it in its parent's log, the parent opened for it when it is not.
+    fn report_to_parent(&mut self, child: &Entity<Session>, cx: &mut Context<Ade>) {
+        let (id, parent, title) = {
+            let child = child.read(cx);
+            (child.meta.id.clone(), child.meta.parent.clone(), ui::sidebar::title(&child.meta))
+        };
+        if parent.is_empty() {
+            return;
+        }
+        let Some(text) = child.read(cx).final_report() else { return };
+        let Some(meta) = self.store.borrow().session(&parent) else { return };
+        let parent = self.session_for(meta, cx);
+        parent.update(cx, |parent, cx| parent.push(vec![Event::Report { session: id, title, text }], cx));
     }
 
     /// Stopping a session stops each open child of it; a child not open runs no agent.
@@ -2450,6 +2468,35 @@ mod tests {
         cx.run_until_parked();
         ade.read_with(cx, |ade, cx| assert_eq!(ade.overview.read(cx).subagent(), Some("toolu_1")));
         cx.update(|cx| assert!(right_dock_open(&ade, cx)));
+    }
+
+    #[gpui_kit::test]
+    fn a_child_on_another_agent_reports_its_final_reply_into_its_parents_log(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (store, ade, window) = ade_with_two_sessions("child-report", cx);
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let parent = cx.update(|cx| ade.read(cx).sessions.iter().find(|session| session.read(cx).meta.id == "first").unwrap().clone());
+        parent.update(cx, |parent, _| (parent.meta.cwd, parent.meta.command) = (cwd.clone(), crate::fake::command()));
+        let other_agent: Vec<String> = ["env", "ADE_FAKE_CHUNKS=4"].map(String::from).into_iter().chain(crate::fake::command()).collect();
+        let child = cx.update_window(window, |_, window, cx| ade.update(cx, |ade, cx| ade.start_child(&parent, &cwd, other_agent, "", window, cx))).unwrap().unwrap();
+        child.update(cx, |child, cx| child.send("count the files".into(), Vec::new(), cx));
+        let reported = |cx: &mut TestAppContext| cx.update(|cx| parent.read(cx).records.iter().any(|record| matches!(record.event, Event::Report { .. })));
+        for _ in 0..1000 {
+            if reported(cx) {
+                break;
+            }
+            cx.executor().advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let child_id = child.read_with(cx, |child, _| child.meta.id.clone());
+        let (_, records) = store.borrow().open_session("first").unwrap();
+        let report = records.iter().find_map(|record| match &record.event {
+            Event::Report { session, text, .. } => Some((session.clone(), text.clone())),
+            _ => None,
+        });
+        assert_eq!(report, Some((child_id, "chunk 0 chunk 1 chunk 2 chunk 3".to_string())));
+        child.update(cx, |child, cx| child.close(cx));
     }
 
     #[gpui_kit::test]

@@ -115,6 +115,13 @@ pub enum Row {
         calls: Vec<Call>,
         open: bool,
     },
+    /// A child session's final reply.
+    Report {
+        session: String,
+        title: SharedString,
+        markdown: Entity<TextViewState>,
+        source: String,
+    },
     /// A provider's subagent: the call that started it and the calls it made, its timeline.
     Subagent {
         call: Call,
@@ -400,6 +407,10 @@ impl ThreadView {
                     }
                 }
             }
+            Event::Report { session, title, text } => {
+                let markdown = cx.new(|cx| TextViewState::markdown(&text, cx).selectable(true));
+                self.push(Row::Report { session, title: title.into(), markdown, source: text }, cx);
+            }
             Event::Commands { .. } | Event::Title { .. } | Event::Started { .. } | Event::Wrote { .. } => {}
         }
     }
@@ -676,6 +687,7 @@ impl ThreadView {
             Row::Thought { text, .. } => text.clone(),
             Row::Tools { calls, .. } => calls.iter().map(|call| call.title.as_str()).collect::<Vec<_>>().join("\n"),
             Row::Subagent { call, steps } => std::iter::once(call).chain(steps).map(|call| call.title.as_str()).collect::<Vec<_>>().join("\n"),
+            Row::Report { source, .. } => source.clone(),
             Row::Plan { entries } => entries.iter().map(|entry| entry.content.as_str()).collect::<Vec<_>>().join("\n"),
             Row::Permission { title, .. } => title.to_string(),
             Row::Question { .. } | Row::Image { .. } | Row::Footer { .. } => String::new(),
@@ -913,6 +925,24 @@ impl ThreadView {
                     .into_any_element()
             }
             Row::Tools { calls, open } => self.render_tools(entity, ix, calls, *open, window, cx),
+            Row::Report { session, title, markdown, .. } => {
+                let id = session.clone();
+                let open =
+                    arc::button(("open-child", ix), Variant::Ghost, "Open").on_click(window.listener_for(entity, move |_: &mut ThreadView, _, _, cx| cx.emit(ThreadEvent::OpenSession(id.clone()))));
+                arc::card(cx)
+                    .gap_2()
+                    .p_3()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .text_size(TEXT)
+                            .child(Icon::new(IconName::Bot).size_4().text_color(theme.muted_foreground))
+                            .child(div().flex_1().min_w_0().truncate().font_medium().child(format!("Report from {title}")))
+                            .child(open),
+                    )
+                    .child(TextView::new(markdown))
+                    .into_any_element()
+            }
             Row::Subagent { call, steps } => {
                 let (status, color) = match call.status.as_str() {
                     "failed" => ("failed", theme.danger),

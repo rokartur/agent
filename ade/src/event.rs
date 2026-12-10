@@ -162,6 +162,15 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         hashes: Vec<u32>,
     },
+    /// A child session's final reply, in its parent's log.
+    Report {
+        #[serde(default)]
+        session: String,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        text: String,
+    },
     TurnStart,
     /// `stop_reason` is ACP's, or `aborted` for a turn a crash left open.
     TurnEnd {

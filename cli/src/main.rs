@@ -17,6 +17,7 @@ mod serve;
 mod service;
 mod settings;
 mod spinner;
+mod status;
 mod tailnet;
 mod tools;
 mod tui;
@@ -59,6 +60,7 @@ Commands:
   acp                         Serve the Agent Client Protocol on stdin and stdout, for editors like Zed
   acp --login                 Open /login, for an editor's terminal login
   hook <agent> <event>        Tell the ADE terminal this agent runs in whether it works or waits; for agent hooks
+  status <text>               Show a short status on the ADE sidebar row of the session in this folder
 
 Flags:
   --model <id>                Model id, e.g. claude-opus-5-5
@@ -327,6 +329,7 @@ fn main() {
         Some("attach") => Some(serve::attach_command(&args[1..])),
         Some("service") => Some(service::command(&args[1..])),
         Some("hook") => Some(hook::command(&args[1..])),
+        Some("status") => Some(status::command(&args[1..])),
         Some("serve") if args.get(1).is_some_and(|arg| arg == "--tailnet") => Some(tailnet::serve_command(&args[2..])),
         _ => None,
     };

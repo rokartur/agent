@@ -286,6 +286,33 @@ pub fn watch(cwd: &str) -> async_channel::Receiver<()> {
     receiver
 }
 
+/// `agent status` lines, the newest of each folder last, and the sidebars that show them.
+static STATUSES: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+static STATUS_WATCHERS: Mutex<Vec<async_channel::Sender<()>>> = Mutex::new(Vec::new());
+/// A status is one line of a sidebar row; the rest of a longer one is dropped.
+const STATUS_CHARS: usize = 200;
+
+/// The newest status posted from `cwd` or a folder inside it.
+pub fn status_for(cwd: &str) -> Option<String> {
+    STATUSES.lock().unwrap().iter().rev().find(|(dir, _)| dir.starts_with(cwd)).map(|(_, text)| text.clone())
+}
+
+/// Gets a message after a status is posted; one message stands for any number.
+pub fn watch_statuses() -> async_channel::Receiver<()> {
+    let (sender, receiver) = async_channel::bounded(1);
+    STATUS_WATCHERS.lock().unwrap().push(sender);
+    receiver
+}
+
+fn post_status(dir: &str, text: &str) {
+    let text: String = text.lines().next().unwrap_or_default().chars().take(STATUS_CHARS).collect();
+    let mut statuses = STATUSES.lock().unwrap();
+    statuses.retain(|(posted, _)| posted != Path::new(dir));
+    statuses.push((dir.into(), text));
+    drop(statuses);
+    STATUS_WATCHERS.lock().unwrap().retain(|sender| !matches!(sender.try_send(()), Err(async_channel::TrySendError::Closed(_))));
+}
+
 fn announce(cwd: &str) {
     LISTENERS.lock().unwrap().retain(|(dir, sender)| dir != cwd || !matches!(sender.try_send(()), Err(async_channel::TrySendError::Closed(_))));
 }
@@ -558,11 +585,16 @@ fn listen(path: PathBuf) {
     });
 }
 
-/// Applies each `{"terminal", "token", "state"}` line to its terminal; a wrong token is ignored.
+/// Applies each `{"terminal", "token", "state"}` line to its terminal, a wrong token ignored, and keeps each
+/// `{"status", "cwd"}` line of `agent status`.
 pub fn read_hooks(stream: impl Read) -> Vec<Transition> {
     let mut transitions = Vec::new();
     for line in BufReader::new(stream).lines().map_while(Result::ok) {
         let Ok(hook) = serde_json::from_str::<Value>(&line) else { continue };
+        if let (Some(text), Some(dir)) = (hook["status"].as_str(), hook["cwd"].as_str()) {
+            post_status(dir, text);
+            continue;
+        }
         let Some(terminal) = hook["terminal"].as_str().and_then(find) else { continue };
         if hook["token"].as_str() != Some(terminal.token.as_str()) {
             continue;
