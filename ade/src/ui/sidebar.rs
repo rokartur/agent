@@ -1407,7 +1407,7 @@ mod tests {
         cx.executor().allow_parking();
         let repo = crate::workspace::tests::repo("sidebar-card-gh");
         let gh = repo.parent().unwrap().join("gh");
-        std::fs::write(&gh, "#!/bin/sh\necho '{\"number\": 7, \"url\": \"https://example.com/7\", \"statusCheckRollup\": [{\"conclusion\": \"SUCCESS\"}]}'\n").unwrap();
+        std::fs::write(&gh, "#!/bin/sh\necho '{\"number\": 7, \"url\": \"https://example.com/7\", \"statusCheckRollup\": [{\"conclusion\": \"SUCCESS\"}], \"closingIssuesReferences\": [{\"number\": 3, \"url\": \"https://example.com/i3\"}]}'\n").unwrap();
         std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
         let store = Rc::new(RefCell::new(Store::open(&repo.parent().unwrap().join("app")).unwrap()));
         let sidebar = cx.new(|cx| Sidebar { gh: gh.to_string_lossy().into_owned(), ..Sidebar::new(store, String::new(), cx) });
@@ -1418,6 +1418,8 @@ mod tests {
         });
         let card = sidebar.read_with(cx, |sidebar, _| sidebar.cards["s"].clone());
         assert_eq!((card.branch.as_deref(), card.pr), (Some("main"), Some((7, "1 passed".to_string()))));
+        let pr = crate::workspace::pull_request(&repo, &gh.to_string_lossy()).unwrap();
+        assert_eq!(pr.issues, [(3, "https://example.com/i3".to_string())]);
     }
 
     #[gpui_kit::test]

@@ -165,7 +165,7 @@ struct Ade {
     quit_hold: Option<Instant>,
     /// The session directory's git branch and the pull request open from it, read in the background.
     branch: Option<String>,
-    pr: Option<(u64, String)>,
+    pr: Option<workspace::PullRequest>,
     /// The number of the last branch read: an older one that ends later is dropped.
     branch_reads: usize,
     /// The `gh` program; tests point it at a fake one.
@@ -1213,7 +1213,7 @@ impl Ade {
             if branch == known {
                 return (branch, None);
             }
-            let pr = branch.as_ref().and_then(|_| workspace::pull_request(&cwd, &gh)).map(|pr| (pr.number, pr.url));
+            let pr = branch.as_ref().and_then(|_| workspace::pull_request(&cwd, &gh));
             (branch, Some(pr))
         });
         cx.spawn(async move |this, cx| {
@@ -1613,10 +1613,9 @@ impl Ade {
         let title = self.render_title(cx);
         let theme = cx.theme();
         let first_run = self.welcome.is_some();
-        let pr = self
-            .pr
-            .clone()
-            .map(|(number, url)| arc::button("pr", Variant::Ghost, format!("#{number}")).icon(IconName::Github).tooltip("Open the pull request").on_click(move |_, _, cx| cx.open_url(&url)));
+        let pr = self.pr.clone().map(|workspace::PullRequest { number, url, .. }| {
+            arc::button("pr", Variant::Ghost, format!("#{number}")).icon(IconName::Github).tooltip("Open the pull request").on_click(move |_, _, cx| cx.open_url(&url))
+        });
         let ade = cx.entity().downgrade();
         let shown = self.settings.tool_calls;
         let tool_calls =
@@ -1738,7 +1737,17 @@ impl Ade {
         let muted = theme.muted_foreground;
         let icon = |name: IconName| Icon::new(name).size_4().text_color(muted);
         let branch = self.branch.clone().unwrap_or_else(|| "No branch".into());
-        let pr = self.pr.clone().map(|(number, url)| arc::button("details-pr", Variant::Ghost, format!("#{number}")).icon(IconName::Github).on_click(move |_, _, cx| cx.open_url(&url)));
+        let (pr, issues) = match self.pr.clone() {
+            Some(workspace::PullRequest { number, url, issues, .. }) => {
+                (Some(arc::button("details-pr", Variant::Ghost, format!("#{number}")).icon(IconName::Github).on_click(move |_, _, cx| cx.open_url(&url))), issues)
+            }
+            None => (None, Vec::new()),
+        };
+        let issue_buttons = issues
+            .into_iter()
+            .map(|(number, url)| arc::button(SharedString::from(format!("details-issue-{number}")), Variant::Ghost, format!("#{number}")).on_click(move |_, _, cx| cx.open_url(&url)))
+            .collect::<Vec<_>>();
+        let load = machine_load();
         v_flex()
             .id("thread-details")
             .test_support()
@@ -1764,6 +1773,10 @@ impl Ade {
             .children(folder.map(|folder| row("details-open-in").pl_2().pr_0().child(icon(IconName::ExternalLink)).child(ui::diff::open_in(folder))))
             .child(div().my_1().h_px().bg(theme.border))
             .child(row("details-branch").child(icon(IconName::Network)).child(div().flex_1().min_w_0().truncate().child(branch)).children(pr))
+            .when(!issue_buttons.is_empty(), |this| {
+                this.child(row("details-issues").child(icon(IconName::CircleCheck)).child(div().flex_1().text_color(muted).child("Closes")).children(issue_buttons))
+            })
+            .children(load.map(|load| row("details-load").child(icon(IconName::Cpu)).child(div().flex_1().child(format!("Machine load {load:.2}")))))
             .child(
                 row("details-changes")
                     .cursor_pointer()
@@ -2478,6 +2491,12 @@ async fn cpu_over(span: Duration, cx: &mut AsyncApp) -> f64 {
     let before = usage().0;
     cx.background_executor().timer(span).await;
     (usage().0 - before) * 60. / span.as_secs_f64()
+}
+
+/// The machine's load average over the last minute; None when the kernel does not report it.
+fn machine_load() -> Option<f64> {
+    let mut load = [0f64; 1];
+    (unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1).then_some(load[0])
 }
 
 /// The process's CPU seconds so far and its peak resident bytes.

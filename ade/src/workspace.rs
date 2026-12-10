@@ -970,16 +970,19 @@ pub struct PullRequest {
     pub number: u64,
     pub url: String,
     pub checks: serde_json::Value,
+    /// The issues it closes when merged, number and URL.
+    pub issues: Vec<(u64, String)>,
 }
 
 /// The pull request open from the branch of `dir`; None when there is none, or `gh` fails or takes longer than
 /// `PR_VIEW_LIMIT`.
 pub fn pull_request(dir: &Path, gh: &str) -> Option<PullRequest> {
     let mut command = gh_command(gh, dir);
-    command.args(["pr", "view", "--json", "number,url,statusCheckRollup"]);
+    command.args(["pr", "view", "--json", "number,url,statusCheckRollup,closingIssuesReferences"]);
     let output = run(command, None, PR_VIEW_LIMIT).ok().filter(|output| output.status.success())?;
     let pr: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
-    Some(PullRequest { number: pr["number"].as_u64()?, url: pr["url"].as_str()?.into(), checks: pr["statusCheckRollup"].clone() })
+    let issues = pr["closingIssuesReferences"].as_array().into_iter().flatten().filter_map(|issue| Some((issue["number"].as_u64()?, issue["url"].as_str()?.to_string()))).collect();
+    Some(PullRequest { number: pr["number"].as_u64()?, url: pr["url"].as_str()?.into(), checks: pr["statusCheckRollup"].clone(), issues })
 }
 
 /// The open pull requests of the repository of `dir`, number and title; none when `gh` fails or `dir` has no remote.
