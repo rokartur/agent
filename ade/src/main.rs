@@ -45,6 +45,7 @@ use crate::ui::palette::{ChangeSetting, CommandPalette, Dismissed, JumpPalette, 
 use crate::ui::projects::{ProjectsEvent, ProjectsPage};
 use crate::ui::settings::{SettingsEvent, SettingsPage};
 use crate::ui::sidebar::{Sidebar, SidebarEvent};
+use crate::ui::surface::Surface;
 use crate::ui::term::{FloatTerminal, NewTerminal, RunScript, TerminalView, Terminals, ToggleTerminal};
 use crate::ui::thread::{FindInThread, OpenDiff, ThreadEvent, ThreadView};
 use crate::ui::workspace::WorkspacePickers;
@@ -109,8 +110,8 @@ struct Ade {
     /// Every session opened in this run; they keep running when another is shown.
     sessions: Vec<Entity<Session>>,
     session: Entity<Session>,
-    thread: Entity<ThreadView>,
-    composer: Entity<Composer>,
+    /// The shown session's thread and composer.
+    surface: Entity<Surface>,
     diff: Entity<DiffPane>,
     files: Entity<FilesView>,
     /// The panes and their tabs: the chat in the center, the diff and the files in the right dock, terminals below.
@@ -170,7 +171,7 @@ struct Ade {
     badge: usize,
     /// What the attention pill lists: `session::waiting` as of the last count.
     waiting: Vec<(String, Attention)>,
-    /// The shown session's thread, composer and title.
+    /// The shown session's surface, diff and title.
     _shown: Vec<Subscription>,
     _sidebar: Subscription,
     _layout_changes: Subscription,
@@ -184,7 +185,7 @@ impl Ade {
         if warm {
             session.update(cx, |session, cx| session.warm(cx));
         }
-        let (thread, composer, diff, shown) = views(&session, &store, window, cx);
+        let (surface, diff, shown) = views(&session, &store, window, cx);
         let files = cx.new(|cx| FilesView::new(session.clone(), cx));
         let ade = cx.weak_entity();
         let chat = cx.new(|_| ChatView { ade, _redraw: None });
@@ -225,7 +226,7 @@ impl Ade {
             // A layout of another version is not loaded, and its lanes with it.
             let unplaced: Vec<_> = lanes.iter().filter(|lane| dock::placement_of(dock.read(cx), PanelId::from(lane.entity_id())).is_none()).cloned().collect();
             for lane in unplaced {
-                lane.update(cx, |lane, cx| lane.hide(cx));
+                lane.read(cx).surface.clone().update(cx, |surface, cx| surface.hide(cx));
             }
         }
         // After the restore: the layouts built on the way there would replace the saved one.
@@ -250,8 +251,7 @@ impl Ade {
             sessions,
             lanes: lanes.iter().map(Entity::downgrade).collect(),
             session,
-            thread,
-            composer,
+            surface,
             diff,
             files,
             dock,
@@ -371,40 +371,48 @@ impl Ade {
         // A session shows in one place: its lane closes as the chat takes it.
         let id = session.read(cx).meta.id.clone();
         self.close_lane(&id, window, cx);
-        self.hide_current(cx);
+        self.surface.update(cx, |surface, cx| surface.hide(cx));
         (self.projects, self.activity) = (None, None);
         self.settings_page = None;
 
-        let (thread, composer, diff, shown) = views(&session, &self.store, window, cx);
+        let (surface, diff, shown) = views(&session, &self.store, window, cx);
         let files = cx.new(|cx| FilesView::new(session.clone(), cx));
         self.diff_tab.update(cx, |tab, cx| tab.set_view(diff.clone(), cx));
         self.files_tab.update(cx, |tab, cx| tab.set_view(files.clone(), cx));
-        (self.session, self.thread, self.composer, self.diff, self.files, self._shown) = (session, thread, composer, diff, files, shown);
+        (self.session, self.surface, self.diff, self.files, self._shown) = (session, surface, diff, files, shown);
         self.renaming = None;
         self.on_shown(window, cx);
         cx.notify();
     }
 
-    fn hide_current(&mut self, cx: &mut Context<Ade>) {
-        let draft = self.composer.read(cx).input.read(cx).value().to_string();
-        self.session.update(cx, |session, cx| {
-            if session.meta.draft != draft {
-                session.update_meta(|meta| meta.draft = draft, cx);
-            }
-            session.set_visible(false, cx);
-        });
+    fn composer(&self, cx: &App) -> Entity<Composer> {
+        self.surface.read(cx).composer.clone()
+    }
+
+    fn thread(&self, cx: &App) -> Entity<ThreadView> {
+        self.surface.read(cx).thread.clone()
+    }
+
+    /// The chat's surface and each lane's.
+    fn surfaces(&self, cx: &App) -> Vec<Entity<Surface>> {
+        let lanes = self.lanes.iter().filter_map(WeakEntity::upgrade).map(|lane| lane.read(cx).surface.clone());
+        std::iter::once(self.surface.clone()).chain(lanes).collect()
+    }
+
+    /// Reads the settings in effect again into every shown thread and composer.
+    fn refresh_surfaces(&self, cx: &mut App) {
+        for surface in self.surfaces(cx) {
+            surface.update(cx, |surface, cx| surface.refresh_settings(cx));
+        }
     }
 
     fn on_shown(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
-        let id = self.session.update(cx, |session, cx| {
-            session.set_visible(true, cx);
-            session.meta.id.clone()
-        });
+        let id = self.session.read(cx).meta.id.clone();
         self.sidebar.update(cx, |sidebar, cx| {
             sidebar.current = id;
             cx.notify();
         });
-        let input = self.composer.read(cx).input.clone();
+        let input = self.composer(cx).read(cx).input.clone();
         input.update(cx, |input, cx| input.focus(window, cx));
         self.status = self.session.read(cx).status();
         let meta = &self.session.read(cx).meta;
@@ -479,7 +487,7 @@ impl Ade {
     /// shows is focused there instead of opening twice.
     fn open_in_lane(&mut self, id: &str, window: &mut Window, cx: &mut Context<Ade>) {
         if self.session.read(cx).meta.id == id {
-            let input = self.composer.read(cx).input.clone();
+            let input = self.composer(cx).read(cx).input.clone();
             return input.update(cx, |input, cx| input.focus(window, cx));
         }
         if let Some(lane) = self.lane_of(id, cx) {
@@ -653,7 +661,7 @@ impl Ade {
     /// A prompt link: a new session like `mod+n` opens, holding `draft` unsent.
     fn open_link(&mut self, draft: String, window: &mut Window, cx: &mut Context<Ade>) {
         self.new_session(window, cx);
-        self.composer.update(cx, |composer, cx| composer.set_draft(draft, window, cx));
+        self.composer(cx).update(cx, |composer, cx| composer.set_draft(draft, window, cx));
         window.activate_window();
     }
 
@@ -809,7 +817,7 @@ impl Ade {
             }
             SidebarEvent::Attach(id, paths) => {
                 self.jump_to(id, window, cx);
-                self.composer.update(cx, |composer, cx| composer.attach(paths, cx));
+                self.composer(cx).update(cx, |composer, cx| composer.attach(paths, cx));
             }
         }
     }
@@ -856,8 +864,7 @@ impl Ade {
     fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
         let before = std::mem::replace(&mut self.settings, self.session.read(cx).settings());
         let settings = self.settings.clone();
-        self.composer.update(cx, |composer, cx| composer.set_enter_sends(settings.enter_sends, cx));
-        self.thread.update(cx, |thread, cx| thread.set_tool_calls(settings.tool_calls, cx));
+        self.refresh_surfaces(cx);
         self.sidebar.update(cx, |_, cx| cx.notify());
         // The pickers read git off the UI thread; a text field writes on each key, so rebuild them only when it matters.
         if before.worktree.start_from != settings.worktree.start_from {
@@ -925,7 +932,7 @@ impl Ade {
 
     fn set_tool_calls(&mut self, tool_calls: ToolCalls, cx: &mut Context<Ade>) {
         self.change_settings(|settings| settings.tool_calls = tool_calls, cx);
-        self.thread.update(cx, |thread, cx| thread.set_tool_calls(tool_calls, cx));
+        self.refresh_surfaces(cx);
     }
 
     /// Writes the change as seen from the shown session's project, then reads the settings in effect again.
@@ -1000,7 +1007,7 @@ impl Ade {
             Setting::ToolCalls(choice) => self.set_tool_calls(choice, cx),
             Setting::EnterSends(enter_sends) => {
                 self.change_settings(|settings| settings.enter_sends = enter_sends, cx);
-                self.composer.update(cx, |composer, cx| composer.set_enter_sends(enter_sends, cx));
+                self.refresh_surfaces(cx);
             }
             Setting::ResumeOnStart(resume) => self.change_settings(|settings| settings.resume_on_start = resume, cx),
             Setting::ReleaseAfter(minutes) => self.change_settings(|settings| settings.hibernate_minutes = minutes, cx),
@@ -1022,11 +1029,11 @@ impl Ade {
         let page_open = self.projects.is_some() || self.settings_page.is_some() || self.activity.is_some();
         for panel in dock::shown_panels(&self.dock, cx) {
             if panel == chat && !page_open {
-                panes.push(self.thread.read(cx).focus.clone());
-                panes.push(self.composer.read(cx).input.read(cx).focus_handle(cx));
+                panes.push(self.thread(cx).read(cx).focus.clone());
+                panes.push(self.composer(cx).read(cx).input.read(cx).focus_handle(cx));
             } else if let Some(view) = self.dock.read(cx).panel(panel) {
                 match view.view().downcast::<Lane>() {
-                    Ok(lane) => panes.extend([lane.read(cx).thread.read(cx).focus.clone(), lane.read(cx).focus_handle(cx)]),
+                    Ok(lane) => panes.extend([lane.read(cx).surface.read(cx).thread.read(cx).focus.clone(), lane.read(cx).focus_handle(cx)]),
                     Err(_) => panes.push(view.focus_handle(cx)),
                 }
             }
@@ -1095,8 +1102,7 @@ impl Ade {
                 PopupMenuItem::new(label.to_string()).checked(checked).on_click(move |_, _, cx| {
                     let _ = ade.update(cx, |ade, cx| {
                         ade.change_settings(&change, cx);
-                        let enter_sends = ade.settings.enter_sends;
-                        ade.composer.update(cx, |composer, cx| composer.set_enter_sends(enter_sends, cx));
+                        ade.refresh_surfaces(cx);
                         cx.notify();
                     });
                 })
@@ -1296,18 +1302,18 @@ impl Ade {
                 .size_full()
                 .child(div().flex_1())
                 .child(v_flex().items_center().gap_1().pb_4().child(div().text_3xl().child(heading)).child(subtitle))
-                .child(self.composer.clone())
+                .child(self.composer(cx).clone())
                 .child(self.workspace.clone())
-                .child(div().flex_1().min_h_0().child(self.thread.clone()))
+                .child(div().flex_1().min_h_0().child(self.thread(cx).clone()))
         } else {
-            v_flex().size_full().child(div().flex_1().min_h_0().child(self.thread.clone())).child(self.composer.clone())
+            v_flex().size_full().child(div().flex_1().min_h_0().child(self.thread(cx).clone())).child(self.composer(cx).clone())
         };
         div()
             .id("center")
             .relative()
             .size_full()
             .group("center")
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.composer.update(cx, |composer, cx| composer.attach(paths.paths(), cx))))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.composer(cx).update(cx, |composer, cx| composer.attach(paths.paths(), cx))))
             .child(body)
             .children(details)
             .child(drop_overlay)
@@ -1597,7 +1603,7 @@ impl Render for Ade {
                     this.recent_tab = dock::reveal(&this.dock, recent, window, cx).filter(|shown| *shown != recent);
                 }
             }))
-            .on_action(cx.listener(|this, _: &FindInThread, window, cx| this.thread.update(cx, |thread, cx| thread.open_find(window, cx))))
+            .on_action(cx.listener(|this, _: &FindInThread, window, cx| this.thread(cx).update(cx, |thread, cx| thread.open_find(window, cx))))
             .on_action(cx.listener(|this, action: &OpenDiff, window, cx| {
                 dock::reveal(&this.dock, PanelId::from(this.diff_tab.entity_id()), window, cx);
                 this.diff.update(cx, |diff, cx| diff.show_file(&action.path, cx));
@@ -1614,10 +1620,10 @@ impl Render for Ade {
             .on_action(cx.listener(|this, _: &SplitDown, window, cx| dock::split(&this.dock, this.focused_tab(window, cx), Placement::Bottom, window, cx)))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| this.close_tab(window, cx)))
             .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| dock::close_others(&this.dock, this.focused_tab(window, cx), window, cx)))
-            .on_action(cx.listener(|this, _: &PickAgent, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("agent", window, cx))))
-            .on_action(cx.listener(|this, _: &PickModel, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("model", window, cx))))
-            .on_action(cx.listener(|this, _: &PickEffort, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("thought_level", window, cx))))
-            .on_action(cx.listener(|this, _: &PickMode, window, cx| this.composer.update(cx, |composer, cx| composer.focus_picker("mode", window, cx))))
+            .on_action(cx.listener(|this, _: &PickAgent, window, cx| this.composer(cx).update(cx, |composer, cx| composer.focus_picker("agent", window, cx))))
+            .on_action(cx.listener(|this, _: &PickModel, window, cx| this.composer(cx).update(cx, |composer, cx| composer.focus_picker("model", window, cx))))
+            .on_action(cx.listener(|this, _: &PickEffort, window, cx| this.composer(cx).update(cx, |composer, cx| composer.focus_picker("thought_level", window, cx))))
+            .on_action(cx.listener(|this, _: &PickMode, window, cx| this.composer(cx).update(cx, |composer, cx| composer.focus_picker("mode", window, cx))))
             .on_action(cx.listener(|this, _: &PickWorkspace, window, cx| this.workspace.read(cx).picker(false, cx).focus(window, cx)))
             .on_action(cx.listener(|this, _: &PickBranch, window, cx| this.workspace.read(cx).picker(true, cx).focus(window, cx)))
             .child(
@@ -1702,33 +1708,43 @@ fn open_session(store: &Rc<RefCell<Store>>, sidebar: &Entity<Sidebar>, meta: Ses
     session
 }
 
-/// A lane of `session`, not yet in the dock; its composer's events act as the chat's do, on its own session.
+/// A lane of `session`, not yet in the dock; the window listens to it as to the chat.
 fn new_lane(session: Entity<Session>, dock: &Entity<DockArea>, terminals: &Entity<Terminals>, window: &mut Window, cx: &mut Context<Ade>) -> Entity<Lane> {
-    let lane = cx.new(|cx| Lane::new(session.clone(), dock.downgrade(), terminals.downgrade(), window, cx));
-    let (thread, composer) = (lane.read(cx).thread.clone(), lane.read(cx).composer.clone());
-    cx.subscribe_in(&composer, window, move |this, _, event: &ComposerEvent, window, cx| this.on_composer(&session, event, window, cx)).detach();
-    cx.subscribe_in(&thread, window, |this, _, event: &ThreadEvent, window, cx| {
+    let surface = cx.new(|cx| Surface::new(session, window, cx));
+    let watched = watch(&surface, window, cx);
+    cx.new(|cx| Lane::new(surface, dock.downgrade(), terminals.downgrade(), watched, cx))
+}
+
+/// What the window does on a surface's events, the chat's or a lane's: its composer's sends, a link to another
+/// session, and the move of its session's first prompt into a new worktree.
+fn watch(surface: &Entity<Surface>, window: &mut Window, cx: &mut Context<Ade>) -> Vec<Subscription> {
+    let Surface { session, thread, composer, .. } = surface.read(cx);
+    let (session, thread, composer) = (session.clone(), thread.clone(), composer.clone());
+    let shown = session.clone();
+    let composer_events = cx.subscribe_in(&composer, window, move |this, _, event: &ComposerEvent, window, cx| this.on_composer(&shown, event, window, cx));
+    let thread_events = cx.subscribe_in(&thread, window, |this, _, event: &ThreadEvent, window, cx| {
         if let ThreadEvent::OpenSession(id) = event {
             this.open_id(id, window, cx);
         }
-    })
-    .detach();
-    lane
+    });
+    // Runs before the prompt's agent task, which reads the session's folder and setup gate only once polled.
+    let first_prompt = cx.subscribe_in(&session, window, |this, session, Appended(range), window, cx| {
+        let records = &session.read(cx).records;
+        let prompt = |record: &Record| matches!(record.event, Event::User { .. });
+        // The records before the range are read only when the range holds a prompt.
+        if records[range.clone()].iter().any(prompt) && !records[..range.start].iter().any(prompt) {
+            this.move_to_new_worktree(session, window, cx);
+        }
+    });
+    vec![composer_events, thread_events, first_prompt]
 }
 
-/// The thread, composer and diff pane of `session`, and what the window listens to on them.
-fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Window, cx: &mut Context<Ade>) -> (Entity<ThreadView>, Entity<Composer>, Entity<DiffPane>, Vec<Subscription>) {
-    let tool_calls = session.read(cx).settings().tool_calls;
-    let thread = cx.new(|cx| ThreadView::new(session.clone(), tool_calls, window, cx));
-    let composer = cx.new(|cx| Composer::new(session.clone(), window, cx));
-    let scroller = thread.read(cx).scroller.clone();
-    composer.update(cx, |composer, cx| composer.follow(&scroller, cx));
-    let shown = session.clone();
-    let composer_events = cx.subscribe_in(&composer, window, move |this, _, event: &ComposerEvent, window, cx| this.on_composer(&shown, event, window, cx));
-    let thread_events = cx.subscribe_in(&thread, window, |this, _, event: &ThreadEvent, window, cx| match event {
-        ThreadEvent::Draft(text) => this.composer.update(cx, |composer, cx| composer.set_draft(text.clone(), window, cx)),
-        ThreadEvent::OpenSession(id) => this.open_id(id, window, cx),
-        ThreadEvent::Prompted => {
+/// The surface and diff pane of the chat's `session`, and what the window listens to on them.
+fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Window, cx: &mut Context<Ade>) -> (Entity<Surface>, Entity<DiffPane>, Vec<Subscription>) {
+    let surface = cx.new(|cx| Surface::new(session.clone(), window, cx));
+    let thread = surface.read(cx).thread.clone();
+    let prompted = cx.subscribe(&thread, |this, _, event: &ThreadEvent, cx| {
+        if let ThreadEvent::Prompted = event {
             this.fresh = false;
             cx.notify();
         }
@@ -1779,16 +1795,9 @@ fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Win
             this.read_branch(cx);
         }
     });
-    // Runs before the prompt's agent task, which reads the session's folder and setup gate only once polled.
-    let first_prompt = cx.subscribe_in(session, window, |this, session, Appended(range), window, cx| {
-        let records = &session.read(cx).records;
-        let prompt = |record: &Record| matches!(record.event, Event::User { .. });
-        // The records before the range are read only when the range holds a prompt.
-        if records[range.clone()].iter().any(prompt) && !records[..range.start].iter().any(prompt) {
-            this.move_to_new_worktree(session, window, cx);
-        }
-    });
-    (thread, composer, diff, vec![composer_events, thread_events, retitle, diff_events, notices, first_prompt])
+    let mut subscriptions = watch(&surface, window, cx);
+    subscriptions.extend([prompted, retitle, diff_events, notices]);
+    (surface, diff, subscriptions)
 }
 
 /// The first-run pane: one button per agent found on `PATH`, each asking for the folder to start in.
@@ -1971,9 +1980,8 @@ fn main() {
             let closing = ade.downgrade();
             cx.on_app_quit(move |cx| {
                 let closing = closing.update(cx, |ade, cx| {
-                    ade.hide_current(cx);
-                    for lane in ade.lanes.iter().filter_map(WeakEntity::upgrade) {
-                        lane.update(cx, |lane, cx| lane.hide(cx));
+                    for surface in ade.surfaces(cx) {
+                        surface.update(cx, |surface, cx| surface.hide(cx));
                     }
                     ade.sessions.iter().filter_map(|session| session.update(cx, |session, cx| session.close(cx))).collect::<Vec<_>>()
                 });
@@ -2331,7 +2339,7 @@ mod tests {
         let ade = ade.unwrap();
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            let input = ade.read(cx).composer.read(cx).input.clone();
+            let input = ade.read(cx).composer(cx).read(cx).input.clone();
             input.update(cx, |input, cx| input.set_value("half a thought", window, cx));
             window.render_frame(cx);
             window.click("session-second", cx);
@@ -2351,7 +2359,7 @@ mod tests {
             window.render_frame(cx);
             let first = ade.read(cx).sessions[0].clone();
             assert!(!first.read(cx).meta.unread);
-            assert_eq!(ade.read(cx).composer.read(cx).input.read(cx).value().as_ref(), "half a thought");
+            assert_eq!(ade.read(cx).composer(cx).read(cx).input.read(cx).value().as_ref(), "half a thought");
         })
         .unwrap();
         cx.update_window(window.into(), |_, window, cx| {
@@ -2683,7 +2691,7 @@ mod tests {
             let ade = ade.read(cx);
             assert_eq!(ade.sessions.len(), 2);
             assert_ne!(ade.session.read(cx).meta.id, first);
-            assert_eq!(ade.composer.read(cx).input.read(cx).value().as_ref(), "hi");
+            assert_eq!(ade.composer(cx).read(cx).input.read(cx).value().as_ref(), "hi");
             let session = ade.session.read(cx);
             assert!(!session.working());
             assert!(!session.records.iter().any(|record| matches!(record.event, crate::event::Event::User { .. })));
@@ -3163,6 +3171,52 @@ done
     }
 
     #[gpui_kit::test]
+    fn a_first_prompt_from_a_lane_moves_its_session_into_a_new_worktree(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let repo = crate::workspace::tests::repo("ade-m7-lane-first-prompt");
+        let project = repo.to_string_lossy().into_owned();
+        let root = repo.parent().unwrap().join("store");
+        let (command, log) = slow_agent(&repo);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let laned = crate::store::SessionMeta { id: "laned".into(), ..Session::new_meta(&project, command.clone()) };
+        store.borrow_mut().save_session(laned.clone()).unwrap();
+        let mut ade = None;
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), Session::new_meta(&project, command), false, None, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let ade = ade.unwrap();
+        crate::workspace::tests::wait_for("the pickers", || {
+            cx.run_until_parked();
+            ade.read_with(cx, |ade, cx| ade.workspace.read(cx).place(&mut Session::new_meta(&project, Vec::new()), &root, cx).is_some())
+        });
+        cx.update_window(window.into(), |_, window, cx| ade.update(cx, |ade, cx| ade.open_in_lane(&laned.id, window, cx))).unwrap();
+        let session = ade.read_with(cx, |ade, cx| ade.lane_of(&laned.id, cx).expect("the lane").read(cx).surface.read(cx).session.clone());
+        session.update(cx, |session, cx| session.send("hi".into(), Vec::new(), cx));
+        assert_prompted_in_a_worktree(&log, &root, &repo, cx);
+        session.update(cx, |session, cx| _ = session.close(cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_settings_change_reaches_the_thread_and_composer_of_an_open_lane(cx: &mut TestAppContext) {
+        let (_, ade, window) = ade_with_two_sessions("m7-lane-settings", cx);
+        cx.update_window(window, |_, window, cx| ade.update(cx, |ade, cx| ade.open_in_lane("second", window, cx))).unwrap();
+        ade.update(cx, |ade, cx| {
+            ade.change_setting(crate::ui::palette::Setting::EnterSends(false), cx);
+            ade.change_setting(crate::ui::palette::Setting::ToolCalls(crate::store::ToolCalls::None), cx);
+        });
+        ade.read_with(cx, |ade, cx| {
+            for surface in ade.surfaces(cx) {
+                let surface = surface.read(cx);
+                assert_eq!((surface.thread.read(cx).tool_calls(), surface.composer.read(cx).enter_sends()), (crate::store::ToolCalls::None, false));
+            }
+            assert_eq!(ade.surfaces(cx).len(), 2, "the lane is not open");
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_prompt_to_a_held_session_waits_for_the_hold_even_with_its_agent_running(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let repo = crate::workspace::tests::repo("ade-m3-held-agent");
@@ -3458,7 +3512,7 @@ exit 1
         cx.update(|cx| super::bind_keys(&Default::default(), cx));
         store.borrow_mut().set_running("busy", true);
         cx.update_window(window, |_, window, cx| {
-            let input = ade.read(cx).composer.read(cx).input.clone();
+            let input = ade.read(cx).composer(cx).read(cx).input.clone();
             input.update(cx, |input, cx| input.focus(window, cx));
             window.render_frame(cx);
             window.dispatch_action(Box::new(super::Quit), cx);
@@ -3626,8 +3680,8 @@ exit 1
                 let ade = ade.read(cx);
                 let panes = [
                     ("sidebar", ade.sidebar.read(cx).focus.clone()),
-                    ("thread", ade.thread.read(cx).focus.clone()),
-                    ("composer", ade.composer.read(cx).input.read(cx).focus_handle(cx)),
+                    ("thread", ade.thread(cx).read(cx).focus.clone()),
+                    ("composer", ade.composer(cx).read(cx).input.read(cx).focus_handle(cx)),
                     ("panel", ade.diff_tab.read(cx).focus_handle(cx)),
                 ];
                 panes.into_iter().find(|(_, pane)| pane.contains_focused(window, cx)).map(|(name, _)| name)
@@ -3729,7 +3783,7 @@ exit 1
         let in_main = |cx: &mut TestAppContext| cx.read(|cx| crate::ui::dock::placement_of(ade.read(cx).dock.read(cx), chat));
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            let input = ade.read(cx).composer.read(cx).input.clone();
+            let input = ade.read(cx).composer(cx).read(cx).input.clone();
             input.update(cx, |input, cx| input.set_value("half a thought", window, cx));
             window.dispatch_action(Box::new(super::PopOutTab), cx);
         })
@@ -3744,7 +3798,7 @@ exit 1
         assert_eq!(in_main(cx), Some(DockPlacement::Center));
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(ade.read(cx).composer.read(cx).input.read(cx).value().as_ref(), "half a thought");
+            assert_eq!(ade.read(cx).composer(cx).read(cx).input.read(cx).value().as_ref(), "half a thought");
         })
         .unwrap();
     }
@@ -3807,8 +3861,8 @@ exit 1
             assert!(lane.left() >= chat.right() && lane.top() < chat.bottom() && chat.top() < lane.bottom(), "the lane {lane:?} is not a column beside the chat {chat:?}");
             let ade = ade.read(cx);
             let lane = ade.lane_of("second", cx).expect("no lane shows the second session");
-            assert_eq!(lane.read(cx).session.read(cx).meta.id, "second");
-            assert_ne!(lane.read(cx).composer, ade.composer);
+            assert_eq!(lane.read(cx).id(cx), "second");
+            assert_ne!(lane.read(cx).surface.read(cx).composer, ade.composer(cx));
         })
         .unwrap();
         assert_eq!(main(cx), before, "the lane moved the chat's session, diff, files or window title");
@@ -3821,7 +3875,7 @@ exit 1
         let open_in_lane = |id: &str, cx: &mut TestAppContext| cx.update_window(window, |_, window, cx| ade.update(cx, |ade, cx| ade.open_in_lane(id, window, cx))).unwrap();
         cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
         open_in_lane("second", cx);
-        cx.update_window(window, |_, window, cx| ade.read(cx).composer.read(cx).input.read(cx).focus_handle(cx).focus(window, cx)).unwrap();
+        cx.update_window(window, |_, window, cx| ade.read(cx).composer(cx).read(cx).input.read(cx).focus_handle(cx).focus(window, cx)).unwrap();
         open_in_lane("second", cx);
         assert_eq!(lane_count(&ade, cx), 1);
         let lane_focused = cx.update_window(window, |_, window, cx| ade.read(cx).lane_of("second", cx).unwrap().read(cx).focus_handle(cx).is_focused(window)).unwrap();
@@ -3834,7 +3888,7 @@ exit 1
         })
         .unwrap();
         assert_eq!(lane_count(&ade, cx), 1);
-        let chat_focused = cx.update_window(window, |_, window, cx| ade.read(cx).composer.read(cx).input.read(cx).focus_handle(cx).is_focused(window)).unwrap();
+        let chat_focused = cx.update_window(window, |_, window, cx| ade.read(cx).composer(cx).read(cx).input.read(cx).focus_handle(cx).is_focused(window)).unwrap();
         assert!(chat_focused, "the chat showing the session was not focused");
 
         // Shown in the chat, the session leaves its lane: one session, one place.
@@ -3887,7 +3941,7 @@ exit 1
         let chat = |cx: &mut TestAppContext| ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.id.clone());
         let lanes = |cx: &mut TestAppContext| ade.read_with(cx, |ade, cx| ade.lanes.iter().filter_map(gpui_kit::WeakEntity::upgrade).map(|lane| lane.read(cx).id(cx).to_string()).collect::<Vec<_>>());
         let emit = |event: super::ComposerEvent, cx: &mut TestAppContext| {
-            let composer = ade.read_with(cx, |ade, cx| ade.lanes.iter().find_map(gpui_kit::WeakEntity::upgrade).unwrap().read(cx).composer.clone());
+            let composer = ade.read_with(cx, |ade, cx| ade.lanes.iter().find_map(gpui_kit::WeakEntity::upgrade).unwrap().read(cx).surface.read(cx).composer.clone());
             cx.update_window(window, |_, _, cx| composer.update(cx, |_, cx| cx.emit(event))).unwrap();
             cx.run_until_parked();
         };

@@ -399,6 +399,11 @@ impl Composer {
         }
     }
 
+    #[cfg(test)]
+    pub fn enter_sends(&self) -> bool {
+        self.enter_sends
+    }
+
     pub fn set_enter_sends(&mut self, enter_sends: bool, cx: &mut Context<Composer>) {
         self.enter_sends = enter_sends;
         self.input.update(cx, |input, cx| input.set_submit_on_enter(enter_sends, cx));

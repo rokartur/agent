@@ -249,6 +249,11 @@ impl Session {
     }
 
     /// Shown or hidden in the window. Showing reads the session; hiding a done session starts its hibernation clock.
+    #[cfg(test)]
+    pub fn visible(&self) -> bool {
+        self.visible
+    }
+
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Session>) {
         self.visible = visible;
         if !visible {

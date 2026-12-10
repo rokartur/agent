@@ -473,6 +473,11 @@ impl ThreadView {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub fn tool_calls(&self) -> ToolCalls {
+        self.tool_calls
+    }
+
     pub fn set_tool_calls(&mut self, tool_calls: ToolCalls, cx: &mut Context<ThreadView>) {
         self.tool_calls = tool_calls;
         let count = self.rows.len();

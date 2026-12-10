@@ -1,22 +1,18 @@
-//! A lane: another session's thread and composer as a column of the center, beside the main chat. The window title,
-//! the diff, the files and the terminals stay with the main chat's session.
+//! A lane: another session's surface as a column of the center, beside the main chat. The window title, the diff, the
+//! files and the terminals stay with the main chat's session.
 
 use gpui_kit::component::dock::{BasePanel, DockArea, Panel, PanelEvent, PanelId, PanelInfo, PanelState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{IconName, h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::session::Session;
 use crate::ui::arc::{self, Variant};
-use crate::ui::composer::Composer;
 use crate::ui::dock::{self, LANE};
+use crate::ui::surface::Surface;
 use crate::ui::term::Terminals;
-use crate::ui::thread::{ThreadEvent, ThreadView};
 
 pub struct Lane {
-    pub session: Entity<Session>,
-    pub thread: Entity<ThreadView>,
-    pub composer: Entity<Composer>,
+    pub surface: Entity<Surface>,
     /// The dock its close button takes it out of.
     dock: WeakEntity<DockArea>,
     /// The window's terminals, which run the quick commands of its `+` menu.
@@ -24,23 +20,15 @@ pub struct Lane {
     /// The session's title and folder as last drawn: the tab redraws when they change, not on every streamed chunk.
     title: SharedString,
     cwd: String,
-    _subscriptions: [Subscription; 2],
+    _retitle: Subscription,
+    /// What the window listens to on the surface; they end with the lane.
+    _watched: Vec<Subscription>,
 }
 
 impl Lane {
-    /// Shows `session` until the lane leaves the dock.
-    pub fn new(session: Entity<Session>, dock: WeakEntity<DockArea>, terminals: WeakEntity<Terminals>, window: &mut Window, cx: &mut Context<Lane>) -> Lane {
-        let tool_calls = session.read(cx).settings().tool_calls;
-        let thread = cx.new(|cx| ThreadView::new(session.clone(), tool_calls, window, cx));
-        let composer = cx.new(|cx| Composer::new(session.clone(), window, cx));
-        let scroller = thread.read(cx).scroller.clone();
-        composer.update(cx, |composer, cx| composer.follow(&scroller, cx));
-        session.update(cx, |session, cx| session.set_visible(true, cx));
-        let drafts = cx.subscribe_in(&thread, window, |lane, _, event: &ThreadEvent, window, cx| {
-            if let ThreadEvent::Draft(text) = event {
-                lane.composer.update(cx, |composer, cx| composer.set_draft(text.clone(), window, cx));
-            }
-        });
+    /// Shows `surface` until the lane leaves the dock.
+    pub fn new(surface: Entity<Surface>, dock: WeakEntity<DockArea>, terminals: WeakEntity<Terminals>, watched: Vec<Subscription>, cx: &mut Context<Lane>) -> Lane {
+        let session = surface.read(cx).session.clone();
         let retitle = cx.observe(&session, |lane, session, cx| {
             let meta = &session.read(cx).meta;
             let title: SharedString = crate::ui::sidebar::title(meta).into();
@@ -51,22 +39,11 @@ impl Lane {
         });
         let meta = &session.read(cx).meta;
         let (title, cwd) = (crate::ui::sidebar::title(meta).into(), meta.cwd.clone());
-        Lane { session, thread, composer, dock, terminals, title, cwd, _subscriptions: [drafts, retitle] }
+        Lane { surface, dock, terminals, title, cwd, _retitle: retitle, _watched: watched }
     }
 
     pub fn id<'a>(&self, cx: &'a App) -> &'a str {
-        &self.session.read(cx).meta.id
-    }
-
-    /// Saves the draft and hides the session, as the chat does when it shows another.
-    pub fn hide(&self, cx: &mut App) {
-        let draft = self.composer.read(cx).input.read(cx).value().to_string();
-        self.session.update(cx, |session, cx| {
-            if session.meta.draft != draft {
-                session.update_meta(|meta| meta.draft = draft, cx);
-            }
-            session.set_visible(false, cx);
-        });
+        &self.surface.read(cx).session.read(cx).meta.id
     }
 }
 
@@ -82,7 +59,7 @@ impl BasePanel for Lane {
 
     /// A lane does not pop out, so leaving the dock is closing.
     fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Lane>) {
-        self.hide(cx);
+        self.surface.update(cx, |surface, cx| surface.hide(cx));
     }
 
     fn dump(&self, cx: &App) -> PanelState {
@@ -118,7 +95,7 @@ impl EventEmitter<PanelEvent> for Lane {}
 
 impl Focusable for Lane {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.composer.read(cx).input.read(cx).focus_handle(cx)
+        self.surface.read(cx).composer.read(cx).input.read(cx).focus_handle(cx)
     }
 }
 
@@ -130,7 +107,6 @@ impl Render for Lane {
             .test_support()
             .size_full()
             .child(div().px_2().child(dock::subtitle(&format!("lane-{id}"), &self.cwd, None, cx)))
-            .child(div().flex_1().min_h_0().child(self.thread.clone()))
-            .child(self.composer.clone())
+            .child(div().flex_1().min_h_0().child(self.surface.clone()))
     }
 }

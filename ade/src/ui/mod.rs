@@ -12,6 +12,7 @@ pub mod palette;
 pub mod projects;
 pub mod settings;
 pub mod sidebar;
+pub mod surface;
 pub mod term;
 pub mod theme;
 pub mod thread;
