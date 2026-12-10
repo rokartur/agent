@@ -1468,6 +1468,7 @@ impl Ade {
         let diff = self.diff.read(cx);
         let (files, added, removed) = diff.totals(cx);
         let folder = diff.worktree.as_ref().map(|worktree| worktree.path.clone());
+        let cwd = SharedString::from(self.session.read(cx).meta.cwd.clone());
         let place = match &diff.worktree {
             Some(worktree) if worktree.path != worktree.repo => "Worktree",
             Some(_) => "Local checkout",
@@ -1494,6 +1495,8 @@ impl Ade {
             .shadow_lg()
             .child(
                 row("details-place")
+                    .aria_label(format!("{place} in {cwd}"))
+                    .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(cwd.clone()).build(window, cx))
                     .child(icon(IconName::Folder))
                     .child(div().flex_1().min_w_0().truncate().child(place))
                     .child(arc::icon_button("close-details", Variant::Ghost, IconName::Close, "Close thread details").on_click(cx.listener(|this, _, _, cx| this.show_details(false, cx)))),
@@ -4030,22 +4033,29 @@ exit 1
         opened[0].remove(true);
     }
 
-    /// #338: a pane's subtitle shows the shown session's folder and branch.
+    /// #338: the session's folder and branch show in the thread details, which took the right panel's subtitle.
     #[gpui_kit::test]
-    fn a_panes_subtitle_shows_the_sessions_folder_and_branch(cx: &mut TestAppContext) {
+    fn the_thread_details_show_the_sessions_folder_and_branch(cx: &mut TestAppContext) {
         let (ade, window, worktree) = ade_in_worktree("ade-m7-subtitle", cx);
         crate::workspace::tests::wait_for("the branch", || {
             cx.run_until_parked();
             ade.read_with(cx, |ade, _| ade.branch.as_deref() == Some("ade/s1"))
         });
-        let label = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                window.find("subtitle-Diff").label().map(str::to_string)
-            })
-            .unwrap()
-            .expect("the subtitle has a label");
-        let folder = worktree.path.file_name().unwrap().to_string_lossy().into_owned();
-        assert!(label.contains(&folder) && label.ends_with(" · ade/s1"), "{label}");
+        cx.update_window(window, |_, _, cx| {
+            ade.update(cx, |ade, cx| ade.show_details(true, cx));
+            // The details show once the session left the centered empty state.
+            let session = ade.read(cx).session.clone();
+            session.update(cx, |session, cx| session.push(vec![Event::User { text: "hi".into(), attachments: Vec::new() }], cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let place = window.find("details-place").label().map(str::to_string).expect("the place has a label");
+            let folder = worktree.path.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(place.contains(&folder), "{place}");
+            assert!(window.try_find("subtitle-Diff").is_none(), "the right panel still draws a path line");
+        })
+        .unwrap();
     }
 }

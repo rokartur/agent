@@ -140,7 +140,8 @@ impl Focusable for Tab {
 impl Render for Tab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Tab>) -> impl IntoElement {
         let ring = crate::ui::arc::focus_ring(self.focus.is_focused(window), window, cx);
-        let line = self.header(cx).then(|| div().px_2().child(subtitle(self.name, &self.place.cwd, self.place.branch.as_deref(), cx)));
+        // The right panel's tabs draw none, as in T3 Code: the chat's top bar and its details card show the folder and branch.
+        let line = (self.name == CHAT && self.header(cx)).then(|| div().px_2().child(subtitle(self.name, &self.place.cwd, self.place.branch.as_deref(), cx)));
         v_flex().id(self.name).test_support().relative().size_full().children(line).child(div().flex_1().min_h_0().child(self.view.clone())).children(ring)
     }
 }

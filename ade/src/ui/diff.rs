@@ -38,6 +38,12 @@ const BASE_REFS: usize = 30;
 const SUMMARY_MIN: Pixels = px(56.);
 /// Fits "999/999", so the find counter keeps its width as the panel narrows or the count grows.
 const FOUND_WIDTH: Pixels = px(48.);
+/// T3 Code's diff toolbar height.
+const TOOLBAR: Pixels = px(36.);
+/// With the range at its least and five icons the toolbar fills a 360 pt panel; the full summary is in its tooltip.
+const SUMMARY_MAX: Pixels = px(72.);
+/// Fits the base picker at "start" and the arrow.
+const RANGE_MIN: Pixels = px(80.);
 
 pub struct DiffPane {
     session: Entity<Session>,
@@ -78,6 +84,7 @@ pub struct DiffPane {
     message: Entity<InputState>,
     /// Tabs and trailing whitespace are marked.
     whitespace: bool,
+    finding: bool,
     find: Entity<InputState>,
     /// The spans the find text matches, and the one Enter last went to.
     matches: Vec<Span>,
@@ -180,6 +187,7 @@ impl DiffPane {
             draft: None,
             message,
             whitespace: false,
+            finding: false,
             find,
             matches: Vec::new(),
             current: None,
@@ -652,6 +660,7 @@ impl DiffPane {
     }
 
     fn render_toolbar(&self, cx: &mut Context<DiffPane>) -> impl IntoElement {
+        let range = self.worktree.as_ref().map(|worktree| self.render_range(worktree, cx));
         let theme = cx.theme();
         let files = self.state.read(cx).files();
         let (added, removed) = files.iter().fold((0, 0), |(added, removed), file| (added + file.additions(), removed + file.deletions()));
@@ -671,51 +680,68 @@ impl DiffPane {
         let comments = self.session.read(cx).comments.len();
         let idle = self.can_act(cx);
         let split = self.state.read(cx).mode() == DiffMode::Split;
+        let pane = cx.entity().downgrade();
+        let target = self.worktree.as_ref().map(|worktree| worktree.start_from.clone()).unwrap_or_default();
+        let more = arc::icon_button("diff-more", Variant::Ghost, IconName::Ellipsis, "More actions").dropdown_menu(move |menu, _, _| {
+            let (merge, discard) = (pane.clone(), pane.clone());
+            menu.item(PopupMenuItem::new(format!("Merge into {target}, then remove the worktree")).disabled(!idle).on_click(move |_, window, cx| {
+                let _ = merge.update(cx, |pane, cx| pane.merge(window, cx));
+            }))
+            .item(PopupMenuItem::new("Discard the worktree").danger().disabled(!idle).on_click(move |_, window, cx| {
+                let _ = discard.update(cx, |pane, cx| pane.discard(false, window, cx));
+            }))
+        });
+        // As T3 Code's diff toolbar: what is compared, then the view toggles as icons.
         h_flex()
             .flex_wrap()
+            .min_h(TOOLBAR)
             .gap_1()
             .px_2()
-            .py_1()
             .text_size(TEXT)
             .child(
                 div()
                     .id("diff-summary")
                     .test_support()
-                    .flex_1()
+                    .flex_none()
                     .min_w(SUMMARY_MIN)
+                    .max_w(SUMMARY_MAX)
                     .truncate()
                     .text_color(theme.muted_foreground)
                     .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
                     .child(summary),
             )
+            .map(|this| match range {
+                Some(range) => this.child(range),
+                None => this.child(div().flex_1()),
+            })
+            .when(comments > 0, |this| {
+                this.child(arc::button("diff-send-comments", Variant::Primary, format!("Send {comments} comment(s)")).disabled(!idle).on_click(cx.listener(|this, _, _, cx| this.send_comments(cx))))
+            })
+            .child(arc::icon_button("diff-find", Variant::Ghost, IconName::Search, "Find in diff").selected(self.finding).on_click(cx.listener(|this, _, window, cx| {
+                this.finding = !this.finding;
+                if this.finding {
+                    this.find.update(cx, |find, cx| find.focus(window, cx));
+                }
+                cx.notify();
+            })))
+            .child(arc::icon_button("diff-refresh", Variant::Ghost, IconName::RefreshCw, "Refresh").disabled(self.reading).on_click(cx.listener(|this, _, _, cx| this.refresh(cx))))
             .child(arc::icon_button("diff-split", Variant::Ghost, IconName::PanelRight, "Side by side").selected(split).on_click(cx.listener(move |this, _, _, cx| {
                 let mode = if split { DiffMode::Unified } else { DiffMode::Split };
                 this.state.update(cx, |state, cx| state.set_mode(mode, cx));
             })))
-            .child(arc::icon_button("diff-refresh", Variant::Ghost, IconName::RefreshCw, "Refresh").disabled(self.reading).on_click(cx.listener(|this, _, _, cx| this.refresh(cx))))
-            .when_some(self.worktree.as_ref().map(|worktree| worktree.path.clone()), |this, path| this.child(open_in(path)))
-            .when(comments > 0, |this| {
-                this.child(arc::button("diff-send-comments", Variant::Primary, format!("Send {comments} comment(s)")).disabled(!idle).on_click(cx.listener(|this, _, _, cx| this.send_comments(cx))))
-            })
-            .when(made_by_ade, |this| {
-                let target = self.worktree.as_ref().map(|worktree| worktree.start_from.clone()).unwrap_or_default();
-                this.child(
-                    arc::button("diff-merge", Variant::Ghost, "Merge")
-                        .disabled(!idle)
-                        .tooltip(format!("Merge the branch into {target}, then remove the worktree"))
-                        .on_click(cx.listener(|this, _, window, cx| this.merge(window, cx))),
-                )
-                .child(arc::danger_button("diff-discard", "Discard", cx).disabled(!idle).on_click(cx.listener(|this, _, window, cx| this.discard(false, window, cx))))
-            })
+            .child(arc::icon_button("diff-whitespace", Variant::Ghost, IconName::Eye, "Mark tabs and trailing whitespace").selected(self.whitespace).on_click(cx.listener(|this, _, _, cx| {
+                this.whitespace = !this.whitespace;
+                cx.notify();
+            })))
+            .when(made_by_ade, |this| this.child(more))
     }
 
-    /// The base picker, the detached-HEAD badge, find in the diff and the whitespace toggle.
-    fn render_review_bar(&self, cx: &mut Context<DiffPane>) -> impl IntoElement {
+    /// The base picker, an arrow and the branch it is compared with, as T3 Code's `main -> origin/main`.
+    fn render_range(&self, worktree: &Worktree, cx: &mut Context<DiffPane>) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let detached = self.worktree.as_ref().is_some_and(|worktree| worktree.branch.is_empty());
-        let label = self.against.clone().unwrap_or_else(|| "start commit".into());
+        let label = self.against.clone().unwrap_or_else(|| "start".into());
         let (against, refs, pane) = (self.against.clone(), self.refs.clone(), cx.entity().downgrade());
-        let base = arc::button("diff-base", Variant::Ghost, format!("Against {label}")).tooltip("The ref the diff is taken against").dropdown_menu(move |menu, _, _| {
+        let base = arc::button("diff-base", Variant::Ghost, label).tooltip("The ref the diff is taken against; by default the commit the session started from").dropdown_menu(move |menu, _, _| {
             let pick = |label: String, choice: Option<String>| {
                 let pane = pane.clone();
                 PopupMenuItem::new(label).checked(against == choice).on_click(move |_, _, cx| {
@@ -728,6 +754,26 @@ impl DiffPane {
             }
             menu
         });
+        let head = if worktree.branch.is_empty() {
+            div().id("detached-head").test_support().child(arc::Badge::new(Tone::Warning, "Detached HEAD")).into_any_element()
+        } else {
+            div().id("diff-target").test_support().flex_1().min_w_0().truncate().child(worktree.branch.clone()).into_any_element()
+        };
+        // A zero basis, so the toolbar keeps one line in a 360 pt panel and the branch truncates instead.
+        h_flex()
+            .flex_1()
+            .min_w(RANGE_MIN)
+            .overflow_hidden()
+            .gap_1()
+            .text_color(theme.muted_foreground)
+            .child(div().flex_none().child(base))
+            .child(Icon::new(IconName::ArrowRight).size_3().flex_none())
+            .child(head)
+    }
+
+    /// Find in the diff, shown from the toolbar's search button or while it holds text.
+    fn render_find(&self, cx: &mut Context<DiffPane>) -> impl IntoElement {
+        let theme = cx.theme();
         let found = match (self.current, self.matches.len()) {
             (_, 0) => String::new(),
             (Some(at), count) => format!("{}/{count}", at + 1),
@@ -738,14 +784,8 @@ impl DiffPane {
             .px_2()
             .pb_1()
             .text_size(TEXT)
-            .child(base)
-            .when(detached, |this| this.child(div().id("detached-head").test_support().child(arc::Badge::new(Tone::Warning, "Detached HEAD"))))
             .child(div().flex_1().min_w_0().child(Input::new(&self.find).small()))
             .child(div().id("diff-found").test_support().flex_none().w(FOUND_WIDTH).text_right().text_xs().text_color(theme.muted_foreground).child(found))
-            .child(arc::icon_button("diff-whitespace", Variant::Ghost, IconName::Eye, "Mark tabs and trailing whitespace").selected(self.whitespace).on_click(cx.listener(|this, _, _, cx| {
-                this.whitespace = !this.whitespace;
-                cx.notify();
-            })))
     }
 
     /// The changed files as a tree: status, lines added and removed, and a box that stages or unstages all of a file's
@@ -973,7 +1013,7 @@ impl Render for DiffPane {
             .id("diff-pane")
             .size_full()
             .child(self.render_toolbar(cx))
-            .when(self.worktree.is_some(), |this| this.child(self.render_review_bar(cx)))
+            .when(self.finding || !self.find.read(cx).value().is_empty(), |this| this.child(self.render_find(cx)))
             .when_some(self.error.clone(), |this, error| this.child(div().px_2().py_1().child(arc::Alert::new("diff-error", Tone::Danger, error))))
             .when(!self.changed.is_empty(), |this| this.child(self.render_tree(cx)))
             .child(diff)
@@ -1397,7 +1437,7 @@ agent
         let (pane, _, window) = pane_on(&repo, &worktree.path, cx);
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            pane.update(cx, |pane, cx| pane.find.update(cx, |find, cx| find.focus(window, cx)));
+            window.click("diff-find", cx);
         })
         .unwrap();
         cx.simulate_input(window, "agent");
@@ -1412,9 +1452,17 @@ agent
         cx.update(gpui_kit::init);
         cx.executor().allow_parking();
         let repo = repo("ade-m3-pane-narrow");
-        let worktree = new_worktree(&repo, "s1");
+        let worktree = new_worktree(&repo, "s1a25f0d1e43f5c9");
         std::fs::write(worktree.path.join("README.md"), "one\ntwo\nthree\n").unwrap();
         let (pane, session, window) = pane_on(&repo, &worktree.path, cx);
+        cx.simulate_window_resize(window, size(px(360.), px(600.)));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let (summary, more) = (window.find("diff-summary").bounds(), window.find("diff-more").bounds());
+            assert!(more.top() < summary.bottom(), "the toolbar wrapped at 360: {more:?} under {summary:?}");
+            assert!(window.find("diff-target").bounds().size.width > px(40.), "the branch has no room");
+        })
+        .unwrap();
         let comment = Comment { path: "README.md".into(), start: 3, end: 3, removed: false, text: "x".into() };
         session.update(cx, |session, _| session.comments.extend([comment.clone(), comment]));
         cx.update_window(window, |_, window, cx| {
@@ -1429,7 +1477,7 @@ agent
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.find("diff-summary").bounds().size.width >= super::SUMMARY_MIN, "the summary was pushed out");
-            for button in ["diff-send-comments", "diff-discard"] {
+            for button in ["diff-send-comments", "diff-more"] {
                 assert!(window.find(button).bounds().right() <= width, "{button} is cut off");
             }
             assert_eq!(window.find("diff-found").bounds().size.width, super::FOUND_WIDTH);
