@@ -142,6 +142,10 @@ pub struct SessionMeta {
     /// The loosest permission mode the session may run in: its parent's when it was started.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub max_mode: String,
+    /// The next prompt starts a new agent session and carries the history before it (mechanic 16): after a rewind or
+    /// a switch to another agent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub handoff: bool,
 }
 
 impl SessionMeta {

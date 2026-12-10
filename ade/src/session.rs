@@ -151,7 +151,8 @@ pub const MAX_CHILDREN: usize = 8;
 
 impl Session {
     pub fn open(store: Rc<RefCell<Store>>, meta: SessionMeta, cx: &mut Context<Session>) -> Result<Session, String> {
-        let (mut log, mut records) = store.borrow().open_session(&meta.id)?;
+        let (mut log, records) = store.borrow().open_session(&meta.id)?;
+        let mut records = event::retire(records);
         let mut turn = Turn::of(&records);
         // Mechanic 6: a Turn a crash or a quit left open ends as aborted; the index learns it at the next save.
         if turn.open {
@@ -248,6 +249,28 @@ impl Session {
             }
         }
         Some(reply.trim().to_string()).filter(|reply| !reply.is_empty())
+    }
+
+    /// "Rewind to here" on the `nth` prompt shown: that prompt and all after it are retired (mechanic 5), the agent
+    /// session is let go, and the next prompt starts a new one with the history that is left. The prompt's text.
+    pub fn rewind(&mut self, nth: usize, cx: &mut Context<Session>) -> Option<String> {
+        if self.working() {
+            return None;
+        }
+        let (from, text) = self
+            .records
+            .iter()
+            .filter_map(|record| match &record.event {
+                Event::User { text, .. } => Some((record.seq, text.clone())),
+                _ => None,
+            })
+            .nth(nth)?;
+        self.release_agent();
+        self.meta.agent_session.clear();
+        self.meta.handoff = true;
+        self.push(vec![Event::Rewind { from }], cx);
+        self.save_meta();
+        Some(text)
     }
 
     /// Sets the mode once the agent lists its modes; a child's start calls it with the mode `child_meta` allowed.
@@ -559,7 +582,15 @@ impl Session {
         if let Err(error) = self.log.append(&records) {
             eprintln!("ade: {error}");
         }
+        let rewound = records.iter().any(|record| matches!(record.event, Event::Rewind { .. }));
         self.records.extend(records);
+        let start = if rewound {
+            self.records = event::retire(std::mem::take(&mut self.records));
+            self.turn = Turn::of(&self.records);
+            self.records.len() - 1
+        } else {
+            start
+        };
         if ended && let Err(error) = self.log.sync() {
             eprintln!("ade: {error}");
         }
@@ -758,7 +789,13 @@ impl Session {
         }
         self.meta.archived = false;
         self.hibernation = None;
-        let blocks = prompt_blocks(&text, &attachments);
+        let mut blocks = prompt_blocks(&text, &attachments);
+        if std::mem::take(&mut self.meta.handoff) {
+            let history = event::history(&self.records, event::HANDOFF_BUDGET);
+            if !history.is_empty() {
+                blocks.insert(0, json!({"type": "text", "text": history}));
+            }
+        }
         self.push(vec![Event::User { text, attachments }, Event::TurnStart], cx);
         let events = self.events.clone();
         cx.spawn(async move |this, cx| {
@@ -1163,6 +1200,47 @@ mod tests {
             store.borrow_mut().save_session(meta).unwrap();
         }
         assert!(parent.read_with(cx, |parent, _| parent.child_meta("/p", Vec::new(), "ask")).is_err(), "at most {MAX_CHILDREN} children");
+    }
+
+    #[gpui_kit::test]
+    fn a_rewind_retires_rows_that_stay_retired_after_a_reopen_while_the_log_keeps_them(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let root = std::env::temp_dir().join(format!("ade-rewind-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let meta = SessionMeta { agent_session: "old".into(), ..Session::new_meta("/p", vec!["/nonexistent/agent".into()]) };
+        store.borrow_mut().save_session(meta.clone()).unwrap();
+        let (mut log, _) = store.borrow().open_session(&meta.id).unwrap();
+        let turn = |prompt: &str, reply: &str| {
+            [Event::User { text: prompt.into(), attachments: Vec::new() }, Event::TurnStart, Event::AgentText { text: reply.into() }, Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }]
+        };
+        let events = turn("first", "one").into_iter().chain(turn("second", "two"));
+        let records: Vec<Record> = (0..).zip(events).map(|(seq, event)| Record { seq, at: 0, event }).collect();
+        log.append(&records).unwrap();
+        drop(log);
+        let users = |session: &Session| session.records.iter().filter(|record| matches!(record.event, Event::User { .. })).count();
+
+        let session = cx.new(|cx| Session::open(store.clone(), meta.clone(), cx).unwrap());
+        let text = session.update(cx, |session, cx| session.rewind(1, cx));
+        assert_eq!(text.as_deref(), Some("second"));
+        session.read_with(cx, |session, _| {
+            assert_eq!(users(session), 1);
+            assert!(session.meta.handoff && session.meta.agent_session.is_empty(), "the next prompt starts a new agent session");
+        });
+        drop(session);
+
+        let reopened = cx.new(|cx| Session::open(store.clone(), store.borrow().session(&meta.id).unwrap(), cx).unwrap());
+        reopened.read_with(cx, |session, _| {
+            assert_eq!(users(session), 1, "the retired rows stay retired");
+            assert!(matches!(session.records.last().unwrap().event, Event::Rewind { from: 4 }));
+            assert!(session.meta.handoff);
+        });
+        let (_, kept) = store.borrow().open_session(&meta.id).unwrap();
+        assert_eq!(kept.len(), 9, "the file still holds every row");
+        assert_eq!(
+            event::history(&reopened.read_with(cx, |session, _| session.records.clone()), event::HANDOFF_BUDGET),
+            "Earlier in this conversation, with another agent session:\n\nUser: first\n\nAgent: one\n\n"
+        );
     }
 
     #[gpui_kit::test]

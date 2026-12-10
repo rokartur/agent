@@ -407,6 +407,15 @@ impl ThreadView {
                     }
                 }
             }
+            // A live rewind draws the thread again from what the session keeps; a stored one is only its divider.
+            Event::Rewind { .. } if live => {
+                (self.rows, self.backlog, self.changed_from) = (Vec::new(), None, 0);
+                let records: Vec<(u64, Event)> = self.session.read(cx).records.iter().map(|record| (record.at, record.event.clone())).collect();
+                for (at, event) in records {
+                    self.apply(at, event, false, cx);
+                }
+            }
+            Event::Rewind { .. } => self.push(Row::Divider { text: "Rewound the conversation".into() }, cx),
             Event::Report { session, title, text } => {
                 let markdown = cx.new(|cx| TextViewState::markdown(&text, cx).selectable(true));
                 self.push(Row::Report { session, title: title.into(), markdown, source: text }, cx);
@@ -1138,6 +1147,14 @@ impl Call {
 }
 
 impl ThreadView {
+    /// Retires the prompt of row `ix` and all after it, and puts that prompt back in the composer.
+    pub fn rewind_to(&mut self, ix: usize, cx: &mut Context<ThreadView>) {
+        let nth = self.rows[..ix].iter().filter(|row| matches!(row, Row::User { .. })).count();
+        if let Some(text) = self.session.update(cx, |session, cx| session.rewind(nth, cx)) {
+            cx.emit(ThreadEvent::Draft(text));
+        }
+    }
+
     /// The subagents still running, as their call id and title, for the bar above the composer.
     pub fn running_subagents(&self) -> Vec<(String, String)> {
         self.rows
@@ -1257,12 +1274,16 @@ fn row_menu(menu: PopupMenu, view: WeakEntity<ThreadView>, ix: usize, cx: &App) 
     if !prompt {
         return menu;
     }
+    let rewind = view.clone();
     menu.item(PopupMenuItem::new("Edit as a new prompt").on_click(move |_, _, cx| {
         let _ = view.update(cx, |view, cx| {
             if let Some(Row::User { text, .. }) = view.rows.get(ix) {
                 cx.emit(ThreadEvent::Draft(text.to_string()));
             }
         });
+    }))
+    .item(PopupMenuItem::new("Rewind to here").on_click(move |_, _, cx| {
+        let _ = rewind.update(cx, |view, cx| view.rewind_to(ix, cx));
     }))
 }
 
@@ -1732,6 +1753,45 @@ mod tests {
             assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("Step 1998"));
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn rewind_to_here_draws_the_thread_without_the_rewound_turns_and_drafts_the_prompt(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (store, meta) = session_of_2000_rows("rewind");
+        let session = cx.new(|cx| Session::open(store, meta, cx).unwrap());
+        session.update(cx, |session, cx| {
+            session.push(vec![Event::User { text: "again".into(), attachments: Vec::new() }, Event::AgentText { text: "reply".into() }], cx);
+        });
+        let window = cx.add_window(|window, cx| ThreadView::new(session.clone(), ToolCalls::All, window, cx));
+        let drafted = Rc::new(RefCell::new(None));
+        let sink = drafted.clone();
+        window
+            .update(cx, |_, window, cx| {
+                let view = cx.entity();
+                cx.subscribe_in(&view, window, move |_, _, event: &super::ThreadEvent, _, _| {
+                    if let super::ThreadEvent::Draft(text) = event {
+                        *sink.borrow_mut() = Some(text.clone());
+                    }
+                })
+                .detach();
+            })
+            .unwrap();
+        window
+            .update(cx, |view, _, cx| {
+                let prompt = view.rows.iter().position(|row| matches!(row, Row::User { .. })).unwrap();
+                view.rewind_to(prompt, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(drafted.borrow().as_deref(), Some("again"));
+        window
+            .update(cx, |view, _, _| {
+                assert!(!view.rows.iter().any(|row| matches!(row, Row::User { .. })));
+                assert!(matches!(view.rows.last(), Some(Row::Divider { .. })));
+                assert_eq!(view.rows.len(), 2001);
+            })
+            .unwrap();
     }
 
     #[gpui_kit::test]

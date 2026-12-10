@@ -162,6 +162,11 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         hashes: Vec<u32>,
     },
+    /// Mechanic 5: the records from seq `from` up to this one are retired; the log keeps them.
+    Rewind {
+        #[serde(default)]
+        from: u64,
+    },
     /// A child session's final reply, in its parent's log.
     Report {
         #[serde(default)]
@@ -310,6 +315,58 @@ pub fn without_secrets(schema: &Value, mut answer: Value) -> Value {
 }
 
 pub const SECRET: &str = "[secret]";
+/// Mechanic 16: the history a new agent session gets, in bytes, 1 token per UTF-8 byte.
+pub const HANDOFF_BUDGET: usize = 16_000;
+
+/// `records` without those a later `Rewind` retired.
+pub fn retire(mut records: Vec<Record>) -> Vec<Record> {
+    let ranges: Vec<(u64, u64)> = records
+        .iter()
+        .filter_map(|record| match record.event {
+            Event::Rewind { from } => Some((from, record.seq)),
+            _ => None,
+        })
+        .collect();
+    records.retain(|record| !ranges.iter().any(|(from, to)| (*from..*to).contains(&record.seq)));
+    records
+}
+
+/// The conversation in `records` as plain text for a new agent session, newest kept: at most `budget` bytes.
+pub fn history(records: &[Record], budget: usize) -> String {
+    let mut turns: Vec<String> = Vec::new();
+    for record in records {
+        match &record.event {
+            Event::User { text, .. } => turns.push(format!("User: {text}")),
+            Event::AgentText { text } => match turns.last_mut() {
+                Some(last) if last.starts_with("Agent: ") => last.push_str(text),
+                _ => turns.push(format!("Agent: {text}")),
+            },
+            Event::ToolCall { title, .. } => turns.push(format!("Tool: {title}")),
+            Event::Report { title, text, .. } => turns.push(format!("Report from {title}: {text}")),
+            _ => {}
+        }
+    }
+    let header = "Earlier in this conversation, with another agent session:\n\n";
+    let mut kept: Vec<&str> = Vec::new();
+    let mut used = header.len();
+    for turn in turns.iter().rev() {
+        let room = budget.saturating_sub(used + 2);
+        if turn.len() > room {
+            // A newest turn longer than the whole budget is cut rather than dropped.
+            if kept.is_empty() && room > 0 {
+                kept.push(&turn[..floor_char_boundary(turn, room)]);
+            }
+            break;
+        }
+        used += turn.len() + 2;
+        kept.push(turn);
+    }
+    if kept.is_empty() {
+        return String::new();
+    }
+    kept.reverse();
+    format!("{header}{}\n\n", kept.join("\n\n"))
+}
 /// The `kind` of a tool call that runs a subagent: its calls carry its id as their `parent`.
 pub const SUBAGENT: &str = "subagent";
 
