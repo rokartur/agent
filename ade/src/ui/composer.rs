@@ -117,7 +117,7 @@ impl Drawn {
             usage: session.usage,
             cost: session.cost,
             last_tokens: session.turn.tokens,
-            queued: session.queued.clone(),
+            queued: session.turn.queued.clone(),
             needs_you,
             archived: session.meta.archived,
             stash: session.meta.stash.clone(),
@@ -479,7 +479,7 @@ impl Composer {
     fn edit_queued(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Composer>) {
         let prompt = self.session.update(cx, |session, cx| {
             cx.notify();
-            session.queued.remove(ix)
+            session.turn.queued.remove(ix)
         });
         self.attachments.extend(prompt.attachments);
         self.input.update(cx, |input, cx| {
@@ -677,20 +677,20 @@ impl Composer {
             let rows = queued.iter().enumerate().map(|(ix, prompt)| {
                 let send_now = arc::button(("send-queued", ix), Variant::Ghost, "Send now").on_click(cx.listener(move |this, _, _, cx| {
                     this.session.update(cx, |session, cx| {
-                        let prompt = session.queued.remove(ix);
+                        let prompt = session.turn.queued.remove(ix);
                         session.interrupt(prompt, cx);
                     });
                 }));
                 let remove = arc::icon_button(("remove-queued", ix), Variant::Ghost, IconName::Close, "Remove from the queue").on_click(cx.listener(move |this, _, _, cx| {
                     this.session.update(cx, |session, cx| {
-                        session.queued.remove(ix);
+                        session.turn.queued.remove(ix);
                         cx.notify();
                     });
                 }));
                 let earlier = (ix > 0).then(|| {
                     arc::icon_button(("earlier-queued", ix), Variant::Ghost, IconName::ChevronUp, "Send earlier").on_click(cx.listener(move |this, _, _, cx| {
                         this.session.update(cx, |session, cx| {
-                            session.queued.swap(ix - 1, ix);
+                            session.turn.queued.swap(ix - 1, ix);
                             cx.notify();
                         });
                     }))
@@ -1546,7 +1546,7 @@ pub(crate) mod gui_tests {
         cx.simulate_input(window, "and then this");
         cx.update_window(window, |_, window, cx| {
             composer.update(cx, |composer, cx| composer.send(window, cx));
-            assert_eq!(session.read(cx).queued.len(), 1);
+            assert_eq!(session.read(cx).turn.queued.len(), 1);
             assert_eq!(composer.read(cx).input.read(cx).value().as_ref(), "");
         })
         .unwrap();
@@ -1560,7 +1560,7 @@ pub(crate) mod gui_tests {
         cx.run_until_parked();
         let sent = |cx: &gpui_kit::App, text: &str| session.read(cx).records.iter().filter(|record| matches!(&record.event, Event::User { text: sent, .. } if sent == text)).count();
         cx.update(|cx| {
-            assert!(session.read(cx).queued.is_empty());
+            assert!(session.read(cx).turn.queued.is_empty());
             assert_eq!(sent(cx, "and then this"), 1);
         });
 
@@ -1571,7 +1571,7 @@ pub(crate) mod gui_tests {
             session.stop(cx);
             session.push(vec![Event::TurnEnd { stop_reason: "cancelled".into(), tokens: None }], cx);
         });
-        cx.update(|cx| assert_eq!((session.read(cx).queued.len(), sent(cx, "later")), (1, 0)));
+        cx.update(|cx| assert_eq!((session.read(cx).turn.queued.len(), sent(cx, "later")), (1, 0)));
     }
 
     #[gpui_kit::test]

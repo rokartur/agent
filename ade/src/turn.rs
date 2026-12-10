@@ -20,6 +20,16 @@ pub struct Turn {
     pub ended_at: Option<u64>,
     /// The last Turn's tokens, when the agent reported them.
     pub tokens: Option<Tokens>,
+    /// Prompts that go one at a time as Turns end. ACP cannot steer a running Turn, so steering queues too.
+    pub queued: Vec<Queued>,
+    /// The Stop button ended the Turn, so the queue waits instead of sending its next prompt.
+    stopping: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Queued {
+    pub text: String,
+    pub attachments: Vec<String>,
 }
 
 /// What the Session does to its index record and the store when a batch moves a Turn.
@@ -78,6 +88,19 @@ impl Turn {
     /// The tool call the open Turn runs last.
     pub fn tool(&self) -> Option<&str> {
         self.tool.as_deref().filter(|_| self.open)
+    }
+
+    /// The Stop button: the Turn ends and the queue holds, when it has prompts.
+    pub fn stop(&mut self) {
+        self.stopping = !self.queued.is_empty();
+    }
+
+    /// The prompt to send now that a Turn ended: the queue's first, unless a stop holds the queue once.
+    pub fn next_prompt(&mut self) -> Option<Queued> {
+        if std::mem::take(&mut self.stopping) || self.queued.is_empty() {
+            return None;
+        }
+        Some(self.queued.remove(0))
     }
 
     /// The first Turn just ended, without an error.
@@ -158,6 +181,20 @@ mod tests {
         assert!(Turn::of(&records(vec![Event::TurnStart, end("end_turn")])).first_ended());
         assert!(!Turn::of(&records(vec![Event::TurnStart, end("error")])).first_ended());
         assert!(!Turn::of(&records(vec![Event::TurnStart, end("end_turn"), Event::TurnStart, end("end_turn")])).first_ended());
+    }
+
+    #[test]
+    fn the_queue_sends_in_order_and_a_stop_holds_it_for_one_end() {
+        let prompt = |text: &str| Queued { text: text.into(), attachments: Vec::new() };
+        let mut turn = Turn { queued: vec![prompt("a"), prompt("b")], ..Turn::default() };
+        turn.stop();
+        assert_eq!(turn.next_prompt(), None, "the stopped Turn's end sent the queue");
+        assert_eq!(turn.next_prompt(), Some(prompt("a")));
+        assert_eq!(turn.next_prompt(), Some(prompt("b")));
+        turn.stop();
+        assert_eq!(turn.next_prompt(), None);
+        turn.queued.push(prompt("c"));
+        assert_eq!(turn.next_prompt(), Some(prompt("c")), "a stop with an empty queue held a later prompt");
     }
 
     #[test]

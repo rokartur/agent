@@ -34,12 +34,8 @@ pub struct Session {
     pub agent_version: String,
     /// The Turn state folded from `records`.
     pub turn: Turn,
-    /// Prompts that go one at a time as turns end. ACP cannot steer a running turn, so steering queues too.
-    pub queued: Vec<Queued>,
     /// Shown in the window: a turn that ends here is read, and the agent does not hibernate.
     visible: bool,
-    /// The Stop button ended the turn, so the queue waits instead of sending its next prompt.
-    stopping: bool,
     hibernation: Option<Task<()>>,
     /// A `terminal` agent's TUI works: its prompts end at once, so its turns show only in its hooks or title.
     tui_working: bool,
@@ -72,11 +68,7 @@ pub struct Appended(pub Range<usize>);
 /// `Session::setup_output` changed.
 pub struct SetupOutput;
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Queued {
-    pub text: String,
-    pub attachments: Vec<String>,
-}
+pub use crate::turn::Queued;
 
 /// One glyph each in the sidebar. The order is the attention order: what needs the user sorts first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -171,9 +163,7 @@ impl Session {
             cost: None,
             agent_version: String::new(),
             turn,
-            queued: Vec::new(),
             visible: false,
-            stopping: false,
             hibernation: None,
             tui_working: false,
             replay: false,
@@ -534,11 +524,10 @@ impl Session {
         if self.turn.first_ended() {
             self.name_branch(cx);
         }
-        if std::mem::take(&mut self.stopping) || self.queued.is_empty() {
-            return self.schedule_hibernation(cx);
+        match self.turn.next_prompt() {
+            Some(next) => self.send(next.text, next.attachments, cx),
+            None => self.schedule_hibernation(cx),
         }
-        let next = self.queued.remove(0);
-        self.send(next.text, next.attachments, cx);
     }
 
     /// Sets the model a switch asked for, or says so when the agent does not offer it.
@@ -691,7 +680,7 @@ impl Session {
             return;
         }
         if self.working() {
-            self.queued.push(Queued { text, attachments });
+            self.turn.queued.push(Queued { text, attachments });
             return cx.notify();
         }
         self.meta.archived = false;
@@ -733,18 +722,17 @@ impl Session {
 
     /// Ends the turn now and sends `prompt` next, ahead of the queue.
     pub fn interrupt(&mut self, prompt: Queued, cx: &mut Context<Session>) {
-        self.queued.insert(0, prompt);
         if self.working() {
+            self.turn.queued.insert(0, prompt);
             self.cancel(cx);
         } else {
-            let next = self.queued.remove(0);
-            self.send(next.text, next.attachments, cx);
+            self.send(prompt.text, prompt.attachments, cx);
         }
     }
 
     /// The Stop button: ends the turn and holds the queue.
     pub fn stop(&mut self, cx: &mut Context<Session>) {
-        self.stopping = !self.queued.is_empty();
+        self.turn.stop();
         self.cancel(cx);
     }
 
