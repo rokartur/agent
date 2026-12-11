@@ -47,7 +47,7 @@ use crate::ui::diff::{DiffPane, DiffPaneEvent};
 use crate::ui::dock::{self, Tab};
 use crate::ui::files::FilesView;
 use crate::ui::lane::Lane;
-use crate::ui::palette::{ChangeSetting, CommandPalette, Dismissed, JumpPalette, NewSessionIn, NewWorktree, OpenSession, Palette, QuickOpen, SearchFiles, Setting, ShowShortcuts};
+use crate::ui::palette::{ChangeSetting, CommandPalette, Dismissed, JumpPalette, NewSessionIn, NewWorktree, OpenSession, Palette, QuickOpen, SearchFiles, SearchSessions, Setting, ShowShortcuts};
 use crate::ui::projects::{ProjectsEvent, ProjectsPage};
 use crate::ui::settings::{SettingsEvent, SettingsPage};
 use crate::ui::sidebar::{Sidebar, SidebarEvent};
@@ -2080,6 +2080,7 @@ impl Render for Ade {
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| this.open_palette(ui::palette::Kind::Commands, window, cx)))
             .on_action(cx.listener(|this, _: &QuickOpen, window, cx| this.open_palette(ui::palette::Kind::Files, window, cx)))
             .on_action(cx.listener(|this, _: &SearchFiles, window, cx| this.open_palette(ui::palette::Kind::Search, window, cx)))
+            .on_action(cx.listener(|this, _: &SearchSessions, window, cx| this.open_palette(ui::palette::Kind::Sessions, window, cx)))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| ui::palette::open_shortcuts(keys::read(&this.store.borrow().root), window, cx)))
             .on_action(cx.listener(|this, action: &OpenSession, window, cx| this.open_id(&action.id, window, cx)))
             .on_action(cx.listener(|this, action: &NewSessionIn, window, cx| {
@@ -4586,6 +4587,31 @@ exit 1
         cx.run_until_parked();
         assert_eq!(ade.read_with(cx, |ade, cx| ade.files.read(cx).shown_file(cx)), Some("src/ui/palette.rs".to_string()));
         assert!(ade.read_with(cx, |ade, _| ade.palette.is_none()), "the palette outlived the pick");
+    }
+
+    #[gpui_kit::test]
+    fn mod_shift_j_finds_a_word_in_a_closed_session_and_enter_shows_it(cx: &mut TestAppContext) {
+        let (store, ade, window) = open_ade("ade-409-sessions", cx);
+        let shown = ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.clone());
+        let closed = crate::store::SessionMeta { id: "closed".into(), title: "Closed one".into(), order: Some(10), ..shown };
+        store.borrow_mut().save_session(closed).unwrap();
+        let reply = [crate::event::Record { seq: 0, at: 0, event: Event::AgentText { text: "the deadlock was in the pool".into() } }];
+        crate::store::Log::open::<crate::event::Record>(&store.borrow().session_log("closed")).unwrap().0.append(&reply).unwrap();
+        cx.update(|cx| super::bind_keys(&Default::default(), cx));
+        cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.simulate_keystrokes(window, "cmd-shift-j");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("sessions-palette").is_some(), "mod+shift+j opened no palette");
+        })
+        .unwrap();
+        cx.simulate_input(window, "Deadlock");
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.simulate_keystrokes(window, "enter");
+        cx.run_until_parked();
+        assert_eq!(ade.read_with(cx, |ade, cx| ade.session.read(cx).meta.id.clone()), "closed");
     }
 
     #[gpui_kit::test]

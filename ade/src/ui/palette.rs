@@ -49,7 +49,7 @@ pub enum Setting {
     ToolCalls(ToolCalls),
 }
 
-actions!(ade, [JumpPalette, CommandPalette, ShowShortcuts, NewWorktree, QuickOpen, SearchFiles]);
+actions!(ade, [JumpPalette, CommandPalette, ShowShortcuts, NewWorktree, QuickOpen, SearchFiles, SearchSessions]);
 
 /// A content search lists this many lines at most.
 const FOUND_LIMIT: usize = 200;
@@ -66,9 +66,11 @@ pub enum Kind {
     Files,
     /// The lines of the folder's files that hold the query.
     Search,
+    /// The sessions whose prompts or replies hold the query, closed ones too.
+    Sessions,
 }
 
-/// A line `git grep` found: its file, 1-based line number and text.
+/// A line `git grep` found: its file, 1-based line number and text. A session search's `path` is the session id.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub path: String,
@@ -131,16 +133,21 @@ impl Palette {
         }));
     }
 
-    /// Runs `git grep` for `query` once typing pauses; a newer query drops the older search.
+    /// Runs `git grep`, or the session scan, for `query` once typing pauses; a newer query drops the older search.
     fn search(&mut self, query: String, cx: &mut Context<Palette>) {
-        if self.kind != Kind::Search {
+        if !matches!(self.kind, Kind::Search | Kind::Sessions) {
             cx.notify();
             return;
         }
         let cwd = self.cwd.clone();
+        let sessions = (self.kind == Kind::Sessions).then(|| self.store.borrow().root.clone());
         self._search = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SEARCH_DELAY).await;
-            let found = if query.trim().is_empty() { Ok(Vec::new()) } else { cx.background_spawn(async move { grep(&cwd, &query) }).await };
+            let found = match sessions {
+                _ if query.trim().is_empty() => Ok(Vec::new()),
+                Some(root) => Ok(cx.background_spawn(async move { crate::store::search_sessions(&root, &query) }).await.into_iter().map(|(id, text)| Found { path: id, line: 0, text }).collect()),
+                None => cx.background_spawn(async move { grep(&cwd, &query) }).await,
+            };
             let _ = this.update(cx, |this, cx| {
                 this.found = found;
                 cx.notify();
@@ -163,6 +170,26 @@ impl Palette {
                         .gap_2()
                         .child(div().flex_none().child(name.clone()))
                         .child(div().flex_1().min_w_0().truncate().text_xs().text_color(cx.theme().muted_foreground).child(folder.clone()))
+                })
+            })
+            .collect()
+    }
+
+    /// Newest first, as the jump palette lists them.
+    fn session_hit_items(&self, query: &str) -> Vec<CommandItem> {
+        let Ok(found) = &self.found else { return Vec::new() };
+        let sessions = self.store.borrow().sessions();
+        let hits = sessions.into_iter().filter_map(|meta| Some((found.iter().find(|hit| hit.path == meta.id)?, meta)));
+        hits.take(FOUND_LIMIT)
+            .map(|(hit, meta)| {
+                let title = sidebar::title(&meta);
+                let text = hit.text.clone();
+                let ranges = matches(&text, query);
+                CommandItem::new().label(title.clone()).action(Box::new(OpenSession { id: meta.id.into() })).child(move |_, cx| {
+                    let theme = cx.theme();
+                    let highlight = HighlightStyle { background_color: Some(theme.warning.opacity(0.3)), ..Default::default() };
+                    let line = StyledText::new(text.clone()).with_highlights(ranges.iter().map(|range| (range.clone(), highlight)));
+                    v_flex().w_full().min_w_0().child(div().truncate().text_xs().text_color(theme.muted_foreground).child(title.clone())).child(div().truncate().text_sm().child(line))
                 })
             })
             .collect()
@@ -291,6 +318,7 @@ impl Render for Palette {
             Kind::Commands => ("command-palette", "Type a command or search"),
             Kind::Files => ("files-palette", "Open a file by name"),
             Kind::Search => ("search-palette", "Search the folder's files"),
+            Kind::Sessions => ("sessions-palette", "Search every session's prompts and replies"),
         };
         let empty: SharedString = match &self.found {
             Err(error) if self.kind == Kind::Search => error.clone().into(),
@@ -306,9 +334,13 @@ impl Render for Palette {
             .on_cancel(move |_, cx| on_cancel(cx));
         let command = match self.kind {
             Kind::Jump | Kind::Commands => self.command_groups(rows).into_iter().fold(command, Command::group),
-            Kind::Files | Kind::Search => {
+            Kind::Files | Kind::Search | Kind::Sessions => {
                 let query = self.state.read(cx).query(cx).to_string();
-                let items = if self.kind == Kind::Files { self.file_items(&query) } else { self.found_items(&query) };
+                let items = match self.kind {
+                    Kind::Files => self.file_items(&query),
+                    Kind::Sessions => self.session_hit_items(&query),
+                    _ => self.found_items(&query),
+                };
                 let palette = cx.entity().downgrade();
                 command
                     .filterable(false)

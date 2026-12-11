@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 
 use gpui_kit::component::dock::DockAreaState;
 
-use crate::event::Record;
+use crate::event::{Event, Record};
 
 pub struct Log {
     file: File,
@@ -86,6 +86,46 @@ fn parse<T: DeserializeOwned>(bytes: &[u8]) -> (Vec<T>, Vec<Vec<u8>>, usize) {
         at += 8 + length;
     }
     (records, unknown, at)
+}
+
+/// Each session under `root` whose prompts or replies hold `query`, case aside, with the first line that does. A scan of
+/// every `sessions/<id>.log`, read only: its cost is in "Baseline" of `plans/ade.md`.
+pub fn search_sessions(root: &Path, query: &str) -> Vec<(String, String)> {
+    let query = query.trim().to_lowercase();
+    let mut hits = Vec::new();
+    let Ok(entries) = fs::read_dir(root.join("sessions")) else { return hits };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(id) = path.file_name().and_then(|name| name.to_str()?.strip_suffix(".log")) else { continue };
+        // A session deleted during the scan is no longer there to find.
+        let Ok(bytes) = fs::read(&path) else { continue };
+        if let Some(line) = first_line_holding(&parse::<Record>(&bytes).0, &query) {
+            hits.push((id.to_string(), line));
+        }
+    }
+    hits
+}
+
+/// A reply streams as many `AgentText` records, so they are joined before the match: a word may span two.
+fn first_line_holding(records: &[Record], query: &str) -> Option<String> {
+    let holding = |text: &str| text.lines().find(|line| line.to_lowercase().contains(query)).map(|line| line.trim().to_string());
+    let mut reply = String::new();
+    for record in records {
+        if let Event::AgentText { text } = &record.event {
+            reply.push_str(text);
+            continue;
+        }
+        if let Some(line) = holding(&reply) {
+            return Some(line);
+        }
+        reply.clear();
+        if let Event::User { text, .. } = &record.event
+            && let Some(line) = holding(text)
+        {
+            return Some(line);
+        }
+    }
+    holding(&reply)
 }
 
 /// A session as the index knows it: enough to list it and to start its agent again.
@@ -1072,6 +1112,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ade-store-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn a_search_finds_a_word_in_a_closed_session_even_across_two_reply_chunks() {
+        let root = temp_dir("search");
+        let user = |seq, text: &str| Record { seq, at: 0, event: Event::User { text: text.into(), attachments: Vec::new() } };
+        let write = |id: &str, records: &[Record]| Log::open::<Record>(&root.join("sessions").join(format!("{id}.log"))).unwrap().0.append(records).unwrap();
+        write("asked", &[user(0, "first line\nwhy does the Flaky test fail"), text(1, "no idea")]);
+        write("replied", &[user(0, "look"), text(1, "the flaky te"), text(2, "st is fixed\nbye"), Record { seq: 3, at: 0, event: Event::TurnStart }]);
+        write("other", &[user(0, "nothing here")]);
+        let mut hits = search_sessions(&root, " FLAKY TEST ");
+        hits.sort();
+        assert_eq!(hits, [("asked".into(), "why does the Flaky test fail".into()), ("replied".into(), "the flaky test is fixed".into())]);
+        assert!(search_sessions(&root, "absent").is_empty());
+        assert!(search_sessions(&temp_dir("search-empty"), "flaky").is_empty(), "no sessions folder yet");
     }
 
     fn text(seq: u64, text: &str) -> Record {

@@ -270,6 +270,8 @@ Store bench: 100,000 events of 512 bytes over 50 sessions, written in 1,000 batc
 | redb | 418 to 561 ms | 2.86 to 4.37 ms | 0.65 to 0.69 ms | 136.0 MB |
 | SQLite, WAL, `synchronous=NORMAL` | 494 to 536 ms | 0.43 to 0.46 ms | 0.45 to 0.46 ms | 58.1 MB |
 
+Search across sessions (#409), 2026-12-11, release build on the Studio: `store::search_sessions` reads and parses every `sessions/<id>.log` for a word none holds, the worst case, over the same 100,000 events of 512 bytes in 50 sessions (55 MB on disk with the `Record` envelope), the reply chunks of each session joined into one text. Five runs: 73.2 to 74.2 ms, off the UI thread after the palette's 150 ms typing pause. Binary: no new crate, so no SQLite (+1.04 MB): the scan stays until a store holds about ten times this.
+
 Terminal bench: 64 MB of colored compiler-style output through `Terminal::vt_write`, 120 x 40 cells. `ReleaseSmall`: 245 to 283 MB/s. `ReleaseFast`: 362 to 448 MB/s.
 
 Sum before ADE's own code: 9.30 + 0.02 + 0.70 + 0.08 = 10.10 MB.
@@ -895,7 +897,7 @@ ADE never runs an ad-hoc query. It needs four operations: append an event, read 
 - A crash can tear the last record. On open, reading stops at the first record whose length or checksum fails and the file is truncated there.
 - Delete a session: unlink its file. Archive: a flag in the index.
 
-`shortcut: no search across sessions and one writer process only; move to SQLite (+1.07 MB) when either is needed.` The `Event` JSON is the stable format, so that move is an import, not a redesign.
+`shortcut: search across sessions scans every log (73 ms for 100,000 events, see "Baseline") and one writer process only; move to SQLite (+1.07 MB) when the scan passes a frame budget the user feels or a second writer is needed.` The `Event` JSON is the stable format, so that move is an import, not a redesign.
 
 ## Terminal
 
@@ -1112,7 +1114,7 @@ Check: a policy file that caps the mode at "ask" makes the "full access" choice 
 
 ## Later, each with its measured cost first
 
-- **Search across sessions.** The trigger for the SQLite move named in "Store".
+- **Search across sessions.** Built (#409) without SQLite: `mod+shift+j` ("Search the sessions") scans every session's prompts and replies, closed ones too, and Enter shows the picked one. Cost in "Baseline", after the store bench.
 - **Multi-repo projects** (aligned worktrees, one diff view, a PR rollup). Decided (#410):
   - The list of repos lives in the project's entry in `settings.json`, as `"repos": [path, ..]`, beside the project's other overrides. Paths are this computer's, so not in a repo's `agent.json`; the index keeps only session records.
   - The agent runs in a session folder that is not a repo: it holds one worktree per repo, named by the repo's folder, each on the session's branch. ACP's one cwd is that folder.
