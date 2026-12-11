@@ -72,6 +72,7 @@ impl Agent {
                 return Ok(run(self, emit));
             }
         };
+        let head = snapshots.head();
         let result = run(self, emit);
         let snapshots = self.snapshots.as_ref().expect("checked at the top of checkpointed");
         let at = self.history.messages.len();
@@ -85,7 +86,7 @@ impl Agent {
         }
         match snapshots.take() {
             Ok(after) if after == before => {}
-            Ok(after) => entries.push(json!({"type": "tool_checkpoint", "index": at, "before": before, "after": after})),
+            Ok(after) => entries.push(json!({"type": "tool_checkpoint", "index": at, "before": before, "after": after, "head": head})),
             Err(error) => emit(Event::Notice(format!("{SNAPSHOT_FAILED}: {error}"))),
         }
         for entry in entries {
@@ -139,7 +140,7 @@ pub(super) fn session_changes(snapshots: &Snapshots, checkpoints: &[Checkpoint])
     Ok(changes)
 }
 
-/// Files a rewind put back, and files it left alone because they changed after the agent last wrote them.
+/// Files a rewind put back, and files it left alone: changed after the agent last wrote them, or moved by a commit HEAD still points at.
 #[derive(Debug, Default, PartialEq)]
 pub struct RestoredFiles {
     pub restored: Vec<String>,
@@ -149,10 +150,20 @@ pub struct RestoredFiles {
 /// Puts each file this session's tool calls from message `index` on changed back as it was before the first of them.
 pub(super) fn restore_files(snapshots: &Snapshots, checkpoints: &[Checkpoint], file_checkpoints: &[FileCheckpoint], index: usize) -> Result<RestoredFiles, String> {
     let mut files = restore_files_left_out(snapshots, file_checkpoints, index)?;
-    let changed = changed_paths(snapshots, checkpoints.iter().filter(|checkpoint| checkpoint.at >= index))?;
+    let rewound: Vec<&Checkpoint> = checkpoints.iter().filter(|checkpoint| checkpoint.at >= index).collect();
+    let changed = changed_paths(snapshots, rewound.iter().copied())?;
     if changed.is_empty() {
         return Ok(files);
     }
+    // A pull or commit in these calls moved HEAD, and the rewind leaves HEAD where it is: a file git moved from
+    // the old commit to the new one stays, or the tree would undo the commit against a HEAD that still has it.
+    let head_move = match (rewound.first().and_then(|checkpoint| checkpoint.head.clone()), snapshots.head()) {
+        (Some(old), Some(new)) if old != new => Some((old, new)),
+        _ => None,
+    };
+    let moved_by_git = |path: &str, before: &Option<String>, current: &Option<String>| {
+        head_move.as_ref().is_some_and(|(old, new)| *before == snapshots.committed_blob(old, path) && *current == snapshots.committed_blob(new, path))
+    };
     let now = snapshots.take()?;
     let mut deletions = Vec::new();
     for (path, (before, after)) in changed {
@@ -160,13 +171,18 @@ pub(super) fn restore_files(snapshots: &Snapshots, checkpoints: &[Checkpoint], f
         let before_blob = snapshots.blob(before, &path);
         if current != snapshots.blob(after, &path) {
             files.kept.push(path);
-        } else if current != before_blob {
-            if before_blob.is_none() {
-                deletions.push((path, before));
-            } else {
-                snapshots.restore(before, &path)?;
-                files.restored.push(path);
-            }
+            continue;
+        }
+        if current == before_blob {
+            continue;
+        }
+        if moved_by_git(&path, &before_blob, &current) {
+            files.kept.push(path);
+        } else if before_blob.is_none() {
+            deletions.push((path, before));
+        } else {
+            snapshots.restore(before, &path)?;
+            files.restored.push(path);
         }
     }
     // Snapshots skip ignored files, so a path missing from `before` may have been ignored then (an unignored `.env`).

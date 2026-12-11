@@ -307,6 +307,8 @@ pub struct Checkpoint {
     pub at: usize,
     pub before: String,
     pub after: String,
+    /// The project's HEAD before the call; None before its first commit and in entries saved without it.
+    pub head: Option<String>,
 }
 
 /// One file an edit tool wrote that the work tree snapshots leave out: outside the work tree, or ignored.
@@ -353,7 +355,7 @@ impl History {
             "tool_checkpoint" => {
                 let text = |field: &str| entry[field].as_str().map(String::from).ok_or_else(|| missing(field));
                 let at = saved_index(&entry, "index", "at", &self.compactions).ok_or_else(|| missing("index"))?;
-                self.checkpoints.push(Checkpoint { at, before: text("before")?, after: text("after")? });
+                self.checkpoints.push(Checkpoint { at, before: text("before")?, after: text("after")?, head: entry["head"].as_str().map(String::from) });
             }
             "file_checkpoint" => {
                 let at = saved_index(&entry, "index", "at", &self.compactions).ok_or_else(|| missing("index"))?;

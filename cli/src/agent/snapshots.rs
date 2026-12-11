@@ -100,6 +100,16 @@ impl Snapshots {
         self.git(&["rev-parse", "--verify", "-q", &format!("{tree}:{path}")]).ok()
     }
 
+    /// The project's HEAD commit, None before its first commit.
+    pub fn head(&self) -> Option<String> {
+        run(crate::process::command("git").arg("-C").arg(&self.work_tree).args(["rev-parse", "--verify", "-q", "HEAD"])).ok()
+    }
+
+    /// The blob id of `path` in the project's `commit`, None when the commit lacks it.
+    pub fn committed_blob(&self, commit: &str, path: &str) -> Option<String> {
+        run(crate::process::command("git").arg("-C").arg(&self.work_tree).args(["rev-parse", "--verify", "-q", &format!("{commit}:{path}")])).ok()
+    }
+
     /// Whether the work tree's ignore rules, as they are on disk now, ignore `path`.
     pub fn ignored(&self, path: &str) -> Result<bool, String> {
         let output = self.command(&["check-ignore", "-q", "--no-index", "--", path]).output().map_err(|e| format!("Cannot run git: {e}"))?;

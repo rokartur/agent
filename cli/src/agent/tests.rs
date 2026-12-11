@@ -166,7 +166,7 @@ fn resumed_session_drops_rewound_messages_and_their_checkpoints() {
     let (_, Saved { history, .. }) = Session::resume(&dir, &session.id).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(history.messages, [user("hi"), assistant("hello")]);
-    assert_eq!(history.checkpoints, [Checkpoint { at: 1, before: "t0".into(), after: "t1".into() }]);
+    assert_eq!(history.checkpoints, [Checkpoint { at: 1, before: "t0".into(), after: "t1".into(), head: None }]);
 }
 
 #[test]
@@ -1117,7 +1117,7 @@ fn rewind_restores_only_what_this_session_changed() {
             write(name, text);
         }
         let after = snapshots.take().unwrap();
-        Checkpoint { at, before, after }
+        Checkpoint { at, before, after, head: None }
     };
     write("a.txt", "v1");
     let first = tool_call(1, &[("a.txt", "v2")]);
@@ -1149,13 +1149,51 @@ fn rewind_keeps_a_file_that_was_ignored_before_the_tool_call() {
     let before = snapshots.take().unwrap();
     std::fs::write(work.join(".gitignore"), "").unwrap();
     let after = snapshots.take().unwrap();
-    let checkpoint = Checkpoint { at: 1, before, after };
+    let checkpoint = Checkpoint { at: 1, before, after, head: None };
 
     let files = restore_files(&snapshots, &[checkpoint], &[], 0).unwrap();
     let env = std::fs::read_to_string(work.join(".env")).ok();
     std::fs::remove_dir_all(&root).unwrap();
     assert_eq!(files, RestoredFiles { restored: vec![".gitignore".into()], kept: vec![".env".into()] });
     assert_eq!(env, Some("local".into()));
+}
+
+#[test]
+fn rewind_keeps_files_a_pull_moved_while_head_stays_moved() {
+    let _index = SNAPSHOT_INDEX.lock().unwrap();
+    let (root, work) = git_work("agent-restore-pull");
+    let write = |name: &str, text: &str| std::fs::write(work.join(name), text).unwrap();
+    let read = |name: &str| std::fs::read_to_string(work.join(name)).ok();
+    let commit = |paths: &[&str]| {
+        let git = |args: &[&str]| assert!(crate::process::command("git").arg("-C").arg(&work).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).status().unwrap().success());
+        git(&[&["add"], paths].concat());
+        git(&["commit", "-qm", "c"]);
+    };
+    write("pulled.txt", "v1");
+    write("dirty.txt", "v1");
+    commit(&["pulled.txt", "dirty.txt"]);
+    write("dirty.txt", "user");
+    let snapshots = Snapshots::open(&root, &work).unwrap();
+    let tool_call = |writes: &[(&str, &str)], commits: &[&str]| {
+        let (head, before) = (snapshots.head(), snapshots.take().unwrap());
+        for (name, text) in writes {
+            write(name, text);
+        }
+        if !commits.is_empty() {
+            commit(commits);
+        }
+        Checkpoint { at: 1, before, after: snapshots.take().unwrap(), head }
+    };
+    // A pull that changes pulled.txt and adds added.txt beside the agent's own new.txt, then a
+    // `git checkout dirty.txt` that throws away the user's edit.
+    let pull = tool_call(&[("pulled.txt", "v2"), ("added.txt", "v1"), ("new.txt", "agent")], &["pulled.txt", "added.txt"]);
+    let discard = tool_call(&[("dirty.txt", "v1")], &[]);
+
+    let files = restore_files(&snapshots, &[pull, discard], &[], 0).unwrap();
+    let state = [read("pulled.txt"), read("added.txt"), read("new.txt"), read("dirty.txt")];
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(files, RestoredFiles { restored: vec!["dirty.txt".into(), "new.txt".into()], kept: vec!["added.txt".into(), "pulled.txt".into()] });
+    assert_eq!(state, [Some("v2".into()), Some("v1".into()), None, Some("user".into())]);
 }
 
 #[test]
@@ -1202,7 +1240,7 @@ fn changes_list_files_this_session_left_different_with_their_diff() {
             write(name, text);
         }
         let after = snapshots.take().unwrap();
-        Checkpoint { at: 1, before, after }
+        Checkpoint { at: 1, before, after, head: None }
     };
     write("a.txt", "v1\n");
     write("back.txt", "same\n");
