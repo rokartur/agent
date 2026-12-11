@@ -258,7 +258,9 @@ pub fn edits_inside_workspace(files: &[PathBuf], cwd: &Path, extra_dirs: &[PathB
     !files.is_empty()
         && files.iter().all(|file| {
             let Some(file) = real_path(file) else { return false };
-            (file.starts_with(&cwd) || extra_dirs.iter().any(|dir| file.starts_with(dir))) && !is_protected(&file)
+            // From the workspace's parent: a project in ~/.config/nvim is not protected whole, a workspace that is ~/.ssh still is.
+            let root = if file.starts_with(&cwd) { Some(cwd.as_path()) } else { extra_dirs.iter().map(PathBuf::as_path).find(|dir| file.starts_with(dir)) };
+            root.is_some_and(|root| !is_protected(file.strip_prefix(root.parent().unwrap_or(root)).unwrap()))
         })
 }
 
@@ -274,10 +276,12 @@ fn real_path(path: &Path) -> Option<PathBuf> {
 }
 
 /// Files that run code or hold config outside the edit itself: git hooks, shell and package-manager config, editor tasks, MCP servers, this agent's own settings.
-/// Lists from Claude Code's protected paths, plus `.agents` and `.ssh`.
+/// Lists from Claude Code's protected paths, plus `.agents`, `.ssh`, and the home directories that start code on login.
 fn is_protected(file: &Path) -> bool {
-    const DIRS: &[&str] = &[".git", ".vscode", ".idea", ".husky", ".cargo", ".devcontainer", ".yarn", ".mvn", ".claude", ".agents", ".ssh"];
+    const DIRS: &[&str] = &[".git", ".vscode", ".idea", ".husky", ".cargo", ".devcontainer", ".yarn", ".mvn", ".claude", ".agents", ".ssh", ".config", ".local", "launchagents"];
     const FILES: &[&str] = &[
+        // A worktree's or submodule's .git is a file naming the git dir, and with it the hooks.
+        ".git",
         ".gitconfig",
         ".gitmodules",
         ".bashrc",
@@ -833,6 +837,8 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(outside.join("missing.rs"), cwd.join("dangling")).unwrap();
         let inside = |paths: &[PathBuf]| edits_inside_workspace(paths, &cwd, std::slice::from_ref(&extra));
+        let nested = root.join(".config/nvim");
+        std::fs::create_dir_all(&nested).unwrap();
         let results = [
             inside(&[cwd.join("a.rs"), cwd.join("new/dir/b.rs"), extra.join("c.rs")]),
             inside(&[]),
@@ -845,9 +851,13 @@ mod tests {
             inside(&[cwd.join(".agents/edit-hooks.json")]),
             inside(&[cwd.join("a.rs"), cwd.join(".mcp.json")]),
             inside(&[cwd.join("dangling")]),
+            edits_inside_workspace(&[nested.join("init.lua")], &nested, &[]),
+            edits_inside_workspace(&[nested.join("init.lua")], &root, &[]),
+            edits_inside_workspace(&[nested.join("init.lua")], &root.join(".config"), &[]),
+            inside(&[cwd.join(".git")]),
         ];
         std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!(results, [true, false, false, false, !cfg!(unix), false, false, false, false, false, !cfg!(unix)]);
+        assert_eq!(results, [true, false, false, false, !cfg!(unix), false, false, false, false, false, !cfg!(unix), true, false, false, false]);
     }
 
     #[test]
