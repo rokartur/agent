@@ -33,6 +33,25 @@ pub struct Client {
     writer: JoinHandle<()>,
 }
 
+/// A window attached for events (ADR 0006): it gets `{"seq", ..}` lines and no frames.
+pub struct Watcher {
+    pub id: u64,
+    /// Dropping it ends the connection's writer thread.
+    lines: Sender<String>,
+}
+
+impl Watcher {
+    pub fn send(&self, line: &str) {
+        let _ = self.lines.send(line.to_string());
+    }
+
+    #[cfg(test)]
+    pub fn fake(id: u64) -> (Watcher, Receiver<String>) {
+        let (lines, sent) = mpsc::channel();
+        (Watcher { id, lines }, sent)
+    }
+}
+
 impl Client {
     pub fn env(&self, name: &str) -> Option<String> {
         self.env.get(name).cloned()
@@ -122,15 +141,34 @@ fn serve_client(id: u64, stream: crate::local_socket::Stream, events: &Sender<Ms
             return;
         }
     };
-    let env = hello["env"].as_object().into_iter().flatten().filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_string()))).collect();
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
     let (lines_out, outbox) = mpsc::channel::<String>();
-    let _ = lines_out.send(json!({"server": std::process::id()}).to_string());
+    let env = hello["env"].as_object().into_iter().flatten().filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_string()))).collect();
     let writer = std::thread::spawn(move || {
         write_lines(&outbox, &stream, wire::PING_EVERY);
         // Wakes this client's reader, which then reports the detach.
         let _ = stream.shutdown(std::net::Shutdown::Both);
     });
+    let Some(size) = size else {
+        let _ = lines_out.send(json!({"server": std::process::id(), "client": id, "capabilities": [wire::EVENTS]}).to_string());
+        let resume = (hello["resume"]["server"].as_u64(), hello["resume"]["seq"].as_u64());
+        let resume = match resume {
+            (Some(server), Some(seq)) => Some((server, seq)),
+            _ => None,
+        };
+        if events.send(Msg::Watching(Watcher { id, lines: lines_out }, resume)).is_err() {
+            return;
+        }
+        for line in lines.map_while(Result::ok) {
+            let Some(event) = serde_json::from_str::<Value>(&line).ok().and_then(|message| from_window(id, &message)) else { continue };
+            if events.send(event).is_err() {
+                return;
+            }
+        }
+        let _ = events.send(Msg::Detached(id));
+        return;
+    };
+    let _ = lines_out.send(json!({"server": std::process::id()}).to_string());
     let client = Client { id, size: (size.0 as usize, size.1 as usize), focused: None, place: wire::place(&hello), env, screen: Screen::new(), pending: String::new(), lines: lines_out, writer };
     if events.send(Msg::Attached(client)).is_err() {
         return;
@@ -181,13 +219,28 @@ fn from_terminal(id: u64, message: &Value) -> Option<Msg> {
     }
 }
 
-/// The terminal size a hello carries, or why this server refuses the client.
-fn accepted(hello: &Value) -> Result<(u16, u16), String> {
+/// What a window sends a session server (ADR 0006); None for a line it does not know.
+fn from_window(id: u64, message: &Value) -> Option<Msg> {
+    if message["prompt"].is_array() {
+        return Some(Msg::WindowPrompt(id, message["prompt"].clone()));
+    }
+    if message["cancel"] == true {
+        return Some(Msg::WindowCancel);
+    }
+    let answer = &message["answer"];
+    Some(Msg::WindowAnswer { request: answer["id"].as_str()?.to_string(), result: answer["result"].clone() })
+}
+
+/// The terminal size a hello carries, None for a window that asked for events, or why this server refuses the client.
+fn accepted(hello: &Value) -> Result<Option<(u16, u16)>, String> {
     if hello["protocol"] != wire::PROTOCOL {
         let theirs = hello["version"].as_str().unwrap_or("unknown");
         return Err(format!("This session runs agent v{}, which cannot talk to agent v{theirs}.", env!("CARGO_PKG_VERSION")));
     }
-    wire::size(&hello["size"]).ok_or_else(|| "The hello carries no terminal size.".into())
+    if hello["capabilities"].as_array().is_some_and(|names| names.iter().any(|name| name == wire::EVENTS)) {
+        return Ok(None);
+    }
+    wire::size(&hello["size"]).map(Some).ok_or_else(|| "The hello carries no terminal size.".into())
 }
 
 #[cfg(test)]
@@ -198,8 +251,9 @@ mod tests {
     fn a_hello_of_another_protocol_is_refused_with_both_versions() {
         let error = accepted(&json!({"protocol": wire::PROTOCOL + 1, "version": "9.9.9", "size": [80, 24]})).unwrap_err();
         assert!(error.contains("9.9.9") && error.contains(env!("CARGO_PKG_VERSION")), "{error}");
-        assert_eq!(accepted(&json!({"protocol": wire::PROTOCOL, "size": [80, 24]})), Ok((80, 24)));
+        assert_eq!(accepted(&json!({"protocol": wire::PROTOCOL, "size": [80, 24]})), Ok(Some((80, 24))));
         assert!(accepted(&json!({"protocol": wire::PROTOCOL})).is_err());
+        assert_eq!(accepted(&json!({"protocol": wire::PROTOCOL, "capabilities": ["events"]})), Ok(None));
     }
 
     #[test]
@@ -229,5 +283,14 @@ mod tests {
         let place = json!({"place": {"environment": "studio", "environments": ["local", "studio"], "saved": []}});
         assert!(matches!(from_terminal(7, &place), Some(Msg::Place(7, place)) if place.environment == "studio" && place.environments.len() == 2 && place.saved.is_empty()));
         assert!(from_terminal(7, &json!({"what": 1})).is_none());
+    }
+
+    #[test]
+    fn a_window_line_becomes_a_prompt_a_cancel_or_an_answer() {
+        assert!(matches!(from_window(3, &json!({"prompt": [{"type": "text", "text": "hi"}]})), Some(Msg::WindowPrompt(3, blocks)) if blocks[0]["text"] == "hi"));
+        assert!(matches!(from_window(3, &json!({"cancel": true})), Some(Msg::WindowCancel)));
+        let answer = json!({"answer": {"id": "permission-1", "result": {"outcome": {"optionId": "allow_once"}}}});
+        assert!(matches!(from_window(3, &answer), Some(Msg::WindowAnswer { request, result }) if request == "permission-1" && result["outcome"]["optionId"] == "allow_once"));
+        assert!(from_window(3, &json!({"input": {}})).is_none());
     }
 }

@@ -26,6 +26,7 @@ mod session_panels;
 mod sessions_screen;
 mod settings_panels;
 mod skills;
+mod stream;
 mod transcript;
 mod ui_block;
 mod view;
@@ -143,6 +144,16 @@ enum Msg {
     /// Where the client with this id sees the session after /env removed one of its saved environments.
     Place(u64, wire::Place),
     Detached(u64),
+    /// A window attached for events, with the server pid and seq it saw last when it reconnects.
+    Watching(server::Watcher, Option<(u64, u64)>),
+    /// A window's prompt as ACP content blocks.
+    WindowPrompt(u64, Value),
+    WindowCancel,
+    /// A window's answer to the waiting request `request`, shaped as ACP's result.
+    WindowAnswer {
+        request: String,
+        result: Value,
+    },
     Agent(Event),
     Done(Result<String, String>),
     /// The model the worker settled on with the notice of a swapped model, and the failed model lists.
@@ -537,6 +548,10 @@ struct App {
     events: Sender<Msg>,
     /// The last /btw thread, kept in memory until exit.
     btw: Option<btw::Btw>,
+    /// The session's events for the windows attached to it (ADR 0006).
+    stream: stream::Stream,
+    /// The window whose prompt is being submitted, so the turn it starts names it.
+    prompted_by: Option<u64>,
 }
 
 /// What the TUI needs besides the agent itself.
@@ -696,6 +711,9 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
             }
         }
         app.publish_shown();
+        if app.stream.waiting.is_some() && !matches!(app.panel, Some(Panel::Permission { .. } | Panel::Ask(_))) {
+            app.stream.resolve();
+        }
         app.draw();
         let mut wait = if app.edge_drag.is_some() {
             EDGE_SCROLL
@@ -711,7 +729,7 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
             // queue work with nothing else to wake this loop.
             Duration::from_secs(1)
         };
-        let unattended = app.clients.is_empty() && app.working.is_none() && !app.background_running();
+        let unattended = app.clients.is_empty() && !app.stream.watching() && app.working.is_none() && !app.background_running();
         unattended_since = if unattended { unattended_since.or(Some(Instant::now())) } else { None };
         let unload_after = Duration::from_secs(app.settings.unload_idle_sessions_after_minutes.saturating_mul(60));
         if let Some(since) = unattended_since
@@ -871,6 +889,8 @@ impl App {
             client: agent.client.clone(),
             events,
             btw: None,
+            stream: stream::Stream::new(agent.todos.clone()),
+            prompted_by: None,
         };
         app.load_skills_and_prompts();
         app.system("skills", format!("{} loaded", app.enabled_skills().count()));
@@ -897,6 +917,7 @@ impl App {
         }
         app.header_len = app.entries.len();
         app.push_history(&agent.history.messages);
+        app.stream.reset(&app.session_id, &agent.history.messages, app.cwd.clone(), app.context_window());
         if let Some(notice) = agent.session.fork_notice() {
             app.system("session", notice);
         }

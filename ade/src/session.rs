@@ -212,6 +212,15 @@ impl Session {
         session.agent_version.clear();
         session.records = records;
         session.meta.working = false;
+        // ADR 0006: a session server that runs on without the window shows what it did meanwhile.
+        if agents::attaches(&command_of(&session.meta)) && agents::attach::serving(&session.meta.agent_session) {
+            cx.spawn(async move |this, cx| {
+                if let Err(error) = agent(this.clone(), cx).await {
+                    let _ = this.update(cx, |session, cx| session.push(vec![Event::Error { text: error }], cx));
+                }
+            })
+            .detach();
+        }
         Ok(session)
     }
 

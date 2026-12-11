@@ -1100,3 +1100,108 @@ fn a_refused_prompt_ends_as_refusal_and_stays_out_of_the_next_request() {
     let next = api.requests.try_iter().last().unwrap()["messages"].to_string();
     assert!(next.contains("Something fine.") && !next.contains("forbidden") && !next.contains("I will not."), "{next}");
 }
+
+/// A window attached to `agent serve` for events (ADR 0006): one connection, its lines as they arrive.
+#[cfg(unix)]
+struct Window {
+    lines: std::io::Lines<BufReader<std::os::unix::net::UnixStream>>,
+    writer: std::os::unix::net::UnixStream,
+}
+
+#[cfg(unix)]
+impl Window {
+    fn attach(socket: &Path, resume: Option<(u64, u64)>) -> Window {
+        let writer = std::os::unix::net::UnixStream::connect(socket).unwrap();
+        writer.set_read_timeout(Some(WAIT)).unwrap();
+        let mut hello = json!({"protocol": 5, "version": "test", "capabilities": ["events"]});
+        if let Some((server, seq)) = resume {
+            hello["resume"] = json!({"server": server, "seq": seq});
+        }
+        let mut window = Window { lines: BufReader::new(writer.try_clone().unwrap()).lines(), writer };
+        window.send(&hello);
+        window
+    }
+
+    fn send(&mut self, message: &Value) {
+        writeln!(self.writer, "{message}").unwrap();
+    }
+
+    /// Every line up to and including the first `wanted` takes; pings are left out.
+    fn until(&mut self, wanted: impl Fn(&Value) -> bool) -> Vec<Value> {
+        let mut seen = Vec::new();
+        loop {
+            let line: Value = serde_json::from_str(&self.lines.next().expect("the server closed the window").unwrap()).unwrap();
+            if line["ping"] == true {
+                continue;
+            }
+            let done = wanted(&line);
+            seen.push(line);
+            if done {
+                return seen;
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_window_that_reconnects_mid_turn_gets_every_event_once() {
+    // A socket path must fit SUN_LEN, which macOS's temp dir leaves too little of.
+    let home = Home { dir: PathBuf::from(format!("/tmp/agent-window-{}", std::process::id())) };
+    std::fs::create_dir_all(home.project()).unwrap();
+    let api = fake_api(vec![reply(&[tool_use("toolu_touch", "Bash", json!({"command": "touch made"}))], "tool_use"), reply(&[text("Made it.")], "end_turn")]);
+    let mut server = Command::new(env!("CARGO_BIN_EXE_agent"))
+        .arg("serve")
+        .current_dir(home.project())
+        .env("HOME", &home.dir)
+        .env("ANTHROPIC_API_KEY", "sk-fake")
+        .env("ANTHROPIC_BASE_URL", &api.base)
+        .env("OLLAMA_BASE_URL", "http://127.0.0.1:1/v1")
+        .env_remove("OPENROUTER_API_KEY")
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = u64::from(server.id());
+    let socket = home.dir.join(format!(".agents/serve/{pid}.sock"));
+    let listening = std::time::Instant::now();
+    while std::os::unix::net::UnixStream::connect(&socket).is_err() {
+        let log = || std::fs::read_to_string(socket.with_extension("log")).unwrap_or_default();
+        assert!(listening.elapsed() < WAIT && server.try_wait().unwrap().is_none(), "agent serve did not listen: {}", log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let mut first = Window::attach(&socket, None);
+    let opening = first.until(|line| line["live"] == true);
+    assert_eq!((opening[0]["server"].as_u64(), &opening[0]["capabilities"]), (Some(pid), &json!(["events"])));
+    assert_eq!(opening[1]["replay"], true);
+    first.send(&json!({"prompt": [{"type": "text", "text": "Make a file."}]}));
+    let mut events = first.until(|line| line["request"].is_object());
+    // The window dies while the turn waits on it.
+    drop(first);
+
+    let last = events.iter().rev().find_map(|line| line["seq"].as_u64()).unwrap();
+    let mut second = Window::attach(&socket, Some((pid, last)));
+    let reopened = second.until(|line| line["live"] == true);
+    assert_eq!(reopened[1]["replay"], false, "{reopened:?}");
+    events.extend(reopened.into_iter().filter(|line| line["seq"].is_u64()));
+    let request = events.iter().find(|line| line["request"].is_object()).unwrap()["request"]["id"].clone();
+    second.send(&json!({"answer": {"id": request, "result": {"outcome": {"outcome": "selected", "optionId": "allow_once"}}}}));
+    events.extend(second.until(|line| line["turn"] == "end"));
+    drop(second);
+
+    let seqs: Vec<u64> = events.iter().filter_map(|line| line["seq"].as_u64()).collect();
+    assert!(seqs.windows(2).all(|pair| pair[1] == pair[0] + 1), "each seq once, in order: {seqs:?}");
+    let kinds: Vec<&str> = events.iter().filter_map(|line| line["update"]["sessionUpdate"].as_str()).collect();
+    assert!(kinds.contains(&"user_message_chunk") && kinds.contains(&"tool_call") && kinds.contains(&"tool_call_update"), "{kinds:?}");
+    assert_eq!(events.iter().filter(|line| line["resolved"] == request).count(), 1);
+    let reply: String = events.iter().filter(|line| line["update"]["sessionUpdate"] == "agent_message_chunk").map(|line| line["update"]["content"]["text"].as_str().unwrap()).collect();
+    assert_eq!(reply, "Made it.");
+    assert!(home.project().join("made").exists());
+
+    // A window that names another server process gets the whole thread: the same lines with the same seqs.
+    let mut third = Window::attach(&socket, Some((pid + 1, last)));
+    let replayed: Vec<Value> = third.until(|line| line["live"] == true).into_iter().filter(|line| line["seq"].as_u64().is_some_and(|seq| seq >= seqs[0])).collect();
+    assert_eq!(replayed, events.into_iter().filter(|line| line["seq"].is_u64()).collect::<Vec<_>>());
+    server.kill().unwrap();
+    server.wait().unwrap();
+}

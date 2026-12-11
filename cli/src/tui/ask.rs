@@ -39,6 +39,12 @@ impl AskPanel {
         self.questions.first().map_or("", |question| question.question.as_str())
     }
 
+    /// A window's answer to `acp::question_form` of these questions; None declines.
+    pub fn answer(self, content: Option<&Value>) {
+        let answers = content.map_or_else(|| vec![None; self.questions.len()], |content| crate::acp::form_answers(&self.questions, content));
+        let _ = self.reply.send((answers, Vec::new()));
+    }
+
     /// Pasted text can only be a typed answer, so it moves to the "Type something." row.
     pub fn paste(&mut self, text: &str) {
         let draft = &mut self.drafts[self.current];

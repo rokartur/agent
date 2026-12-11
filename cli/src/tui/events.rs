@@ -6,8 +6,17 @@ impl App {
             Msg::Attached(client) => self.add_client(client),
             Msg::Detached(id) => {
                 self.clients.retain(|client| client.id != id);
+                self.stream.unwatch(id);
                 self.invalidate_screens();
             }
+            Msg::Watching(watcher, resume) => self.stream.watch(watcher, resume),
+            Msg::WindowPrompt(id, blocks) => self.window_prompt(id, &blocks),
+            Msg::WindowCancel => {
+                if self.working.is_some() {
+                    self.abort.store(true, Ordering::Relaxed);
+                }
+            }
+            Msg::WindowAnswer { request, result } => self.window_answer(&request, &result),
             Msg::Input(id, input) => self.input(id, input),
             Msg::Image { id, paste, image } => {
                 self.typing_client = Some(id);
@@ -64,6 +73,7 @@ impl App {
                 }
                 self.session_id = id;
                 self.session_path = path;
+                self.stream.reset(&self.session_id, &messages, self.cwd.clone(), self.context_window());
                 self.context_tokens = 0;
                 self.read_session_usage();
                 let names = self.client.account_names(&accounts);
@@ -193,6 +203,7 @@ impl App {
                     }
                 }
                 self.context_tokens = 0;
+                self.stream.reset(&self.session_id, &messages, self.cwd.clone(), self.context_window());
                 self.system("rewind", rewind_note(files));
             }
         }
@@ -205,6 +216,7 @@ impl App {
             self.hint = Some(("Runs when the turn ends".into(), Instant::now()));
             return;
         }
+        let prompt = if let Command::Prompt(text, _) = &command { Some(text.clone()) } else { None };
         if self.commands.send(command).is_err() {
             self.push(Item::Error("The agent thread stopped.".into()));
             // Otherwise the event loop would retry FollowUps on every tick.
@@ -215,9 +227,41 @@ impl App {
         self.streamed_chars = 0;
         self.shown_output = 0;
         self.working = Some(Instant::now());
+        self.stream.turn_start(prompt.as_deref(), self.prompted_by.take());
+    }
+
+    /// A window's prompt goes the way a typed one does: a command runs, mid-turn text steers or waits.
+    fn window_prompt(&mut self, id: u64, blocks: &Value) {
+        let text = crate::acp::prompt_text(blocks);
+        for data in crate::acp::image_blocks(blocks) {
+            match crate::image::from_base64(data) {
+                Ok(image) => self.images.push(image),
+                Err(error) => return self.push(Item::Error(error)),
+            }
+        }
+        self.prompted_by = Some(id);
+        self.submit(text, false);
+        self.prompted_by = None;
+    }
+
+    /// The first answer wins: one for a request no longer waiting is dropped.
+    fn window_answer(&mut self, request: &str, result: &Value) {
+        if self.stream.waiting.as_deref() != Some(request) {
+            return;
+        }
+        match self.panel.take() {
+            Some(Panel::Permission { reply, .. }) => _ = reply.send(crate::acp::decision(result)),
+            Some(Panel::Ask(ask)) => {
+                let content = (result["action"] == "accept").then(|| &result["content"]);
+                ask.answer(content);
+            }
+            panel => self.panel = panel,
+        }
+        self.stream.resolve();
     }
 
     pub(super) fn agent_event(&mut self, event: Event) {
+        self.stream.event(&event);
         match event {
             Event::Text(delta) => {
                 self.streamed_chars += delta.chars().count();
@@ -298,6 +342,7 @@ impl App {
                 self.session_usage = Vec::new();
                 self.session_usage_read = Default::default();
                 self.set_title(&unnamed_title(&self.cwd));
+                self.stream.reset(&self.session_id, &[], self.cwd.clone(), self.context_window());
                 self.system("session", "Started a fresh conversation");
             }
             Event::Moved { id, path, cwd } => {
@@ -382,6 +427,9 @@ impl App {
                     }
                 }
             }
+        }
+        if self.working.is_some() {
+            self.stream.turn_end(self.abort.load(Ordering::Relaxed), result.as_ref().err().map(String::as_str));
         }
         if let Err(error) = result {
             self.push(Item::Error(error));

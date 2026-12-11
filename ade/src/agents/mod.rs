@@ -1,6 +1,7 @@
 //! `enum Agent` and its functions; each adapter turns its process's output into `Event`s.
 
 pub mod acp;
+pub mod attach;
 pub mod codex;
 pub mod rpc;
 pub mod terminal;
@@ -11,8 +12,9 @@ use crate::event::{Choice, ConfigOption, Event, Tokens};
 
 /// The agents ADE knows by name, each with the command line that starts it: ACP agents, Codex, and agent CLIs that
 /// run in their own TUI through the `terminal` adapter.
-pub const KNOWN: [(&str, &[&str]); 7] = [
+pub const KNOWN: [(&str, &[&str]); 8] = [
     ("agent", &["agent", "acp"]),
+    ("agent serve", &["agent", "serve"]),
     ("Codex", &["codex", "app-server"]),
     ("Gemini CLI", &["gemini", "--experimental-acp"]),
     ("OpenCode", &["opencode", "acp"]),
@@ -36,7 +38,9 @@ pub struct Abilities {
 
 pub fn abilities(command: &[String]) -> Abilities {
     let tui = tui_of(command);
-    Abilities { in_terminal: tui.is_some(), replays: tui.is_none() && !speaks_codex(command), side_turns: tui.is_none(), chat: tui.and_then(terminal::chat_command) }
+    // A session server replays on every start, and a second one for a side turn would be a whole new session.
+    let served = attaches(command);
+    Abilities { in_terminal: tui.is_some(), replays: tui.is_none() && !speaks_codex(command) && !served, side_turns: tui.is_none() && !served, chat: tui.and_then(terminal::chat_command) }
 }
 
 /// The name of the agent's program, as the sidebar shows and filters it.
@@ -66,6 +70,7 @@ fn tui_of(command: &[String]) -> Option<&[String]> {
 
 pub enum Agent {
     Acp(acp::Acp),
+    Attach(attach::Attach),
     Codex(codex::Codex),
     Terminal(terminal::Tui),
 }
@@ -77,6 +82,9 @@ pub async fn start(command: &[String], cwd: &str, resume: &str, events: async_ch
     }
     if speaks_codex(command) {
         return codex::start(command, cwd, resume, events).await.map(Agent::Codex);
+    }
+    if attaches(command) {
+        return attach::start(command, cwd, resume, events).map(Agent::Attach);
     }
     acp::start(command, cwd, resume, events).await.map(Agent::Acp)
 }
@@ -102,6 +110,7 @@ impl Agent {
     pub async fn prompt(&self, blocks: Vec<Value>) -> Result<(String, Option<Tokens>), String> {
         match self {
             Agent::Acp(acp) => acp.prompt(blocks).await,
+            Agent::Attach(attach) => attach.prompt(blocks).await,
             Agent::Codex(codex) => codex.prompt(blocks).await,
             Agent::Terminal(tui) => tui.prompt(&blocks),
         }
@@ -110,6 +119,7 @@ impl Agent {
     pub fn cancel(&self) -> Result<(), String> {
         match self {
             Agent::Acp(acp) => acp.cancel(),
+            Agent::Attach(attach) => attach.cancel(),
             Agent::Codex(codex) => codex.cancel(),
             Agent::Terminal(tui) => {
                 tui.cancel();
@@ -123,6 +133,7 @@ impl Agent {
     pub fn answer(&self, request: &Value, answer: Value) -> Result<(), String> {
         match self {
             Agent::Acp(acp) => acp.answer(request, answer),
+            Agent::Attach(attach) => attach.answer(request, answer),
             Agent::Codex(codex) => codex.answer(request, answer),
             Agent::Terminal(_) => Err("This agent asks and answers in its terminal.".into()),
         }
@@ -132,13 +143,14 @@ impl Agent {
         match self {
             Agent::Acp(acp) => acp.set_option(option, value).await,
             Agent::Codex(codex) => codex.set_option(option, value),
-            Agent::Terminal(_) => Ok(Vec::new()),
+            Agent::Attach(_) | Agent::Terminal(_) => Ok(Vec::new()),
         }
     }
 
     pub fn close(&self) -> std::thread::JoinHandle<()> {
         match self {
             Agent::Acp(acp) => acp.close(),
+            Agent::Attach(attach) => attach.close(),
             Agent::Codex(codex) => codex.close(),
             Agent::Terminal(tui) => tui.close(),
         }
@@ -147,7 +159,7 @@ impl Agent {
     /// Whether the agent runs in its own TUI, and whether that TUI works now, from its hooks or its title.
     pub fn tui_working(&self) -> Option<bool> {
         match self {
-            Agent::Acp(_) | Agent::Codex(_) => None,
+            Agent::Acp(_) | Agent::Attach(_) | Agent::Codex(_) => None,
             Agent::Terminal(tui) => Some(tui.working()),
         }
     }
@@ -162,7 +174,7 @@ impl Agent {
         match self {
             Agent::Acp(acp) => acp.pid(),
             Agent::Codex(codex) => codex.pid(),
-            Agent::Terminal(_) => unimplemented!("tests read the pid of ACP and Codex agents only"),
+            Agent::Attach(_) | Agent::Terminal(_) => unimplemented!("tests read the pid of ACP and Codex agents only"),
         }
     }
 }
@@ -176,6 +188,11 @@ impl Drop for Agent {
 
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_string()
+}
+
+/// `agent serve`: the session runs in a session server the window attaches to.
+pub fn attaches(command: &[String]) -> bool {
+    command.get(1).is_some_and(|arg| arg == "serve")
 }
 
 /// `codex app-server` however it is launched: directly, through `npx` or `env`.
@@ -264,6 +281,7 @@ pub(crate) mod tests {
             (in_terminal, replays, side_turns, chat.map(|chat| chat.join(" ")))
         };
         assert_eq!(abilities("agent acp"), (false, true, true, None));
+        assert_eq!(abilities("agent serve"), (false, false, false, None));
         assert_eq!(abilities("codex app-server"), (false, false, true, None));
         assert_eq!(abilities("terminal /usr/local/bin/claude"), (true, false, false, Some("claude-agent-acp".into())));
         assert_eq!(abilities("terminal codex"), (true, false, false, None));

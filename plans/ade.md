@@ -945,7 +945,7 @@ ade/
       palette.rs      jump to any session or project
 ```
 
-Added by later milestones, one file each in `ade/src/`: `wake.rs` (M10, wake records, watches, schedules), `forge.rs` (M10, `gh` subprocess), `attach.rs` (M13, the client of a session server), `ui/editor.rs` (M11), `ui/usage.rs` (M12), `ui/browser.rs` (M14). Added to the agent in `cli/`: the `hook` subcommand (M4), the `status` subcommand (M9), the event stream on the session server (M13). Child sessions, crews, side chats and forks add no file: they are `session.rs` with a `parent`.
+Added by later milestones, one file each in `ade/src/`: `wake.rs` (M10, wake records, watches, schedules), `forge.rs` (M10, `gh` subprocess), `agents/attach.rs` (M13, the client of a session server, an adapter beside `acp`), `ui/editor.rs` (M11), `ui/usage.rs` (M12), `ui/browser.rs` (M14). Added to the agent in `cli/`: the `hook` subcommand (M4), the `status` subcommand (M9), the event stream on the session server (M13). Child sessions, crews, side chats and forks add no file: they are `session.rs` with a `parent`.
 
 The `acp` adapter in one paragraph: spawn the agent command, send `initialize`, then `session/new`, `session/load` or `session/resume`. Requests carry an id and resolve a oneshot; `session/update` notifications become events. ADE answers the agent's own requests: `session/request_permission` with a dialog, `fs/read_text_file` and `fs/write_text_file` on the worktree, `terminal/create|output|wait_for_exit|kill|release` with a PTY. One agent process per session, the same shape as `cli/src/acp/router.rs`. The method list to cover is the one in `cli/src/acp.rs`, including `session/cancel`, `session/close`, `session/set_mode` and `session/set_config_option`.
 

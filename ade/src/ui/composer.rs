@@ -46,8 +46,9 @@ pub const WIDTH: f32 = 816.;
 const IMAGE_TOKENS: u64 = 1600;
 
 /// The mark of each agent in `agents::KNOWN`, by name; an agent without one gets ADE's.
-const AGENT_MARKS: [(&str, &str); 7] = [
+const AGENT_MARKS: [(&str, &str); 8] = [
     ("agent", "brands/agent.svg"),
+    ("agent serve", "brands/agent.svg"),
     ("Codex", "brands/openai.svg"),
     ("Gemini CLI", "brands/geminicli.svg"),
     ("OpenCode", "brands/opencode.svg"),

@@ -305,15 +305,7 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
                     let tool_call = turn.permission_tool_call(call.as_deref(), &request);
                     // The pid too: tool call ids repeat across sessions (`call_0`), and the router keys replies by id.
                     let id = format!("permission-{}-{}", std::process::id(), tool_call["toolCallId"].as_str().expect("permission_tool_call sets a toolCallId"));
-                    send(&json!({"jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": {
-                        "sessionId": session_id,
-                        "toolCall": tool_call,
-                        "options": [
-                            {"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
-                            {"optionId": "allow_always", "name": "Allow for this session", "kind": "allow_always"},
-                            {"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
-                        ],
-                    }}));
+                    send(&json!({"jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": permission_params(session_id, &tool_call)}));
                     let decision = wait_for_decision(&replies.lock().unwrap(), &id);
                     let update = match call.as_deref().and_then(|id| turn.started.get(id)) {
                         // Zed keeps the question as the card's title, so the answer gives the call its own title back.
@@ -615,7 +607,7 @@ impl Commands {
 }
 
 /// Text blocks as they are, links and embedded resources as their uri and text.
-fn prompt_text(blocks: &Value) -> String {
+pub(crate) fn prompt_text(blocks: &Value) -> String {
     let mut parts = Vec::new();
     for block in blocks.as_array().into_iter().flatten() {
         match block["type"].as_str() {
@@ -633,37 +625,15 @@ fn prompt_text(blocks: &Value) -> String {
 }
 
 /// The base64 data of each image block; `prompt_text` leaves them out.
-fn image_blocks(blocks: &Value) -> impl Iterator<Item = &str> {
+pub(crate) fn image_blocks(blocks: &Value) -> impl Iterator<Item = &str> {
     blocks.as_array().into_iter().flatten().filter(|block| block["type"] == "image").map(|block| block["data"].as_str().unwrap_or_default())
 }
 
 /// Sends a loaded session's history as the updates its turns sent, before the answer to session/load.
 fn replay(messages: &[Value], agent: &Agent, session_id: &str) {
-    let mut turn = Turn { cwd: agent.cwd.clone(), todos: agent.todos.clone(), ..Turn::default() };
-    let update = |update: Value| send(&json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": update}}));
-    for message in messages {
-        let user = message["role"] == "user";
-        let blocks = match &message["content"] {
-            Value::String(text) => vec![json!({"type": "text", "text": text})],
-            content => content.as_array().cloned().unwrap_or_default(),
-        };
-        for block in blocks {
-            let text = |key: &str| block[key].as_str().unwrap_or_default().to_string();
-            let event = match block["type"].as_str() {
-                Some("text") if user => {
-                    update(json!({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": block["text"]}}));
-                    continue;
-                }
-                Some("text") => Event::Text(text("text")),
-                Some("thinking") => Event::Thinking(text("thinking")),
-                Some("tool_use") => Event::ToolStart { id: text("id"), name: text("name"), input: block["input"].clone() },
-                Some("tool_result") => Event::ToolEnd { id: text("tool_use_id"), output: result_text(&block["content"]), is_error: block["is_error"] == true },
-                _ => continue,
-            };
-            turn.session_updates(&event).into_iter().for_each(update);
-            // A diff needs the file as it was before the edit, which is gone by now.
-            turn.before_edit.clear();
-        }
+    let mut turn = Turn::replaying(agent.cwd.clone(), agent.todos.clone(), 0);
+    for update in messages.iter().flat_map(|message| turn.message_updates(message)) {
+        send(&json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": update}}));
     }
 }
 
@@ -677,12 +647,28 @@ pub(crate) fn result_text(content: &Value) -> String {
 
 /// The client's answer to our request `id`; a cancelled request or a closed stdin denies.
 fn wait_for_decision(replies: &Receiver<Value>, id: &str) -> Decision {
-    let reply = wait_for_reply(replies, id).unwrap_or_default();
-    match reply["result"]["outcome"]["optionId"].as_str() {
+    decision(&wait_for_reply(replies, id).unwrap_or_default()["result"])
+}
+
+/// A `session/request_permission` result as a decision; anything but an allow denies.
+pub(crate) fn decision(result: &Value) -> Decision {
+    match result["outcome"]["optionId"].as_str() {
         Some("allow_once") => Decision::Allow,
         Some("allow_always") => Decision::AllowAlways,
         _ => Decision::Deny,
     }
+}
+
+pub(crate) fn permission_params(session_id: &str, tool_call: &Value) -> Value {
+    json!({
+        "sessionId": session_id,
+        "toolCall": tool_call,
+        "options": [
+            {"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+            {"optionId": "allow_always", "name": "Allow for this session", "kind": "allow_always"},
+            {"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
+        ],
+    })
 }
 
 /// The client's reply to our request `id`, None once stdin closes. Replies to earlier requests are dropped.
@@ -701,7 +687,7 @@ fn elicit(replies: &Receiver<Value>, session_id: &str, message: &str, schema: Va
 }
 
 /// AskUserQuestion as a form: per question a pick of its options and a field to type an answer, like the TUI's "Type something.".
-fn question_form(questions: &[Question]) -> Value {
+pub(crate) fn question_form(questions: &[Question]) -> Value {
     let mut properties = serde_json::Map::new();
     for (index, question) in questions.iter().enumerate() {
         let options: Vec<Value> = question.options.iter().map(|choice| json!({"const": choice.label, "title": choice.label, "description": choice.description})).collect();
@@ -717,7 +703,7 @@ fn question_form(questions: &[Question]) -> Value {
 }
 
 /// The filled-in `question_form` as answers; None for a question left empty, and a typed answer over a pick.
-fn form_answers(questions: &[Question], content: &Value) -> Vec<Option<Answer>> {
+pub(crate) fn form_answers(questions: &[Question], content: &Value) -> Vec<Option<Answer>> {
     let mut answers = Vec::new();
     for (index, question) in questions.iter().enumerate() {
         let typed = content[format!("q{index}_typed")].as_str().unwrap_or_default().trim().to_string();
@@ -744,7 +730,7 @@ fn approve_plan(replies: &Receiver<Value>, session_id: &str, plan: &str) -> bool
 
 /// What one session/prompt remembers between the agent's events.
 #[derive(Default)]
-struct Turn {
+pub(crate) struct Turn {
     /// Where relative tool paths resolve; a `cd` moves it mid-turn.
     cwd: PathBuf,
     /// The `tool_call` update of each call that started, so its permission request shows the same card.
@@ -768,8 +754,40 @@ struct Turn {
 }
 
 impl Turn {
+    pub(crate) fn replaying(cwd: PathBuf, todos: Arc<Mutex<Todos>>, context_window: u64) -> Turn {
+        Turn { cwd, todos, context_window, notices: true, ..Turn::default() }
+    }
+
+    /// The updates a saved history message's turn sent; a user's text is its `user_message_chunk`.
+    pub(crate) fn message_updates(&mut self, message: &Value) -> Vec<Value> {
+        let user = message["role"] == "user";
+        let blocks = match &message["content"] {
+            Value::String(text) => vec![json!({"type": "text", "text": text})],
+            content => content.as_array().cloned().unwrap_or_default(),
+        };
+        let mut updates = Vec::new();
+        for block in blocks {
+            let text = |key: &str| block[key].as_str().unwrap_or_default().to_string();
+            let event = match block["type"].as_str() {
+                Some("text") if user => {
+                    updates.push(json!({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": block["text"]}}));
+                    continue;
+                }
+                Some("text") => Event::Text(text("text")),
+                Some("thinking") => Event::Thinking(text("thinking")),
+                Some("tool_use") => Event::ToolStart { id: text("id"), name: text("name"), input: block["input"].clone() },
+                Some("tool_result") => Event::ToolEnd { id: text("tool_use_id"), output: result_text(&block["content"]), is_error: block["is_error"] == true },
+                _ => continue,
+            };
+            updates.extend(self.session_updates(&event));
+            // A diff needs the file as it was before the edit, which is gone by now.
+            self.before_edit.clear();
+        }
+        updates
+    }
+
     /// The session/updates the editor shows for `event`.
-    fn session_updates(&mut self, event: &Event) -> Vec<Value> {
+    pub(crate) fn session_updates(&mut self, event: &Event) -> Vec<Value> {
         let text = |kind: &str, text: &str| json!({"sessionUpdate": kind, "content": {"type": "text", "text": text}});
         vec![match event {
             Event::Text(chunk) => text("agent_message_chunk", chunk),
@@ -858,7 +876,7 @@ impl Turn {
 
     /// The tool call a permission request is about, titled with the question: the started call, or a new card for an
     /// edit hook's command, which no tool call runs.
-    fn permission_tool_call(&self, call: Option<&str>, request: &Request) -> Value {
+    pub(crate) fn permission_tool_call(&self, call: Option<&str>, request: &Request) -> Value {
         let title = format!("{} {}", request.question, request.detail);
         let Some(mut tool_call) = call.and_then(|id| self.started.get(id)).cloned() else {
             let id = format!("edit-hook-{}-{}", std::process::id(), crate::process::now_ms());
@@ -872,7 +890,7 @@ impl Turn {
     }
 
     /// ACP's name for how the turn ended. A denied tool call aborts it too, but only session/cancel makes it `cancelled`.
-    fn stop_reason(&self, cancelled: bool) -> &'static str {
+    pub(crate) fn stop_reason(&self, cancelled: bool) -> &'static str {
         if cancelled {
             return "cancelled";
         }

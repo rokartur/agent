@@ -188,12 +188,7 @@ pub fn handle(rpc: &Rpc, root: &Path, message: &Value) -> Option<Event> {
     let params = &message["params"];
     match (message["method"].as_str().unwrap_or_default(), id) {
         ("session/update", None) => event(&params["update"]),
-        ("session/request_permission", Some(id)) => {
-            let options = params["options"].as_array().into_iter().flatten();
-            let options = options.map(|option| PermissionOption { id: text(&option["optionId"]), name: text(&option["name"]), kind: text(&option["kind"]) }).collect();
-            Some(Event::Permission { request: id.clone(), title: text(&params["toolCall"]["title"]), options, tool: params["toolCall"].clone() })
-        }
-        ("elicitation/create", Some(id)) => Some(Event::Question { request: id.clone(), message: text(&params["message"]), schema: params["requestedSchema"].clone() }),
+        (method @ ("session/request_permission" | "elicitation/create"), Some(id)) => request(method, id, params),
         ("fs/read_text_file", Some(id)) => {
             let _ = rpc.respond(id, read_text_file(root, params).map(|content| json!({"content": content})));
             None
@@ -207,6 +202,19 @@ pub fn handle(rpc: &Rpc, root: &Path, message: &Value) -> Option<Event> {
             let _ = rpc.respond(id, Err((METHOD_NOT_FOUND, format!("Method not found: {method}"))));
             None
         }
+        _ => None,
+    }
+}
+
+/// A permission request or a question the agent waits on the answer to.
+pub fn request(method: &str, id: &Value, params: &Value) -> Option<Event> {
+    match method {
+        "session/request_permission" => {
+            let options = params["options"].as_array().into_iter().flatten();
+            let options = options.map(|option| PermissionOption { id: text(&option["optionId"]), name: text(&option["name"]), kind: text(&option["kind"]) }).collect();
+            Some(Event::Permission { request: id.clone(), title: text(&params["toolCall"]["title"]), options, tool: params["toolCall"].clone() })
+        }
+        "elicitation/create" => Some(Event::Question { request: id.clone(), message: text(&params["message"]), schema: params["requestedSchema"].clone() }),
         _ => None,
     }
 }
