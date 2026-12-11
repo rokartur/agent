@@ -242,7 +242,7 @@ fn settings_survive_a_save() {
     settings.subagent_effort = "low".into();
     settings.subagent_model = "claude-sonnet-5-5".into();
     settings.reviewer_model = "claude-haiku-5-5".into();
-    settings.image_model = "google-antigravity/gemini-3-pro-image".into();
+    settings.image_model = "openai-codex/gpt-image-1.5".into();
     settings.small_model = "claude-haiku-4-5".into();
     settings.speed = "ultrafast".into();
     settings.custom_providers = vec![CustomProvider {

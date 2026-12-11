@@ -11,7 +11,6 @@ pub mod antigravity;
 pub mod codex;
 pub mod copilot;
 pub mod device;
-pub mod google;
 pub mod images;
 pub mod models;
 pub mod oauth;
@@ -29,7 +28,7 @@ pub use thread::MessageThread;
 
 use catalog::fetch_models;
 use request::defer_rare_tools;
-use stream::{STREAM_IDLE, append, parse_stream, parse_tool_input};
+use stream::{STREAM_IDLE, parse_stream, parse_tool_input};
 use thread::THREAD_LOST;
 
 use crate::settings::{CustomApi, CustomProvider, Settings};
@@ -509,7 +508,6 @@ impl Client {
                     "anthropic" => oauth::refresh_claude(&tokens.refresh),
                     "openai-codex" => oauth::refresh_codex(&tokens.refresh),
                     copilot::PROVIDER => copilot::refresh(&tokens.refresh),
-                    google::ANTIGRAVITY => google::refresh(&google::ANTIGRAVITY_APP, &tokens.refresh),
                     xai::PROVIDER => xai::refresh(&tokens.refresh),
                     other => Err(format!("{other} has no OAuth refresh.")),
                 }
@@ -601,8 +599,8 @@ impl Client {
         let proxy_token = headroom.as_ref().map(|_| headroom_token).filter(|token| !token.is_empty());
         let custom = self.custom_provider(&account.provider);
         let without_google_thoughts;
-        let has_google_thoughts = || request["messages"].as_array().into_iter().flatten().filter_map(|m| m["content"].as_array()).flatten().any(google::is_google_thought);
-        let request = if account.provider == google::ANTIGRAVITY || !has_google_thoughts() {
+        let has_google_thoughts = || request["messages"].as_array().into_iter().flatten().filter_map(|m| m["content"].as_array()).flatten().any(is_google_thought);
+        let request = if !has_google_thoughts() {
             request
         } else {
             without_google_thoughts = drop_google_thoughts(request);
@@ -615,7 +613,6 @@ impl Client {
             cleared_here = request::clear_tool_uses(request);
             &cleared_here
         };
-        let mut fallback = None;
         let (call, body, parser) = match (account.provider.as_str(), &account.secret) {
             (_, Secret::ApiKey(key)) if let Some(custom) = &custom => {
                 let id = request["model"].as_str().unwrap_or_default();
@@ -701,19 +698,6 @@ impl Client {
                 }
                 (call, body, Parser::OpenAiChat)
             }
-            (google::ANTIGRAVITY, Secret::OAuth(tokens)) => {
-                let app = &google::ANTIGRAVITY_APP;
-                let call_to = |base: &str| {
-                    self.http
-                        .post(format!("{base}/v1internal:streamGenerateContent?alt=sse"))
-                        .header("authorization", format!("Bearer {}", tokens.access))
-                        .header("accept", "text/event-stream")
-                        .header("user-agent", google::user_agent())
-                };
-                fallback = app.fallback.map(call_to);
-                let body = google::request(app, request, tokens.account_id.as_deref().unwrap_or_default(), &self.cache_key);
-                (call_to(app.base), body, Parser::Google { owner: google::signature_owner(google::ANTIGRAVITY, google::wire_model(request)) })
-            }
             ("openai-codex", Secret::OAuth(tokens)) => {
                 let call = with_proxy_token(self.http.post(format!("{chatgpt_base}/codex/responses")), proxy_token.as_deref())
                     .header("authorization", format!("Bearer {}", tokens.access))
@@ -737,22 +721,15 @@ impl Client {
             (provider, Secret::OAuth(_)) => return Err(ApiError::fatal(format!("{provider} accounts need an API key, not /login."))),
         };
         let hint = headroom.map(|url| format!(" Is `headroom proxy` running on {url}?")).unwrap_or_default();
-        Ok(Outgoing { call, fallback, body, parser, hint })
+        Ok(Outgoing { call, body, parser, hint })
     }
 
     fn try_send(&self, account: &Account, request: &Value, abort: &AtomicBool, on_delta: &mut dyn FnMut(Delta)) -> Result<Reply, ApiError> {
         if account.provider == antigravity::PROVIDER {
             return self.send_to_agy(request, abort, on_delta);
         }
-        let Outgoing { call, fallback, body, parser, hint } = self.outgoing(account, request)?;
-        let body = body.to_string();
-        let send = |call: ureq::RequestBuilder<ureq::typestate::WithBody>| call.header("content-type", "application/json").send(body.as_str());
-        let mut sent = send(call);
-        let failed = sent.as_ref().map_or(true, |response| response.status() == 429 || response.status().is_server_error());
-        if failed && let Some(fallback) = fallback {
-            sent = send(fallback);
-        }
-        let response = sent.map_err(|e| ApiError::retryable(format!("Request failed: {e}.{hint}")))?;
+        let Outgoing { call, body, parser, hint } = self.outgoing(account, request)?;
+        let response = call.header("content-type", "application/json").send(body.to_string()).map_err(|e| ApiError::retryable(format!("Request failed: {e}.{hint}")))?;
         let status = response.status().as_u16();
         let mut reader = watched_body(response.into_body().into_reader(), abort, STREAM_IDLE);
         if status != 200 {
@@ -772,7 +749,6 @@ impl Client {
             Parser::Messages => parse_stream(&mut reader, abort, on_delta),
             Parser::OpenAiChat => openai_chat::parse_stream(&mut reader, abort, on_delta),
             Parser::Codex => codex::parse_stream(&mut reader, abort, on_delta),
-            Parser::Google { owner } => google::parse_stream(&mut reader, &owner, abort, on_delta),
         }
     }
 
@@ -1037,13 +1013,11 @@ enum Parser {
     Messages,
     OpenAiChat,
     Codex,
-    Google { owner: String },
 }
 
-/// One request ready to send: its call, a second endpoint tried on failure, its body and its reply parser.
+/// One request ready to send: its call, its body and its reply parser.
 struct Outgoing {
     call: ureq::RequestBuilder<ureq::typestate::WithBody>,
-    fallback: Option<ureq::RequestBuilder<ureq::typestate::WithBody>>,
     body: Value,
     parser: Parser,
     /// Appended to a connection error.
@@ -1055,10 +1029,21 @@ fn drop_google_thoughts(request: &Value) -> Value {
     let mut request = request.clone();
     for message in request["messages"].as_array_mut().into_iter().flatten() {
         if let Some(content) = message["content"].as_array_mut() {
-            content.retain(|block| !google::is_google_thought(block));
+            content.retain(|block| !is_google_thought(block));
         }
     }
     request
+}
+
+/// A thought signed by a Google login this agent no longer has; sessions saved before its removal still hold them, and
+/// Anthropic-format endpoints reject their signatures.
+pub fn is_google_thought(block: &Value) -> bool {
+    block["type"] == "thinking" && block["signature"].as_str().is_some_and(|s| ["google-gemini-cli:", "google-antigravity:"].iter().any(|p| s.starts_with(p)))
+}
+
+/// Third-party text bound for the terminal, without escapes.
+pub(crate) fn shown(text: &str) -> String {
+    text.trim().chars().filter(|c| !c.is_control()).take(500).collect()
 }
 
 #[cfg(test)]

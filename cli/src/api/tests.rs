@@ -437,14 +437,12 @@ fn each_provider_gets_its_endpoint_and_parser() {
     client.state.lock().unwrap().custom_providers = vec![custom("own-anthropic", CustomApi::Anthropic), custom("own-openai", CustomApi::OpenAi)];
     let request = json!({"model": "m", "max_tokens": 10, "messages": [{"role": "user", "content": "hi"}]});
     let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: Some("p".into()) };
-    let google = Parser::Google { owner: google::signature_owner(google::ANTIGRAVITY, google::wire_model(&request)) };
     let rows = [
         ("own-anthropic", Secret::ApiKey("k".into()), Parser::Messages, "max_tokens"),
         ("own-openai", Secret::ApiKey("k".into()), Parser::OpenAiChat, "stream_options"),
         ("anthropic", Secret::OAuth(tokens.clone()), Parser::Messages, "system"),
         ("openrouter", Secret::ApiKey("k".into()), Parser::Messages, "max_tokens"),
         (copilot::PROVIDER, Secret::OAuth(tokens.clone()), Parser::OpenAiChat, "stream_options"),
-        (google::ANTIGRAVITY, Secret::OAuth(tokens.clone()), google, "project"),
         (xai::PROVIDER, Secret::OAuth(tokens.clone()), Parser::Codex, "input"),
         ("openai-codex", Secret::OAuth(tokens), Parser::Codex, "input"),
     ];
@@ -617,16 +615,18 @@ fn an_anthropic_compatible_provider_gets_a_messages_request_without_anthropic_on
 }
 
 #[test]
-fn a_saved_gemini_cli_account_lists_no_models_and_never_reaches_codex() {
+fn a_saved_google_account_lists_no_models_and_never_reaches_codex() {
     let home = std::env::temp_dir().join(format!("agent-gemini-cli-{}", std::process::id()));
     let mut client = Client::new(&home).unwrap();
     let (base, requests) = mock_provider(&[(200, r#"{"models":[]}"#)]);
     client.chatgpt_base = base;
-    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None };
-    let listed = client.list_models(&Account { provider: "google-gemini-cli".into(), name: "gemini".into(), secret: Secret::OAuth(tokens) });
+    // Expired, as a saved one is by now: the check must come before a refresh its provider no longer has.
+    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: 0, account_id: None };
+    let listed = |provider: &str| client.list_models(&Account { provider: provider.into(), name: "gemini".into(), secret: Secret::OAuth(tokens.clone()) }).err().unwrap();
+    let errors = [listed("google-gemini-cli"), listed("google-antigravity")];
     std::fs::remove_dir_all(&home).ok();
 
-    assert_eq!(listed.err().unwrap(), "google-gemini-cli accounts are no longer supported. Remove this account with /logout.");
+    assert_eq!(errors.map(|e| e.ends_with("accounts are no longer supported. Remove this account with /logout.")), [true, true]);
     assert!(requests.recv_timeout(std::time::Duration::from_millis(200)).is_err());
 }
 

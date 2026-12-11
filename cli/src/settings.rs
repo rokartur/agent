@@ -28,8 +28,7 @@ pub struct Settings {
     pub permissions: Rules,
     /// The auto-mode reviewer; empty means `small_model`.
     pub reviewer_model: String,
-    /// ImageGenerate's model: a Codex one (`gpt-image-2`, `openai-codex/` optional) or `google-antigravity/<id>`; empty takes
-    /// gpt-image-2 on a ChatGPT login, else the first image model an Antigravity account lists.
+    /// ImageGenerate's model on a ChatGPT login (`gpt-image-2`, `openai-codex/` optional); empty takes gpt-image-2.
     pub image_model: String,
     /// Session titles, long Video descriptions and compaction, and the reviewer when its own is empty;
     /// empty means the provider's small model.

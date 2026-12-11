@@ -157,7 +157,7 @@ pub(super) fn parse_stream(reader: &mut dyn BufRead, abort: &AtomicBool, on_delt
     })
 }
 
-pub(super) fn append(field: &mut Value, text: &str) {
+fn append(field: &mut Value, text: &str) {
     let mut joined = field.as_str().unwrap_or_default().to_string();
     joined.push_str(text);
     *field = Value::String(joined);

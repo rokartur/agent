@@ -977,7 +977,7 @@ impl Agent {
     fn tool_schemas(&self) -> Value {
         tools::schemas(
             &subagent::swarm_prompt(&self.agent_dir, &self.cwd, prompt::is_trusted(&self.trusted_projects, &self.cwd), &self.subagent_effort),
-            self.client.generates_images(&self.image_model),
+            self.client.generates_images(),
             self.code_mode,
         )
     }

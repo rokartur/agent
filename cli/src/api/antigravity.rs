@@ -171,7 +171,7 @@ impl Agy {
                     continue;
                 }
                 return match message.get("error") {
-                    Some(error) => Err(format!("agy {method}: {}", super::google::shown(error["message"].as_str().unwrap_or(&error.to_string())))),
+                    Some(error) => Err(format!("agy {method}: {}", super::shown(error["message"].as_str().unwrap_or(&error.to_string())))),
                     None => Ok(message["result"].clone()),
                 };
             }
@@ -289,7 +289,7 @@ fn on_update(update: &Value, text: &mut String, context_tokens: &mut u64, on_del
             on_delta(Delta::Text(chunk));
         }
         Some("agent_thought_chunk") => on_delta(Delta::Thinking(update["content"]["text"].as_str().unwrap_or_default())),
-        Some("tool_call") => on_delta(Delta::Notice(&format!("agy: {}", super::google::shown(update["title"].as_str().unwrap_or("tool call"))))),
+        Some("tool_call") => on_delta(Delta::Notice(&format!("agy: {}", super::shown(update["title"].as_str().unwrap_or("tool call"))))),
         Some("usage_update") => *context_tokens = update["used"].as_u64().unwrap_or(*context_tokens),
         _ => {}
     }
@@ -323,10 +323,10 @@ fn permission(params: &Value, granted: &mut HashSet<String>, on_delta: &mut dyn 
 }
 
 fn permission_request(call: &Value) -> Request {
-    let title = super::google::shown(call["title"].as_str().unwrap_or("a tool call"));
-    let paths: Vec<String> = call["locations"].as_array().into_iter().flatten().filter_map(|l| l["path"].as_str()).map(super::google::shown).collect();
+    let title = super::shown(call["title"].as_str().unwrap_or("a tool call"));
+    let paths: Vec<String> = call["locations"].as_array().into_iter().flatten().filter_map(|l| l["path"].as_str()).map(super::shown).collect();
     let (kind, question, detail) = match call["kind"].as_str() {
-        Some("execute") => (Kind::Command, "Allow Antigravity to run this command?", call["rawInput"]["CommandLine"].as_str().map_or(title, super::google::shown)),
+        Some("execute") => (Kind::Command, "Allow Antigravity to run this command?", call["rawInput"]["CommandLine"].as_str().map_or(title, super::shown)),
         Some("edit" | "delete" | "move") if !paths.is_empty() => (Kind::Edit, "Allow Antigravity to change these files?", paths.join("\n")),
         Some("fetch") => (Kind::Web, "Allow Antigravity to fetch this?", title),
         _ => (Kind::Plugin, "Allow Antigravity to do this?", title),

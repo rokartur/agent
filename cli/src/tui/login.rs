@@ -9,11 +9,10 @@ use crate::api::AccountView;
 use crate::api::accounts::{Account, Secret};
 use crate::api::device::Device;
 use crate::api::oauth::{self, Pending, Tokens};
-use crate::api::{copilot, google, xai};
+use crate::api::{copilot, xai};
 
 const KINDS: [&str; 2] = ["Account (subscription)", "API key"];
-const METHODS: [Method; 7] = [Method::ClaudeMax, Method::AnthropicKey, Method::OpenRouterKey, Method::Codex, Method::Copilot, Method::Grok, Method::Antigravity];
-const ANTIGRAVITY_RISK: &str = "Google has banned accounts that use the Antigravity sign-in outside Antigravity. Go on only if you accept that risk for this Google account.";
+const METHODS: [Method; 6] = [Method::ClaudeMax, Method::AnthropicKey, Method::OpenRouterKey, Method::Codex, Method::Copilot, Method::Grok];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Method {
@@ -23,7 +22,6 @@ enum Method {
     Codex,
     Copilot,
     Grok,
-    Antigravity,
 }
 
 impl Method {
@@ -35,7 +33,6 @@ impl Method {
             Method::Codex => "ChatGPT Plus/Pro (Codex)",
             Method::Copilot => "GitHub Copilot",
             Method::Grok => "Grok (SuperGrok or X Premium+)",
-            Method::Antigravity => "Google Antigravity (ban risk)",
         }
     }
 
@@ -54,8 +51,7 @@ pub enum Login {
         query: Editor,
         index: usize,
     },
-    /// The user pastes what sign-in ends on: Anthropic's `code#state`, or the `localhost` address Google redirects to.
-    /// For Google a local listener runs meanwhile, stopped by `cancel`, and catches the redirect on its own.
+    /// The user pastes the `code#state` Anthropic's sign-in ends on.
     PasteCode {
         provider: &'static str,
         cancel: Arc<AtomicBool>,
@@ -180,7 +176,6 @@ impl Login {
         let name = match provider {
             "anthropic" => "claude",
             copilot::PROVIDER => "copilot",
-            google::ANTIGRAVITY => "antigravity",
             xai::PROVIDER => "grok",
             _ => "codex",
         };
@@ -226,15 +221,6 @@ impl Login {
                 *self = Login::PasteCode { provider: "anthropic", cancel: Arc::default(), pending, input: Editor::new() };
                 Action::None
             }
-            Method::Antigravity => {
-                let app = &google::ANTIGRAVITY_APP;
-                let pending = google::start(app);
-                oauth::open_browser(&pending.url);
-                let cancel = Arc::new(AtomicBool::new(false));
-                let listening = pending.clone();
-                *self = Login::PasteCode { provider: app.provider, cancel: cancel.clone(), pending, input: Editor::new() };
-                Action::Exchange { provider: app.provider, cancel, exchange: Box::new(move |cancel| google::listen(app, &listening, cancel)) }
-            }
             Method::AnthropicKey => {
                 *self = Login::ApiKey { provider: "anthropic", title: method.label(), input: Editor::new() };
                 Action::None
@@ -265,8 +251,7 @@ impl Login {
             Login::PasteCode { provider, cancel: listener, pending, input } => {
                 listener.store(true, Ordering::Relaxed);
                 let code = input.text();
-                let exchange: Exchange =
-                    if provider == "anthropic" { Box::new(move |_| oauth::finish_claude(&pending, &code)) } else { Box::new(move |_| google::finish(&google::ANTIGRAVITY_APP, &pending, &code)) };
+                let exchange: Exchange = Box::new(move |_| oauth::finish_claude(&pending, &code));
                 Action::Exchange { provider, cancel, exchange }
             }
             Login::ApiKey { provider, input, .. } => {
@@ -292,14 +277,9 @@ impl Login {
                 let rows = methods(*api, query).iter().map(|method| list::Row { left: method.label().to_string(), right: Vec::new() }).collect();
                 (KINDS[*api as usize].into(), rows, "type to search     ↑↓ navigate     enter choose     esc back")
             }
-            Login::PasteCode { provider: "anthropic", input, .. } => {
+            Login::PasteCode { input, .. } => {
                 ("Claude login".into(), vec![field("Code", input.field(Some('•')))], "paste the code#state shown after sign-in     enter continue     ctrl+y copy link     esc cancel")
             }
-            Login::PasteCode { input, .. } => (
-                "Google Antigravity login".into(),
-                vec![field("Address", input.field(Some('•')))],
-                "waits for the browser, or paste its localhost address     enter continue     ctrl+y copy link     esc cancel",
-            ),
             Login::ApiKey { title, input, .. } => ((*title).into(), vec![field("Key", input.field(Some('•')))], "paste the key     enter continue     esc cancel"),
             Login::Waiting { url, code, .. } => (
                 "Login".into(),
@@ -323,10 +303,6 @@ impl Login {
             let link = wrap(&[span("Sign in at: ", MUTED), span(url, BRIGHT.bold())], width, &Vec::new());
             let hint = lines.len().saturating_sub(1);
             lines.splice(hint..hint, link);
-        }
-        if let Login::PasteCode { provider: google::ANTIGRAVITY, .. } = self {
-            let hint = lines.len().saturating_sub(1);
-            lines.splice(hint..hint, wrap(&[span(ANTIGRAVITY_RISK, super::WARN)], width, &Vec::new()));
         }
         lines
     }
@@ -423,7 +399,7 @@ mod tests {
         let mut login = Login::Kind { index: 0 };
         login.key(KeyCode::Enter.into());
         let Login::Choose { api, query, .. } = &login else { panic!("expected the method list") };
-        assert_eq!(methods(*api, query), [Method::ClaudeMax, Method::Codex, Method::Copilot, Method::Grok, Method::Antigravity]);
+        assert_eq!(methods(*api, query), [Method::ClaudeMax, Method::Codex, Method::Copilot, Method::Grok]);
         login.paste("codex");
         let Login::Choose { api, query, .. } = &login else { panic!("expected the method list") };
         assert_eq!(methods(*api, query), [Method::Codex]);
@@ -439,25 +415,6 @@ mod tests {
         assert!(shown.contains(&url) && shown.contains("AB12-CD34"));
         let ctrl_y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL);
         assert!(matches!(login.key(ctrl_y), Action::Copy(copied) if copied == url));
-    }
-
-    #[test]
-    fn a_google_login_finishes_from_its_listener_or_a_paste_and_warns_of_the_ban_risk() {
-        let pasting = || Login::PasteCode { provider: google::ANTIGRAVITY, cancel: Arc::default(), pending: google::start(&google::ANTIGRAVITY_APP), input: Editor::new() };
-        let shown = |login: &Login| login.render(200, 12).iter().flatten().map(|s| s.text.clone()).collect::<String>();
-        assert!(shown(&pasting()).contains(ANTIGRAVITY_RISK));
-
-        let mut login = pasting();
-        let Login::PasteCode { cancel: listener, .. } = &login else { unreachable!() };
-        let listener = listener.clone();
-        login.paste("4/abc");
-        let Action::Exchange { cancel, .. } = login.key(KeyCode::Enter.into()) else { panic!("expected an exchange") };
-        assert!(listener.load(Ordering::Relaxed), "a paste stops the listener");
-        assert_eq!(login.finished(google::ANTIGRAVITY, &listener, Err("Login cancelled.".into())), Ok(()));
-        assert!(matches!(login, Login::Waiting { .. }));
-        let tokens = Tokens { access: "a".into(), refresh: "r".into(), expires: 0, account_id: Some("p".into()) };
-        assert_eq!(login.finished(google::ANTIGRAVITY, &cancel, Ok(tokens)), Ok(()));
-        assert!(matches!(&login, Login::Name { provider: google::ANTIGRAVITY, input, .. } if input.text() == "antigravity"));
     }
 
     #[test]

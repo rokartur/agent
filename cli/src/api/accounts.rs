@@ -217,15 +217,12 @@ pub fn has_usage(account: &Account) -> bool {
 }
 
 pub fn reports_usage(provider: &str) -> bool {
-    matches!(provider, "anthropic" | "openai-codex" | super::google::ANTIGRAVITY | super::xai::PROVIDER)
+    matches!(provider, "anthropic" | "openai-codex" | super::xai::PROVIDER)
 }
 
 /// Fetches an OAuth account's windows; `base` is the provider's API root.
 pub fn fetch_usage(account: &Account, base: &str) -> Result<Usage, String> {
     let Secret::OAuth(tokens) = &account.secret else { return Err("API keys have no usage windows.".into()) };
-    if account.provider == super::google::ANTIGRAVITY {
-        return super::google::usage(&super::google::ANTIGRAVITY_APP, tokens);
-    }
     if account.provider == super::xai::PROVIDER {
         return super::xai::usage(tokens, base);
     }

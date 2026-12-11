@@ -92,6 +92,10 @@ impl Client {
 
     /// The models this account can use right now; see models-endpoints.md.
     pub(super) fn list_models(&self, account: &Account) -> Result<Vec<Model>, String> {
+        // A removed sign-in (google-antigravity, google-gemini-cli) has no refresh either, so this comes first.
+        if account.is_oauth() && !["anthropic", "openai-codex", copilot::PROVIDER, xai::PROVIDER].contains(&account.provider.as_str()) {
+            return Err(format!("{} accounts are no longer supported. Remove this account with /logout.", account.provider));
+        }
         let account = self.fresh(account.clone())?;
         let http = models_agent();
         let request = match (&account.secret, account.provider.as_str()) {
@@ -108,7 +112,6 @@ impl Client {
                 }
                 return fetch_models(request, copilot::parse_models);
             }
-            (Secret::OAuth(tokens), google::ANTIGRAVITY) => return google::models(&google::ANTIGRAVITY_APP, tokens),
             (Secret::OAuth(tokens), xai::PROVIDER) => {
                 return fetch_models(http.get(format!("{}/models", self.xai_base)).header("authorization", format!("Bearer {}", tokens.access)), xai::parse_models);
             }
