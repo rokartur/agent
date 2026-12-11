@@ -98,6 +98,8 @@ pub struct ThreadView {
     cost: Option<f64>,
     /// The image the lightbox shows, and whether at its own size rather than fit to the window.
     lightbox: Option<(Arc<Image>, bool)>,
+    /// The HTML row whose mini player was closed; a newer render brings it back.
+    mini_closed: Option<usize>,
     tool_calls: ToolCalls,
     find: Option<Find>,
     /// The session's folder is gone: the banner at the end offers another.
@@ -273,6 +275,7 @@ impl ThreadView {
             config: Vec::new(),
             cost: None,
             lightbox: None,
+            mini_closed: None,
             reading: None,
             tool_calls,
             find: None,
@@ -913,6 +916,44 @@ impl ThreadView {
         Some(rail)
     }
 
+    /// The newest HTML render, kept in a corner once its row scrolls above the view, so it stays in sight while the
+    /// thread scrolls. Its row is not drawn then, so the one page shows in one place.
+    fn render_mini_player(&self, cx: &mut Context<ThreadView>) -> Option<impl IntoElement + use<>> {
+        let (ix, frame) = self.rows.iter().enumerate().rev().find_map(|(ix, row)| match row {
+            Row::Html { frame, .. } => Some((ix, frame.clone())),
+            _ => None,
+        })?;
+        if ix >= self.scroller.read(cx).logical_scroll_top().item_ix || self.mini_closed == Some(ix) {
+            return None;
+        }
+        let theme = cx.theme();
+        let bar = h_flex()
+            .justify_end()
+            .gap_1()
+            .p_1()
+            .child(arc::icon_button("mini-player-back", Variant::Ghost, IconName::ArrowUp, "Scroll to the render").on_click(cx.listener(move |this, _, _, cx| {
+                this.scroller.update(cx, |scroller, cx| _ = scroller.scroll_to_item(ix, cx));
+            })))
+            .child(arc::icon_button("mini-player-close", Variant::Ghost, IconName::Close, "Close the mini player").on_click(cx.listener(move |this, _, _, cx| {
+                this.mini_closed = Some(ix);
+                cx.notify();
+            })));
+        let player = v_flex()
+            .id("mini-player")
+            .test_support()
+            .absolute()
+            .top_3()
+            .right_10()
+            .w(px(320.))
+            .h(px(240.))
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .shadow_lg();
+        Some(player.child(bar).child(div().flex_1().min_h_0().child(frame)))
+    }
+
     fn answer(&mut self, request: Value, answer: Value, cx: &mut Context<ThreadView>) {
         self.session.update(cx, |session, cx| session.answer(request, answer, cx));
     }
@@ -1461,6 +1502,7 @@ impl Render for ThreadView {
         let lightbox = self.lightbox.clone().map(|(image, actual)| self.render_lightbox(image, actual, window, cx));
         let find = self.render_find(cx);
         let minimap = self.render_minimap(cx);
+        let mini_player = self.render_mini_player(cx);
         let missing = self.missing.then(|| self.render_missing(cx));
         let setup = self.render_setup(cx);
         let subagents = self.render_activity_bar(cx);
@@ -1509,6 +1551,7 @@ impl Render for ThreadView {
             .children(setup)
             .children(subagents)
             .children(minimap)
+            .children(mini_player)
             .children(find)
             .children(ring)
             .children(lightbox)
@@ -2313,6 +2356,42 @@ mod tests {
             window.drag(at(0.1), at(0.5), cx);
             let middle = top(cx);
             assert!(upper < 100 && (150..250).contains(&middle), "{upper} then {middle}");
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn an_html_render_scrolled_above_the_view_stays_in_a_closable_mini_player(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-thread-mini-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut store = Store::open(&root).unwrap();
+        let meta = Session::new_meta("/", Vec::new());
+        let (mut log, _) = store.open_session(&meta.id).unwrap();
+        let html = Event::AgentHtml { uri: "ui://app".into(), html: "<p>app</p>".into() };
+        let after = (0..40).map(|i| if i % 2 == 0 { Event::User { text: format!("Prompt {i}"), attachments: Vec::new() } } else { Event::AgentText { text: format!("Step {i}") } });
+        let records: Vec<Record> = (0..).zip(std::iter::once(html).chain(after)).map(|(seq, event)| Record { seq, at: 0, event }).collect();
+        log.append(&records).unwrap();
+        store.save_session(meta.clone()).unwrap();
+        let mut view = None;
+        let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+            let session = cx.new(|cx| Session::open(Rc::new(RefCell::new(store)), meta, cx).unwrap());
+            let thread = cx.new(|cx| ThreadView::new(session, ToolCalls::All, window, cx));
+            view = Some(thread.clone());
+            gpui_kit::base::Root::new(thread, window, cx)
+        });
+        let view = view.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            view.update(cx, |view, cx| view.scroller.update(cx, |scroller, cx| _ = scroller.scroll_to_item(0, cx)));
+            window.render_frame(cx);
+            assert!(window.try_find("mini-player").is_none(), "the render is in view");
+            view.update(cx, |view, cx| view.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx)));
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("mini-player").is_some());
+            window.click("mini-player-close", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("mini-player").is_none());
         })
         .unwrap();
     }

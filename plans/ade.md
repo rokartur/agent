@@ -277,6 +277,8 @@ The binary is 2.4 times the macOS one: it links wgpu and naga, Wayland and X11 t
 
 RSS sits inside A's ranges except the crew's 144.0 MB, 2.7 MB over A's highest. Idle CPU right after a turn is up to 0.007 s per 60 s higher, most likely the local-server scan (not measured apart): a turn end starts the local-server scan, up to three `lsof` runs at 0, 2 and 6 s (10 to 85 ms each, in the child), and the idle window opens at the turn end. A window with no events runs no scan, so its idle CPU does not change.
 
+M14 state: built. Local pages load from `adefile://localhost/<path>`, not `file://`: wry drops a `window.ipc` message from a page whose URL `http::Uri` cannot parse, so design mode heard nothing from a `file:///` page. The scheme serves only the opened file's folder. The newest HTML render stays in a 320 by 240 corner player once its row scrolls above the view. Read aloud runs `say` (the same system voices) instead of `AVSpeechSynthesizer`, so no objc2 delegate is written. Not built: the MCP Apps host bridge. An app frame shows its HTML but cannot call tools: the agent, not ADE, holds the MCP connection, and ACP has no request that calls a tool for the client.
+
 ### Start and stream profiles, measured 2026-12-11
 
 `main` at 9a44d09, release, the Studio's own display, load 3 to 30 from other sessions' builds, so only the shares count.
@@ -736,7 +738,7 @@ Read from the component trees on 2026-12-07: T3 Code `apps/web/src/components`, 
 | Read-only bar for an archived thread or one on another machine | T3 `ReadOnlyComposerBar`, Paseo `archived-agent-callout` | Replaces the composer | M2 |
 | Header: title (rename in place), agent icon, branch, PR, panel toggles | T3 `ChatHeader` `PanelLayoutControls` | kit `toolbar` | M1 |
 | Empty states: no project, no thread, the new-thread hero with the project name | T3 `NoProjectsHero` `DraftHeroHeadline`, Paseo `welcome-screen` | One element per state | M2 |
-| Read aloud bar | T3 `ReadAloudBar` | `AVSpeechSynthesizer` through objc2, already in the graph | M14 |
+| Read aloud bar | T3 `ReadAloudBar` | `say`, the system voices with no new dependency | M14 |
 
 ### Composer
 
