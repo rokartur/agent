@@ -93,6 +93,7 @@ impl ForgePage {
         let filter_changed = cx.subscribe(&filter, |_, _, _: &gpui_kit::component::input::InputEvent, cx| cx.notify());
         cx.on_release(move |_, _| drop(filter_changed)).detach();
         let diff = cx.new(|cx| DiffState::new(Vec::new(), cx));
+        crate::highlight::highlight_diff(&diff, cx);
         let mut page = ForgePage {
             session,
             dir,

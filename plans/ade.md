@@ -240,6 +240,7 @@ Probe: a command-line binary that links one part at a time; the cost is the diff
 | kit `speech` with its mic button in the composer, measured on `ade` itself (13,197,136 to 13,314,672 bytes) | 0.11 MB |
 | kit `syntect` with bat's full set of 199 syntaxes, which the feature hardwires, measured on `ade` itself (13,480,368 to 14,653,392 bytes) | 1.12 MB |
 | `syntect 5.3` with a reduced set of 29 syntaxes from 18 Sublime packages (a 123 KB dump), one parse from `main`, measured on `ade` itself (to 13,811,200 bytes) | 0.32 MB |
+| `syntect 5.3` as shipped in M11 (#375): bat's set from `two-face` with all but 32 syntaxes emptied at build time (a 313 KB dump), highlighting the diff, measured on `ade` itself (19,025,008 to 19,520,992 bytes, 2026-12-11) | 0.47 MB |
 | kit editor (`Editor` on an `EditorState` with `language("rust")`) in the window, no highlighter, measured on `ade` itself (to 13,513,520 bytes); `Input` already links most of it | 0.03 MB |
 | `wry 0.58` child webview (system WKWebView) in the window, measured on `ade` itself (to 13,581,888 bytes); the kit has no `webview` feature at 0.13.0 | 0.10 MB |
 | `rusqlite 0.43.0`, bundled SQLite, one in-memory query, measured on `ade` itself (to 14,566,256 bytes) | 1.04 MB |

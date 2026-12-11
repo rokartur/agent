@@ -12,6 +12,72 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{}/Info.plist", env!("CARGO_MANIFEST_DIR"));
         dock_icon();
     }
+    syntaxes();
+}
+
+/// The syntaxes the diff and the editor highlight: 0.47 MB of binary against 1.12 MB for bat's whole set (plans/ade.md,
+/// "The parts added to the window").
+const SYNTAXES: [&str; 32] = [
+    "Plain Text",
+    "Rust",
+    "TypeScript",
+    "TypeScriptReact",
+    "JavaScript",
+    "JSON",
+    "TOML",
+    "YAML",
+    "Markdown",
+    "HTML",
+    "CSS",
+    "SCSS",
+    "Bourne Again Shell (bash)",
+    "Shell-Unix-Generic",
+    "commands-builtin-shell-bash",
+    "Python",
+    "Go",
+    "C",
+    "C++",
+    "Swift",
+    "Java",
+    "Kotlin",
+    "Ruby",
+    "SQL",
+    "Diff",
+    "Makefile",
+    "Dockerfile",
+    "Lua",
+    "Zig",
+    "XML",
+    "Git Commit",
+    "Git Common",
+];
+
+/// Writes `syntaxes.packdump` to OUT_DIR: bat's set from `two-face` with every syntax outside `SYNTAXES` emptied.
+/// Emptied, not removed: the set is already linked, so a syntax keeps its place and each context its name for the
+/// references between syntaxes (Markdown's code fences) to stay valid.
+fn syntaxes() {
+    let out = std::path::Path::new(&std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("syntaxes.packdump");
+    let full = two_face::syntax::extra_newlines().into_builder();
+    let mut reduced = syntect::parsing::SyntaxSetBuilder::new();
+    let mut kept = Vec::new();
+    for syntax in full.syntaxes() {
+        let mut syntax = syntax.clone();
+        if SYNTAXES.contains(&syntax.name.as_str()) {
+            kept.push(syntax.name.clone());
+        } else {
+            syntax.name.clear();
+            syntax.file_extensions.clear();
+            syntax.first_line_match = None;
+            syntax.variables.clear();
+            // `build` numbers a syntax's contexts in name order, so numbered names keep each reference's index.
+            let count = syntax.contexts.len();
+            syntax.contexts = (0..count).map(|ix| (format!("{ix:05}"), syntect::parsing::syntax_definition::Context::new(false))).collect();
+        }
+        reduced.add(syntax);
+    }
+    let missing: Vec<_> = SYNTAXES.iter().filter(|name| !kept.iter().any(|kept| kept == *name)).collect();
+    assert!(missing.is_empty(), "two-face has no syntax {missing:?}; it has {:?}", full.syntaxes().iter().map(|syntax| &syntax.name).collect::<Vec<_>>());
+    syntect::dumps::dump_to_file(&reduced.build(), out).expect("OUT_DIR is writable");
 }
 
 /// The bare binary's Dock icon: the AppIcon.icns bundle.sh puts in Agent.app. Skipped where only the Command Line

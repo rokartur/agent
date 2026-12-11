@@ -13,6 +13,7 @@ crc32fast = "1"
 base64 = "0.23"
 async-channel = "2"
 portable-pty = "0.9"
+syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
 # Pinned by revision: crates.io 0.2.2 pins a Ghostty commit that needs Zig 0.15.2; this one builds with Zig 0.17.1.
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "89a9fb1ff115026ec3c0c52953f9fe8ba520b96c", default-features = false }
 
@@ -31,6 +32,10 @@ windows-registry = "0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13", default-features = false, features = ["settings", "async-io"] }
+
+[build-dependencies]
+syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
 
 [dev-dependencies]
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fast", "component", "assets", "test-support"] }

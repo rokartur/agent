@@ -3,6 +3,7 @@ mod agents;
 mod event;
 mod fake;
 mod forge;
+mod highlight;
 mod keys;
 mod link;
 mod notify;

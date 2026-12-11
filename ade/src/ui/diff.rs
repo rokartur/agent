@@ -146,6 +146,7 @@ impl EventEmitter<DiffPaneEvent> for DiffPane {}
 impl DiffPane {
     pub fn new(session: Entity<Session>, root: PathBuf, window: &mut Window, cx: &mut Context<DiffPane>) -> DiffPane {
         let state = cx.new(|cx| DiffState::new(Vec::new(), cx).with_context_lines(Some(CONTEXT)));
+        crate::highlight::highlight_diff(&state, cx);
         let message = cx.new(|cx| InputState::new(window, cx).placeholder("Commit message"));
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find in diff"));
         let found = cx.subscribe(&find, |this: &mut DiffPane, _, event: &InputEvent, cx| match event {
