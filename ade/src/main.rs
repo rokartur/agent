@@ -4427,6 +4427,8 @@ exit 1
 
     #[gpui_kit::test]
     fn the_tab_commands_step_through_the_panel_tabs_and_back_to_the_recent_one(cx: &mut TestAppContext) {
+        // The Files tab starts a native watcher whose thread wakes the executor; without parking the test scheduler panics.
+        cx.executor().allow_parking();
         let (_, ade, window) = open_ade("ade-m7-tabs", cx);
         let tab_after = |action: Box<dyn gpui_kit::Action>, cx: &mut TestAppContext| {
             cx.update_window(window, |_, window, cx| {
