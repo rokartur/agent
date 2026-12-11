@@ -24,6 +24,13 @@ pub enum Event {
         #[serde(default)]
         data: String,
     },
+    /// An HTML document to show inline, such as an MCP App's frame.
+    AgentHtml {
+        #[serde(default)]
+        uri: String,
+        #[serde(default)]
+        html: String,
+    },
     Thought {
         #[serde(default)]
         text: String,
@@ -361,6 +368,15 @@ pub struct ConfigOption {
     /// Built from the agent's session modes, so it is set with `session/set_mode`.
     #[serde(default)]
     pub via_mode: bool,
+}
+
+/// An embedded HTML resource content block as an `AgentHtml`; MCP Apps send `text/html;profile=mcp-app`.
+pub fn html_resource(block: &Value) -> Option<Event> {
+    let resource = &block["resource"];
+    if block["type"] != "resource" || !resource["mimeType"].as_str().is_some_and(|mime| mime.starts_with("text/html")) {
+        return None;
+    }
+    Some(Event::AgentHtml { uri: resource["uri"].as_str().unwrap_or_default().into(), html: resource["text"].as_str()?.into() })
 }
 
 /// `options` with the mode picker on `mode`, after the agent switched its own mode.

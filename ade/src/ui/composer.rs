@@ -2,7 +2,7 @@
 //! the pickers and the context meter.
 
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
@@ -714,6 +714,61 @@ impl Composer {
         attached
     }
 
+    /// Attach files, or a snap shot of a window on screen; the windows are listed each time the menu opens.
+    fn render_attach(&self, cx: &mut Context<Composer>) -> impl IntoElement + use<> {
+        let composer = cx.entity().downgrade();
+        arc::icon_button("attach", Variant::Ghost, IconName::Plus, t!("composer.attach").to_string()).rounded_full().dropdown_menu(move |menu, _, _| {
+            let picker = composer.clone();
+            let mut menu = menu.item(PopupMenuItem::new(t!("composer.attach_files").to_string()).on_click(move |_, _, cx| {
+                let _ = picker.update(cx, |composer, cx| composer.pick_files(cx));
+            }));
+            let shown = crate::snap::windows();
+            if !shown.is_empty() {
+                menu = menu.separator().label(t!("composer.snap_window").to_string());
+            }
+            for target in shown {
+                let composer = composer.clone();
+                menu = menu.item(PopupMenuItem::new(target.label()).on_click(move |_, window, cx| {
+                    let _ = composer.update(cx, |composer, cx| composer.snap(target.clone(), window, cx));
+                }));
+            }
+            menu
+        })
+    }
+
+    /// Attaches the picture and the text of `target`, taken off the UI thread.
+    fn snap(&mut self, target: crate::snap::Window, window: &mut Window, cx: &mut Context<Composer>) {
+        let dir = self.session.read(cx).blobs();
+        let stem = format!("snap-{}", crate::store::now_ms());
+        let taken = cx.background_spawn(async move { crate::snap::take(&target, &dir, &stem) });
+        cx.spawn_in(window, async move |this, cx| {
+            let taken = taken.await;
+            let _ = this.update_in(cx, |this, window, cx| match taken {
+                Ok(paths) => this.attach(&paths, cx),
+                Err(error) => window.push_notification(Notification::error(error), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Opens the drawing dialog on the attached image `path`; its drawn copy takes the image's place.
+    fn annotate(&mut self, path: String, window: &mut Window, cx: &mut Context<Composer>) {
+        let out = self.session.read(cx).blobs().join(format!("annotated-{}.png", crate::store::now_ms()));
+        let composer = cx.entity().downgrade();
+        let replaced = path.clone();
+        let opened = crate::ui::annotate::open(Path::new(&path), out, window, cx, move |drawn, _, cx| {
+            let _ = composer.update(cx, |composer, cx| {
+                if let Some(slot) = composer.attachments.iter_mut().find(|attached| **attached == replaced) {
+                    *slot = drawn.to_string_lossy().into_owned();
+                    cx.notify();
+                }
+            });
+        });
+        if let Err(error) = opened {
+            window.push_notification(Notification::error(error), cx);
+        }
+    }
+
     fn pick_files(&mut self, cx: &mut Context<Composer>) {
         let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(t!("composer.attach").to_string().into()) });
         cx.spawn(async move |this, cx| {
@@ -1003,6 +1058,12 @@ impl Render for Composer {
         let attachments = h_flex().gap_1p5().flex_wrap().px_4().pt_3().children(self.attachments.iter().enumerate().map(|(ix, path)| {
             let name = std::path::Path::new(path).file_name().unwrap_or_default().to_string_lossy().into_owned();
             let thumbnail = image_mime(path).map(|_| img(PathBuf::from(path)).size(px(20.)).rounded(px(10.)).object_fit(ObjectFit::Cover));
+            let annotate = thumbnail.is_some().then(|| {
+                let path = path.clone();
+                arc::icon_button(("annotate-attachment", ix), Variant::Ghost, IconName::Frame, t!("composer.draw_on", name = name.as_str()).to_string())
+                    .rounded_full()
+                    .on_click(cx.listener(move |this, _, window, cx| this.annotate(path.clone(), window, cx)))
+            });
             let remove = arc::icon_button(("remove-attachment", ix), Variant::Ghost, IconName::Close, format!("Remove {name}")).rounded_full();
             h_flex()
                 .border_1()
@@ -1016,6 +1077,7 @@ impl Render for Composer {
                 .text_color(theme.muted_foreground)
                 .children(thumbnail)
                 .child(name)
+                .children(annotate)
                 .child(remove.on_click(cx.listener(move |this, _, _, cx| {
                     this.attachments.remove(ix);
                     cx.notify();
@@ -1103,7 +1165,7 @@ impl Render for Composer {
             .px(inset)
             .pb(inset)
             .child(measure)
-            .child(arc::icon_button("attach", Variant::Ghost, IconName::Plus, t!("composer.attach_files").to_string()).rounded_full().on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))))
+            .child(self.render_attach(cx))
             .child(div().flex_1())
             .when(!narrow, |this| this.child(inside))
             .child(SpeechButton::new(&self.speech).rounded_full().size(CONTROL_SMALL))

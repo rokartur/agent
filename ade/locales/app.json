@@ -71,6 +71,8 @@
   "composer.ask_anything": { "en": "Ask anything", "pl": "Zapytaj o cokolwiek" },
   "composer.attach": { "en": "Attach", "pl": "Załącz" },
   "composer.attach_files": { "en": "Attach files", "pl": "Załącz pliki" },
+  "composer.snap_window": { "en": "Snap shot of a window", "pl": "Zrzut okna" },
+  "composer.draw_on": { "en": "Draw on %{name}", "pl": "Rysuj na %{name}" },
   "composer.send_now": { "en": "Send now", "pl": "Wyślij teraz" },
   "composer.remove_queued": { "en": "Remove from the queue", "pl": "Usuń z kolejki" },
   "composer.send_earlier": { "en": "Send earlier", "pl": "Wyślij wcześniej" },

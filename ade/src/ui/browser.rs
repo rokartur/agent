@@ -137,6 +137,41 @@ fn sweep(window: &mut Window, cx: &mut App) {
     }
 }
 
+/// An HTML render in the thread. Its page is made the first time the row is drawn, so a thread that never shows one
+/// makes none.
+pub struct HtmlFrame {
+    html: String,
+    events: async_channel::Sender<PageEvent>,
+    page: Option<Result<Entity<WebView>, String>>,
+}
+
+impl HtmlFrame {
+    /// A frame whose title and messages have no reader: its events go to a closed channel.
+    pub fn new(html: String) -> HtmlFrame {
+        HtmlFrame::with_events(html, async_channel::bounded(1).0)
+    }
+
+    pub fn with_events(html: String, events: async_channel::Sender<PageEvent>) -> HtmlFrame {
+        HtmlFrame { html, events, page: None }
+    }
+
+    #[cfg(test)]
+    pub fn opened(&self) -> bool {
+        self.page.is_some()
+    }
+}
+
+impl Render for HtmlFrame {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<HtmlFrame>) -> impl IntoElement {
+        let page = self.page.get_or_insert_with(|| new_page(wry::WebViewBuilder::new().with_html(&self.html), self.events.clone(), window, cx));
+        let body = match page {
+            Ok(page) => page.clone().into_any_element(),
+            Err(error) => div().p_3().text_color(cx.theme().muted_foreground).child(error.clone()).into_any_element(),
+        };
+        div().size_full().rounded(cx.theme().radius).overflow_hidden().border_1().border_color(cx.theme().border).child(body)
+    }
+}
+
 /// What the tab's body shows.
 #[derive(Clone, PartialEq, Debug)]
 enum Body {

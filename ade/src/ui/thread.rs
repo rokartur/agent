@@ -28,6 +28,7 @@ use crate::event::{ConfigOption, Event, PermissionOption, PlanEntry, SUBAGENT, T
 use crate::session::{Appended, SETUP_LINES, Session, SetupOutput};
 use crate::store::{ToolCalls, now_ms};
 use crate::ui::arc::{self, CONTROL_SMALL, TEXT, Tone, Variant};
+use crate::ui::browser::HtmlFrame;
 use crate::ui::composer::column;
 
 /// How many lines of a tool call's output its detail shows: the last ones.
@@ -191,6 +192,10 @@ pub enum Row {
     Footer {
         footer: Entity<TurnFooter>,
     },
+    Html {
+        frame: Entity<HtmlFrame>,
+        source: String,
+    },
 }
 
 /// The find bar: its query, each match as its row and its byte range in the row's find text, and the one shown.
@@ -278,7 +283,14 @@ impl ThreadView {
         for (seq, at, event) in records {
             let shows = matches!(
                 event,
-                Event::User { .. } | Event::AgentText { .. } | Event::AgentImage { .. } | Event::ToolCall { .. } | Event::Permission { .. } | Event::Question { .. } | Event::Error { .. }
+                Event::User { .. }
+                    | Event::AgentText { .. }
+                    | Event::AgentImage { .. }
+                    | Event::AgentHtml { .. }
+                    | Event::ToolCall { .. }
+                    | Event::Permission { .. }
+                    | Event::Question { .. }
+                    | Event::Error { .. }
             );
             if !marked && shows && seen.is_some_and(|seen| seq > seen) {
                 marked = true;
@@ -291,8 +303,21 @@ impl ThreadView {
         view
     }
 
-    /// Adds `event` to the rows. `live` text is revealed at a steady pace; stored text shows at once.
+    /// Adds `event` to the rows, then a row for each HTML resource in a tool call's content.
     fn apply(&mut self, at: u64, event: Event, live: bool, cx: &mut Context<ThreadView>) {
+        let content = match &event {
+            Event::ToolCall { content, .. } | Event::ToolUpdate { content: Some(content), .. } => content.as_slice(),
+            _ => &[],
+        };
+        let frames: Vec<Event> = content.iter().filter_map(|item| crate::event::html_resource(&item["content"])).collect();
+        self.apply_one(at, event, live, cx);
+        for frame in frames {
+            self.apply_one(at, frame, live, cx);
+        }
+    }
+
+    /// `live` text is revealed at a steady pace; stored text shows at once.
+    fn apply_one(&mut self, at: u64, event: Event, live: bool, cx: &mut Context<ThreadView>) {
         let tail = self.tail(cx);
         let last = tail.checked_sub(1);
         match event {
@@ -316,6 +341,14 @@ impl ThreadView {
                 let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()) else { return };
                 let Some(format) = ImageFormat::from_mime_type(&mime) else { return };
                 self.push(Row::Image { image: Arc::new(Image::from_bytes(format, bytes)) }, cx);
+            }
+            // A tool call's update repeats its content, and with it the frame.
+            Event::AgentHtml { html, .. } => {
+                if self.rows.iter().any(|row| matches!(row, Row::Html { source, .. } if *source == html)) {
+                    return;
+                }
+                let frame = cx.new(|_| HtmlFrame::new(html.clone()));
+                self.push(Row::Html { frame, source: html }, cx);
             }
             Event::ToolCall { id, title, kind, status, input, content, parent, .. } => {
                 let call = Call { id, title, kind, status, input, content, output: None, open: false };
@@ -750,7 +783,7 @@ impl ThreadView {
             Row::Report { source, .. } | Row::Gate { source, .. } => source.clone(),
             Row::Plan { entries } => entries.iter().map(|entry| entry.content.as_str()).collect::<Vec<_>>().join("\n"),
             Row::Permission { title, .. } => title.to_string(),
-            Row::Question { .. } | Row::Image { .. } | Row::Footer { .. } | Row::LinkRequest { .. } => String::new(),
+            Row::Question { .. } | Row::Image { .. } | Row::Footer { .. } | Row::LinkRequest { .. } | Row::Html { .. } => String::new(),
         }
     }
 
@@ -987,6 +1020,7 @@ impl ThreadView {
                     .into_any_element()
             }
             Row::Tools { calls, open } => self.render_tools(entity, ix, calls, *open, window, cx),
+            Row::Html { frame, .. } => div().w_full().h(px(360.)).child(frame.clone()).into_any_element(),
             Row::Report { session, title, markdown, .. } => {
                 let id = session.clone();
                 let open =
@@ -1916,6 +1950,44 @@ mod tests {
         let picked = |id: &str| json!({"outcome": {"outcome": "selected", "optionId": id}});
         assert_eq!(answer_label(&picked("acceptForSession"), &options), "Allow this command for the session");
         assert_eq!(answer_label(&picked("allow_once"), &options), "allow once");
+    }
+
+    #[gpui_kit::test]
+    fn an_html_render_shows_as_a_frame_row_opened_when_drawn_and_a_thread_without_one_has_none(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let html = |text: &str| json!({"type": "resource", "resource": {"uri": "ui://app", "mimeType": "text/html;profile=mcp-app", "text": text}});
+        let updates = [
+            json!({"sessionUpdate": "agent_message_chunk", "content": html("<p>chunk</p>")}),
+            json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "app", "status": "in_progress", "content": [{"type": "content", "content": html("<p>app</p>")}]}),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "content": [{"type": "content", "content": html("<p>app</p>")}]}),
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "resource", "resource": {"uri": "file:///a.txt", "mimeType": "text/plain", "text": "a"}}}),
+        ];
+        let threads = [("html", updates.as_slice()), ("plain", &updates[3..])].map(|(name, updates)| {
+            let root = std::env::temp_dir().join(format!("ade-thread-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let mut store = Store::open(&root).unwrap();
+            let meta = Session::new_meta("/", Vec::new());
+            let (mut log, _) = store.open_session(&meta.id).unwrap();
+            let records: Vec<Record> = (0..).zip(updates.iter().filter_map(crate::agents::acp::event)).map(|(seq, event)| Record { seq, at: 0, event }).collect();
+            log.append(&records).unwrap();
+            store.save_session(meta.clone()).unwrap();
+            let mut view = None;
+            let window = cx.open_window(size(px(800.), px(900.)), |window, cx| {
+                let session = cx.new(|cx| Session::open(Rc::new(RefCell::new(store)), meta, cx).unwrap());
+                let thread = cx.new(|cx| ThreadView::new(session, ToolCalls::All, window, cx));
+                view = Some(thread.clone());
+                gpui_kit::base::Root::new(thread, window, cx)
+            });
+            cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+            view.unwrap()
+        });
+        cx.update(|cx| {
+            let frames = |view: &gpui_kit::Entity<ThreadView>| -> Vec<(String, bool)> {
+                view.read(cx).rows.iter().filter_map(|row| if let Row::Html { frame, source } = row { Some((source.clone(), frame.read(cx).opened())) } else { None }).collect()
+            };
+            assert_eq!(frames(&threads[0]), [("<p>chunk</p>".to_string(), true), ("<p>app</p>".to_string(), true)], "the update repeats the call's frame, shown once");
+            assert!(frames(&threads[1]).is_empty());
+        });
     }
 
     #[gpui_kit::test]

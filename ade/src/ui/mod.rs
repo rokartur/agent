@@ -1,4 +1,5 @@
 pub mod activity;
+pub mod annotate;
 pub mod arc;
 pub mod browser;
 pub mod composer;

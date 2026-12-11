@@ -231,6 +231,7 @@ pub fn event(update: &Value) -> Option<Event> {
     Some(match update["sessionUpdate"].as_str()? {
         "user_message_chunk" => Event::User { text: text(&content["text"]), attachments: Vec::new() },
         "agent_message_chunk" if content["type"] == "image" => Event::AgentImage { mime: text(&content["mimeType"]), data: text(&content["data"]) },
+        "agent_message_chunk" if content["type"] == "resource" => crate::event::html_resource(content)?,
         "agent_message_chunk" => Event::AgentText { text: text(&content["text"]) },
         "agent_thought_chunk" => Event::Thought { text: text(&content["text"]) },
         "tool_call" => Event::ToolCall {

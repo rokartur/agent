@@ -13,6 +13,7 @@ mod policy;
 mod ports;
 mod review;
 mod session;
+mod snap;
 mod store;
 mod terminal;
 mod turn;
