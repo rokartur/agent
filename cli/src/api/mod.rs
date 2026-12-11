@@ -742,16 +742,20 @@ impl Client {
             (provider, Secret::ApiKey(_)) => return Err(ApiError::fatal(format!("{provider} accounts need /login, not an API key."))),
             (provider, Secret::OAuth(_)) => return Err(ApiError::fatal(format!("{provider} accounts need an API key, not /login."))),
         };
+        // Other Messages servers and the headroom proxy may not read a compressed body.
+        let gzip = account.provider == "anthropic" && custom.is_none() && headroom.is_none() && self.anthropic_base == ANTHROPIC_API;
         let hint = headroom.map(|url| format!(" Is `headroom proxy` running on {url}?")).unwrap_or_default();
-        Ok(Outgoing { call, body, parser, hint })
+        Ok(Outgoing { call, body, parser, hint, gzip })
     }
 
     fn try_send(&self, account: &Account, request: &Value, abort: &AtomicBool, on_delta: &mut dyn FnMut(Delta)) -> Result<Reply, ApiError> {
         if account.provider == antigravity::PROVIDER {
             return self.send_to_agy(request, abort, on_delta);
         }
-        let Outgoing { call, body, parser, hint } = self.outgoing(account, request)?;
-        let response = call.header("content-type", "application/json").send(body.to_string()).map_err(|e| ApiError::retryable(format!("Request failed: {e}.{hint}")))?;
+        let Outgoing { call, body, parser, hint, gzip } = self.outgoing(account, request)?;
+        let call = call.header("content-type", "application/json");
+        let sent = if gzip { call.header("content-encoding", "gzip").send(gzipped(body.to_string().as_bytes())) } else { call.send(body.to_string()) };
+        let response = sent.map_err(|e| ApiError::retryable(format!("Request failed: {e}.{hint}")))?;
         let status = response.status().as_u16();
         let mut reader = watched_body(response.into_body().into_reader(), abort, STREAM_IDLE);
         if status != 200 {
@@ -1042,6 +1046,14 @@ struct Outgoing {
     parser: Parser,
     /// Appended to a connection error.
     hint: String,
+    /// The body goes out gzipped, as Claude Code's does.
+    gzip: bool,
+}
+
+fn gzipped(bytes: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut encoder, bytes).expect("writing to a Vec cannot fail");
+    encoder.finish().expect("writing to a Vec cannot fail")
 }
 
 /// The request without Google's signed thoughts, which other providers reject or cannot use.

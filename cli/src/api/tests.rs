@@ -432,7 +432,8 @@ fn each_provider_gets_its_endpoint_and_parser() {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let home = std::env::temp_dir().join(format!("agent-outgoing-{}", std::process::id()));
-    let client = Client::new(&home).unwrap();
+    let mut client = Client::new(&home).unwrap();
+    client.anthropic_base = ANTHROPIC_API.into();
     let custom = |name: &str, api| CustomProvider { name: name.into(), base_url: "http://x".into(), api_key_env: String::new(), api, models: Vec::new() };
     client.state.lock().unwrap().custom_providers = vec![custom("own-anthropic", CustomApi::Anthropic), custom("own-openai", CustomApi::OpenAi)];
     let request = json!({"model": "m", "max_tokens": 10, "messages": [{"role": "user", "content": "hi"}]});
@@ -449,8 +450,19 @@ fn each_provider_gets_its_endpoint_and_parser() {
     for (provider, secret, parser, marker) in rows {
         let outgoing = client.outgoing(&Account { provider: provider.into(), name: "n".into(), secret }, &request).map_err(|e| e.message).unwrap();
         assert_eq!((provider, &outgoing.parser, outgoing.body.get(marker).is_some()), (provider, &parser, true), "{}", outgoing.body);
+        assert_eq!((provider, outgoing.gzip), (provider, provider == "anthropic"));
     }
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_gzipped_body_decodes_to_the_same_json() {
+    let body = json!({"messages": [{"role": "user", "content": "hi ".repeat(1000)}]}).to_string();
+    let compressed = gzipped(body.as_bytes());
+    let mut decoded = String::new();
+    std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&compressed[..]), &mut decoded).unwrap();
+    assert!(compressed.len() < body.len() / 10, "{} of {}", compressed.len(), body.len());
+    assert_eq!(decoded, body);
 }
 
 #[test]

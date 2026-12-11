@@ -13,6 +13,7 @@ name = "agent"
 version = "0.1.125"
 dependencies = [
  "crossterm",
+ "flate2",
  "libc",
  "pulldown-cmark",
  "ring",
