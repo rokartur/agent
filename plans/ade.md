@@ -277,6 +277,18 @@ The binary is 2.4 times the macOS one: it links wgpu and naga, Wayland and X11 t
 
 RSS sits inside A's ranges except the crew's 144.0 MB, 2.7 MB over A's highest. Idle CPU right after a turn is up to 0.007 s per 60 s higher, most likely the local-server scan (not measured apart): a turn end starts the local-server scan, up to three `lsof` runs at 0, 2 and 6 s (10 to 85 ms each, in the child), and the idle window opens at the turn end. A window with no events runs no scan, so its idle CPU does not change.
 
+### Start and stream profiles, measured 2026-12-11
+
+`main` at 9a44d09, release, the Studio's own display, load 3 to 30 from other sessions' builds, so only the shares count.
+
+`--bench-start`, 11 runs with timestamps from `proc_pidinfo` at each step: 233 to 265 ms after the first run. Process start to `main` 11 to 18 ms; `gpui_kit::application()` 47 to 66 ms; the dock icon, `term::init` and the kit's `init` 17 ms; `open_window` to the build closure 41 to 43 ms; `Ade::new` 4 to 6 ms; first render to the next frame tick 93 to 112 ms. Time Profiler, 3 runs, main thread on CPU about 135 ms per start: `MacKeyboardLayout::new` 10 ms and the power observers 9 ms in gpui's platform, the `NSWindow` and the Metal renderer 37 ms, the first frame 20 ms (glyphs 5 ms, SVG icons 3 ms), the dock icon 13 ms. The dock icon is set only for a bare `target/*/ade`, so the bench pays it and the bundle does not. ADE's own code is about 25 ms of a start; the rest is gpui, AppKit and the wait for the first frame tick, which the 175 ms budget does not leave room for.
+
+`--bench-streams`, Time Profiler: main thread 3,011 samples, frames 60%. Per streamed batch the sidebar's row observer took 3.1%: `Session::status` scanned every record for an open decision gate, twice per batch with `doing`, so the cost grew with the session. The gate is now folded into `Turn`; after the change the observer took 1.5%, all of it the `stat` of `folder_missing`. The observer now checks the folder only when the status, title or current step changes: `folder_missing` fell from 52 of 3,539 samples to 6 of 2,803. Other shares: the sidebar renders and lays out every frame for its spinners (12%), the composer and title bar are laid out every frame (4% each), `Log::append` writes on the main thread (4.6%).
+
+Tried and dropped: the kit's spinner swapped for an SVG with `with_timed_transformation`, so the scene turns it without rendering the sidebar. It does stop the sidebar renders (a test proved it), but the stream bench measured 12.24 G cycles and 350 MB peak RSS against 8.25 G and 125 MB for `main` in the same hour; the RSS rose 200 MB late in the stream and fell back over the idle phase. Cause in gpui-fast 0.1.22 not found. Also dropped: each row's spinner as a view the sidebar owns. The sidebar is no longer notified (a test proved it), but gpui-fast marks the views around a notified view dirty, so `render<Sidebar>` stayed at 54 samples against 52.
+
+A/B of `main` against the gate, the folder check and the spinner views together, 6 rounds of A B and B A at a load of 4 to 22: stream cycles 8.60 against 8.73 G (6.60 to 10.14 and 7.22 to 9.73), stream CPU 3.55 against 3.26 s, p95 7.86 against 7.72 ms, peak RSS 129.4 against 131.1 MB. The ranges overlap: at that load the bench does not resolve a gain of this size, and it shows no regression.
+
 ### The parts added to the window
 
 Probe: a command-line binary that links one part at a time; the cost is the difference to the empty binary (0.289 MB). Source in `~/.cache/ade-probe2`.
