@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -42,6 +42,8 @@ pub struct Anchors {
 struct Snapshot {
     lines: Vec<String>,
     anchors: Vec<Anchor>,
+    /// Lines changed on disk that no read has shown since, and the line after each unshown deletion.
+    unseen: HashSet<Anchor>,
 }
 
 /// Four ASCII letters kept inline: a long session holds one per line of every file it read.
@@ -131,8 +133,10 @@ impl Anchors {
     }
 
     /// Records `lines` as the content of `path`. Lines a line diff matches to the old content keep their anchors.
-    fn sync(&mut self, path: &Path, lines: Vec<String>) -> Result<Vec<Hunk>, String> {
-        let old = self.files.remove(path).unwrap_or_default();
+    /// Unless `shown`, the changes join `unseen`; the first sync of a file has no changes.
+    fn sync(&mut self, path: &Path, lines: Vec<String>, shown: bool) -> Result<Vec<Hunk>, String> {
+        let mut old = self.files.remove(path).unwrap_or_default();
+        let mark = !shown && !old.anchors.is_empty();
         let mut pairs = matching_lines(&old.lines, &lines);
         let added = lines.len() - pairs.len();
         if let Err(e) = self.anchors_left(path, added) {
@@ -140,6 +144,7 @@ impl Anchors {
             return Err(e);
         }
         pairs.push((old.lines.len(), lines.len()));
+        let mut unseen = std::mem::take(&mut old.unseen);
         let owner = Arc::from(path);
         let mut anchors = Vec::with_capacity(lines.len());
         let mut hunks = Vec::new();
@@ -149,11 +154,19 @@ impl Anchors {
                 let mut removed = Vec::new();
                 for i in old_at..old_match {
                     self.owner.remove(&old.anchors[i]);
+                    unseen.remove(&old.anchors[i]);
                     removed.push((old.anchors[i], old.lines[i].clone()));
                 }
                 hunks.push(Hunk { start: new_at, removed, added: new_match - new_at });
                 for _ in new_at..new_match {
-                    anchors.push(self.mint(&owner));
+                    let anchor = self.mint(&owner);
+                    if mark {
+                        unseen.insert(anchor);
+                    }
+                    anchors.push(anchor);
+                }
+                if mark && new_match == new_at && new_match < lines.len() {
+                    unseen.insert(old.anchors[old_match]);
                 }
             }
             if new_match < lines.len() {
@@ -161,7 +174,7 @@ impl Anchors {
             }
             (old_at, new_at) = (old_match + 1, new_match + 1);
         }
-        self.files.insert(path.to_path_buf(), Snapshot { lines, anchors });
+        self.files.insert(path.to_path_buf(), Snapshot { lines, anchors, unseen });
         Ok(hunks)
     }
 
@@ -184,7 +197,7 @@ impl Anchors {
         if text.lines.len() > max_lines {
             return Err(format!("{} has more than {max_lines} lines.", path.display()));
         }
-        self.sync(path, text.lines)?;
+        self.sync(path, text.lines, false)?;
         Ok(())
     }
 
@@ -204,7 +217,7 @@ impl Anchors {
         let path = existing_file(cwd, str_arg(input, "file_path")?)?;
         let text = self.load(&path)?;
         let empty = text.is_empty();
-        self.sync(&path, text.lines)?;
+        self.sync(&path, text.lines, false)?;
         let snapshot = &self.files[&path];
         if empty {
             return Ok(format!("{}│\n[File is empty. Use replace to insert content.]", snapshot.anchors[0]));
@@ -236,7 +249,7 @@ impl Anchors {
     /// A failed file reports its error under its header so the other files still arrive.
     /// A top-level `offset` or `limit` applies to every entry that does not set its own.
     fn read_many(&mut self, cwd: &Path, paths: &[Value], offset: &Value, limit: &Value) -> Result<String, String> {
-        let mut out = Vec::new();
+        let (mut out, mut read) = (Vec::new(), Vec::new());
         for entry in paths {
             let (path, offset, limit) = match entry {
                 Value::String(path) => (path.as_str(), offset, limit),
@@ -249,13 +262,24 @@ impl Anchors {
             let limit = if limit.is_null() { &json!(MAX_LINES) } else { limit };
             let body = self.read(cwd, &json!({"file_path": path, "offset": offset, "limit": limit})).unwrap_or_else(|e| e);
             out.push(format!("== {path}\n{body}"));
+            read.extend(existing_file(cwd, path));
         }
-        Ok(crate::tools::truncate_head(out.join("\n\n"), "read"))
+        let joined = out.join("\n\n");
+        let shown = crate::tools::truncate_head(joined.clone(), "read");
+        // shortcut: a cut read marks every line of its files unseen, not only the cut ones; track the cut if it refuses too often.
+        if shown != joined {
+            for path in &read {
+                if let Some(snapshot) = self.files.get_mut(path) {
+                    snapshot.unseen.extend(snapshot.anchors.iter().copied());
+                }
+            }
+        }
+        Ok(shown)
     }
 
     /// Serves `path` from `start`, cut at `limit`, MAX_LINES or MAX_BYTES, with a hint to continue.
-    fn rows(&self, path: &Path, start: usize, limit: Option<usize>) -> String {
-        let snapshot = &self.files[path];
+    fn rows(&mut self, path: &Path, start: usize, limit: Option<usize>) -> String {
+        let snapshot = self.files.get_mut(path).unwrap();
         let total = snapshot.lines.len();
         let end = limit.map_or(total, |limit| start.saturating_add(limit).min(total));
         let mut out = String::new();
@@ -278,6 +302,9 @@ impl Anchors {
             let last = &snapshot.anchors[shown - 1];
             out.push_str(&format!("\n\n[Showing lines {}-{shown} of {total}{size}. Use offset={last} to continue.]", start + 1));
         }
+        for anchor in &snapshot.anchors[start..shown] {
+            snapshot.unseen.remove(anchor);
+        }
         out
     }
 
@@ -285,7 +312,7 @@ impl Anchors {
         let from = str_arg(input, "remove_from")?;
         let to = str_arg(input, "remove_to")?;
         let text = str_arg(input, "text")?;
-        let (path, mut file, first, last) = self.resolve_range(from, to)?;
+        let (path, mut file, first, last) = self.resolve_range(from, to, true)?;
         let at_end = last + 1 == file.lines.len();
         file.lines.splice(first..=last, split_text(text));
         file.final_newline |= at_end && text.ends_with('\n');
@@ -295,7 +322,7 @@ impl Anchors {
     pub fn replace_match(&mut self, cwd: &Path, input: &Value) -> Result<String, String> {
         let (path, mut file, first, last) = match input["file_path"].as_str() {
             Some(path) => self.resolve_file(cwd, path)?,
-            None => self.resolve_range(str_arg(input, "replace_from")?, str_arg(input, "replace_to")?)?,
+            None => self.resolve_range(str_arg(input, "replace_from")?, str_arg(input, "replace_to")?, false)?,
         };
         let Some(edits) = input["edits"].as_array() else {
             replace_once(&mut file, first, last, input, &path)?;
@@ -315,7 +342,7 @@ impl Anchors {
         let anchor = str_arg(input, "anchor")?;
         let text = str_arg(input, "text")?;
         let after = direction_is_after(input)?;
-        let (path, mut file, index, _) = self.resolve_range(anchor, anchor)?;
+        let (path, mut file, index, _) = self.resolve_range(anchor, anchor, false)?;
         let lines = if text.is_empty() { vec![String::new()] } else { split_text(text) };
         let at = if after { index + 1 } else { index };
         let at_end = at == file.lines.len();
@@ -324,16 +351,22 @@ impl Anchors {
         self.commit(&path, file)
     }
 
-    /// Finds the file owning both anchors, re-reads it, and returns the line range they address.
-    fn resolve_range(&mut self, from: &str, to: &str) -> Result<(PathBuf, Text, usize, usize), String> {
+    /// Finds the file owning both anchors, re-reads it, and returns the line range they address. `whole` refuses a
+    /// range whose inner lines changed since read: ReplaceLines would drop them unseen.
+    fn resolve_range(&mut self, from: &str, to: &str, whole: bool) -> Result<(PathBuf, Text, usize, usize), String> {
         let path = self.owner_of(from)?;
         if self.owner_of(to)? != path {
             return Err(format!("[E_BAD_SHAPE] \"{from}\" and \"{to}\" belong to different files."));
         }
         let file = self.load(&path)?;
-        self.sync(&path, file.lines.clone())?;
+        self.sync(&path, file.lines.clone(), false)?;
         let (a, b) = (self.index_of(&path, from)?, self.index_of(&path, to)?);
-        Ok((path, file, a.min(b), a.max(b)))
+        let (a, b) = (a.min(b), a.max(b));
+        let snapshot = &self.files[&path];
+        if whole && snapshot.anchors[a + 1..=b].iter().any(|anchor| snapshot.unseen.contains(anchor)) {
+            return Err(format!("[E_STALE_ANCHOR] Lines between \"{from}\" and \"{to}\" changed since read. Call read() on {} for fresh anchors.", path.display()));
+        }
+        Ok((path, file, a, b))
     }
 
     pub fn owner_of(&self, anchor: &str) -> Result<PathBuf, String> {
@@ -370,7 +403,7 @@ impl Anchors {
     fn resolve_file(&mut self, cwd: &Path, path: &str) -> Result<(PathBuf, Text, usize, usize), String> {
         let path = existing_file(cwd, path)?;
         let file = self.load(&path)?;
-        self.sync(&path, file.lines.clone())?;
+        self.sync(&path, file.lines.clone(), false)?;
         let last = file.lines.len() - 1;
         Ok((path, file, 0, last))
     }
@@ -399,7 +432,7 @@ impl Anchors {
             None => replace_file(path, after.as_bytes())?,
         }
         let empty = written.is_empty();
-        let hunks = self.sync(path, written.lines)?;
+        let hunks = self.sync(path, written.lines, true)?;
         let snapshot = &self.files[path];
         if empty {
             return Ok(format!("File is empty. Use replace on {}│ to insert content.", snapshot.anchors[0]));
@@ -838,6 +871,26 @@ mod tests {
         anchors.replace_match(Path::new("/"), &json!({"replace_from": a[2], "replace_to": a[2], "old_string": "ee", "new_string": "EE"})).unwrap();
         anchors.insert(&json!({"anchor": a[0], "direction": "before", "text": "zero"})).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "zero\none\n2\nthrEE\n");
+    }
+
+    #[test]
+    fn replace_refuses_a_range_whose_inner_lines_changed() {
+        let path = temp_file("inner", "one\ntwo\nthree\nfour\n");
+        let mut anchors = Anchors::new("s");
+        let a = anchors_of(&anchors.read(Path::new("/"), &json!({"file_path": path})).unwrap());
+        std::fs::write(&path, "one\n2\nthree\nfour\n").unwrap();
+        let refuse = json!({"remove_from": a[0], "remove_to": a[2], "text": "x"});
+        assert!(anchors.replace(&refuse).unwrap_err().contains("changed since read"));
+        assert!(anchors.replace(&refuse).unwrap_err().contains("changed since read"));
+        anchors.read(Path::new("/"), &json!({"file_path": path, "offset": 4})).unwrap();
+        assert!(anchors.replace(&refuse).unwrap_err().contains("changed since read"), "a read of other lines does not show the change");
+        let a = anchors_of(&anchors.read(Path::new("/"), &json!({"file_path": path})).unwrap());
+        std::fs::write(&path, "one\n2\nthree\nnew\nfour\n").unwrap();
+        assert!(anchors.replace(&json!({"remove_from": a[2], "remove_to": a[3], "text": "x"})).unwrap_err().contains("changed since read"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\n2\nthree\nnew\nfour\n");
+        let a = anchors_of(&anchors.read(Path::new("/"), &json!({"file_path": path})).unwrap());
+        anchors.replace(&json!({"remove_from": a[2], "remove_to": a[4], "text": "x"})).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\n2\nx\n");
     }
 
     #[test]
