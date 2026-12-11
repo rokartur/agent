@@ -592,6 +592,9 @@ struct Scrollback {
 impl Scrollback {
     fn open(dir: &Path, id: &str) -> Scrollback {
         let _ = fs::create_dir_all(dir);
+        // Terminal output can hold secrets, and new files get the umask's 0644.
+        #[cfg(unix)]
+        let _ = fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700));
         let (log, old) = (dir.join(format!("{id}.log")), dir.join(format!("{id}.old")));
         let file = OpenOptions::new().create(true).append(true).open(&log).ok();
         let len = file.as_ref().and_then(|file| file.metadata().ok()).map_or(0, |metadata| metadata.len());
