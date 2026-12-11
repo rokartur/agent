@@ -208,6 +208,8 @@ pub struct Agent {
     pub cleared_through: Option<String>,
     /// When the last main-model reply came; the prompt cache expires `cache_ttl` after it.
     last_reply_at: Option<Instant>,
+    /// The `last_reply_at` that idle compaction already took (or a resume skipped), so it runs once per reply.
+    idle_compacted_for: Option<Instant>,
     pub pending_title: Option<JoinHandle<Result<String, String>>>,
     pub usage: Usage,
     pub turns: u64,
@@ -473,6 +475,7 @@ impl Agent {
             condense: settings.condense,
             cleared_through: None,
             last_reply_at: None,
+            idle_compacted_for: None,
             pending_title: None,
             usage: Usage::default(),
             turns: 0,

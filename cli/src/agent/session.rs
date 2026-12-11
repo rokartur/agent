@@ -203,6 +203,8 @@ impl Agent {
         self.history = saved.history;
         self.cleared_through = None;
         self.last_reply_at = saved.last_reply_ms.and_then(|ms| Instant::now().checked_sub(Duration::from_millis(now_ms().saturating_sub(ms))));
+        // A resumed session gets `cold_resume_notice` instead: compacting it unasked would hold up the user's first prompt.
+        self.idle_compacted_for = self.last_reply_at;
         crate::image::fit_history(&mut self.history.messages);
         *self.todos.lock().unwrap() = saved.todos;
         *self.goal.lock().unwrap() = saved.goal;

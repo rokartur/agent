@@ -9,7 +9,14 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
             agent.lsp.stop_idle();
             let command = match commands.recv_timeout(Duration::from_secs(60)) {
                 Ok(command) => command,
-                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Timeout) => {
+                    match agent.compact_idle() {
+                        Ok(Some(summary)) => _ = events.send(Msg::Agent(Event::Compacted { summary })),
+                        Ok(None) => {}
+                        Err(error) => _ = events.send(Msg::Agent(Event::Notice(format!("[compact] Compacting the idle session failed: {error}")))),
+                    }
+                    continue;
+                }
                 Err(RecvTimeoutError::Disconnected) => return,
             };
             let result = match command {
@@ -75,6 +82,9 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                             let path = agent.session.display_path();
                             let _ = events.send(Msg::Resumed { id: agent.session.id.clone(), path, messages, spent: agent.spent, notice: agent.session.fork_notice(), accounts });
                             let _ = events.send(Msg::Workspace(agent.extra_dirs.clone()));
+                            if let Some(notice) = agent.cold_resume_notice() {
+                                let _ = events.send(Msg::Agent(Event::Notice(format!("[session] {notice}"))));
+                            }
                             continue;
                         }
                         Err(error) => Err(error),

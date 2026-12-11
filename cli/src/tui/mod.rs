@@ -923,6 +923,9 @@ impl App {
         if let Some(notice) = agent.session.fork_notice() {
             app.system("session", notice);
         }
+        if let Some(notice) = agent.cold_resume_notice() {
+            app.system("session", notice);
+        }
         app
     }
 

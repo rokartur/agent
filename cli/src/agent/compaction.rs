@@ -42,6 +42,10 @@ pub(super) const SUMMARY_PREFIX: &str = "The conversation history before this po
 pub(super) const SUMMARY_SUFFIX: &str = "\n</summary>";
 const TOOL_RESULT_SUMMARY_CHARS: usize = 2000;
 const COMPACT_MAX_TOKENS: u64 = 128_000;
+/// As in Claude Code; past it the prompt cache is cold on either `cache_ttl`.
+const IDLE_COMPACT_AFTER: Duration = Duration::from_secs(60 * 60);
+/// Below this a cold re-read costs little, and a summary would drop detail for nothing.
+const COLD_CONTEXT_TOKENS: u64 = 100_000;
 
 impl Agent {
     /// Moves the cut of cleared tool results when `condense::advance` lets it, and returns the edit that clears through it.
@@ -50,12 +54,36 @@ impl Agent {
             return None;
         }
         let clearable = condense::clearable(messages);
-        let ttl = Duration::from_secs(if self.cache_ttl == "1h" { 3600 } else { 300 });
-        let cache_cold = self.last_reply_at.is_none_or(|at| at.elapsed() >= ttl);
+        let cache_cold = self.cache_cold();
         // A move drops the thinking after it (`drop_block`), so it waits while a tool call's reasoning is still in use.
         let call_open = messages.last().is_some_and(|last| last["content"].as_array().is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "tool_result")));
         self.cleared_through = condense::advance(self.cleared_through.as_deref(), &clearable, cache_cold && !call_open);
         condense::edits(self.cleared_through.as_deref(), &clearable)
+    }
+
+    fn cache_cold(&self) -> bool {
+        let ttl = Duration::from_secs(if self.cache_ttl == "1h" { 3600 } else { 300 });
+        self.last_reply_at.is_none_or(|at| at.elapsed() >= ttl)
+    }
+
+    /// Compacts a large session idle past `IDLE_COMPACT_AFTER`, once per reply, so the next prompt re-reads a summary
+    /// instead of the whole history.
+    pub fn compact_idle(&mut self) -> Result<Option<String>, String> {
+        let Some(at) = self.last_reply_at.filter(|at| at.elapsed() >= IDLE_COMPACT_AFTER) else { return Ok(None) };
+        if !self.auto_compact || self.idle_compacted_for == Some(at) || self.last_context_tokens < COLD_CONTEXT_TOKENS {
+            return Ok(None);
+        }
+        self.idle_compacted_for = Some(at);
+        self.compact(None)
+    }
+
+    /// Warns when a resumed session's next prompt re-reads a large history the prompt cache no longer holds.
+    pub fn cold_resume_notice(&self) -> Option<String> {
+        if !self.cache_cold() || self.last_context_tokens < COLD_CONTEXT_TOKENS {
+            return None;
+        }
+        let tokens = self.last_context_tokens / 1000;
+        Some(format!("The prompt cache of this session expired: the next prompt re-reads about {tokens}k tokens at full price. /compact first to send a summary instead."))
     }
 
     /// Summarizes everything before a recent assistant message and keeps the rest verbatim, like pi.

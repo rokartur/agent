@@ -326,6 +326,35 @@ fn a_request_that_clears_records_the_cut_in_its_usage_entry() {
 }
 
 #[test]
+fn idle_compaction_takes_a_large_session_an_hour_after_its_reply_and_never_a_resumed_one() {
+    let home = std::env::temp_dir().join(format!("agent-idle-compact-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), false, &home, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    let ago = |minutes: u64| Instant::now().checked_sub(Duration::from_secs(minutes * 60));
+    let took = |agent: &mut Agent, minutes, tokens, auto| {
+        (agent.last_reply_at, agent.last_context_tokens, agent.auto_compact, agent.idle_compacted_for) = (ago(minutes), tokens, auto, None);
+        agent.compact_idle().unwrap();
+        agent.idle_compacted_for.is_some()
+    };
+    let cases = [took(&mut agent, 59, 200_000, true), took(&mut agent, 61, 99_999, true), took(&mut agent, 61, 200_000, false), took(&mut agent, 61, 200_000, true)];
+
+    agent.load(Saved { last_reply_ms: Some(now_ms() - 2 * 3600 * 1000), ..Saved::default() });
+    let resumed_skipped = agent.idle_compacted_for == agent.last_reply_at && agent.last_reply_at.is_some();
+    agent.last_context_tokens = 200_000;
+    let cold = agent.cold_resume_notice();
+    agent.last_reply_at = ago(1);
+    let warm = agent.cold_resume_notice();
+    std::fs::remove_dir_all(&home).ok();
+
+    assert_eq!(cases, [false, false, false, true]);
+    assert!(resumed_skipped);
+    assert!(cold.is_some_and(|notice| notice.contains("about 200k tokens")));
+    assert_eq!(warm, None);
+}
+
+#[test]
 fn a_live_session_and_its_resume_hold_the_same_history() {
     let home = std::env::temp_dir().join(format!("agent-live-resume-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
