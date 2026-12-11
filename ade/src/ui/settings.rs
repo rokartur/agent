@@ -101,7 +101,7 @@ impl SettingsPage {
     }
 
     fn layers(&self) -> Vec<Layer> {
-        let Layers { project, user } = self.store.borrow().layers(self.project.as_deref().unwrap_or_default());
+        let Layers { project, user, .. } = self.store.borrow().layers(self.project.as_deref().unwrap_or_default());
         let mut layers = match self.scope() {
             Some(_) => vec![("this project", project), ("settings.json", user), ("agent.json", self.repo.clone())],
             None => vec![("settings.json", user)],
@@ -218,7 +218,9 @@ impl SettingsPage {
                 SettingItem::new(title, SettingField::input(shown, typed).on_reset(dirty, reset))
             }
         };
-        item.id(SharedString::from(format!("setting-{pointer}"))).keywords([pointer.clone()]).description(marker(&pointer, layers))
+        let path: Vec<&str> = key.path.iter().map(String::as_str).collect();
+        let marked = if self.store.borrow().locked(&path) { format!("Locked by {}", crate::policy::PATH) } else { marker(&pointer, layers) };
+        item.id(SharedString::from(format!("setting-{pointer}"))).keywords([pointer.clone()]).description(marked)
     }
 
     /// One recorder per command; `keybindings.json` belongs to the device, so the page shows only at device scope.

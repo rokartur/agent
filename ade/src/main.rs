@@ -8,6 +8,7 @@ mod keys;
 mod link;
 mod notify;
 mod placement;
+mod policy;
 mod review;
 mod session;
 mod store;

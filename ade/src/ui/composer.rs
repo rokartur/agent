@@ -298,7 +298,7 @@ impl Composer {
     /// the installed agent's version against the running one.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Composer>) {
         let session = self.session.read(cx);
-        let config = session.config.clone();
+        let config = session.offered();
         let (command, cwd, prompted) = (crate::session::command_of(&session.meta), session.meta.cwd.clone(), session.prompted());
         let open = session.needs_you().cloned();
         let running = session.agent_version.clone();

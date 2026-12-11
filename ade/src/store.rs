@@ -538,13 +538,15 @@ pub struct Layers {
     pub project: Value,
     /// `settings.json`.
     pub user: Value,
+    /// The settings `policy.json` locks, over every other layer.
+    pub policy: Value,
 }
 
 impl Layers {
     /// The settings in effect for the repo at `repo`; a broken `agent.json` is an error.
     pub fn over(&self, repo: &Path) -> Result<Settings, String> {
         let file = repo_file(repo)?;
-        resolve(&[&self.project, &self.user, &file]).map_err(|error| format!("{}: {error}", repo.join("agent.json").display()))
+        resolve(&[&self.policy, &self.project, &self.user, &file]).map_err(|error| format!("{}: {error}", repo.join("agent.json").display()))
     }
 }
 
@@ -614,6 +616,7 @@ pub struct Store {
     /// The peer card listing the threads, `~/.agents/peers/<pid>.json`, and the socket that takes their messages.
     peer_card: Option<(PathBuf, PathBuf)>,
     schedules: Vec<crate::wake::Schedule>,
+    pub policy: crate::policy::Policy,
 }
 
 impl Store {
@@ -643,6 +646,7 @@ impl Store {
             write_json(&path, &user)?;
         }
         let schedules = crate::wake::load(root)?;
+        let policy = crate::policy::read(Path::new(crate::policy::PATH))?;
         Ok(Store {
             root: root.to_path_buf(),
             user,
@@ -657,6 +661,7 @@ impl Store {
             caffeinate: None,
             peer_card: None,
             schedules,
+            policy,
         })
     }
 
@@ -668,7 +673,7 @@ impl Store {
     /// The settings in effect for `project`, or for the device when None. A broken `agent.json` or project override
     /// is reported once and left out, so one bad layer does not stop the window.
     pub fn settings(&self, project: Option<&str>) -> Settings {
-        let Some(project) = project else { return resolve(&[&self.user]).expect("settings.json was checked when written") };
+        let Some(project) = project else { return resolve(&[&self.policy.settings, &self.user]).expect("settings.json and policy.json were checked when read") };
         let mut layers = self.layers(project);
         if let Err(error) = resolve(&[&layers.project]) {
             self.report(format!("The settings of project {project}: {error}"));
@@ -676,7 +681,7 @@ impl Store {
         }
         layers.over(Path::new(project)).unwrap_or_else(|error| {
             self.report(error);
-            resolve(&[&layers.project, &layers.user]).expect("each layer was checked")
+            resolve(&[&layers.policy, &layers.project, &layers.user]).expect("each layer was checked")
         })
     }
 
@@ -693,7 +698,7 @@ impl Store {
 
     pub fn layers(&self, project: &str) -> Layers {
         let override_ = self.project(project).map(|project| project.settings).unwrap_or_default();
-        Layers { project: override_, user: self.user.clone() }
+        Layers { project: override_, user: self.user.clone(), policy: self.policy.settings.clone() }
     }
 
     /// Writes each key `change` makes differ from the settings in effect for `project`: into the project's override
@@ -727,6 +732,9 @@ impl Store {
     /// Sets the key at `path` in one layer, the project's override or `settings.json` when `project` is None; None
     /// removes it, so the layers under it show through.
     pub fn set_key(&mut self, project: Option<&str>, path: &[&str], value: Option<Value>) -> Result<(), String> {
+        if self.locked(path) {
+            return Err(format!("{} locks {}.", crate::policy::PATH, path.join(".")));
+        }
         let Some(project) = project else {
             let mut user = self.user.clone();
             set_at(&mut user, path, value);
@@ -735,6 +743,15 @@ impl Store {
         let mut record = self.project(project).unwrap_or(Project { path: project.to_string(), ..Project::default() });
         set_at(&mut record.settings, path, value);
         self.save_project(record)
+    }
+
+    /// `policy.json` sets the key at `path` or an object above it.
+    pub fn locked(&self, path: &[&str]) -> bool {
+        let mut pointer = String::new();
+        path.iter().any(|key| {
+            pointer.push_str(&format!("/{key}"));
+            self.policy.settings.pointer(&pointer).is_some_and(|value| !value.is_null())
+        })
     }
 
     fn save_user(&mut self, user: Value) -> Result<(), String> {
@@ -1268,6 +1285,20 @@ mod tests {
         assert_eq!(store.project(&path).unwrap().settings, serde_json::json!({"hibernate_minutes": 5}));
         let written: Value = serde_json::from_slice(&fs::read(store.root.join("settings.json")).unwrap()).unwrap();
         assert_eq!(written, serde_json::json!({"enter_sends": false}));
+    }
+
+    #[test]
+    fn a_key_the_policy_sets_wins_over_every_layer_and_cannot_be_written() {
+        let dir = temp_dir("ade-m15-policy-lock");
+        let project = dir.join("repo");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join("agent.json"), r#"{"keep_awake": true}"#).unwrap();
+        let mut store = Store::open(&dir.join("app")).unwrap();
+        store.set_key(None, &["keep_awake"], Some(Value::Bool(true))).unwrap();
+        store.policy.settings = serde_json::json!({"keep_awake": false});
+        assert!(!store.settings(None).keep_awake);
+        assert!(!store.settings(Some(&project.to_string_lossy())).keep_awake);
+        assert!(store.set_key(None, &["keep_awake"], None).is_err(), "a locked key is not written");
     }
 
     #[test]

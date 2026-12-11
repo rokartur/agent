@@ -1172,7 +1172,7 @@ pub mod tests {
     fn a_projects_branch_prefix_override_names_the_new_branch_over_agent_json() {
         let repo = repo("override-prefix");
         project(&repo, serde_json::json!({"worktree": {"branchPrefix": "repo/"}}));
-        let layers = Layers { project: serde_json::json!({"worktree": {"branchPrefix": "mine/"}}), user: Value::Null };
+        let layers = Layers { project: serde_json::json!({"worktree": {"branchPrefix": "mine/"}}), user: Value::Null, ..Layers::default() };
         let worktree = create(&Creation::new(&repo, &repo.parent().unwrap().join("s1"), "s1", "main"), &app_root(&repo), &layers, None, &mut |_| {}).unwrap();
         assert_eq!(worktree.branch, "mine/s1");
     }
@@ -1571,7 +1571,7 @@ pub mod tests {
     fn the_cleanup_question_names_where_the_script_came_from() {
         let repo = repo("ade-m3-cleanup-source");
         let root = app_root(&repo);
-        let layers = Layers { project: Value::Null, user: serde_json::json!({"scripts": {"cleanup": "true"}}) };
+        let layers = Layers { project: Value::Null, user: serde_json::json!({"scripts": {"cleanup": "true"}}), ..Layers::default() };
         assert_eq!(to_ask(&root, &repo, &layers, Script::Cleanup).unwrap().unwrap().file, "ADE settings");
         project(&repo, serde_json::json!({"scripts": {"cleanup": "true"}}));
         assert_eq!(to_ask(&root, &repo, &Layers::default(), Script::Cleanup).unwrap().unwrap().file, "agent.json");

@@ -222,6 +222,10 @@ impl Session {
                 session.meta.account = own.account;
             }
             session.wanted_mode = Some(own.mode).filter(|mode| !mode.is_empty());
+            let policy = session.store.borrow().policy.max_mode.clone();
+            if let Some(mode) = session.wanted_mode.as_deref().filter(|mode| !policy.is_empty() && !event::mode_within(mode, &policy)) {
+                session.refused = Some(format!("{} caps the permission mode at {policy}; this agent's settings start it in {mode}.", crate::policy::PATH));
+            }
         }
         // ADR 0006: a session server that runs on without the window shows what it did meanwhile.
         if agents::attaches(&command_of(&session.meta)) && agents::attach::serving(&command_of(&session.meta), &session.meta.agent_session) {
@@ -244,6 +248,21 @@ impl Session {
 
     pub fn working(&self) -> bool {
         self.turn.open
+    }
+
+    /// The loosest mode the session may run in, the tighter of its parent's and the policy's; empty for none.
+    pub fn max_mode(&self) -> String {
+        crate::policy::tighter(&self.meta.max_mode, &self.store.borrow().policy.max_mode)
+    }
+
+    /// The agent's options with the modes past `max_mode` left out, which the pickers offer.
+    pub fn offered(&self) -> Vec<ConfigOption> {
+        let max = self.max_mode();
+        let mut options = self.config.clone();
+        for option in options.iter_mut().filter(|option| option.category == "mode" && !max.is_empty()) {
+            option.choices.retain(|choice| choice.value == option.current || event::mode_within(&choice.value, &max));
+        }
+        options
     }
 
     /// The permission mode the agent runs in, empty when it has no mode picker.
@@ -878,8 +897,10 @@ impl Session {
         if let Some(mode) = wanted {
             return self.set_option(&option.id, mode, cx);
         }
-        if !self.meta.max_mode.is_empty() && !event::mode_within(&option.current, &self.meta.max_mode) {
-            self.set_option(&option.id, self.meta.max_mode.clone(), cx);
+        let max = self.max_mode();
+        if !max.is_empty() && !event::mode_within(&option.current, &max) {
+            let within = option.choices.iter().find(|choice| choice.value == max).or_else(|| option.choices.iter().find(|choice| event::mode_within(&choice.value, &max)));
+            self.set_option(&option.id, within.map_or(max, |choice| choice.value.clone()), cx);
         }
     }
 
@@ -1194,8 +1215,9 @@ impl Session {
         if option.current == value {
             return;
         }
-        if option.category == "mode" && !self.meta.max_mode.is_empty() && !event::mode_within(&value, &self.meta.max_mode) {
-            let text = format!("A child session cannot run in {value}: its parent runs in {}.", self.meta.max_mode);
+        let max = self.max_mode();
+        if option.category == "mode" && !max.is_empty() && !event::mode_within(&value, &max) {
+            let text = format!("This session cannot run in {value}: its parent or {} limits it to {max}.", crate::policy::PATH);
             return self.push(vec![Event::Notice { text }], cx);
         }
         let events = self.events.clone();
@@ -1634,6 +1656,28 @@ mod tests {
             store.borrow_mut().save_session(meta).unwrap();
         }
         assert!(parent.read_with(cx, |parent, _| parent.child_meta("/p", Vec::new(), "ask")).is_err(), "at most {MAX_CHILDREN} children");
+    }
+
+    #[gpui_kit::test]
+    fn a_policy_that_caps_the_mode_at_ask_hides_full_access_and_fails_a_start_in_it(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        let (store, _) = dumping_store("policy");
+        store.borrow_mut().policy.max_mode = "ask".into();
+        let modes = ["ask", "auto", "full-access"].map(|value| event::Choice { value: value.into(), name: value.into(), description: String::new() }).to_vec();
+        let config = Event::Config { options: vec![ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: "ask".into(), choices: modes, via_mode: true }] };
+        let free = cx.new(|cx| Session::open(store.clone(), Session::new_meta("/p", vec!["/nonexistent/agent".into()]), cx).unwrap());
+        free.update(cx, |session, cx| session.push(vec![config], cx));
+        let offered = free.read_with(cx, |session, _| session.offered()[0].choices.iter().map(|choice| choice.value.clone()).collect::<Vec<_>>());
+        assert_eq!(offered, ["ask"], "full access is not offered");
+        free.update(cx, |session, cx| session.set_option("mode", "full-access".into(), cx));
+        assert_eq!(free.read_with(cx, |session, _| session.mode().to_string()), "ask");
+
+        store.borrow_mut().change_settings(None, |settings| settings.agents.get_mut("Claude Code").unwrap().mode = "full-access".into()).unwrap();
+        let meta = Session::new_meta(&std::env::temp_dir().to_string_lossy(), vec!["claude-agent-acp".into()]);
+        let session = cx.new(|cx| Session::open(store.clone(), meta, cx).unwrap());
+        session.update(cx, |session, cx| session.send("hello".into(), Vec::new(), cx));
+        wait_until(cx, &session, |session| session.records.iter().any(|record| matches!(&record.event, Event::Error { text } if text.contains(crate::policy::PATH))));
+        assert!(cx.update(|cx| session.read(cx).agent.is_none()), "the agent never started");
     }
 
     #[gpui_kit::test]
