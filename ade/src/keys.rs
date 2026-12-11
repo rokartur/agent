@@ -14,7 +14,7 @@ use crate::ui::thread::{FindInThread, ScrollDown, ScrollToBottom, ScrollToTop, S
 use crate::{
     CloseOtherTabs, CloseTab, FocusNextPane, FocusPreviousPane, GoBack, GoForward, NewSession, NextTab, OpenSettings, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PopOutTab,
     PreviousRecentTab, PreviousTab, Quit, ReviewChanges, ShowActivity, ShowFiles, ShowHistory, ShowIssues, ShowPullRequests, ShowSchedules, ShowUsage, SideChat, SplitDown, SplitRight, TogglePanel,
-    ToggleSidebar,
+    ToggleSidebar, Triage,
 };
 
 /// Under the app's root, `~/.agents/app`.
@@ -54,6 +54,7 @@ pub const COMMANDS: &[Command] = &[
     Command { title: "Show issues", key: None, context: None, action: || Box::new(ShowIssues) },
     Command { title: "Show schedules", key: None, context: None, action: || Box::new(ShowSchedules) },
     Command { title: "Show usage", key: None, context: None, action: || Box::new(ShowUsage) },
+    Command { title: "Triage an ADE problem from its log", key: None, context: None, action: || Box::new(Triage) },
     Command { title: "Import Claude Code or Codex history", key: None, context: None, action: || Box::new(ShowHistory) },
     Command { title: "Back to the previous session", key: Some("cmd-["), context: None, action: || Box::new(GoBack) },
     Command { title: "Forward to the next session", key: Some("cmd-]"), context: None, action: || Box::new(GoForward) },

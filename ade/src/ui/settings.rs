@@ -27,6 +27,8 @@ pub enum SettingsEvent {
         command: Vec<String>,
         env: Vec<(String, String)>,
     },
+    /// Start a session that reads ADE's log and says what went wrong.
+    Triage,
 }
 
 /// Keys with a page of their own instead of a generated one.
@@ -67,6 +69,8 @@ pub struct SettingsPage {
     /// The command whose shortcut the next key press sets.
     recording: Option<&'static str>,
     error: Option<SharedString>,
+    /// The end of ADE's log, read when the page opens.
+    log_tail: String,
     _intercept: Subscription,
 }
 
@@ -76,6 +80,7 @@ impl SettingsPage {
         let error = repo.as_ref().and_then(|repo| repo.as_ref().err()).map(|error| error.clone().into());
         let defaults = serde_json::to_value(Settings::default()).expect("Settings serialize");
         let bindings = keys::read(&store.borrow().root);
+        let log_tail = crate::diagnostics::tail(&crate::diagnostics::log_path(&store.borrow().root), 40);
         let page = cx.weak_entity();
         let intercept = cx.intercept_keystrokes(move |event, _, cx| {
             let _ = page.update(cx, |page, cx| page.recorded(&event.keystroke, cx));
@@ -91,6 +96,7 @@ impl SettingsPage {
             bindings,
             recording: None,
             error,
+            log_tail,
             _intercept: intercept,
         }
     }
@@ -404,6 +410,33 @@ impl SettingsPage {
         }
     }
 
+    /// The version, the log file with its last lines, the policy in effect, and the button that starts a triage session.
+    fn diagnostics(&self, cx: &Context<SettingsPage>) -> SettingPage {
+        let log = crate::diagnostics::log_path(&self.store.borrow().root);
+        let max_mode = self.store.borrow().policy.max_mode.clone();
+        let policy = if max_mode.is_empty() { "No mode limit".to_string() } else { format!("Sessions run in {max_mode} at most") };
+        let about =
+            SettingItem::new("Version", SettingField::render(|_, _, _| div().text_size(TEXT).child(format!("{} on {} {}", crate::update::CURRENT, std::env::consts::OS, std::env::consts::ARCH))));
+        let policy = SettingItem::new("Policy", SettingField::render(move |_, _, _| div().text_size(TEXT).child(policy.clone()))).description(crate::policy::PATH);
+        let page = cx.entity().downgrade();
+        let actions = SettingItem::new(
+            "Log file",
+            SettingField::render(move |_, _, _| {
+                let (page, log) = (page.clone(), log.clone());
+                h_flex().gap_1().child(arc::button("open-log", Variant::Secondary, "Open").on_click(move |_, _, cx| cx.open_with_system(&log))).child(
+                    arc::button("triage", Variant::Primary, "Triage").on_click(move |_, _, cx| {
+                        let _ = page.update(cx, |_, cx| cx.emit(SettingsEvent::Triage));
+                    }),
+                )
+            }),
+        )
+        .description(format!("{}. Triage starts a session that reads it and explains what went wrong.", crate::diagnostics::log_path(&self.store.borrow().root).display()));
+        let tail = if self.log_tail.is_empty() { "The log is empty.".to_string() } else { self.log_tail.clone() };
+        let lines =
+            SettingItem::render(move |_, _, cx| div().w_full().text_xs().font_family(cx.theme().mono_font_family.clone()).text_color(cx.theme().muted_foreground).child(tail.clone())).id("log-tail");
+        SettingPage::new("Diagnostics").group(SettingGroup::new().items([about, policy, actions])).group(SettingGroup::new().title("Last lines of the log").item(lines))
+    }
+
     /// The variables every agent gets, at the page's scope: a project's win over the device's.
     fn variables(&self, layers: &Rc<Vec<Layer>>, cx: &Context<SettingsPage>) -> SettingPage {
         let key = Key { path: vec!["env".to_string()], default: json!({}), choices: Vec::new() };
@@ -617,6 +650,7 @@ impl Render for SettingsPage {
         if self.scope().is_none() {
             panel = panel.page(self.agents(&layers, cx)).page(self.shortcuts(cx));
         }
+        panel = panel.page(self.diagnostics(cx));
         let notice = match self.scope() {
             Some(project) => format!("Saved for {} only. These win over settings.json and the repo's agent.json.", name_of(project)),
             None => "Saved in settings.json on this device. A project's own settings win over these.".to_string(),

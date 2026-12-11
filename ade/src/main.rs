@@ -1,5 +1,6 @@
 mod a11y;
 mod agents;
+mod diagnostics;
 mod event;
 mod fake;
 mod forge;
@@ -97,6 +98,7 @@ actions!(
         ShowSchedules,
         ShowUsage,
         ShowHistory,
+        Triage,
         PopOutTab,
         ShowFiles,
         SideChat,
@@ -922,6 +924,17 @@ impl Ade {
         self.new_in(meta.project(), meta.command.clone(), window, cx);
     }
 
+    /// A scratch session on the shown session's agent, asked to find what went wrong in ADE's log.
+    fn triage(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        let command = self.session.read(cx).meta.command.clone();
+        let prompt = diagnostics::triage_prompt(&diagnostics::log_path(&self.store.borrow().root));
+        self.new_scratch(command, window, cx);
+        self.session.update(cx, |session, cx| {
+            session.meta.title = "Triage ADE".into();
+            session.send(prompt, Vec::new(), cx);
+        });
+    }
+
     /// A session in a new folder under the scratch root, outside any project, listed with the other scratch sessions.
     fn new_scratch(&mut self, command: Vec<String>, window: &mut Window, cx: &mut Context<Ade>) {
         let scratch = workspace::scratch_root(&self.store.borrow().root).to_string_lossy().into_owned();
@@ -1148,6 +1161,7 @@ impl Ade {
                 cx.notify();
             }
             SettingsEvent::Run { name, command, env } => this.terminals.update(cx, |terminals, cx| terminals.run(name, command.clone(), env, window, cx)),
+            SettingsEvent::Triage => this.triage(window, cx),
         });
         self.close_pages();
         self.settings_page = Some((page, events));
@@ -2083,6 +2097,7 @@ impl Render for Ade {
             .on_action(cx.listener(|this, _: &ShowSchedules, window, cx| this.open_schedules(window, cx)))
             .on_action(cx.listener(|this, _: &ShowUsage, window, cx| this.open_usage(window, cx)))
             .on_action(cx.listener(|this, _: &ShowHistory, window, cx| this.open_history(window, cx)))
+            .on_action(cx.listener(|this, _: &Triage, window, cx| this.triage(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &FocusNextPane, window, cx| this.focus_pane(1, window, cx)))
             .on_action(cx.listener(|this, _: &FocusPreviousPane, window, cx| this.focus_pane(-1, window, cx)))
@@ -2426,6 +2441,13 @@ fn main() {
     // A scratch folder is in no repository, even when the store sits inside one, such as a dotfiles checkout of ~/.agents.
     // Safe: as for PATH above, no other thread has started. Children inherit it: the agent and the terminal see no repo either.
     unsafe { std::env::set_var("GIT_CEILING_DIRECTORIES", workspace::git_ceiling(&root)) };
+    // After the last set_var: the log's reader is the process's second thread.
+    if bench.is_none() {
+        let log = diagnostics::log_path(&root);
+        if let Err(error) = std::fs::create_dir_all(&root).map_err(|error| error.to_string()).and_then(|_| diagnostics::capture(&log)) {
+            eprintln!("ade: no log file: {error}");
+        }
+    }
     let mut store = match Store::open(&root) {
         Ok(store) => store,
         Err(error) => {
@@ -2848,7 +2870,7 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AppContext as _, ExternalPaths, FileDropEvent, Focusable as _, PlatformInput, TestAppContext, point, px, size};
 
-    use super::Ade;
+    use super::{Ade, diagnostics};
     use crate::event::Event;
     use crate::session::Session;
     use crate::store::{Section, Store};
@@ -3524,6 +3546,25 @@ mod tests {
             gpui_kit::base::Root::new(view, window, cx)
         });
         (store, ade.unwrap(), window.into())
+    }
+
+    #[gpui_kit::test]
+    fn triage_starts_a_session_whose_prompt_names_the_log_file(cx: &mut TestAppContext) {
+        let (store, ade, window) = open_ade("triage", cx);
+        let log = diagnostics::log_path(&store.borrow().root).display().to_string();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            ade.update(cx, |ade, cx| ade.triage(window, cx));
+            window.render_frame(cx);
+            let ade = ade.read(cx);
+            assert_eq!(ade.sessions.len(), 2);
+            let prompt = ade.session.read(cx).records.iter().find_map(|record| match &record.event {
+                Event::User { text, .. } => Some(text.clone()),
+                _ => None,
+            });
+            assert!(prompt.is_some_and(|prompt| prompt.contains(&log)), "the triage prompt names {log}");
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
