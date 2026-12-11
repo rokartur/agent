@@ -1,22 +1,26 @@
-//! The Files tab of the right panel: every file of the session's folder, tracked or not ignored, as a tree; a click
-//! opens the file in the app the system picks for it, or shows it in its folder when opening would run it.
+//! The Files tab of the right panel: every file of the session's folder, tracked or not ignored, as a tree colored by
+//! its git status and kept live by a watcher while the tab shows (mechanic 14). A click opens the file in the app the
+//! system picks for it, or shows it in its folder when opening would run it; files dropped on the tree are copied in.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::list::ListItem;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use notify::Watcher as _;
 
 use crate::session::Session;
 use crate::ui::arc::{self, TEXT, Tone, Variant};
 use crate::workspace;
 
 /// Folders are tree items too; their id ends in `/` so a file and a folder of one name never share one.
-pub fn file_tree(paths: &[String], expanded: bool) -> Vec<TreeItem> {
+pub fn file_tree(paths: &[String], expanded: &dyn Fn(&str) -> bool) -> Vec<TreeItem> {
     #[derive(Default)]
     struct Folder {
         folders: BTreeMap<String, Folder>,
@@ -32,11 +36,11 @@ pub fn file_tree(paths: &[String], expanded: bool) -> Vec<TreeItem> {
         }
         folder.files.push(file.to_string());
     }
-    fn items(folder: Folder, prefix: &str, expanded: bool) -> Vec<TreeItem> {
+    fn items(folder: Folder, prefix: &str, expanded: &dyn Fn(&str) -> bool) -> Vec<TreeItem> {
         let mut list = Vec::new();
         for (name, inner) in folder.folders {
             let path = format!("{prefix}{name}/");
-            list.push(TreeItem::new(path.clone(), name).expanded(expanded).children(items(inner, &path, expanded)));
+            list.push(TreeItem::new(path.clone(), name).expanded(expanded(&path)).children(items(inner, &path, expanded)));
         }
         let mut files = folder.files;
         files.sort();
@@ -87,36 +91,217 @@ fn opener(file: &Path) -> std::process::Command {
     command
 }
 
+/// A burst of writes (a build, a checkout) becomes one listing.
+const SETTLE: Duration = Duration::from_millis(150);
+/// The canary's event must come within this, or the folder is polled instead.
+const CANARY_WAIT: Duration = Duration::from_secs(2);
+const POLL: Duration = Duration::from_secs(3);
+/// Written into the folder once the watcher starts, to prove it delivers, and removed when its event comes.
+const CANARY: &str = ".ade-watch-canary";
+
+/// A file's state in `git status`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Change {
+    Added,
+    Modified,
+    Deleted,
+    Untracked,
+    Conflicted,
+}
+
+impl Change {
+    fn from_xy(x: u8, y: u8) -> Change {
+        match (x, y) {
+            (b'?', _) => Change::Untracked,
+            (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D') => Change::Conflicted,
+            (b'D', _) | (_, b'D') => Change::Deleted,
+            (b'A', _) => Change::Added,
+            _ => Change::Modified,
+        }
+    }
+
+    fn letter(self) -> &'static str {
+        match self {
+            Change::Added => "A",
+            Change::Modified => "M",
+            Change::Deleted => "D",
+            Change::Untracked => "U",
+            Change::Conflicted => "!",
+        }
+    }
+
+    fn color(self, cx: &App) -> Hsla {
+        let theme = cx.theme();
+        match self {
+            Change::Added | Change::Untracked => theme.success,
+            Change::Modified => theme.warning,
+            Change::Deleted | Change::Conflicted => theme.danger,
+        }
+    }
+}
+
+/// What one read of the folder found.
+pub struct Listing {
+    pub paths: Vec<String>,
+    pub changes: HashMap<String, Change>,
+    /// Ignored files and folders (`target/`), whose writes the watcher skips.
+    ignored: Vec<String>,
+}
+
 pub struct FilesView {
     session: Entity<Session>,
     tree: Entity<TreeState>,
     reading: bool,
+    /// A change came while reading: read again when done.
+    pending: bool,
     error: Option<SharedString>,
+    changes: HashMap<String, Change>,
+    ignored: Vec<String>,
+    watcher: Option<notify::RecommendedWatcher>,
+    /// The canary's event came, so the native watcher delivers.
+    proven: bool,
+    _canary: Option<Task<()>>,
+    /// Without a watcher that delivers, the folder is read on a timer.
+    polling: Option<Task<()>>,
 }
 
 impl FilesView {
-    /// Empty until `refresh`: the window lists the files only while their tab shows.
+    /// Empty until shown: the window lists and watches the files only while their tab shows.
     pub fn new(session: Entity<Session>, cx: &mut Context<FilesView>) -> FilesView {
         let tree = cx.new(|cx| TreeState::new(cx));
-        FilesView { session, tree, reading: false, error: None }
+        FilesView { session, tree, reading: false, pending: false, error: None, changes: HashMap::new(), ignored: Vec::new(), watcher: None, proven: false, _canary: None, polling: None }
     }
 
-    /// Lists the folder's files off the UI thread.
+    fn cwd(&self, cx: &App) -> PathBuf {
+        PathBuf::from(&self.session.read(cx).meta.cwd)
+    }
+
+    /// Lists and watches the folder while shown; hidden, it stops watching.
+    pub fn set_shown(&mut self, shown: bool, cx: &mut Context<FilesView>) {
+        if !shown {
+            (self.watcher, self._canary, self.polling) = (None, None, None);
+            return;
+        }
+        self.refresh(cx);
+        if self.watcher.is_none() && self.polling.is_none() {
+            self.watch(cx);
+        }
+    }
+
+    /// One recursive native watcher on the folder; a canary write proves it delivers, else the folder is polled.
+    fn watch(&mut self, cx: &mut Context<FilesView>) {
+        let Ok(root) = self.cwd(cx).canonicalize() else { return };
+        let (sender, events) = async_channel::unbounded();
+        let watcher = notify::recommended_watcher(move |event| {
+            let _ = sender.send_blocking(event);
+        })
+        .and_then(|mut watcher| watcher.watch(&root, notify::RecursiveMode::Recursive).map(|()| watcher));
+        let Ok(watcher) = watcher else {
+            self.poll(cx);
+            return;
+        };
+        self.watcher = Some(watcher);
+        self.proven = false;
+        let canary = root.join(CANARY);
+        // A read-only folder takes no canary: no event comes and the folder is polled, which still works.
+        let _ = std::fs::write(&canary, b"");
+        self._canary = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CANARY_WAIT).await;
+            let _ = this.update(cx, |this, cx| {
+                if !this.proven && this.watcher.is_some() {
+                    let _ = std::fs::remove_file(&canary);
+                    this.watcher = None;
+                    this.poll(cx);
+                }
+            });
+        }));
+        cx.spawn(async move |this, cx| {
+            // Ends when the watcher drops: its handler holds the only sender.
+            while let Ok(event) = events.recv().await {
+                cx.background_executor().timer(SETTLE).await;
+                let mut batch = vec![event];
+                while let Ok(event) = events.try_recv() {
+                    batch.push(event);
+                }
+                if this.update(cx, |this, cx| this.changed(&root, batch, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn poll(&mut self, cx: &mut Context<FilesView>) {
+        self.polling = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL).await;
+                if this.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn changed(&mut self, root: &Path, batch: Vec<notify::Result<notify::Event>>, cx: &mut Context<FilesView>) {
+        if self.watcher.is_none() {
+            return;
+        }
+        let mut relevant = false;
+        for event in batch {
+            // An error means events were lost: read the folder again.
+            let Ok(event) = event else {
+                relevant = true;
+                continue;
+            };
+            for path in event.paths {
+                let Ok(relative) = path.strip_prefix(root) else { continue };
+                let relative = relative.to_string_lossy();
+                if relative == CANARY {
+                    if !self.proven {
+                        self.proven = true;
+                        let _ = std::fs::remove_file(&path);
+                    }
+                } else if !skipped(&relative, &self.ignored) {
+                    relevant = true;
+                }
+            }
+        }
+        if relevant {
+            self.refresh(cx);
+        }
+    }
+
+    /// Lists the folder's files and their git status off the UI thread, one read at a time.
     pub fn refresh(&mut self, cx: &mut Context<FilesView>) {
-        let cwd = PathBuf::from(&self.session.read(cx).meta.cwd);
+        if self.reading {
+            self.pending = true;
+            return;
+        }
+        let cwd = self.cwd(cx);
         self.reading = true;
-        let read = cx.background_spawn(async move { list(&cwd) });
+        let read = cx.background_spawn({
+            let cwd = cwd.clone();
+            async move { read(&cwd) }
+        });
         cx.spawn(async move |this, cx| {
             let listed = read.await;
             let _ = this.update(cx, |this, cx| {
                 this.reading = false;
                 match listed {
-                    Ok(paths) => {
+                    Ok(listing) => {
                         this.error = None;
-                        // On the UI thread: a tree item holds an Rc, so it cannot be built on another.
-                        this.tree.update(cx, |tree, cx| tree.set_items(file_tree(&paths, false), cx));
+                        this.show(listing, cx);
+                    }
+                    // Dropping the watcher closes its channel, which ends its loop.
+                    Err(_) if !cwd.exists() => {
+                        (this.watcher, this._canary, this.polling, this.pending) = (None, None, None, false);
+                        this.error = Some(format!("{} was removed.", cwd.display()).into());
+                        this.tree.update(cx, |tree, cx| tree.set_items(Vec::new(), cx));
                     }
                     Err(error) => this.error = Some(error.into()),
+                }
+                if std::mem::take(&mut this.pending) {
+                    this.refresh(cx);
                 }
                 cx.notify();
             });
@@ -124,6 +309,69 @@ impl FilesView {
         .detach();
         cx.notify();
     }
+
+    /// Keeps the open folders open and the selected row selected across a new listing.
+    fn show(&mut self, listing: Listing, cx: &mut Context<FilesView>) {
+        self.tree.update(cx, |tree, cx| {
+            let mut open = HashSet::new();
+            let mut ix = 0;
+            while let Some(entry) = tree.entry(ix) {
+                if entry.is_folder() && entry.is_expanded() {
+                    open.insert(entry.item().id.to_string());
+                }
+                ix += 1;
+            }
+            let selected = tree.selected_item().map(|item| item.id.clone());
+            // On the UI thread: a tree item holds an Rc, so it cannot be built on another.
+            tree.set_items(file_tree(&listing.paths, &|folder| open.contains(folder)), cx);
+            if let Some(selected) = selected {
+                let ix = tree.index_of(&selected);
+                tree.set_selected_index(ix, cx);
+            }
+        });
+        (self.changes, self.ignored) = (listing.changes, listing.ignored);
+    }
+
+    /// Copies dropped files and folders into `folder` of the session's folder, never over a file already there.
+    fn upload(&mut self, paths: &[PathBuf], folder: &str, cx: &mut Context<FilesView>) {
+        let target = self.cwd(cx).join(folder);
+        let paths = paths.to_vec();
+        let copy = cx.background_spawn(async move {
+            let output = std::process::Command::new("cp").arg("-Rn").args(&paths).arg(&target).output().map_err(|error| error.to_string())?;
+            if output.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&output.stderr).trim().to_string()) }
+        });
+        cx.spawn(async move |this, cx| {
+            let copied = copy.await;
+            let _ = this.update(cx, |this, cx| {
+                match copied {
+                    Ok(()) => this.refresh(cx),
+                    Err(error) => this.error = Some(format!("Cannot copy the dropped files: {error}").into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+/// True for a write the listing cannot show: inside `.git` (but the index and HEAD, which change the status), or in
+/// an ignored file or folder.
+fn skipped(path: &str, ignored: &[String]) -> bool {
+    if let Some(inside) = path.strip_prefix(".git/") {
+        return !matches!(inside, "index" | "HEAD");
+    }
+    path == ".git" || ignored.iter().any(|ignored| path == ignored.trim_end_matches('/') || (ignored.ends_with('/') && path.starts_with(ignored.as_str())))
+}
+
+/// The listing, the status of each changed file, and what git ignores. Outside a repository every file under `cwd`.
+pub fn read(cwd: &Path) -> Result<Listing, String> {
+    let paths = list(cwd)?;
+    let Ok(status) = workspace::git(cwd, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]) else {
+        return Ok(Listing { paths, changes: HashMap::new(), ignored: vec!["node_modules/".into()] });
+    };
+    let changes = status.split('\0').filter(|entry| entry.len() > 3).map(|entry| (entry[3..].to_string(), Change::from_xy(entry.as_bytes()[0], entry.as_bytes()[1]))).collect();
+    let ignored = workspace::git(cwd, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])?;
+    Ok(Listing { paths, changes, ignored: ignored.split('\0').filter(|path| !path.is_empty()).map(String::from).collect() })
 }
 
 /// Tracked files and untracked ones not ignored, dot folders such as `.claude/` and `.agents/` included. Outside a
@@ -134,7 +382,7 @@ pub fn list(cwd: &Path) -> Result<Vec<String>, String> {
         Err(_) if workspace::repo_of(cwd).is_err() => return walk(cwd),
         Err(error) => return Err(error),
     };
-    let mut paths: Vec<String> = listed.split('\0').filter(|path| !path.is_empty()).map(String::from).collect();
+    let mut paths: Vec<String> = listed.split('\0').filter(|path| !path.is_empty() && *path != CANARY).map(String::from).collect();
     paths.dedup();
     Ok(paths)
 }
@@ -172,28 +420,62 @@ fn walk(root: &Path) -> Result<Vec<String>, String> {
 impl Render for FilesView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<FilesView>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let cwd = PathBuf::from(&self.session.read(cx).meta.cwd);
+        let cwd = self.cwd(cx);
         let muted = theme.muted_foreground;
-        let files = tree(&self.tree, move |ix, entry, selected, _, _| {
+        let view = cx.entity().downgrade();
+        let changes = self.changes.clone();
+        let root = cwd.clone();
+        let files = tree(&self.tree, move |ix, entry, selected, _, cx| {
             let item = entry.item();
-            let icon = if entry.is_folder() { if entry.is_expanded() { IconName::FolderOpen } else { IconName::FolderClosed } } else { IconName::File };
-            let row = ListItem::new(ix)
-                .selected(selected)
-                .pl(px(8. + 12. * entry.depth() as f32))
-                .child(h_flex().gap_1p5().min_w_0().text_size(TEXT).child(Icon::new(icon).size_4().text_color(muted)).child(div().truncate().child(item.label.clone())));
+            let change = changes.get(item.id.as_str()).copied();
+            let icon = match (entry.is_folder(), entry.is_expanded()) {
+                (true, true) => IconName::FolderOpen,
+                (true, false) => IconName::FolderClosed,
+                _ if item.id.ends_with(".md") || item.id.ends_with(".txt") => IconName::FileText,
+                _ => IconName::File,
+            };
+            let label = div().flex_1().truncate().when_some(change, |label, change| label.text_color(change.color(cx))).child(item.label.clone());
+            let row = ListItem::new(ix).selected(selected).pl(px(8. + 12. * entry.depth() as f32)).child(
+                h_flex()
+                    .w_full()
+                    .gap_1p5()
+                    .min_w_0()
+                    .text_size(TEXT)
+                    .child(Icon::new(icon).size_4().text_color(muted))
+                    .child(label)
+                    .when_some(change, |row, change| row.child(div().pr_2().text_xs().text_color(change.color(cx)).child(change.letter()))),
+            );
             if entry.is_folder() {
-                return row;
+                let (view, folder) = (view.clone(), item.id.to_string());
+                return row.on_drop(move |paths: &ExternalPaths, _, cx| {
+                    let _ = view.update(cx, |view, cx| view.upload(paths.paths(), &folder, cx));
+                    cx.stop_propagation();
+                });
             }
-            let file = cwd.join(item.id.as_str());
-            row.on_click(move |_, _, cx| {
-                let file = file.clone();
-                cx.background_spawn(async move {
-                    if let Err(error) = opener(&file).status() {
-                        eprintln!("ade: cannot open {}: {error}", file.display());
-                    }
-                })
-                .detach();
-            })
+            let file = root.join(item.id.as_str());
+            row.on_click(move |_, _, cx| open(file.clone(), cx))
+        })
+        .context_menu({
+            move |_, entry, menu, _, _| {
+                let relative = entry.item().id.trim_end_matches('/').to_string();
+                let path = cwd.join(&relative);
+                let copy = |text: String| move |_: &ClickEvent, _: &mut Window, cx: &mut App| cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                let menu = if entry.is_folder() {
+                    menu
+                } else {
+                    menu.item(PopupMenuItem::new("Open").on_click({
+                        let path = path.clone();
+                        move |_, _, cx| open(path.clone(), cx)
+                    }))
+                };
+                menu.item(PopupMenuItem::new(if cfg!(target_os = "macos") { "Reveal in Finder" } else { "Show in folder" }).on_click({
+                    let path = path.clone();
+                    move |_, _, cx| reveal(path.clone(), cx)
+                }))
+                .separator()
+                .item(PopupMenuItem::new("Copy path").on_click(copy(path.to_string_lossy().into_owned())))
+                .item(PopupMenuItem::new("Copy relative path").on_click(copy(relative)))
+            }
         });
         v_flex()
             .id("files-tab")
@@ -209,7 +491,31 @@ impl Render for FilesView {
             )
             .when_some(self.error.clone(), |this, error| this.child(div().px_2().child(arc::Alert::new("files-error", Tone::Danger, error))))
             .child(div().flex_1().min_h_0().child(files))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.upload(paths.paths(), "", cx)))
     }
+}
+
+fn open(file: PathBuf, cx: &mut App) {
+    cx.background_spawn(async move {
+        if let Err(error) = opener(&file).status() {
+            eprintln!("ade: cannot open {}: {error}", file.display());
+        }
+    })
+    .detach();
+}
+
+fn reveal(path: PathBuf, cx: &mut App) {
+    let mut command = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
+    match cfg!(target_os = "macos") {
+        true => command.arg("-R").arg(&path),
+        false => command.arg(path.parent().unwrap_or(&path)),
+    };
+    cx.background_spawn(async move {
+        if let Err(error) = command.status() {
+            eprintln!("ade: cannot show {}: {error}", path.display());
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]
@@ -219,7 +525,7 @@ mod tests {
 
     use gpui_kit::AppContext as _;
 
-    use super::{FilesView, file_tree, list, opener};
+    use super::{Change, FilesView, file_tree, list, opener};
     use crate::session::Session;
     use crate::store::Store;
 
@@ -231,6 +537,76 @@ mod tests {
         let session = cx.new(|cx| Session::open(store, Session::new_meta(&root.to_string_lossy(), Vec::new()), cx).unwrap());
         let view = cx.new(|cx| FilesView::new(session, cx));
         assert!(!view.read_with(cx, |view, _| view.reading), "a hidden Files tab listed the folder");
+    }
+
+    /// A Files view of a fresh repository holding a committed `a.txt`, shown, with its store kept apart from it.
+    fn shown_repo(name: &str, cx: &mut gpui_kit::TestAppContext) -> (std::path::PathBuf, gpui_kit::Entity<FilesView>) {
+        let base = std::env::temp_dir().join(format!("ade-m11-files-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| crate::workspace::git(&repo, args).unwrap();
+        git(&["init", "-q"]);
+        std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+        std::fs::write(repo.join(".gitignore"), "target/\n").unwrap();
+        git(&["add", "."]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "a"]);
+        let store = Rc::new(RefCell::new(Store::open(&base.join("store")).unwrap()));
+        let session = cx.new(|cx| Session::open(store, Session::new_meta(&repo.to_string_lossy(), Vec::new()), cx).unwrap());
+        let view = cx.new(|cx| FilesView::new(session, cx));
+        view.update(cx, |view, cx| view.set_shown(true, cx));
+        (repo, view)
+    }
+
+    /// Runs the window's tasks against the watcher's real thread until `done` holds.
+    fn wait_for(cx: &mut gpui_kit::TestAppContext, done: impl Fn(&mut gpui_kit::TestAppContext) -> bool) -> bool {
+        for _ in 0..400 {
+            if done(cx) {
+                return true;
+            }
+            cx.executor().advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        false
+    }
+
+    #[gpui_kit::test]
+    fn a_file_written_on_disk_shows_in_the_tree_with_its_git_status(cx: &mut gpui_kit::TestAppContext) {
+        cx.executor().allow_parking();
+        let (repo, view) = shown_repo("live", cx);
+        assert!(wait_for(cx, |cx| view.read_with(cx, |view, cx| view.tree.read(cx).index_of(&"a.txt".into()).is_some())), "the first listing never came");
+        std::fs::write(repo.join("new.txt"), "new\n").unwrap();
+        std::fs::write(repo.join("a.txt"), "changed\n").unwrap();
+        let status = |cx: &mut gpui_kit::TestAppContext, path: &str| view.read_with(cx, |view, _| view.changes.get(path).copied());
+        let listed = wait_for(cx, |cx| view.read_with(cx, |view, cx| view.tree.read(cx).index_of(&"new.txt".into()).is_some()) && status(cx, "a.txt").is_some());
+        assert!(listed, "the written files never showed");
+        assert_eq!((status(cx, "new.txt"), status(cx, "a.txt")), (Some(Change::Untracked), Some(Change::Modified)));
+        assert!(!repo.join(super::CANARY).exists(), "the canary was left in the folder");
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+    }
+
+    #[gpui_kit::test]
+    fn removing_the_watched_folder_closes_the_watcher_cleanly(cx: &mut gpui_kit::TestAppContext) {
+        cx.executor().allow_parking();
+        let (repo, view) = shown_repo("removed", cx);
+        assert!(wait_for(cx, |cx| view.read_with(cx, |view, _| view.proven)), "the canary never came through the watcher");
+        std::fs::remove_dir_all(&repo).unwrap();
+        let closed = wait_for(cx, |cx| view.read_with(cx, |view, _| view.watcher.is_none() && view.polling.is_none() && view.error.is_some()));
+        assert!(closed, "the watcher outlived its folder");
+        assert!(view.read_with(cx, |view, cx| view.tree.read(cx).entry(0).is_none()), "the removed folder's files are still listed");
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+    }
+
+    #[test]
+    fn writes_in_git_internals_and_ignored_folders_are_skipped() {
+        let ignored = ["target/".to_string(), "debug.log".to_string()];
+        for path in [".git/objects/ab/cd", ".git", "target/debug/ade", "debug.log"] {
+            assert!(super::skipped(path, &ignored), "{path} was not skipped");
+        }
+        for path in [".git/index", ".git/HEAD", "src/main.rs", "targets.txt"] {
+            assert!(!super::skipped(path, &ignored), "{path} was skipped");
+        }
     }
 
     #[test]
@@ -283,6 +659,6 @@ mod tests {
     #[test]
     fn paths_become_folders_first_then_files_each_level_by_name() {
         let paths = ["src/b.rs", "README.md", "src/ui/a.rs", "src/a.rs", "src"].map(String::from);
-        assert_eq!(shape(&file_tree(&paths, true)), ["src/", "src/ui/", "src/ui/a.rs", "src/a.rs", "src/b.rs", "README.md", "src"]);
+        assert_eq!(shape(&file_tree(&paths, &|_| true)), ["src/", "src/ui/", "src/ui/a.rs", "src/a.rs", "src/b.rs", "README.md", "src"]);
     }
 }

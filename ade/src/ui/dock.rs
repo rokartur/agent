@@ -74,8 +74,11 @@ impl Tab {
     }
 
     pub fn set_view(&mut self, view: impl Into<AnyView>, cx: &mut Context<Tab>) {
+        if let Ok(files) = self.view.clone().downcast::<FilesView>() {
+            files.update(cx, |files, cx| files.set_shown(false, cx));
+        }
         self.view = view.into();
-        self.refresh_files(cx);
+        self.show_files(cx);
         cx.notify();
     }
 
@@ -85,10 +88,10 @@ impl Tab {
         self.name != CHAT || self.area.upgrade().and_then(|area| area.read(cx).layout(DockPlacement::Center).map(|tree| tree.panels().count() > 1)).unwrap_or(false)
     }
 
-    /// The files are listed while their tab shows, not while it sits behind another.
-    fn refresh_files(&self, cx: &mut Context<Tab>) {
-        if let (true, Ok(files)) = (self.active, self.view.clone().downcast::<FilesView>()) {
-            files.update(cx, |files, cx| files.refresh(cx));
+    /// The files are listed and watched while their tab shows, not while it sits behind another.
+    fn show_files(&self, cx: &mut Context<Tab>) {
+        if let Ok(files) = self.view.clone().downcast::<FilesView>() {
+            files.update(cx, |files, cx| files.set_shown(self.active, cx));
         }
     }
 }
@@ -104,7 +107,7 @@ impl BasePanel for Tab {
 
     fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Tab>) {
         self.active = active;
-        self.refresh_files(cx);
+        self.show_files(cx);
     }
 }
 

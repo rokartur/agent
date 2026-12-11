@@ -319,7 +319,7 @@ impl DiffPane {
         folders.sort();
         folders.dedup();
         self.tree_rows = paths.len() + folders.len();
-        self.tree.update(cx, |tree, cx| tree.set_items(file_tree(&paths, true), cx));
+        self.tree.update(cx, |tree, cx| tree.set_items(file_tree(&paths, &|_| true), cx));
         self.changed = changed;
     }
 
