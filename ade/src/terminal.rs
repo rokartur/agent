@@ -298,15 +298,32 @@ pub struct PeerMessage {
     pub from_cwd: String,
     pub text: String,
 }
+#[cfg(not(test))]
 static PEER_MESSAGES: Mutex<Option<async_channel::Sender<PeerMessage>>> = Mutex::new(None);
+#[cfg(test)]
+thread_local! {
+    // cargo test runs each test's app on its own thread; a shared sender let one app close another's channel from
+    // the wrong thread, which gpui's test scheduler aborts on ("local task dropped by a thread that didn't spawn it").
+    static PEER_MESSAGES: Mutex<Option<async_channel::Sender<PeerMessage>>> = const { Mutex::new(None) };
+}
 /// As in `agent/peers.rs`: about a million characters.
 const MAX_MESSAGE_CHARS: usize = 1_000_000;
 
 /// The peer messages from now on; a later call takes them over.
 pub fn peer_messages() -> async_channel::Receiver<PeerMessage> {
     let (sender, receiver) = async_channel::unbounded();
-    *PEER_MESSAGES.lock().unwrap() = Some(sender);
+    with_peer_sender(|slot| *slot = Some(sender));
     receiver
+}
+
+#[cfg(not(test))]
+fn with_peer_sender<R>(f: impl FnOnce(&mut Option<async_channel::Sender<PeerMessage>>) -> R) -> R {
+    f(&mut PEER_MESSAGES.lock().unwrap())
+}
+
+#[cfg(test)]
+fn with_peer_sender<R>(f: impl FnOnce(&mut Option<async_channel::Sender<PeerMessage>>) -> R) -> R {
+    PEER_MESSAGES.with(|slot| f(&mut slot.lock().unwrap()))
 }
 
 fn post_message(hook: &Value) -> Result<String, String> {
@@ -322,7 +339,7 @@ fn post_message(hook: &Value) -> Result<String, String> {
     if message.text.chars().count() > MAX_MESSAGE_CHARS {
         return Err("message too large for cross-session delivery".into());
     }
-    let sender = PEER_MESSAGES.lock().unwrap().clone().ok_or("ADE has no window open")?;
+    let sender = with_peer_sender(|slot| slot.clone()).ok_or("ADE has no window open")?;
     sender.try_send(message).map_err(|_| "ADE has no window open".to_string())?;
     Ok("Delivered.".into())
 }
