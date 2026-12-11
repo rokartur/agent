@@ -1467,7 +1467,12 @@ impl ThreadView {
     fn stop_reading(&mut self, cx: &mut Context<ThreadView>) {
         let Some(pid) = self.reading.take() else { return };
         // SAFETY: a plain signal to the child this view started; its pid is cleared right after the child is reaped.
-        unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(pid as i32, libc::SIGTERM)
+        };
+        #[cfg(windows)]
+        crate::windows::terminate(pid);
         cx.notify();
     }
 
@@ -1872,8 +1877,7 @@ fn is_document(path: &Path) -> bool {
         "jpeg", "gif", "webp", "svg", "pdf", "diff",
     ];
     let Ok(meta) = std::fs::metadata(path) else { return false };
-    #[cfg(unix)]
-    if std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0 {
+    if crate::ui::files::executable(path) {
         return false;
     }
     let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_ascii_lowercase();
@@ -2541,15 +2545,17 @@ mod tests {
     fn only_plain_documents_open_from_a_link() {
         let dir = std::env::temp_dir().join(format!("ade-links-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("Evil.app")).unwrap();
-        for name in ["notes.md", "run.command", "script.md"] {
+        // Unix runs a file for its execute bits, Windows for its kind.
+        let script = if cfg!(windows) { "script.js" } else { "script.md" };
+        for name in ["notes.md", "run.command", script] {
             std::fs::write(dir.join(name), "x").unwrap();
         }
         #[cfg(unix)]
-        std::fs::set_permissions(dir.join("script.md"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(dir.join(script), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         assert!(is_document(&dir.join("notes.md")));
         assert!(!is_document(&dir.join("run.command")));
         assert!(!is_document(&dir.join("Evil.app")));
-        assert!(!is_document(&dir.join("script.md")));
+        assert!(!is_document(&dir.join(script)));
     }
 
     #[test]

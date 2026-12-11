@@ -192,8 +192,8 @@ fn git_within(dir: &Path, args: &[&str], limit: Duration) -> Result<String, Stri
 pub fn run(mut command: Command, input: Option<&[u8]>, limit: Duration) -> Result<Output, String> {
     let program = command.get_program().to_string_lossy().into_owned();
     command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = spawn_in_group(&mut command)?;
-    let (finished, watchdog) = watch(child.id(), limit);
+    let (mut child, group) = spawn_in_group(&mut command)?;
+    let (finished, watchdog) = watch(group, limit);
     let (output, written) = std::thread::scope(|scope| {
         // On its own thread: `check-ignore --stdin` answers while it reads, and a full stdout pipe would stop it.
         let writer = input.map(|input| {
@@ -220,10 +220,10 @@ fn run_streaming(mut command: Command, limit: Duration, line: &mut dyn FnMut(&st
     let (reader, writer) = std::io::pipe().map_err(|error| format!("Cannot run {program}: {error}"))?;
     let stdout = writer.try_clone().map_err(|error| format!("Cannot run {program}: {error}"))?;
     command.stdin(Stdio::null()).stdout(stdout).stderr(writer);
-    let mut child = spawn_in_group(&mut command)?;
+    let (mut child, group) = spawn_in_group(&mut command)?;
     // The command holds the pipe's write ends; the read ends only once every writer is gone.
     drop(command);
-    let (finished, watchdog) = watch(child.id(), limit);
+    let (finished, watchdog) = watch(group, limit);
     // On a thread: a background process the command started (`bun run dev &`) keeps the pipe open after it exits.
     let (lines, read) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -269,9 +269,15 @@ fn run_streaming(mut command: Command, limit: Duration, line: &mut dyn FnMut(&st
     Ok((status.map_err(|error| format!("Cannot run {program}: {error}"))?, tail.into()))
 }
 
+/// What a timeout kills: the child's process group by its id, the pid, on Unix; a job object on Windows.
+#[cfg(unix)]
+type Group = u32;
+#[cfg(windows)]
+type Group = crate::windows::Job;
+
 /// Starts `command` in a process group of its own, so a timeout stops its children too.
-fn spawn_in_group(command: &mut Command) -> Result<Child, String> {
-    #[cfg(unix)]
+#[cfg(unix)]
+fn spawn_in_group(command: &mut Command) -> Result<(Child, Group), String> {
     // SAFETY: setsid is async-signal-safe and touches no memory of the parent.
     unsafe {
         use std::os::unix::process::CommandExt as _;
@@ -280,16 +286,34 @@ fn spawn_in_group(command: &mut Command) -> Result<Child, String> {
             Ok(())
         });
     }
-    command.spawn().map_err(|error| format!("Cannot run {}: {error}", command.get_program().to_string_lossy()))
+    let child = command.spawn().map_err(|error| format!("Cannot run {}: {error}", command.get_program().to_string_lossy()))?;
+    let pid = child.id();
+    Ok((child, pid))
 }
 
-/// Kills the process group of `pid` unless the sender drops within `limit`; the thread returns whether it did.
-fn watch(pid: u32, limit: Duration) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<bool>) {
+/// Starts `command` in a job object of its own, which holds the processes it starts too. Not killed with its last
+/// handle: a server the command started in the background outlives it, as on Unix.
+#[cfg(windows)]
+fn spawn_in_group(command: &mut Command) -> Result<(Child, Group), String> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let mut child = command.spawn().map_err(|error| format!("Cannot run {program}: {error}"))?;
+    match crate::windows::Job::for_child(&child, false) {
+        Ok(job) => Ok((child, job)),
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(format!("Cannot run {program} in a job: {error}"))
+        }
+    }
+}
+
+/// Kills `group` unless the sender drops within `limit`; the thread returns whether it did.
+fn watch(group: Group, limit: Duration) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<bool>) {
     let (finished, watch) = std::sync::mpsc::channel::<()>();
     let watchdog = std::thread::spawn(move || {
         let timed_out = watch.recv_timeout(limit) == Err(RecvTimeoutError::Timeout);
         if timed_out {
-            kill_group(pid);
+            kill_group(&group);
         }
         timed_out
     });
@@ -297,15 +321,15 @@ fn watch(pid: u32, limit: Duration) -> (std::sync::mpsc::Sender<()>, std::thread
 }
 
 #[cfg(unix)]
-fn kill_group(pid: u32) {
+fn kill_group(pid: &Group) {
     // SAFETY: a plain signal to the process group setsid made, the child's pid.
-    unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+    unsafe { libc::kill(-(*pid as i32), libc::SIGKILL) };
 }
 
-/// shortcut: Windows lets a hung command run on, since its children outlive a kill; use a job object when ADE ships
-/// there.
-#[cfg(not(unix))]
-fn kill_group(_: u32) {}
+#[cfg(windows)]
+fn kill_group(job: &Group) {
+    job.terminate();
+}
 
 /// The repository `dir` belongs to: its main checkout, even from a linked worktree, a submodule or a checkout with a
 /// separate git dir.
@@ -1444,6 +1468,7 @@ pub mod tests {
         assert!(!full.path.join("app/lib/README.md").exists(), "submodules stay uninitialized by default");
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_included_file_is_never_copied_through_a_link() {
         let repo = repo("include-links");
@@ -1467,6 +1492,7 @@ pub mod tests {
         assert_eq!(std::fs::read_to_string(repo.join("cache/data")).unwrap(), "cached\n");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_shared_path_under_a_tracked_link_is_refused() {
         let repo = repo("shared-link");
@@ -1675,8 +1701,9 @@ pub mod tests {
 
     #[test]
     fn a_command_past_its_limit_is_stopped_with_its_children() {
-        let mut command = Command::new("sh");
-        command.args(["-c", "sleep 10 & sleep 10"]);
+        // The shell's child holds stdout, so the run waits for it unless the child is stopped too.
+        let mut command = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+        command.args(if cfg!(windows) { ["/c", "ping -n 11 127.0.0.1"] } else { ["-c", "sleep 10 & sleep 10"] });
         let started = Instant::now();
         let error = run(command, None, Duration::from_millis(300)).unwrap_err();
         assert!(error.contains("was stopped"), "{error}");

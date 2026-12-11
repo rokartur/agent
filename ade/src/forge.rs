@@ -271,6 +271,7 @@ pub mod tests {
         script.push_str("echo \"no answer for $*\" >&2; exit 1\n");
         let gh = dir.join("gh");
         std::fs::write(&gh, script).unwrap();
+        #[cfg(unix)]
         std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         gh
     }

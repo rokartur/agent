@@ -201,6 +201,7 @@ dependencies = [
  "syntect",
  "two-face",
  "windows-registry 0.6.1",
+ "windows-sys 0.61.2",
  "wry",
 ]
 

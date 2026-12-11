@@ -1317,6 +1317,7 @@ mod tests {
         assert_eq!(message, "chunk 0 chunk 1 chunk 2");
         assert!(session.read_with(cx, |session, _| session.records.is_empty()), "the side turn reached the thread");
     }
+    #[cfg(unix)]
     #[gpui_kit::test]
     fn create_pr_sends_the_title_and_body_the_side_turn_wrote_to_gh(cx: &mut TestAppContext) {
         use std::os::unix::fs::PermissionsExt as _;

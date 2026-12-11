@@ -6,10 +6,13 @@ use gpui_kit::App;
 /// transitions then rest on one frame.
 pub fn follow_reduced_motion(cx: &mut App) {
     cx.set_reduce_motion(system_reduces_motion());
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         let (changed, changes) = async_channel::unbounded();
+        #[cfg(target_os = "macos")]
         observe_display_options(changed);
+        #[cfg(windows)]
+        crate::windows::observe_animation_setting(changed);
         cx.spawn(async move |cx| {
             while changes.recv().await.is_ok() {
                 cx.update(|cx| cx.set_reduce_motion(system_reduces_motion()));
@@ -24,8 +27,11 @@ fn system_reduces_motion() -> bool {
     objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
-/// shortcut: macOS only; read the Windows and GNOME animation settings once ADE ships there.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+use crate::windows::reduces_motion as system_reduces_motion;
+
+/// shortcut: macOS and Windows only; read GNOME's animation setting once ADE ships on Linux.
+#[cfg(not(any(target_os = "macos", windows)))]
 fn system_reduces_motion() -> bool {
     false
 }
@@ -57,6 +63,6 @@ pub fn announce(text: &str) {
     unsafe { NSAccessibilityPostNotificationWithUserInfo(&app, NSAccessibilityAnnouncementRequestedNotification, Some(&info)) };
 }
 
-/// shortcut: macOS only; post through UI Automation and AT-SPI once ADE ships there.
+/// shortcut: macOS only; post through UI Automation (#486) and AT-SPI once ADE ships there.
 #[cfg(not(target_os = "macos"))]
 pub fn announce(_: &str) {}

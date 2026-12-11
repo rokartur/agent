@@ -974,11 +974,13 @@ impl Store {
 
     /// Lists the threads in a peer card in `peers`, kept current from now on, so SendMessage and `agent message` reach
     /// them over `socket`.
-    #[cfg(unix)]
     pub fn publish_peers(&mut self, peers: &Path, socket: PathBuf) -> Result<(), String> {
-        use std::os::unix::fs::DirBuilderExt as _;
-        // Only this user may reach the sockets listed: a message reaches an agent.
-        fs::DirBuilder::new().recursive(true).mode(0o700).create(peers).map_err(|error| format!("Cannot create {}: {error}", peers.display()))?;
+        // Only this user may reach the sockets listed: a message reaches an agent. On Windows the folder takes the ACL
+        // of the user's profile.
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.recursive(true).create(peers).map_err(|error| format!("Cannot create {}: {error}", peers.display()))?;
         self.peer_card = Some((peers.join(format!("{}.json", std::process::id())), socket));
         self.write_peer_card();
         Ok(())

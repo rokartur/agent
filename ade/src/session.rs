@@ -1790,6 +1790,7 @@ mod tests {
         assert_eq!(open(cx).read_with(cx, |session, _| session.records.len()), 3);
     }
 
+    #[cfg(unix)]
     #[gpui_kit::test]
     fn close_cancels_open_requests_and_its_handle_ends_with_the_agent(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::AppContext as _;
@@ -1890,6 +1891,7 @@ mod tests {
         session.update(cx, |session, cx| drop(session.close(cx).map(|closing| closing.join())));
     }
 
+    #[cfg(unix)]
     #[gpui_kit::test]
     fn a_hibernated_session_releases_its_agent_and_resumes_the_same_agent_session(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::AppContext as _;
@@ -1934,6 +1936,7 @@ mod tests {
         });
         session.update(cx, |session, cx| session.close(cx));
     }
+    #[cfg(unix)]
     #[gpui_kit::test]
     fn a_claude_code_session_that_exits_in_its_terminal_restarts_and_resumes_in_chat_with_the_same_agent_session(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::AppContext as _;

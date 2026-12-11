@@ -1862,6 +1862,7 @@ pub(crate) mod gui_tests {
         .unwrap();
     }
 
+    #[cfg(unix)]
     #[gpui_kit::test]
     fn picking_a_pull_request_from_the_at_menu_attaches_its_title_body_and_diff(cx: &mut TestAppContext) {
         use std::os::unix::fs::PermissionsExt as _;
@@ -1963,6 +1964,7 @@ esac
         cx.update(|cx| assert_eq!((session.read(cx).turn.queued.len(), sent(cx, "later")), (1, 0)));
     }
 
+    #[cfg(unix)]
     #[gpui_kit::test]
     fn picking_an_agent_before_the_first_prompt_replaces_the_warm_one(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
