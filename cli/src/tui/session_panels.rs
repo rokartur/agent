@@ -464,7 +464,8 @@ impl App {
 
     pub(super) fn accounts_panel(&self, logout: &bool, query: &Editor, index: &usize, width: usize) -> Vec<Line> {
         let accounts = matching_accounts(self.client.accounts(), &query.text());
-        let (rows, account_rows) = account_rows(&accounts, &self.plugins.account_labels());
+        let labels = self.plugins.account_labels();
+        let (rows, account_rows) = account_rows(&accounts);
         let view = list::List {
             title: if *logout { "Remove account" } else { "Accounts" }.into(),
             tabs: &[],
@@ -475,7 +476,16 @@ impl App {
             empty: "No matching accounts.",
             hint: if *logout { "↑↓ navigate     enter remove     esc close" } else { "↑↓ navigate     shift+↑↓ failover order     tab check all     enter use     esc close" },
         };
-        view.render(width, PANEL_ROWS)
+        let mut lines = view.render(width, PANEL_ROWS);
+        let Some(account) = accounts.get(*index) else {
+            return lines;
+        };
+        // Between the rows and the blank line above the key hints.
+        let at = lines.len() - list::hints(view.hint, width).len() - 1;
+        let mut detail = vec![Vec::new()];
+        detail.extend(account_detail(account, &labels, width, crate::process::now_ms()));
+        lines.splice(at..at, detail);
+        lines
     }
 }
 
@@ -502,8 +512,7 @@ pub(super) fn limits_panel(accounts: &[AccountView], width: usize, now_ms: u64) 
             continue;
         };
         let windows = usage.windows.iter().map(|w| (w.title, w.used, w.resets_at));
-        let google_quotas = usage.models.iter().map(|q| (q.model.as_str(), q.used, q.resets_at));
-        for (title, used, resets_at) in windows.chain(google_quotas) {
+        for (title, used, resets_at) in windows {
             let reset = resets_at.map(|at| format!("Resets {}", reset_time(at, now_ms)));
             let label = span(format!("{}% used", used.floor()), PLAIN);
             lines.push(Vec::new());
@@ -754,70 +763,86 @@ pub(super) fn usage_rows(totals: &[ModelTotal], catalog: &[Model]) -> Vec<list::
 
 /// The `/account` table: subscriptions, then API keys, each under a heading row, with columns shared by both groups.
 /// Also returns each account's row index, since headings and the gap between groups cannot be selected.
-pub(super) fn account_rows(accounts: &[AccountView], labels: &[(String, HashMap<String, String>)]) -> (Vec<list::Row>, Vec<usize>) {
-    // Each row's cells and the style of its Status cell.
-    let mut table: Vec<(String, Vec<String>, Style)> = Vec::new();
+pub(super) fn account_rows(accounts: &[AccountView]) -> (Vec<list::Row>, Vec<usize>) {
+    // Each row's cells, their style, and the style of its Status cell.
+    let mut table: Vec<(String, Vec<String>, Style, Style)> = Vec::new();
     let mut account_rows = Vec::new();
     let mut group = None;
     for a in accounts {
         if group != Some(a.oauth) {
             if group.is_some() {
-                table.push((String::new(), Vec::new(), MUTED));
+                table.push((String::new(), Vec::new(), MUTED, MUTED));
             }
             group = Some(a.oauth);
-            let (title, five_hour, seven_day) = if a.oauth { ("Subscription", "5h", "7d") } else { ("API key", "", "") };
-            let mut heading: Vec<String> = ["Provider", five_hour, seven_day, "Pinned"].map(String::from).into();
-            heading.extend(labels.iter().map(|(plugin, _)| if a.oauth { plugin.clone() } else { String::new() }));
-            // Last, so a long error runs off the edge instead of pushing columns.
-            heading.push("Status".into());
-            table.push((format!("  {title}"), heading, MUTED));
+            let heading = if a.oauth { ["Provider", "5h", "7d", "Status"].map(String::from).into() } else { vec!["Provider".into()] };
+            table.push((format!("  {}", if a.oauth { "Subscription" } else { "API key" }), heading, MUTED, MUTED));
         }
-        let percent = |share: Option<f64>| match (a.oauth, share) {
-            (true, Some(share)) => format!("{share:.0}%"),
-            (true, None) => "?".to_string(),
-            (false, _) => String::new(),
-        };
         let mark = if a.current { "✓ " } else { "  " };
-        let quotas = a.usage.as_ref().map_or(&[][..], |u| u.models.as_slice());
-        let no_five_hour = a.usage.as_ref().is_some_and(|u| u.five_hour.is_none());
-        let five_hour = if no_five_hour { "-".to_string() } else { percent(a.usage.as_ref().and_then(|u| u.five_hour)) };
-        let seven_day = if quotas.is_empty() { percent(a.usage.as_ref().map(|u| u.seven_day)) } else { "-".to_string() };
+        account_rows.push(table.len());
+        if !a.oauth {
+            table.push((format!("{mark}{}", a.name), vec![a.provider.clone()], PLAIN, PLAIN));
+            continue;
+        }
+        let percent = |share: Option<f64>| share.map_or("-".to_string(), |share| format!("{share:.0}%"));
+        // The full error, the pin and plugin labels are in the detail under the table.
         let (status, status_style) = match &a.status {
             AccountStatus::Unchecked => (String::new(), MUTED),
             AccountStatus::Checking => ("checking…".to_string(), MUTED),
             AccountStatus::Working => ("ok".to_string(), OK),
             AccountStatus::Limited => ("rate limited".to_string(), WARN),
-            AccountStatus::Failed(error) => (error.lines().next().unwrap_or_default().to_string(), ERROR),
+            AccountStatus::Failed(_) => ("error".to_string(), ERROR),
         };
-        let mut cells = vec![a.provider.clone(), five_hour, seven_day, if a.pinned { "pinned" } else { "" }.to_string()];
-        for (_, by_account) in labels {
-            cells.push(a.account_id.as_ref().and_then(|id| by_account.get(id)).cloned().unwrap_or_default());
-        }
-        cells.push(status);
-        account_rows.push(table.len());
-        table.push((format!("{mark}{}", a.name), cells, status_style));
-        // Google's quotas are per model, with their own resets, so each gets a line under its account.
-        for quota in quotas {
-            let reset = quota.resets_at.map(|at| format!(", resets {}", crate::api::accounts::resets_in(at))).unwrap_or_default();
-            table.push((format!("      {} {:.0}%{reset}", quota.model, quota.used), Vec::new(), MUTED));
-        }
+        let cells = vec![a.provider.clone(), percent(a.usage.as_ref().and_then(|u| u.five_hour)), percent(a.usage.as_ref().map(|u| u.seven_day)), status];
+        table.push((format!("{mark}{}", a.name), cells, PLAIN, status_style));
     }
-    let columns = table.iter().map(|(_, cells, _)| cells.len()).max().unwrap_or(0);
-    let widths: Vec<usize> = (0..columns).map(|c| table.iter().filter_map(|(_, cells, _)| cells.get(c)).map(|cell| width(cell)).max().unwrap_or(0)).collect();
+    let columns = table.iter().map(|(_, cells, _, _)| cells.len()).max().unwrap_or(0);
+    let widths: Vec<usize> = (0..columns).map(|c| table.iter().filter_map(|(_, cells, _, _)| cells.get(c)).map(|cell| width(cell)).max().unwrap_or(0)).collect();
     let rows = table
         .into_iter()
-        .map(|(left, cells, status_style)| {
+        .map(|(left, cells, style, status_style)| {
             let mut right = Vec::new();
             for (c, cell) in cells.iter().enumerate() {
                 let pad = " ".repeat(widths[c] - width(cell));
                 // The 5h and 7d percentages line up on the right.
                 let padded = if c == 1 || c == 2 { format!("{pad}{cell}  ") } else { format!("{cell}{pad}  ") };
-                right.push(span(padded, if c == cells.len() - 1 { status_style } else { MUTED }));
+                right.push(span(padded, if c == 3 { status_style } else { style }));
             }
             list::Row { left, right }
         })
         .collect();
     (rows, account_rows)
+}
+
+/// The selected account under the `/account` table: provider, pin and plugin labels, the whole status, a bar per usage window.
+pub(super) fn account_detail(a: &AccountView, labels: &[(String, HashMap<String, String>)], width: usize, now_ms: u64) -> Vec<Line> {
+    let width = width.saturating_sub(2).min(80);
+    let mut about = vec![a.provider.clone()];
+    if a.pinned {
+        about.push("pinned".into());
+    }
+    for (plugin, by_account) in labels {
+        if let Some(label) = a.account_id.as_ref().and_then(|id| by_account.get(id)) {
+            about.push(format!("{plugin} {label}"));
+        }
+    }
+    let mut lines = vec![vec![span("─".repeat(width), DIM)]];
+    lines.extend(wrap(&[span(a.name.clone(), BRIGHT.bold()), span(format!("  {}", about.join(" · ")), MUTED)], width, &Vec::new()));
+    let status = match &a.status {
+        AccountStatus::Failed(error) => Some((error.lines().next().unwrap_or_default().to_string(), ERROR)),
+        AccountStatus::Limited => Some(("Rate limited: requests go to other accounts for a while.".to_string(), WARN)),
+        AccountStatus::Checking => Some(("Checking usage…".to_string(), MUTED)),
+        AccountStatus::Unchecked if a.oauth && a.usage.is_none() => Some(("Usage not checked yet: tab checks all accounts.".to_string(), MUTED)),
+        _ => None,
+    };
+    if let Some((text, style)) = status {
+        lines.extend(wrap(&[span(text, style)], width, &Vec::new()));
+    }
+    for window in a.usage.iter().flat_map(|u| &u.windows) {
+        let reset = window.resets_at.map(|at| format!(" · resets {}", reset_time(at, now_ms))).unwrap_or_default();
+        let row = [limit_bar(window.used, 20), span(format!(" {:>3.0}%  ", window.used), PLAIN), span(window.title, PLAIN), span(reset, MUTED)];
+        lines.extend(wrap(&row, width, &Vec::new()));
+    }
+    lines
 }
 
 pub(super) struct ResumePanel {

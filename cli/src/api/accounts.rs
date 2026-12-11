@@ -139,8 +139,6 @@ pub struct Usage {
     pub seven_day: f64,
     /// Unix milliseconds.
     pub resets_at: Option<u64>,
-    /// Google's quotas, one per model; Google has no 5h or 7d window, so the two fields above hold the fullest model.
-    pub models: Vec<ModelQuota>,
     /// Every window the provider reported, titled as Claude Code's /usage titles them.
     pub windows: Vec<Window>,
 }
@@ -154,30 +152,9 @@ pub struct Window {
     pub resets_at: Option<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct ModelQuota {
-    /// The model id without its provider, like `gemini-2.5-pro`.
-    pub model: String,
-    /// Percent used.
-    pub used: f64,
-    /// Unix milliseconds.
-    pub resets_at: Option<u64>,
-}
-
 impl Usage {
     pub fn peak(&self) -> f64 {
         self.five_hour.unwrap_or(0.0).max(self.seven_day)
-    }
-
-    /// The window that limits requests to `model` (a catalog id): the account's, or the model's own quota.
-    /// None when the account has per-model quotas but none for this model, which counts as unknown.
-    pub fn for_model(&self, model: &str) -> Option<Usage> {
-        if self.models.is_empty() {
-            return Some(self.clone());
-        }
-        let id = model.split_once('/').map_or(model, |(_, id)| id);
-        let quota = self.models.iter().find(|q| q.model == id)?;
-        Some(Usage { five_hour: None, seven_day: quota.used, resets_at: quota.resets_at, models: Vec::new(), windows: Vec::new() })
     }
 }
 
@@ -191,7 +168,7 @@ fn parse_claude_usage(data: &Value) -> Option<Usage> {
     let titles = [("five_hour", "Current session"), ("seven_day", "Current week (all models)"), ("seven_day_sonnet", "Current week (Sonnet only)")];
     let windows = titles.into_iter().filter_map(|(key, title)| window_of(title, window(key))).collect();
     let seven_day = seven_day.unwrap_or(0.0);
-    Some(Usage { five_hour, seven_day, resets_at: if five_hour.unwrap_or(0.0) >= seven_day { five_reset } else { seven_reset }, models: Vec::new(), windows })
+    Some(Usage { five_hour, seven_day, resets_at: if five_hour.unwrap_or(0.0) >= seven_day { five_reset } else { seven_reset }, windows })
 }
 
 fn window_of(title: &'static str, (used, resets_at): (Option<f64>, Option<u64>)) -> Option<Window> {
@@ -208,7 +185,7 @@ fn parse_codex_usage(data: &Value) -> Option<Usage> {
     let five_hour = five_hour?;
     let windows = [window_of("Current session", (Some(five_hour), five_reset)), window_of("Current week", (seven_day, seven_reset))].into_iter().flatten().collect();
     let seven_day = seven_day.unwrap_or(0.0);
-    Some(Usage { five_hour: Some(five_hour), seven_day, resets_at: if five_hour >= seven_day { five_reset } else { seven_reset }, models: Vec::new(), windows })
+    Some(Usage { five_hour: Some(five_hour), seven_day, resets_at: if five_hour >= seven_day { five_reset } else { seven_reset }, windows })
 }
 
 /// Whether `fetch_usage` knows the account's provider; Copilot subscriptions have no usage endpoint.
@@ -340,7 +317,7 @@ mod tests {
     use super::*;
 
     fn usage(five_hour: f64, seven_day: f64) -> Option<Usage> {
-        Some(Usage { five_hour: Some(five_hour), seven_day, resets_at: Some(five_hour as u64), models: Vec::new(), windows: Vec::new() })
+        Some(Usage { five_hour: Some(five_hour), seven_day, resets_at: Some(five_hour as u64), windows: Vec::new() })
     }
 
     #[test]
@@ -360,18 +337,6 @@ mod tests {
     }
 
     #[test]
-    fn a_spent_google_model_blocks_only_itself() {
-        let quota = |model: &str, used| ModelQuota { model: model.into(), used, resets_at: Some(used as u64) };
-        let google = Usage { five_hour: None, seven_day: 100.0, resets_at: Some(100), models: vec![quota("gemini-2.5-flash", 10.0), quota("gemini-2.5-pro", 100.0)], windows: Vec::new() };
-        let candidates = |model: &str| [Candidate { usage: google.for_model(model), limited: false }];
-        assert_eq!(pick(&candidates("google-antigravity/gemini-2.5-flash"), 90.0, Policy::Block, None), Pick::Account(0));
-        assert_eq!(pick(&candidates("google-antigravity/gemini-2.5-pro"), 90.0, Policy::Block, None), Pick::Blocked { resets_at: Some(100) });
-        assert_eq!(pick(&candidates("google-antigravity/gemini-3-pro-preview"), 90.0, Policy::Block, None), Pick::Account(0), "an unknown quota does not block");
-        let claude = usage(95.0, 10.0).unwrap();
-        assert_eq!(claude.for_model("anthropic/claude-opus-4-5"), Some(claude));
-    }
-
-    #[test]
     fn parses_both_usage_endpoints() {
         let claude = json!({"five_hour": {"utilization": 26.0, "resets_at": "2026-09-27T05:30:00.000Z"}, "seven_day": {"utilization": 40.5, "resets_at": "2026-10-01T00:00:00+00:00"}, "seven_day_sonnet": {"utilization": 3.0, "resets_at": null}, "seven_day_opus": null});
         let windows = vec![
@@ -379,10 +344,10 @@ mod tests {
             Window { title: "Current week (all models)", used: 40.5, resets_at: Some(1_790_812_800_000) },
             Window { title: "Current week (Sonnet only)", used: 3.0, resets_at: None },
         ];
-        assert_eq!(parse_claude_usage(&claude), Some(Usage { five_hour: Some(26.0), seven_day: 40.5, resets_at: Some(1_790_812_800_000), models: Vec::new(), windows }));
+        assert_eq!(parse_claude_usage(&claude), Some(Usage { five_hour: Some(26.0), seven_day: 40.5, resets_at: Some(1_790_812_800_000), windows }));
         let ultra = json!({"five_hour": null, "seven_day": {"utilization": 41.0, "resets_at": "2026-10-01T00:00:00Z"}});
         let windows = vec![Window { title: "Current week (all models)", used: 41.0, resets_at: Some(1_790_812_800_000) }];
-        assert_eq!(parse_claude_usage(&ultra), Some(Usage { five_hour: None, seven_day: 41.0, resets_at: Some(1_790_812_800_000), models: Vec::new(), windows }));
+        assert_eq!(parse_claude_usage(&ultra), Some(Usage { five_hour: None, seven_day: 41.0, resets_at: Some(1_790_812_800_000), windows }));
         assert_eq!(iso_ms("1970-01-02T00:00:01Z"), Some(86_401_000));
         let codex = json!({"rate_limit": {"allowed": true, "primary_window": {"used_percent": 93, "reset_at": 1790000000, "limit_window_seconds": 18000}, "secondary_window": null}});
         assert_eq!(
@@ -391,7 +356,6 @@ mod tests {
                 five_hour: Some(93.0),
                 seven_day: 0.0,
                 resets_at: Some(1_790_000_000_000),
-                models: Vec::new(),
                 windows: vec![Window { title: "Current session", used: 93.0, resets_at: Some(1_790_000_000_000) }]
             })
         );

@@ -403,10 +403,8 @@ impl Client {
         self.refresh_usage(&accounts);
         let mut state = self.state.lock().unwrap();
         let now = Instant::now();
-        let candidates: Vec<Candidate> = accounts
-            .iter()
-            .map(|a| Candidate { usage: state.usage.get(&key(a)).and_then(|(_, u)| u.as_ref()?.for_model(&model.id)), limited: state.limited.get(&key(a)).is_some_and(|until| *until > now) })
-            .collect();
+        let candidates: Vec<Candidate> =
+            accounts.iter().map(|a| Candidate { usage: state.usage.get(&key(a)).and_then(|(_, u)| u.clone()), limited: state.limited.get(&key(a)).is_some_and(|until| *until > now) }).collect();
         let pinned = state.pinned.get(provider).and_then(|name| accounts.iter().position(|a| &a.name == name));
         let policy = state.policy.unwrap_or(Policy::LeastUsed);
         // After falling back once, the other provider's accounts are the last resort, so least-used decides.
@@ -917,11 +915,9 @@ impl Client {
         }
         let base = self.usage_base(&account.provider);
         let usage = match accounts::fetch_usage(&account, base) {
-            Ok(usage) => match (usage.for_model(request["model"].as_str().unwrap_or_default()), usage.five_hour) {
-                (Some(model), _) if !usage.models.is_empty() => format!("quota {:.0}%", model.seven_day),
-                (None, _) => "no quota for this model".into(),
-                (_, Some(five_hour)) => format!("5h {five_hour:.0}%, 7d {:.0}%", usage.seven_day),
-                (_, None) => format!("7d {:.0}%", usage.seven_day),
+            Ok(usage) => match usage.five_hour {
+                Some(five_hour) => format!("5h {five_hour:.0}%, 7d {:.0}%", usage.seven_day),
+                None => format!("7d {:.0}%", usage.seven_day),
             },
             Err(error) => error,
         };

@@ -169,60 +169,55 @@ fn account_rows_group_subscriptions_and_api_keys_in_shared_columns() {
         name: name.into(),
         oauth,
         account_id: id.map(String::from),
-        usage: usage.map(|(five_hour, seven_day)| crate::api::accounts::Usage { five_hour, seven_day, resets_at: None, models: Vec::new(), windows: Vec::new() }),
+        usage: usage.map(|(five_hour, seven_day)| crate::api::accounts::Usage { five_hour, seven_day, resets_at: None, windows: Vec::new() }),
         current: name == "claudescom",
         pinned: name == "rokartur",
         status: AccountStatus::Unchecked,
     };
-    let quota = |model: &str, used| crate::api::accounts::ModelQuota { model: model.into(), used, resets_at: None };
-    let gemini = AccountView {
-        provider: "google-antigravity".into(),
-        usage: Some(crate::api::accounts::Usage {
-            five_hour: None,
-            seven_day: 80.0,
-            resets_at: None,
-            models: vec![quota("gemini-2.5-flash", 10.0), quota("gemini-2.5-pro", 80.0)],
-            windows: Vec::new(),
-        }),
-        ..account("gemini", true, Some("proj-1"), None)
-    };
+    let windows = vec![crate::api::accounts::Window { title: "Current session", used: 21.0, resets_at: None }];
+    let claudescom = account("claudescom", true, Some("uuid-1"), Some((Some(21.0), 73.0)));
     let accounts = [
-        AccountView { status: AccountStatus::Working, ..account("claudescom", true, Some("uuid-1"), Some((Some(21.0), 73.0))) },
-        AccountView { status: AccountStatus::Failed("Usage request failed (401).\nbody".into()), ..account("rokartur", true, Some("uuid-2"), None) },
+        AccountView { status: AccountStatus::Working, usage: claudescom.usage.clone().map(|u| crate::api::accounts::Usage { windows, ..u }), ..claudescom },
+        AccountView { status: AccountStatus::Failed("Usage request failed (401): token expired, sign in again with /login.\nbody".into()), ..account("rokartur", true, Some("uuid-2"), None) },
         AccountView { status: AccountStatus::Limited, ..account("ultra", true, Some("uuid-3"), Some((None, 41.0))) },
-        AccountView { status: AccountStatus::Checking, ..gemini },
+        AccountView { provider: "openai-codex".into(), status: AccountStatus::Checking, ..account("codex", true, None, None) },
         account("claudescom-api", false, None, None),
     ];
-    let labels = [("usagefleet".to_string(), HashMap::from([("uuid-1".to_string(), "uf_tVdC…".to_string())]))];
-    let (rows, account_rows) = account_rows(&accounts, &labels);
+    let (rows, account_rows) = account_rows(&accounts);
     let table: Vec<(&str, String)> = rows.iter().map(|row| (row.left.as_str(), text(&row.right).trim_end().to_string())).collect();
     assert_eq!(
         table,
         [
-            ("  Subscription", "Provider             5h   7d  Pinned  usagefleet  Status".to_string()),
-            ("✓ claudescom", "anthropic           21%  73%          uf_tVdC…    ok".to_string()),
-            ("  rokartur", "anthropic             ?    ?  pinned              Usage request failed (401).".to_string()),
-            ("  ultra", "anthropic             -  41%                      rate limited".to_string()),
-            ("  gemini", "google-antigravity    -    -                      checking…".to_string()),
-            ("      gemini-2.5-flash 10%", String::new()),
-            ("      gemini-2.5-pro 80%", String::new()),
+            ("  Subscription", "Provider       5h   7d  Status".to_string()),
+            ("✓ claudescom", "anthropic     21%  73%  ok".to_string()),
+            ("  rokartur", "anthropic       -    -  error".to_string()),
+            ("  ultra", "anthropic       -  41%  rate limited".to_string()),
+            ("  codex", "openai-codex    -    -  checking…".to_string()),
             ("", String::new()),
-            ("  API key", "Provider                      Pinned              Status".to_string()),
+            ("  API key", "Provider".to_string()),
             ("  claudescom-api", "anthropic".to_string()),
         ]
     );
-    assert_eq!(account_rows, [1, 2, 3, 4, 9]);
+    assert_eq!(account_rows, [1, 2, 3, 4, 7]);
     assert_eq!([1, 2].map(|row| rows[row].right.last().unwrap().style), [OK, ERROR]);
     let names = |query| matching_accounts(accounts.to_vec(), query).into_iter().map(|a| a.name).collect::<Vec<_>>();
     assert_eq!(names("API"), ["claudescom-api", "claudescom", "rokartur", "ultra"]);
     assert_eq!(names("anthropic").len(), 4);
+
+    let labels = [("usagefleet".to_string(), HashMap::from([("uuid-1".to_string(), "uf_tVdC…".to_string())]))];
+    let detail = |a: &AccountView, width| account_detail(a, &labels, width, 0).iter().map(|line| text(line).trim_end().to_string()).collect::<Vec<_>>();
+    let working = detail(&accounts[0], 60);
+    assert_eq!(working[1..], ["claudescom  anthropic · usagefleet uf_tVdC…", "████▏                 21%  Current session"]);
+    assert_eq!(working[0].chars().count(), 58);
+    // The table shows only "error"; the detail wraps the whole first line instead of cutting it.
+    assert_eq!(detail(&accounts[1], 40)[1..], ["rokartur  anthropic · pinned", "Usage request failed (401): token", "expired, sign in again with /login."]);
 }
 
 #[test]
 fn limits_draw_claude_codes_bars_and_reset_times() {
     use crate::api::accounts::{Usage, Window};
     let windows = vec![Window { title: "Current session", used: 29.6, resets_at: None }, Window { title: "Current week (all models)", used: 100.0, resets_at: None }];
-    let usage = Usage { five_hour: Some(29.6), seven_day: 100.0, resets_at: None, models: Vec::new(), windows };
+    let usage = Usage { five_hour: Some(29.6), seven_day: 100.0, resets_at: None, windows };
     let claude = AccountView { provider: "anthropic".into(), name: "a".into(), oauth: true, account_id: None, usage: Some(usage), current: true, pinned: false, status: AccountStatus::Working };
     let lines: Vec<String> = limits_panel(std::slice::from_ref(&claude), 100, 0).iter().map(text).collect();
     let bar = format!("{}▉{}", "█".repeat(14), " ".repeat(35));
