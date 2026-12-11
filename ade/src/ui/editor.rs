@@ -5,11 +5,14 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui_kit::component::input::{Editor, EditorState, InputEvent};
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
+use gpui_kit::component::text::TextView;
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::review::{self, Comment};
+use crate::session::Session;
 use crate::ui::arc::{self, TEXT, Tone, Variant};
 
 /// Typing pauses this long before the file is written.
@@ -63,6 +66,36 @@ fn parse_blame(porcelain: &str) -> Vec<Blame> {
     lines
 }
 
+/// The 0-based first and last line of each Markdown block of `text`: blocks end at a blank line outside a code fence.
+pub fn blocks(text: &str) -> Vec<(usize, usize)> {
+    let mut blocks = Vec::new();
+    let (mut start, mut fenced) = (None, false);
+    for (ix, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+        }
+        match (line.trim().is_empty() && !fenced, start) {
+            (true, Some(first)) => {
+                blocks.push((first, ix - 1));
+                start = None;
+            }
+            (false, None) => start = Some(ix),
+            _ => {}
+        }
+    }
+    if let Some(first) = start {
+        blocks.push((first, text.lines().count() - 1));
+    }
+    blocks
+}
+
+/// True for files the viewer shows as an image.
+pub fn is_image(path: &str) -> bool {
+    let kind = path.rsplit_once('.').map(|(_, kind)| kind.to_lowercase()).unwrap_or_default();
+    matches!(kind.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg")
+}
+
 /// File kinds the editor cannot show, opened in the system's app instead.
 const SYSTEM_KINDS: [&str; 24] =
     ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "key", "pages", "numbers", "mp3", "mp4", "mov", "m4a", "wav", "avi", "mkv", "zip", "gz", "tar", "dmg", "woff", "woff2", "ttf"];
@@ -88,6 +121,12 @@ pub struct FileView {
     error: Option<SharedString>,
     /// Each line's last change, read on open and after each save; empty outside a repository.
     blame: Vec<Blame>,
+    /// Its comments join the session's diff comments.
+    session: Entity<Session>,
+    /// Markdown shows rendered, with comments on its blocks, until switched to the editor.
+    preview: bool,
+    /// A comment being written on the block that starts at this 0-based line.
+    draft: Option<(usize, Entity<InputState>)>,
     _save: Option<Task<()>>,
     _edits: Subscription,
     _cursor: Subscription,
@@ -95,13 +134,16 @@ pub struct FileView {
 
 impl FileView {
     /// Reads `path` of `root`; text that is not UTF-8 is an error the caller shows.
-    pub fn open(root: &Path, path: &str, window: &mut Window, cx: &mut App) -> Result<Entity<FileView>, String> {
+    pub fn open(root: &Path, path: &str, session: Entity<Session>, window: &mut Window, cx: &mut App) -> Result<Entity<FileView>, String> {
         let file = root.join(path);
-        let text = std::fs::read_to_string(&file).map_err(|error| format!("Cannot open {path}: {error}"))?;
+        let text = match is_image(path) {
+            true => String::new(),
+            false => std::fs::read_to_string(&file).map_err(|error| format!("Cannot open {path}: {error}"))?,
+        };
         let language = file.extension().map(|kind| kind.to_string_lossy().to_lowercase()).unwrap_or_default();
         Ok(cx.new(|cx| {
             let editor = cx.new(|cx| {
-                let mut editor = EditorState::new(window, cx).language(language);
+                let mut editor = EditorState::new(window, cx).language(language.clone());
                 editor.set_highlighter_factory(crate::highlight::editor(), cx);
                 editor.set_value(text.clone(), window, cx);
                 editor
@@ -124,6 +166,9 @@ impl FileView {
                 conflict: false,
                 error: None,
                 blame: Vec::new(),
+                session,
+                preview: language == "md" || language == "markdown",
+                draft: None,
                 _save: None,
                 _edits: edits,
                 _cursor: cursor,
@@ -215,6 +260,68 @@ impl FileView {
         cx.notify();
     }
 
+    fn start_comment(&mut self, start: usize, window: &mut Window, cx: &mut Context<FileView>) {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Comment for the agent"));
+        cx.subscribe(&input, move |this: &mut FileView, input, event: &InputEvent, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                let text = input.read(cx).value().to_string();
+                this.add_comment(start, &text, cx);
+            }
+        })
+        .detach();
+        input.update(cx, |input, cx| input.focus(window, cx));
+        self.draft = Some((start, input));
+        cx.notify();
+    }
+
+    /// Adds `text` on the block starting at 0-based `start` to the session's comments, which the diff sends too.
+    fn add_comment(&mut self, start: usize, text: &str, cx: &mut Context<FileView>) {
+        self.draft = None;
+        let source = self.editor.read(cx).value();
+        let Some(&(first, last)) = blocks(&source).iter().find(|(first, _)| *first == start) else { return };
+        if !text.trim().is_empty() {
+            let comment = Comment { path: self.path.clone(), start: first + 1, end: last + 1, removed: false, text: text.trim().to_string() };
+            self.session.update(cx, |session, _| session.comments.push(comment));
+        }
+        cx.notify();
+    }
+
+    /// Sends every comment of the session, these and the diff's, as one prompt.
+    fn send_comments(&mut self, cx: &mut Context<FileView>) {
+        self.session.update(cx, |session, cx| {
+            let comments = std::mem::take(&mut session.comments);
+            session.send(review::comments_prompt(&comments), Vec::new(), cx);
+        });
+        cx.notify();
+    }
+
+    /// The rendered Markdown, a block per row, each with its comments and a button to add one.
+    fn render_preview(&self, cx: &mut Context<FileView>) -> impl IntoElement {
+        let source = self.editor.read(cx).value();
+        let lines: Vec<&str> = source.lines().collect();
+        let comments = self.session.read(cx).comments.clone();
+        let muted = cx.theme().muted_foreground;
+        let mut list = v_flex().id("markdown-preview").flex_1().min_h_0().overflow_y_scroll().px_3().py_2().gap_2();
+        for (first, last) in blocks(&source) {
+            let text = lines[first..=last].join("\n");
+            let notes = comments.iter().filter(|comment| comment.path == self.path && comment.start == first + 1).map(|comment| div().pl_3().text_size(TEXT).text_color(muted).child(format!("Comment: {}", comment.text)));
+            let draft = self.draft.as_ref().filter(|(start, _)| *start == first).map(|(_, input)| Input::new(input).small());
+            let row = h_flex()
+                .id(("markdown-block", first))
+                .group("markdown-block")
+                .items_start()
+                .gap_1()
+                .child(div().flex_1().min_w_0().child(TextView::markdown(("markdown", first), text)))
+                .child(
+                    div().invisible().group_hover("markdown-block", |style| style.visible()).child(
+                        arc::icon_button(("comment-block", first), Variant::Ghost, IconName::Plus, "Comment on this block").xsmall().on_click(cx.listener(move |this, _, window, cx| this.start_comment(first, window, cx))),
+                    ),
+                );
+            list = list.child(v_flex().gap_1().child(row).children(notes).children(draft));
+        }
+        list
+    }
+
     /// Writes the editor's text over the disk's.
     fn keep_mine(&mut self, cx: &mut Context<FileView>) {
         let Ok(disk) = std::fs::read_to_string(&self.file) else { return };
@@ -248,7 +355,24 @@ impl Render for FileView {
                 )
             })
             .when_some(self.error.clone(), |this, error| this.child(div().px_2().child(arc::Alert::new("file-error", Tone::Danger, error))))
-            .child(div().flex_1().min_h_0().child(Editor::new(&self.editor).bordered(false).h_full()))
+            .when(self.path.ends_with(".md") || self.path.ends_with(".markdown"), |this| {
+                let count = self.session.read(cx).comments.len();
+                this.child(
+                    h_flex()
+                        .px_2()
+                        .gap_1()
+                        .child(arc::button("markdown-toggle", Variant::Ghost, if self.preview { "Edit" } else { "Preview" }).on_click(cx.listener(|this, _, _, cx| {
+                            this.preview = !this.preview;
+                            cx.notify();
+                        })))
+                        .when(count > 0, |this| this.child(arc::button("markdown-send", Variant::Ghost, format!("Send {count} comment(s)")).on_click(cx.listener(|this, _, _, cx| this.send_comments(cx))))),
+                )
+            })
+            .map(|this| match (is_image(&self.path), self.preview) {
+                (true, _) => this.child(div().id("image-view").flex_1().min_h_0().p_2().flex().items_center().justify_center().child(img(self.file.clone()).max_w_full().max_h_full().object_fit(ObjectFit::Contain))),
+                (false, true) => this.child(self.render_preview(cx)),
+                (false, false) => this.child(div().flex_1().min_h_0().child(Editor::new(&self.editor).bordered(false).h_full())),
+            })
             .child(div().px_2().py_0p5().text_size(TEXT).text_color(muted).truncate().child(self.status(cx)))
     }
 }
@@ -258,6 +382,12 @@ mod tests {
     use gpui_kit::{AppContext as _, Entity, TestAppContext, px, size};
 
     use super::FileView;
+    use crate::session::Session;
+
+    fn session(dir: &std::path::Path, cx: &mut gpui_kit::App) -> Entity<Session> {
+        let store = std::rc::Rc::new(std::cell::RefCell::new(crate::store::Store::open(&dir.join(".ade-store")).unwrap()));
+        cx.new(|cx| Session::open(store, Session::new_meta(&dir.to_string_lossy(), Vec::new()), cx).unwrap())
+    }
 
     fn opened(name: &str, text: &str, cx: &mut TestAppContext) -> (std::path::PathBuf, Entity<FileView>, gpui_kit::AnyWindowHandle) {
         let dir = std::env::temp_dir().join(format!("ade-m11-editor-{name}-{}", std::process::id()));
@@ -267,7 +397,8 @@ mod tests {
         cx.update(gpui_kit::init);
         let mut view = None;
         let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
-            let opened = FileView::open(&dir, "a.rs", window, cx).unwrap();
+            let session = session(&dir, cx);
+            let opened = FileView::open(&dir, "a.rs", session, window, cx).unwrap();
             view = Some(opened.clone());
             gpui_kit::base::Root::new(opened, window, cx)
         });
@@ -303,7 +434,8 @@ mod tests {
         let repo = crate::workspace::tests::repo("m11-blame-status");
         let mut view = None;
         cx.open_window(size(px(800.), px(600.)), |window, cx| {
-            let opened = FileView::open(&repo, "README.md", window, cx).unwrap();
+            let session = session(&repo, cx);
+            let opened = FileView::open(&repo, "README.md", session, window, cx).unwrap();
             view = Some(opened.clone());
             gpui_kit::base::Root::new(opened, window, cx)
         });
@@ -349,6 +481,34 @@ mod tests {
         std::fs::write(dir.join("a.rs"), "fn b() {}\n").unwrap();
         view.update(cx, |view, cx| view.disk_changed(cx));
         assert_eq!(view.read_with(cx, |view, cx| view.editor.read(cx).value().to_string()), "fn b() {}\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn markdown_blocks_end_at_blank_lines_outside_code_fences() {
+        let text = "# Title\n\nOne\ntwo\n\n```\na\n\nb\n```\n";
+        assert_eq!(super::blocks(text), [(0, 0), (2, 3), (5, 9)]);
+    }
+
+    #[gpui_kit::test]
+    fn a_markdown_file_opens_as_a_preview_and_its_comment_joins_the_diff_s(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dir = std::env::temp_dir().join(format!("ade-m11-markdown-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("plan.md"), "# Plan\n\nShip it\nfast\n").unwrap();
+        let mut view = None;
+        cx.open_window(size(px(800.), px(600.)), |window, cx| {
+            let session = session(&dir, cx);
+            let opened = FileView::open(&dir, "plan.md", session, window, cx).unwrap();
+            view = Some(opened.clone());
+            gpui_kit::base::Root::new(opened, window, cx)
+        });
+        let view = view.unwrap();
+        assert!(view.read_with(cx, |view, _| view.preview), "the markdown file opened in the editor");
+        view.update(cx, |view, cx| view.add_comment(2, "too vague", cx));
+        let comments = view.read_with(cx, |view, cx| view.session.read(cx).comments.clone());
+        assert_eq!(comments, [crate::review::Comment { path: "plan.md".into(), start: 3, end: 4, removed: false, text: "too vague".into() }]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

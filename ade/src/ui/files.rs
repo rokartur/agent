@@ -357,7 +357,7 @@ impl FilesView {
             open(root.join(path), cx);
             return;
         }
-        match FileView::open(&root, path, window, cx) {
+        match FileView::open(&root, path, self.session.clone(), window, cx) {
             Ok(file) => {
                 let editor = file.read(cx).editor.clone();
                 editor.update(cx, |editor, cx| editor.set_cursor_position(gpui_kit::base::input::Position::new(line, 0), window, cx));

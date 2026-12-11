@@ -1079,6 +1079,7 @@ Check: a test with a fake `gh` on `PATH`: a session waits on checks, the fake fl
 
 **M11. Files and editor.** File tree with live git status (mechanic 14), quick open (`mod+p`), the kit editor with autosave and conflict detection, a reduced `syntect` syntax set for the editor and the diff, blame, markdown preview, image viewer.
 Check: the cost of the editor and of `syntect` is in "Baseline" before either is linked, and the size gate passes at the raised limit. A test changes a file on disk while its buffer is dirty and asserts neither side is lost. The watcher test removes the watched root and asserts a clean close.
+M11 state: done. A Markdown file opens as a preview; a comment on one of its blocks joins the session's diff comments and goes out in the same prompt. Left out: format on save (no per-project `format` command yet) and a viewer for text over the editor's 4 MB limit, which opens in the system app.
 
 **M12. Agents and accounts.** Detection of agent CLIs and the ACP Registry list, command, arguments and environment per agent, accounts with one config directory each, rate limits where the protocol reports them, the usage page, MCP servers passed to every session, the skills list, import of provider session history, secrets from Keychain and `op`.
 Check: a test starts two sessions under two accounts and asserts each process got its own config directory. A secret entered in the private card is absent from the session log (a grep over the file). The usage page totals equal a hand count over a fixture of three session logs.
