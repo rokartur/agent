@@ -17,6 +17,52 @@ const AUTOSAVE: Duration = Duration::from_millis(800);
 /// Larger files open in the system's app: the kit editor holds about 50,000 lines.
 const EDITOR_LIMIT: u64 = 4 << 20;
 
+/// Who last changed one line, from `git blame`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Blame {
+    pub author: String,
+    /// Unix seconds.
+    pub time: u64,
+    pub summary: String,
+    /// The line is not committed yet.
+    pub uncommitted: bool,
+}
+
+/// Each line's last change in `path` of `dir`'s repository, as the working tree holds it.
+pub fn blame(dir: &Path, path: &str) -> Result<Vec<Blame>, String> {
+    let porcelain = crate::workspace::git(dir, &["blame", "--porcelain", "--", path])?;
+    Ok(parse_blame(&porcelain))
+}
+
+/// `git blame --porcelain`: a header per line, `<sha> <old line> <new line>`, then the commit's fields the first time
+/// the commit shows, then the line after a tab.
+fn parse_blame(porcelain: &str) -> Vec<Blame> {
+    let mut commits: std::collections::HashMap<&str, Blame> = std::collections::HashMap::new();
+    let mut lines = Vec::new();
+    let mut sha = "";
+    for line in porcelain.lines() {
+        if line.starts_with('\t') {
+            lines.push(commits.get(sha).cloned().expect("git names a commit before its line"));
+            continue;
+        }
+        let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+        if key.len() == 40 && key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            sha = key;
+            let uncommitted = key.bytes().all(|byte| byte == b'0');
+            commits.entry(key).or_insert_with(|| Blame { author: String::new(), time: 0, summary: String::new(), uncommitted });
+            continue;
+        }
+        let Some(commit) = commits.get_mut(sha) else { continue };
+        match key {
+            "author" => commit.author = value.to_string(),
+            "author-time" => commit.time = value.parse().unwrap_or_default(),
+            "summary" => commit.summary = value.to_string(),
+            _ => {}
+        }
+    }
+    lines
+}
+
 /// File kinds the editor cannot show, opened in the system's app instead.
 const SYSTEM_KINDS: [&str; 24] =
     ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "key", "pages", "numbers", "mp3", "mp4", "mov", "m4a", "wav", "avi", "mkv", "zip", "gz", "tar", "dmg", "woff", "woff2", "ttf"];
@@ -40,8 +86,11 @@ pub struct FileView {
     /// The disk changed under unsaved text.
     conflict: bool,
     error: Option<SharedString>,
+    /// Each line's last change, read on open and after each save; empty outside a repository.
+    blame: Vec<Blame>,
     _save: Option<Task<()>>,
     _edits: Subscription,
+    _cursor: Subscription,
 }
 
 impl FileView {
@@ -62,8 +111,25 @@ impl FileView {
                 InputEvent::Blur => this.save(cx),
                 _ => {}
             });
+            // The blame line follows the cursor.
+            let cursor = cx.observe(&editor, |_, _, cx| cx.notify());
             cx.on_release(|this, cx| this.save_in(cx)).detach();
-            FileView { path: path.to_string(), file, window: window.window_handle(), editor, saved: text, dirty: false, conflict: false, error: None, _save: None, _edits: edits }
+            let mut view = FileView {
+                path: path.to_string(),
+                file,
+                window: window.window_handle(),
+                editor,
+                saved: text,
+                dirty: false,
+                conflict: false,
+                error: None,
+                blame: Vec::new(),
+                _save: None,
+                _edits: edits,
+                _cursor: cursor,
+            };
+            view.read_blame(cx);
+            view
         }))
     }
 
@@ -78,8 +144,36 @@ impl FileView {
 
     pub fn save(&mut self, cx: &mut Context<FileView>) {
         self._save = None;
+        let dirty = self.dirty;
         self.save_in(cx);
+        if dirty && !self.dirty {
+            self.read_blame(cx);
+        }
         cx.notify();
+    }
+
+    fn read_blame(&mut self, cx: &mut Context<FileView>) {
+        let (dir, path) = (self.file.parent().map(Path::to_path_buf).unwrap_or_default(), self.file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default());
+        let read = cx.background_spawn(async move { blame(&dir, &path).unwrap_or_default() });
+        cx.spawn(async move |this, cx| {
+            let blame = read.await;
+            let _ = this.update(cx, |this, cx| {
+                this.blame = blame;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The status line: the cursor line's last change, then whether the file is saved.
+    fn status(&self, cx: &App) -> String {
+        let saved = if self.dirty { "Unsaved" } else { "Saved" };
+        let line = self.editor.read(cx).cursor_position().line as usize;
+        match self.blame.get(line) {
+            Some(blame) if blame.uncommitted => format!("Line {}: not committed yet · {saved}", line + 1),
+            Some(blame) => format!("Line {}: {}, {} · {} · {saved}", line + 1, blame.author, crate::ui::sidebar::ago(blame.time * 1000), blame.summary),
+            None => saved.to_string(),
+        }
     }
 
     /// Writes the editor's text unless the disk no longer holds what was last read or written.
@@ -155,7 +249,7 @@ impl Render for FileView {
             })
             .when_some(self.error.clone(), |this, error| this.child(div().px_2().child(arc::Alert::new("file-error", Tone::Danger, error))))
             .child(div().flex_1().min_h_0().child(Editor::new(&self.editor).bordered(false).h_full()))
-            .child(div().px_2().py_0p5().text_size(TEXT).text_color(muted).child(if self.dirty { "Unsaved" } else { "Saved" }))
+            .child(div().px_2().py_0p5().text_size(TEXT).text_color(muted).truncate().child(self.status(cx)))
     }
 }
 
@@ -183,6 +277,41 @@ mod tests {
     fn type_in(view: &Entity<FileView>, window: gpui_kit::AnyWindowHandle, text: &str, cx: &mut TestAppContext) {
         cx.update_window(window, |_, window, cx| view.update(cx, |view, cx| view.editor.update(cx, |editor, cx| editor.set_value(text.to_string(), window, cx)))).unwrap();
         view.update(cx, |view, cx| view.edited(cx));
+    }
+
+    #[test]
+    fn blame_names_each_line_s_author_and_the_uncommitted_ones() {
+        let repo = crate::workspace::tests::repo("m11-blame");
+        let git = |args: &[&str]| crate::workspace::git(&repo, args).unwrap();
+        std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
+        git(&["add", "a.txt"]);
+        git(&["-c", "user.name=Ann", "-c", "user.email=ann@example.com", "commit", "-qm", "Ann's lines"]);
+        std::fs::write(repo.join("a.txt"), "one\nTWO\n").unwrap();
+        git(&["-c", "user.name=Bob", "-c", "user.email=bob@example.com", "commit", "-qam", "Bob's line"]);
+        std::fs::write(repo.join("a.txt"), "one\nTWO\nthree\n").unwrap();
+        let lines = super::blame(&repo, "a.txt").unwrap();
+        let shown: Vec<(&str, &str, bool)> = lines.iter().map(|line| (line.author.as_str(), line.summary.as_str(), line.uncommitted)).collect();
+        assert_eq!(shown[..2], [("Ann", "Ann's lines", false), ("Bob", "Bob's line", false)]);
+        assert!(shown[2].2, "the new line is not marked uncommitted");
+        assert!(lines[0].time > 0);
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+    }
+
+    #[gpui_kit::test]
+    fn the_status_line_names_the_cursor_line_s_author(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let repo = crate::workspace::tests::repo("m11-blame-status");
+        let mut view = None;
+        cx.open_window(size(px(800.), px(600.)), |window, cx| {
+            let opened = FileView::open(&repo, "README.md", window, cx).unwrap();
+            view = Some(opened.clone());
+            gpui_kit::base::Root::new(opened, window, cx)
+        });
+        let view = view.unwrap();
+        cx.run_until_parked();
+        let status = view.read_with(cx, |view, cx| view.status(cx));
+        assert!(status.starts_with("Line 1: ") && status.contains("first"), "{status}");
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
     }
 
     #[gpui_kit::test]
