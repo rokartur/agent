@@ -2,12 +2,13 @@
 //! with the kit theme's highlight names so the colors follow the app's theme.
 
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
-use gpui_kit::base::input::HighlightStyleResolver;
+use gpui_kit::base::input::{EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter, InputHighlighterFactory, Rope};
 use gpui_kit::component::diff::DiffState;
 use gpui_kit::component::{ActiveTheme as _, Theme};
-use gpui_kit::{App, Context, Entity, HighlightStyle};
+use gpui_kit::{App, Context, Entity, HighlightStyle, SharedString, Window};
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
 
@@ -37,6 +38,95 @@ pub fn diff(theme: Arc<impl HighlightStyleResolver + 'static>) -> impl Fn(&str, 
     }
 }
 
+/// Past this a file is reparsed on no keystroke and shows unhighlighted.
+/// shortcut: syntect has no incremental mode and this parses on the UI thread; parse off it when larger files matter.
+const EDITOR_MAX: usize = 128 * 1024;
+
+/// The editor's highlighters, one per open file, for languages the set has.
+pub fn editor() -> InputHighlighterFactory {
+    Rc::new(|language| {
+        let syntax = find(language)?;
+        Some(Box::new(EditorHighlighter { language: language.to_string().into(), syntax, names: Names::new(), folds: Vec::new() }) as Box<dyn InputHighlighter>)
+    })
+}
+
+struct EditorHighlighter {
+    language: SharedString,
+    syntax: &'static SyntaxReference,
+    names: Names,
+    folds: Vec<FoldRange>,
+}
+
+impl InputHighlighter for EditorHighlighter {
+    fn language(&self) -> SharedString {
+        self.language.clone()
+    }
+
+    fn update(&mut self, _: Option<InputEdit>, text: &Rope, folding: bool, _: &mut Window, _: &mut Context<EditorState>) {
+        let text = if text.len() <= EDITOR_MAX { text.to_string() } else { String::new() };
+        self.names = names(self.syntax, &text);
+        self.folds = if folding { brace_folds(&text) } else { Vec::new() };
+    }
+
+    fn styles(&self, range: &Range<usize>, resolver: &dyn HighlightStyleResolver) -> Vec<(Range<usize>, HighlightStyle)> {
+        let mut runs = Vec::new();
+        let mut cursor = range.start;
+        let first = self.names.partition_point(|(name, _)| name.end <= range.start);
+        for (span, name) in &self.names[first..] {
+            if span.start >= range.end {
+                break;
+            }
+            let (start, end) = (span.start.max(cursor), span.end.min(range.end));
+            if start >= end {
+                continue;
+            }
+            if cursor < start {
+                runs.push((cursor..start, HighlightStyle::default()));
+            }
+            runs.push((start..end, resolver.style(name).unwrap_or_default()));
+            cursor = end;
+        }
+        if cursor < range.end {
+            runs.push((cursor..range.end, HighlightStyle::default()));
+        }
+        runs
+    }
+
+    fn fold_ranges(&self, _: &Rope) -> Vec<FoldRange> {
+        self.folds.clone()
+    }
+}
+
+/// Folds from braces outside strings and line comments: without a syntax tree, the structure most languages share.
+fn brace_folds(text: &str) -> Vec<FoldRange> {
+    let mut open = Vec::new();
+    let mut folds = Vec::new();
+    for (line, content) in text.lines().enumerate() {
+        let mut chars = content.chars().peekable();
+        let mut quote = None;
+        while let Some(char) = chars.next() {
+            match (quote, char) {
+                (Some(_), '\\') => {
+                    chars.next();
+                }
+                (Some(close), char) if char == close => quote = None,
+                (Some(_), _) => {}
+                (None, '/') if chars.peek() == Some(&'/') => break,
+                (None, '"' | '\'' | '`') => quote = Some(char),
+                (None, '{') => open.push(line),
+                (None, '}') => {
+                    if let Some(start) = open.pop().filter(|start| line >= start + 2) {
+                        folds.push(FoldRange::new(start, line));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    folds.sort_by_key(|fold| fold.start_line);
+    folds.dedup_by_key(|fold| fold.start_line);
+    folds
+}
 /// The syntax for a language name, a file extension or a file name, or none for one the set leaves out.
 pub fn find(language: &str) -> Option<&'static SyntaxReference> {
     let token = match language {

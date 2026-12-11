@@ -17,6 +17,7 @@ use notify::Watcher as _;
 
 use crate::session::Session;
 use crate::ui::arc::{self, TEXT, Tone, Variant};
+use crate::ui::editor::FileView;
 use crate::workspace;
 
 /// Folders are tree items too; their id ends in `/` so a file and a folder of one name never share one.
@@ -91,6 +92,13 @@ fn opener(file: &Path) -> std::process::Command {
     command
 }
 
+/// Opens `path`, relative to the session's folder, in the Files tab's editor.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = files, no_json)]
+pub struct OpenFile {
+    pub path: SharedString,
+}
+
 /// A burst of writes (a build, a checkout) becomes one listing.
 const SETTLE: Duration = Duration::from_millis(150);
 /// The canary's event must come within this, or the folder is polled instead.
@@ -163,13 +171,15 @@ pub struct FilesView {
     _canary: Option<Task<()>>,
     /// Without a watcher that delivers, the folder is read on a timer.
     polling: Option<Task<()>>,
+    /// The file opened from the tree, shown in its place.
+    file: Option<Entity<FileView>>,
 }
 
 impl FilesView {
     /// Empty until shown: the window lists and watches the files only while their tab shows.
     pub fn new(session: Entity<Session>, cx: &mut Context<FilesView>) -> FilesView {
         let tree = cx.new(|cx| TreeState::new(cx));
-        FilesView { session, tree, reading: false, pending: false, error: None, changes: HashMap::new(), ignored: Vec::new(), watcher: None, proven: false, _canary: None, polling: None }
+        FilesView { session, tree, reading: false, pending: false, error: None, changes: HashMap::new(), ignored: Vec::new(), watcher: None, proven: false, _canary: None, polling: None, file: None }
     }
 
     fn cwd(&self, cx: &App) -> PathBuf {
@@ -180,6 +190,9 @@ impl FilesView {
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<FilesView>) {
         if !shown {
             (self.watcher, self._canary, self.polling) = (None, None, None);
+            if let Some(file) = &self.file {
+                file.update(cx, |file, cx| file.save(cx));
+            }
             return;
         }
         self.refresh(cx);
@@ -256,6 +269,9 @@ impl FilesView {
             for path in event.paths {
                 let Ok(relative) = path.strip_prefix(root) else { continue };
                 let relative = relative.to_string_lossy();
+                if let Some(file) = self.file.clone().filter(|file| file.read(cx).path.as_str() == relative.as_ref()) {
+                    file.update(cx, |file, cx| file.disk_changed(cx));
+                }
                 if relative == CANARY {
                     if !self.proven {
                         self.proven = true;
@@ -330,6 +346,36 @@ impl FilesView {
             }
         });
         (self.changes, self.ignored) = (listing.changes, listing.ignored);
+    }
+
+    /// Opens `path` in the editor in the tree's place, or in the system's app when the editor cannot show it.
+    pub fn open_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<FilesView>) {
+        let root = self.cwd(cx);
+        if !crate::ui::editor::opens_here(&root.join(path)) {
+            open(root.join(path), cx);
+            return;
+        }
+        match FileView::open(&root, path, window, cx) {
+            Ok(file) => {
+                let editor = file.read(cx).editor.clone();
+                editor.update(cx, |editor, cx| editor.focus(window, cx));
+                self.file = Some(file);
+            }
+            Err(error) => self.error = Some(error.into()),
+        }
+        cx.notify();
+    }
+
+    /// Back to the tree, with `folder` (`src/ui/`, or empty for the top) revealed.
+    fn close_file(&mut self, folder: &str, cx: &mut Context<FilesView>) {
+        if let Some(file) = self.file.take() {
+            file.update(cx, |file, cx| file.save(cx));
+        }
+        if !folder.is_empty() {
+            let folder = SharedString::from(folder.to_string());
+            self.tree.update(cx, |tree, cx| tree.reveal_item(&folder, ScrollStrategy::Top, cx));
+        }
+        cx.notify();
     }
 
     /// Copies dropped files and folders into `folder` of the session's folder, never over a file already there.
@@ -424,7 +470,6 @@ impl Render for FilesView {
         let muted = theme.muted_foreground;
         let view = cx.entity().downgrade();
         let changes = self.changes.clone();
-        let root = cwd.clone();
         let files = tree(&self.tree, move |ix, entry, selected, _, cx| {
             let item = entry.item();
             let change = changes.get(item.id.as_str()).copied();
@@ -452,8 +497,10 @@ impl Render for FilesView {
                     cx.stop_propagation();
                 });
             }
-            let file = root.join(item.id.as_str());
-            row.on_click(move |_, _, cx| open(file.clone(), cx))
+            let (view, path) = (view.clone(), item.id.to_string());
+            row.on_click(move |_, window, cx| {
+                let _ = view.update(cx, |view, cx| view.open_file(&path, window, cx));
+            })
         })
         .context_menu({
             move |_, entry, menu, _, _| {
@@ -463,7 +510,7 @@ impl Render for FilesView {
                 let menu = if entry.is_folder() {
                     menu
                 } else {
-                    menu.item(PopupMenuItem::new("Open").on_click({
+                    menu.item(PopupMenuItem::new("Open with the default app").on_click({
                         let path = path.clone();
                         move |_, _, cx| open(path.clone(), cx)
                     }))
@@ -481,17 +528,44 @@ impl Render for FilesView {
             .id("files-tab")
             .size_full()
             .child(
-                h_flex()
-                    .px_2()
-                    .py_1()
-                    .gap_1()
-                    .text_size(TEXT)
-                    .child(div().flex_1().text_color(muted).child("Files"))
-                    .child(arc::button("files-refresh", Variant::Ghost, "Refresh").disabled(self.reading).on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))),
+                h_flex().px_2().py_1().gap_1().text_size(TEXT).child(self.breadcrumbs(cx)).when(self.file.is_none(), |this| {
+                    this.child(arc::button("files-refresh", Variant::Ghost, "Refresh").disabled(self.reading).on_click(cx.listener(|this, _, _, cx| this.refresh(cx))))
+                }),
             )
             .when_some(self.error.clone(), |this, error| this.child(div().px_2().child(arc::Alert::new("files-error", Tone::Danger, error))))
-            .child(div().flex_1().min_h_0().child(files))
+            .child(div().flex_1().min_h_0().map(|this| match &self.file {
+                Some(file) => this.child(file.clone()),
+                None => this.child(files),
+            }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.upload(paths.paths(), "", cx)))
+    }
+}
+
+impl FilesView {
+    /// "Files", then each folder of the open file and its name; a click on one goes back to the tree there.
+    fn breadcrumbs(&self, cx: &mut Context<FilesView>) -> Div {
+        let muted = cx.theme().muted_foreground;
+        let crumb = |id: String, label: String, folder: String, cx: &mut Context<FilesView>| {
+            div()
+                .id(SharedString::from(id))
+                .text_color(muted)
+                .cursor_pointer()
+                .hover(|style| style.text_color(cx.theme().foreground))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| this.close_file(&folder, cx)))
+        };
+        let mut crumbs = h_flex().flex_1().min_w_0().gap_1().overflow_hidden().child(crumb("files-crumb".into(), "Files".into(), String::new(), cx));
+        let Some(file) = &self.file else { return crumbs };
+        let path = file.read(cx).path.clone();
+        let mut parts: Vec<&str> = path.split('/').collect();
+        let name = parts.pop().unwrap_or_default().to_string();
+        let mut folder = String::new();
+        for part in parts {
+            folder.push_str(part);
+            folder.push('/');
+            crumbs = crumbs.child(div().text_color(muted).child("/")).child(crumb(format!("files-crumb-{folder}"), part.to_string(), folder.clone(), cx));
+        }
+        crumbs.child(div().text_color(muted).child("/")).child(div().truncate().child(name))
     }
 }
 

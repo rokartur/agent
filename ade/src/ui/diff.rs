@@ -972,6 +972,13 @@ impl Render for DiffPane {
                     .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("Written by the agent").build(window, cx))
                     .child(div().size(px(6.)).rounded_full().bg(accent))
             })
+            .render_header_suffix(|file, _, _| {
+                let path = file.path().clone();
+                arc::button(SharedString::from(format!("diff-edit-{path}")), Variant::Ghost, "Edit")
+                    .xsmall()
+                    .tooltip("Edit the file in the Files tab")
+                    .on_click(move |_, window, cx| window.dispatch_action(Box::new(crate::ui::files::OpenFile { path: path.clone() }), cx))
+            })
             .annotations(annotations)
             .render_annotation(move |annotation, _, _| {
                 let ElementId::NamedInteger(_, ix) = annotation.id() else { return div().into_any_element() };

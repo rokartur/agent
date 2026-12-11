@@ -3,6 +3,7 @@ pub mod arc;
 pub mod composer;
 pub mod diff;
 pub mod dock;
+pub mod editor;
 pub mod files;
 pub mod forge;
 pub mod ghostty;

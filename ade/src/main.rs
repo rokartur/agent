@@ -2062,6 +2062,10 @@ impl Render for Ade {
             .on_action(cx.listener(|this, _: &ShowFiles, window, cx| {
                 dock::reveal(&this.dock, PanelId::from(this.files_tab.entity_id()), window, cx);
             }))
+            .on_action(cx.listener(|this, action: &ui::files::OpenFile, window, cx| {
+                dock::reveal(&this.dock, PanelId::from(this.files_tab.entity_id()), window, cx);
+                this.files.update(cx, |files, cx| files.open_file(&action.path, window, cx));
+            }))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| dock::split(&this.dock, this.focused_tab(window, cx), Placement::Right, window, cx)))
             .on_action(cx.listener(|this, _: &SplitDown, window, cx| dock::split(&this.dock, this.focused_tab(window, cx), Placement::Bottom, window, cx)))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| this.close_tab(window, cx)))
