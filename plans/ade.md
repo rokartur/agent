@@ -240,6 +240,18 @@ With 5 open watches and one schedule, release ADE idles at 0.02 to 0.04 s CPU pe
 | Frame p95 | 1.694, 1.946, 2.032 ms |
 
 An attach costs nothing measurable once the server runs: the replay of an empty session is one line. A new server's attach is the server's own startup, which varied 5-fold here; why is not measured. Attached idle is below M10's B range (0.008 to 0.013 s), start inside M10's ranges, and frame p95 near M10's shared-machine rounds; with the load at 7 the frame numbers say no more than that. The server's memory is per session: the window plus one attached idle session is about 128 MB, inside the 200 MB target of Risks 8. Not measured: a long session's in-memory events, which ADR 0006 settled 2 left uncapped until this measurement; the replay of a 1,000-turn session is the next bench to add if a window ever waits on one.
+### Linux, measured 2026-12-11
+
+#412, `main` at bd1c1f0 plus the `x11` kit feature, `cargo build --release --locked` in a `rust:bookworm` container (aarch64) on the Studio, the macOS profile (opt-level s, fat LTO, strip). The window draws through gpui's wgpu renderer; under Xvfb that is Mesa's software Vulkan (lavapipe).
+
+| Metric | aarch64, container |
+| :- | -: |
+| Binary, stripped | 31,668,200 bytes, 30.20 MB |
+| gzip -9 of the binary | 13,863,765 bytes, 13.22 MB |
+| `ade --bench-start` under `xvfb-run` | 300.0 ms, one run, to the 10 ms clock tick of `/proc/self/stat` |
+
+The binary is 2.4 times the macOS one: it links wgpu and naga, Wayland and X11 together, where macOS draws through Metal; the split per part is not measured. The CI job `linux` in `.github/workflows/ade.yml` builds on x86_64 (`ubuntu-24.04`), prints both sizes in its summary and fails when no first frame comes within 120 s. Start under Xvfb on a software renderer says the window opens, not how fast it opens on a desktop.
+
 ### The parts added to the window
 
 Probe: a command-line binary that links one part at a time; the cost is the difference to the empty binary (0.289 MB). Source in `~/.cache/ade-probe2`.
@@ -305,6 +317,7 @@ Each one is a check that fails in CI or in a bench.
 | Key to painted echo in an idle terminal, p95 | one frame: 16.7 ms on the 60 Hz Studio display (M4 measured 7.37 ms on the native key path; 5.20 to 5.70 ms on main after #314) | `ade --bench-echo`, native key line |
 | RSS with 8 sessions of 2,000 events each | 132 MB (measured 112 to 120 MB in M2; 125.9 to 128.5 MB on main after #314), agent processes not counted | `scripts/bench.sh`, peak RSS, median over its rounds |
 | RSS with 16 terminals of 5,000 lines (8 sessions x 2), hidden ones dropped, one session shown | 133 MB (measured 120.6 to 120.9 MB on #333), no session events | `ade --bench-rss`, resident after showing the first session again; `terms_shown_mb` in `scripts/bench.sh` |
+| Binary, stripped, Linux | no limit (30.20 MB aarch64, 2026-12-11) | the `linux` job of `ade.yml` prints it, x86_64 |
 | Crates in the graph | 540 | `cargo tree -e normal,build` in `scripts/size.sh`, fails above the limit |
 
 The limits for frame and RSS are targets set before the first measurement. M2 and M4 replace each with the measured number plus 10% headroom; M0 did this for start, M2 for the stream frame time and RSS.
@@ -1120,7 +1133,7 @@ Check: a policy file that caps the mode at "ask" makes the "full access" choice 
   - The agent runs in a session folder that is not a repo: it holds one worktree per repo, named by the repo's folder, each on the session's branch. ACP's one cwd is that folder.
   - The diff pane reads each worktree as today and shows one tree with a top folder per repo; stage, commit and push act on the repo of the file or folder. The rollup is one PR per repo with changes, each body linking the others, and the title bar shows one PR button whose state is the worst of them.
 - **Sparse checkout and submodule policy** for new worktrees, passed to `git`. Built (#411): `worktree.sparse` in `agent.json` lists the directories a new worktree checks out in git's cone mode (`worktree add --no-checkout`, `sparse-checkout set --cone`, `read-tree -mu HEAD`); `worktree.submodules` is `none` (the default, as `git worktree add` leaves them), `init` or `recursive`. A failed submodule update is a step in the thread, not a failed creation.
-- **Linux and Windows.** gpui-fast, libghostty-vt and portable-pty support both. macOS arm64 first; each platform gets its own size budget.
+- **Linux and Windows.** gpui-fast, libghostty-vt and portable-pty support both. macOS arm64 first; each platform gets its own size budget. Linux built (#412): the `x11` kit feature beside Wayland, `--bench-start` through `/proc`, and the `linux` CI job ("Baseline", Linux). Windows is planned in #480 (build and window in CI), #433 (job object for scripts and agents), #481 (hook socket and peers), #482 (time zone, reduced motion, announcements, stderr log) and #483 (package, signing, update).
 
 Not planned: see "Not planned, with the reason" under "Feature inventory".
 

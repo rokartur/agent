@@ -2857,9 +2857,20 @@ fn dock_icon(exe: &std::path::Path) -> Option<impl std::ops::Deref<Target = objc
     Some(icon)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn ms_since_process_start() -> f64 {
-    unimplemented!("--bench-start reads the process start time through proc_pidinfo, macOS only")
+    unimplemented!("--bench-start reads the process start time through proc_pidinfo or /proc, macOS and Linux only")
+}
+
+/// To the clock tick, 10 ms on most kernels: enough to prove the window opened, not to bench it.
+#[cfg(target_os = "linux")]
+fn ms_since_process_start() -> f64 {
+    let stat = std::fs::read_to_string("/proc/self/stat").expect("/proc/self/stat");
+    // Field 22, starttime; the fields after the parenthesized name start at field 3, and the name may hold spaces.
+    let started: f64 = stat.rsplit_once(')').expect("a name in parentheses").1.split_whitespace().nth(19).expect("starttime").parse().expect("ticks");
+    let uptime: f64 = std::fs::read_to_string("/proc/uptime").expect("/proc/uptime").split_whitespace().next().expect("uptime").parse().expect("seconds");
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64;
+    (uptime - started / ticks) * 1000.0
 }
 
 #[cfg(target_os = "macos")]

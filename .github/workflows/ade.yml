@@ -62,3 +62,37 @@ jobs:
       # Ghostty's sources and Zig caches are half the saved target (about 490 MB); the crate links only ghostty-install.
       - if: steps.cache.outputs.cache-hit != 'true'
         run: rm -rf target/debug/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}
+
+  # The window on Linux (#412): a release build, its size, and a first frame under Xvfb through Mesa's software Vulkan.
+  linux:
+    timeout-minutes: 60
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ade
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libvulkan-dev libasound2-dev xvfb mesa-vulkan-drivers
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ade
+          key: linux
+      - if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSLO --retry 3 https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  zig-x86_64-linux-0.17.1.tar.xz" | sha256sum -c
+          tar xf zig-x86_64-linux-0.17.1.tar.xz
+          echo "$PWD/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"
+      - run: cargo build --release --locked
+      - run: |
+          binary=$(stat -c %s target/release/ade)
+          gzip=$(gzip -9c target/release/ade | wc -c)
+          awk -v b="$binary" -v g="$gzip" 'BEGIN { printf "binary_mb %.2f\ngzip_mb %.2f\n", b / 1048576, g / 1048576 }' | tee -a "$GITHUB_STEP_SUMMARY"
+      # --bench-start prints the milliseconds to the first presented frame and quits, so a window that never draws fails here.
+      - run: HOME=$(mktemp -d) timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/release/ade --bench-start
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: rm -rf target/release/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}
