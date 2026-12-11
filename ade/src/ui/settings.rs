@@ -32,7 +32,7 @@ pub enum SettingsEvent {
 }
 
 /// Keys with a page of their own instead of a generated one.
-const OWN_PAGES: [&str; 3] = ["agents", "mcp_servers", "env"];
+const OWN_PAGES: [&str; 5] = ["agents", "mcp_servers", "env", "appearance", "theme"];
 
 impl EventEmitter<SettingsEvent> for SettingsPage {}
 
@@ -437,6 +437,57 @@ impl SettingsPage {
         SettingPage::new("Diagnostics").group(SettingGroup::new().items([about, policy, actions])).group(SettingGroup::new().title("Last lines of the log").item(lines))
     }
 
+    /// Light, dark or the system's, and the theme: ADE's own or one imported from VS Code or Ghostty. The window reads
+    /// them from `settings.json`, so the page shows only at device scope.
+    fn appearance(&self, layers: &Rc<Vec<Layer>>, cx: &Context<SettingsPage>) -> SettingPage {
+        let path = vec!["appearance".to_string()];
+        let appearance = Key { choices: choices(&path, &self.defaults), path, default: json!("system") };
+        let appearance = self.item(&appearance, layers, cx);
+        let current = layers.iter().find_map(|(_, layer)| set(layer, "/theme")).map(text).unwrap_or_default();
+        let names = crate::ui::themes::names(&self.store.borrow().root);
+        let page = cx.entity().downgrade();
+        let themes = SettingItem::render(move |_, _, _| {
+            let mut list = v_flex().w_full().gap_1().text_size(TEXT);
+            for (at, name) in std::iter::once(String::new()).chain(names.iter().cloned()).enumerate() {
+                let shown = if name.is_empty() { "ADE".to_string() } else { name.clone() };
+                let variant = if current == name { Variant::Secondary } else { Variant::Ghost };
+                let page = page.clone();
+                list = list.child(h_flex().child(arc::button(("theme", at), variant, shown).on_click(move |_, _, cx| {
+                    let value = (!name.is_empty()).then(|| Value::String(name.clone()));
+                    let _ = page.update(cx, |page, cx| page.write(&["theme".to_string()], value, cx));
+                })));
+            }
+            let page = page.clone();
+            list.child(h_flex().child(arc::button("import-theme", Variant::Secondary, "Import a theme").on_click(move |_, _, cx| {
+                let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Import".into()) });
+                let page = page.clone();
+                cx.spawn(async move |cx| {
+                    let Ok(Ok(Some(paths))) = picked.await else { return };
+                    let Some(file) = paths.into_iter().next() else { return };
+                    let _ = page.update(cx, |page, cx| page.import_theme(&file, cx));
+                })
+                .detach();
+            })))
+        })
+        .id("themes")
+        .keywords(["theme", "vscode", "ghostty", "color"]);
+        SettingPage::new("Appearance")
+            .group(SettingGroup::new().item(appearance))
+            .group(SettingGroup::new().title("Theme").description("A VS Code theme (.json) or a Ghostty theme file. An imported theme brings its own light or dark.").item(themes))
+    }
+
+    /// Imports the theme at `file` and picks it.
+    fn import_theme(&mut self, file: &std::path::Path, cx: &mut Context<SettingsPage>) {
+        let root = self.store.borrow().root.clone();
+        match crate::ui::themes::import(file, &root) {
+            Ok(name) => self.write(&["theme".to_string()], Some(Value::String(name)), cx),
+            Err(error) => {
+                self.error = Some(error.into());
+                cx.notify();
+            }
+        }
+    }
+
     /// The variables every agent gets, at the page's scope: a project's win over the device's.
     fn variables(&self, layers: &Rc<Vec<Layer>>, cx: &Context<SettingsPage>) -> SettingPage {
         let key = Key { path: vec!["env".to_string()], default: json!({}), choices: Vec::new() };
@@ -648,7 +699,7 @@ impl Render for SettingsPage {
         }
         panel = panel.page(self.variables(&layers, cx)).page(self.mcp_servers(&layers, cx));
         if self.scope().is_none() {
-            panel = panel.page(self.agents(&layers, cx)).page(self.shortcuts(cx));
+            panel = panel.page(self.appearance(&layers, cx)).page(self.agents(&layers, cx)).page(self.shortcuts(cx));
         }
         panel = panel.page(self.diagnostics(cx));
         let notice = match self.scope() {

@@ -20,6 +20,7 @@ pub mod sidebar;
 pub mod surface;
 pub mod term;
 pub mod theme;
+pub mod themes;
 pub mod thread;
 pub mod usage;
 pub mod workspace;

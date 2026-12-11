@@ -1172,6 +1172,8 @@ impl Ade {
     fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
         let before = std::mem::replace(&mut self.settings, self.session.read(cx).settings());
         let settings = self.settings.clone();
+        let chosen = ui::theme::chosen(&self.store.borrow().root, &self.store.borrow().settings(None));
+        ui::theme::choose(chosen, window, cx);
         self.refresh_surfaces(cx);
         self.sidebar.update(cx, |_, cx| cx.notify());
         // The pickers read git off the UI thread; a text field writes on each key, so rebuild them only when it matters.
@@ -2515,7 +2517,8 @@ fn main() {
                 }
             })
             .detach();
-            ui::theme::install(window, cx);
+            let chosen = ui::theme::chosen(&store.borrow().root, &store.borrow().settings(None));
+            ui::theme::install(chosen, window, cx);
             let ade = cx.new(|cx| Ade::new(store, meta, warm, bench, window, cx));
             ade.update(cx, |ade, cx| {
                 ade.resume(cut_off, cx);

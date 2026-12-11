@@ -301,6 +301,21 @@ pub struct Settings {
     /// Variables every agent gets, a project's over the device's.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Light or dark, or as the system is; an imported theme brings its own.
+    #[serde(default)]
+    pub appearance: Appearance,
+    /// An imported theme's name in `~/.agents/app/themes`; empty is ADE's own.
+    #[serde(default)]
+    pub theme: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
