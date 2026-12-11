@@ -119,13 +119,27 @@ jobs:
         with:
           workspaces: ade
           key: windows-${{ matrix.task }}
+      # ziglang.org served these 100 MB in 9.5 minutes to a Windows runner, so they are cached.
       - if: steps.cache.outputs.cache-hit != 'true'
+        id: zig
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/zig-x86_64-windows-0.17.1
+          key: zig-x86_64-windows-0.17.1
+      - if: steps.cache.outputs.cache-hit != 'true' && steps.zig.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSLO --retry 3 https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip
           echo "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e  zig-x86_64-windows-0.17.1.zip" | sha256sum -c
-          unzip -q zig-x86_64-windows-0.17.1.zip
-          cygpath -w "$PWD/zig-x86_64-windows-0.17.1" >> "$GITHUB_PATH"
+          7z x -y zig-x86_64-windows-0.17.1.zip > /dev/null
+      # Saved at once, so a build that fails later still keeps it.
+      - if: steps.cache.outputs.cache-hit != 'true' && steps.zig.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/zig-x86_64-windows-0.17.1
+          key: zig-x86_64-windows-0.17.1
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cygpath -w "$RUNNER_TEMP/zig-x86_64-windows-0.17.1" >> "$GITHUB_PATH"
       - if: matrix.task == 'window'
         run: cargo build --release --locked
       - if: matrix.task == 'window'
