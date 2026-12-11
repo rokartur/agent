@@ -40,6 +40,8 @@ agent acp                          # Agent Client Protocol for Zed and other edi
 
 Prefer pay as you go? Paste an Anthropic or OpenRouter API key in `/login`, and every OpenRouter model is in `/model`. With Google's Antigravity CLI (`agy`) installed and signed in, its models are in `/model` as `antigravity/...` and run on your Google AI plan the way Google allows.
 
+Several Claude subscriptions? Connect them to a [usagefleet](https://usagefleet.com) server, hosted or your own, and add its pool in `/login` with the server URL and a device token: `/account` shows one account whose limits are all of them stacked.
+
 ## Features
 
 - **All your accounts.** Several Claude and ChatGPT accounts, Anthropic and OpenRouter keys; when one hits its limit, the next takes over.

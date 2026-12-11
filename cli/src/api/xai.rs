@@ -120,7 +120,7 @@ fn parse_usage(data: &Value) -> Option<Usage> {
         let used = data["used"]["val"].as_f64()?;
         ("Current month", (used / limit * 100.0).min(100.0), data["billingPeriodEnd"].as_str().and_then(iso_ms))
     };
-    Some(Usage { five_hour: None, seven_day: used, resets_at, windows: vec![Window { title, used, resets_at }] })
+    Some(Usage { five_hour: None, seven_day: used, resets_at, windows: vec![Window { title, used, resets_at }], accounts: 1 })
 }
 
 #[cfg(test)]

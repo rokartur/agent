@@ -165,6 +165,7 @@ impl Usage {
 pub struct AccountView {
     pub provider: String,
     pub name: String,
+    /// A subscription with usage windows: an OAuth account, or a usagefleet pool of them.
     pub oauth: bool,
     pub account_id: Option<String>,
     pub usage: Option<Windows>,
@@ -307,7 +308,8 @@ impl Client {
             };
             let (threaded, async_tools) = {
                 let state = self.state.lock().unwrap();
-                (account.provider == "anthropic" && state.message_threads, account.provider == "anthropic" && model.async_tools && !state.async_tools_refused)
+                // A thread lives on one Claude subscription, and a pool moves a session between its own.
+                (account.provider == "anthropic" && state.message_threads && !account.is_pool(), account.provider == "anthropic" && model.async_tools && !state.async_tools_refused)
             };
             let downgraded;
             let sending = if async_tools {
@@ -660,7 +662,12 @@ impl Client {
                 }
             }
             ("anthropic", secret) => {
-                let call = with_proxy_token(self.http.post(format!("{anthropic_base}/v1/messages")), proxy_token.as_deref()).header("anthropic-version", "2023-06-01");
+                // Headroom and ANTHROPIC_BASE_URL stand in for Anthropic; a pool is another server.
+                let call = match secret {
+                    Secret::Pool { url, .. } => self.http.post(format!("{url}/api/v1/pool/v1/messages")),
+                    _ => with_proxy_token(self.http.post(format!("{anthropic_base}/v1/messages")), proxy_token.as_deref()),
+                };
+                let call = call.header("anthropic-version", "2023-06-01");
                 let mut body = request.clone();
                 defer_rare_tools(&mut body);
                 // Anthropic has one fast tier.
@@ -671,6 +678,10 @@ impl Client {
                 let betas = if body.get("thread").is_some() { format!(",{MESSAGE_THREADS_BETA}") } else { String::new() };
                 match secret {
                     Secret::ApiKey(key) => (call.header("x-api-key", key).header("anthropic-beta", format!("{THINKING_BETA}{betas}")), body, Parser::Messages),
+                    // The session id keeps this agent on the subscription that holds its prompt cache.
+                    Secret::Pool { token, .. } => {
+                        (call.header("x-api-key", token).header("anthropic-beta", format!("{THINKING_BETA}{betas}")).header("x-session-id", &self.cache_key), body, Parser::Messages)
+                    }
                     Secret::OAuth(tokens) => {
                         // A continue carries no system: the thread keeps the create's, identity block included.
                         if body["thread"]["type"] != "continue" {
@@ -744,11 +755,11 @@ impl Client {
                     .header("x-grok-conv-id", &self.cache_key);
                 (call, xai::request(request, &self.cache_key), Parser::Codex)
             }
-            (provider, Secret::ApiKey(_)) => return Err(ApiError::fatal(format!("{provider} accounts need /login, not an API key."))),
+            (provider, Secret::ApiKey(_) | Secret::Pool { .. }) => return Err(ApiError::fatal(format!("{provider} accounts need /login, not an API key."))),
             (provider, Secret::OAuth(_)) => return Err(ApiError::fatal(format!("{provider} accounts need an API key, not /login."))),
         };
         // Other Messages servers and the headroom proxy may not read a compressed body.
-        let gzip = account.provider == "anthropic" && custom.is_none() && headroom.is_none() && self.anthropic_base == ANTHROPIC_API;
+        let gzip = account.provider == "anthropic" && !account.is_pool() && custom.is_none() && headroom.is_none() && self.anthropic_base == ANTHROPIC_API;
         let hint = headroom.map(|url| format!(" Is `headroom proxy` running on {url}?")).unwrap_or_default();
         Ok(Outgoing { call, body, parser, hint, gzip })
     }
@@ -763,7 +774,7 @@ impl Client {
         let response = sent.map_err(|e| ApiError::retryable(format!("Request failed: {e}.{hint}")))?;
         let status = response.status().as_u16();
         if account.provider == "anthropic"
-            && account.is_oauth()
+            && (account.is_oauth() || account.is_pool())
             && let Some(usage) = accounts::parse_claude_headers(response.headers())
         {
             let mut state = self.state.lock().unwrap();
@@ -801,7 +812,7 @@ impl Client {
             .map(|a| AccountView {
                 provider: a.provider.clone(),
                 name: a.name.clone(),
-                oauth: a.is_oauth(),
+                oauth: a.is_oauth() || a.is_pool(),
                 account_id: a.account_id().map(String::from),
                 usage: state.usage.get(&key(a)).and_then(|(_, u)| u.clone()),
                 current: state.current.get(&a.provider) == Some(&a.name),
@@ -951,7 +962,7 @@ impl Client {
         let started = Instant::now();
         self.try_send(&account, &request, &AtomicBool::new(false), &mut |_| {}).map_err(|e| e.message)?;
         let pinged = format!("{} in {:.1}s", request["model"].as_str().unwrap_or_default(), started.elapsed().as_secs_f64());
-        if !account.is_oauth() {
+        if !account.is_oauth() && !account.is_pool() {
             return Ok(pinged);
         }
         let from_ping = if account.provider == "anthropic" { self.account_usage(&account.provider, &account.name) } else { None };
@@ -961,8 +972,8 @@ impl Client {
         };
         let usage = match fetched {
             Ok(usage) => match usage.five_hour {
-                Some(five_hour) => format!("5h {five_hour:.0}%, 7d {:.0}%", usage.seven_day),
-                None => format!("7d {:.0}%", usage.seven_day),
+                Some(five_hour) => format!("5h {}, 7d {}", usage.percent(five_hour), usage.percent(usage.seven_day)),
+                None => format!("7d {}", usage.percent(usage.seven_day)),
             },
             Err(error) => error,
         };

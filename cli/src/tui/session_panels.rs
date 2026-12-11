@@ -514,7 +514,7 @@ pub(super) fn limits_panel(accounts: &[AccountView], width: usize, now_ms: u64) 
         let windows = usage.windows.iter().map(|w| (w.title, w.used, w.resets_at));
         for (title, used, resets_at) in windows {
             let reset = resets_at.map(|at| format!("Resets {}", reset_time(at, now_ms)));
-            let label = span(format!("{}% used", used.floor()), PLAIN);
+            let label = span(format!("{} used", usage.percent(used.floor())), PLAIN);
             lines.push(Vec::new());
             if max_width >= 62 {
                 lines.extend([vec![span(title, PLAIN.bold())], vec![limit_bar(used, 50), span(" ", PLAIN), label]]);
@@ -783,7 +783,7 @@ pub(super) fn account_rows(accounts: &[AccountView]) -> (Vec<list::Row>, Vec<usi
             table.push((format!("{mark}{}", a.name), vec![a.provider.clone()], PLAIN, PLAIN));
             continue;
         }
-        let percent = |share: Option<f64>| share.map_or("-".to_string(), |share| format!("{share:.0}%"));
+        let percent = |share: Option<f64>| a.usage.as_ref().zip(share).map_or("-".to_string(), |(usage, share)| usage.percent(share));
         // The full error, the pin and plugin labels are in the detail under the table.
         let (status, status_style) = match &a.status {
             AccountStatus::Unchecked => (String::new(), MUTED),
@@ -837,9 +837,9 @@ pub(super) fn account_detail(a: &AccountView, labels: &[(String, HashMap<String,
     if let Some((text, style)) = status {
         lines.extend(wrap(&[span(text, style)], width, &Vec::new()));
     }
-    for window in a.usage.iter().flat_map(|u| &u.windows) {
+    for (usage, window) in a.usage.iter().flat_map(|u| u.windows.iter().map(move |w| (u, w))) {
         let reset = window.resets_at.map(|at| format!(" · resets {}", reset_time(at, now_ms))).unwrap_or_default();
-        let row = [limit_bar(window.used, 20), span(format!(" {:>3.0}%  ", window.used), PLAIN), span(window.title, PLAIN), span(reset, MUTED)];
+        let row = [limit_bar(window.used, 20), span(format!(" {:>4}  ", usage.percent(window.used)), PLAIN), span(window.title, PLAIN), span(reset, MUTED)];
         lines.extend(wrap(&row, width, &Vec::new()));
     }
     lines

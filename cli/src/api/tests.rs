@@ -497,6 +497,53 @@ fn each_provider_gets_its_endpoint_and_parser() {
 }
 
 #[test]
+fn a_usagefleet_pool_gets_plain_messages_at_its_own_server_and_reports_stacked_windows() {
+    use std::io::{BufRead, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (seen, requests) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (mut head, mut header, mut length) = (String::new(), String::new(), 0);
+            while reader.read_line(&mut header).unwrap() > 2 {
+                if let Some(value) = header.to_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                head.push_str(&header.to_lowercase());
+                header.clear();
+            }
+            let mut body = vec![0; length];
+            std::io::Read::read_exact(&mut reader, &mut body).unwrap();
+            let _ = seen.send((head, String::from_utf8(body).unwrap()));
+            let headers = "anthropic-ratelimit-unified-7d-utilization: 0.4\r\nx-usagefleet-pool-accounts: 2\r\n";
+            write!(stream, "HTTP/1.1 200 X\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n{PONG}", PONG.len()).unwrap();
+        }
+    });
+    let home = std::env::temp_dir().join(format!("agent-pool-{}", std::process::id()));
+    let mut client = Client::new(&home).unwrap();
+    // Anthropic's own endpoint takes gzip; the pool's must not get it.
+    client.anthropic_base = ANTHROPIC_API.into();
+    client.state.lock().unwrap().message_threads = true;
+    client.reload(vec![Account { provider: "anthropic".into(), name: "fleet".into(), secret: Secret::Pool { url, token: "uf_1".into() } }]);
+    *client.catalog.write().unwrap() = vec![Model { provider: "anthropic".into(), id: "claude".into(), ..Model::default() }].into();
+
+    client.send_in_thread(&turn(&[user("ls")]), &mut MessageThread::default(), &AtomicBool::new(false), true, &mut |_| {}).unwrap();
+    std::fs::remove_dir_all(&home).ok();
+
+    let (head, body) = requests.recv().unwrap();
+    assert!(head.starts_with("post /api/v1/pool/v1/messages "), "{head}");
+    assert!(head.contains("x-api-key: uf_1\r\n") && head.contains(&format!("x-session-id: {}\r\n", client.cache_key)) && !head.contains("content-encoding"), "{head}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    // A thread would not survive the pool moving the session to another subscription.
+    assert!(body["model"] == "claude" && body.get("thread").is_none(), "{body}");
+    let usage = client.account_usage("anthropic", "fleet").unwrap();
+    assert_eq!((usage.seven_day, usage.percent(usage.seven_day)), (40.0, "80% of 200%".into()));
+    assert!(client.accounts()[0].oauth);
+}
+
+#[test]
 fn a_gzipped_body_decodes_to_the_same_json() {
     let body = json!({"messages": [{"role": "user", "content": "hi ".repeat(1000)}]}).to_string();
     let compressed = gzipped(body.as_bytes());

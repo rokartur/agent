@@ -15,6 +15,11 @@ pub struct Account {
 pub enum Secret {
     ApiKey(String),
     OAuth(Tokens),
+    /// A usagefleet server and a device token: its pool of Claude subscriptions answers as one Anthropic account.
+    Pool {
+        url: String,
+        token: String,
+    },
 }
 
 impl std::fmt::Debug for Secret {
@@ -22,6 +27,7 @@ impl std::fmt::Debug for Secret {
         match self {
             Secret::ApiKey(_) => f.write_str("ApiKey(..)"),
             Secret::OAuth(tokens) => f.debug_tuple("OAuth").field(tokens).finish(),
+            Secret::Pool { url, .. } => f.debug_struct("Pool").field("url", url).finish_non_exhaustive(),
         }
     }
 }
@@ -31,11 +37,15 @@ impl Account {
         matches!(self.secret, Secret::OAuth(_))
     }
 
+    pub fn is_pool(&self) -> bool {
+        matches!(self.secret, Secret::Pool { .. })
+    }
+
     /// The Claude account uuid, ChatGPT account id or Google's Cloud Code Assist project; API keys have none.
     pub fn account_id(&self) -> Option<&str> {
         match &self.secret {
             Secret::OAuth(tokens) => tokens.account_id.as_deref(),
-            Secret::ApiKey(_) => None,
+            Secret::ApiKey(_) | Secret::Pool { .. } => None,
         }
     }
 }
@@ -63,6 +73,7 @@ pub fn load(home: &Path) -> Result<Vec<Account>, String> {
             let text = |key: &str| entry[key].as_str().map(String::from).ok_or_else(|| broken(&format!("a {provider} entry has no {key}")));
             let secret = match entry["type"].as_str() {
                 Some("api_key") => Secret::ApiKey(text("key")?),
+                Some("usagefleet") => Secret::Pool { url: text("url")?, token: text("token")? },
                 Some("oauth") => Secret::OAuth(Tokens {
                     access: text("access")?,
                     refresh: text("refresh")?,
@@ -82,6 +93,7 @@ fn save(home: &Path, accounts: &[Account]) -> Result<(), String> {
     for account in accounts {
         let entry = match &account.secret {
             Secret::ApiKey(key) => json!({"name": account.name, "type": "api_key", "key": key}),
+            Secret::Pool { url, token } => json!({"name": account.name, "type": "usagefleet", "url": url, "token": token}),
             Secret::OAuth(t) => json!({"name": account.name, "type": "oauth", "access": t.access, "refresh": t.refresh, "expires": t.expires, "accountId": t.account_id}),
         };
         match file[&account.provider].as_array_mut() {
@@ -141,6 +153,8 @@ pub struct Usage {
     pub resets_at: Option<u64>,
     /// Every window the provider reported, titled as Claude Code's /usage titles them.
     pub windows: Vec<Window>,
+    /// The Claude subscriptions a usagefleet pool stacks; 1 for an account of its own. The percents are of all of them.
+    pub accounts: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -156,6 +170,11 @@ impl Usage {
     pub fn peak(&self) -> f64 {
         self.five_hour.unwrap_or(0.0).max(self.seven_day)
     }
+
+    /// `share` of the limit as text; a pool of two subscriptions at 40% reads "80% of 200%".
+    pub fn percent(&self, share: f64) -> String {
+        if self.accounts > 1 { format!("{:.0}% of {}%", share * self.accounts as f64, self.accounts as u64 * 100) } else { format!("{share:.0}%") }
+    }
 }
 
 /// `GET /api/oauth/usage`: `five_hour`, `seven_day` and `seven_day_sonnet` with `utilization` in percent and ISO `resets_at`.
@@ -165,9 +184,11 @@ fn parse_claude_usage(data: &Value) -> Option<Usage> {
 
 /// Every Messages reply on a subscription carries `anthropic-ratelimit-unified-{5h,7d}-utilization` (a 0-1 fraction)
 /// and `-reset` (unix seconds), so the account in use needs no `/api/oauth/usage` poll, which allows a few calls per token.
+/// A usagefleet pool sends the same headers for all its subscriptions together and their count in `x-usagefleet-pool-accounts`.
 pub fn parse_claude_headers(headers: &ureq::http::HeaderMap) -> Option<Usage> {
     let header = |name: String| headers.get(name)?.to_str().ok()?.parse::<f64>().ok();
-    claude_usage(|key| {
+    let accounts = header("x-usagefleet-pool-accounts".into()).map_or(1, |count| (count as u32).max(1));
+    let usage = claude_usage(|key| {
         let window = match key {
             "five_hour" => "5h",
             "seven_day" => "7d",
@@ -175,7 +196,8 @@ pub fn parse_claude_headers(headers: &ureq::http::HeaderMap) -> Option<Usage> {
         };
         let used = header(format!("anthropic-ratelimit-unified-{window}-utilization")).map(|fraction| fraction * 100.0);
         (used, header(format!("anthropic-ratelimit-unified-{window}-reset")).map(|secs| secs as u64 * 1000))
-    })
+    })?;
+    Some(Usage { accounts, ..usage })
 }
 
 /// `window` gives the percent used and the reset in unix milliseconds of `five_hour`, `seven_day` or `seven_day_sonnet`.
@@ -187,7 +209,7 @@ fn claude_usage(window: impl Fn(&str) -> (Option<f64>, Option<u64>)) -> Option<U
     let titles = [("five_hour", "Current session"), ("seven_day", "Current week (all models)"), ("seven_day_sonnet", "Current week (Sonnet only)")];
     let windows = titles.into_iter().filter_map(|(key, title)| window_of(title, window(key))).collect();
     let seven_day = seven_day.unwrap_or(0.0);
-    Some(Usage { five_hour, seven_day, resets_at: if five_hour.unwrap_or(0.0) >= seven_day { five_reset } else { seven_reset }, windows })
+    Some(Usage { five_hour, seven_day, resets_at: if five_hour.unwrap_or(0.0) >= seven_day { five_reset } else { seven_reset }, windows, accounts: 1 })
 }
 
 fn window_of(title: &'static str, (used, resets_at): (Option<f64>, Option<u64>)) -> Option<Window> {
@@ -204,7 +226,7 @@ fn parse_codex_usage(data: &Value) -> Option<Usage> {
     let five_hour = five_hour?;
     let windows = [window_of("Current session", (Some(five_hour), five_reset)), window_of("Current week", (seven_day, seven_reset))].into_iter().flatten().collect();
     let seven_day = seven_day.unwrap_or(0.0);
-    Some(Usage { five_hour: Some(five_hour), seven_day, resets_at: if five_hour >= seven_day { five_reset } else { seven_reset }, windows })
+    Some(Usage { five_hour: Some(five_hour), seven_day, resets_at: if five_hour >= seven_day { five_reset } else { seven_reset }, windows, accounts: 1 })
 }
 
 /// Whether `fetch_usage` knows the account's provider; Copilot subscriptions have no usage endpoint.
@@ -336,7 +358,7 @@ mod tests {
     use super::*;
 
     fn usage(five_hour: f64, seven_day: f64) -> Option<Usage> {
-        Some(Usage { five_hour: Some(five_hour), seven_day, resets_at: Some(five_hour as u64), windows: Vec::new() })
+        Some(Usage { five_hour: Some(five_hour), seven_day, resets_at: Some(five_hour as u64), windows: Vec::new(), accounts: 1 })
     }
 
     #[test]
@@ -363,10 +385,10 @@ mod tests {
             Window { title: "Current week (all models)", used: 40.5, resets_at: Some(1_790_812_800_000) },
             Window { title: "Current week (Sonnet only)", used: 3.0, resets_at: None },
         ];
-        assert_eq!(parse_claude_usage(&claude), Some(Usage { five_hour: Some(26.0), seven_day: 40.5, resets_at: Some(1_790_812_800_000), windows }));
+        assert_eq!(parse_claude_usage(&claude), Some(Usage { five_hour: Some(26.0), seven_day: 40.5, resets_at: Some(1_790_812_800_000), windows, accounts: 1 }));
         let ultra = json!({"five_hour": null, "seven_day": {"utilization": 41.0, "resets_at": "2026-10-01T00:00:00Z"}});
         let windows = vec![Window { title: "Current week (all models)", used: 41.0, resets_at: Some(1_790_812_800_000) }];
-        assert_eq!(parse_claude_usage(&ultra), Some(Usage { five_hour: None, seven_day: 41.0, resets_at: Some(1_790_812_800_000), windows }));
+        assert_eq!(parse_claude_usage(&ultra), Some(Usage { five_hour: None, seven_day: 41.0, resets_at: Some(1_790_812_800_000), windows, accounts: 1 }));
         assert_eq!(iso_ms("1970-01-02T00:00:01Z"), Some(86_401_000));
         let codex = json!({"rate_limit": {"allowed": true, "primary_window": {"used_percent": 93, "reset_at": 1790000000, "limit_window_seconds": 18000}, "secondary_window": null}});
         assert_eq!(
@@ -375,7 +397,8 @@ mod tests {
                 five_hour: Some(93.0),
                 seven_day: 0.0,
                 resets_at: Some(1_790_000_000_000),
-                windows: vec![Window { title: "Current session", used: 93.0, resets_at: Some(1_790_000_000_000) }]
+                windows: vec![Window { title: "Current session", used: 93.0, resets_at: Some(1_790_000_000_000) }],
+                accounts: 1,
             })
         );
         assert_eq!(parse_codex_usage(&json!({"plan_type": "free"})), None);
@@ -390,10 +413,13 @@ mod tests {
             headers.insert(name, value.parse().unwrap());
         }
         let windows = vec![Window { title: "Current week (all models)", used: 91.0, resets_at: Some(1_797_249_600_000) }];
-        assert_eq!(parse_claude_headers(&headers), Some(Usage { five_hour: None, seven_day: 91.0, resets_at: Some(1_797_249_600_000), windows }));
+        assert_eq!(parse_claude_headers(&headers), Some(Usage { five_hour: None, seven_day: 91.0, resets_at: Some(1_797_249_600_000), windows, accounts: 1 }));
 
         headers.insert("anthropic-ratelimit-unified-5h-utilization", "0.26".parse().unwrap());
         assert_eq!(parse_claude_headers(&headers).unwrap().five_hour, Some(26.0));
+        headers.insert("x-usagefleet-pool-accounts", "2".parse().unwrap());
+        let pool = parse_claude_headers(&headers).unwrap();
+        assert_eq!((pool.accounts, pool.percent(pool.seven_day), usage(1.0, 40.0).unwrap().percent(40.0)), (2, "182% of 200%".into(), "40%".to_string()));
         assert_eq!(parse_claude_headers(&ureq::http::HeaderMap::new()), None);
     }
 
@@ -404,6 +430,7 @@ mod tests {
         let accounts = [
             Account { provider: "openai-codex".into(), name: "work".into(), secret: Secret::OAuth(tokens) },
             Account { provider: "anthropic".into(), name: "key".into(), secret: Secret::ApiKey("sk".into()) },
+            Account { provider: "anthropic".into(), name: "usagefleet".into(), secret: Secret::Pool { url: "https://fleet.example".into(), token: "t".into() } },
         ];
         update(&home, |list| {
             list.extend(accounts.iter().cloned());
@@ -412,7 +439,7 @@ mod tests {
         .unwrap();
         let mut loaded = load(&home).unwrap();
         loaded.sort_by(|a, b| a.provider.cmp(&b.provider));
-        assert_eq!(loaded, [accounts[1].clone(), accounts[0].clone()]);
+        assert_eq!(loaded, [accounts[1].clone(), accounts[2].clone(), accounts[0].clone()]);
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(path(&home)).unwrap().permissions()) & 0o777, 0o600);
         std::fs::remove_dir_all(&home).unwrap();

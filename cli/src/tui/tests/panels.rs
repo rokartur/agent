@@ -169,7 +169,7 @@ fn account_rows_group_subscriptions_and_api_keys_in_shared_columns() {
         name: name.into(),
         oauth,
         account_id: id.map(String::from),
-        usage: usage.map(|(five_hour, seven_day)| crate::api::accounts::Usage { five_hour, seven_day, resets_at: None, windows: Vec::new() }),
+        usage: usage.map(|(five_hour, seven_day)| crate::api::accounts::Usage { five_hour, seven_day, resets_at: None, windows: Vec::new(), accounts: 1 }),
         current: name == "claudescom",
         pinned: name == "rokartur",
         status: AccountStatus::Unchecked,
@@ -217,7 +217,7 @@ fn account_rows_group_subscriptions_and_api_keys_in_shared_columns() {
 fn limits_draw_claude_codes_bars_and_reset_times() {
     use crate::api::accounts::{Usage, Window};
     let windows = vec![Window { title: "Current session", used: 29.6, resets_at: None }, Window { title: "Current week (all models)", used: 100.0, resets_at: None }];
-    let usage = Usage { five_hour: Some(29.6), seven_day: 100.0, resets_at: None, windows };
+    let usage = Usage { five_hour: Some(29.6), seven_day: 100.0, resets_at: None, windows, accounts: 1 };
     let claude = AccountView { provider: "anthropic".into(), name: "a".into(), oauth: true, account_id: None, usage: Some(usage), current: true, pinned: false, status: AccountStatus::Working };
     let lines: Vec<String> = limits_panel(std::slice::from_ref(&claude), 100, 0).iter().map(text).collect();
     let bar = format!("{}▉{}", "█".repeat(14), " ".repeat(35));

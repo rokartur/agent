@@ -12,7 +12,7 @@ use crate::api::oauth::{self, Pending, Tokens};
 use crate::api::{copilot, xai};
 
 const KINDS: [&str; 2] = ["Account (subscription)", "API key"];
-const METHODS: [Method; 6] = [Method::ClaudeMax, Method::AnthropicKey, Method::OpenRouterKey, Method::Codex, Method::Copilot, Method::Grok];
+const METHODS: [Method; 7] = [Method::ClaudeMax, Method::AnthropicKey, Method::OpenRouterKey, Method::Codex, Method::Copilot, Method::Grok, Method::UsageFleet];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Method {
@@ -22,6 +22,7 @@ enum Method {
     Codex,
     Copilot,
     Grok,
+    UsageFleet,
 }
 
 impl Method {
@@ -33,6 +34,7 @@ impl Method {
             Method::Codex => "ChatGPT Plus/Pro (Codex)",
             Method::Copilot => "GitHub Copilot",
             Method::Grok => "Grok (SuperGrok or X Premium+)",
+            Method::UsageFleet => "UsageFleet pool (several Claude accounts as one)",
         }
     }
 
@@ -58,10 +60,16 @@ pub enum Login {
         pending: Pending,
         input: Editor,
     },
+    /// The usagefleet server whose pool the device token of the next step opens.
+    PoolUrl {
+        input: Editor,
+    },
+    /// `pool_url` is set when the key is a usagefleet device token.
     ApiKey {
         provider: &'static str,
         title: &'static str,
         input: Editor,
+        pool_url: Option<String>,
     },
     /// A token exchange, the Codex browser callback or a device poll is running; Esc sets `cancel`.
     /// `url` is the sign-in page, `code` what a device login asks the user to enter there.
@@ -148,7 +156,7 @@ impl Login {
                     *overwrite &= input.text() == before;
                 }
             },
-            Login::PasteCode { input, .. } | Login::ApiKey { input, .. } => match code {
+            Login::PasteCode { input, .. } | Login::ApiKey { input, .. } | Login::PoolUrl { input } => match code {
                 KeyCode::Enter if !input.text().trim().is_empty() => return self.submit(),
                 _ => _ = input.edit_key(key),
             },
@@ -163,7 +171,7 @@ impl Login {
         } else if let Login::Name { input, overwrite, .. } = self {
             input.insert(text.trim());
             *overwrite = false;
-        } else if let Login::PasteCode { input, .. } | Login::ApiKey { input, .. } = self {
+        } else if let Login::PasteCode { input, .. } | Login::ApiKey { input, .. } | Login::PoolUrl { input } = self {
             input.insert(text.trim());
         }
     }
@@ -222,11 +230,15 @@ impl Login {
                 Action::None
             }
             Method::AnthropicKey => {
-                *self = Login::ApiKey { provider: "anthropic", title: method.label(), input: Editor::new() };
+                *self = Login::ApiKey { provider: "anthropic", title: method.label(), input: Editor::new(), pool_url: None };
                 Action::None
             }
             Method::OpenRouterKey => {
-                *self = Login::ApiKey { provider: "openrouter", title: method.label(), input: Editor::new() };
+                *self = Login::ApiKey { provider: "openrouter", title: method.label(), input: Editor::new(), pool_url: None };
+                Action::None
+            }
+            Method::UsageFleet => {
+                *self = Login::PoolUrl { input: Editor::from_text("https://usagefleet.com") };
                 Action::None
             }
             Method::Codex => {
@@ -254,9 +266,18 @@ impl Login {
                 let exchange: Exchange = Box::new(move |_| oauth::finish_claude(&pending, &code));
                 Action::Exchange { provider, cancel, exchange }
             }
-            Login::ApiKey { provider, input, .. } => {
-                let name = if provider == "anthropic" { "api" } else { provider };
-                *self = Login::Name { provider, secret: Secret::ApiKey(input.text().trim().into()), input: Editor::from_text(name), overwrite: false };
+            Login::PoolUrl { input } => {
+                let pool_url = Some(input.text().trim().trim_end_matches('/').to_string());
+                *self = Login::ApiKey { provider: "anthropic", title: "UsageFleet device token", input: Editor::new(), pool_url };
+                Action::None
+            }
+            Login::ApiKey { provider, input, pool_url, .. } => {
+                let key = input.text().trim().to_string();
+                let (name, secret) = match pool_url {
+                    Some(url) => ("usagefleet", Secret::Pool { url, token: key }),
+                    None => (if provider == "anthropic" { "api" } else { provider }, Secret::ApiKey(key)),
+                };
+                *self = Login::Name { provider, secret, input: Editor::from_text(name), overwrite: false };
                 Action::None
             }
             Login::Name { provider, secret, input, .. } => Action::Save(Account { provider: provider.into(), name: input.text().trim().into(), secret }),
@@ -280,6 +301,7 @@ impl Login {
             Login::PasteCode { input, .. } => {
                 ("Claude login".into(), vec![field("Code", input.field(Some('•')))], "paste the code#state shown after sign-in     enter continue     ctrl+y copy link     esc cancel")
             }
+            Login::PoolUrl { input } => ("UsageFleet server".into(), vec![field("URL", input.field(None))], "the server that holds the pool     enter continue     esc cancel"),
             Login::ApiKey { title, input, .. } => ((*title).into(), vec![field("Key", input.field(Some('•')))], "paste the key     enter continue     esc cancel"),
             Login::Waiting { url, code, .. } => (
                 "Login".into(),
@@ -350,6 +372,26 @@ mod tests {
     }
 
     #[test]
+    fn a_usagefleet_pool_is_saved_as_an_anthropic_account_with_its_server_and_token() {
+        let mut login = Login::Kind { index: 0 };
+        login.key(KeyCode::Enter.into());
+        login.paste("usagefleet");
+        login.key(KeyCode::Enter.into());
+        for _ in "https://usagefleet.com".chars() {
+            login.key(KeyCode::Backspace.into());
+        }
+        login.paste("https://fleet.example/ ");
+        login.key(KeyCode::Enter.into());
+        login.paste("uf_123");
+        let shown: String = login.render(80, 8).iter().flatten().map(|s| s.text.as_str()).collect();
+        assert!(!shown.contains("uf_123"), "{shown}");
+        login.key(KeyCode::Enter.into());
+        let Action::Save(account) = login.key(KeyCode::Enter.into()) else { panic!("expected a save") };
+        assert_eq!((account.provider.as_str(), account.name.as_str()), ("anthropic", "usagefleet"));
+        assert_eq!(account.secret, Secret::Pool { url: "https://fleet.example".into(), token: "uf_123".into() });
+    }
+
+    #[test]
     fn openrouter_key_is_saved_as_an_openrouter_account() {
         let mut login = Login::Kind { index: 1 };
         login.key(KeyCode::Enter.into());
@@ -399,7 +441,7 @@ mod tests {
         let mut login = Login::Kind { index: 0 };
         login.key(KeyCode::Enter.into());
         let Login::Choose { api, query, .. } = &login else { panic!("expected the method list") };
-        assert_eq!(methods(*api, query), [Method::ClaudeMax, Method::Codex, Method::Copilot, Method::Grok]);
+        assert_eq!(methods(*api, query), [Method::ClaudeMax, Method::Codex, Method::Copilot, Method::Grok, Method::UsageFleet]);
         login.paste("codex");
         let Login::Choose { api, query, .. } = &login else { panic!("expected the method list") };
         assert_eq!(methods(*api, query), [Method::Codex]);

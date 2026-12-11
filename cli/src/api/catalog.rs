@@ -100,6 +100,7 @@ impl Client {
         let http = models_agent();
         let request = match (&account.secret, account.provider.as_str()) {
             (Secret::ApiKey(key), "anthropic") => http.get(format!("{}/v1/models?limit=1000", self.anthropic_base)).header("anthropic-version", "2023-06-01").header("x-api-key", key),
+            (Secret::Pool { url, token }, "anthropic") => http.get(format!("{url}/api/v1/pool/v1/models")).header("anthropic-version", "2023-06-01").header("x-api-key", token),
             (Secret::OAuth(tokens), "anthropic") => http
                 .get(format!("{}/v1/models?limit=1000", self.anthropic_base))
                 .header("anthropic-version", "2023-06-01")
@@ -120,7 +121,7 @@ impl Client {
                 .get(format!("{}/codex/models?client_version=0.160.0", self.chatgpt_base))
                 .header("authorization", format!("Bearer {}", tokens.access))
                 .header("chatgpt-account-id", tokens.account_id.as_deref().unwrap_or_default()),
-            (Secret::ApiKey(_), provider) => return Err(format!("{provider} accounts need /login, not an API key.")),
+            (Secret::ApiKey(_) | Secret::Pool { .. }, provider) => return Err(format!("{provider} accounts need /login, not an API key.")),
             (Secret::OAuth(_), provider) => return Err(format!("{provider} accounts are no longer supported. Remove this account with /logout.")),
         };
         let parse = if account.provider == "anthropic" { models::parse_anthropic } else { models::parse_codex };
