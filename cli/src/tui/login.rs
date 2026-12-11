@@ -7,11 +7,12 @@ use super::list;
 use super::render::{BRIGHT, Line, MUTED, span, wrap};
 use crate::api::AccountView;
 use crate::api::accounts::{Account, Secret};
+use crate::api::device::Device;
 use crate::api::oauth::{self, Pending, Tokens};
-use crate::api::{copilot, google};
+use crate::api::{copilot, google, xai};
 
 const KINDS: [&str; 2] = ["Account (subscription)", "API key"];
-const METHODS: [Method; 6] = [Method::ClaudeMax, Method::AnthropicKey, Method::OpenRouterKey, Method::Codex, Method::Copilot, Method::Antigravity];
+const METHODS: [Method; 7] = [Method::ClaudeMax, Method::AnthropicKey, Method::OpenRouterKey, Method::Codex, Method::Copilot, Method::Grok, Method::Antigravity];
 const ANTIGRAVITY_RISK: &str = "Google has banned accounts that use the Antigravity sign-in outside Antigravity. Go on only if you accept that risk for this Google account.";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -21,6 +22,7 @@ enum Method {
     OpenRouterKey,
     Codex,
     Copilot,
+    Grok,
     Antigravity,
 }
 
@@ -32,6 +34,7 @@ impl Method {
             Method::OpenRouterKey => "OpenRouter API key",
             Method::Codex => "ChatGPT Plus/Pro (Codex)",
             Method::Copilot => "GitHub Copilot",
+            Method::Grok => "Grok (SuperGrok or X Premium+)",
             Method::Antigravity => "Google Antigravity (ban risk)",
         }
     }
@@ -64,8 +67,8 @@ pub enum Login {
         title: &'static str,
         input: Editor,
     },
-    /// A token exchange, the Codex browser callback or the Copilot device poll is running; Esc sets `cancel`.
-    /// `url` is the sign-in page, `code` what Copilot asks the user to enter there.
+    /// A token exchange, the Codex browser callback or a device poll is running; Esc sets `cancel`.
+    /// `url` is the sign-in page, `code` what a device login asks the user to enter there.
     Waiting {
         cancel: Arc<AtomicBool>,
         url: Option<String>,
@@ -95,8 +98,11 @@ pub enum Action {
         exchange: Exchange,
     },
     Save(Account),
-    /// Asks GitHub for a Copilot device code off the UI thread, then hands it to `device`.
-    StartDevice(Arc<AtomicBool>),
+    /// Asks `provider` (Copilot or Grok) for a device code off the UI thread, then hands it to `device`.
+    StartDevice {
+        provider: &'static str,
+        cancel: Arc<AtomicBool>,
+    },
 }
 
 impl Login {
@@ -175,14 +181,15 @@ impl Login {
             "anthropic" => "claude",
             copilot::PROVIDER => "copilot",
             google::ANTIGRAVITY => "antigravity",
+            xai::PROVIDER => "grok",
             _ => "codex",
         };
         *self = Login::Name { provider, secret: Secret::OAuth(result?), input: Editor::from_text(name), overwrite: false };
         Ok(())
     }
 
-    /// Shows the Copilot device code, opens its sign-in page and polls until the user approves it.
-    pub fn device(&mut self, start_cancel: &Arc<AtomicBool>, device: copilot::Device) -> Action {
+    /// Shows the device code, opens its sign-in page and polls until the user approves it.
+    pub fn device(&mut self, start_cancel: &Arc<AtomicBool>, device: Device) -> Action {
         let Login::Waiting { cancel, url, code } = self else { return Action::None };
         if !Arc::ptr_eq(cancel, start_cancel) {
             return Action::None;
@@ -190,7 +197,9 @@ impl Login {
         oauth::open_browser(&device.verification_uri);
         *url = Some(device.verification_uri.clone());
         *code = Some(device.user_code.clone());
-        Action::Exchange { provider: copilot::PROVIDER, cancel: cancel.clone(), exchange: Box::new(move |cancel| copilot::finish(&device, cancel)) }
+        let provider = device.provider;
+        let exchange: Exchange = if provider == xai::PROVIDER { Box::new(move |cancel| xai::finish(&device, cancel)) } else { Box::new(move |cancel| copilot::finish(&device, cancel)) };
+        Action::Exchange { provider, cancel: cancel.clone(), exchange }
     }
 
     /// On the naming step, true when the typed name is taken for its provider and the user has not confirmed replacing
@@ -242,10 +251,10 @@ impl Login {
                 *self = Login::Waiting { cancel: cancel.clone(), url: Some(url), code: None };
                 Action::Exchange { provider: "openai-codex", cancel, exchange: Box::new(move |cancel| oauth::finish_codex(&pending, cancel)) }
             }
-            Method::Copilot => {
+            Method::Copilot | Method::Grok => {
                 let cancel = Arc::new(AtomicBool::new(false));
                 *self = Login::Waiting { cancel: cancel.clone(), url: None, code: None };
-                Action::StartDevice(cancel)
+                Action::StartDevice { provider: if method == Method::Grok { xai::PROVIDER } else { copilot::PROVIDER }, cancel }
             }
         }
     }
@@ -414,7 +423,7 @@ mod tests {
         let mut login = Login::Kind { index: 0 };
         login.key(KeyCode::Enter.into());
         let Login::Choose { api, query, .. } = &login else { panic!("expected the method list") };
-        assert_eq!(methods(*api, query), [Method::ClaudeMax, Method::Codex, Method::Copilot, Method::Antigravity]);
+        assert_eq!(methods(*api, query), [Method::ClaudeMax, Method::Codex, Method::Copilot, Method::Grok, Method::Antigravity]);
         login.paste("codex");
         let Login::Choose { api, query, .. } = &login else { panic!("expected the method list") };
         assert_eq!(methods(*api, query), [Method::Codex]);

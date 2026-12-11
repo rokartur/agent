@@ -188,10 +188,10 @@ enum Msg {
         cancel: Arc<AtomicBool>,
         result: Result<Tokens, String>,
     },
-    /// GitHub answered with a Copilot device code; `cancel` belongs to the /login that asked.
-    CopilotDevice {
+    /// A device login (Copilot or Grok) got its code; `cancel` belongs to the /login that asked.
+    Device {
         cancel: Arc<AtomicBool>,
-        device: crate::api::copilot::Device,
+        device: crate::api::device::Device,
     },
     /// Account usage arrived for /account.
     UsageFetched,
@@ -1068,12 +1068,13 @@ impl App {
                     let _ = events.send(Msg::LoginFinished { provider, cancel, result });
                 });
             }
-            login::Action::StartDevice(cancel) => {
+            login::Action::StartDevice { provider, cancel } => {
                 let events = self.events.clone();
                 std::thread::spawn(move || {
-                    let _ = match crate::api::copilot::start() {
-                        Ok(device) => events.send(Msg::CopilotDevice { cancel, device }),
-                        Err(error) => events.send(Msg::LoginFinished { provider: crate::api::copilot::PROVIDER, cancel, result: Err(error) }),
+                    let started = if provider == crate::api::xai::PROVIDER { crate::api::xai::start() } else { crate::api::copilot::start() };
+                    let _ = match started {
+                        Ok(device) => events.send(Msg::Device { cancel, device }),
+                        Err(error) => events.send(Msg::LoginFinished { provider, cancel, result: Err(error) }),
                     };
                 });
             }

@@ -445,6 +445,7 @@ fn each_provider_gets_its_endpoint_and_parser() {
         ("openrouter", Secret::ApiKey("k".into()), Parser::Messages, "max_tokens"),
         (copilot::PROVIDER, Secret::OAuth(tokens.clone()), Parser::OpenAiChat, "stream_options"),
         (google::ANTIGRAVITY, Secret::OAuth(tokens.clone()), google, "project"),
+        (xai::PROVIDER, Secret::OAuth(tokens.clone()), Parser::Codex, "input"),
         ("openai-codex", Secret::OAuth(tokens), Parser::Codex, "input"),
     ];
     for (provider, secret, parser, marker) in rows {
@@ -654,6 +655,35 @@ fn a_rejected_codex_tier_retries_once_at_standard_speed() {
     assert_eq!(requests.recv_timeout(std::time::Duration::from_secs(5)).unwrap().get("service_tier"), None);
     assert!(requests.try_recv().is_err());
     assert!(notices.iter().any(|n| n.contains("Retrying at standard speed")), "{notices:?}");
+}
+
+#[test]
+fn a_grok_model_that_rejects_the_effort_retries_once_without_it() {
+    let home = std::env::temp_dir().join(format!("agent-grok-effort-{}", std::process::id()));
+    let mut client = Client::new(&home).unwrap();
+    let (base, requests) = mock_provider(&[(400, r#"{"code":"Client specified an invalid argument","error":"Model grok-build does not support parameter reasoningEffort."}"#)]);
+    client.xai_billing_base = base.clone();
+    client.xai_base = base;
+    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None };
+    client.reload(vec![Account { provider: xai::PROVIDER.into(), name: "grok".into(), secret: Secret::OAuth(tokens) }]);
+    *client.catalog.write().unwrap() = vec![Model { provider: xai::PROVIDER.into(), id: "xai-grok/grok-build".into(), ..Model::default() }].into();
+    let mut request = plain_request("xai-grok/grok-build", "Be brief.", "ping", 10);
+    request["output_config"] = json!({"effort": "high"});
+
+    let mut notices = Vec::new();
+    let sent = client.send(&request, &AtomicBool::new(false), &mut |delta| {
+        if let Delta::Notice(text) = delta {
+            notices.push(text.to_string());
+        }
+    });
+    std::fs::remove_dir_all(&home).ok();
+
+    assert!(sent.is_err_and(|error| error.contains("reasoningEffort")));
+    let first = requests.recv().unwrap();
+    assert_eq!((&first["model"], &first["reasoning"]), (&json!("grok-build"), &json!({"effort": "high"})));
+    assert_eq!(requests.recv_timeout(std::time::Duration::from_secs(5)).unwrap().get("reasoning"), None);
+    assert!(requests.try_recv().is_err());
+    assert!(notices.iter().any(|n| n.contains("Retrying without a reasoning effort")), "{notices:?}");
 }
 
 /// An SSE reply `id` that ends its turn, which a thread keeps.

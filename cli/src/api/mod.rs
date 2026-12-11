@@ -10,11 +10,13 @@ pub mod accounts;
 pub mod antigravity;
 pub mod codex;
 pub mod copilot;
+pub mod device;
 pub mod google;
 pub mod images;
 pub mod models;
 pub mod oauth;
 pub mod openai_chat;
+pub mod xai;
 
 mod catalog;
 mod request;
@@ -59,6 +61,8 @@ pub struct Client {
     anthropic_base: String,
     chatgpt_base: String,
     openrouter_base: String,
+    xai_base: String,
+    xai_billing_base: String,
     /// Where a local Ollama no `custom_providers` entry names is looked for.
     ollama_base: String,
     /// Replaced by each load_catalog; clones share it.
@@ -194,6 +198,8 @@ impl Client {
             anthropic_base: base("ANTHROPIC_BASE_URL", ANTHROPIC_API),
             chatgpt_base: base("CHATGPT_BASE_URL", "https://chatgpt.com/backend-api"),
             openrouter_base: base("OPENROUTER_BASE_URL", "https://openrouter.ai/api"),
+            xai_base: xai::API_BASE.into(),
+            xai_billing_base: xai::BILLING_BASE.into(),
             ollama_base: base("OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1"),
             catalog: Arc::default(),
             cache_key: format!("agent-{}-{}", std::process::id(), crate::process::now_ms()),
@@ -311,6 +317,12 @@ impl Client {
             // Which plans and models take a Codex tier changes often, so a rejected one retries once at standard speed.
             if account.provider == "openai-codex" && error.message.contains("service_tier") && request.as_object_mut().expect("a request is an object").remove("speed").is_some() {
                 on_delta(Delta::Notice(&format!("{} Retrying at standard speed.", error.message)));
+                continue;
+            }
+            // Only some Grok models take a reasoning effort, and xAI's list does not say which.
+            if account.provider == xai::PROVIDER && error.message.to_lowercase().contains("reasoning") && request["output_config"].as_object_mut().and_then(|config| config.remove("effort")).is_some()
+            {
+                on_delta(Delta::Notice(&format!("{} Retrying without a reasoning effort.", error.message)));
                 continue;
             }
             let key = key(&account);
@@ -455,8 +467,7 @@ impl Client {
         for account in stale {
             let (client, account) = (self.clone(), account.clone());
             std::thread::spawn(move || {
-                let base = if account.provider == "anthropic" { &client.anthropic_base } else { &client.chatgpt_base };
-                let fetched = client.fresh(account.clone()).and_then(|fresh| accounts::fetch_usage(&fresh, base));
+                let fetched = client.fresh(account.clone()).and_then(|fresh| accounts::fetch_usage(&fresh, client.usage_base(&account.provider)));
                 let mut state = client.state.lock().unwrap();
                 match &fetched {
                     Ok(_) => state.usage_errors.remove(&key(&account)),
@@ -464,6 +475,15 @@ impl Client {
                 };
                 state.usage.insert(key(&account), (Instant::now(), fetched.ok()));
             });
+        }
+    }
+
+    /// The API root `accounts::fetch_usage` asks for the provider's windows.
+    fn usage_base(&self, provider: &str) -> &str {
+        match provider {
+            "anthropic" => &self.anthropic_base,
+            xai::PROVIDER => &self.xai_billing_base,
+            _ => &self.chatgpt_base,
         }
     }
 
@@ -490,6 +510,7 @@ impl Client {
                     "openai-codex" => oauth::refresh_codex(&tokens.refresh),
                     copilot::PROVIDER => copilot::refresh(&tokens.refresh),
                     google::ANTIGRAVITY => google::refresh(&google::ANTIGRAVITY_APP, &tokens.refresh),
+                    xai::PROVIDER => xai::refresh(&tokens.refresh),
                     other => Err(format!("{other} has no OAuth refresh.")),
                 }
                 .map_err(|e| format!("Cannot refresh {}: {e} Use /login again.", slot.name))?;
@@ -703,6 +724,15 @@ impl Client {
                     .header("session-id", &self.cache_key);
                 (call, codex::request(request, &self.cache_key), Parser::Codex)
             }
+            (xai::PROVIDER, Secret::OAuth(tokens)) => {
+                let call = self
+                    .http
+                    .post(format!("{}/responses", self.xai_base))
+                    .header("authorization", format!("Bearer {}", tokens.access))
+                    .header("accept", "text/event-stream")
+                    .header("x-grok-conv-id", &self.cache_key);
+                (call, xai::request(request, &self.cache_key), Parser::Codex)
+            }
             (provider, Secret::ApiKey(_)) => return Err(ApiError::fatal(format!("{provider} accounts need /login, not an API key."))),
             (provider, Secret::OAuth(_)) => return Err(ApiError::fatal(format!("{provider} accounts need an API key, not /login."))),
         };
@@ -909,7 +939,7 @@ impl Client {
         if !account.is_oauth() {
             return Ok(pinged);
         }
-        let base = if account.provider == "anthropic" { &self.anthropic_base } else { &self.chatgpt_base };
+        let base = self.usage_base(&account.provider);
         let usage = match accounts::fetch_usage(&account, base) {
             Ok(usage) => match (usage.for_model(request["model"].as_str().unwrap_or_default()), usage.five_hour) {
                 (Some(model), _) if !usage.models.is_empty() => format!("quota {:.0}%", model.seven_day),

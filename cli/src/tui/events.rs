@@ -118,7 +118,7 @@ impl App {
                     self.push(Item::Error(error));
                 }
             }
-            Msg::CopilotDevice { cancel, device } => {
+            Msg::Device { cancel, device } => {
                 let Some(Panel::Login(login)) = self.panel.as_mut() else { return };
                 let action = login.device(&cancel, device);
                 self.login_action(action);

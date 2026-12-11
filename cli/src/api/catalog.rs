@@ -109,6 +109,9 @@ impl Client {
                 return fetch_models(request, copilot::parse_models);
             }
             (Secret::OAuth(tokens), google::ANTIGRAVITY) => return google::models(&google::ANTIGRAVITY_APP, tokens),
+            (Secret::OAuth(tokens), xai::PROVIDER) => {
+                return fetch_models(http.get(format!("{}/models", self.xai_base)).header("authorization", format!("Bearer {}", tokens.access)), xai::parse_models);
+            }
             (Secret::OAuth(tokens), "openai-codex") => http
                 // An old client_version gets an empty list, a missing one a 400.
                 .get(format!("{}/codex/models?client_version=0.160.0", self.chatgpt_base))

@@ -1,9 +1,9 @@
 //! GitHub Copilot: device-flow login, the short-lived Copilot token, its model list and request headers.
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::AtomicBool;
 
 use serde_json::Value;
 
+use super::device::{self, Device};
 use super::models::Model;
 use super::oauth::{self, Tokens};
 
@@ -23,76 +23,14 @@ pub const HEADERS: [(&str, &str); 5] = [
     ("x-github-api-version", "2026-06-01"),
 ];
 
-/// A started device login: the user enters `user_code` at `verification_uri`.
-pub struct Device {
-    pub user_code: String,
-    pub verification_uri: String,
-    device_code: String,
-    interval: u64,
-    expires_in: u64,
-}
-
 pub fn start() -> Result<Device, String> {
-    let data = oauth::post(DEVICE_CODE_URL, "application/x-www-form-urlencoded", &oauth::form(&[("client_id", CLIENT_ID), ("scope", "read:user")]))?;
-    let field = |key: &str| data[key].as_str().map(String::from).ok_or("The device code response is missing fields.".to_string());
-    let verification_uri = field("verification_uri")?;
-    // Opened in the browser and shown on the terminal, so only a web page passes.
-    if !verification_uri.starts_with("https://") {
-        return Err("The device code response has no https sign-in page.".into());
-    }
-    Ok(Device {
-        user_code: field("user_code")?,
-        verification_uri,
-        device_code: field("device_code")?,
-        interval: data["interval"].as_u64().unwrap_or(5),
-        expires_in: data["expires_in"].as_u64().unwrap_or(900),
-    })
+    device::start(PROVIDER, DEVICE_CODE_URL, &oauth::form(&[("client_id", CLIENT_ID), ("scope", "read:user")]))
 }
 
 /// Polls until the user approves the device, then trades the GitHub token for a Copilot one.
 pub fn finish(device: &Device, abort: &AtomicBool) -> Result<Tokens, String> {
-    let deadline = Instant::now() + Duration::from_secs(device.expires_in);
-    let mut interval = device.interval;
-    let body = oauth::form(&[("client_id", CLIENT_ID), ("device_code", &device.device_code), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code")]);
-    loop {
-        let wake = Instant::now() + Duration::from_secs(interval);
-        while Instant::now() < wake {
-            if abort.load(Ordering::Relaxed) {
-                return Err("Login cancelled.".into());
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        if Instant::now() > deadline {
-            return Err("The device code expired. Start /login again.".into());
-        }
-        let data = oauth::post(ACCESS_TOKEN_URL, "application/x-www-form-urlencoded", &body)?;
-        match poll(&data, interval) {
-            Poll::Token(github_token) => return refresh(&github_token),
-            Poll::Wait(next) => interval = next,
-            Poll::Failed(error) => return Err(error),
-        }
-    }
-}
-
-#[derive(Debug, PartialEq)]
-enum Poll {
-    Token(String),
-    /// Seconds until the next poll.
-    Wait(u64),
-    Failed(String),
-}
-
-/// RFC 8628 3.5: `slow_down` adds 5 seconds unless GitHub names the new interval.
-fn poll(data: &Value, interval: u64) -> Poll {
-    if let Some(token) = data["access_token"].as_str() {
-        return Poll::Token(token.into());
-    }
-    match data["error"].as_str() {
-        Some("authorization_pending") => Poll::Wait(interval),
-        Some("slow_down") => Poll::Wait(data["interval"].as_u64().unwrap_or(interval + 5)),
-        Some(error) => Poll::Failed(format!("Login failed: {}. Start /login again.", error.chars().filter(|c| !c.is_control()).take(100).collect::<String>())),
-        None => Poll::Failed("The token response is missing fields.".into()),
-    }
+    let data = device::finish(device, ACCESS_TOKEN_URL, CLIENT_ID, abort)?;
+    refresh(data["access_token"].as_str().expect("device::finish returns a token"))
 }
 
 /// A Copilot token for the GitHub token kept as `refresh`; it lasts about 30 minutes.
@@ -156,15 +94,6 @@ pub fn parse_models(body: &Value) -> Vec<Model> {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn polling_waits_slows_down_and_stops_on_a_denial() {
-        assert_eq!(poll(&json!({"access_token": "gho_1"}), 5), Poll::Token("gho_1".into()));
-        assert_eq!(poll(&json!({"error": "authorization_pending"}), 5), Poll::Wait(5));
-        assert_eq!(poll(&json!({"error": "slow_down"}), 5), Poll::Wait(10));
-        assert_eq!(poll(&json!({"error": "slow_down", "interval": 15}), 5), Poll::Wait(15));
-        assert_eq!(poll(&json!({"error": "access_denied"}), 5), Poll::Failed("Login failed: access_denied. Start /login again.".into()));
-    }
 
     #[test]
     fn the_base_url_comes_from_the_token_and_only_as_a_hostname() {

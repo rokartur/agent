@@ -29,7 +29,7 @@ macOS, Linux and Windows ([notes](docs/features.md#windows)). It updates itself 
 ## Quick start
 
 ```sh
-agent                              # terminal UI; /login to pick Claude, ChatGPT or GitHub Copilot
+agent                              # terminal UI; /login to pick Claude, ChatGPT, GitHub Copilot or Grok
 agent -p "Why is this test flaky?" # one-shot; answer on stdout
 agent --headless "Fix the lint"    # JSONL events, for scripts and CI
 agent -c                           # continue the latest session in this directory

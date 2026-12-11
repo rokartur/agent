@@ -35,7 +35,7 @@ _Avoid_: Task, objective
 ## Models and accounts
 
 **Provider**:
-A service that serves models: Anthropic, OpenAI, GitHub Copilot, OpenRouter, or a custom provider.
+A service that serves models: Anthropic, OpenAI, GitHub Copilot, xAI, OpenRouter, or a custom provider.
 _Avoid_: Vendor, backend
 
 **Custom provider**:
