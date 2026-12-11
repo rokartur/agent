@@ -1700,6 +1700,7 @@ pub(crate) mod gui_tests {
             session.update(cx, |session, cx| session.answer("q1".into(), serde_json::json!({"action": "accept", "content": {"pin": "hunter2"}}), cx));
         })
         .unwrap();
+        crate::store::settle();
         let root = std::env::temp_dir().join(format!("ade-composer-secret-{}", std::process::id()));
         let mut written = String::new();
         let mut dirs = vec![root];
