@@ -1,6 +1,6 @@
 # Plan: ADE, a native agent development environment
 
-Status: M0 to M6 and M8 done (`ade/`): see "M2, measured", "M3 state", "M4 state", "M5 state", "M6 state" and "M8 state". Written 2026-12-07.
+Status: M0 to M13 and M15 done (`ade/`), M14 open: see each milestone's "measured" and "state" notes. Written 2026-12-07.
 
 ## What it is
 
@@ -181,6 +181,10 @@ Stream bench against M2 for #332, 2026-12-09, the Studio's own display, release,
 | Resident, the first session shown again (its shown terminal parsed back) | 120.6 to 120.9 MB |
 
 16 parsed terminals hold 111 MB, about 7 MB each, and break the 200 MB target of Risks 8, so the drop ships (`HIDDEN_LIMIT` in `ade/src/terminal.rs`). A dropped terminal frees its memory at once and keeps a stand-in state with a page of scrollback that still answers the program. Parsing 5,207 lines back took 23.2 to 24.1 ms from the switch, including the wait for the frame that shows it, against the 33 ms estimate. Not covered: all 16 still peak at 204 MB when they fill within 10 minutes of each other, and the bench sessions have no events, so the 132 MB session budget comes on top of the 28 MB the shown pair adds.
+
+### M7, closed 2026-12-11
+
+The M7 check on `2853610`, the Studio: `cargo nextest run` of `a_command_rebound_in_keybindings_json_runs_on_the_new_key_and_not_the_old`, `a_notification_click_after_its_session_moved_still_focuses_that_session`, `a_layout_saved_while_the_chat_is_popped_out_has_the_chat_in_the_center_after_a_restart` and `a_lane_comes_back_after_a_restart_with_its_session`: 4 passed. `scripts/size.sh`: binary 19.24 MB, zip 9.86 MB, crates 439 of 540.
 
 ### M9, measured 2026-12-10
 
