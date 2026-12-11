@@ -121,6 +121,8 @@ enum Bench {
     Rss,
     /// A coordinator whose two crew sessions stream as the stream bench's do; it reads both reports.
     Crew,
+    /// The window attached to a new `agent serve` and to it again, then idle with it attached (#416).
+    Attach,
 }
 
 struct Ade {
@@ -2386,11 +2388,12 @@ fn main() {
             "--bench-echo" => bench = Some(Bench::Echo),
             "--bench-rss" => bench = Some(Bench::Rss),
             "--bench-crew" => bench = Some(Bench::Crew),
+            "--bench-attach" => bench = Some(Bench::Attach),
             "--fake-agent" => return fake::run(),
             // Older macOS passes a process serial number to an app Finder starts.
             arg if arg.starts_with("-psn_") => {}
             arg if arg.starts_with('-') => {
-                eprintln!("unknown argument {arg}; expected a directory, --bench-start, --bench-frames, --bench-streams, --bench-terminal, --bench-echo or --bench-rss");
+                eprintln!("unknown argument {arg}; expected a directory, --bench-start, --bench-frames, --bench-streams, --bench-terminal, --bench-echo, --bench-rss, --bench-crew or --bench-attach");
                 std::process::exit(2);
             }
             arg => dir = Some(arg.to_string()),
@@ -2551,7 +2554,7 @@ fn bench_store(bench: Bench) -> PathBuf {
     let _ = std::fs::remove_dir_all(&root);
     let mut store = Store::open(&root).expect("a temporary store");
     match bench {
-        Bench::Start | Bench::Terminal | Bench::Echo => {}
+        Bench::Start | Bench::Terminal | Bench::Echo | Bench::Attach => {}
         Bench::Frames => {
             let meta = Session::new_meta("/", session::default_command());
             let (mut log, _) = store.open_session(&meta.id).expect("a temporary session");
@@ -2668,8 +2671,45 @@ fn run_bench(bench: Bench, ade: Entity<Ade>, window: &mut Window, cx: &mut App) 
             });
             return measure_streams(sessions, Vec::new(), at_start, window, cx);
         }
+        Bench::Attach => return measure_attach(cx),
     }
     cx.quit();
+}
+
+/// The time from an attach to the replay's first event, for a new server and for that server again, then the idle CPU
+/// and the resident memory of the window and the server while attached. `ADE_BENCH_AGENT` names the agent binary.
+fn measure_attach(cx: &mut App) {
+    let agent = std::env::var("ADE_BENCH_AGENT").unwrap_or_else(|_| "agent".into());
+    let command = vec![agent, "serve".into()];
+    let cwd = std::env::temp_dir().join(format!("ade-bench-attach-{}", std::process::id()));
+    std::fs::create_dir_all(&cwd).expect("a bench directory");
+    let cwd = cwd.to_string_lossy().into_owned();
+    cx.spawn(async move |cx| {
+        let attach = async |resume: &str| {
+            let (events, received) = async_channel::unbounded();
+            let started = Instant::now();
+            let attached = agents::attach::start(&command, &cwd, resume, events).expect("the bench attaches to agent serve");
+            let session = loop {
+                if let Event::Started { agent_session, .. } = received.recv().await.expect("the replay starts") {
+                    break agent_session;
+                }
+            };
+            (attached, received, session, started.elapsed())
+        };
+        let (first, _, session, new) = attach("").await;
+        first.close();
+        let (second, _received, _, again) = attach(&session).await;
+        println!("attach: new server {:.1} ms, running server {:.1} ms", new.as_secs_f64() * 1e3, again.as_secs_f64() * 1e3);
+        let idle = cpu_over(BENCH_IDLE, cx).await;
+        let server = second.server();
+        let ps = std::process::Command::new("ps").args(["-o", "rss=", "-p", &server.to_string()]).output().expect("ps runs");
+        let server_kb: f64 = String::from_utf8_lossy(&ps.stdout).trim().parse().unwrap_or_default();
+        println!("attached idle: {idle:.3} s CPU per 60 s; window resident {:.1} MB, server resident {:.1} MB", resident() as f64 / 1e6, server_kb * 1024. / 1e6);
+        second.close();
+        unsafe { libc::kill(server as i32, libc::SIGTERM) };
+        cx.update(|cx| cx.quit());
+    })
+    .detach();
 }
 
 /// One frame of the stream bench: drawn as retention leaves it, so only what the streams notified renders.

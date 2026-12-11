@@ -225,6 +225,21 @@ Frame p95 put all four B rounds above A's highest, so `--bench-frames` ran again
 
 With 5 open watches and one schedule, release ADE idles at 0.02 to 0.04 s CPU per 60 s and 95 to 96 MB RSS, against 0 to 0.01 s and 94 MB with none, three rounds each after 30 s to settle. Each watch polls once a minute in a `gh pr view` child, outside those numbers: 0.56 to 0.91 s wall, 0.09 s CPU and 47 MB peak per poll, so 5 watches add about 0.45 s CPU a minute in `gh`.
 
+### M13, measured 2026-12-11
+
+`ade --bench-attach` (#416) on 2e818d5 plus the bench, release `ade` and `agent`, the Studio's own display, three rounds, at a load of 7.0 while other sessions built. The bench starts `agent serve` in an empty directory and attaches the window for events (ADR 0006), attaches again to the same server, then idles 10 s after 12 s to settle with the window attached.
+
+| Metric | Rounds |
+| :- | -: |
+| Attach to a new server, to its session line | 95.4, 406.2, 465.4 ms |
+| Attach to a running server, to its session line | 0.3, 0.4, 0.8 ms |
+| Window idle CPU per 60 s, attached | 0.005, 0.005, 0.006 s |
+| Window resident, attached | 98.4, 99.0, 99.1 MB |
+| Server resident, idle session | 28.3, 29.2, 29.8 MB |
+| Start | 256.9 to 275.2 ms, 5 runs |
+| Frame p95 | 1.694, 1.946, 2.032 ms |
+
+An attach costs nothing measurable once the server runs: the replay of an empty session is one line. A new server's attach is the server's own startup, which varied 5-fold here; why is not measured. Attached idle is below M10's B range (0.008 to 0.013 s), start inside M10's ranges, and frame p95 near M10's shared-machine rounds; with the load at 7 the frame numbers say no more than that. The server's memory is per session: the window plus one attached idle session is about 128 MB, inside the 200 MB target of Risks 8. Not measured: a long session's in-memory events, which ADR 0006 settled 2 left uncapped until this measurement; the replay of a 1,000-turn session is the next bench to add if a window ever waits on one.
 ### The parts added to the window
 
 Probe: a command-line binary that links one part at a time; the cost is the difference to the empty binary (0.289 MB). Source in `~/.cache/ade-probe2`.

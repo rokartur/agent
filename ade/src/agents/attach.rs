@@ -87,6 +87,11 @@ impl Attach {
         std::thread::spawn(|| {})
     }
 
+    /// The pid of the server this window is attached to.
+    pub fn server(&self) -> u32 {
+        self.state.lock().unwrap().server as u32
+    }
+
     fn send(&self, message: &Value) -> Result<(), String> {
         writeln!(self.writer.lock().unwrap(), "{message}").map_err(|error| format!("Cannot reach the session server: {error}"))
     }
