@@ -258,6 +258,25 @@ One run each, to the 10 ms clock tick of `/proc/self/stat`.
 
 The binary is 2.4 times the macOS one: it links wgpu and naga, Wayland and X11 together, where macOS draws through Metal; the split per part is not measured. The CI job `linux` in `.github/workflows/ade.yml` builds on x86_64 (`ubuntu-24.04`), prints both sizes in its summary and fails when no first frame comes within 120 s. Start under Xvfb on a software renderer says the window opens, not how fast it opens on a desktop.
 
+### M14, measured 2026-12-11
+
+`scripts/size.sh` on 586e3ea (A, before M14) and the M14 branch (B: browser tab on `gpui-webview` 0.13.0 with `wry` 0.57, design mode, HTML render rows, window snap shot through `objc2-core-graphics` and `objc2-application-services`, image annotation; `speech` was already on in A): binary 19.12 to 19.43 MB (+0.31 MB), zip 9.80 to 9.93 MB, crate count under the 540 limit.
+
+`scripts/bench.sh 586e3ea <M14>`, release, the Studio with its screen locked, stopped after round 3 of A: other sessions held the load above 2.5 for an hour, so A has 3 runs and B 2. No browser tab is open in any bench, so no web view exists.
+
+| Metric | A runs | B runs |
+| :- | -: | -: |
+| Stream peak RSS | 112.8, 130.3, 132.6 MB | 124.5, 132.2 MB |
+| Idle CPU per 60 s | 0.009, 0.010, 0.356 s | 0.010, 0.017 s |
+| Hidden CPU per 60 s | 0.002, 0.004, 0.006 s | 0.004, 0.007 s |
+| Terminals peak RSS | 176.6, 176.8, 177.1 MB | 175.8, 175.8 MB |
+| Terminals shown RSS | 118.5, 119.0, 119.9 MB | 118.2, 119.0 MB |
+| Crew of 2: peak RSS | 137.7, 141.0, 141.3 MB | 141.4, 144.0 MB |
+| Crew of 2: idle CPU per 60 s | 0.006, 0.008, 0.009 s | 0.014, 0.016 s |
+| Frame p95 | 1.480, 1.522, 1.583 ms | 1.411, 1.495 ms |
+
+RSS sits inside A's ranges except the crew's 144.0 MB, 2.7 MB over A's highest. Idle CPU right after a turn is up to 0.007 s per 60 s higher, most likely the local-server scan (not measured apart): a turn end starts the local-server scan, up to three `lsof` runs at 0, 2 and 6 s (10 to 85 ms each, in the child), and the idle window opens at the turn end. A window with no events runs no scan, so its idle CPU does not change.
+
 ### The parts added to the window
 
 Probe: a command-line binary that links one part at a time; the cost is the difference to the empty binary (0.289 MB). Source in `~/.cache/ade-probe2`.
