@@ -136,6 +136,12 @@ pub enum Event {
     },
     /// The agent compacted the conversation to fit its context window.
     Compacted,
+    /// The connection to a session server on another computer dropped or came back; `Session::push` takes it and
+    /// never stores it.
+    Link {
+        #[serde(default)]
+        up: bool,
+    },
     /// `session/load` replays the agent session's conversation next, in place of the rows shown before it.
     Replay,
     Error {

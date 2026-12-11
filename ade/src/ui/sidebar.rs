@@ -592,8 +592,18 @@ impl Sidebar {
             div().flex_none().size_4().rounded_full().bg(theme.primary).text_color(theme.primary_foreground).text_size(rems(0.5625)).flex().items_center().justify_center().child(initial)
         });
         let title_line = h_flex().gap_1p5().min_w_0().text_sm().text_color(theme.sidebar_foreground).when(status == Status::Done, |this| this.font_medium()).children(avatar).child(title_text);
-        let state =
-            h_flex().gap_1p5().text_xs().text_color(muted).child(glyph(status, cx)).child(div().flex_1().min_w_0().truncate().child(doing)).child(div().flex_none().child(agent_of(&meta).to_string()));
+        let host = crate::agents::attach::host(&meta.command).map(|host| {
+            let dot = if self.store.borrow().unreachable().contains(&meta.id) { theme.danger } else { theme.success };
+            h_flex().id("host").test_support().flex_none().gap_1().px_1p5().rounded_full().bg(theme.muted).child(div().size_1p5().rounded_full().bg(dot)).child(host.to_string())
+        });
+        let state = h_flex()
+            .gap_1p5()
+            .text_xs()
+            .text_color(muted)
+            .child(glyph(status, cx))
+            .child(div().flex_1().min_w_0().truncate().child(doing))
+            .child(div().flex_none().child(agent_of(&meta).to_string()))
+            .children(host);
         let pr_card = meta.wake.as_ref().filter(|wake| card_style == CardStyle::PullRequest && wake.number > 0).map(|wake| {
             h_flex()
                 .gap_1p5()

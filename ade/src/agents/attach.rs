@@ -1,10 +1,12 @@
 //! The `attach` adapter: a session that runs in `agent serve` (ADR 0001), read as events (ADR 0006). A command whose
 //! second word is `serve` picks it. The window only attaches: closing it leaves the session running, a dropped
 //! connection resumes from the last `seq`, and the next start finds the server by its session id and replays it.
+//! `agent serve --on <host>` runs it on another computer, reached through `agent connect` (#392).
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -21,7 +23,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(60);
 const SILENCE: Duration = Duration::from_secs(15);
 
 pub struct Attach {
-    writer: Arc<Mutex<UnixStream>>,
+    writer: Arc<Mutex<Connection>>,
     state: Arc<Mutex<State>>,
 }
 
@@ -50,16 +52,94 @@ pub fn start(command: &[String], cwd: &str, resume: &str, events: async_channel:
 }
 
 fn start_in(home: PathBuf, command: &[String], cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Attach, String> {
-    let pid = match running(&home, resume) {
-        Some(pid) => pid,
-        None => launch(&home, command, cwd, resume)?,
+    let (link, (writer, reader)) = match host(command) {
+        Some(host) => {
+            let link = Link::On { program: command[0].clone(), host: host.to_string() };
+            let target = if resume.is_empty() { vec!["--cwd", cwd] } else { vec!["--session", resume, "--cwd", cwd] };
+            let connected = relay(&link, &target, None);
+            let _ = events.send_blocking(Event::Link { up: connected.is_ok() });
+            (link, connected?)
+        }
+        None => {
+            let pid = match running(&home, resume) {
+                Some(pid) => pid,
+                None => launch(&home, command, cwd, resume)?,
+            };
+            let connected = connect(&home, pid, None)?;
+            (Link::Here(home), connected)
+        }
     };
     let state = Arc::new(Mutex::new(State::default()));
-    let (writer, reader) = connect(&home, pid, None)?;
     let writer = Arc::new(Mutex::new(writer));
     let (thread_writer, thread_state) = (writer.clone(), state.clone());
-    std::thread::spawn(move || read(&home, reader, &thread_writer, &thread_state, &events));
+    std::thread::spawn(move || read(&link, reader, &thread_writer, &thread_state, &events));
     Ok(Attach { writer, state })
+}
+
+/// The computer `agent serve --on <host>` names, when not this one.
+pub fn host(command: &[String]) -> Option<&str> {
+    let at = command.iter().position(|arg| arg == "--on")?;
+    command.get(at + 1).map(String::as_str).filter(|host| *host != "local")
+}
+
+/// `command` with its session server on `host`, or here without one.
+pub fn on_host(command: &[String], host: Option<&str>) -> Vec<String> {
+    let mut command = command.to_vec();
+    if let Some(at) = command.iter().position(|arg| arg == "--on") {
+        command.drain(at..(at + 2).min(command.len()));
+    }
+    command.extend(host.into_iter().flat_map(|host| ["--on".to_string(), host.to_string()]));
+    command
+}
+
+/// The other computers `program connect --hosts` lists, each with whether it is online now.
+pub fn hosts(program: &str) -> Vec<(String, bool)> {
+    let Ok(output) = Command::new(program).args(["connect", "--hosts"]).output() else { return Vec::new() };
+    let listed = String::from_utf8_lossy(&output.stdout).into_owned();
+    listed.lines().filter_map(|line| line.split_once(' ')).map(|(host, state)| (host.to_string(), state == "online")).collect()
+}
+
+/// Where the session server runs: here, under `home`, or on `host`, reached through `program connect`.
+enum Link {
+    Here(PathBuf),
+    On { program: String, host: String },
+}
+
+type Reader = BufReader<Box<dyn Read + Send>>;
+
+enum Connection {
+    Socket(UnixStream),
+    Relay(Child),
+}
+
+impl Connection {
+    fn shutdown(&mut self) {
+        match self {
+            Connection::Socket(stream) => {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+            Connection::Relay(child) => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
+impl Write for Connection {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Connection::Socket(stream) => stream.write(bytes),
+            Connection::Relay(child) => child.stdin.as_mut().expect("the relay's stdin is piped").write(bytes),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Connection::Socket(stream) => stream.flush(),
+            Connection::Relay(child) => child.stdin.as_mut().expect("the relay's stdin is piped").flush(),
+        }
+    }
 }
 
 impl Attach {
@@ -83,7 +163,7 @@ impl Attach {
     /// Lets go of the session, which keeps running in its server.
     pub fn close(&self) -> std::thread::JoinHandle<()> {
         self.state.lock().unwrap().closed = true;
-        let _ = self.writer.lock().unwrap().shutdown(std::net::Shutdown::Both);
+        self.writer.lock().unwrap().shutdown();
         std::thread::spawn(|| {})
     }
 
@@ -97,8 +177,12 @@ impl Attach {
     }
 }
 
-/// A session server runs agent session `session`.
-pub fn serving(session: &str) -> bool {
+/// A session server runs agent session `session` of `command`. On another computer the window cannot tell without
+/// asking it, so a session that has started there counts.
+pub fn serving(command: &[String], session: &str) -> bool {
+    if host(command).is_some() {
+        return !session.is_empty();
+    }
     std::env::var_os("HOME").is_some_and(|home| running(Path::new(&home), session).is_some())
 }
 
@@ -153,21 +237,51 @@ fn launch(home: &Path, command: &[String], cwd: &str, resume: &str) -> Result<u3
 }
 
 /// Says hello for events, resuming after `seq` of server `pid` when given.
-fn connect(home: &Path, pid: u32, seq: Option<u64>) -> Result<(UnixStream, BufReader<UnixStream>), String> {
+fn connect(home: &Path, pid: u32, seq: Option<u64>) -> Result<(Connection, Reader), String> {
     let stream = UnixStream::connect(socket(home, pid)).map_err(|error| format!("Cannot reach session server {pid}: {error}"))?;
+    writeln!(&stream, "{}", hello(pid, seq)).map_err(|error| format!("Cannot reach session server {pid}: {error}"))?;
+    stream.set_read_timeout(Some(SILENCE)).map_err(|error| error.to_string())?;
+    let reader: Reader = BufReader::new(Box::new(stream.try_clone().map_err(|error| error.to_string())?));
+    Ok((Connection::Socket(stream), reader))
+}
+
+fn hello(pid: u32, seq: Option<u64>) -> Value {
     let mut hello = json!({"protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION"), "capabilities": ["events"]});
     if let Some(seq) = seq {
         hello["resume"] = json!({"server": pid, "seq": seq});
     }
-    writeln!(&stream, "{hello}").map_err(|error| format!("Cannot reach session server {pid}: {error}"))?;
-    stream.set_read_timeout(Some(SILENCE)).map_err(|error| error.to_string())?;
-    let reader = BufReader::new(stream.try_clone().map_err(|error| error.to_string())?);
-    Ok((stream, reader))
+    hello
+}
+
+/// `program connect --on host target`, which relays its stdin and stdout to the server and does the tailnet's owner
+/// checks; it ends when the connection goes silent, so its stdout needs no timeout here.
+fn relay(link: &Link, target: &[&str], resume: Option<(u32, u64)>) -> Result<(Connection, Reader), String> {
+    let Link::On { program, host } = link else { unreachable!("only a host is reached through a relay") };
+    let mut child = Command::new(program)
+        .args(["connect", "--on", host])
+        .args(target)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Cannot start {program} connect: {error}"))?;
+    let (pid, seq) = resume.map_or((0, None), |(pid, seq)| (pid, Some(seq)));
+    let stdin = child.stdin.as_mut().expect("the relay's stdin is piped");
+    let _ = writeln!(stdin, "{}", hello(pid, seq));
+    let mut reader: Reader = BufReader::new(Box::new(child.stdout.take().expect("the relay's stdout is piped")));
+    // An empty first read is a relay that could not reach the host; its stderr says why.
+    if reader.fill_buf().map_or(true, |buffer| buffer.is_empty()) {
+        let mut why = String::new();
+        let _ = child.stderr.take().expect("the relay's stderr is piped").read_to_string(&mut why);
+        let _ = child.wait();
+        return Err(format!("Cannot reach {host}: {}", why.trim().trim_start_matches("error: ")));
+    }
+    Ok((Connection::Relay(child), reader))
 }
 
 /// Turns the server's lines into events until the window lets go; a dropped connection to a server that still
 /// runs, as after its /reload, resumes from the last seq.
-fn read(home: &Path, mut reader: BufReader<UnixStream>, writer: &Mutex<UnixStream>, state: &Mutex<State>, events: &async_channel::Sender<Event>) {
+fn read(link: &Link, mut reader: Reader, writer: &Mutex<Connection>, state: &Mutex<State>, events: &async_channel::Sender<Event>) {
     loop {
         for line in (&mut reader).lines().map_while(Result::ok) {
             let Ok(line) = serde_json::from_str::<Value>(&line) else { continue };
@@ -184,10 +298,19 @@ fn read(home: &Path, mut reader: BufReader<UnixStream>, writer: &Mutex<UnixStrea
         if closed || pid == 0 {
             break;
         }
-        match reconnect(home, pid, seq) {
-            Some((stream, next)) => {
-                *writer.lock().unwrap() = stream;
+        let remote = matches!(link, Link::On { .. });
+        if remote {
+            let _ = events.send_blocking(Event::Link { up: false });
+        }
+        match reconnect(link, pid, seq) {
+            Some((connection, next)) => {
+                let mut writer = writer.lock().unwrap();
+                writer.shutdown();
+                *writer = connection;
                 reader = next;
+                if remote {
+                    let _ = events.send_blocking(Event::Link { up: true });
+                }
             }
             None => break,
         }
@@ -199,10 +322,17 @@ fn read(home: &Path, mut reader: BufReader<UnixStream>, writer: &Mutex<UnixStrea
 }
 
 /// The server again while its process runs, for at most `START_TIMEOUT`.
-fn reconnect(home: &Path, pid: u32, seq: Option<u64>) -> Option<(UnixStream, BufReader<UnixStream>)> {
+fn reconnect(link: &Link, pid: u32, seq: Option<u64>) -> Option<(Connection, Reader)> {
     let deadline = Instant::now() + START_TIMEOUT;
-    while alive(pid) && Instant::now() < deadline {
-        if let Ok(connected) = connect(home, pid, seq) {
+    while Instant::now() < deadline {
+        let connected = match link {
+            Link::Here(home) if alive(pid) => connect(home, pid, seq),
+            Link::Here(_) => return None,
+            // shortcut: a host whose server has stopped is retried until the deadline, as the relay's exit does not
+            // tell a refusal from a dropped network; give `agent connect` an exit code for refusals if that wait bites.
+            Link::On { .. } => relay(link, &["--server", &pid.to_string()], seq.map(|seq| (pid, seq))),
+        };
+        if let Ok(connected) = connected {
             return Some(connected);
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -371,16 +501,20 @@ mod tests {
         });
     }
 
+    /// The next `count` events the thread shows, past the connection's ups and downs.
     fn shown(received: &async_channel::Receiver<Event>, count: usize) -> Vec<String> {
-        (0..count)
-            .map(|_| match received.recv_blocking().unwrap() {
+        let mut shown = Vec::new();
+        while shown.len() < count {
+            shown.push(match received.recv_blocking().unwrap() {
+                Event::Link { .. } => continue,
                 Event::User { text, .. } => format!("user {text}"),
                 Event::AgentText { text } => format!("agent {text}"),
                 Event::Started { agent_session, .. } => format!("started {agent_session}"),
                 Event::TurnEnd { .. } => "end".into(),
                 event => format!("{event:?}"),
-            })
-            .collect()
+            });
+        }
+        shown
     }
 
     #[test]
@@ -388,10 +522,25 @@ mod tests {
         let home = PathBuf::from(format!("/tmp/ade-attach-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         fake_server(&home);
-        let command = ["agent".to_string(), "serve".to_string()];
+        reopen(home, &["agent".to_string(), "serve".to_string()]);
+    }
 
+    /// The same session on another computer: a stand-in for `agent connect` relays to the fake server with `nc`.
+    #[test]
+    fn a_window_reopened_while_a_session_on_another_computer_streams_shows_every_event_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = PathBuf::from(format!("/tmp/ade-attach-relay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        fake_server(&home);
+        let program = home.join("agent");
+        std::fs::write(&program, format!("#!/bin/sh\nexec nc -U {}\n", socket(&home, std::process::id()).display())).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        reopen(home.clone(), &[program.display().to_string(), "serve".into(), "--on".into(), "studio".into()]);
+    }
+
+    fn reopen(home: PathBuf, command: &[String]) {
         let (events, received) = async_channel::unbounded();
-        let first = start_in(home.clone(), &command, "/", "s1", events).unwrap();
+        let first = start_in(home.clone(), command, "/", "s1", events).unwrap();
         assert_eq!(shown(&received, 6), ["Replay", "started s1", "user hi", "TurnStart", "agent hello", "end"]);
         let ended = crate::agents::tests::block_on(first.prompt(vec![json!({"type": "text", "text": "go"})]));
         assert_eq!(ended, Ok(("end_turn".to_string(), None)), "the prompt ends across the dropped connection");
@@ -399,7 +548,7 @@ mod tests {
         first.close();
 
         let (events, received) = async_channel::unbounded();
-        let second = start_in(home.clone(), &command, "/", "s1", events).unwrap();
+        let second = start_in(home.clone(), command, "/", "s1", events).unwrap();
         let replay = shown(&received, 11);
         assert_eq!(replay, ["Replay", "started s1", "user hi", "TurnStart", "agent hello", "end", "user go", "TurnStart", "agent a", "agent b", "end"]);
         second.close();

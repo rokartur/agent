@@ -124,6 +124,7 @@ struct Drawn {
     queued: Vec<Queued>,
     needs_you: Option<Event>,
     archived: bool,
+    unreachable: Option<String>,
     stash: Vec<String>,
     limits: Option<Limits>,
     account: String,
@@ -141,6 +142,7 @@ impl Drawn {
             queued: session.turn.queued.clone(),
             needs_you,
             archived: session.meta.archived,
+            unreachable: session.unreachable_host().map(String::from),
             stash: session.meta.stash.clone(),
             limits: session.limits.clone(),
             account: session.meta.account.clone(),
@@ -967,6 +969,7 @@ impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Composer>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let Drawn { working, starting, usage, cost, last_tokens, archived, .. } = self.drawn;
+        let unreachable = self.drawn.unreachable.clone();
         let needs_you = self.render_needs_you(cx);
         let banners = self.render_banners(starting, working, usage, cx);
 
@@ -1135,6 +1138,23 @@ impl Render for Composer {
                 .text_color(theme.muted_foreground)
                 .child(div().flex_1().child("This session is archived and read-only."))
                 .child(unarchive)
+                .into_any_element()
+        } else if let Some(host) = unreachable {
+            let retry = arc::button("reconnect", Variant::Secondary, "Retry").on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.restart_agent(cx))));
+            h_flex()
+                .id("unreachable")
+                .test_support()
+                .gap_2()
+                .px_4()
+                .py_2p5()
+                .rounded(theme.radius_lg)
+                .border_1()
+                .border_color(theme.border)
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(div().flex_none().size_1p5().rounded_full().bg(theme.danger))
+                .child(div().flex_1().child(format!("{host} is unreachable. The session keeps running there; the thread is read-only until it is back.")))
+                .child(retry)
                 .into_any_element()
         } else if self.collapsed && !focused && needs_you.is_none() {
             let draft = self.input.read(cx).value().lines().next().unwrap_or_default().to_string();
@@ -1534,6 +1554,26 @@ pub(crate) mod gui_tests {
             assert!(!session.read(cx).meta.archived && window.try_find("read-only").is_none());
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_session_on_an_unreachable_computer_is_read_only_until_it_is_back(cx: &mut TestAppContext) {
+        let (window, _composer, session) = open(cx, "unreachable", 900., Vec::new());
+        let unreachable = |up: bool, cx: &mut TestAppContext| {
+            session.update(cx, |session, cx| session.push(vec![Event::Link { up }], cx));
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("unreachable").is_some()
+            })
+            .unwrap()
+        };
+        session.update(cx, |session, cx| session.update_meta(|meta| meta.command = vec!["agent".into(), "serve".into(), "--on".into(), "studio".into()], cx));
+        assert!(unreachable(false, cx));
+        cx.update(|cx| {
+            assert_eq!(session.read(cx).unreachable_host(), Some("studio"));
+            assert!(session.read(cx).records.is_empty(), "a link event is never stored");
+        });
+        assert!(!unreachable(true, cx));
     }
 
     #[gpui_kit::test]

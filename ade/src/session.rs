@@ -224,7 +224,7 @@ impl Session {
             session.wanted_mode = Some(own.mode).filter(|mode| !mode.is_empty());
         }
         // ADR 0006: a session server that runs on without the window shows what it did meanwhile.
-        if agents::attaches(&command_of(&session.meta)) && agents::attach::serving(&session.meta.agent_session) {
+        if agents::attaches(&command_of(&session.meta)) && agents::attach::serving(&command_of(&session.meta), &session.meta.agent_session) {
             cx.spawn(async move |this, cx| {
                 if let Err(error) = agent(this.clone(), cx).await {
                     let _ = this.update(cx, |session, cx| session.push(vec![Event::Error { text: error }], cx));
@@ -774,7 +774,14 @@ impl Session {
     }
 
     /// Appends `events` to the log in one write and to the thread.
-    pub fn push(&mut self, events: Vec<Event>, cx: &mut Context<Session>) {
+    pub fn push(&mut self, mut events: Vec<Event>, cx: &mut Context<Session>) {
+        for event in &events {
+            if let Event::Link { up } = event {
+                self.store.borrow_mut().set_unreachable(&self.meta.id, !up);
+                cx.notify();
+            }
+        }
+        events.retain(|event| !matches!(event, Event::Link { .. }));
         let start = self.records.len();
         let first = self.records.last().map_or(0, |record| record.seq + 1);
         let mut records = Vec::with_capacity(events.len());
@@ -1016,6 +1023,12 @@ impl Session {
 
     pub fn store(&self) -> Rc<RefCell<Store>> {
         self.store.clone()
+    }
+
+    /// The computer the session runs on, when the connection there dropped and did not come back.
+    pub fn unreachable_host(&self) -> Option<&str> {
+        let host = agents::attach::host(&self.meta.command)?;
+        self.store.borrow().unreachable().contains(&self.meta.id).then_some(host)
     }
 
     pub fn blobs(&self) -> std::path::PathBuf {

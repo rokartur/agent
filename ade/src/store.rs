@@ -594,6 +594,8 @@ pub struct Store {
     reported: RefCell<HashSet<String>>,
     /// The sessions whose turn runs in this process now: unlike `working` in the index, never left set by a crash.
     running: HashSet<String>,
+    /// The sessions on another computer whose connection dropped and did not come back.
+    unreachable: HashSet<String>,
     /// `caffeinate -i`, while any turn runs: the Mac does not idle-sleep under a working agent.
     caffeinate: Option<Child>,
     /// The peer card listing the threads, `~/.agents/peers/<pid>.json`, and the socket that takes their messages.
@@ -628,7 +630,21 @@ impl Store {
             write_json(&path, &user)?;
         }
         let schedules = crate::wake::load(root)?;
-        Ok(Store { root: root.to_path_buf(), user, index, sessions, projects, layout, written, reported: RefCell::default(), running: HashSet::new(), caffeinate: None, peer_card: None, schedules })
+        Ok(Store {
+            root: root.to_path_buf(),
+            user,
+            index,
+            sessions,
+            projects,
+            layout,
+            written,
+            reported: RefCell::default(),
+            running: HashSet::new(),
+            unreachable: HashSet::new(),
+            caffeinate: None,
+            peer_card: None,
+            schedules,
+        })
     }
 
     /// Where each agent account keeps its config directory, `<agent>/<account>`.
@@ -808,6 +824,18 @@ impl Store {
 
     pub fn running(&self) -> &HashSet<String> {
         &self.running
+    }
+
+    pub fn unreachable(&self) -> &HashSet<String> {
+        &self.unreachable
+    }
+
+    pub fn set_unreachable(&mut self, id: &str, unreachable: bool) {
+        if unreachable {
+            self.unreachable.insert(id.to_string());
+        } else {
+            self.unreachable.remove(id);
+        }
     }
 
     /// Marks the session's turn running or ended, and holds `caffeinate` while any runs. `-w` ends it with ADE, so a

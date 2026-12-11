@@ -451,7 +451,7 @@ impl ThreadView {
             Event::Handoff { from, to } => self.push(Row::Divider { text: format!("Handed off from {from} to {to}").into() }, cx),
             Event::Task { name, after, .. } if after.is_empty() => self.push(Row::Divider { text: format!("Task {name}").into() }, cx),
             Event::Task { name, after, .. } => self.push(Row::Divider { text: format!("Task {name}, after {}", after.join(", ")).into() }, cx),
-            Event::Decided => {}
+            Event::Decided | Event::Link { .. } => {}
             Event::Dispatched { task, .. } => self.push(Row::Divider { text: format!("Crew session started for {task}").into() }, cx),
             Event::Gate { question } => {
                 let markdown = cx.new(|cx| TextViewState::markdown(&question, cx).selectable(true));

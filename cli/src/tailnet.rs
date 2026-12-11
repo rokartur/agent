@@ -286,6 +286,59 @@ fn load() -> f64 {
     1.0 - idle.saturating_sub(idle_before) as f64 / elapsed as f64
 }
 
+/// `agent connect --hosts` lists the other computers, one `<name> online|offline` a line, for ADE's agent menu.
+/// `agent connect --on <host> (--server <pid> | --session <id> [--cwd <dir>] | --cwd <dir>)`: reaches a session server on
+/// another computer, through the owner checks of `request`, and relays stdin and stdout to it, so ADE's window speaks
+/// to it as to a local socket (#392). `--server` returns to one after a dropped connection; `--session` attaches to
+/// a running session, or with `--cwd` resumes it there when none runs it; `--cwd` alone starts a new one.
+pub fn connect_command(args: &[String]) -> Result<(), String> {
+    let usage = "Usage: agent connect --hosts, or agent connect --on <host> (--server <pid> | --session <id> [--cwd <dir>] | --cwd <dir>).";
+    if args.first().is_some_and(|arg| arg == "--hosts") {
+        let settings = crate::settings::load(&crate::home()?)?;
+        let online = tailscale(&["status", "--json"]).map(|status| discovered(&status)).unwrap_or_default();
+        for host in environments(&settings).into_iter().filter(|host| host != LOCAL) {
+            println!("{host} {}", if online.contains(&host) { "online" } else { "offline" });
+        }
+        return Ok(());
+    }
+    let value = |name: &str| args.iter().position(|arg| arg == name).and_then(|at| args.get(at + 1)).map(String::as_str);
+    let host = value("--on").filter(|host| *host != LOCAL && *host != AUTO).ok_or(usage)?;
+    let settings = crate::settings::load(&crate::home()?)?;
+    check(&settings, host)?;
+    let started = |cwd: &str, extra: &[String]| -> Result<Stream, String> {
+        let (_, _, listed) = request(&settings, host, json!({"list": true, "cwd": cwd}), LIST_TIMEOUT)?;
+        if listed["has_cwd"] == false {
+            return Err(format!("{cwd} is not on {host}."));
+        }
+        let (reader, writer, _) = request(&settings, host, json!({"start": {"cwd": cwd, "args": extra}}), START_REPLY_TIMEOUT)?;
+        Ok(Stream::Remote(reader, writer))
+    };
+    let stream = match (value("--server"), value("--session"), value("--cwd")) {
+        (Some(server), _, _) => match reattach(&settings, host, server.parse().map_err(|_| usage)?) {
+            Reattach::Back(stream) => stream,
+            Reattach::Refused(reason) | Reattach::NotYet(reason) => return Err(reason),
+        },
+        (None, Some(session), cwd) => match (attach(&settings, host, session), cwd) {
+            (Ok(stream), _) => stream,
+            (Err(_), Some(cwd)) => started(cwd, &["--resume".into(), session.into()])?,
+            (Err(error), None) => return Err(error),
+        },
+        (None, None, Some(cwd)) => started(cwd, &[])?,
+        (None, None, None) => return Err(usage.into()),
+    };
+    let Stream::Remote(mut reader, writer) = stream else { unreachable!("a host's session is a remote stream") };
+    // The server pings every 5 s; three missed pings end the relay, which the window takes as a dropped connection.
+    reader.get_ref().set_read_timeout(Some(Duration::from_secs(15))).map_err(|e| e.to_string())?;
+    let mut upstream = writer.try_clone().map_err(|e| format!("Cannot use the connection to {host}: {e}"))?;
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut upstream);
+        let _ = upstream.shutdown(std::net::Shutdown::Write);
+    });
+    std::io::copy(&mut reader, &mut std::io::stdout().lock()).map_err(|e| format!("Lost {host}: {e}"))?;
+    let _ = writer.shutdown(std::net::Shutdown::Both);
+    Ok(())
+}
+
 pub fn attach(settings: &Settings, environment: &str, session: &str) -> Result<Stream, String> {
     let (reader, writer, _) = request(settings, environment, json!({"attach": session}), LIST_TIMEOUT)?;
     Ok(Stream::Remote(reader, writer))

@@ -60,6 +60,10 @@ pub struct ModelPicker {
     command: Vec<String>,
     cwd: String,
     prompted: bool,
+    /// The computer `agent serve` runs the session on, kept out of `command` so the agent's rows still match it.
+    host: Option<String>,
+    /// The other computers the session may run on, each with whether it is online, read when the menu opens.
+    hosts: Vec<(String, bool)>,
     /// The models of the other agents shown since the menu opened, each read from a start of that agent.
     listed: Vec<(String, Listed)>,
     search: Entity<InputState>,
@@ -136,6 +140,8 @@ impl ModelPicker {
             command: Vec::new(),
             cwd: String::new(),
             prompted: false,
+            host: None,
+            hosts: Vec::new(),
             listed: Vec::new(),
             search,
             open: false,
@@ -155,8 +161,10 @@ impl ModelPicker {
 
     /// The session's agent, folder and whether it got its first prompt.
     pub fn set_session(&mut self, command: Vec<String>, cwd: String, prompted: bool, cx: &mut Context<ModelPicker>) {
-        if (&self.command, &self.cwd, self.prompted) != (&command, &cwd, prompted) {
-            (self.command, self.cwd, self.prompted) = (command, cwd, prompted);
+        let host = crate::agents::attach::host(&command).map(String::from);
+        let command = crate::agents::attach::on_host(&command, None);
+        if (&self.command, &self.cwd, self.prompted, &self.host) != (&command, &cwd, prompted, &host) {
+            (self.command, self.cwd, self.prompted, self.host) = (command, cwd, prompted, host);
             cx.notify();
         }
     }
@@ -174,8 +182,34 @@ impl ModelPicker {
             self.shown = entry(&self.command);
             self.highlighted = 0;
             self.search.update(cx, |search, cx| search.set_value("", window, cx));
+            self.list_hosts(cx);
         }
         cx.notify();
+    }
+
+    /// Reads the computers an `agent serve` session may run on, off the main thread: `tailscale status` takes a moment.
+    fn list_hosts(&mut self, cx: &mut Context<ModelPicker>) {
+        if !crate::agents::attaches(&self.command) {
+            return;
+        }
+        let program = self.command[0].clone();
+        cx.spawn(async move |this, cx| {
+            let hosts = cx.background_spawn(async move { crate::agents::attach::hosts(&program) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.hosts = hosts;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Moves the session's server to `host`, or back here with none; only before the first prompt, as `/move` moves a
+    /// thread that has one.
+    fn pick_host(&mut self, host: Option<String>, window: &mut Window, cx: &mut Context<ModelPicker>) {
+        if host != self.host {
+            cx.emit(SwitchAgent { command: crate::agents::attach::on_host(&self.command, host.as_deref()), model: None });
+        }
+        self.set_open(false, window, cx);
     }
 
     fn option(&self, category: &str) -> Option<&ConfigOption> {
@@ -332,10 +366,14 @@ impl ModelPicker {
     fn label(&self) -> String {
         let model = self.option("model").map(|model| short_name(current_name(model)));
         let effort = self.option("thought_level").map(current_name);
-        match (model, effort) {
+        let label = match (model, effort) {
             (Some(model), Some(effort)) => format!("{model} {effort}"),
             (Some(model), None) => model.to_string(),
             _ => self.harness(&self.command).map_or("Agent", |harness| harness.name).to_string(),
+        };
+        match &self.host {
+            Some(host) => format!("{label} · {host}"),
+            None => label,
         }
     }
 
@@ -452,6 +490,7 @@ impl ModelPicker {
                 cx.stop_propagation();
             }))
             .child(columns)
+            .children(self.render_hosts(cx))
             .children(self.render_footer(window, cx))
             .into_any_element()
     }
@@ -489,6 +528,38 @@ impl ModelPicker {
             buttons.push(div().when(ix == 0, |this| this.pb_1().border_b_1().border_color(theme.border)).child(mark));
         }
         Some(v_flex().flex_none().py_1p5().pl_1p5().pr_0p5().gap_1().border_r_1().border_color(theme.border).children(buttons))
+    }
+
+    /// The computers an `agent serve` session may run on: this one, then the others with a dot for online.
+    fn render_hosts(&self, cx: &mut Context<ModelPicker>) -> Option<impl IntoElement + use<>> {
+        if !crate::agents::attaches(&self.command) || self.hosts.is_empty() && self.host.is_none() {
+            return None;
+        }
+        let theme = cx.theme().clone();
+        let header = div().px_2p5().pt_2().pb_1().text_xs().text_color(theme.muted_foreground).child("Runs on");
+        let mut rows = vec![(None, "This Mac".to_string(), None)];
+        rows.extend(self.hosts.iter().map(|(host, online)| (Some(host.clone()), host.clone(), Some(*online))));
+        let items: Vec<_> = rows
+            .into_iter()
+            .map(|(host, name, online)| {
+                let checked = host == self.host;
+                h_flex()
+                    .id(SharedString::from(format!("host-{name}")))
+                    .test_support()
+                    .h(MENU_ROW)
+                    .px_2p5()
+                    .gap_2()
+                    .rounded(theme.radius)
+                    .when(!self.prompted, |this| this.cursor_pointer().hover(|this| this.bg(theme.secondary_hover)))
+                    .when(self.prompted && !checked, |this| this.opacity(0.5))
+                    .children(online.map(|online| div().size_1p5().rounded_full().bg(if online { theme.success } else { theme.danger })))
+                    .child(div().flex_1().child(name))
+                    .when(online == Some(false), |this| this.child(div().text_xs().text_color(theme.muted_foreground).child("offline")))
+                    .when(checked, |this| this.child(Icon::new(IconName::Check).size_4().text_color(theme.muted_foreground)))
+                    .when(!self.prompted, |this| this.on_click(cx.listener(move |this, _, window, cx| this.pick_host(host.clone(), window, cx))))
+            })
+            .collect();
+        Some(v_flex().p_1().border_t_1().border_color(theme.border).child(header).children(items))
     }
 
     /// The efforts of the current model.

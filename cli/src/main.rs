@@ -49,6 +49,7 @@ Usage:
 
 Commands:
   attach [id]                 Return to a running session, or open a saved one; lists the running ones without an id
+  connect --on host ...       Relay stdin and stdout to a session server on another computer, for ADE's window
   serve --tailnet             Accept sessions from your other computers over Tailscale; needs "serve_tailnet": true,
                               which service install sets
   service install [--on host] Run serve --tailnet now and after every login, here or over ssh on host; status,
@@ -335,6 +336,7 @@ fn main() {
         Some("status") => Some(status::command(&args[1..])),
         Some("message") => Some(message::command(&args[1..])),
         Some("crew") => Some(crew::command(&args[1..])),
+        Some("connect") => Some(tailnet::connect_command(&args[1..])),
         Some("serve") if args.get(1).is_some_and(|arg| arg == "--tailnet") => Some(tailnet::serve_command(&args[2..])),
         _ => None,
     };
