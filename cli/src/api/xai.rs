@@ -78,7 +78,16 @@ pub fn parse_models(body: &Value) -> Vec<Model> {
             continue;
         }
         let context_window = m["context_length"].as_u64().or(m["context_window"].as_u64()).unwrap_or(CONTEXT_WINDOW);
-        models.push(Model { provider: PROVIDER.into(), id: format!("{PROVIDER}/{id}"), name: id.into(), context_window, max_tokens: MAX_TOKENS, accounts: Vec::new(), price: None });
+        models.push(Model {
+            provider: PROVIDER.into(),
+            id: format!("{PROVIDER}/{id}"),
+            name: id.into(),
+            context_window,
+            max_tokens: MAX_TOKENS,
+            accounts: Vec::new(),
+            price: None,
+            async_tools: false,
+        });
     }
     models
 }
