@@ -12,11 +12,12 @@ use gpui_kit::component::{ActiveTheme as _, IconName, v_flex};
 use gpui_kit::*;
 
 use crate::ui::arc::{self, Variant};
+use crate::ui::browser::{BROWSER, Browser};
 use crate::ui::files::FilesView;
 use crate::ui::lane::Lane;
 use crate::ui::term::{self, NewTerminal, RunScript, TerminalView, Terminals};
 use crate::workspace::QuickCommand;
-use crate::{NewSession, ShowFiles};
+use crate::{NewSession, OpenBrowser, ShowFiles};
 
 /// Written into `DockArea::dump`, so a layout an older build saved can be told apart.
 const LAYOUT_VERSION: usize = 1;
@@ -206,6 +207,8 @@ pub fn restore(
     let gone = |child: &PanelState| match child.panel_name.as_str() {
         TERMINAL => saved_id(child, TERMINAL).is_none_or(|id| !ids.iter().any(|live| live == id)),
         LANE => saved_id(child, LANE).is_none_or(|id| !sessions.iter().any(|open| open == id)),
+        // A browser tab is not restored: it would start a web view before anything asked for one.
+        BROWSER => true,
         _ => false,
     };
     drop_gone(&mut state.center, &gone);
@@ -437,10 +440,15 @@ pub fn subtitle(key: &str, cwd: &str, branch: Option<&str>, cx: &App) -> impl In
         .child(text)
 }
 
-/// What the `+` of a pane opens: a session, a terminal, the files, and the project's scripts. Each is an action
+/// What the `+` of a pane opens: a session, a terminal, the files, the browser, and the project's scripts. Each is an action
 /// dispatched from the pane, so the window runs it as it runs the same key.
 fn new_tab_menu(menu: PopupMenu, pane: &FocusHandle, commands: Result<Vec<QuickCommand>, String>) -> PopupMenu {
-    let menu = menu.action_context(pane.clone()).menu("New session", Box::new(NewSession)).menu("New terminal", Box::new(NewTerminal)).menu("Files", Box::new(ShowFiles));
+    let menu = menu
+        .action_context(pane.clone())
+        .menu("New session", Box::new(NewSession))
+        .menu("New terminal", Box::new(NewTerminal))
+        .menu("Files", Box::new(ShowFiles))
+        .menu("Browser", Box::new(OpenBrowser));
     let scripts = match commands {
         Ok(scripts) if scripts.is_empty() => return menu,
         Ok(scripts) => scripts,
@@ -483,13 +491,15 @@ pub fn split(area: &Entity<DockArea>, panel: PanelId, placement: Placement, wind
     area.update(cx, |area, cx| area.move_panel(panel, InsertTarget::Split { node, placement, size: None }, window, cx));
 }
 
-/// Closes the lanes and terminals beside `panel` in its group, asking first while a terminal runs; the window's other
+/// Closes the lanes, browsers and terminals beside `panel` in its group, asking first while a terminal runs; the window's other
 /// tabs stay.
 pub fn close_others(area: &Entity<DockArea>, panel: PanelId, window: &mut Window, cx: &mut App) {
     let mut terminals = Vec::new();
     for view in others_of(area.read(cx), panel) {
         if let Ok(lane) = view.clone().downcast::<Lane>() {
             area.update(cx, |area, cx| area.remove_panel(lane, window, cx));
+        } else if let Ok(browser) = view.clone().downcast::<Browser>() {
+            area.update(cx, |area, cx| area.remove_panel(browser, window, cx));
         } else if let Ok(terminal) = view.downcast::<TerminalView>() {
             terminals.push(terminal.read(cx).terminal.clone());
         }
@@ -497,10 +507,10 @@ pub fn close_others(area: &Entity<DockArea>, panel: PanelId, window: &mut Window
     term::close(terminals, false, window, cx);
 }
 
-/// The lanes and terminals beside `panel` in its group: the tabs Close other tabs closes.
+/// The lanes, browsers and terminals beside `panel` in its group: the tabs Close other tabs closes.
 fn others_of(area: &DockArea, panel: PanelId) -> Vec<AnyView> {
     let Some((panels, _)) = tabs_of(area, panel) else { return Vec::new() };
-    let closable = |view: &AnyView| view.clone().downcast::<Lane>().is_ok() || view.clone().downcast::<TerminalView>().is_ok();
+    let closable = |view: &AnyView| view.clone().downcast::<Lane>().is_ok() || view.clone().downcast::<Browser>().is_ok() || view.clone().downcast::<TerminalView>().is_ok();
     panels.into_iter().filter(|other| *other != panel).filter_map(|other| Some(area.panel(other)?.view())).filter(closable).collect()
 }
 

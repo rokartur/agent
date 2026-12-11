@@ -12,9 +12,9 @@ use crate::ui::term::{
 };
 use crate::ui::thread::{FindInThread, ScrollDown, ScrollToBottom, ScrollToTop, ScrollUp};
 use crate::{
-    CloseOtherTabs, CloseTab, FocusNextPane, FocusPreviousPane, GoBack, GoForward, NewSession, NextTab, OpenSettings, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PopOutTab,
-    PreviousRecentTab, PreviousTab, Quit, ReviewChanges, ShowActivity, ShowFiles, ShowHistory, ShowIssues, ShowPullRequests, ShowSchedules, ShowUsage, SideChat, SplitDown, SplitRight, TogglePanel,
-    ToggleSidebar, Triage,
+    CloseOtherTabs, CloseTab, FocusNextPane, FocusPreviousPane, GoBack, GoForward, NewSession, NextTab, OpenBrowser, OpenSettings, PickAgent, PickBranch, PickEffort, PickMode, PickModel,
+    PickWorkspace, PopOutTab, PreviousRecentTab, PreviousTab, Quit, ReviewChanges, ShowActivity, ShowFiles, ShowHistory, ShowIssues, ShowPullRequests, ShowSchedules, ShowUsage, SideChat, SplitDown,
+    SplitRight, TogglePanel, ToggleSidebar, Triage,
 };
 
 /// Under the app's root, `~/.agents/app`.
@@ -66,6 +66,7 @@ pub const COMMANDS: &[Command] = &[
     Command { title: "Close tab", key: Some("cmd-w"), context: None, action: || Box::new(CloseTab) },
     Command { title: "Close other tabs", key: None, context: None, action: || Box::new(CloseOtherTabs) },
     Command { title: "Show files", key: None, context: None, action: || Box::new(ShowFiles) },
+    Command { title: "Open browser", key: None, context: None, action: || Box::new(OpenBrowser) },
     Command { title: "Open a side chat", key: Some("cmd-shift-s"), context: None, action: || Box::new(SideChat) },
     Command { title: "Review the changes", key: None, context: None, action: || Box::new(ReviewChanges) },
     Command { title: "Find in thread", key: Some("cmd-f"), context: None, action: || Box::new(FindInThread) },

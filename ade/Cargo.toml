@@ -18,17 +18,23 @@ syntect = { version = "5.3", default-features = false, features = ["parsing", "r
 notify = "9"
 # The kit's own strings use it, so one set_locale switches both.
 rust-i18n = "4.2.4"
+# The browser tab, HTML renders and design mode: the system WKWebView, created only while one shows.
+gpui-webview = { version = "=0.13.0", default-features = false, features = ["gpui-fast"] }
+wry = "0.57"
 # Pinned by revision: crates.io 0.2.2 pins a Ghostty commit that needs Zig 0.15.2; this one builds with Zig 0.17.1.
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "89a9fb1ff115026ec3c0c52953f9fe8ba520b96c", default-features = false }
 
 # The system accent color and reduced motion, screen reader announcements, the echo bench's native key events, the bare
-# binary's Dock icon, the Dock badge, its notification permission and notification sounds; each crate is already in
-# gpui's tree for its platform.
+# binary's Dock icon, the Dock badge, its notification permission and notification sounds, design mode's screenshot;
+# each crate is already in gpui's or wry's tree for its platform.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSAccessibilityConstants", "NSColor", "NSColorSpace", "NSApplication", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSWindow", "NSWorkspace"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSString", "NSURL"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSAccessibilityConstants", "NSBitmapImageRep", "NSColor", "NSColorSpace", "NSApplication", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSWindow", "NSWorkspace"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSString", "NSURL"] }
+# Design mode's screenshot of the picked element, from the page itself.
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKSnapshotConfiguration"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -53,6 +59,7 @@ gpui-kit-assets = { git = "https://github.com/rokartur/gpui-kit", rev = "5db2c47
 gpui-base = { git = "https://github.com/rokartur/gpui-kit", rev = "5db2c47053f0238707548da624e4fc313524febf" }
 gpui-component = { git = "https://github.com/rokartur/gpui-kit", rev = "5db2c47053f0238707548da624e4fc313524febf" }
 gpui-component-macros = { git = "https://github.com/rokartur/gpui-kit", rev = "5db2c47053f0238707548da624e4fc313524febf" }
+gpui-webview = { git = "https://github.com/rokartur/gpui-kit", rev = "5db2c47053f0238707548da624e4fc313524febf" }
 
 [profile.release]
 opt-level = "s"

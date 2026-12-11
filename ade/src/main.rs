@@ -10,6 +10,7 @@ mod link;
 mod notify;
 mod placement;
 mod policy;
+mod ports;
 mod review;
 mod session;
 mod store;
@@ -44,6 +45,7 @@ use crate::session::{Appended, Attention, Session, Status};
 use crate::store::{SessionMeta, Store, ToolCalls};
 use crate::ui::activity::{ActivityEvent, ActivityPage};
 use crate::ui::arc::{self, BAR, CONTROL, SIDEBAR_WIDTH, TEXT, Variant};
+use crate::ui::browser::Browser;
 use crate::ui::composer::{Composer, ComposerEvent};
 use crate::ui::diff::{DiffPane, DiffPaneEvent};
 use crate::ui::dock::{self, Tab};
@@ -103,6 +105,7 @@ actions!(
         Triage,
         PopOutTab,
         ShowFiles,
+        OpenBrowser,
         SideChat,
         ReviewChanges,
         SplitRight,
@@ -165,6 +168,8 @@ struct Ade {
     usage: Option<(Entity<ui::usage::UsagePage>, Subscription)>,
     history: Option<(Entity<ui::history::HistoryPage>, Subscription)>,
     terminals: Entity<Terminals>,
+    /// The browser tabs, and what the window hears from each; the dock owns them, so a closed one is gone here too.
+    browsers: Vec<(WeakEntity<Browser>, Subscription)>,
     /// The open palette and the focus it gives back when closed with nothing else focused.
     palette: Option<(Entity<Palette>, Option<FocusHandle>, Subscription)>,
 
@@ -207,6 +212,9 @@ struct Ade {
     _sidebar: Subscription,
     _overview: Subscription,
     _layout_changes: Subscription,
+    /// Redraws the status bar when the terminals' worktree finds other local servers.
+    _servers: Subscription,
+    _activation: Subscription,
 }
 
 impl Ade {
@@ -281,6 +289,12 @@ impl Ade {
         let layers = store.borrow().layers(&project);
         let workspace = cx.new(|cx| WorkspacePickers::new(&project, layers, window, cx));
         let id = session.read(cx).meta.id.clone();
+        let servers = cx.observe(&terminals, |_, _, cx| cx.notify());
+        let activation = cx.observe_window_activation(window, |ade, window, cx| {
+            if window.is_window_active() {
+                ade.terminals.update(cx, |terminals, cx| terminals.scan_ports(cx));
+            }
+        });
         let mut ade = Ade {
             store,
             sidebar,
@@ -308,6 +322,7 @@ impl Ade {
             palette: None,
 
             terminals,
+            browsers: Vec::new(),
             bench,
             title,
             status: Status::Idle,
@@ -330,6 +345,8 @@ impl Ade {
             _sidebar: sidebar_events,
             _overview: overview_events,
             _layout_changes: layout_changes,
+            _servers: servers,
+            _activation: activation,
         };
         ade.on_shown(window, cx);
         ade.resume_watches(cx);
@@ -375,6 +392,8 @@ impl Ade {
         }
         if ended {
             self.report_to_parent(&session, cx);
+            // A turn may have started a server.
+            self.terminals.update(cx, |terminals, cx| terminals.scan_ports(cx));
         }
         self.count_badge(cx);
         // The keep-awake segment shows the store's `caffeinate`, which a turn's start and end move.
@@ -681,6 +700,7 @@ impl Ade {
         }
         self.show_place(cx);
         self.count_badge(cx);
+        self.terminals.update(cx, |terminals, cx| terminals.scan_ports(cx));
     }
 
     /// Points the terminal drawer at the shown session's folder: a session moves into its worktree on its first prompt.
@@ -693,6 +713,13 @@ impl Ade {
             for lane in self.lanes.iter().filter_map(WeakEntity::upgrade) {
                 lane.update(cx, |lane, _| lane.terminals = self.terminals.downgrade());
             }
+            for browser in self.browsers.iter().filter_map(|(browser, _)| browser.upgrade()) {
+                browser.update(cx, |browser, cx| {
+                    browser.terminals = self.terminals.downgrade();
+                    cx.notify();
+                });
+            }
+            self._servers = cx.observe(&self.terminals, |_, _, cx| cx.notify());
             self.show_place(cx);
             cx.notify();
         }
@@ -745,6 +772,28 @@ impl Ade {
         self.lanes.push(lane.downgrade());
     }
 
+    /// Opens `url` in the first browser tab, or a browser tab beside the chat when there is none or no `url`.
+    fn open_browser(&mut self, url: Option<String>, window: &mut Window, cx: &mut Context<Ade>) {
+        self.browsers.retain(|(browser, _)| browser.upgrade().is_some());
+        if let (Some(url), Some(browser)) = (&url, self.browsers.first().and_then(|(browser, _)| browser.upgrade())) {
+            dock::reveal(&self.dock, PanelId::from(browser.entity_id()), window, cx);
+            return browser.update(cx, |browser, cx| browser.open(url, window, cx));
+        }
+        let root = self.store.borrow().root.clone();
+        let (dock, terminals) = (self.dock.downgrade(), self.terminals.downgrade());
+        let browser = cx.new(|cx| Browser::new(url, &root, dock, terminals, window, cx));
+        dock::add_beside(&self.dock, browser.clone(), PanelId::from(self.chat_tab.entity_id()), window, cx);
+        // A design mode pick goes to the draft of the session shown when it arrives, with the composer focused for a note.
+        let picks = cx.subscribe_in(&browser, window, |ade, _, ui::browser::BrowserEvent::Attach(paths), window, cx| {
+            let composer = ade.composer(cx);
+            composer.update(cx, |composer, cx| {
+                composer.attach(paths, cx);
+                composer.input.update(cx, |input, cx| input.focus(window, cx));
+            });
+        });
+        self.browsers.push((browser.downgrade(), picks));
+    }
+
     /// Copies the ids of the lanes into the placement: the dock closes a lane without telling the window.
     fn sync_lanes(&mut self, cx: &App) {
         self.placement.lanes = self.lanes.iter().filter_map(WeakEntity::upgrade).map(|lane| lane.read(cx).id(cx).to_string()).collect();
@@ -787,6 +836,9 @@ impl Ade {
         let Some(view) = self.dock.read(cx).panel(panel).map(|panel| panel.view()) else { return };
         if let Ok(lane) = view.clone().downcast::<Lane>() {
             return self.dock.update(cx, |dock, cx| dock.remove_panel(lane, window, cx));
+        }
+        if let Ok(browser) = view.clone().downcast::<Browser>() {
+            return self.dock.update(cx, |dock, cx| dock.remove_panel(browser, window, cx));
         }
         if let Ok(terminal) = view.downcast::<TerminalView>() {
             ui::term::close(vec![terminal.read(cx).terminal.clone()], false, window, cx);
@@ -1952,7 +2004,28 @@ impl Ade {
             .child(arc::icon_button("usage", Variant::Ghost, IconName::ChartPie, "Usage").on_click(cx.listener(|this, _, window, cx| this.open_usage(window, cx))))
             .child(self.bell(cx))
             .child(div().flex_1())
+            .children(self.ports_segment(cx))
             .child(awake_button)
+    }
+
+    /// The local servers of the shown worktree, as a status bar segment whose menu opens each in the browser tab.
+    fn ports_segment(&self, cx: &mut Context<Ade>) -> Option<impl IntoElement + use<>> {
+        let servers = self.terminals.read(cx).servers.clone();
+        let first = servers.first()?;
+        let label = match servers.len() {
+            1 => format!(":{}", first.port),
+            more => format!(":{} +{}", first.port, more - 1),
+        };
+        let ade = cx.entity().downgrade();
+        Some(arc::button("ports", Variant::Ghost, label).icon(IconName::Network).tooltip("Local servers in this worktree").dropdown_menu(move |mut menu, _, _| {
+            for server in &servers {
+                let (ade, url) = (ade.clone(), server.url());
+                menu = menu.item(PopupMenuItem::new(format!("Open localhost:{} ({})", server.port, server.command)).on_click(move |_, window, cx| {
+                    let _ = ade.update(cx, |ade, cx| ade.open_browser(Some(url.clone()), window, cx));
+                }));
+            }
+            menu
+        }))
     }
 
     /// The thread details over the chat's top right, as T3 Code's: where the session works, Open in, the branch and its
@@ -2042,6 +2115,8 @@ impl Render for Ade {
             let ade = cx.entity();
             window.on_next_frame(move |window, cx| run_bench(bench, ade, window, cx));
         }
+        // A page drawn over the thread, or another session shown, takes the browser and the thread's pages off screen.
+        ui::browser::sweep_soon(window);
 
         let sidebar_header = self.show_sidebar.then(|| self.render_sidebar_header(cx));
         let sidebar_footer = self.show_sidebar.then(|| self.render_sidebar_footer(cx));
@@ -2139,6 +2214,7 @@ impl Render for Ade {
                     window.push_notification(Notification::error(error), cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &OpenBrowser, window, cx| this.open_browser(None, window, cx)))
             .on_action(cx.listener(|this, _: &ShowFiles, window, cx| {
                 dock::reveal(&this.dock, PanelId::from(this.files_tab.entity_id()), window, cx);
             }))
@@ -3034,6 +3110,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_fork_from_a_reply_holds_the_events_up_to_it_and_none_after_in_its_own_worktree(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let repo = crate::workspace::tests::repo("fork");
         let worktree = crate::workspace::tests::new_worktree(&repo, "s1");
@@ -3477,6 +3554,58 @@ mod tests {
             assert!(window.try_find("card-body-first").is_some());
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_server_started_in_the_worktree_shows_in_the_status_bar_and_as_a_card_in_the_browser(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-ports-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cwd = root.join("worktree");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let cwd = cwd.canonicalize().unwrap();
+        let (mut server, port) = crate::ports::tests::serve_in(&cwd);
+        let store = Rc::new(RefCell::new(Store::open(&root.join("store")).unwrap()));
+        let meta = Session::new_meta(&cwd.to_string_lossy(), vec!["/nonexistent/agent".into()]);
+        let mut ade = None;
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), meta.clone(), false, None, window, cx));
+            ade = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let ade = ade.unwrap();
+        cx.run_until_parked();
+        let window: gpui_kit::AnyWindowHandle = window.into();
+        let segment = cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find("ports").label().map(str::to_string)
+        });
+        cx.update_window(window, |_, window, cx| ade.update(cx, |ade, cx| ade.open_browser(None, window, cx))).unwrap();
+        cx.run_until_parked();
+        let card = cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(gpui_kit::SharedString::from(format!("server-{port}"))).is_some()
+        });
+        server.kill().unwrap();
+        server.wait().unwrap();
+        assert_eq!(segment.unwrap().as_deref(), Some(format!(":{port}").as_str()));
+        assert!(card.unwrap(), "no card for port {port}");
+    }
+
+    /// The page's side (`design.js` and the screenshot) needs a real web view; this covers what its message becomes.
+    #[gpui_kit::test]
+    fn a_design_mode_pick_lands_in_the_draft_with_its_selector_and_computed_styles(cx: &mut TestAppContext) {
+        let (_, ade, window) = ade_with_two_sessions("design-pick", cx);
+        cx.update_window(window, |_, window, cx| ade.update(cx, |ade, cx| ade.open_browser(None, window, cx))).unwrap();
+        let browser = ade.read_with(cx, |ade, _| ade.browsers[0].0.upgrade().unwrap());
+        let posted =
+            r##"{"design":{"url":"file:///fixture.html","selector":"#buy","html":"<button id=\"buy\">Buy</button>","styles":{"color":"rgb(255, 0, 0)"},"rect":{"x":1,"y":2,"width":3,"height":4}}}"##;
+        cx.update_window(window, |_, window, cx| browser.update(cx, |browser, cx| browser.on_page(crate::ui::browser::PageEvent::Message(posted.into()), window, cx))).unwrap();
+        cx.run_until_parked();
+        let attached = ade.read_with(cx, |ade, cx| ade.composer(cx).read(cx).attachments().to_vec());
+        assert_eq!(attached.len(), 1, "{attached:?}");
+        let note = std::fs::read_to_string(&attached[0]).unwrap();
+        assert!(note.contains("Selector: `#buy`") && note.contains("color: rgb(255, 0, 0)"), "{note}");
     }
 
     #[gpui_kit::test]

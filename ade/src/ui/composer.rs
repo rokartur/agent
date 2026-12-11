@@ -663,6 +663,11 @@ impl Composer {
         .detach();
     }
 
+    #[cfg(test)]
+    pub fn attachments(&self) -> &[String] {
+        &self.attachments
+    }
+
     pub fn attach(&mut self, paths: &[PathBuf], cx: &mut Context<Composer>) {
         self.attachments.extend(paths.iter().map(|path| path.to_string_lossy().into_owned()));
         cx.notify();

@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod arc;
+pub mod browser;
 pub mod composer;
 pub mod diff;
 pub mod dock;

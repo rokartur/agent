@@ -43,6 +43,10 @@ const THROTTLE: Duration = Duration::from_millis(5);
 const ECHO_WAIT: Duration = Duration::from_millis(2);
 const DRAWER_HEIGHT: Pixels = px(280.);
 const FONT_SIZE: f32 = 13.;
+/// A server starts some seconds after the output or the turn that started it, so a scan looks again at these delays.
+const PORT_SCANS: [Duration; 3] = [Duration::ZERO, Duration::from_secs(2), Duration::from_secs(6)];
+/// Output starts another round of port scans at most this often.
+const PORT_GAP: Duration = Duration::from_secs(10);
 
 actions!(
     terminal,
@@ -221,6 +225,7 @@ impl TerminalView {
             (self.title, self.activity) = tab;
             let _ = self.group.update(cx, |_, cx| cx.notify());
         }
+        let _ = self.terminals.update(cx, |terminals, cx| terminals.scan_ports(cx));
         cx.notify();
     }
 
@@ -869,6 +874,11 @@ pub struct Terminals {
     views: HashMap<String, Entity<TerminalView>>,
     /// The project's quick commands, read off the UI thread; the error when its `agent.json` or `t3.json` is broken.
     pub commands: Result<Vec<QuickCommand>, String>,
+    /// The local servers processes working in `cwd` listen on, as the last scan found them.
+    pub servers: Vec<crate::ports::Server>,
+    /// When the last round of port scans started.
+    scanned: Option<Instant>,
+    _scans: Option<Task<()>>,
     _watch: Task<()>,
     _drop_hidden: Task<()>,
 }
@@ -910,7 +920,19 @@ impl Terminals {
             });
         })
         .detach();
-        let mut terminals = Terminals { commands: Ok(Vec::new()), cwd, branch: None, dock, active: None, views: HashMap::new(), _watch: watch, _drop_hidden: drop_hidden };
+        let mut terminals = Terminals {
+            commands: Ok(Vec::new()),
+            cwd,
+            branch: None,
+            dock,
+            active: None,
+            views: HashMap::new(),
+            servers: Vec::new(),
+            scanned: None,
+            _scans: None,
+            _watch: watch,
+            _drop_hidden: drop_hidden,
+        };
         // After a restart, the worktree's shells come back with the scrollback they kept.
         if !terminal::in_dir(&terminals.cwd).iter().any(|terminal| terminal.name.starts_with("shell-")) {
             for name in stored {
@@ -921,6 +943,32 @@ impl Terminals {
         }
         terminals.sync(window, cx);
         terminals
+    }
+
+    /// Looks for the worktree's local servers now and twice more over the next seconds, unless a round started less than
+    /// `PORT_GAP` ago. Runs on events (a window activated, a turn ended, terminal output), never on a timer of its own.
+    pub fn scan_ports(&mut self, cx: &mut Context<Terminals>) {
+        if self.scanned.is_some_and(|at| at.elapsed() < PORT_GAP) {
+            return;
+        }
+        self.scanned = Some(Instant::now());
+        let dir = PathBuf::from(&self.cwd);
+        self._scans = Some(cx.spawn(async move |this, cx| {
+            for wait in PORT_SCANS {
+                cx.background_executor().timer(wait).await;
+                let dir = dir.clone();
+                let found = cx.background_spawn(async move { crate::ports::listening(&dir) }).await;
+                let changed = this.update(cx, |terminals, cx| {
+                    if terminals.servers != found {
+                        terminals.servers = found;
+                        cx.notify();
+                    }
+                });
+                if changed.is_err() {
+                    return;
+                }
+            }
+        }));
     }
 
     /// Counts the terminals on screen as shown, then drops the scrollback of every terminal not shown for `limit`.
