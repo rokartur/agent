@@ -42,7 +42,7 @@ const THREAD_ROWS: usize = 3;
 /// Below this width the pickers fold into one menu.
 const NARROW: f32 = 560.;
 /// The composer's widest; the workspace pickers above it take the same width.
-pub const WIDTH: f32 = 816.;
+pub const WIDTH: f32 = 760.;
 /// What one attached image costs in context, roughly: the usual size of an image block in tokens.
 const IMAGE_TOKENS: u64 = 1600;
 
@@ -1189,8 +1189,7 @@ impl Render for Composer {
         .size_full();
         let focused = self.input.read(cx).focus_handle(cx).contains_focused(window, cx);
         let (inside, under) = controls(Length::Auto);
-        // T3 Code's padding inside its 16 px corner.
-        let inset = px(10.);
+        let inset = px(8.);
         let toolbar = h_flex()
             .relative()
             .gap_2()
@@ -1222,15 +1221,15 @@ impl Render for Composer {
             })
             .children(limits)
             .children(meter);
-        // @rokartur/ui's AI composer: a 22 px corner on the surface, the border turning strong on hover and focus.
+        // The border turns strong on hover and focus.
         let field = v_flex()
             .border_1()
-            .rounded(px(22.))
+            .rounded(theme.radius_lg)
             .border_color(if focused { theme.input } else { theme.border })
             .hover(|this| this.border_color(theme.input))
             .bg(theme.background)
             .when(!self.attachments.is_empty(), |this| this.child(attachments))
-            .child(div().px(px(18.)).pt(px(14.)).pb_1().child(Textarea::new(&self.input).appearance(false).text_base().line_height(relative(1.5))))
+            .child(div().px(px(14.)).pt(px(12.)).pb_1().child(Textarea::new(&self.input).appearance(false).text_size(ui::BODY).line_height(relative(1.5))))
             .child(toolbar);
         let form = v_flex().gap_2().child(field).child(footer);
         let body = if archived {
@@ -1274,7 +1273,7 @@ impl Render for Composer {
             h_flex()
                 .id("collapsed-composer")
                 .test_support()
-                .px(px(18.))
+                .px(px(14.))
                 .py_2()
                 .rounded(theme.radius_lg)
                 .border_1()
@@ -1606,6 +1605,7 @@ pub(crate) mod gui_tests {
     use crate::session::Session;
     use crate::store::Store;
     use crate::ui::model_picker::SwitchAgent;
+    use crate::ui::{CONTROL, CONTROL_SMALL};
 
     /// A composer `width` wide on a session holding `events`, whose agent command does not exist.
     pub(crate) fn open(cx: &mut TestAppContext, name: &str, width: f32, events: Vec<Event>) -> (AnyWindowHandle, Entity<Composer>, Entity<Session>) {
@@ -1809,13 +1809,13 @@ pub(crate) mod gui_tests {
     }
 
     #[gpui_kit::test]
-    fn icon_buttons_are_24_square_and_labeled_buttons_28_high(cx: &mut TestAppContext) {
+    fn icon_buttons_are_control_small_square_and_labeled_buttons_control_high(cx: &mut TestAppContext) {
         let (window, _, _) = open(cx, "button-sizes", 900., vec![Event::Usage { used: 1000, size: 200_000, cost: Some(0.01) }]);
         cx.update_window(window, |_, window, _| {
             for button in ["send", "attach"] {
-                assert_eq!(window.find(button).bounds().size, size(px(36.), px(36.)), "{button}");
+                assert_eq!(window.find(button).bounds().size, size(CONTROL_SMALL, CONTROL_SMALL), "{button}");
             }
-            assert_eq!(window.find("context").bounds().size.height, px(44.));
+            assert_eq!(window.find("context").bounds().size.height, CONTROL);
         })
         .unwrap();
     }

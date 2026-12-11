@@ -1004,7 +1004,8 @@ impl ThreadView {
                     .child(if *open { "Show less" } else { "Show more" })
                     .on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.toggle(ix, None, cx)));
                 // @rokartur/ui's chat bubble: its accent mixed 11% into the surface, which the foreground at 9% matches here.
-                let bubble = div().max_w(relative(0.85)).px(px(15.)).py(px(9.)).rounded(px(20.)).text_base().line_height(relative(1.5)).bg(theme.foreground.mix_oklab(theme.background, 0.09));
+                let bubble =
+                    div().max_w(relative(0.85)).px(px(12.)).py(px(7.)).rounded(theme.radius_lg).text_size(ui::BODY).line_height(relative(1.5)).bg(theme.foreground.mix_oklab(theme.background, 0.09));
                 let bubble = match crate::review::prompt_comments(text) {
                     Some(comments) => bubble.child(review_card(comments, cx)),
                     None => bubble.child(self.painted(ix, shown, cx)).when(long, |this| this.child(fold)),
@@ -1032,8 +1033,7 @@ impl ThreadView {
                 v_flex()
                     .group("row")
                     .gap_1()
-                    // @rokartur/ui's chat reply: `text-base`, 1.6 leading.
-                    .text_base()
+                    .text_size(ui::BODY)
                     .line_height(relative(1.6))
                     .on_mouse_up(MouseButton::Left, window.listener_for(entity, move |this: &mut ThreadView, _: &MouseUpEvent, _, cx| this.note_selection(ix, cx)))
                     .child(TextView::new(markdown).code_block_actions(code_block_actions).on_link_click(|url, _, window, cx| window.dispatch_action(Box::new(OpenLink { url: url.clone() }), cx)))

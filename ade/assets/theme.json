@@ -9,8 +9,8 @@
       "font.family": "Inter",
       "font.size": 16,
       "mono_font.family": "JetBrains Mono",
-      "radius": 14,
-      "radius.lg": 20,
+      "radius": 8,
+      "radius.lg": 12,
       "window.radius": 10,
       "shadow": true,
       "colors": {
@@ -103,8 +103,8 @@
       "font.family": "Inter",
       "font.size": 16,
       "mono_font.family": "JetBrains Mono",
-      "radius": 14,
-      "radius.lg": 20,
+      "radius": 8,
+      "radius.lg": 12,
       "window.radius": 10,
       "shadow": true,
       "colors": {

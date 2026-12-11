@@ -1,5 +1,5 @@
-//! @rokartur/ui (`~/Developer/ui`) rebuilt on gpui-kit at its own sizes: `text-sm` 14 px, `control-md` 44 px, `control-sm`
-//! 36 px, `radius-control` 14 px and `radius-panel` 20 px. Colors are its `styles.css` tokens in `assets/theme.json`.
+//! @rokartur/ui (`~/Developer/ui`) rebuilt on gpui-kit at Linear's density: `TEXT` 13 px, `CONTROL` 32 px, `CONTROL_SMALL`
+//! 28 px, radii 8 and 12 px. Colors are its `styles.css` tokens in `assets/theme.json`.
 
 pub mod activity;
 pub mod annotate;
@@ -42,17 +42,19 @@ pub use empty_state::EmptyState;
 use gpui_kit::component::{ActiveTheme as _, Colorize as _, Theme, v_flex};
 use gpui_kit::*;
 
-/// `text-sm`: sidebar rows, menu rows, the title, message text.
-pub const TEXT: Pixels = px(14.);
-/// `control-md`: buttons with a label, inputs and sidebar rows.
-pub const CONTROL: Pixels = px(44.);
-/// `control-sm`: icon-only buttons.
-pub const CONTROL_SMALL: Pixels = px(36.);
-pub const SIDEBAR_WIDTH: Pixels = px(256.);
+/// Sidebar rows, menu rows, the title.
+pub const TEXT: Pixels = px(13.);
+/// Message and composer text.
+pub const BODY: Pixels = px(14.);
+/// Buttons with a label, inputs and sidebar rows.
+pub const CONTROL: Pixels = px(32.);
+/// Icon-only buttons.
+pub const CONTROL_SMALL: Pixels = px(28.);
+pub const SIDEBAR_WIDTH: Pixels = px(240.);
 /// `font-display`: empty state titles and headings.
 pub const DISPLAY_FONT: &str = "Geist";
 /// The sidebar's and the panes' top bars, as T3 Code's.
-pub const BAR: Pixels = px(52.);
+pub const BAR: Pixels = px(44.);
 pub const MENU_ROW: Pixels = px(32.);
 
 /// The status colors of badges, alerts and tags.
@@ -119,7 +121,7 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AppContext as _, Context, IntoElement, ParentElement as _, Render, Role, TestAppContext, Window, px, size};
 
-    use super::{Alert, EmptyState, Tone, Variant, button, icon_button};
+    use super::{Alert, CONTROL, CONTROL_SMALL, EmptyState, Tone, Variant, button, icon_button};
 
     struct Gallery;
 
@@ -143,9 +145,9 @@ mod tests {
         });
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.find("save").bounds().size.height, px(44.));
+            assert_eq!(window.find("save").bounds().size.height, CONTROL);
             let close = window.find("close");
-            assert_eq!((close.bounds().size, close.label()), (size(px(36.), px(36.)), Some("Close")));
+            assert_eq!((close.bounds().size, close.label()), (size(CONTROL_SMALL, CONTROL_SMALL), Some("Close")));
             assert_eq!(window.find("failed").role(), Some(Role::Alert));
             assert_eq!(window.find("rate").role(), Some(Role::Status));
             let (title, description) = (window.find("empty-title").bounds(), window.find("empty-description").bounds());

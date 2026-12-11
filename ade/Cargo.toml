@@ -57,15 +57,15 @@ gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fa
 # shortcut: gpui-kit 0.13.0 plus the cached speech authorization status (longbridge/gpui-kit#4602), so the mic button
 # does not ask tccd on every frame; drop that once a release carries it. Branch rokartur-ui-sizes also draws the kit's
 # menus, popovers, selects, tabs, tooltips, key caps, spinners, checkboxes, switches, toasts, dialogs and settings
-# as @rokartur/ui. One rev for the family: the git crates depend on each other by path, and two copies of
-# gpui-kit-assets cannot link.
+# as @rokartur/ui at Linear's density. One rev for the family: the git crates depend on each other by path, and two
+# copies of gpui-kit-assets cannot link.
 [patch.crates-io]
-gpui-kit = { git = "https://github.com/rokartur/gpui-kit", rev = "0689281af2683de9637f719eb747d10f36616360" }
-gpui-kit-assets = { git = "https://github.com/rokartur/gpui-kit", rev = "0689281af2683de9637f719eb747d10f36616360" }
-gpui-base = { git = "https://github.com/rokartur/gpui-kit", rev = "0689281af2683de9637f719eb747d10f36616360" }
-gpui-component = { git = "https://github.com/rokartur/gpui-kit", rev = "0689281af2683de9637f719eb747d10f36616360" }
-gpui-component-macros = { git = "https://github.com/rokartur/gpui-kit", rev = "0689281af2683de9637f719eb747d10f36616360" }
-gpui-webview = { git = "https://github.com/rokartur/gpui-kit", rev = "0689281af2683de9637f719eb747d10f36616360" }
+gpui-kit = { git = "https://github.com/rokartur/gpui-kit", rev = "b05a175d2cd0bac64bb8fe624ac6f572af816470" }
+gpui-kit-assets = { git = "https://github.com/rokartur/gpui-kit", rev = "b05a175d2cd0bac64bb8fe624ac6f572af816470" }
+gpui-base = { git = "https://github.com/rokartur/gpui-kit", rev = "b05a175d2cd0bac64bb8fe624ac6f572af816470" }
+gpui-component = { git = "https://github.com/rokartur/gpui-kit", rev = "b05a175d2cd0bac64bb8fe624ac6f572af816470" }
+gpui-component-macros = { git = "https://github.com/rokartur/gpui-kit", rev = "b05a175d2cd0bac64bb8fe624ac6f572af816470" }
+gpui-webview = { git = "https://github.com/rokartur/gpui-kit", rev = "b05a175d2cd0bac64bb8fe624ac6f572af816470" }
 
 [profile.release]
 opt-level = "s"

@@ -161,7 +161,7 @@ mod tests {
                 Theme::change(mode, Some(window), cx);
                 assert_eq!(cx.theme().background, gpui_kit::rgb(background).into());
                 assert_eq!(cx.theme().selection, gpui_kit::rgba(0x00ff005c).into());
-                assert_eq!(cx.theme().radius_lg, gpui_kit::px(20.));
+                assert_eq!(cx.theme().radius_lg, gpui_kit::px(12.));
                 assert_eq!((cx.theme().font_family.as_ref(), cx.theme().mono_font_family.as_ref()), ("Inter", "JetBrains Mono"));
             }
         });

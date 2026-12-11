@@ -853,7 +853,7 @@ impl Sidebar {
         let theme = cx.theme().clone();
         let heading =
             // @rokartur/ui's chat sidebar group label: 32 px, its text 7 px off the bottom.
-            h_flex().id(SharedString::from(format!("group-{}", group.title))).test_support().gap_2().px_3().pb(px(7.)).min_h_8().items_end().text_xs().font_medium().text_color(theme.muted_foreground);
+            h_flex().id(SharedString::from(format!("group-{}", group.title))).test_support().gap_2().px_3().pb_1().min_h_8().items_end().text_xs().font_medium().text_color(theme.muted_foreground);
         let Kind::Project { pinned, hidden } = group.kind else {
             let (fold, folded) = (group.title.clone(), self.folded.contains(&group.title));
             let heading = heading

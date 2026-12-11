@@ -31,16 +31,15 @@ use crate::workspace::{self, Ask, Discard, Script, Worktree};
 const CONTEXT: usize = 3;
 /// The changed-files tree shows this many rows before it scrolls.
 const TREE_ROWS: usize = 6;
-// @rokartur/ui tree-view: 36 px rows, 10 px in and 18 px per level.
-const TREE_ROW: Pixels = px(36.);
+// Rows 10 px in and 18 px per level.
+const TREE_ROW: Pixels = px(28.);
 /// The base picker lists this many refs, most recent commit first.
 const BASE_REFS: usize = 30;
 /// The diff summary truncates down to this width in a narrow panel, so the buttons beside it never push it out.
 const SUMMARY_MIN: Pixels = px(56.);
 /// Fits "999/999", so the find counter keeps its width as the panel narrows or the count grows.
 const FOUND_WIDTH: Pixels = px(48.);
-/// T3 Code's diff toolbar height.
-const TOOLBAR: Pixels = px(36.);
+const TOOLBAR: Pixels = px(32.);
 /// With the range at its least and five icons the toolbar fills a 400 pt panel; the full summary is in its tooltip.
 const SUMMARY_MAX: Pixels = px(72.);
 /// Fits the base picker at "start" and the arrow.
