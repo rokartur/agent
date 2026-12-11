@@ -2634,6 +2634,8 @@ fn main() {
                 for agent in closing.into_iter().flatten() {
                     let _ = agent.join();
                 }
+                // The writer thread dies with the process: what the sessions queued must be in their logs first.
+                store::settle();
                 async {}
             })
             .detach();

@@ -832,7 +832,7 @@ impl Session {
             }
             changed = true;
         }
-        if let Err(error) = self.log.append(&records) {
+        if let Err(error) = self.log.append_queued(&records) {
             eprintln!("ade: {error}");
         }
         // The agent pushed in its own shell: the branch's pull request events come to this session from now on.
@@ -846,8 +846,8 @@ impl Session {
         } else {
             start
         };
-        if ended && let Err(error) = self.log.sync() {
-            eprintln!("ade: {error}");
+        if ended {
+            self.log.sync_queued();
         }
         if changed {
             self.meta.updated = now_ms();
@@ -1249,7 +1249,8 @@ impl Session {
         self.cancel_requests(cx);
         self.refused = Some("The session is closed.".into());
         let closing = self.agent.take().map(|agent| agent.close());
-        let _ = self.log.sync();
+        self.log.sync_queued();
+        crate::store::settle();
         closing
     }
 }

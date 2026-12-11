@@ -7,6 +7,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, OnceLock, mpsc};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -17,7 +18,7 @@ use gpui_kit::component::dock::DockAreaState;
 use crate::event::{Event, Record};
 
 pub struct Log {
-    file: File,
+    file: Arc<File>,
     /// Payloads with a valid checksum that this build cannot deserialize: records of a newer ADE, kept in the file.
     unknown: Vec<Vec<u8>>,
 }
@@ -26,6 +27,7 @@ impl Log {
     /// Opens or creates the log at `path` with every whole record in it. A torn or corrupt record, and anything after
     /// it, is cut off the file after a copy to `<path>.corrupt`: a corrupt length field mid-file looks like a torn tail.
     pub fn open<T: DeserializeOwned>(path: &Path) -> Result<(Log, Vec<T>), String> {
+        settle();
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
         }
@@ -40,31 +42,94 @@ impl Log {
             file.set_len(whole as u64).map_err(|error| format!("Cannot truncate {}: {error}", path.display()))?;
         }
         file.seek(SeekFrom::End(0)).map_err(|error| format!("Cannot seek {}: {error}", path.display()))?;
-        Ok((Log { file, unknown }, records))
+        Ok((Log { file: Arc::new(file), unknown }, records))
     }
 
     /// Appends `records` in one write.
     pub fn append<T: Serialize>(&mut self, records: &[T]) -> Result<(), String> {
-        let mut payloads = Vec::new();
-        for record in records {
-            payloads.push(serde_json::to_vec(record).map_err(|error| error.to_string())?);
-        }
-        self.append_payloads(&payloads)
+        let bytes = framed(&payloads(records)?);
+        (&*self.file).write_all(&bytes).map_err(|error| format!("Cannot append to the log: {error}"))
     }
 
     fn append_payloads(&mut self, payloads: &[Vec<u8>]) -> Result<(), String> {
-        let mut bytes = Vec::new();
-        for payload in payloads {
-            bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-            bytes.extend_from_slice(&crc32fast::hash(payload).to_le_bytes());
-            bytes.extend_from_slice(payload);
-        }
-        self.file.write_all(&bytes).map_err(|error| format!("Cannot append to the log: {error}"))
+        (&*self.file).write_all(&framed(payloads)).map_err(|error| format!("Cannot append to the log: {error}"))
+    }
+
+    /// Hands `records` to the writer thread as one write; the writer reports a failed one on stderr.
+    pub fn append_queued<T: Serialize>(&self, records: &[T]) -> Result<(), String> {
+        writer().send(Queued::Append(self.file.clone(), framed(&payloads(records)?))).expect("the log writer runs");
+        Ok(())
+    }
+
+    /// Syncs the file on the writer thread once the writes queued before it are in.
+    pub fn sync_queued(&self) {
+        writer().send(Queued::Sync(self.file.clone())).expect("the log writer runs");
     }
 
     pub fn sync(&self) -> Result<(), String> {
         self.file.sync_data().map_err(|error| format!("Cannot sync the log: {error}"))
     }
+}
+
+fn payloads<T: Serialize>(records: &[T]) -> Result<Vec<Vec<u8>>, String> {
+    records.iter().map(|record| serde_json::to_vec(record).map_err(|error| error.to_string())).collect()
+}
+
+fn framed(payloads: &[Vec<u8>]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for payload in payloads {
+        bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&crc32fast::hash(payload).to_le_bytes());
+        bytes.extend_from_slice(payload);
+    }
+    bytes
+}
+
+enum Queued {
+    Append(Arc<File>, Vec<u8>),
+    Sync(Arc<File>),
+    Settled(mpsc::Sender<()>),
+}
+
+static WRITER: OnceLock<mpsc::Sender<Queued>> = OnceLock::new();
+
+/// One thread writes every queued log, so each file's writes stay in order and a streamed batch's write leaves the
+/// frame: it was 4.6% of the stream bench's main thread.
+fn writer() -> &'static mpsc::Sender<Queued> {
+    WRITER.get_or_init(|| {
+        let (sender, writes) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("ade-log-writer".into())
+            .spawn(move || {
+                for write in writes {
+                    match write {
+                        Queued::Append(file, bytes) => {
+                            if let Err(error) = (&*file).write_all(&bytes) {
+                                eprintln!("ade: Cannot append to the log: {error}");
+                            }
+                        }
+                        Queued::Sync(file) => {
+                            if let Err(error) = file.sync_data() {
+                                eprintln!("ade: Cannot sync the log: {error}");
+                            }
+                        }
+                        Queued::Settled(done) => {
+                            let _ = done.send(());
+                        }
+                    }
+                }
+            })
+            .expect("the log writer thread starts");
+        sender
+    })
+}
+
+/// Waits until every write and sync queued so far is done, so a read of a log sees them.
+pub fn settle() {
+    let Some(writer) = WRITER.get() else { return };
+    let (done, settled) = mpsc::channel();
+    writer.send(Queued::Settled(done)).expect("the log writer runs");
+    settled.recv().expect("the log writer answers");
 }
 
 /// The records that read whole, the whole ones this build cannot deserialize, and the byte length they span.
@@ -91,6 +156,7 @@ fn parse<T: DeserializeOwned>(bytes: &[u8]) -> (Vec<T>, Vec<Vec<u8>>, usize) {
 /// Each session under `root` whose prompts or replies hold `query`, case aside, with the first line that does. A scan of
 /// every `sessions/<id>.log`, read only: its cost is in "Baseline" of `plans/ade.md`.
 pub fn search_sessions(root: &Path, query: &str) -> Vec<(String, String)> {
+    settle();
     let query = query.trim().to_lowercase();
     let mut hits = Vec::new();
     let Ok(entries) = fs::read_dir(root.join("sessions")) else { return hits };
@@ -1041,6 +1107,7 @@ impl Store {
 /// The whole records in the log at `path`, read only: unlike `Log::open` it never cuts a torn tail, since the session
 /// may be appending to it right now. A missing or unreadable log has none.
 pub fn read_records(path: &Path) -> Vec<Record> {
+    settle();
     fs::read(path).map(|bytes| parse(&bytes).0).unwrap_or_default()
 }
 
@@ -1167,6 +1234,20 @@ mod tests {
 
     fn text(seq: u64, text: &str) -> Record {
         Record { seq, at: 0, event: Event::AgentText { text: text.into() } }
+    }
+
+    #[test]
+    fn queued_appends_land_in_order_before_the_log_is_read_again() {
+        let dir = temp_dir("queued");
+        let path = dir.join("s.log");
+        let (log, _) = Log::open::<Record>(&path).unwrap();
+        let records: Vec<Record> = (0..200).map(|seq| text(seq, &format!("chunk {seq}"))).collect();
+        for record in &records {
+            log.append_queued(std::slice::from_ref(record)).unwrap();
+        }
+        log.sync_queued();
+        assert_eq!(read_records(&path), records);
+        assert_eq!(Log::open::<Record>(&path).unwrap().1, records);
     }
 
     #[test]
