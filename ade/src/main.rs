@@ -45,7 +45,7 @@ use crate::ui::diff::{DiffPane, DiffPaneEvent};
 use crate::ui::dock::{self, Tab};
 use crate::ui::files::FilesView;
 use crate::ui::lane::Lane;
-use crate::ui::palette::{ChangeSetting, CommandPalette, Dismissed, JumpPalette, NewSessionIn, NewWorktree, OpenSession, Palette, Setting, ShowShortcuts};
+use crate::ui::palette::{ChangeSetting, CommandPalette, Dismissed, JumpPalette, NewSessionIn, NewWorktree, OpenSession, Palette, QuickOpen, SearchFiles, Setting, ShowShortcuts};
 use crate::ui::projects::{ProjectsEvent, ProjectsPage};
 use crate::ui::settings::{SettingsEvent, SettingsPage};
 use crate::ui::sidebar::{Sidebar, SidebarEvent};
@@ -1395,8 +1395,12 @@ impl Ade {
         }
         let worktree_project = self.workspace.read(cx).in_repo().then(|| self.project.clone());
         let palette = cx.new(|cx| Palette::new(kind, self.sidebar.clone(), self.store.clone(), worktree_project, self.settings.clone(), window, cx));
+        let cwd = PathBuf::from(&self.session.read(cx).meta.cwd);
         let previous = window.focused(cx);
-        palette.update(cx, |palette, cx| palette.focus(window, cx));
+        palette.update(cx, |palette, cx| {
+            palette.read_folder(cwd, cx);
+            palette.focus(window, cx);
+        });
         let dismissed = cx.subscribe_in(&palette, window, |this, _, _: &Dismissed, window, cx| this.close_palette(window, cx));
         self.palette = Some((palette, previous, dismissed));
         cx.notify();
@@ -2012,6 +2016,8 @@ impl Render for Ade {
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &JumpPalette, window, cx| this.open_palette(ui::palette::Kind::Jump, window, cx)))
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| this.open_palette(ui::palette::Kind::Commands, window, cx)))
+            .on_action(cx.listener(|this, _: &QuickOpen, window, cx| this.open_palette(ui::palette::Kind::Files, window, cx)))
+            .on_action(cx.listener(|this, _: &SearchFiles, window, cx| this.open_palette(ui::palette::Kind::Search, window, cx)))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| ui::palette::open_shortcuts(keys::read(&this.store.borrow().root), window, cx)))
             .on_action(cx.listener(|this, action: &OpenSession, window, cx| this.open_id(&action.id, window, cx)))
             .on_action(cx.listener(|this, action: &NewSessionIn, window, cx| {
@@ -2064,7 +2070,7 @@ impl Render for Ade {
             }))
             .on_action(cx.listener(|this, action: &ui::files::OpenFile, window, cx| {
                 dock::reveal(&this.dock, PanelId::from(this.files_tab.entity_id()), window, cx);
-                this.files.update(cx, |files, cx| files.open_file(&action.path, window, cx));
+                this.files.update(cx, |files, cx| files.open_file(&action.path, action.line, window, cx));
             }))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| dock::split(&this.dock, this.focused_tab(window, cx), Placement::Right, window, cx)))
             .on_action(cx.listener(|this, _: &SplitDown, window, cx| dock::split(&this.dock, this.focused_tab(window, cx), Placement::Bottom, window, cx)))
@@ -4412,6 +4418,31 @@ exit 1
             assert!(window.try_find("jump-palette").is_none(), "the palette outlived the pick");
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn mod_p_finds_a_file_by_a_fuzzy_query_and_enter_opens_it(cx: &mut TestAppContext) {
+        let (ade, window, worktree) = ade_in_worktree("ade-m11-quick-open", cx);
+        std::fs::create_dir_all(worktree.path.join("src/ui")).unwrap();
+        for file in ["src/ui/palette.rs", "src/ui/panel.rs", "src/main.rs"] {
+            std::fs::write(worktree.path.join(file), "fn x() {}\n").unwrap();
+        }
+        cx.update(|cx| super::bind_keys(&Default::default(), cx));
+        cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.simulate_keystrokes(window, "cmd-p");
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("files-palette").is_some(), "mod+p opened no palette");
+        })
+        .unwrap();
+        cx.simulate_input(window, "uipal");
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.simulate_keystrokes(window, "enter");
+        cx.run_until_parked();
+        assert_eq!(ade.read_with(cx, |ade, cx| ade.files.read(cx).shown_file(cx)), Some("src/ui/palette.rs".to_string()));
+        assert!(ade.read_with(cx, |ade, _| ade.palette.is_none()), "the palette outlived the pick");
     }
 
     #[gpui_kit::test]

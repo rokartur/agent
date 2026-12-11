@@ -92,11 +92,12 @@ fn opener(file: &Path) -> std::process::Command {
     command
 }
 
-/// Opens `path`, relative to the session's folder, in the Files tab's editor.
+/// Opens `path`, relative to the session's folder, in the Files tab's editor at 0-based `line`.
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = files, no_json)]
 pub struct OpenFile {
     pub path: SharedString,
+    pub line: u32,
 }
 
 /// A burst of writes (a build, a checkout) becomes one listing.
@@ -348,8 +349,9 @@ impl FilesView {
         (self.changes, self.ignored) = (listing.changes, listing.ignored);
     }
 
-    /// Opens `path` in the editor in the tree's place, or in the system's app when the editor cannot show it.
-    pub fn open_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<FilesView>) {
+    /// Opens `path` in the editor in the tree's place, at 0-based `line`, or in the system's app when the editor cannot
+    /// show it.
+    pub fn open_file(&mut self, path: &str, line: u32, window: &mut Window, cx: &mut Context<FilesView>) {
         let root = self.cwd(cx);
         if !crate::ui::editor::opens_here(&root.join(path)) {
             open(root.join(path), cx);
@@ -358,12 +360,17 @@ impl FilesView {
         match FileView::open(&root, path, window, cx) {
             Ok(file) => {
                 let editor = file.read(cx).editor.clone();
-                editor.update(cx, |editor, cx| editor.focus(window, cx));
+                editor.update(cx, |editor, cx| editor.set_cursor_position(gpui_kit::base::input::Position::new(line, 0), window, cx));
                 self.file = Some(file);
             }
             Err(error) => self.error = Some(error.into()),
         }
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn shown_file(&self, cx: &App) -> Option<String> {
+        self.file.as_ref().map(|file| file.read(cx).path.clone())
     }
 
     /// Back to the tree, with `folder` (`src/ui/`, or empty for the top) revealed.
@@ -499,7 +506,7 @@ impl Render for FilesView {
             }
             let (view, path) = (view.clone(), item.id.to_string());
             row.on_click(move |_, window, cx| {
-                let _ = view.update(cx, |view, cx| view.open_file(&path, window, cx));
+                let _ = view.update(cx, |view, cx| view.open_file(&path, 0, window, cx));
             })
         })
         .context_menu({

@@ -977,7 +977,7 @@ impl Render for DiffPane {
                 arc::button(SharedString::from(format!("diff-edit-{path}")), Variant::Ghost, "Edit")
                     .xsmall()
                     .tooltip("Edit the file in the Files tab")
-                    .on_click(move |_, window, cx| window.dispatch_action(Box::new(crate::ui::files::OpenFile { path: path.clone() }), cx))
+                    .on_click(move |_, window, cx| window.dispatch_action(Box::new(crate::ui::files::OpenFile { path: path.clone(), line: 0 }), cx))
             })
             .annotations(annotations)
             .render_annotation(move |annotation, _, _| {
