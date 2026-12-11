@@ -57,7 +57,16 @@ fn parse_models(created: &Value) -> Vec<Model> {
     let model = |option: &Value| {
         let id = option["value"].as_str()?;
         let name = option["name"].as_str().unwrap_or(id);
-        Some(Model { provider: PROVIDER.into(), id: format!("{PROVIDER}/{id}"), name: name.into(), context_window: CONTEXT_WINDOW, max_tokens: MAX_TOKENS, accounts: Vec::new(), price: None })
+        Some(Model {
+            provider: PROVIDER.into(),
+            id: format!("{PROVIDER}/{id}"),
+            name: name.into(),
+            context_window: CONTEXT_WINDOW,
+            max_tokens: MAX_TOKENS,
+            accounts: Vec::new(),
+            price: None,
+            async_tools: false,
+        })
     };
     options.iter().filter_map(model).collect()
 }

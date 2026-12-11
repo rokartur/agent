@@ -133,6 +133,15 @@ pub(crate) mod tests {
         (client, received)
     }
 
+    /// A client whose Anthropic API key talks to a `fake_server` answering with `replies`.
+    pub(crate) fn fake_anthropic_client(home: &std::path::Path, replies: &[(u16, &str)]) -> (Client, Receiver<(String, Value, Value)>) {
+        let (base, received) = fake_server(replies);
+        let mut client = Client::new(home).unwrap();
+        client.anthropic_base = base;
+        client.reload(vec![Account { provider: "anthropic".into(), name: "work".into(), secret: Secret::ApiKey("sk".into()) }]);
+        (client, received)
+    }
+
     pub(crate) fn pixel_reply() -> String {
         json!({"created": 1, "data": [{"b64_json": crate::image::base64(&PIXEL), "generation_id": "g1"}], "output_format": "png"}).to_string()
     }

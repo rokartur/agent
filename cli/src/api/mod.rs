@@ -22,7 +22,7 @@ mod request;
 mod stream;
 mod thread;
 
-pub use request::{plain_request, request};
+pub use request::{plain_request, request, result_blocks, wait_tool};
 pub use stream::watched_body;
 pub use thread::MessageThread;
 
@@ -95,6 +95,8 @@ struct State {
     custom_providers: Vec<CustomProvider>,
     /// The setting is on and Anthropic requests go straight to its API, which a thread needs.
     message_threads: bool,
+    /// The API refused async tools though the model lists them, as it does for a HIPAA organization.
+    async_tools_refused: bool,
 }
 
 #[derive(Default)]
@@ -235,6 +237,12 @@ impl Client {
         self.state.lock().unwrap().message_threads
     }
 
+    /// Whether a call to `model` can run async: answered `status: "running"` now and with its result later.
+    pub fn async_tools(&self, model: &str) -> bool {
+        let listed = self.catalog().iter().any(|m| m.id == model && m.provider == "anthropic" && m.async_tools);
+        listed && !self.state.lock().unwrap().async_tools_refused
+    }
+
     fn reload(&self, mut saved: Vec<Account>) {
         for (provider, var) in [("anthropic", "ANTHROPIC_API_KEY"), ("openrouter", "OPENROUTER_API_KEY")] {
             // Unit tests share the developer's environment; a key there must not become an account.
@@ -297,10 +305,20 @@ impl Client {
                 streamed |= !matches!(delta, Delta::Notice(_));
                 on_delta(delta);
             };
-            let threaded = account.provider == "anthropic" && self.state.lock().unwrap().message_threads;
+            let (threaded, async_tools) = {
+                let state = self.state.lock().unwrap();
+                (account.provider == "anthropic" && state.message_threads, account.provider == "anthropic" && model.async_tools && !state.async_tools_refused)
+            };
+            let downgraded;
+            let sending = if async_tools {
+                &request
+            } else {
+                downgraded = request::without_async_tools(&request);
+                &downgraded
+            };
             let sent = match thread.as_deref_mut().filter(|thread| threaded && thread.unsupported_model != request["model"]) {
-                Some(thread) => self.try_send_in_thread(&account, &request, thread, abort, &mut watched),
-                None => self.try_send(&account, &request, abort, &mut watched),
+                Some(thread) => self.try_send_in_thread(&account, sending, thread, abort, &mut watched),
+                None => self.try_send(&account, sending, abort, &mut watched),
             };
             let error = match sent {
                 Ok(reply) => {
@@ -312,6 +330,12 @@ impl Client {
             // A retry streams the whole reply again, and text already shown (stdout in --print) cannot be taken back.
             if streamed && shown {
                 return Err(format!("{} The reply broke off partway and was not retried.", error.message));
+            }
+            // The models list says what a model takes, not what the organization may use: async tools are off for HIPAA.
+            if async_tools && error.message.contains("async tools") {
+                self.state.lock().unwrap().async_tools_refused = true;
+                on_delta(Delta::Notice(&format!("{} Retrying without async tools.", error.message)));
+                continue;
             }
             // Which plans and models take a Codex tier changes often, so a rejected one retries once at standard speed.
             if account.provider == "openai-codex" && error.message.contains("service_tier") && request.as_object_mut().expect("a request is an object").remove("speed").is_some() {

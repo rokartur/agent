@@ -186,7 +186,7 @@ fn left_and_right_walk_between_the_shells_agents_and_sessions_pills() {
     let mut app = test_app(&home);
     std::fs::remove_dir_all(&home).ok();
     let follow_ups = Arc::new(Mutex::new(Vec::new()));
-    app.terminals.lock().unwrap().start(&serde_json::json!({"command": "sleep 30"}), &std::env::temp_dir(), &follow_ups).unwrap();
+    app.terminals.lock().unwrap().start(&serde_json::json!({"command": "sleep 30"}), &std::env::temp_dir(), None, &follow_ups).unwrap();
     app.subagents.lock().unwrap().list.push(Arc::new(crate::agent::subagent::scan_run()));
     app.key(KeyEvent::from(KeyCode::Down));
     app.key(KeyEvent::from(KeyCode::Right));
@@ -807,7 +807,7 @@ fn shown_marks_a_turn_that_ended_unseen_and_a_watched_background_task() {
     app.publish_shown();
     assert!(!app.shown.unseen);
     let follow_ups = app.follow_ups.clone();
-    app.terminals.lock().unwrap().start(&json!({"command": "sleep 30", "description": "gh pr checks 42 --watch"}), &app.cwd, &follow_ups).unwrap();
+    app.terminals.lock().unwrap().start(&json!({"command": "sleep 30", "description": "gh pr checks 42 --watch"}), &app.cwd, None, &follow_ups).unwrap();
     app.publish_shown();
     assert_eq!((app.shown.state, app.shown.detail.as_str()), (crate::serve::State::Background, "gh pr checks 42 --watch"), "the turn ended but CI is watched");
     app.terminals.lock().unwrap().kill_all();

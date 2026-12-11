@@ -97,7 +97,8 @@ fn tasks_list_shells_and_agents_on_separate_tabs() {
     *done.state.lock().unwrap() = RunState { elapsed: Some(Duration::from_secs(165)), result: Some(Ok("found".into())), usage: Usage { output: 11_000, ..Usage::default() }, ..Default::default() };
     let mut running = scan_run();
     (running.label, running.model, running.thinking) = ("recon 1a".into(), "claude-sonnet-5".into(), "medium".into());
-    let sonnet = Model { provider: "anthropic".into(), id: "claude-sonnet-5".into(), name: "Claude Sonnet 5".into(), context_window: 1, max_tokens: 1, accounts: Vec::new(), price: None };
+    let sonnet =
+        Model { provider: "anthropic".into(), id: "claude-sonnet-5".into(), name: "Claude Sonnet 5".into(), context_window: 1, max_tokens: 1, accounts: Vec::new(), price: None, async_tools: false };
     let mut script = scan_run();
     (script.label, script.launch.script) = ("script".into(), true);
     let runs = [Arc::new(done), Arc::new(running), Arc::new(script)];

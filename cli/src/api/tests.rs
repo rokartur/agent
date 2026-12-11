@@ -934,3 +934,44 @@ fn threads_stay_off_behind_headroom_or_another_anthropic_base_url() {
     std::fs::remove_dir_all(&home).ok();
     assert!(!client.message_threads());
 }
+
+#[test]
+fn a_model_without_async_tools_gets_ordinary_results_and_late_ones_as_text() {
+    let call = |id: &str| json!({"role": "assistant", "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {}}]});
+    let request = json!({
+        "tools": [{"name": "Bash"}, wait_tool()],
+        "messages": [
+            call("a"),
+            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": "Started bt-1", "status": "running"}]}),
+            call("w"),
+            json!({"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "w", "content": "A result arrived.", "is_error": false},
+                {"type": "tool_result", "tool_use_id": "a", "content": "bt-1 exited", "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": "typed"},
+            ]}),
+        ],
+    });
+    let sent = request::without_async_tools(&request);
+    assert_eq!(sent["tools"], json!([{"name": "Bash"}]));
+    assert_eq!(sent["messages"][1]["content"][0], json!({"type": "tool_result", "tool_use_id": "a", "content": "Started bt-1", "is_error": false}));
+    assert_eq!(
+        sent["messages"][3]["content"],
+        json!([
+            {"type": "tool_result", "tool_use_id": "w", "content": "A result arrived.", "is_error": false},
+            {"type": "text", "text": "typed"},
+            {"type": "text", "text": "bt-1 exited", "cache_control": {"type": "ephemeral"}},
+        ])
+    );
+}
+
+#[test]
+fn the_anthropic_model_list_says_which_models_take_async_tools() {
+    let body = json!({"data": [
+        {"id": "claude-new", "max_input_tokens": 1, "max_tokens": 1, "capabilities": {"async_tools": {"supported": true}}},
+        {"id": "claude-old", "max_input_tokens": 1, "max_tokens": 1},
+    ]});
+    let listed: Vec<(String, bool)> = models::parse_anthropic(&body).into_iter().map(|m| (m.id, m.async_tools)).collect();
+    assert_eq!(listed, [("claude-new".to_string(), true), ("claude-old".to_string(), false)]);
+    let cached = models::from_cache(&models::to_cache(&models::parse_anthropic(&body))).unwrap();
+    assert!(cached[0].async_tools && !cached[1].async_tools);
+}

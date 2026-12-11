@@ -160,7 +160,11 @@ impl Agent {
             "EnterWorktree" => self.enter_worktree(input, emit),
             "ExitWorktree" => self.exit_worktree(input, emit),
             "Goal" => self.goal_tool(input),
-            "Bash" if input["run_in_background"] == true => self.terminals.lock().unwrap().start(input, &self.cwd, &self.follow_ups),
+            "Bash" if input["run_in_background"] == true => {
+                // A script's call ids are its own, not the API's, so its terminals report as text.
+                let call = (!self.in_script && self.client.async_tools(&self.model)).then_some(id);
+                self.terminals.lock().unwrap().start(input, &self.cwd, call, &self.follow_ups)
+            }
             "TaskOutput" => self.task_output(input),
             "TaskStop" => self.task_stop(input),
             "SendMessage" => self.send_message(input, emit),

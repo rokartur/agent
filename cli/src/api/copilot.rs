@@ -85,7 +85,16 @@ pub fn parse_models(body: &Value) -> Vec<Model> {
             continue;
         }
         let max_tokens = limits["max_output_tokens"].as_u64().unwrap_or(super::models::DEFAULT_MAX_TOKENS);
-        models.push(Model { provider: PROVIDER.into(), id: format!("{PROVIDER}/{id}"), name: m["name"].as_str().unwrap_or(id).into(), context_window, max_tokens, accounts: Vec::new(), price: None });
+        models.push(Model {
+            provider: PROVIDER.into(),
+            id: format!("{PROVIDER}/{id}"),
+            name: m["name"].as_str().unwrap_or(id).into(),
+            context_window,
+            max_tokens,
+            accounts: Vec::new(),
+            price: None,
+            async_tools: false,
+        });
     }
     models
 }

@@ -73,6 +73,8 @@ pub struct Model {
     pub accounts: Vec<String>,
     /// OpenRouter's list price; None elsewhere, since Anthropic and OpenAI list none (see `price`).
     pub price: Option<Price>,
+    /// Anthropic's `capabilities.async_tools.supported`: a call can answer `status: "running"` and send its result later.
+    pub async_tools: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -114,7 +116,8 @@ pub fn parse_anthropic(body: &Value) -> Vec<Model> {
     for m in body["data"].as_array().into_iter().flatten() {
         let (Some(id), Some(context_window), Some(max_tokens)) = (m["id"].as_str(), m["max_input_tokens"].as_u64(), m["max_tokens"].as_u64()) else { continue };
         let name = m["display_name"].as_str().unwrap_or(id);
-        models.push(Model { provider: "anthropic".into(), id: id.into(), name: name.into(), context_window, max_tokens, accounts: Vec::new(), price: None });
+        let async_tools = m["capabilities"]["async_tools"]["supported"] == true;
+        models.push(Model { provider: "anthropic".into(), id: id.into(), name: name.into(), context_window, max_tokens, accounts: Vec::new(), price: None, async_tools });
     }
     models
 }
@@ -128,7 +131,7 @@ pub fn parse_codex(body: &Value) -> Vec<Model> {
             continue;
         }
         let name = m["display_name"].as_str().unwrap_or(id);
-        models.push(Model { provider: "openai-codex".into(), id: id.into(), name: name.into(), context_window, max_tokens: CODEX_MAX_TOKENS, accounts: Vec::new(), price: None });
+        models.push(Model { provider: "openai-codex".into(), id: id.into(), name: name.into(), context_window, max_tokens: CODEX_MAX_TOKENS, accounts: Vec::new(), price: None, async_tools: false });
     }
     models
 }
@@ -143,7 +146,16 @@ pub fn parse_openrouter(body: &Value) -> Vec<Model> {
         }
         let name = m["name"].as_str().unwrap_or(id);
         let max_tokens = m["top_provider"]["max_completion_tokens"].as_u64().unwrap_or(OPENROUTER_MAX_TOKENS);
-        models.push(Model { provider: "openrouter".into(), id: id.into(), name: name.into(), context_window, max_tokens, accounts: Vec::new(), price: openrouter_price(&m["pricing"]) });
+        models.push(Model {
+            provider: "openrouter".into(),
+            id: id.into(),
+            name: name.into(),
+            context_window,
+            max_tokens,
+            accounts: Vec::new(),
+            price: openrouter_price(&m["pricing"]),
+            async_tools: false,
+        });
     }
     models
 }
@@ -154,7 +166,16 @@ pub fn parse_openai(provider: &str, body: &Value) -> Vec<Model> {
     for m in body["data"].as_array().into_iter().flatten() {
         let Some(id) = m["id"].as_str() else { continue };
         let context_window = m["context_length"].as_u64().or(m["context_window"].as_u64()).unwrap_or(DEFAULT_CONTEXT_WINDOW);
-        models.push(Model { provider: provider.into(), id: format!("{provider}/{id}"), name: id.into(), context_window, max_tokens: DEFAULT_MAX_TOKENS, accounts: Vec::new(), price: None });
+        models.push(Model {
+            provider: provider.into(),
+            id: format!("{provider}/{id}"),
+            name: id.into(),
+            context_window,
+            max_tokens: DEFAULT_MAX_TOKENS,
+            accounts: Vec::new(),
+            price: None,
+            async_tools: false,
+        });
     }
     models
 }
@@ -197,7 +218,7 @@ pub fn free_routers(catalog: &[Model]) -> Vec<Model> {
     for (id, name) in FREE_ROUTERS {
         let route = free_route(catalog, id);
         let (Some(context_window), Some(max_tokens)) = (route.iter().map(|m| m.context_window).min(), route.iter().map(|m| m.max_tokens).min()) else { continue };
-        routers.push(Model { provider: "openrouter".into(), id: id.into(), name: name.into(), context_window, max_tokens, accounts: Vec::new(), price: None });
+        routers.push(Model { provider: "openrouter".into(), id: id.into(), name: name.into(), context_window, max_tokens, accounts: Vec::new(), price: None, async_tools: false });
     }
     routers
 }
@@ -227,7 +248,7 @@ pub fn to_cache(catalog: &[Model]) -> String {
         .iter()
         .map(|m| {
             let price = m.price.as_ref().map(|p| json!({"base": rates(&p.base), "long_prompt": p.long_prompt.iter().map(|(from, r)| json!([from, rates(r)])).collect::<Vec<_>>()}));
-            json!({"provider": m.provider, "id": m.id, "name": m.name, "context_window": m.context_window, "max_tokens": m.max_tokens, "accounts": m.accounts, "price": price})
+            json!({"provider": m.provider, "id": m.id, "name": m.name, "context_window": m.context_window, "max_tokens": m.max_tokens, "accounts": m.accounts, "price": price, "async_tools": m.async_tools})
         })
         .collect();
     Value::Array(models).to_string()
@@ -250,6 +271,7 @@ pub fn from_cache(text: &str) -> Option<Vec<Model>> {
             max_tokens: m["max_tokens"].as_u64()?,
             accounts: m["accounts"].as_array()?.iter().map(|a| a.as_str().map(String::from)).collect::<Option<_>>()?,
             price,
+            async_tools: m["async_tools"] == true,
         });
     }
     Some(catalog)
@@ -284,7 +306,7 @@ mod tests {
     use super::*;
 
     fn model(provider: &str, id: &str) -> Model {
-        Model { provider: provider.into(), id: id.into(), name: id.into(), context_window: 1, max_tokens: 1, accounts: Vec::new(), price: None }
+        Model { provider: provider.into(), id: id.into(), name: id.into(), context_window: 1, max_tokens: 1, accounts: Vec::new(), price: None, async_tools: false }
     }
 
     #[test]

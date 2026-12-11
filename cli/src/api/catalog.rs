@@ -147,6 +147,7 @@ fn custom_models(provider: &CustomProvider) -> Result<Vec<Model>, String> {
         max_tokens: m.max_tokens,
         accounts: Vec::new(),
         price: None,
+        async_tools: false,
     });
     Ok(listed.collect())
 }

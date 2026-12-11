@@ -1333,3 +1333,147 @@ fn a_managed_session_reports_its_answers_and_waits_to_its_orchestrator_and_start
     assert!(reports[0].starts_with(&format!("Message from another agent session {id} in ")) && reports[0].ends_with("Done: 3 files."), "{}", reports[0]);
     assert!(reports[1].contains(&format!("Waiting for the user to approve a tool call. Only the user can, in `agent attach {id}`")) && reports[1].ends_with("rm -rf build"), "{}", reports[1]);
 }
+
+/// An Anthropic reply stream with one block: a tool call `(id, name, input)`, or text when `call` is None.
+fn anthropic_reply(call: Option<(&str, &str, Value)>) -> String {
+    let (block, delta, stop) = match call {
+        Some((id, name, input)) => (json!({"type": "tool_use", "id": id, "name": name, "input": {}}), json!({"type": "input_json_delta", "partial_json": input.to_string()}), "tool_use"),
+        None => (json!({"type": "text", "text": ""}), json!({"type": "text_delta", "text": "ok"}), "end_turn"),
+    };
+    let events = [
+        json!({"type": "message_start", "message": {"id": "msg", "usage": {"input_tokens": 1, "output_tokens": 1}}}),
+        json!({"type": "content_block_start", "index": 0, "content_block": block}),
+        json!({"type": "content_block_delta", "index": 0, "delta": delta}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": 1}}),
+        json!({"type": "message_stop"}),
+    ];
+    events.iter().map(|event| format!("event: x\ndata: {event}\n\n")).collect()
+}
+
+/// Prompts an agent on `model`, which takes async tools, with `command` in a background Bash call and then `wait`
+/// with `wait_input`; returns the last message of each request, the reply, and the agent.
+fn run_async_bash(name: &str, model: &str, command: &str, wait_input: Value) -> (Vec<Value>, Result<String, String>, Agent) {
+    let home = std::env::temp_dir().join(format!("agent-{name}-{}", std::process::id()));
+    let cwd = home.join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let bash = anthropic_reply(Some(("toolu_bash", "Bash", json!({"command": command, "run_in_background": true}))));
+    let wait = anthropic_reply(Some(("toolu_wait", "wait", wait_input)));
+    let (client, requests) = crate::api::images::tests::fake_anthropic_client(&home, &[(200, &bash), (200, &wait), (200, &anthropic_reply(None))]);
+    let listed = Model { provider: "anthropic".into(), id: model.into(), context_window: 200_000, max_tokens: 8192, async_tools: true, ..Default::default() };
+    std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+    std::fs::write(home.join(".agents/cache/models.json"), crate::api::models::to_cache(&[listed])).unwrap();
+    assert!(client.load_cached_catalog(model));
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(client, &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    agent.model = model.into();
+    agent.auto_compact = false;
+    agent.tools = agent.tool_schemas();
+    *agent.permission_mode.lock().unwrap() = Mode::FullAccess;
+
+    let answer = agent.prompt("run it", &mut |_| {});
+    let bodies: Vec<Value> = requests.try_iter().map(|(_, _, body)| body).collect();
+    std::fs::remove_dir_all(&home).ok();
+    assert!(bodies[0]["tools"].as_array().unwrap().iter().any(|tool| tool["type"] == "wait_20261101"), "{}", bodies[0]["tools"]);
+    let last_messages = bodies.iter().map(|body| body["messages"].as_array().unwrap().last().unwrap()["content"].clone()).collect();
+    (last_messages, answer, agent)
+}
+
+#[test]
+fn a_background_bash_call_runs_async_and_its_exit_is_the_late_result_a_wait_receives() {
+    let (last, answer, _) = run_async_bash("async-tools", "claude-async", "sleep 0.5; echo done", json!({}));
+
+    assert_eq!(answer, Ok("ok".into()));
+    assert_eq!(last.len(), 3);
+    let first = &last[1][0];
+    assert_eq!((&first["tool_use_id"], &first["status"], first.get("is_error")), (&json!("toolu_bash"), &json!("running"), None), "{first}");
+    let after_wait = &last[2];
+    assert_eq!((&after_wait[0]["tool_use_id"], &after_wait[0]["content"]), (&json!("toolu_wait"), &json!("A result arrived.")), "{after_wait}");
+    assert_eq!(after_wait[1]["tool_use_id"], "toolu_bash", "{after_wait}");
+    assert!(after_wait[1].get("status").is_none(), "{after_wait}");
+    assert!(after_wait[1]["content"].as_str().unwrap().starts_with("Background terminal bt-1 \"sleep 0.5; echo done\" exited (exit 0)"), "{after_wait}");
+}
+
+#[test]
+fn a_wait_that_times_out_sends_the_output_so_far_as_a_progress_update() {
+    // Not `sleep 30`, which the Bash guard refuses as a blind sleep.
+    let (last, answer, agent) = run_async_bash("async-progress", "claude-async", "echo compiling; tail -f /dev/null", json!({"timeout_seconds": 1}));
+    agent.terminals.lock().unwrap().kill_all();
+
+    assert_eq!(answer, Ok("ok".into()));
+    let after_wait = &last[2];
+    assert_eq!(after_wait[0]["content"], "A result arrived.", "{after_wait}");
+    assert_eq!(
+        after_wait[1],
+        json!({"type": "tool_result", "tool_use_id": "toolu_bash", "content": "bt-1 is still running. Its output since the last report:\n\ncompiling", "status": "running", "cache_control": {"type": "ephemeral"}})
+    );
+}
+
+#[test]
+fn haiku_5_5_gets_a_late_result_in_a_message_without_the_users_text() {
+    let home = std::env::temp_dir().join(format!("agent-haiku-late-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), false, &home, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    agent.model = "claude-haiku-5-5".into();
+    agent.terminals.lock().unwrap().start(&json!({"command": "exit 0"}), &home, Some("toolu_bash"), &agent.follow_ups).unwrap();
+    while agent.follow_ups.lock().unwrap().is_empty() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    agent.steering.lock().unwrap().push(("how far?".into(), Vec::new()));
+
+    let first = agent.take_queued(&mut |_| {});
+    let second = agent.take_queued(&mut |_| {});
+    std::fs::remove_dir_all(&home).ok();
+
+    assert_eq!((first.len(), &first[0]["tool_use_id"]), (1, &json!("toolu_bash")));
+    assert_eq!(second, [json!({"type": "text", "text": "how far?"})]);
+}
+
+#[test]
+fn late_results_settle_into_one_message_per_run_of_user_messages() {
+    let call = |id: &str| json!({"role": "assistant", "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {}}]});
+    let result = |id: &str, extra: Value| {
+        let mut block = json!({"type": "tool_result", "tool_use_id": id, "content": format!("{id} out")});
+        block.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        block
+    };
+    let messages = vec![
+        call("a"),
+        json!({"role": "user", "content": [result("a", json!({"status": "running"}))]}),
+        // The reply here was empty and left out, so the final result replaces the running one.
+        json!({"role": "user", "content": [{"type": "text", "text": "typed"}, result("a", json!({})), result("gone", json!({}))]}),
+        assistant("seen"),
+        json!({"role": "user", "content": [result("a", json!({}))]}),
+    ];
+    let settled = settle_late_results(messages);
+    assert_eq!(settled[1]["content"], json!([result("a", json!({})), {"type": "text", "text": "typed"}, {"type": "text", "text": "gone out"}]));
+    assert_eq!(settled.len(), 3, "a result after the call's final one goes, and so does the message it leaves empty");
+}
+
+#[test]
+fn a_call_still_running_in_the_history_without_its_terminal_ends_as_failed() {
+    let home = std::env::temp_dir().join(format!("agent-lost-call-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), false, &home, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    let messages = vec![
+        user("go"),
+        json!({"role": "assistant", "content": [{"type": "tool_use", "id": "done", "name": "Bash", "input": {}}, {"type": "tool_use", "id": "lost", "name": "Bash", "input": {}}]}),
+        json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "done", "content": "x", "status": "running"}, {"type": "tool_result", "tool_use_id": "lost", "content": "x", "status": "running"}]}),
+        assistant("waiting"),
+        json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "done", "content": "exit 0"}]}),
+    ];
+    agent.load(Saved { history: History { messages, ..History::default() }, ..Saved::default() });
+    assert_eq!(open_calls(&agent.history.messages), ["lost"]);
+
+    agent.end_lost_calls().unwrap();
+    std::fs::remove_dir_all(&home).ok();
+
+    assert!(open_calls(&agent.history.messages).is_empty());
+    let ended = &agent.history.messages.last().unwrap()["content"][0];
+    assert_eq!((&ended["tool_use_id"], &ended["status"]), (&json!("lost"), &json!("failed")));
+}

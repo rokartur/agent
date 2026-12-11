@@ -220,6 +220,8 @@ pub struct Agent {
     pub steering: Steering,
     /// Blocks the running call returns after its text: AskUserQuestion's pasted images, or Video's frames and the speech between them.
     result_blocks: Vec<Value>,
+    /// Late results of async calls that finished while idle, sent ahead of the next prompt.
+    late_results: Vec<Value>,
     /// Files the tool calls of the prompt in progress edited, for the edit hooks at its end.
     edited: Vec<PathBuf>,
     /// The `code_mode` setting: the Code tool is offered.
@@ -479,6 +481,7 @@ impl Agent {
             abort: Arc::default(),
             steering: Arc::new(Mutex::new(Vec::new())),
             result_blocks: Vec::new(),
+            late_results: Vec::new(),
             edited: Vec::new(),
             code_mode: settings.code_mode,
             in_script: false,
@@ -594,7 +597,9 @@ impl Agent {
         if self.interactive && self.history.messages.is_empty() && self.title.is_empty() {
             self.start_naming(text);
         }
-        let mut content: Vec<Value> = self.shell_context.drain(..).map(|text| json!({"type": "text", "text": text})).collect();
+        self.end_lost_calls()?;
+        let mut content = std::mem::take(&mut self.late_results);
+        content.extend(self.shell_context.drain(..).map(|text| json!({"type": "text", "text": text})));
         let mut todos = self.todos.lock().unwrap();
         let todo_notes = std::mem::take(&mut todos.user_notes);
         let todo_entry = todos.entry();
@@ -604,7 +609,10 @@ impl Agent {
             content.push(json!({"type": "text", "text": todo_notes.join("\n")}));
         }
         content.append(&mut self.images);
-        content.push(json!({"type": "text", "text": text}));
+        // A turn that only hands the model late results has no text of its own.
+        if !text.is_empty() {
+            content.push(json!({"type": "text", "text": text}));
+        }
         self.push(json!({"role": "user", "content": content}))?;
         let turns_before = self.turns;
         let result = self.run_turns(emit);
@@ -634,6 +642,25 @@ impl Agent {
             return Ok(());
         }
         self.push(json!({"role": "user", "content": results}))
+    }
+
+    /// Ends each async call no terminal will report on, as one that ran when the agent quit: the model would wait for it forever.
+    fn end_lost_calls(&mut self) -> Result<(), String> {
+        let mut lost = Vec::new();
+        for id in open_calls(&self.history.messages) {
+            // Status before the queue: a terminal queues its report before it reads as exited.
+            let terminal = self.terminals.lock().unwrap().list.iter().find(|terminal| terminal.call.as_deref() == Some(id.as_str())).cloned();
+            let running = terminal.as_ref().is_some_and(|terminal| terminal.status() == bg::Status::Running);
+            let queued = terminal.is_some_and(|terminal| self.follow_ups.lock().unwrap().iter().any(|follow_up| follow_up.source == terminal.id));
+            if !running && !queued && !self.late_results.iter().any(|result| result["tool_use_id"] == id.as_str()) {
+                let text = "This tool call was stopped before it finished. Its outcome is unknown.";
+                lost.push(json!({"type": "tool_result", "tool_use_id": id, "content": text, "status": "failed"}));
+            }
+        }
+        if lost.is_empty() {
+            return Ok(());
+        }
+        self.push(json!({"role": "user", "content": lost}))
     }
 
     /// The prompt as the plugins let it through. A block on the session's account moves the session to the next
@@ -781,12 +808,23 @@ impl Agent {
                 self.session.append(&json!({"type": "bad_tool_input", "id": bad.id, "error": bad.error, "raw": bad.raw}))?;
             }
             let mut results = Vec::new();
+            let alone = calls.len() == 1;
             for call in calls {
                 let id = call["id"].as_str().unwrap_or_default();
                 let name = call["name"].as_str().unwrap_or_default();
+                if name == "wait" {
+                    results.extend(self.answer_wait(id, &call["input"], alone, emit)?);
+                    continue;
+                }
                 let bad_input = reply.bad_tool_inputs.iter().find(|bad| bad.id == id).map(|bad| bad.error.as_str());
                 let (content, _, is_error) = self.run_call(id, name, &call["input"], bad_input, emit)?;
-                results.push(json!({"type": "tool_result", "tool_use_id": id, "content": content, "is_error": is_error}));
+                // The API refuses `is_error` beside `status`, even when false.
+                let running = !is_error && self.terminals.lock().unwrap().list.iter().any(|terminal| terminal.call.as_deref() == Some(id));
+                results.push(if running {
+                    json!({"type": "tool_result", "tool_use_id": id, "content": content, "status": "running"})
+                } else {
+                    json!({"type": "tool_result", "tool_use_id": id, "content": content, "is_error": is_error})
+                });
             }
             // An aborted turn leaves steering queued, so the idle TUI sends it as the next turn.
             let stopped = self.abort.load(Ordering::Relaxed);
@@ -803,20 +841,31 @@ impl Agent {
 
     /// Steering and finished background work, taken after each tool batch and at turn end.
     fn take_queued(&mut self, emit: &mut dyn FnMut(Event)) -> Vec<Value> {
-        let steering = std::mem::take(&mut *self.steering.lock().unwrap());
         let follow_ups = std::mem::take(&mut *self.follow_ups.lock().unwrap());
         let mut blocks = Vec::new();
+        // A terminal's exit report is the late result of the Bash call that started it; results go before any text.
+        let mut late_results = Vec::new();
+        for FollowUp { source, text } in follow_ups {
+            let call = self.terminals.lock().unwrap().find(&source).ok().and_then(|terminal| terminal.call.clone());
+            match call {
+                Some(call) => late_results.push(json!({"type": "tool_result", "tool_use_id": call, "content": text})),
+                None => blocks.push(json!({"type": "text", "text": text})),
+            }
+            emit(Event::FollowUp { source, text });
+        }
+        // Haiku 5.5 disregards a late result more often beside the user's text, so that text waits for the next reply.
+        let hold_typed = !late_results.is_empty() && self.model.contains("haiku-5-5");
+        let steering = if hold_typed { Vec::new() } else { std::mem::take(&mut *self.steering.lock().unwrap()) };
+        let mut typed = Vec::new();
         for (text, images) in steering {
             emit(Event::Steered(text.clone()));
             // A null holds the place of an image whose tag was deleted.
-            blocks.extend(images.into_iter().filter(|image| !image.is_null()));
-            blocks.push(json!({"type": "text", "text": text}));
+            typed.extend(images.into_iter().filter(|image| !image.is_null()));
+            typed.push(json!({"type": "text", "text": text}));
         }
-        for FollowUp { source, text } in follow_ups {
-            blocks.push(json!({"type": "text", "text": text}));
-            emit(Event::FollowUp { source, text });
-        }
-        blocks
+        late_results.extend(typed);
+        late_results.extend(blocks);
+        late_results
     }
 
     /// Work whose result has yet to reach the model. Follow-ups are read last: a run queues its own while it flips to done.
@@ -829,16 +878,21 @@ impl Agent {
     /// Starts a turn from queued follow-ups while idle; Ok("") when another turn already took them.
     pub fn run_follow_ups(&mut self, emit: &mut dyn FnMut(Event)) -> Result<String, String> {
         let mut texts = Vec::new();
+        let mut reports = Vec::new();
         for block in self.take_queued(emit) {
-            match block["text"].as_str() {
-                Some(text) => texts.push(text.to_string()),
-                None => self.images.push(block),
+            if block["type"] == "tool_result" {
+                reports.push(block["content"].as_str().unwrap_or_default().to_string());
+                self.late_results.push(block);
+            } else if let Some(text) = block["text"].as_str() {
+                texts.push(text.to_string());
+            } else {
+                self.images.push(block);
             }
         }
-        if texts.is_empty() {
+        if texts.is_empty() && reports.is_empty() {
             return Ok(String::new());
         }
-        self.follow_up = Some(texts.join("\n\n"));
+        self.follow_up = Some([reports, texts.clone()].concat().join("\n\n"));
         let result = self.pursue(&texts.join("\n\n"), emit);
         self.follow_up = None;
         result
@@ -951,6 +1005,10 @@ impl Agent {
         if let Some(only) = &self.only_tools {
             list.retain(|tool| only.iter().any(|name| tool["name"] == name.as_str()));
         }
+        // Every request of an async-tools model carries it: one with a running or late result is a 400 without it.
+        if self.client.async_tools(&self.model) {
+            list.push(api::wait_tool());
+        }
         (system, tools)
     }
 
@@ -983,7 +1041,7 @@ impl Agent {
     }
 
     fn provider_view(&self) -> Vec<Value> {
-        answer_missing_results(self.compacted())
+        settle_late_results(answer_missing_results(self.compacted()))
     }
 
     pub fn summary(&self, answer: &str) -> Value {
@@ -1038,6 +1096,67 @@ fn answer_missing_results(mut messages: Vec<Value>) -> Vec<Value> {
         content.splice(0..0, missing);
     }
     messages
+}
+
+/// An async call (`status: "running"`) takes more results in later user messages, and the API merges consecutive
+/// user messages. So each run of them becomes one message with its results first, where a call's newer result
+/// replaces an older one (the reply between was empty and left out), a result after the call's final one goes, and
+/// a result whose call a compaction cut away becomes text.
+fn settle_late_results(messages: Vec<Value>) -> Vec<Value> {
+    let mut settled: Vec<Value> = Vec::new();
+    let mut calls = HashSet::new();
+    let mut ended = HashSet::new();
+    for message in messages {
+        if message["role"] != "user" {
+            calls.extend(message["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "tool_use").filter_map(|block| block["id"].as_str().map(String::from)));
+            settled.push(message);
+            continue;
+        }
+        let blocks = match &message["content"] {
+            Value::String(text) => vec![json!({"type": "text", "text": text})],
+            content => content.as_array().cloned().unwrap_or_default(),
+        };
+        if settled.last().is_none_or(|last| last["role"] != "user") {
+            settled.push(json!({"role": "user", "content": []}));
+        }
+        let content = settled.last_mut().and_then(|last| last["content"].as_array_mut()).expect("the run's message was just pushed");
+        for block in blocks {
+            let id = block["tool_use_id"].as_str().unwrap_or_default().to_string();
+            if block["type"] != "tool_result" {
+                content.push(block);
+            } else if !calls.contains(&id) {
+                content.extend(api::result_blocks(&block["content"]));
+            } else if ended.contains(&id) {
+                continue;
+            } else {
+                if block["status"] != "running" {
+                    ended.insert(id.clone());
+                }
+                let results = content.iter().take_while(|block| block["type"] == "tool_result").count();
+                match content[..results].iter().position(|result| result["tool_use_id"] == id.as_str()) {
+                    Some(older) => content[older] = block,
+                    None => content.insert(results, block),
+                }
+            }
+        }
+    }
+    // The API rejects an empty message.
+    settled.retain(|message| message["content"].as_array().is_none_or(|content| !content.is_empty()));
+    settled
+}
+
+/// The async calls whose latest result says they still run.
+fn open_calls(messages: &[Value]) -> Vec<String> {
+    let mut open = Vec::new();
+    let user_blocks = messages.iter().filter(|message| message["role"] == "user").flat_map(|message| message["content"].as_array().into_iter().flatten());
+    for result in user_blocks.filter(|block| block["type"] == "tool_result") {
+        let id = result["tool_use_id"].as_str().unwrap_or_default().to_string();
+        open.retain(|open: &String| *open != id);
+        if result["status"] == "running" {
+            open.push(id);
+        }
+    }
+    open
 }
 
 /// An aborted stream can end inside a tool call or a thinking block; only finished text is valid history.

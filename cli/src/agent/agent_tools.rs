@@ -26,6 +26,50 @@ impl Agent {
         self.terminals.lock().unwrap().status_of(input, &self.follow_ups)
     }
 
+    /// The async-tools wait call, answered in the wording Anthropic recommends. It holds only when it is the reply's
+    /// one call: one message answers every call, so holding would delay the other results.
+    /// A held wait that times out also returns a progress update for each call whose terminal wrote output since.
+    pub(super) fn answer_wait(&mut self, id: &str, input: &Value, alone: bool, emit: &mut dyn FnMut(Event)) -> Result<Vec<Value>, String> {
+        let started = self.start_call(id, "wait", input, &[], emit);
+        let limit = Duration::from_secs(input["timeout_seconds"].as_u64().unwrap_or(u64::MAX)).min(bg::BLOCK_AT_MOST);
+        let running = || self.has_background_work() || self.terminals.lock().unwrap().running() > 0;
+        let typed = || !self.steering.lock().unwrap().is_empty();
+        let arrived = || !self.follow_ups.lock().unwrap().is_empty();
+        let mut aborted = false;
+        while alone && started.elapsed() < limit && running() && !typed() && !arrived() {
+            if self.abort.load(Ordering::Relaxed) {
+                aborted = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let mut progress = Vec::new();
+        if alone && !aborted && !arrived() && !typed() {
+            let terminals = self.terminals.lock().unwrap().list.clone();
+            for terminal in terminals.iter().filter(|terminal| terminal.status() == bg::Status::Running) {
+                if let (Some(call), Some(output)) = (&terminal.call, terminal.new_output()) {
+                    let text = format!("{} is still running. Its output since the last report:\n\n{output}", terminal.id);
+                    progress.push(json!({"type": "tool_result", "tool_use_id": call, "content": text, "status": "running"}));
+                }
+            }
+        }
+        let mut text = if aborted {
+            ABORTED.to_string()
+        } else if arrived() || !progress.is_empty() {
+            "A result arrived.".to_string()
+        } else if !running() {
+            "No call is running.".to_string()
+        } else {
+            format!("No news. The wait ended after {} seconds.", started.elapsed().as_secs())
+        };
+        if !aborted && typed() && running() {
+            text.push_str(" If a message from the user follows that you have not answered and it needs a tool call, make that call now. Otherwise write your reply in a response with no call, even if you can only say that the work is still running. Do not call wait in that response.");
+        }
+        self.end_call(id, "wait", started, &text, aborted, emit)?;
+        progress.insert(0, json!({"type": "tool_result", "tool_use_id": id, "content": text, "is_error": aborted}));
+        Ok(progress)
+    }
+
     /// TaskStop: `sa-N` stops a subagent, `wf-N` a workflow, `bt-N` a background terminal, anything else a session this one started.
     pub(super) fn task_stop(&self, input: &Value) -> Result<String, String> {
         let id = input["task_id"].as_str().filter(|id| !id.is_empty()).ok_or("TaskStop needs `task_id`.")?;
