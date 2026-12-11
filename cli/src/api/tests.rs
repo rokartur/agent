@@ -371,6 +371,47 @@ fn mock_provider(replies: &[(u16, &str)]) -> (String, std::sync::mpsc::Receiver<
     (base, received)
 }
 
+#[test]
+fn a_claude_subscription_takes_its_usage_from_the_reply_headers_without_polling() {
+    use std::io::{BufRead, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (seen, request_lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (mut request_line, mut header, mut length) = (String::new(), String::new(), 0);
+            reader.read_line(&mut request_line).unwrap();
+            while reader.read_line(&mut header).unwrap() > 2 {
+                if let Some(value) = header.to_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                header.clear();
+            }
+            std::io::Read::read_exact(&mut reader, &mut vec![0; length]).unwrap();
+            let _ = seen.send(request_line);
+            let headers = "anthropic-ratelimit-unified-5h-utilization: 0.26\r\nanthropic-ratelimit-unified-7d-utilization: 0.91\r\n";
+            write!(stream, "HTTP/1.1 200 X\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n{PONG}", PONG.len()).unwrap();
+        }
+    });
+    let home = std::env::temp_dir().join(format!("agent-usage-headers-{}", std::process::id()));
+    let mut client = Client::new(&home).unwrap();
+    client.anthropic_base = base;
+    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None };
+    client.reload(vec![Account { provider: "anthropic".into(), name: "max".into(), secret: Secret::OAuth(tokens) }]);
+    *client.catalog.write().unwrap() = vec![Model { provider: "anthropic".into(), id: "claude".into(), ..Model::default() }].into();
+
+    client.send(&plain_request("claude", "Be brief.", "ping", 10), &AtomicBool::new(false), &mut |_| {}).unwrap();
+    std::fs::remove_dir_all(&home).ok();
+
+    let usage = client.account_usage("anthropic", "max").unwrap();
+    assert_eq!((usage.five_hour, usage.seven_day), (Some(26.0), 91.0));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let lines: Vec<String> = request_lines.try_iter().collect();
+    assert!(lines.iter().all(|line| line.starts_with("POST /v1/messages")), "{lines:?}");
+}
+
 const PONG: &str = concat!("data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"usage\":{}}}\n\n", "data: {\"type\":\"message_stop\"}\n\n");
 
 #[test]

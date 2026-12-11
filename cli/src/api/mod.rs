@@ -424,7 +424,10 @@ impl Client {
         if accounts.is_empty() {
             return Err(format!("No {provider} account has access to {}.", model.id));
         }
-        self.refresh_usage(&accounts);
+        // Claude replies carry their windows; polling here from every running agent kept the usage endpoint at 429.
+        if provider != "anthropic" {
+            self.refresh_usage(&accounts);
+        }
         let mut state = self.state.lock().unwrap();
         let now = Instant::now();
         let candidates: Vec<Candidate> =
@@ -494,7 +497,9 @@ impl Client {
                     Ok(_) => state.usage_errors.remove(&key(&account)),
                     Err(error) => state.usage_errors.insert(key(&account), error.clone()),
                 };
-                state.usage.insert(key(&account), (Instant::now(), fetched.ok()));
+                // A failed fetch, like the usage endpoint's 429, keeps the windows a reply or an earlier fetch gave.
+                let kept = state.usage.get(&key(&account)).and_then(|(_, usage)| usage.clone());
+                state.usage.insert(key(&account), (Instant::now(), fetched.ok().or(kept)));
             });
         }
     }
@@ -757,6 +762,14 @@ impl Client {
         let sent = if gzip { call.header("content-encoding", "gzip").send(gzipped(body.to_string().as_bytes())) } else { call.send(body.to_string()) };
         let response = sent.map_err(|e| ApiError::retryable(format!("Request failed: {e}.{hint}")))?;
         let status = response.status().as_u16();
+        if account.provider == "anthropic"
+            && account.is_oauth()
+            && let Some(usage) = accounts::parse_claude_headers(response.headers())
+        {
+            let mut state = self.state.lock().unwrap();
+            state.usage.insert(key(account), (Instant::now(), Some(usage)));
+            state.usage_errors.remove(&key(account));
+        }
         let mut reader = watched_body(response.into_body().into_reader(), abort, STREAM_IDLE);
         if status != 200 {
             let mut text = String::new();
@@ -941,8 +954,12 @@ impl Client {
         if !account.is_oauth() {
             return Ok(pinged);
         }
-        let base = self.usage_base(&account.provider);
-        let usage = match accounts::fetch_usage(&account, base) {
+        let from_ping = if account.provider == "anthropic" { self.account_usage(&account.provider, &account.name) } else { None };
+        let fetched = match from_ping {
+            Some(usage) => Ok(usage),
+            None => accounts::fetch_usage(&account, self.usage_base(&account.provider)),
+        };
+        let usage = match fetched {
             Ok(usage) => match usage.five_hour {
                 Some(five_hour) => format!("5h {five_hour:.0}%, 7d {:.0}%", usage.seven_day),
                 None => format!("7d {:.0}%", usage.seven_day),

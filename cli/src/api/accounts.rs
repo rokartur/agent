@@ -160,7 +160,26 @@ impl Usage {
 
 /// `GET /api/oauth/usage`: `five_hour`, `seven_day` and `seven_day_sonnet` with `utilization` in percent and ISO `resets_at`.
 fn parse_claude_usage(data: &Value) -> Option<Usage> {
-    let window = |key: &str| (data[key]["utilization"].as_f64(), data[key]["resets_at"].as_str().and_then(iso_ms));
+    claude_usage(|key| (data[key]["utilization"].as_f64(), data[key]["resets_at"].as_str().and_then(iso_ms)))
+}
+
+/// Every Messages reply on a subscription carries `anthropic-ratelimit-unified-{5h,7d}-utilization` (a 0-1 fraction)
+/// and `-reset` (unix seconds), so the account in use needs no `/api/oauth/usage` poll, which allows a few calls per token.
+pub fn parse_claude_headers(headers: &ureq::http::HeaderMap) -> Option<Usage> {
+    let header = |name: String| headers.get(name)?.to_str().ok()?.parse::<f64>().ok();
+    claude_usage(|key| {
+        let window = match key {
+            "five_hour" => "5h",
+            "seven_day" => "7d",
+            _ => return (None, None),
+        };
+        let used = header(format!("anthropic-ratelimit-unified-{window}-utilization")).map(|fraction| fraction * 100.0);
+        (used, header(format!("anthropic-ratelimit-unified-{window}-reset")).map(|secs| secs as u64 * 1000))
+    })
+}
+
+/// `window` gives the percent used and the reset in unix milliseconds of `five_hour`, `seven_day` or `seven_day_sonnet`.
+fn claude_usage(window: impl Fn(&str) -> (Option<f64>, Option<u64>)) -> Option<Usage> {
     let ((five_hour, five_reset), (seven_day, seven_reset)) = (window("five_hour"), window("seven_day"));
     if five_hour.is_none() && seven_day.is_none() {
         return None;
@@ -360,6 +379,22 @@ mod tests {
             })
         );
         assert_eq!(parse_codex_usage(&json!({"plan_type": "free"})), None);
+    }
+
+    #[test]
+    fn claude_reply_headers_read_as_windows() {
+        let mut headers = ureq::http::HeaderMap::new();
+        // What a real subscription's /v1/messages reply carried: no 5h header at all.
+        for (name, value) in [("anthropic-ratelimit-unified-7d-utilization", "0.91"), ("anthropic-ratelimit-unified-7d-reset", "1797249600"), ("anthropic-ratelimit-unified-status", "allowed_warning")]
+        {
+            headers.insert(name, value.parse().unwrap());
+        }
+        let windows = vec![Window { title: "Current week (all models)", used: 91.0, resets_at: Some(1_797_249_600_000) }];
+        assert_eq!(parse_claude_headers(&headers), Some(Usage { five_hour: None, seven_day: 91.0, resets_at: Some(1_797_249_600_000), windows }));
+
+        headers.insert("anthropic-ratelimit-unified-5h-utilization", "0.26".parse().unwrap());
+        assert_eq!(parse_claude_headers(&headers).unwrap().five_hour, Some(26.0));
+        assert_eq!(parse_claude_headers(&ureq::http::HeaderMap::new()), None);
     }
 
     #[test]
