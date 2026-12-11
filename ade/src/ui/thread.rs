@@ -104,6 +104,8 @@ pub struct ThreadView {
     missing: bool,
     /// Text selected in a reply row, which the selection toolbar under it quotes, forks or takes to a side chat.
     selection: Option<(usize, String)>,
+    /// The pid of the `say` process reading a row aloud.
+    reading: Option<u32>,
     pub focus: FocusHandle,
     _appended: Subscription,
     _setup_output: Subscription,
@@ -271,6 +273,7 @@ impl ThreadView {
             config: Vec::new(),
             cost: None,
             lightbox: None,
+            reading: None,
             tool_calls,
             find: None,
             missing,
@@ -1379,10 +1382,48 @@ impl ThreadView {
             });
             chips.push(stoppable(("timer-chip", j).into(), format!("Schedule: {name}"), format!("schedule {name}"), stop));
         }
+        if self.reading.is_some() {
+            chips.push(stoppable("read-aloud".into(), "Reading aloud".into(), "reading aloud".into(), cx.listener(|this, _, _, cx| this.stop_reading(cx))));
+        }
         if chips.is_empty() {
             return None;
         }
         Some(h_flex().absolute().bottom_2().left_0().right_0().justify_center().gap_1().flex_wrap().children(chips))
+    }
+
+    /// Reads row `ix` aloud in the system voice through `say`, after stopping any row being read.
+    fn read_aloud(&mut self, ix: usize, cx: &mut Context<ThreadView>) {
+        self.stop_reading(cx);
+        let mut child = match std::process::Command::new(SAY).stdin(std::process::Stdio::piped()).spawn() {
+            Ok(child) => child,
+            Err(error) => return eprintln!("ade: cannot start {SAY}: {error}"),
+        };
+        let (pid, text) = (child.id(), self.row_text(ix));
+        self.reading = Some(pid);
+        let finished = cx.background_spawn(async move {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = std::io::Write::write_all(&mut stdin, text.as_bytes());
+            }
+            let _ = child.wait();
+        });
+        cx.spawn(async move |this, cx| {
+            finished.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.reading == Some(pid) {
+                    this.reading = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn stop_reading(&mut self, cx: &mut Context<ThreadView>) {
+        let Some(pid) = self.reading.take() else { return };
+        // SAFETY: a plain signal to the child this view started; its pid is cleared right after the child is reaped.
+        unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+        cx.notify();
     }
 
     /// A subagent's timeline: its title, then each call it made with its detail, read only.
@@ -1474,7 +1515,10 @@ impl Render for ThreadView {
     }
 }
 
-/// Copy for every row; a prompt can also go back into the composer.
+/// Reads stdin aloud; tests read it with `cat` instead, which is silent and ends as soon as the text is in.
+const SAY: &str = if cfg!(test) { "cat" } else { "say" };
+
+/// Copy for every row; a reply can be read aloud and a prompt can go back into the composer.
 fn row_menu(menu: PopupMenu, view: WeakEntity<ThreadView>, ix: usize, cx: &App) -> PopupMenu {
     let prompt = view.upgrade().is_some_and(|view| matches!(view.read(cx).rows.get(ix), Some(Row::User { .. })));
     let copy = view.clone();
@@ -1494,6 +1538,13 @@ fn row_menu(menu: PopupMenu, view: WeakEntity<ThreadView>, ix: usize, cx: &App) 
         .item(emit("Fork from here", ThreadEvent::Fork { turns, summary: false, quote: None }))
         .item(emit("Fork from here with a summary", ThreadEvent::Fork { turns, summary: true, quote: None }))
         .item(emit("Open a side chat from here", ThreadEvent::SideChat { turns, quote: None }));
+    let text = view.upgrade().is_some_and(|view| matches!(view.read(cx).rows.get(ix), Some(Row::Text { .. })));
+    let reader = view.clone();
+    let menu = menu.when(text, |menu| {
+        menu.item(PopupMenuItem::new("Read aloud").on_click(move |_, _, cx| {
+            let _ = reader.update(cx, |view, cx| view.read_aloud(ix, cx));
+        }))
+    });
     if !prompt {
         return menu;
     }
@@ -1988,6 +2039,39 @@ mod tests {
             assert_eq!(frames(&threads[0]), [("<p>chunk</p>".to_string(), true), ("<p>app</p>".to_string(), true)], "the update repeats the call's frame, shown once");
             assert!(frames(&threads[1]).is_empty());
         });
+    }
+
+    #[gpui_kit::test]
+    fn read_aloud_shows_a_stoppable_chip_until_the_reading_ends(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (store, meta) = session_of_2000_rows("read-aloud");
+        let mut view = None;
+        let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+            let session = cx.new(|cx| Session::open(store, meta, cx).unwrap());
+            let thread = cx.new(|cx| ThreadView::new(session, ToolCalls::All, window, cx));
+            view = Some(thread.clone());
+            gpui_kit::base::Root::new(thread, window, cx)
+        });
+        let view = view.unwrap();
+        let chip = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("read-aloud").is_some()
+            })
+            .unwrap()
+        };
+        view.update(cx, |view, cx| view.read_aloud(1998, cx));
+        assert!(chip(cx), "the chip shows while reading");
+        cx.run_until_parked();
+        assert!(!chip(cx), "the chip goes once the reading ends");
+        view.update(cx, |view, cx| view.read_aloud(1998, cx));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("stop-read-aloud", cx);
+        })
+        .unwrap();
+        assert!(!chip(cx), "stop removes the chip");
+        cx.run_until_parked();
     }
 
     #[gpui_kit::test]

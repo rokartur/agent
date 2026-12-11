@@ -21,7 +21,7 @@ use gpui_kit::component::questionnaire::{
 };
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
-use gpui_kit::component::speech::{SpeechButton, SpeechEvent, SpeechState};
+use gpui_kit::component::speech::{SpeechButton, SpeechEvent, SpeechState, SpeechWaveform};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -393,6 +393,38 @@ impl Composer {
             InputEvent::PressEnter { secondary: true, .. } => self.interrupt(window, cx),
             _ => {}
         }
+    }
+
+    #[cfg(test)]
+    fn use_speech(&mut self, speech: Entity<SpeechState>, window: &mut Window, cx: &mut Context<Composer>) {
+        self._subscriptions.push(cx.subscribe_in(&speech, window, Composer::on_speech));
+        self.speech = speech;
+    }
+
+    /// The pill beside the mic while dictating: the level meter and the words heard so far. Absent otherwise, so the
+    /// meter draws no frames.
+    fn render_dictation(&self, cx: &mut Context<Composer>) -> Option<impl IntoElement + use<>> {
+        let speech = self.speech.read(cx);
+        if !speech.status().is_active() {
+            return None;
+        }
+        let theme = cx.theme();
+        Some(
+            h_flex()
+                .id("dictation")
+                .test_support()
+                .h(CONTROL_SMALL)
+                .max_w(px(320.))
+                .gap_2()
+                .px_3()
+                .rounded_full()
+                .border_1()
+                .border_color(theme.border)
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(SpeechWaveform::new(&self.speech).w(px(48.)).small())
+                .child(div().min_w_0().truncate().child(speech.transcript())),
+        )
     }
 
     fn on_speech(&mut self, _: &Entity<SpeechState>, event: &SpeechEvent, window: &mut Window, cx: &mut Context<Composer>) {
@@ -1168,6 +1200,7 @@ impl Render for Composer {
             .child(self.render_attach(cx))
             .child(div().flex_1())
             .when(!narrow, |this| this.child(inside))
+            .children(self.render_dictation(cx))
             .child(SpeechButton::new(&self.speech).rounded_full().size(CONTROL_SMALL))
             .child(send_menu)
             .child(action);
@@ -1682,6 +1715,67 @@ pub(crate) mod gui_tests {
         }
         assert!(!written.contains("hunter2"), "the secret is in the log");
         assert!(written.contains(crate::event::SECRET), "the placeholder is not in the log");
+    }
+
+    #[gpui_kit::test]
+    fn dictation_shows_its_pill_while_recording_and_fills_the_draft(cx: &mut TestAppContext) {
+        use gpui_kit::App;
+        use gpui_kit::component::speech::{AudioFormat, AudioInput, AudioSink, RecognitionSession, SpeechError, SpeechRecognizer, SpeechSink, SpeechState};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        #[derive(Clone, Default)]
+        struct Fake(Rc<RefCell<(Option<SpeechSink>, Option<AudioSink>)>>);
+        struct Session;
+        impl RecognitionSession for Session {
+            fn push_audio(&mut self, _: &[i16], _: &mut App) {}
+            fn finish(&mut self, _: &mut App) {}
+        }
+        impl SpeechRecognizer for Fake {
+            fn start(&self, sink: SpeechSink, _: &mut App) -> Result<Box<dyn RecognitionSession>, SpeechError> {
+                self.0.borrow_mut().0 = Some(sink);
+                Ok(Box::new(Session))
+            }
+        }
+        impl AudioInput for Fake {
+            fn start(&self, _: AudioFormat, sink: AudioSink, _: &mut App) -> Result<gpui_kit::Subscription, SpeechError> {
+                self.0.borrow_mut().1 = Some(sink);
+                Ok(gpui_kit::Subscription::new(|| {}))
+            }
+        }
+
+        let (window, composer, _) = open(cx, "dictation", 900., Vec::new());
+        let fake = Fake::default();
+        cx.update_window(window, |_, window, cx| {
+            let speech = cx.new(|cx| SpeechState::new(cx).recognizer(fake.clone()).input(fake.clone()));
+            composer.update(cx, |composer, cx| composer.use_speech(speech.clone(), window, cx));
+            speech.update(cx, |speech, cx| speech.start(cx));
+        })
+        .unwrap();
+        cx.update(|cx| {
+            let (sink, audio) = fake.0.borrow().clone();
+            sink.clone().unwrap().ready(cx);
+            audio.unwrap().push(vec![i16::MAX / 2; 2_560], cx);
+            sink.unwrap().hypothesis("fix the build", cx);
+        });
+        cx.run_until_parked();
+        let pill = |cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("dictation").is_some()
+            })
+            .unwrap()
+        };
+        assert!(pill(cx), "the pill shows while recording");
+        cx.update(|cx| composer.update(cx, |composer, cx| composer.speech.update(cx, |speech, cx| speech.stop(cx))));
+        cx.update(|cx| {
+            let sink = fake.0.borrow().0.clone().unwrap();
+            sink.phrase("fix the build", cx);
+            sink.finish(cx);
+        });
+        cx.run_until_parked();
+        assert!(!pill(cx), "no pill, so no meter frames, once dictation ends");
+        assert_eq!(cx.update(|cx| composer.read(cx).input.read(cx).value().to_string()), "fix the build ");
     }
 
     #[gpui_kit::test]
