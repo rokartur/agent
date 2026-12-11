@@ -6,10 +6,10 @@ use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{IconName, h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::ui::arc::{self, Variant};
 use crate::ui::dock::{self, LANE};
 use crate::ui::surface::Surface;
 use crate::ui::term::Terminals;
+use crate::ui::{self, Variant};
 
 pub struct Lane {
     pub surface: Entity<Surface>,
@@ -77,7 +77,7 @@ impl Panel for Lane {
             .test_support()
             .gap_1()
             .child(div().max_w(px(240.)).truncate().child(self.title.clone()))
-            .child(arc::icon_button(SharedString::from(format!("close-lane-{id}")), Variant::Ghost, IconName::Close, "Close lane").on_click(move |_, window, cx| {
+            .child(ui::icon_button(SharedString::from(format!("close-lane-{id}")), Variant::Ghost, IconName::Close, "Close lane").on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 if let (Some(dock), Some(lane)) = (dock.upgrade(), lane.upgrade()) {
                     dock.update(cx, |dock, cx| dock.remove_panel(lane, window, cx));

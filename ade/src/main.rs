@@ -29,13 +29,13 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::{Disableable as _, Placement, ResizeHandleRenderer, ResizeHandleState, Transition, transition};
 use gpui_kit::component::dock::{DockArea, DockEvent, DockPlacement, PanelId};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::popover::Popover;
 
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, TitleBar, WindowExt as _, h_flex, h_resizable, resizable_panel, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, TitleBar, WindowExt as _, h_flex, h_resizable, resizable_panel, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -45,7 +45,6 @@ use crate::event::{Event, Record};
 use crate::session::{Appended, Attention, Session, Status};
 use crate::store::{SessionMeta, Store, ToolCalls};
 use crate::ui::activity::{ActivityEvent, ActivityPage};
-use crate::ui::arc::{self, BAR, CONTROL, SIDEBAR_WIDTH, TEXT, Variant};
 use crate::ui::browser::Browser;
 use crate::ui::composer::{Composer, ComposerEvent};
 use crate::ui::diff::{DiffPane, DiffPaneEvent};
@@ -60,8 +59,11 @@ use crate::ui::surface::Surface;
 use crate::ui::term::{FloatTerminal, NewTerminal, RunScript, TerminalView, Terminals, ToggleTerminal};
 use crate::ui::thread::{FindInThread, OpenDiff, ThreadEvent, ThreadView};
 use crate::ui::workspace::WorkspacePickers;
+use crate::ui::{BAR, CONTROL, SIDEBAR_WIDTH, TEXT, Variant};
 
 const BENCH_FRAMES: usize = 500;
+// @rokartur/ui's sidebar buttons are 32 px, so the footer's seven fit the 256 px sidebar.
+const SIDEBAR_BUTTON: Pixels = px(32.);
 // About three screens of thread text, so the frame bench lays out more than empty panes.
 const BENCH_ROWS: usize = 200;
 /// The M2 bench: this many fake agents, each streaming this many chunks at 200 a second.
@@ -1628,7 +1630,7 @@ impl Ade {
         let settings = self.settings.clone();
         let project = self.session.read(cx).meta.project().to_string();
         let skills: Vec<String> = self.session.read(cx).commands.iter().filter_map(|command| command.name.strip_prefix("skill:").map(String::from)).collect();
-        arc::icon_button("settings", Variant::Ghost, IconName::Settings, "Settings").dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, window, cx| {
+        ui::icon_button("settings", Variant::Ghost, IconName::Settings, "Settings").size(SIDEBAR_BUTTON).dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, window, cx| {
             let item = |label: &str, checked: bool, change: Box<dyn Fn(&mut store::Settings)>| {
                 let ade = ade.clone();
                 PopupMenuItem::new(label.to_string()).checked(checked).on_click(move |_, _, cx| {
@@ -1701,8 +1703,13 @@ impl Ade {
     /// from its session, with Mark all read and the way to the activity page.
     fn bell(&self, cx: &mut Context<Ade>) -> impl IntoElement + use<> {
         let trigger = match self.badge {
-            0 => arc::icon_button("bell", Variant::Ghost, IconName::Bell, "Notifications"),
-            count => arc::button("bell", Variant::Ghost, count.to_string()).icon(IconName::Bell).accessibility_label(format!("Notifications, {count} waiting")).tooltip("Notifications"),
+            0 => ui::icon_button("bell", Variant::Ghost, IconName::Bell, "Notifications").size(SIDEBAR_BUTTON),
+            count => ui::button("bell", Variant::Ghost, count.to_string())
+                .h(SIDEBAR_BUTTON)
+                .px_1p5()
+                .icon(IconName::Bell)
+                .accessibility_label(format!("Notifications, {count} waiting"))
+                .tooltip("Notifications"),
         };
         let ade = cx.entity().downgrade();
         Popover::new("bell-popover").anchor(Anchor::BottomLeft).trigger(trigger).content(move |_, _, cx| {
@@ -1737,12 +1744,12 @@ impl Ade {
             let footer = h_flex()
                 .gap_1()
                 .pt_1()
-                .child(arc::button("bell-mark-read", Variant::Ghost, "Mark all read").disabled(finished.is_empty()).on_click(move |_, window, cx| {
+                .child(ui::button("bell-mark-read", Variant::Ghost, "Mark all read").disabled(finished.is_empty()).on_click(move |_, window, cx| {
                     let _ = read_ade.update(cx, |ade, cx| ade.mark_read(&finished, cx));
                     let _ = read_popover.update(cx, |popover, cx| popover.dismiss(window, cx));
                 }))
                 .child(div().flex_1())
-                .child(arc::button("bell-show-activity", Variant::Ghost, "Show activity").tooltip_with_action("Show activity", &ShowActivity, None).on_click(move |_, window, cx| {
+                .child(ui::button("bell-show-activity", Variant::Ghost, "Show activity").tooltip_with_action("Show activity", &ShowActivity, None).on_click(move |_, window, cx| {
                     let _ = show_popover.update(cx, |popover, cx| popover.dismiss(window, cx));
                     let _ = show_ade.update(cx, |ade, cx| ade.open_activity(window, cx));
                 }));
@@ -1815,7 +1822,7 @@ impl Ade {
             let heading = if no_project { "What should we work on?".to_string() } else { format!("What should we build in {}?", self.project) };
             let subtitle = if no_project {
                 let (ade, store) = (cx.entity().downgrade(), self.store.clone());
-                arc::button("pick-project", Variant::Ghost, ui::projects::NO_PROJECT)
+                ui::button("pick-project", Variant::Ghost, ui::projects::NO_PROJECT)
                     .dropdown_menu(move |mut menu, _, _| {
                         for (name, path) in ui::projects::named(&store.borrow()) {
                             let ade = ade.clone();
@@ -1830,7 +1837,7 @@ impl Ade {
                     })
                     .into_any_element()
             } else {
-                arc::button("without-project", Variant::Ghost, "or start without a project")
+                ui::button("without-project", Variant::Ghost, "or start without a project")
                     .on_click(cx.listener(|this, _, window, cx| {
                         let command = this.session.read(cx).meta.command.clone();
                         this.new_scratch(command, window, cx);
@@ -1870,18 +1877,18 @@ impl Ade {
             .flex_none()
             .gap_0p5()
             .child(
-                arc::icon_button("toggle-sidebar", Variant::Ghost, IconName::PanelLeft, "Sessions")
+                ui::icon_button("toggle-sidebar", Variant::Ghost, IconName::PanelLeft, "Sessions")
                     .tooltip_with_action("Sessions", &ToggleSidebar, None)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
             )
             .child(
-                arc::icon_button("go-back", Variant::Ghost, IconName::ArrowLeft, "Back")
+                ui::icon_button("go-back", Variant::Ghost, IconName::ArrowLeft, "Back")
                     .tooltip_with_action("Back", &GoBack, None)
                     .disabled(self.placement.back.is_empty())
                     .on_click(cx.listener(|this, _, window, cx| this.go(true, window, cx))),
             )
             .child(
-                arc::icon_button("go-forward", Variant::Ghost, IconName::ArrowRight, "Forward")
+                ui::icon_button("go-forward", Variant::Ghost, IconName::ArrowRight, "Forward")
                     .tooltip_with_action("Forward", &GoForward, None)
                     .disabled(self.placement.forward.is_empty())
                     .on_click(cx.listener(|this, _, window, cx| this.go(false, window, cx))),
@@ -1896,12 +1903,12 @@ impl Ade {
         let theme = cx.theme();
         let first_run = self.welcome.is_some();
         let pr = self.pr.clone().map(|workspace::PullRequest { number, url, .. }| {
-            arc::button("pr", Variant::Ghost, format!("#{number}")).icon(IconName::Github).tooltip("Open the pull request").on_click(move |_, _, cx| cx.open_url(&url))
+            ui::button("pr", Variant::Ghost, format!("#{number}")).icon(IconName::Github).tooltip("Open the pull request").on_click(move |_, _, cx| cx.open_url(&url))
         });
         let ade = cx.entity().downgrade();
         let shown = self.settings.tool_calls;
         let tool_calls =
-            arc::icon_button("tool-calls", Variant::Ghost, if shown == ToolCalls::All { IconName::Eye } else { IconName::EyeOff }, "Tool calls in the thread").dropdown_menu(move |menu, _, _| {
+            ui::icon_button("tool-calls", Variant::Ghost, if shown == ToolCalls::All { IconName::Eye } else { IconName::EyeOff }, "Tool calls in the thread").dropdown_menu(move |menu, _, _| {
                 let mut menu = menu;
                 for (label, choice) in [("Show all", ToolCalls::All), ("Hide successful", ToolCalls::Failed), ("Hide all", ToolCalls::None), ("Zen: messages only", ToolCalls::Zen)] {
                     let ade = ade.clone();
@@ -1924,17 +1931,17 @@ impl Ade {
         let toggles = h_flex().flex_none().gap_0p5().when(!first_run, |this| {
             this.child(tool_calls)
                 .child(
-                    arc::icon_button("toggle-details", Variant::Ghost, IconName::Info, "Thread details")
+                    ui::icon_button("toggle-details", Variant::Ghost, IconName::Info, "Thread details")
                         .selected(self.settings.thread_details)
                         .on_click(cx.listener(|this, _, _, cx| this.show_details(!this.settings.thread_details, cx))),
                 )
                 .child(
-                    arc::icon_button("toggle-terminal", Variant::Ghost, IconName::SquareTerminal, "Terminal")
+                    ui::icon_button("toggle-terminal", Variant::Ghost, IconName::SquareTerminal, "Terminal")
                         .tooltip_with_action("Terminal", &ToggleTerminal, None)
                         .on_click(cx.listener(|this, _, window, cx| this.terminals.update(cx, |terminals, cx| terminals.toggle(window, cx)))),
                 )
                 .child(
-                    arc::icon_button("toggle-panel", Variant::Ghost, IconName::PanelRight, "Right panel")
+                    ui::icon_button("toggle-panel", Variant::Ghost, IconName::PanelRight, "Right panel")
                         .tooltip_with_action("Right panel", &TogglePanel, None)
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
                 )
@@ -1946,10 +1953,10 @@ impl Ade {
     /// instead of starting an edit.
     fn render_title(&self, cx: &mut Context<Ade>) -> AnyElement {
         if let Some((input, _)) = &self.renaming {
-            return Input::new(input).small().w(px(320.)).into_any_element();
+            return ui::input(input).w(px(320.)).into_any_element();
         }
         let ade = cx.entity().downgrade();
-        let menu = arc::button("title", Variant::Ghost, self.title.clone()).dropdown_menu(move |menu, _, _| {
+        let menu = ui::button("title", Variant::Ghost, self.title.clone()).dropdown_menu(move |menu, _, _| {
             let act = |label: &'static str, run: fn(&mut Ade, &mut Window, &mut Context<Ade>)| {
                 let ade = ade.clone();
                 PopupMenuItem::new(label).on_click(move |_, window, cx| {
@@ -1981,7 +1988,9 @@ impl Ade {
             (true, false) => "Keeps the Mac awake while agents work. Click to let it sleep.",
             (false, _) => "The Mac may sleep while agents work. Click to keep it awake.",
         };
-        let awake_button = if awake { arc::button("keep-awake", Variant::Ghost, "Awake").icon(IconName::Sun) } else { arc::icon_button("keep-awake", Variant::Ghost, IconName::Sun, "Keep awake") };
+        // Icon only, as the footer's other buttons: a labeled "Awake" overflowed the 256 px sidebar. The sun turns warm instead.
+        let warm = cx.theme().warning;
+        let awake_button = ui::icon_button("keep-awake", Variant::Ghost, IconName::Sun, if awake { "Awake" } else { "Keep awake" }).size(SIDEBAR_BUTTON).when(awake, |this| this.text_color(warm));
         let awake_button = awake_button.selected(keep_awake).when(!keep_awake, |this| this.opacity(0.5)).tooltip(tooltip).on_click(cx.listener(|this, _, _, cx| {
             let mut store = this.store.borrow_mut();
             if let Err(error) = store.change_settings(None, |settings| settings.keep_awake ^= true) {
@@ -1994,15 +2003,16 @@ impl Ade {
             .flex_none()
             .h(px(44.))
             .px_2()
-            .gap_1()
+            .gap_0p5()
             .child(self.settings_menu(cx))
-            .child(arc::icon_button("projects", Variant::Ghost, IconName::LayoutDashboard, "Projects").on_click(cx.listener(|this, _, window, cx| this.open_projects(window, cx))))
+            .child(ui::icon_button("projects", Variant::Ghost, IconName::LayoutDashboard, "Projects").size(SIDEBAR_BUTTON).on_click(cx.listener(|this, _, window, cx| this.open_projects(window, cx))))
             .child(
-                arc::icon_button("pull-requests", Variant::Ghost, IconName::Github, "Pull requests and issues")
+                ui::icon_button("pull-requests", Variant::Ghost, IconName::Github, "Pull requests and issues")
+                    .size(SIDEBAR_BUTTON)
                     .on_click(cx.listener(|this, _, window, cx| this.open_forge(ui::forge::Kind::PullRequests, window, cx))),
             )
-            .child(arc::icon_button("schedules", Variant::Ghost, IconName::Calendar, "Schedules").on_click(cx.listener(|this, _, window, cx| this.open_schedules(window, cx))))
-            .child(arc::icon_button("usage", Variant::Ghost, IconName::ChartPie, "Usage").on_click(cx.listener(|this, _, window, cx| this.open_usage(window, cx))))
+            .child(ui::icon_button("schedules", Variant::Ghost, IconName::Calendar, "Schedules").size(SIDEBAR_BUTTON).on_click(cx.listener(|this, _, window, cx| this.open_schedules(window, cx))))
+            .child(ui::icon_button("usage", Variant::Ghost, IconName::ChartPie, "Usage").size(SIDEBAR_BUTTON).on_click(cx.listener(|this, _, window, cx| this.open_usage(window, cx))))
             .child(self.bell(cx))
             .child(div().flex_1())
             .children(self.ports_segment(cx))
@@ -2018,7 +2028,7 @@ impl Ade {
             more => format!(":{} +{}", first.port, more - 1),
         };
         let ade = cx.entity().downgrade();
-        Some(arc::button("ports", Variant::Ghost, label).icon(IconName::Network).tooltip("Local servers in this worktree").dropdown_menu(move |mut menu, _, _| {
+        Some(ui::button("ports", Variant::Ghost, label).icon(IconName::Network).tooltip("Local servers in this worktree").dropdown_menu(move |mut menu, _, _| {
             for server in &servers {
                 let (ade, url) = (ade.clone(), server.url());
                 menu = menu.item(PopupMenuItem::new(format!("Open localhost:{} ({})", server.port, server.command)).on_click(move |_, window, cx| {
@@ -2048,13 +2058,13 @@ impl Ade {
         let branch = self.branch.clone().unwrap_or_else(|| "No branch".into());
         let (pr, issues) = match self.pr.clone() {
             Some(workspace::PullRequest { number, url, issues, .. }) => {
-                (Some(arc::button("details-pr", Variant::Ghost, format!("#{number}")).icon(IconName::Github).on_click(move |_, _, cx| cx.open_url(&url))), issues)
+                (Some(ui::button("details-pr", Variant::Ghost, format!("#{number}")).icon(IconName::Github).on_click(move |_, _, cx| cx.open_url(&url))), issues)
             }
             None => (None, Vec::new()),
         };
         let issue_buttons = issues
             .into_iter()
-            .map(|(number, url)| arc::button(SharedString::from(format!("details-issue-{number}")), Variant::Ghost, format!("#{number}")).on_click(move |_, _, cx| cx.open_url(&url)))
+            .map(|(number, url)| ui::button(SharedString::from(format!("details-issue-{number}")), Variant::Ghost, format!("#{number}")).on_click(move |_, _, cx| cx.open_url(&url)))
             .collect::<Vec<_>>();
         let load = machine_load();
         v_flex()
@@ -2077,7 +2087,7 @@ impl Ade {
                     .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(cwd.clone()).build(window, cx))
                     .child(icon(IconName::Folder))
                     .child(div().flex_1().min_w_0().truncate().child(place))
-                    .child(arc::icon_button("close-details", Variant::Ghost, IconName::Close, "Close thread details").on_click(cx.listener(|this, _, _, cx| this.show_details(false, cx)))),
+                    .child(ui::icon_button("close-details", Variant::Ghost, IconName::Close, "Close thread details").on_click(cx.listener(|this, _, _, cx| this.show_details(false, cx)))),
             )
             .children(folder.map(|folder| row("details-open-in").pl_2().pr_0().child(icon(IconName::ExternalLink)).child(ui::diff::open_in(folder))))
             .child(div().my_1().h_px().bg(theme.border))
@@ -2132,7 +2142,7 @@ impl Render for Ade {
         let update_pill = self.update.as_ref().map(|(release, _)| {
             let version = &release.version;
             div().p_2().child(
-                arc::button("update", Variant::Primary, format!("Update to {version}"))
+                ui::button("update", Variant::Primary, format!("Update to {version}"))
                     .w_full()
                     .icon(IconName::ArrowUp)
                     .tooltip(format!("What is new in {version}"))
@@ -2436,10 +2446,10 @@ fn welcome(agents: &[(&'static str, Vec<String>)], cx: &mut Context<Ade>) -> Div
     for (at, (name, command)) in agents.iter().enumerate() {
         let command = command.clone();
         actions = actions.child(
-            arc::button(("welcome-agent", at), Variant::Secondary, format!("Start {name}\u{2026}")).on_click(cx.listener(move |this, _, window, cx| this.pick_folder(command.clone(), window, cx))),
+            ui::button(("welcome-agent", at), Variant::Secondary, format!("Start {name}\u{2026}")).on_click(cx.listener(move |this, _, window, cx| this.pick_folder(command.clone(), window, cx))),
         );
     }
-    let welcome = arc::EmptyState::new("welcome", IconName::Bot, "Welcome to Agent").description(hint).when(!agents.is_empty(), |this| this.child(actions));
+    let welcome = ui::EmptyState::new("welcome", IconName::Bot, "Welcome to Agent").description(hint).when(!agents.is_empty(), |this| this.child(actions));
     v_flex().size_full().justify_center().items_center().child(welcome)
 }
 

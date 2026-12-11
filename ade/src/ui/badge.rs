@@ -23,7 +23,8 @@ impl RenderOnce for Badge {
         let (border, background) = match self.tone {
             Tone::Neutral => (theme.border, theme.muted),
             Tone::Info => (tint(color, 0.24, theme.border), color.opacity(0.1)),
-            _ => (tint(color, 0.26, theme.border), tint(color, 0.1, theme.background)),
+            Tone::Warning => (tint(color, 0.27, theme.border), tint(color, 0.11, theme.background)),
+            Tone::Danger => (tint(color, 0.26, theme.border), tint(color, 0.1, theme.background)),
         };
         h_flex().flex_none().h(px(22.)).px_2().rounded_full().border_1().border_color(border).bg(background).text_color(color).text_size(px(11.)).font_medium().whitespace_nowrap().child(self.label)
     }

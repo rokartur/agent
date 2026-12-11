@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use gpui_kit::component::group_box::GroupBoxVariant;
 use gpui_kit::component::setting::{NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings as SettingsPanel};
 use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -14,8 +15,8 @@ use serde_json::{Value, json};
 
 use crate::keys;
 use crate::store::{Layers, Settings, Store};
-use crate::ui::arc::{self, TEXT, Variant};
 use crate::ui::projects::name_of;
+use crate::ui::{self, TEXT, Variant};
 
 pub enum SettingsEvent {
     /// A setting was written.
@@ -249,11 +250,11 @@ impl SettingsPage {
                     let unassign = page.clone();
                     h_flex()
                         .gap_1()
-                        .child(arc::button(SharedString::from(format!("record-{id}")), if recording { Variant::Primary } else { Variant::Secondary }, label.clone()).on_click(move |_, _, cx| {
+                        .child(ui::button(SharedString::from(format!("record-{id}")), if recording { Variant::Primary } else { Variant::Secondary }, label.clone()).on_click(move |_, _, cx| {
                             let _ = record.update(cx, |page, cx| page.record(id, cx));
                         }))
                         .when(key.is_some() && !recording, |row| {
-                            row.child(arc::icon_button(SharedString::from(format!("unassign-{id}")), Variant::Ghost, IconName::Close, "Remove shortcut").on_click(move |_, _, cx| {
+                            row.child(ui::icon_button(SharedString::from(format!("unassign-{id}")), Variant::Ghost, IconName::Close, "Remove shortcut").on_click(move |_, _, cx| {
                                 let _ = unassign.update(cx, |page, cx| page.bind(id, None, cx));
                             }))
                         })
@@ -285,7 +286,7 @@ impl SettingsPage {
                     let run = |id: &str, label: &str, command: Vec<String>| {
                         let page = page.clone();
                         let name = format!("{} {}", label.to_lowercase(), known.name);
-                        arc::button(SharedString::from(format!("{id}-{}", known.name)), Variant::Secondary, label.to_string()).on_click(move |_, _, cx| {
+                        ui::button(SharedString::from(format!("{id}-{}", known.name)), Variant::Secondary, label.to_string()).on_click(move |_, _, cx| {
                             let event = SettingsEvent::Run { name: name.clone(), command: command.clone(), env: Vec::new() };
                             let _ = page.update(cx, |_, cx| cx.emit(event));
                         })
@@ -347,10 +348,10 @@ impl SettingsPage {
                 list = list.child(
                     h_flex()
                         .gap_1()
-                        .child(arc::button(("account", at), if current { Variant::Secondary } else { Variant::Ghost }, shown).on_click(pick))
+                        .child(ui::button(("account", at), if current { Variant::Secondary } else { Variant::Ghost }, shown).on_click(pick))
                         .child(div().flex_1())
-                        .when(!known.login.is_empty(), |row| row.child(arc::button(("account-sign-in", at), Variant::Ghost, "Sign in").on_click(sign_in)))
-                        .when(!account.is_empty(), |row| row.child(arc::icon_button(("account-remove", at), Variant::Ghost, IconName::Close, "Remove account").on_click(remove))),
+                        .when(!known.login.is_empty(), |row| row.child(ui::button(("account-sign-in", at), Variant::Ghost, "Sign in").on_click(sign_in)))
+                        .when(!account.is_empty(), |row| row.child(ui::icon_button(("account-remove", at), Variant::Ghost, IconName::Close, "Remove account").on_click(remove))),
                 );
             }
             let input =
@@ -365,8 +366,8 @@ impl SettingsPage {
             list.child(
                 h_flex()
                     .gap_1()
-                    .child(div().flex_1().child(gpui_kit::component::input::Input::new(&input)))
-                    .child(arc::button(SharedString::from(format!("add-account-{}", known.name)), Variant::Secondary, "Add account").on_click(add)),
+                    .child(div().flex_1().child(ui::input(&input)))
+                    .child(ui::button(SharedString::from(format!("add-account-{}", known.name)), Variant::Secondary, "Add account").on_click(add)),
             )
         })
         .id(SharedString::from(format!("accounts-{}", known.name)))
@@ -423,8 +424,8 @@ impl SettingsPage {
             "Log file",
             SettingField::render(move |_, _, _| {
                 let (page, log) = (page.clone(), log.clone());
-                h_flex().gap_1().child(arc::button("open-log", Variant::Secondary, "Open").on_click(move |_, _, cx| cx.open_with_system(&log))).child(
-                    arc::button("triage", Variant::Primary, "Triage").on_click(move |_, _, cx| {
+                h_flex().gap_1().child(ui::button("open-log", Variant::Secondary, "Open").on_click(move |_, _, cx| cx.open_with_system(&log))).child(
+                    ui::button("triage", Variant::Primary, "Triage").on_click(move |_, _, cx| {
                         let _ = page.update(cx, |_, cx| cx.emit(SettingsEvent::Triage));
                     }),
                 )
@@ -452,13 +453,13 @@ impl SettingsPage {
                 let shown = if name.is_empty() { "ADE".to_string() } else { name.clone() };
                 let variant = if current == name { Variant::Secondary } else { Variant::Ghost };
                 let page = page.clone();
-                list = list.child(h_flex().child(arc::button(("theme", at), variant, shown).on_click(move |_, _, cx| {
+                list = list.child(h_flex().child(ui::button(("theme", at), variant, shown).on_click(move |_, _, cx| {
                     let value = (!name.is_empty()).then(|| Value::String(name.clone()));
                     let _ = page.update(cx, |page, cx| page.write(&["theme".to_string()], value, cx));
                 })));
             }
             let page = page.clone();
-            list.child(h_flex().child(arc::button("import-theme", Variant::Secondary, "Import a theme").on_click(move |_, _, cx| {
+            list.child(h_flex().child(ui::button("import-theme", Variant::Secondary, "Import a theme").on_click(move |_, _, cx| {
                 let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Import".into()) });
                 let page = page.clone();
                 cx.spawn(async move |cx| {
@@ -518,7 +519,7 @@ impl SettingsPage {
                         .gap_2()
                         .child(div().font_semibold().child(text(&server["name"])))
                         .child(div().flex_1().min_w_0().truncate().font_family(cx.theme().mono_font_family.clone()).child(target))
-                        .child(arc::icon_button(("mcp-remove", at), Variant::Ghost, IconName::Close, "Remove server").on_click(remove)),
+                        .child(ui::icon_button(("mcp-remove", at), Variant::Ghost, IconName::Close, "Remove server").on_click(remove)),
                 );
             }
             let name = window.use_keyed_state("new-mcp-name", cx, |window, cx| gpui_kit::component::input::InputState::new(window, cx).placeholder("Name"));
@@ -533,9 +534,9 @@ impl SettingsPage {
             list.child(
                 h_flex()
                     .gap_1()
-                    .child(div().w_32().child(gpui_kit::component::input::Input::new(&name)))
-                    .child(div().flex_1().child(gpui_kit::component::input::Input::new(&target)))
-                    .child(arc::button("add-mcp-server", Variant::Secondary, "Add server").on_click(add)),
+                    .child(div().w_32().child(ui::input(&name)))
+                    .child(div().flex_1().child(ui::input(&target)))
+                    .child(ui::button("add-mcp-server", Variant::Secondary, "Add server").on_click(add)),
             )
         })
         .id("mcp-servers")
@@ -693,7 +694,7 @@ impl Render for SettingsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<SettingsPage>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let layers = Rc::new(self.layers());
-        let mut panel = SettingsPanel::new("settings");
+        let mut panel = SettingsPanel::new("settings").with_group_variant(GroupBoxVariant::Outline);
         for (title, keys) in &self.groups {
             panel = panel.page(SettingPage::new(title.clone()).group(SettingGroup::new().items(keys.iter().map(|key| self.item(key, &layers, cx)))));
         }
@@ -707,15 +708,17 @@ impl Render for SettingsPage {
             None => "Saved in settings.json on this device. A project's own settings win over these.".to_string(),
         };
         let scope = |id: &'static str, label: String, project_scope: bool| {
-            let variant = if self.project_scope == project_scope { Variant::Secondary } else { Variant::Ghost };
-            arc::button(id, variant, label).on_click(cx.listener(move |this, _, _, cx| this.set_scope(project_scope, cx)))
+            ui::tab(id, label, self.project_scope == project_scope, cx).on_click(cx.listener(move |this, _, _, cx| this.set_scope(project_scope, cx)))
         };
         let header = h_flex()
             .gap_2()
             .child(div().flex_1().text_lg().font_semibold().child("Settings"))
-            .child(scope("scope-device", "This device".to_string(), false))
-            .when_some(self.project.as_deref(), |row, project| row.child(scope("scope-project", name_of(project), true)))
-            .child(arc::button("close-settings", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))));
+            .child(
+                ui::tabs(cx)
+                    .child(scope("scope-device", "This device".to_string(), false))
+                    .when_some(self.project.as_deref(), |row, project| row.child(scope("scope-project", name_of(project), true))),
+            )
+            .child(ui::button("close-settings", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))));
         v_flex()
             .id("settings-page")
             .size_full()

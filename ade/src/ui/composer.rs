@@ -32,8 +32,8 @@ use serde_json::{Map, Value, json};
 use crate::event::{Choice, ConfigOption, Event, Limits, Tokens};
 use crate::session::{Queued, Session, default_command, image_mime};
 use crate::store::SessionMeta;
-use crate::ui::arc::{self, CONTROL, CONTROL_SMALL, MENU_ROW, TEXT, Tone, Variant};
 use crate::ui::model_picker::{self, Harness, ModelPicker, Picked, SwitchAgent};
+use crate::ui::{self, CONTROL, CONTROL_SMALL, MENU_ROW, TEXT, Tone, Variant};
 
 /// How many matches the `@` and `/` menu shows.
 const MENU_ROWS: usize = 8;
@@ -749,7 +749,7 @@ impl Composer {
     /// Attach files, or a snap shot of a window on screen; the windows are listed each time the menu opens.
     fn render_attach(&self, cx: &mut Context<Composer>) -> impl IntoElement + use<> {
         let composer = cx.entity().downgrade();
-        arc::icon_button("attach", Variant::Ghost, IconName::Plus, t!("composer.attach").to_string()).rounded_full().dropdown_menu(move |menu, _, _| {
+        ui::icon_button("attach", Variant::Ghost, IconName::Plus, t!("composer.attach").to_string()).rounded_full().dropdown_menu(move |menu, _, _| {
             let picker = composer.clone();
             let mut menu = menu.item(PopupMenuItem::new(t!("composer.attach_files").to_string()).on_click(move |_, _, cx| {
                 let _ = picker.update(cx, |composer, cx| composer.pick_files(cx));
@@ -834,20 +834,20 @@ impl Composer {
         let queued = self.drawn.queued.clone();
         if !queued.is_empty() {
             let rows = queued.iter().enumerate().map(|(ix, prompt)| {
-                let send_now = arc::button(("send-queued", ix), Variant::Ghost, t!("composer.send_now").to_string()).on_click(cx.listener(move |this, _, _, cx| {
+                let send_now = ui::button(("send-queued", ix), Variant::Ghost, t!("composer.send_now").to_string()).on_click(cx.listener(move |this, _, _, cx| {
                     this.session.update(cx, |session, cx| {
                         let prompt = session.turn.queued.remove(ix);
                         session.interrupt(prompt, cx);
                     });
                 }));
-                let remove = arc::icon_button(("remove-queued", ix), Variant::Ghost, IconName::Close, t!("composer.remove_queued").to_string()).on_click(cx.listener(move |this, _, _, cx| {
+                let remove = ui::icon_button(("remove-queued", ix), Variant::Ghost, IconName::Close, t!("composer.remove_queued").to_string()).on_click(cx.listener(move |this, _, _, cx| {
                     this.session.update(cx, |session, cx| {
                         session.turn.queued.remove(ix);
                         cx.notify();
                     });
                 }));
                 let earlier = (ix > 0).then(|| {
-                    arc::icon_button(("earlier-queued", ix), Variant::Ghost, IconName::ChevronUp, t!("composer.send_earlier").to_string()).on_click(cx.listener(move |this, _, _, cx| {
+                    ui::icon_button(("earlier-queued", ix), Variant::Ghost, IconName::ChevronUp, t!("composer.send_earlier").to_string()).on_click(cx.listener(move |this, _, _, cx| {
                         this.session.update(cx, |session, cx| {
                             session.turn.queued.swap(ix - 1, ix);
                             cx.notify();
@@ -874,21 +874,21 @@ impl Composer {
             // ACP has no way to steer a running turn, so Enter queues.
             let keys = if self.enter_sends { "Enter queues; cmd-enter interrupts" } else { "cmd-enter queues; the send menu interrupts" };
             let note = format!("Queued: each goes when a turn ends. This agent cannot steer, so {keys}.");
-            banners.push(arc::Alert::new("queued", Tone::Neutral, note).icon(Icon::new(IconName::Inbox).size_4()).children(rows).into_any_element());
+            banners.push(ui::Alert::new("queued", Tone::Neutral, note).icon(Icon::new(IconName::Inbox).size_4()).children(rows).into_any_element());
         }
         let prompt = prompt_tokens(&self.input.read(cx).value(), &self.attachments);
         if let Some((used, size)) = usage.filter(|(used, size)| *size > 0 && used + prompt > *size) {
             let text = format!("This prompt is about {} tokens; {} are left in the context window.", thousands(prompt), thousands(size.saturating_sub(used)));
-            banners.push(arc::Alert::new("prompt-too-long", Tone::Warning, text).into_any_element());
+            banners.push(ui::Alert::new("prompt-too-long", Tone::Warning, text).into_any_element());
         }
         if let Some(error) = &self.speech_error {
-            banners.push(arc::Alert::new("dictation-stopped", Tone::Warning, format!("Dictation stopped: {error}")).into_any_element());
+            banners.push(ui::Alert::new("dictation-stopped", Tone::Warning, format!("Dictation stopped: {error}")).into_any_element());
         }
         if self.drawn.tui_exited {
             banners.push(self.render_tui_exited(cx));
         }
         if starting {
-            banners.push(arc::Alert::new("starting", Tone::Neutral, t!("composer.starting").to_string()).icon(Spinner::new()).into_any_element());
+            banners.push(ui::Alert::new("starting", Tone::Neutral, t!("composer.starting").to_string()).icon(Spinner::new()).into_any_element());
         }
         if let Some(limits) = self.drawn.limits.as_ref().filter(|limits| limits.reached) {
             banners.push(self.render_limit_reached(limits, cx));
@@ -897,10 +897,10 @@ impl Composer {
             && newer(installed, running)
             && !working
         {
-            let restart = arc::button("restart-agent", Variant::Secondary, t!("composer.restart_agent").to_string())
+            let restart = ui::button("restart-agent", Variant::Secondary, t!("composer.restart_agent").to_string())
                 .on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.restart_agent(cx))));
             let text = format!("Version {installed} is installed; this session runs {running}.");
-            banners.push(arc::Alert::new("agent-update", Tone::Info, text).icon(Icon::new(IconName::RefreshCw).size_4()).action(restart).into_any_element());
+            banners.push(ui::Alert::new("agent-update", Tone::Info, text).icon(Icon::new(IconName::RefreshCw).size_4()).action(restart).into_any_element());
         }
         banners
     }
@@ -915,13 +915,13 @@ impl Composer {
         let other = self.session.read(cx).agent_settings().accounts.into_iter().chain([String::new()]).find(|account| *account != self.drawn.account);
         let switch_account = other.map(|account| {
             let shown = if account.is_empty() { "the default account".to_string() } else { account.clone() };
-            arc::button("switch-account", Variant::Secondary, format!("Switch to {shown}")).on_click(cx.listener(move |this, _, _, cx| {
+            ui::button("switch-account", Variant::Secondary, format!("Switch to {shown}")).on_click(cx.listener(move |this, _, _, cx| {
                 this.session.update(cx, |session, cx| session.switch_account(account.clone(), cx));
             }))
         });
-        let switch_model = arc::button("switch-model", Variant::Secondary, t!("composer.switch_model").to_string())
+        let switch_model = ui::button("switch-model", Variant::Secondary, t!("composer.switch_model").to_string())
             .on_click(cx.listener(|this, _, window, cx| this.models.update(cx, |models, cx| models.show(window, cx))));
-        arc::Alert::new("limit-reached", Tone::Warning, text).action(h_flex().gap_1().children(switch_account).child(switch_model)).into_any_element()
+        ui::Alert::new("limit-reached", Tone::Warning, text).action(h_flex().gap_1().children(switch_account).child(switch_model)).into_any_element()
     }
 
     /// The usage limits next to the context meter: the window nearest its limit, and in its popover every window, the
@@ -968,7 +968,7 @@ impl Composer {
                 let current = name == account;
                 let shown = if name.is_empty() { "Default".to_string() } else { name.clone() };
                 let session = session.clone();
-                body = body.child(arc::button(("limits-account", at), if current { Variant::Secondary } else { Variant::Ghost }, shown).on_click(move |_, _, cx| {
+                body = body.child(ui::button(("limits-account", at), if current { Variant::Secondary } else { Variant::Ghost }, shown).on_click(move |_, _, cx| {
                     session.update(cx, |session, cx| session.switch_account(name.clone(), cx));
                 }));
             }
@@ -983,13 +983,13 @@ impl Composer {
         let meta = &self.session.read(cx).meta;
         let chat = crate::agents::abilities(&meta.command).chat.filter(|chat| !meta.agent_session.is_empty() && crate::agents::program_on_path(&chat[0]));
         let chat = chat.map(|chat| {
-            arc::button("resume-in-chat", Variant::Secondary, t!("composer.resume_in_chat").to_string()).on_click(cx.listener(move |this, _, _, cx| {
+            ui::button("resume-in-chat", Variant::Secondary, t!("composer.resume_in_chat").to_string()).on_click(cx.listener(move |this, _, _, cx| {
                 this.session.update(cx, |session, cx| session.continue_in(chat.clone(), cx));
             }))
         });
         let restart =
-            arc::button("restart-tui", Variant::Secondary, t!("composer.restart").to_string()).on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.restart_agent(cx))));
-        arc::Alert::new("tui-exited", Tone::Info, t!("composer.tui_exited").to_string())
+            ui::button("restart-tui", Variant::Secondary, t!("composer.restart").to_string()).on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.restart_agent(cx))));
+        ui::Alert::new("tui-exited", Tone::Info, t!("composer.tui_exited").to_string())
             .icon(Icon::new(IconName::SquareTerminal).size_4())
             .action(h_flex().gap_1().child(restart).children(chat))
             .into_any_element()
@@ -999,7 +999,7 @@ impl Composer {
     fn render_send_menu(&self, working: bool, cx: &mut Context<Composer>) -> impl IntoElement + use<> {
         let composer = cx.entity().downgrade();
         let stash = self.drawn.stash.clone();
-        arc::icon_button("send-menu", Variant::Ghost, IconName::ChevronDown, t!("composer.more_ways").to_string()).rounded_full().dropdown_menu(move |menu, _, _| {
+        ui::icon_button("send-menu", Variant::Ghost, IconName::ChevronDown, t!("composer.more_ways").to_string()).rounded_full().dropdown_menu(move |menu, _, _| {
             let item = |label: String, run: fn(&mut Composer, &mut Window, &mut Context<Composer>)| {
                 let composer = composer.clone();
                 PopupMenuItem::new(label).on_click(move |_, window, cx| {
@@ -1029,13 +1029,13 @@ impl Composer {
 
     fn render_needs_you(&self, cx: &mut Context<Composer>) -> Option<AnyElement> {
         let theme = cx.theme();
-        let card = v_flex().gap_2p5().p_4().rounded(theme.radius_lg).border_1().border_color(theme.input).bg(theme.popover).shadow(arc::floating_shadow(cx));
+        let card = v_flex().gap_2p5().p_4().rounded(theme.radius_lg).border_1().border_color(theme.input).bg(theme.popover).shadow(ui::floating_shadow(cx));
         match self.drawn.needs_you.as_ref()? {
             Event::Permission { request, title, options, .. } => {
                 let buttons = options.iter().enumerate().map(|(ix, option)| {
                     let answer = json!({"outcome": {"outcome": "selected", "optionId": option.id}});
                     let request = request.clone();
-                    let button = arc::button(("permission", ix), Variant::Secondary, option.name.clone()).on_click(cx.listener(move |this, _, _, cx| {
+                    let button = ui::button(("permission", ix), Variant::Secondary, option.name.clone()).on_click(cx.listener(move |this, _, _, cx| {
                         let (request, answer) = (request.clone(), answer.clone());
                         this.session.update(cx, |session, cx| session.answer(request, answer, cx));
                     }));
@@ -1050,7 +1050,7 @@ impl Composer {
             Event::Question { request, message, .. } => {
                 let (_, state, layout) = self.question.as_ref()?;
                 let request = request.clone();
-                let decline = arc::button("decline", Variant::Secondary, t!("composer.decline").to_string()).on_click(cx.listener(move |this, _, _, cx| {
+                let decline = ui::button("decline", Variant::Secondary, t!("composer.decline").to_string()).on_click(cx.listener(move |this, _, _, cx| {
                     let request = request.clone();
                     this.session.update(cx, |session, cx| session.answer(request, json!({"action": "decline"}), cx));
                 }));
@@ -1075,7 +1075,7 @@ impl Render for Composer {
         let banners = self.render_banners(starting, working, usage, cx);
 
         let menu = self.menu.as_ref().map(|menu| {
-            v_flex().id("menu").test_support().p_1().rounded(theme.radius_lg).border_1().border_color(theme.border).bg(theme.popover).shadow(arc::floating_shadow(cx)).children(
+            v_flex().id("menu").test_support().p_1().rounded(theme.radius_lg).border_1().border_color(theme.border).bg(theme.popover).shadow(ui::floating_shadow(cx)).children(
                 menu.items.iter().enumerate().map(|(ix, item)| {
                     h_flex()
                         .h(MENU_ROW)
@@ -1092,11 +1092,11 @@ impl Render for Composer {
             let thumbnail = image_mime(path).map(|_| img(PathBuf::from(path)).size(px(20.)).rounded(px(10.)).object_fit(ObjectFit::Cover));
             let annotate = thumbnail.is_some().then(|| {
                 let path = path.clone();
-                arc::icon_button(("annotate-attachment", ix), Variant::Ghost, IconName::Frame, t!("composer.draw_on", name = name.as_str()).to_string())
+                ui::icon_button(("annotate-attachment", ix), Variant::Ghost, IconName::Frame, t!("composer.draw_on", name = name.as_str()).to_string())
                     .rounded_full()
                     .on_click(cx.listener(move |this, _, window, cx| this.annotate(path.clone(), window, cx)))
             });
-            let remove = arc::icon_button(("remove-attachment", ix), Variant::Ghost, IconName::Close, format!("Remove {name}")).rounded_full();
+            let remove = ui::icon_button(("remove-attachment", ix), Variant::Ghost, IconName::Close, format!("Remove {name}")).rounded_full();
             h_flex()
                 .border_1()
                 .h(CONTROL)
@@ -1144,15 +1144,15 @@ impl Render for Composer {
             })
         });
         let action = if working {
-            arc::icon_button("stop", Variant::Primary, IconName::Square, t!("composer.stop").to_string())
+            ui::icon_button("stop", Variant::Primary, IconName::Square, t!("composer.stop").to_string())
                 .rounded_full()
                 .on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.stop(cx))))
                 .into_any_element()
         } else {
             let empty = self.attachments.is_empty() && self.input.read(cx).value().trim().is_empty();
-            arc::icon_button("send", Variant::Primary, IconName::ArrowUp, t!("composer.send").to_string())
+            ui::icon_button("send", Variant::Primary, IconName::ArrowUp, t!("composer.send").to_string())
                 .rounded_full()
-                .when(empty, |button| button.bg(theme.muted_foreground))
+                .when(empty, |button| button.bg(theme.muted).text_color(theme.muted_foreground))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.send(window, cx);
                 }))
@@ -1213,7 +1213,7 @@ impl Render for Composer {
                 if !narrow {
                     return this.child(div().flex_1()).children(under);
                 }
-                let trigger = arc::icon_button("options", Variant::Ghost, IconName::Settings2, t!("composer.options").to_string()).rounded_full();
+                let trigger = ui::icon_button("options", Variant::Ghost, IconName::Settings2, t!("composer.options").to_string()).rounded_full();
                 this.child(Popover::new("folded-pickers").anchor(Anchor::BottomLeft).trigger(trigger).content(move |_, _, _| {
                     let (inside, under) = controls(px(220.).into());
                     v_flex().gap_1().child(inside).children(under)
@@ -1222,17 +1222,19 @@ impl Render for Composer {
             })
             .children(limits)
             .children(meter);
+        // @rokartur/ui's AI composer: a 22 px corner on the surface, the border turning strong on hover and focus.
         let field = v_flex()
             .border_1()
-            .rounded(theme.radius_lg)
-            .border_color(theme.border)
-            .bg(theme.muted.opacity(0.6))
+            .rounded(px(22.))
+            .border_color(if focused { theme.input } else { theme.border })
+            .hover(|this| this.border_color(theme.input))
+            .bg(theme.background)
             .when(!self.attachments.is_empty(), |this| this.child(attachments))
-            .child(div().px_4().pt_4().pb_1().text_size(TEXT).child(Textarea::new(&self.input).appearance(false)))
+            .child(div().px(px(18.)).pt(px(14.)).pb_1().child(Textarea::new(&self.input).appearance(false).text_base().line_height(relative(1.5))))
             .child(toolbar);
         let form = v_flex().gap_2().child(field).child(footer);
         let body = if archived {
-            let unarchive = arc::button("unarchive", Variant::Secondary, t!("composer.unarchive").to_string())
+            let unarchive = ui::button("unarchive", Variant::Secondary, t!("composer.unarchive").to_string())
                 .on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.update_meta(|meta| meta.archived = false, cx))));
             h_flex()
                 .id("read-only")
@@ -1250,7 +1252,7 @@ impl Render for Composer {
                 .into_any_element()
         } else if let Some(host) = unreachable {
             let retry =
-                arc::button("reconnect", Variant::Secondary, t!("composer.retry").to_string()).on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.restart_agent(cx))));
+                ui::button("reconnect", Variant::Secondary, t!("composer.retry").to_string()).on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.restart_agent(cx))));
             h_flex()
                 .id("unreachable")
                 .test_support()
@@ -1811,9 +1813,9 @@ pub(crate) mod gui_tests {
         let (window, _, _) = open(cx, "button-sizes", 900., vec![Event::Usage { used: 1000, size: 200_000, cost: Some(0.01) }]);
         cx.update_window(window, |_, window, _| {
             for button in ["send", "attach"] {
-                assert_eq!(window.find(button).bounds().size, size(px(24.), px(24.)), "{button}");
+                assert_eq!(window.find(button).bounds().size, size(px(36.), px(36.)), "{button}");
             }
-            assert_eq!(window.find("context").bounds().size.height, px(28.));
+            assert_eq!(window.find("context").bounds().size.height, px(44.));
         })
         .unwrap();
     }

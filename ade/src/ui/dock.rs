@@ -11,11 +11,11 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, IconName, v_flex};
 use gpui_kit::*;
 
-use crate::ui::arc::{self, Variant};
 use crate::ui::browser::{BROWSER, Browser};
 use crate::ui::files::FilesView;
 use crate::ui::lane::Lane;
 use crate::ui::term::{self, NewTerminal, RunScript, TerminalView, Terminals};
+use crate::ui::{self, Variant};
 use crate::workspace::QuickCommand;
 use crate::{NewSession, OpenBrowser, ShowFiles};
 
@@ -145,7 +145,7 @@ impl Focusable for Tab {
 
 impl Render for Tab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Tab>) -> impl IntoElement {
-        let ring = crate::ui::arc::focus_ring(self.focus.is_focused(window), window, cx);
+        let ring = ui::focus_ring(self.focus.is_focused(window), window, cx);
         // The right panel's tabs draw none, as in T3 Code: the chat's top bar and its details card show the folder and branch.
         let line = (self.name == CHAT && self.header(cx)).then(|| div().px_2().child(subtitle(self.name, &self.place.cwd, self.place.branch.as_deref(), cx)));
         v_flex().id(self.name).test_support().relative().size_full().children(line).child(div().flex_1().min_h_0().child(self.view.clone())).children(ring)
@@ -408,7 +408,7 @@ pub fn group_of(area: &DockArea, panel: PanelId) -> Option<NodeId> {
 /// The `+` at the end of a pane's header, opening the new tab menu. `key` tells the panes apart.
 pub fn new_tab_button(key: &str, terminals: WeakEntity<Terminals>, focus: &FocusHandle) -> impl IntoElement + use<> {
     let focus = focus.clone();
-    arc::icon_button(SharedString::from(format!("new-tab-{key}")), Variant::Ghost, IconName::Plus, "New tab").dropdown_menu(move |menu, _, cx| {
+    ui::icon_button(SharedString::from(format!("new-tab-{key}")), Variant::Ghost, IconName::Plus, "New tab").dropdown_menu(move |menu, _, cx| {
         let commands = terminals.upgrade().map_or(Ok(Vec::new()), |terminals| terminals.read(cx).commands.clone());
         new_tab_menu(menu, &focus, commands)
     })

@@ -18,9 +18,9 @@ use gpui_kit::*;
 use crate::keys;
 use crate::session::Status;
 use crate::store::{SessionMeta, Settings, Store, ToolCalls};
-use crate::ui::arc::{self, Variant};
 use crate::ui::files::OpenFile;
 use crate::ui::sidebar::{self, Sidebar};
+use crate::ui::{self, Variant};
 
 /// Shows the session `id`.
 #[derive(Clone, Debug, PartialEq, Action)]
@@ -360,7 +360,7 @@ impl Render for Palette {
             .border_1()
             .border_color(theme.border)
             .bg(theme.popover)
-            .shadow(arc::floating_shadow(cx))
+            .shadow(ui::floating_shadow(cx))
             .overflow_hidden()
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(Dismissed)))
             .children(chips)
@@ -459,7 +459,7 @@ pub fn grep(cwd: &Path, query: &str) -> Result<Vec<Found>, String> {
 }
 
 fn chip(id: String, label: &str, chosen: bool) -> gpui_kit::component::button::Button {
-    arc::button(SharedString::from(id), Variant::Ghost, label.to_string()).xsmall().selected(chosen)
+    ui::button(SharedString::from(id), Variant::Ghost, label.to_string()).xsmall().selected(chosen)
 }
 
 /// The settings menu's choices as (label, chosen, choice).

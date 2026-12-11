@@ -11,10 +11,10 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::dock::{BasePanel, DockArea, DockAreaState, DockPlacement, Panel, PanelEvent, PanelId, PanelInfo, PanelState, TabGroup, panel_handle};
 use gpui_kit::component::hover_card::HoverCard;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use libghostty_vt::Terminal as Vt;
 use libghostty_vt::color::{Palette, Rgb};
@@ -31,10 +31,10 @@ use libghostty_vt::terminal::ScrollViewport;
 
 use crate::store::Layers;
 use crate::terminal::{self, Activity, Terminal};
-use crate::ui::arc::{self, Variant};
 use crate::ui::dock;
 use crate::ui::ghostty::{self, GhosttyTheme};
 use crate::ui::workspace::ask_to_run;
+use crate::ui::{self, Variant};
 use crate::workspace::{self, Ask, ProjectFile, QuickCommand};
 
 /// Mechanic 12: after output repaints the terminal, the next repaint waits this long; the first after idle goes at once.
@@ -695,9 +695,9 @@ impl Render for TerminalView {
                 .p_1()
                 .border_b_1()
                 .border_color(theme.border)
-                .child(Input::new(&find.input).small().w(px(240.)))
+                .child(ui::input(&find.input).w(px(240.)))
                 .child(div().text_xs().text_color(theme.muted_foreground).child(find.status.clone()))
-                .child(arc::icon_button("find-close", Variant::Ghost, IconName::Close, "Close find").on_click(cx.listener(|this, _, window, cx| this.close_find(&CloseFind, window, cx))))
+                .child(ui::icon_button("find-close", Variant::Ghost, IconName::Close, "Close find").on_click(cx.listener(|this, _, window, cx| this.close_find(&CloseFind, window, cx))))
         });
         let subtitle = self.terminals.upgrade().map(|terminals| {
             let terminals = terminals.read(cx);
@@ -839,7 +839,7 @@ impl Panel for TerminalView {
             .child(Icon::new(IconName::SquareTerminal).size_4())
             .child(div().max_w(px(160.)).truncate().child(self.title.clone()))
             .children(dot.map(|color| div().size(px(6.)).rounded_full().bg(color)))
-            .child(arc::icon_button(SharedString::from(format!("close-{id}")), Variant::Ghost, IconName::Close, "Close terminal").on_click(move |_, window, cx| {
+            .child(ui::icon_button(SharedString::from(format!("close-{id}")), Variant::Ghost, IconName::Close, "Close terminal").on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 close(vec![closing.clone()], floating, window, cx);
             }))

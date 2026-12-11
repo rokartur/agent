@@ -7,19 +7,19 @@ use std::path::PathBuf;
 
 use gpui_kit::base::{Disableable as _, TestSupportExt as _};
 use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffFile, DiffLinePosition, DiffSide, DiffState};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::text::{TextView, TextViewState};
-use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
 
 use crate::forge::{self, Outcome};
 use crate::session::{self, Session};
-use crate::ui::arc::{self, Badge, TEXT, Tone, Variant};
+use crate::ui::{self, Badge, TEXT, Tone, Variant};
 
 pub enum ForgeEvent {
     Close,
@@ -377,22 +377,21 @@ impl ForgePage {
         let number = self.number().unwrap_or(0);
         let kind = if self.kind == Kind::Issues { "issue" } else { "pr" };
         let linked = self.session.read(cx).meta.links.contains(&(kind.to_string(), number));
-        let link = arc::button("forge-link", Variant::Secondary, if linked { "Linked to this session" } else { "Link to this session" })
-            .disabled(linked)
-            .on_click(cx.listener(|this, _, _, cx| this.link(cx)));
+        let link =
+            ui::button("forge-link", Variant::Secondary, if linked { "Linked to this session" } else { "Link to this session" }).disabled(linked).on_click(cx.listener(|this, _, _, cx| this.link(cx)));
         let url = shown["url"].as_str().unwrap_or("").to_string();
         let header = h_flex()
             .gap_2()
             .child(div().flex_none().text_color(theme.muted_foreground).child(format!("#{number}")))
             .child(div().flex_1().min_w_0().truncate().text_lg().font_semibold().child(shown["title"].as_str().unwrap_or("").to_string()))
             .child(link)
-            .child(arc::icon_button("forge-open-github", Variant::Ghost, IconName::ExternalLink, "Open on GitHub").on_click(move |_, _, cx| cx.open_url(&url)));
+            .child(ui::icon_button("forge-open-github", Variant::Ghost, IconName::ExternalLink, "Open on GitHub").on_click(move |_, _, cx| cx.open_url(&url)));
         let mut detail = v_flex().id("forge-detail").flex_1().min_w_0().h_full().gap_3().child(header);
         if self.kind == Kind::Issues {
             return detail.overflow_y_scroll().children(self.body.as_ref().map(body)).child(self.render_comments(&shown, cx)).child(self.render_composer("issue", cx)).into_any_element();
         }
         let tab = |id: &'static str, label: &'static str, tab: Tab, cx: &mut Context<ForgePage>| {
-            arc::button(id, Variant::Ghost, label).selected(self.tab == tab).on_click(cx.listener(move |this, _, _, cx| {
+            ui::button(id, Variant::Ghost, label).selected(self.tab == tab).on_click(cx.listener(move |this, _, _, cx| {
                 this.tab = tab;
                 cx.notify();
             }))
@@ -425,7 +424,7 @@ impl ForgePage {
         let number = self.number().unwrap_or(0);
         let busy = self.busy;
         let blocked = forge::blocked_reason(pr);
-        let merge = arc::button("forge-merge", Variant::Primary, "Merge").disabled(busy).dropdown_menu({
+        let merge = ui::button("forge-merge", Variant::Primary, "Merge").disabled(busy).dropdown_menu({
             let page = cx.entity().downgrade();
             let can_merge = blocked.is_none();
             move |menu, _, _| {
@@ -451,7 +450,7 @@ impl ForgePage {
             .child(blocked.clone().unwrap_or_else(|| "Ready to merge.".into()));
         let checks = pr["statusCheckRollup"].as_array().cloned().unwrap_or_default();
         let (running, passed, failed) = forge::tally(&pr["statusCheckRollup"]);
-        let checks_button = arc::button("forge-checks", Variant::Secondary, format!("Checks: {passed} passed, {failed} failed, {running} running"));
+        let checks_button = ui::button("forge-checks", Variant::Secondary, format!("Checks: {passed} passed, {failed} failed, {running} running"));
         let checks_popover = Popover::new("forge-checks-popover").anchor(Anchor::TopLeft).trigger(checks_button).content(move |_, _, cx| {
             let theme = cx.theme();
             let rows = checks.iter().map(|check| {
@@ -481,7 +480,7 @@ impl ForgePage {
                 .map(|pr| (pr["number"].as_u64().unwrap_or(0), pr["title"].as_str().unwrap_or("").to_string(), pr["baseRefName"].as_str().unwrap_or("").to_string()))
                 .collect();
             let page = cx.entity().downgrade();
-            Popover::new("forge-stack").anchor(Anchor::TopLeft).trigger(arc::button("forge-stack-chip", Variant::Secondary, format!("{place}/{}", layers.len()))).content(move |_, _, _| {
+            Popover::new("forge-stack").anchor(Anchor::TopLeft).trigger(ui::button("forge-stack-chip", Variant::Secondary, format!("{place}/{}", layers.len()))).content(move |_, _, _| {
                 let rows = titles.iter().enumerate().map(|(ix, (number, title, base))| {
                     let (page, number) = (page.clone(), *number);
                     h_flex().id(("stack-layer", ix)).gap_2().cursor_pointer().child(format!("{}. #{number} {title}", ix + 1)).child(div().text_xs().child(format!("onto {base}"))).on_click(
@@ -506,15 +505,15 @@ impl ForgePage {
         let names = |list: &Value, key: &str| list.as_array().into_iter().flatten().filter_map(|item| item[key].as_str().map(String::from)).collect::<Vec<_>>().join(", ");
         let reviewers = names(&pr["reviewRequests"], "login");
         let labels = names(&pr["labels"], "name");
-        let save_title = arc::button("forge-save-title", Variant::Secondary, "Rename").disabled(busy).on_click(cx.listener(|this, _, window, cx| {
+        let save_title = ui::button("forge-save-title", Variant::Secondary, "Rename").disabled(busy).on_click(cx.listener(|this, _, window, cx| {
             let input = this.title.clone();
             this.submit(input, |gh, dir, n, text| forge::edit(gh, dir, n, "title", text), window, cx)
         }));
-        let add_reviewer = arc::button("forge-add-reviewer", Variant::Secondary, "Add").disabled(busy).on_click(cx.listener(|this, _, window, cx| {
+        let add_reviewer = ui::button("forge-add-reviewer", Variant::Secondary, "Add").disabled(busy).on_click(cx.listener(|this, _, window, cx| {
             let input = this.reviewer.clone();
             this.submit(input, |gh, dir, n, text| forge::edit(gh, dir, n, "add-reviewer", text), window, cx)
         }));
-        let add_label = arc::button("forge-add-label", Variant::Secondary, "Add").disabled(busy).on_click(cx.listener(|this, _, window, cx| {
+        let add_label = ui::button("forge-add-label", Variant::Secondary, "Add").disabled(busy).on_click(cx.listener(|this, _, window, cx| {
             let input = this.label.clone();
             this.submit(input, |gh, dir, n, text| forge::edit(gh, dir, n, "add-label", text), window, cx)
         }));
@@ -526,7 +525,7 @@ impl ForgePage {
             .overflow_y_scroll()
             .gap_3()
             .child(muted(format!("{} wants to merge {} into {}", pr["author"]["login"].as_str().unwrap_or(""), pr["headRefName"].as_str().unwrap_or(""), pr["baseRefName"].as_str().unwrap_or(""))))
-            .child(h_flex().gap_2().child(div().flex_1().child(Input::new(&self.title).small())).child(save_title))
+            .child(h_flex().gap_2().child(div().flex_1().child(ui::input(&self.title))).child(save_title))
             .child(h_flex().gap_2().children(stack).child(checks_popover).child(merge))
             .child(blocked_line)
             .child(h_flex().gap_2().flex_wrap().children(breakdown))
@@ -534,13 +533,13 @@ impl ForgePage {
                 v_flex()
                     .gap_1()
                     .child(muted(format!("Reviewers: {}", if reviewers.is_empty() { "none requested" } else { &reviewers })))
-                    .child(h_flex().gap_2().child(div().flex_1().child(Input::new(&self.reviewer).small())).child(add_reviewer)),
+                    .child(h_flex().gap_2().child(div().flex_1().child(ui::input(&self.reviewer))).child(add_reviewer)),
             )
             .child(
                 v_flex()
                     .gap_1()
                     .child(muted(format!("Labels: {}", if labels.is_empty() { "none" } else { &labels })))
-                    .child(h_flex().gap_2().child(div().flex_1().child(Input::new(&self.label).small())).child(add_label)),
+                    .child(h_flex().gap_2().child(div().flex_1().child(ui::input(&self.label))).child(add_label)),
             )
             .children(self.body.as_ref().map(body))
             .into_any_element()
@@ -553,7 +552,7 @@ impl ForgePage {
             let id = comment["id"].as_str().unwrap_or("").to_string();
             let reactions: Vec<String> =
                 comment["reactionGroups"].as_array().into_iter().flatten().filter_map(|group| Some(format!("{} {}", group["content"].as_str()?, group["users"]["totalCount"]))).collect();
-            let react = arc::button(("react", ix), Variant::Ghost, "+1").disabled(self.busy || id.is_empty()).on_click(cx.listener(move |this, _, window, cx| {
+            let react = ui::button(("react", ix), Variant::Ghost, "+1").disabled(self.busy || id.is_empty()).on_click(cx.listener(move |this, _, window, cx| {
                 let id = id.clone();
                 this.act(move |gh, dir, _| forge::react(gh, dir, &id, "+1"), window, cx);
             }));
@@ -580,7 +579,7 @@ impl ForgePage {
             let comments = thread["comments"]["nodes"].as_array().cloned().unwrap_or_default();
             let lines = comments.iter().map(|comment| div().text_size(TEXT).child(format!("{}: {}", comment["author"]["login"].as_str().unwrap_or(""), comment["body"].as_str().unwrap_or(""))));
             let resolve =
-                arc::button(("resolve-thread", ix), Variant::Ghost, if resolved { "Resolved" } else { "Resolve" }).disabled(resolved || self.busy).on_click(cx.listener(move |this, _, window, cx| {
+                ui::button(("resolve-thread", ix), Variant::Ghost, if resolved { "Resolved" } else { "Resolve" }).disabled(resolved || self.busy).on_click(cx.listener(move |this, _, window, cx| {
                     let id = id.clone();
                     this.act(move |gh, dir, _| forge::resolve_thread(gh, dir, &id), window, cx);
                 }));
@@ -599,18 +598,18 @@ impl ForgePage {
 
     fn render_review_form(&self, cx: &mut Context<ForgePage>) -> impl IntoElement {
         let verdict = |id: &'static str, label: &'static str, verdict: &'static str, cx: &mut Context<ForgePage>| {
-            arc::button(id, Variant::Secondary, label).disabled(self.busy).on_click(cx.listener(move |this, _, window, cx| {
+            ui::button(id, Variant::Secondary, label).disabled(self.busy).on_click(cx.listener(move |this, _, window, cx| {
                 let input = this.comment.clone();
                 let text = input.read(cx).value().trim().to_string();
                 input.update(cx, |input, cx| input.set_value("", window, cx));
                 this.act(move |gh, dir, n| forge::review(gh, dir, n, verdict, &text), window, cx);
             }))
         };
-        let comment = arc::button("forge-comment", Variant::Secondary, "Comment").disabled(self.busy).on_click(cx.listener(|this, _, window, cx| {
+        let comment = ui::button("forge-comment", Variant::Secondary, "Comment").disabled(self.busy).on_click(cx.listener(|this, _, window, cx| {
             let input = this.comment.clone();
             this.submit(input, |gh, dir, n, text| forge::comment(gh, dir, "pr", n, text), window, cx)
         }));
-        v_flex().gap_2().child(Input::new(&self.comment).small()).child(h_flex().gap_2().child(comment).child(verdict("forge-approve", "Approve", "approve", cx)).child(verdict(
+        v_flex().gap_2().child(ui::input(&self.comment)).child(h_flex().gap_2().child(comment).child(verdict("forge-approve", "Approve", "approve", cx)).child(verdict(
             "forge-request-changes",
             "Request changes",
             "request-changes",
@@ -619,11 +618,11 @@ impl ForgePage {
     }
 
     fn render_composer(&self, kind: &'static str, cx: &mut Context<ForgePage>) -> impl IntoElement {
-        let send = arc::button("forge-issue-comment", Variant::Secondary, "Comment").disabled(self.busy).on_click(cx.listener(move |this, _, window, cx| {
+        let send = ui::button("forge-issue-comment", Variant::Secondary, "Comment").disabled(self.busy).on_click(cx.listener(move |this, _, window, cx| {
             let input = this.comment.clone();
             this.submit(input, move |gh, dir, n, text| forge::comment(gh, dir, kind, n, text), window, cx)
         }));
-        h_flex().gap_2().child(div().flex_1().child(Input::new(&self.comment).small())).child(send)
+        h_flex().gap_2().child(div().flex_1().child(ui::input(&self.comment))).child(send)
     }
 
     fn render_code(&self, cx: &mut Context<ForgePage>) -> AnyElement {
@@ -643,12 +642,12 @@ impl ForgePage {
                 h_flex()
                     .gap_2()
                     .text_size(TEXT)
-                    .child(arc::button("guide-previous", Variant::Ghost, "Previous").disabled(at == 0).on_click(cx.listener(move |this, _, window, cx| this.step(at - 1, window, cx))))
+                    .child(ui::button("guide-previous", Variant::Ghost, "Previous").disabled(at == 0).on_click(cx.listener(move |this, _, window, cx| this.step(at - 1, window, cx))))
                     .child(div().flex_1().min_w_0().truncate().child(format!("Stop {}/{count}: {}:{}", at + 1, stop.path, stop.line)))
-                    .child(arc::button("guide-next", Variant::Ghost, "Next").disabled(at + 1 == count).on_click(cx.listener(move |this, _, window, cx| this.step(at + 1, window, cx))))
+                    .child(ui::button("guide-next", Variant::Ghost, "Next").disabled(at + 1 == count).on_click(cx.listener(move |this, _, window, cx| this.step(at + 1, window, cx))))
             }
             None => h_flex().child(
-                arc::button("guide-start", Variant::Secondary, if self.guiding { "Writing the guide..." } else { "Guide me through it" })
+                ui::button("guide-start", Variant::Secondary, if self.guiding { "Writing the guide..." } else { "Guide me through it" })
                     .disabled(self.guiding)
                     .on_click(cx.listener(|this, _, window, cx| this.start_guide(window, cx))),
             ),
@@ -693,17 +692,17 @@ impl Render for ForgePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<ForgePage>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let kind = |id: &'static str, label: &'static str, kind: Kind, cx: &mut Context<ForgePage>| {
-            arc::button(id, Variant::Ghost, label).selected(self.kind == kind).on_click(cx.listener(move |this, _, _, cx| this.show_kind(kind, cx)))
+            ui::button(id, Variant::Ghost, label).selected(self.kind == kind).on_click(cx.listener(move |this, _, _, cx| this.show_kind(kind, cx)))
         };
         let mut header = h_flex()
             .gap_2()
             .child(kind("forge-pull-requests", "Pull requests", Kind::PullRequests, cx))
             .child(kind("forge-issues", "Issues", Kind::Issues, cx))
-            .child(div().flex_1().child(Input::new(&self.filter).small()));
+            .child(div().flex_1().child(ui::input(&self.filter)));
         if self.kind == Kind::PullRequests {
             let picked = self.group;
             let page = cx.entity().downgrade();
-            header = header.child(arc::button("forge-group", Variant::Ghost, picked.unwrap_or("All groups")).dropdown_menu(move |mut menu, _, _| {
+            header = header.child(ui::button("forge-group", Variant::Ghost, picked.unwrap_or("All groups")).dropdown_menu(move |mut menu, _, _| {
                 for group in std::iter::once(None).chain(GROUPS.map(Some)) {
                     let page = page.clone();
                     menu = menu.item(PopupMenuItem::new(group.unwrap_or("All groups")).checked(picked == group).on_click(move |_, _, cx| {
@@ -717,15 +716,15 @@ impl Render for ForgePage {
             }));
         }
         header = header
-            .child(arc::icon_button("forge-refresh", Variant::Ghost, IconName::RefreshCw, "Refresh").on_click(cx.listener(|this, _, _, cx| this.refresh(cx))))
-            .child(arc::button("close-forge", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(ForgeEvent::Close))));
+            .child(ui::icon_button("forge-refresh", Variant::Ghost, IconName::RefreshCw, "Refresh").on_click(cx.listener(|this, _, _, cx| this.refresh(cx))))
+            .child(ui::button("close-forge", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(ForgeEvent::Close))));
         let empty = self.loaded && if self.kind == Kind::Issues { self.issues.is_empty() } else { self.prs.is_empty() };
         let body = if empty && self.error.is_none() {
             let (title, description) = match self.kind {
                 Kind::PullRequests => ("No open pull requests", "Pull requests open in this repository show here."),
                 Kind::Issues => ("No open issues", "Issues open in this repository show here."),
             };
-            div().flex_1().child(arc::EmptyState::new("forge-empty", IconName::Github, title).description(description)).into_any_element()
+            div().flex_1().child(ui::EmptyState::new("forge-empty", IconName::Github, title).description(description)).into_any_element()
         } else {
             h_flex().flex_1().min_h_0().items_start().gap_4().child(self.render_list(cx)).child(self.render_detail(cx)).into_any_element()
         };

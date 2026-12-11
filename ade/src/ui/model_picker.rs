@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::{Disableable as _, TestSupportExt as _};
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
-use gpui_kit::component::input::{Enter, Input, InputEvent, InputState, MoveDown, MoveUp};
+use gpui_kit::component::input::{Enter, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
@@ -17,8 +17,8 @@ use gpui_kit::*;
 
 use crate::event::{Choice, ConfigOption};
 use crate::store::Store;
-use crate::ui::arc::{CONTROL, MENU_ROW, TEXT};
 use crate::ui::composer::{mode_text, model_mark};
+use crate::ui::{self, CONTROL, MENU_ROW, TEXT};
 
 /// The categories this menu sets.
 pub const CATEGORIES: [&str; 4] = ["model", "thought_level", "mode", "speed"];
@@ -455,7 +455,7 @@ impl ModelPicker {
             .px_2()
             .border_b_1()
             .border_color(theme.border)
-            .child(Input::new(&self.search).appearance(false).prefix(Icon::new(IconName::Search).size_4().text_color(theme.muted_foreground)));
+            .child(ui::input(&self.search).appearance(false).prefix(Icon::new(IconName::Search).size_4().text_color(theme.muted_foreground)));
         let list = v_flex().flex_none().w(px(300.)).child(search).child(v_flex().id("models").max_h(px(320.)).overflow_y_scroll().p_1().children(items).children(empty));
         let columns = h_flex().items_stretch().children(self.render_rail(cx)).child(list).children(self.render_efforts(cx));
         v_flex()

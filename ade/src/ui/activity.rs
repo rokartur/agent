@@ -16,7 +16,7 @@ use crate::event::{Event, Record};
 use crate::session::{self, Attention, Session};
 use crate::store::{SessionMeta, Store, read_records};
 use crate::turn::Turn;
-use crate::ui::arc::{self, TEXT, Variant};
+use crate::ui::{self, TEXT, Variant};
 
 /// shortcut: each refresh reads the logs of the newest 100 sessions for their replies; keep the reply in the index if
 /// that turns out slow.
@@ -239,7 +239,7 @@ impl ActivityPage {
                             .child(div().truncate().text_lg().font_semibold().child(crate::ui::sidebar::title(&meta)))
                             .child(div().text_xs().text_color(theme.muted_foreground).child(format!("{} in {project}, {}", entry.kind.label(), crate::ui::sidebar::ago(entry.at)))),
                     )
-                    .child(arc::button("open-from-activity", Variant::Secondary, "Open session").on_click(cx.listener(move |_, _, _, cx| cx.emit(ActivityEvent::Open(open.clone()))))),
+                    .child(ui::button("open-from-activity", Variant::Secondary, "Open session").on_click(cx.listener(move |_, _, _, cx| cx.emit(ActivityEvent::Open(open.clone()))))),
             )
             .child(reply.text_size(TEXT))
             .into_any_element()
@@ -253,26 +253,24 @@ impl Render for ActivityPage {
         let mut header = h_flex().gap_2().child(div().flex_1().text_lg().font_semibold().child("Activity"));
         if self.selected.is_empty() {
             header = header.child(
-                arc::button("mark-all-read", Variant::Secondary, "Mark all read")
-                    .disabled(unread.is_empty())
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(ActivityEvent::MarkRead(unread.clone())))),
+                ui::button("mark-all-read", Variant::Secondary, "Mark all read").disabled(unread.is_empty()).on_click(cx.listener(move |_, _, _, cx| cx.emit(ActivityEvent::MarkRead(unread.clone())))),
             );
         } else {
             let (read, archive) = (self.selected.clone(), self.selected.clone());
             header = header
                 .child(div().text_xs().text_color(theme.muted_foreground).child(format!("{} selected", self.selected.len())))
-                .child(arc::button("mark-selected-read", Variant::Secondary, "Mark read").on_click(cx.listener(move |_, _, _, cx| cx.emit(ActivityEvent::MarkRead(read.clone())))))
-                .child(arc::button("archive-from-activity", Variant::Secondary, "Archive").on_click(cx.listener(move |_, _, _, cx| cx.emit(ActivityEvent::Archive(archive.clone())))))
-                .child(arc::button("clear-activity-selection", Variant::Ghost, "Clear selection").on_click(cx.listener(|this, _, _, cx| {
+                .child(ui::button("mark-selected-read", Variant::Secondary, "Mark read").on_click(cx.listener(move |_, _, _, cx| cx.emit(ActivityEvent::MarkRead(read.clone())))))
+                .child(ui::button("archive-from-activity", Variant::Secondary, "Archive").on_click(cx.listener(move |_, _, _, cx| cx.emit(ActivityEvent::Archive(archive.clone())))))
+                .child(ui::button("clear-activity-selection", Variant::Ghost, "Clear selection").on_click(cx.listener(|this, _, _, cx| {
                     this.selected.clear();
                     cx.notify();
                 })));
         }
-        header = header.child(arc::button("close-activity", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(ActivityEvent::Close))));
+        header = header.child(ui::button("close-activity", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(ActivityEvent::Close))));
         let body = if self.loaded && self.entries.is_empty() {
             div()
                 .flex_1()
-                .child(arc::EmptyState::new("activity-empty", IconName::Inbox, "No activity yet").description("Finished turns, agents waiting on you and new worktrees show here."))
+                .child(ui::EmptyState::new("activity-empty", IconName::Inbox, "No activity yet").description("Finished turns, agents waiting on you and new worktrees show here."))
                 .into_any_element()
         } else {
             let rows: Vec<ListItem> = self.entries.iter().map(|entry| self.render_row(entry, cx)).collect();

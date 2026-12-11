@@ -20,8 +20,15 @@ impl Global for Chosen {}
 /// libadwaita's default blue, for a Linux desktop whose portal reports no accent.
 const FALLBACK_ACCENT: u32 = 0x3584e4;
 
-/// JetBrains Mono 2.304 (OFL, license beside it), the mono family `assets/theme.json` names; the UI family is the system's.
-const FONTS: [&[u8]; 1] = [include_bytes!("../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf")];
+/// The families `assets/theme.json` names and `ui::DISPLAY_FONT`, each OFL with its license beside it: Inter 4.1 and Geist 1.10
+/// at @rokartur/ui's two weights, JetBrains Mono 2.304.
+const FONTS: [&[u8]; 5] = [
+    include_bytes!("../../assets/fonts/inter/Inter-Regular.ttf"),
+    include_bytes!("../../assets/fonts/inter/Inter-Medium.ttf"),
+    include_bytes!("../../assets/fonts/geist/Geist-Regular.ttf"),
+    include_bytes!("../../assets/fonts/geist/Geist-Medium.ttf"),
+    include_bytes!("../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
+];
 
 /// Installs the @rokartur/ui fonts and palette (`assets/theme.json`, its `styles.css` tokens in sRGB) with the system accent as
 /// the text selection color, then the imported theme and appearance `chosen` picks; the system's appearance applies
@@ -154,8 +161,8 @@ mod tests {
                 Theme::change(mode, Some(window), cx);
                 assert_eq!(cx.theme().background, gpui_kit::rgb(background).into());
                 assert_eq!(cx.theme().selection, gpui_kit::rgba(0x00ff005c).into());
-                assert_eq!(cx.theme().radius_lg, gpui_kit::px(16.));
-                assert_eq!((cx.theme().font_family.as_ref(), cx.theme().mono_font_family.as_ref()), (".SystemUIFont", "JetBrains Mono"));
+                assert_eq!(cx.theme().radius_lg, gpui_kit::px(20.));
+                assert_eq!((cx.theme().font_family.as_ref(), cx.theme().mono_font_family.as_ref()), ("Inter", "JetBrains Mono"));
             }
         });
     }

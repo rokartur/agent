@@ -5,15 +5,15 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
 
 use crate::store::{Project, Settings, Store, set_at};
-use crate::ui::arc::{self, TEXT, Variant};
+use crate::ui::{self, TEXT, Variant};
 
 pub enum ProjectsEvent {
     /// A project was added or its overrides changed.
@@ -218,9 +218,9 @@ impl Render for ProjectsPage {
         let header = h_flex()
             .gap_2()
             .child(div().flex_1().text_lg().font_semibold().child("Projects"))
-            .child(arc::button("add-project", Variant::Secondary, "Add project").on_click(cx.listener(|this, _, window, cx| this.choose_folder(window, cx))))
-            .child(arc::button("close-projects", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectsEvent::Close))));
-        let labeled = |label: &'static str, input: &Entity<InputState>| v_flex().gap_1().child(div().text_xs().text_color(theme.muted_foreground).child(label)).child(Input::new(input).small());
+            .child(ui::button("add-project", Variant::Secondary, "Add project").on_click(cx.listener(|this, _, window, cx| this.choose_folder(window, cx))))
+            .child(ui::button("close-projects", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectsEvent::Close))));
+        let labeled = |label: &'static str, input: &Entity<InputState>| v_flex().gap_1().child(div().text_xs().text_color(theme.muted_foreground).child(label)).child(ui::input(input));
         let form = match &self.selected {
             Some(path) => v_flex()
                 .flex_1()

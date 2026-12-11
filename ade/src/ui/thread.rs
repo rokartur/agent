@@ -11,7 +11,7 @@ use base64::Engine as _;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::base::text::{CodeBlock, RangeHighlight};
 use gpui_kit::component::clipboard::Clipboard;
-use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
+use gpui_kit::component::input::{Escape, InputEvent, InputState};
 use gpui_kit::component::marker::{Marker, MarkerAlignment, MarkerContent, MarkerVariant};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
@@ -19,7 +19,7 @@ use gpui_kit::component::shimmer::ShimmerText;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Colorize as _, Icon, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -27,9 +27,9 @@ use serde_json::{Value, json};
 use crate::event::{ConfigOption, Event, PermissionOption, PlanEntry, SUBAGENT, Tokens};
 use crate::session::{Appended, SETUP_LINES, Session, SetupOutput};
 use crate::store::{ToolCalls, now_ms};
-use crate::ui::arc::{self, CONTROL_SMALL, TEXT, Tone, Variant};
 use crate::ui::browser::HtmlFrame;
 use crate::ui::composer::column;
+use crate::ui::{self, CONTROL_SMALL, TEXT, Tone, Variant};
 
 /// How many lines of a tool call's output its detail shows: the last ones.
 const OUTPUT_TAIL: usize = 40;
@@ -813,16 +813,16 @@ impl ThreadView {
             .border_1()
             .border_color(theme.border)
             .bg(theme.popover)
-            .shadow(arc::floating_shadow(cx))
+            .shadow(ui::floating_shadow(cx))
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 this.close_find(window, cx);
                 cx.stop_propagation();
             }))
-            .child(Input::new(&find.input).small().w(px(200.)).appearance(false))
+            .child(ui::input(&find.input).w(px(200.)).appearance(false))
             .child(div().w(px(72.)).text_xs().text_color(theme.muted_foreground).child(count))
-            .child(arc::icon_button("find-previous", Variant::Ghost, IconName::ChevronUp, "Previous match").on_click(cx.listener(|this, _, _, cx| this.step_find(-1, cx))))
-            .child(arc::icon_button("find-next", Variant::Ghost, IconName::ChevronDown, "Next match").on_click(cx.listener(|this, _, _, cx| this.step_find(1, cx))))
-            .child(arc::icon_button("find-close", Variant::Ghost, IconName::Close, "Close find").on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))));
+            .child(ui::icon_button("find-previous", Variant::Ghost, IconName::ChevronUp, "Previous match").on_click(cx.listener(|this, _, _, cx| this.step_find(-1, cx))))
+            .child(ui::icon_button("find-next", Variant::Ghost, IconName::ChevronDown, "Next match").on_click(cx.listener(|this, _, _, cx| this.step_find(1, cx))))
+            .child(ui::icon_button("find-close", Variant::Ghost, IconName::Close, "Close find").on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))));
         Some(bar)
     }
 
@@ -835,7 +835,7 @@ impl ThreadView {
         let theme = cx.theme();
         let rows = crate::ui::term::draw_lines(output, SETUP_COLUMNS, SETUP_LINES as u16, &font(theme.mono_font_family.clone()), theme.foreground);
         let lines = rows.into_iter().map(|(text, runs)| div().whitespace_nowrap().child(StyledText::new(text).with_runs(runs)));
-        let card = arc::card(cx)
+        let card = ui::card(cx)
             .id("setup-card")
             .test_support()
             .p_3()
@@ -850,12 +850,12 @@ impl ThreadView {
         let cwd = self.session.read(cx).meta.cwd.clone();
         let actions = h_flex()
             .gap_1()
-            .child(arc::button("missing-check", Variant::Secondary, "Check again").on_click(cx.listener(|this, _, _, cx| {
+            .child(ui::button("missing-check", Variant::Secondary, "Check again").on_click(cx.listener(|this, _, _, cx| {
                 this.missing = this.session.read(cx).folder_missing();
                 cx.notify();
             })))
-            .child(arc::button("missing-choose", Variant::Secondary, "Choose folder").on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))));
-        let banner = arc::Alert::new("missing-folder", Tone::Warning, format!("The folder {cwd} is missing. The agent cannot start there.")).title("Folder missing").child(div().pt_1().child(actions));
+            .child(ui::button("missing-choose", Variant::Secondary, "Choose folder").on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))));
+        let banner = ui::Alert::new("missing-folder", Tone::Warning, format!("The folder {cwd} is missing. The agent cannot start there.")).title("Folder missing").child(div().pt_1().child(actions));
         div().absolute().bottom_2().left_0().w_full().px_4().child(banner)
     }
 
@@ -931,10 +931,10 @@ impl ThreadView {
             .justify_end()
             .gap_1()
             .p_1()
-            .child(arc::icon_button("mini-player-back", Variant::Ghost, IconName::ArrowUp, "Scroll to the render").on_click(cx.listener(move |this, _, _, cx| {
+            .child(ui::icon_button("mini-player-back", Variant::Ghost, IconName::ArrowUp, "Scroll to the render").on_click(cx.listener(move |this, _, _, cx| {
                 this.scroller.update(cx, |scroller, cx| _ = scroller.scroll_to_item(ix, cx));
             })))
-            .child(arc::icon_button("mini-player-close", Variant::Ghost, IconName::Close, "Close the mini player").on_click(cx.listener(move |this, _, _, cx| {
+            .child(ui::icon_button("mini-player-close", Variant::Ghost, IconName::Close, "Close the mini player").on_click(cx.listener(move |this, _, _, cx| {
                 this.mini_closed = Some(ix);
                 cx.notify();
             })));
@@ -1003,7 +1003,8 @@ impl ThreadView {
                     .cursor_pointer()
                     .child(if *open { "Show less" } else { "Show more" })
                     .on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.toggle(ix, None, cx)));
-                let bubble = div().max_w(relative(0.85)).px_3().py_2().rounded(theme.radius).bg(theme.secondary);
+                // @rokartur/ui's chat bubble: its accent mixed 11% into the surface, which the foreground at 9% matches here.
+                let bubble = div().max_w(relative(0.85)).px(px(15.)).py(px(9.)).rounded(px(20.)).text_base().line_height(relative(1.5)).bg(theme.foreground.mix_oklab(theme.background, 0.09));
                 let bubble = match crate::review::prompt_comments(text) {
                     Some(comments) => bubble.child(review_card(comments, cx)),
                     None => bubble.child(self.painted(ix, shown, cx)).when(long, |this| this.child(fold)),
@@ -1031,6 +1032,9 @@ impl ThreadView {
                 v_flex()
                     .group("row")
                     .gap_1()
+                    // @rokartur/ui's chat reply: `text-base`, 1.6 leading.
+                    .text_base()
+                    .line_height(relative(1.6))
                     .on_mouse_up(MouseButton::Left, window.listener_for(entity, move |this: &mut ThreadView, _: &MouseUpEvent, _, cx| this.note_selection(ix, cx)))
                     .child(TextView::new(markdown).code_block_actions(code_block_actions).on_link_click(|url, _, window, cx| window.dispatch_action(Box::new(OpenLink { url: url.clone() }), cx)))
                     .when(!chips.is_empty(), |this| this.child(h_flex().gap_1().flex_wrap().children(chips)))
@@ -1068,8 +1072,8 @@ impl ThreadView {
             Row::Report { session, title, markdown, .. } => {
                 let id = session.clone();
                 let open =
-                    arc::button(("open-child", ix), Variant::Ghost, "Open").on_click(window.listener_for(entity, move |_: &mut ThreadView, _, _, cx| cx.emit(ThreadEvent::OpenSession(id.clone()))));
-                arc::card(cx)
+                    ui::button(("open-child", ix), Variant::Ghost, "Open").on_click(window.listener_for(entity, move |_: &mut ThreadView, _, _, cx| cx.emit(ThreadEvent::OpenSession(id.clone()))));
+                ui::card(cx)
                     .gap_2()
                     .p_3()
                     .child(
@@ -1111,13 +1115,13 @@ impl ThreadView {
                             let number = *number;
                             window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.session.update(cx, |session, cx| session.answer_link(&kind, number, linked, cx)))
                         };
-                        row.child(arc::button(("link-request", ix), Variant::Secondary, "Link").on_click(answer(true)))
-                            .child(arc::button(("dismiss-link-request", ix), Variant::Ghost, "Dismiss").on_click(answer(false)))
+                        row.child(ui::button(("link-request", ix), Variant::Secondary, "Link").on_click(answer(true)))
+                            .child(ui::button(("dismiss-link-request", ix), Variant::Ghost, "Dismiss").on_click(answer(false)))
                     }
                 };
-                arc::card(cx).p_3().child(row).into_any_element()
+                ui::card(cx).p_3().child(row).into_any_element()
             }
-            Row::Gate { markdown, .. } => arc::card(cx)
+            Row::Gate { markdown, .. } => ui::card(cx)
                 .gap_2()
                 .p_3()
                 .child(
@@ -1137,9 +1141,9 @@ impl ThreadView {
                 };
                 let count = if steps.len() == 1 { "1 step".to_string() } else { format!("{} steps", steps.len()) };
                 let id = call.id.clone();
-                let open = arc::button(("open-subagent", ix), Variant::Ghost, "Open")
-                    .on_click(window.listener_for(entity, move |_: &mut ThreadView, _, _, cx| cx.emit(ThreadEvent::OpenSubagent(id.clone()))));
-                arc::card(cx)
+                let open =
+                    ui::button(("open-subagent", ix), Variant::Ghost, "Open").on_click(window.listener_for(entity, move |_: &mut ThreadView, _, _, cx| cx.emit(ThreadEvent::OpenSubagent(id.clone()))));
+                ui::card(cx)
                     .gap_1()
                     .p_3()
                     .child(
@@ -1154,7 +1158,7 @@ impl ThreadView {
                     .children(report(steps).map(|report| div().text_size(TEXT).text_color(theme.muted_foreground).child(report)))
                     .into_any_element()
             }
-            Row::Plan { entries } => arc::card(cx)
+            Row::Plan { entries } => ui::card(cx)
                 .gap_1()
                 .p_3()
                 .child(div().text_size(TEXT).font_semibold().child("Tasks"))
@@ -1179,13 +1183,13 @@ impl ThreadView {
                     let request = request.clone();
                     let id = ElementId::NamedInteger("approve".into(), ((ix as u64) << 16) | j as u64);
                     let button = match option.kind.as_str() {
-                        "allow_once" => arc::button(id, Variant::Primary, option.name.clone()),
-                        "reject_once" | "reject_always" => arc::danger_button(id, option.name.clone(), cx),
-                        _ => arc::button(id, Variant::Secondary, option.name.clone()),
+                        "allow_once" => ui::button(id, Variant::Primary, option.name.clone()),
+                        "reject_once" | "reject_always" => ui::danger_button(id, option.name.clone(), cx),
+                        _ => ui::button(id, Variant::Secondary, option.name.clone()),
                     };
                     button.on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.answer(request.clone(), answer.clone(), cx)))
                 });
-                arc::card(cx)
+                ui::card(cx)
                     .gap_2()
                     .p_3()
                     .when(waiting, |this| this.border_color(theme.warning))
@@ -1204,18 +1208,18 @@ impl ThreadView {
                     let answer = json!({"action": "accept", "content": {field.as_str(): value}});
                     let request = request.clone();
                     let variant = if j == 0 { Variant::Primary } else { Variant::Secondary };
-                    arc::button(ElementId::NamedInteger("choice".into(), ((ix as u64) << 16) | j as u64), variant, name.clone())
+                    ui::button(ElementId::NamedInteger("choice".into(), ((ix as u64) << 16) | j as u64), variant, name.clone())
                         .on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.answer(request.clone(), answer.clone(), cx)))
                 });
                 let edit = choices.last().filter(|_| *proposal).map(|(value, _)| {
                     let answer = json!({"action": "accept", "content": {field.as_str(): value}});
                     let request = request.clone();
-                    arc::button(("edit-proposal", ix), Variant::Ghost, "Edit").on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| {
+                    ui::button(("edit-proposal", ix), Variant::Ghost, "Edit").on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| {
                         this.answer(request.clone(), answer.clone(), cx);
                         cx.emit(ThreadEvent::Draft("Change the plan: ".into()));
                     }))
                 });
-                arc::card(cx)
+                ui::card(cx)
                     .gap_2()
                     .p_3()
                     .when(waiting, |this| this.border_color(theme.warning))
@@ -1236,8 +1240,8 @@ impl ThreadView {
                 .content(MarkerContent::new().text(text.clone()))
                 .into_any_element(),
             Row::Note { text } => div().text_size(TEXT).text_color(theme.muted_foreground).child(text.clone()).into_any_element(),
-            Row::Banner { text, rate_limit: true } => arc::Alert::new(("banner", ix), Tone::Warning, text.clone()).title("Rate limited").into_any_element(),
-            Row::Banner { text, rate_limit: false } => arc::Alert::new(("banner", ix), Tone::Danger, text.clone()).into_any_element(),
+            Row::Banner { text, rate_limit: true } => ui::Alert::new(("banner", ix), Tone::Warning, text.clone()).title("Rate limited").into_any_element(),
+            Row::Banner { text, rate_limit: false } => ui::Alert::new(("banner", ix), Tone::Danger, text.clone()).into_any_element(),
             Row::Footer { footer } => footer.clone().into_any_element(),
         }
     }
@@ -1307,7 +1311,7 @@ impl ThreadView {
                     }))
                     .child(picture),
             )
-            .child(div().absolute().top_3().right_3().child(arc::icon_button("close-lightbox", Variant::Ghost, IconName::Close, "Close the image").on_click(cx.listener(|this, _, _, cx| {
+            .child(div().absolute().top_3().right_3().child(ui::icon_button("close-lightbox", Variant::Ghost, IconName::Close, "Close the image").on_click(cx.listener(|this, _, _, cx| {
                 this.lightbox = None;
                 cx.stop_propagation();
                 cx.notify();
@@ -1346,7 +1350,7 @@ impl ThreadView {
         let quote = quoted(text);
         let turns = self.turns_through(ix);
         let action = |id: &'static str, label: &'static str, event: ThreadEvent| {
-            arc::button((id, ix), Variant::Secondary, label).on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| {
+            ui::button((id, ix), Variant::Secondary, label).on_click(window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| {
                 this.selection = None;
                 cx.emit(event.clone());
             }))
@@ -1397,7 +1401,7 @@ impl ThreadView {
         let session = self.session.read(cx);
         let mut chips: Vec<AnyElement> = Vec::new();
         for (j, (id, title)) in self.running_subagents().into_iter().enumerate() {
-            chips.push(arc::button(("subagent-chip", j), Variant::Secondary, title).on_click(cx.listener(move |_, _, _, cx| cx.emit(ThreadEvent::OpenSubagent(id.clone())))).into_any_element());
+            chips.push(ui::button(("subagent-chip", j), Variant::Secondary, title).on_click(cx.listener(move |_, _, _, cx| cx.emit(ThreadEvent::OpenSubagent(id.clone())))).into_any_element());
         }
         if let Some(wake) = &session.meta.wake {
             let stop = cx.listener(|this, _, _, cx| this.session.update(cx, |session, cx| session.stop_watch(cx)));
@@ -1506,7 +1510,7 @@ impl Render for ThreadView {
         let missing = self.missing.then(|| self.render_missing(cx));
         let setup = self.render_setup(cx);
         let subagents = self.render_activity_bar(cx);
-        let ring = arc::focus_ring(self.focus.is_focused(window), window, cx);
+        let ring = ui::focus_ring(self.focus.is_focused(window), window, cx);
         div()
             .relative()
             .size_full()
@@ -1700,7 +1704,7 @@ fn code(text: String, cx: &App) -> impl IntoElement {
 /// The changed file's path and the button that shows it in the diff pane.
 fn diff_header(path: &str, cx: &App) -> impl IntoElement {
     let path = SharedString::from(path.to_string());
-    let open = arc::button(SharedString::from(format!("open-diff-{path}")), Variant::Ghost, "Open diff").on_click({
+    let open = ui::button(SharedString::from(format!("open-diff-{path}")), Variant::Ghost, "Open diff").on_click({
         let path = path.clone();
         move |_, window, cx| window.dispatch_action(Box::new(OpenDiff { path: path.clone() }), cx)
     });
@@ -1965,8 +1969,8 @@ impl Render for TurnFooter {
 
 /// An activity bar chip: what runs, and its stop button.
 fn stoppable(id: ElementId, label: String, name: String, stop: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
-    let button = arc::icon_button(SharedString::from(format!("stop-{id}")), Variant::Ghost, IconName::Close, format!("Stop {name}")).on_click(stop);
-    h_flex().gap_0p5().child(arc::button(id, Variant::Secondary, label)).child(button).into_any_element()
+    let button = ui::icon_button(SharedString::from(format!("stop-{id}")), Variant::Ghost, IconName::Close, format!("Stop {name}")).on_click(stop);
+    h_flex().gap_0p5().child(ui::button(id, Variant::Secondary, label)).child(button).into_any_element()
 }
 
 fn seconds(ms: u64) -> String {

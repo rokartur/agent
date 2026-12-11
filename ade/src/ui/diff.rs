@@ -11,7 +11,7 @@ use gpui_kit::base::{Disableable as _, TestSupportExt as _};
 use gpui_kit::component::button::{ButtonVariant, DropdownButton};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffFileStatus, DiffGutterMarker, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight, DiffState};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tree::{TreeState, tree};
@@ -22,16 +22,17 @@ use gpui_kit::*;
 use crate::event::{Event, Record};
 use crate::review::{self, Comment, Span};
 use crate::session::{Appended, Session};
-use crate::ui::arc::{self, TEXT, Tone, Variant};
 use crate::ui::files::file_tree;
 use crate::ui::workspace::ask_to_run;
+use crate::ui::{self, CONTROL_SMALL, TEXT, Tone, Variant};
 use crate::workspace::{self, Ask, Discard, Script, Worktree};
 
 /// Context lines kept around each change; the rest folds into an expandable gap.
 const CONTEXT: usize = 3;
 /// The changed-files tree shows this many rows before it scrolls.
 const TREE_ROWS: usize = 6;
-const TREE_ROW: Pixels = px(28.);
+// @rokartur/ui tree-view: 36 px rows, 10 px in and 18 px per level.
+const TREE_ROW: Pixels = px(36.);
 /// The base picker lists this many refs, most recent commit first.
 const BASE_REFS: usize = 30;
 /// The diff summary truncates down to this width in a narrow panel, so the buttons beside it never push it out.
@@ -40,7 +41,7 @@ const SUMMARY_MIN: Pixels = px(56.);
 const FOUND_WIDTH: Pixels = px(48.);
 /// T3 Code's diff toolbar height.
 const TOOLBAR: Pixels = px(36.);
-/// With the range at its least and five icons the toolbar fills a 360 pt panel; the full summary is in its tooltip.
+/// With the range at its least and five icons the toolbar fills a 400 pt panel; the full summary is in its tooltip.
 const SUMMARY_MAX: Pixels = px(72.);
 /// Fits the base picker at "start" and the arrow.
 const RANGE_MIN: Pixels = px(80.);
@@ -679,13 +680,11 @@ impl DiffPane {
         }
         let summary = SharedString::from(summary);
         let tip = summary.clone();
-        let made_by_ade = self.worktree.as_ref().is_some_and(Worktree::made_by_ade);
         let comments = self.session.read(cx).comments.len();
         let idle = self.can_act(cx);
-        let split = self.state.read(cx).mode() == DiffMode::Split;
         let pane = cx.entity().downgrade();
         let target = self.worktree.as_ref().map(|worktree| worktree.start_from.clone()).unwrap_or_default();
-        let more = arc::icon_button("diff-more", Variant::Ghost, IconName::Ellipsis, "More actions").dropdown_menu(move |menu, _, _| {
+        let more = ui::icon_button("diff-more", Variant::Ghost, IconName::Ellipsis, "More actions").dropdown_menu(move |menu, _, _| {
             let (merge, discard) = (pane.clone(), pane.clone());
             menu.item(PopupMenuItem::new(format!("Merge into {target}, then remove the worktree")).disabled(!idle).on_click(move |_, window, cx| {
                 let _ = merge.update(cx, |pane, cx| pane.merge(window, cx));
@@ -718,21 +717,30 @@ impl DiffPane {
                 None => this.child(div().flex_1()),
             })
             .when(comments > 0, |this| {
-                this.child(arc::button("diff-send-comments", Variant::Primary, format!("Send {comments} comment(s)")).disabled(!idle).on_click(cx.listener(|this, _, _, cx| this.send_comments(cx))))
+                this.child(ui::button("diff-send-comments", Variant::Primary, format!("Send {comments} comment(s)")).disabled(!idle).on_click(cx.listener(|this, _, _, cx| this.send_comments(cx))))
             })
-            .child(arc::icon_button("diff-find", Variant::Ghost, IconName::Search, "Find in diff").selected(self.finding).on_click(cx.listener(|this, _, window, cx| {
+            .child(self.render_view_toggles(more, cx))
+    }
+
+    /// The toolbar's icon buttons side by side without a gap, so five 36 px buttons keep the toolbar on one line in a 400 pt panel.
+    fn render_view_toggles(&self, more: impl IntoElement, cx: &mut Context<DiffPane>) -> impl IntoElement {
+        let made_by_ade = self.worktree.as_ref().is_some_and(Worktree::made_by_ade);
+        let split = self.state.read(cx).mode() == DiffMode::Split;
+        h_flex()
+            .flex_none()
+            .child(ui::icon_button("diff-find", Variant::Ghost, IconName::Search, "Find in diff").selected(self.finding).on_click(cx.listener(|this, _, window, cx| {
                 this.finding = !this.finding;
                 if this.finding {
                     this.find.update(cx, |find, cx| find.focus(window, cx));
                 }
                 cx.notify();
             })))
-            .child(arc::icon_button("diff-refresh", Variant::Ghost, IconName::RefreshCw, "Refresh").disabled(self.reading).on_click(cx.listener(|this, _, _, cx| this.refresh(cx))))
-            .child(arc::icon_button("diff-split", Variant::Ghost, IconName::PanelRight, "Side by side").selected(split).on_click(cx.listener(move |this, _, _, cx| {
+            .child(ui::icon_button("diff-refresh", Variant::Ghost, IconName::RefreshCw, "Refresh").disabled(self.reading).on_click(cx.listener(|this, _, _, cx| this.refresh(cx))))
+            .child(ui::icon_button("diff-split", Variant::Ghost, IconName::PanelRight, "Side by side").selected(split).on_click(cx.listener(move |this, _, _, cx| {
                 let mode = if split { DiffMode::Unified } else { DiffMode::Split };
                 this.state.update(cx, |state, cx| state.set_mode(mode, cx));
             })))
-            .child(arc::icon_button("diff-whitespace", Variant::Ghost, IconName::Eye, "Mark tabs and trailing whitespace").selected(self.whitespace).on_click(cx.listener(|this, _, _, cx| {
+            .child(ui::icon_button("diff-whitespace", Variant::Ghost, IconName::Eye, "Mark tabs and trailing whitespace").selected(self.whitespace).on_click(cx.listener(|this, _, _, cx| {
                 this.whitespace = !this.whitespace;
                 cx.notify();
             })))
@@ -744,25 +752,28 @@ impl DiffPane {
         let theme = cx.theme();
         let label = self.against.clone().unwrap_or_else(|| "start".into());
         let (against, refs, pane) = (self.against.clone(), self.refs.clone(), cx.entity().downgrade());
-        let base = arc::button("diff-base", Variant::Ghost, label).tooltip("The ref the diff is taken against; by default the commit the session started from").dropdown_menu(move |menu, _, _| {
-            let pick = |label: String, choice: Option<String>| {
-                let pane = pane.clone();
-                PopupMenuItem::new(label).checked(against == choice).on_click(move |_, _, cx| {
-                    let _ = pane.update(cx, |pane, cx| pane.set_base(choice.clone(), cx));
-                })
-            };
-            let mut menu = menu.item(pick("Start commit".into(), None)).separator();
-            for reference in refs.iter().take(BASE_REFS) {
-                menu = menu.item(pick(reference.clone(), Some(reference.clone())));
-            }
-            menu
-        });
+        // Small, as the toolbar's icon buttons: @rokartur/ui's sm control, 36 px with 10 px padding.
+        let base = ui::button("diff-base", Variant::Ghost, label).h(CONTROL_SMALL).px_2p5().tooltip("The ref the diff is taken against; by default the commit the session started from").dropdown_menu(
+            move |menu, _, _| {
+                let pick = |label: String, choice: Option<String>| {
+                    let pane = pane.clone();
+                    PopupMenuItem::new(label).checked(against == choice).on_click(move |_, _, cx| {
+                        let _ = pane.update(cx, |pane, cx| pane.set_base(choice.clone(), cx));
+                    })
+                };
+                let mut menu = menu.item(pick("Start commit".into(), None)).separator();
+                for reference in refs.iter().take(BASE_REFS) {
+                    menu = menu.item(pick(reference.clone(), Some(reference.clone())));
+                }
+                menu
+            },
+        );
         let head = if worktree.branch.is_empty() {
-            div().id("detached-head").test_support().child(arc::Badge::new(Tone::Warning, "Detached HEAD")).into_any_element()
+            div().id("detached-head").test_support().child(ui::Badge::new(Tone::Warning, "Detached HEAD")).into_any_element()
         } else {
             div().id("diff-target").test_support().flex_1().min_w_0().truncate().child(worktree.branch.clone()).into_any_element()
         };
-        // A zero basis, so the toolbar keeps one line in a 360 pt panel and the branch truncates instead.
+        // A zero basis, so the toolbar keeps one line in a 400 pt panel and the branch truncates instead.
         h_flex()
             .flex_1()
             .min_w(RANGE_MIN)
@@ -787,7 +798,7 @@ impl DiffPane {
             .px_2()
             .pb_1()
             .text_size(TEXT)
-            .child(div().flex_1().min_w_0().child(Input::new(&self.find).small()))
+            .child(div().flex_1().min_w_0().child(ui::input(&self.find)))
             .child(div().id("diff-found").test_support().flex_none().w(FOUND_WIDTH).text_right().text_xs().text_color(theme.muted_foreground).child(found))
     }
 
@@ -800,7 +811,7 @@ impl DiffPane {
         let pane = cx.entity().downgrade();
         let files = tree(&self.tree, move |ix, entry, selected, _, _| {
             let item = entry.item();
-            let row = ListItem::new(ix).selected(selected).h(TREE_ROW).pl(px(8. + 12. * entry.depth() as f32));
+            let row = ListItem::new(ix).selected(selected).h(TREE_ROW).pl(px(10. + 18. * entry.depth() as f32));
             let label = div().flex_1().min_w_0().truncate().child(item.label.clone());
             let Some(file) = changed.get(item.id.as_str()) else {
                 let icon = if entry.is_expanded() { IconName::FolderOpen } else { IconName::FolderClosed };
@@ -848,15 +859,15 @@ impl DiffPane {
         let can_open_pr = self.pushed && self.pr.is_none();
         let main = if changed {
             let all = !staged;
-            arc::button("diff-commit", Variant::Secondary, if all { "Commit all" } else { "Commit" }).on_click(cx.listener(move |this, _, window, cx| this.commit_with(all, window, cx)))
+            ui::button("diff-commit", Variant::Secondary, if all { "Commit all" } else { "Commit" }).on_click(cx.listener(move |this, _, window, cx| this.commit_with(all, window, cx)))
         } else if can_push && !self.pushed {
-            arc::button("diff-push", Variant::Secondary, "Push").on_click(cx.listener(|this, _, window, cx| this.push(false, window, cx)))
+            ui::button("diff-push", Variant::Secondary, "Push").on_click(cx.listener(|this, _, window, cx| this.push(false, window, cx)))
         } else if can_open_pr {
-            arc::button("diff-create-pr", Variant::Secondary, "Create PR").tooltip("The agent writes the title and body").on_click(cx.listener(|this, _, window, cx| this.create_pr(false, window, cx)))
+            ui::button("diff-create-pr", Variant::Secondary, "Create PR").tooltip("The agent writes the title and body").on_click(cx.listener(|this, _, window, cx| this.create_pr(false, window, cx)))
         } else if let Some(url) = self.pr.clone() {
-            arc::button("diff-open-pr", Variant::Secondary, "Open PR").tooltip(url.clone()).on_click(move |_, _, cx| cx.open_url(&url))
+            ui::button("diff-open-pr", Variant::Secondary, "Open PR").tooltip(url.clone()).on_click(move |_, _, cx| cx.open_url(&url))
         } else {
-            arc::button("diff-commit", Variant::Secondary, "Commit all").disabled(true)
+            ui::button("diff-commit", Variant::Secondary, "Commit all").disabled(true)
         };
         let pane = cx.entity().downgrade();
         let git = DropdownButton::new("diff-git").button(main.disabled(!idle)).menu_accessibility_label("Git actions").dropdown_menu(move |menu, _, _| {
@@ -876,9 +887,9 @@ impl DiffPane {
             .gap_1()
             .px_2()
             .py_1()
-            .child(div().flex_1().min_w_0().child(Input::new(&self.message).small()))
+            .child(div().flex_1().min_w_0().child(ui::input(&self.message)))
             .child(
-                arc::button("diff-write-message", Variant::Ghost, "Write")
+                ui::button("diff-write-message", Variant::Ghost, "Write")
                     .tooltip("The agent writes the message")
                     .disabled(!idle || self.writing)
                     .on_click(cx.listener(|this, _, window, cx| this.write_message(window, cx))),
@@ -886,7 +897,7 @@ impl DiffPane {
             .child(git)
             .when(self.offer_force && !protected, |this| {
                 this.child(
-                    arc::danger_button("diff-force-push", "Force push", cx)
+                    ui::danger_button("diff-force-push", "Force push", cx)
                         .disabled(!idle)
                         .tooltip("Replace the remote branch, unless it moved since the last fetch")
                         .on_click(cx.listener(|this, _, window, cx| this.push(true, window, cx))),
@@ -897,7 +908,7 @@ impl DiffPane {
 
 /// The "Open in" menu: each editor and terminal installed, and the file manager, opened on `path`.
 pub fn open_in(path: PathBuf) -> impl IntoElement {
-    arc::button("diff-open-in", Variant::Ghost, "Open in").dropdown_menu(move |menu, _, _| {
+    ui::button("diff-open-in", Variant::Ghost, "Open in").dropdown_menu(move |menu, _, _| {
         let mut menu = menu;
         for (label, command) in workspace::openers(&path, &workspace::application_dirs()) {
             menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
@@ -974,7 +985,7 @@ impl Render for DiffPane {
             })
             .render_header_suffix(|file, _, _| {
                 let path = file.path().clone();
-                arc::button(SharedString::from(format!("diff-edit-{path}")), Variant::Ghost, "Edit")
+                ui::button(SharedString::from(format!("diff-edit-{path}")), Variant::Ghost, "Edit")
                     .xsmall()
                     .tooltip("Edit the file in the Files tab")
                     .on_click(move |_, window, cx| window.dispatch_action(Box::new(crate::ui::files::OpenFile { path: path.clone(), line: 0 }), cx))
@@ -985,7 +996,7 @@ impl Render for DiffPane {
                 let ix = *ix as usize;
                 let body = match (texts.get(ix), &draft) {
                     (Some(text), _) => div().text_size(TEXT).child(text.clone()).into_any_element(),
-                    (None, Some(input)) => Input::new(input).small().into_any_element(),
+                    (None, Some(input)) => ui::input(input).into_any_element(),
                     (None, None) => div().into_any_element(),
                 };
                 let pane = pane.clone();
@@ -994,7 +1005,7 @@ impl Render for DiffPane {
                     .px_2()
                     .py_1()
                     .child(div().flex_1().min_w_0().child(body))
-                    .child(arc::button(("remove-comment", ix), Variant::Ghost, "Remove").on_click(move |_, _, cx| {
+                    .child(ui::button(("remove-comment", ix), Variant::Ghost, "Remove").on_click(move |_, _, cx| {
                         let _ = pane.update(cx, |pane, cx| {
                             let removed = pane.session.update(cx, |session, _| (ix < session.comments.len()).then(|| session.comments.remove(ix)));
                             if removed.is_none() {
@@ -1016,7 +1027,7 @@ impl Render for DiffPane {
             v_flex().gap_1().px_2().py_1().child(div().text_size(TEXT).child(path.clone())).child(h_flex().gap_2().child(side("Before", before)).child(side("After", after)))
         });
         if self.outside_repo {
-            let empty = arc::EmptyState::new("diff-no-repo", IconName::Folder, "No repository").description("This folder is not in a git repository, so there is no diff.");
+            let empty = ui::EmptyState::new("diff-no-repo", IconName::Folder, "No repository").description("This folder is not in a git repository, so there is no diff.");
             return v_flex().id("diff-pane").size_full().justify_center().child(empty);
         }
         v_flex()
@@ -1024,7 +1035,7 @@ impl Render for DiffPane {
             .size_full()
             .child(self.render_toolbar(cx))
             .when(self.finding || !self.find.read(cx).value().is_empty(), |this| this.child(self.render_find(cx)))
-            .when_some(self.error.clone(), |this, error| this.child(div().px_2().py_1().child(arc::Alert::new("diff-error", Tone::Danger, error))))
+            .when_some(self.error.clone(), |this, error| this.child(div().px_2().py_1().child(ui::Alert::new("diff-error", Tone::Danger, error))))
             .when(!self.changed.is_empty(), |this| this.child(self.render_tree(cx)))
             .child(diff)
             .children(images)
@@ -1465,11 +1476,11 @@ agent
         let worktree = new_worktree(&repo, "s1a25f0d1e43f5c9");
         std::fs::write(worktree.path.join("README.md"), "one\ntwo\nthree\n").unwrap();
         let (pane, session, window) = pane_on(&repo, &worktree.path, cx);
-        cx.simulate_window_resize(window, size(px(360.), px(600.)));
+        cx.simulate_window_resize(window, size(px(400.), px(600.)));
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             let (summary, more) = (window.find("diff-summary").bounds(), window.find("diff-more").bounds());
-            assert!(more.top() < summary.bottom(), "the toolbar wrapped at 360: {more:?} under {summary:?}");
+            assert!(more.top() < summary.bottom(), "the toolbar wrapped at 400: {more:?} under {summary:?}");
             assert!(window.find("diff-target").bounds().size.width > px(40.), "the branch has no room");
         })
         .unwrap();

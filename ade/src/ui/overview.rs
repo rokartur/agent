@@ -8,9 +8,9 @@ use gpui_kit::*;
 
 use crate::event::Event;
 use crate::store::SessionMeta;
-use crate::ui::arc::{self, TEXT};
 use crate::ui::sidebar::title;
 use crate::ui::thread::ThreadView;
+use crate::ui::{self, TEXT};
 
 pub struct Overview {
     thread: Entity<ThreadView>,
@@ -93,7 +93,7 @@ impl Overview {
         let subagents = thread.subagents();
         let Details { parent, children, forks, tasks } = details;
         if parent.is_none() && children.is_empty() && forks.is_empty() && tasks.is_empty() && reports.is_empty() && subagents.is_empty() {
-            return arc::EmptyState::new("overview-empty", IconName::Bot, "Nothing to show yet").description("Child sessions, forks, tasks and subagents of this thread show here.").into_any_element();
+            return ui::EmptyState::new("overview-empty", IconName::Bot, "Nothing to show yet").description("Child sessions, forks, tasks and subagents of this thread show here.").into_any_element();
         }
         let muted = cx.theme().muted_foreground;
         let open = |list: &'static str, entries: Vec<(String, String)>, cx: &mut Context<Overview>| -> Vec<AnyElement> {

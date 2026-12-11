@@ -10,17 +10,17 @@ use std::time::Duration;
 
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::dock::{BasePanel, DockArea, Panel, PanelEvent, PanelState};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, StyledExt as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use gpui_webview::WebView;
 
 use crate::ports::Server;
-use crate::ui::arc::{self, EmptyState, Variant};
 use crate::ui::dock;
 use crate::ui::term::Terminals;
+use crate::ui::{self, EmptyState, Variant};
 
 pub const BROWSER: &str = "Browser";
 /// Under the app's root: the URLs opened last, newest first.
@@ -426,21 +426,21 @@ impl Browser {
 
     fn render_bar(&self, cx: &mut Context<Browser>) -> impl IntoElement + use<> {
         let page = self.body == Body::Page;
-        let back = arc::icon_button("browser-back", Variant::Ghost, IconName::ChevronLeft, "Back").disabled(!page).on_click(cx.listener(|browser, _, _, cx| {
+        let back = ui::icon_button("browser-back", Variant::Ghost, IconName::ChevronLeft, "Back").disabled(!page).on_click(cx.listener(|browser, _, _, cx| {
             if let Some(page) = &browser.page {
                 page.update(cx, |page, _| drop(page.back()));
             }
         }));
-        let forward = arc::icon_button("browser-forward", Variant::Ghost, IconName::ChevronRight, "Forward").disabled(!page).on_click(cx.listener(|browser, _, _, cx| {
+        let forward = ui::icon_button("browser-forward", Variant::Ghost, IconName::ChevronRight, "Forward").disabled(!page).on_click(cx.listener(|browser, _, _, cx| {
             if let Some(page) = &browser.page {
                 page.update(cx, |page, _| drop(page.forward()));
             }
         }));
-        let reload = arc::icon_button("browser-reload", Variant::Ghost, IconName::RefreshCw, "Reload").on_click(cx.listener(|browser, _, window, cx| browser.reload(window, cx)));
+        let reload = ui::icon_button("browser-reload", Variant::Ghost, IconName::RefreshCw, "Reload").on_click(cx.listener(|browser, _, window, cx| browser.reload(window, cx)));
         let zoom = format!("{:.0}%", self.zoom * 100.);
         let recent = self.recent.clone();
         let this = cx.entity().downgrade();
-        let history = arc::icon_button("browser-recent", Variant::Ghost, IconName::ChevronDown, "Recent URLs").disabled(recent.is_empty()).dropdown_menu(move |mut menu, _, _| {
+        let history = ui::icon_button("browser-recent", Variant::Ghost, IconName::ChevronDown, "Recent URLs").disabled(recent.is_empty()).dropdown_menu(move |mut menu, _, _| {
             for url in &recent {
                 let (this, url) = (this.clone(), url.clone());
                 menu = menu.item(PopupMenuItem::new(url.clone()).on_click(move |_, window, cx| drop(this.update(cx, |browser, cx| browser.open(&url, window, cx)))));
@@ -456,20 +456,20 @@ impl Browser {
             .child(back)
             .child(forward)
             .child(reload)
-            .child(div().flex_1().min_w_0().child(Input::new(&self.address).small()))
+            .child(div().flex_1().min_w_0().child(ui::input(&self.address)))
             .child(history)
             .child(
-                arc::icon_button("browser-design", Variant::Ghost, IconName::Inspector, "Design mode: click an element to send it to the agent")
+                ui::icon_button("browser-design", Variant::Ghost, IconName::Inspector, "Design mode: click an element to send it to the agent")
                     .disabled(!page)
                     .selected(self.design)
                     .on_click(cx.listener(|browser, _, _, cx| browser.toggle_design(cx))),
             )
             .child(
-                arc::icon_button("browser-find", Variant::Ghost, IconName::Search, "Find in page")
+                ui::icon_button("browser-find", Variant::Ghost, IconName::Search, "Find in page")
                     .selected(self.find.is_some())
                     .on_click(cx.listener(|browser, _, window, cx| browser.toggle_find(window, cx))),
             )
-            .child(arc::button("browser-zoom", Variant::Ghost, zoom).dropdown_menu(move |menu, _, _| {
+            .child(ui::button("browser-zoom", Variant::Ghost, zoom).dropdown_menu(move |menu, _, _| {
                 let step = |label: &'static str, steps: isize| {
                     let browser = browser.clone();
                     PopupMenuItem::new(label).on_click(move |_, _, cx| drop(browser.update(cx, |browser, cx| browser.zoom_by(steps, cx))))
@@ -484,7 +484,7 @@ impl Browser {
         let servers = self.servers(cx).into_iter().map(|server| {
             let url = server.url();
             let open =
-                arc::button(SharedString::from(format!("open-server-{}", server.port)), Variant::Secondary, "Open").on_click(cx.listener(move |browser, _, window, cx| browser.open(&url, window, cx)));
+                ui::button(SharedString::from(format!("open-server-{}", server.port)), Variant::Secondary, "Open").on_click(cx.listener(move |browser, _, window, cx| browser.open(&url, window, cx)));
             card(format!("server-{}", server.port).into())
                 .child(
                     v_flex()
@@ -497,7 +497,7 @@ impl Browser {
         });
         let recent = self.recent.iter().take(6).enumerate().map(|(ix, url)| {
             let open = url.clone();
-            arc::button(("recent-url", ix), Variant::Ghost, url.clone()).on_click(cx.listener(move |browser, _, window, cx| browser.open(&open, window, cx)))
+            ui::button(("recent-url", ix), Variant::Ghost, url.clone()).on_click(cx.listener(move |browser, _, window, cx| browser.open(&open, window, cx)))
         });
         let servers: Vec<_> = servers.collect();
         let description = if servers.is_empty() { "No local server is running in this worktree. Enter a URL above." } else { "Local servers running in this worktree:" };
@@ -545,7 +545,7 @@ impl Panel for Browser {
         let (dock, browser) = (self.dock.clone(), cx.entity().downgrade());
         let id = cx.entity_id();
         h_flex().id(("browser-title", id)).test_support().gap_1().child(div().max_w(px(200.)).truncate().child(self.title.clone())).child(
-            arc::icon_button(("close-browser", id), Variant::Ghost, IconName::Close, "Close browser").on_click(move |_, window, cx| {
+            ui::icon_button(("close-browser", id), Variant::Ghost, IconName::Close, "Close browser").on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 if let (Some(dock), Some(browser)) = (dock.upgrade(), browser.upgrade()) {
                     dock.update(cx, |dock, cx| dock.remove_panel(browser, window, cx));
@@ -579,15 +579,15 @@ impl Render for Browser {
                 .gap_0p5()
                 .px_1()
                 .pb_1()
-                .child(div().flex_1().child(Input::new(&find).small()))
-                .child(arc::icon_button("browser-find-close", Variant::Ghost, IconName::Close, "Close find").on_click(cx.listener(|browser, _, window, cx| browser.toggle_find(window, cx))))
+                .child(div().flex_1().child(ui::input(&find)))
+                .child(ui::icon_button("browser-find-close", Variant::Ghost, IconName::Close, "Close find").on_click(cx.listener(|browser, _, window, cx| browser.toggle_find(window, cx))))
         });
         let body = match (&self.body, &self.page) {
             (Body::Page, Some(page)) => div().size_full().child(page.clone()).into_any_element(),
             (Body::Checking(url), _) => div().id("browser-checking").test_support().p_4().text_color(muted).child(format!("Opening {url}")).into_any_element(),
             (Body::Unreachable(url), _) => EmptyState::new("browser-unreachable", IconName::TriangleAlert, "Cannot reach this page")
                 .description(format!("Nothing answers at {url}. Start its server, then retry."))
-                .child(arc::button("browser-retry", Variant::Secondary, "Retry").on_click(cx.listener(|browser, _, window, cx| browser.reload(window, cx))))
+                .child(ui::button("browser-retry", Variant::Secondary, "Retry").on_click(cx.listener(|browser, _, window, cx| browser.reload(window, cx))))
                 .into_any_element(),
             _ => self.render_start(cx).into_any_element(),
         };
@@ -759,8 +759,8 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         assert!(reachable(&format!("http://127.0.0.1:{port}/path?q")));
         assert!(reachable(&format!("http://localhost:{port}")));
-        drop(listener);
-        assert!(!reachable(&format!("http://127.0.0.1:{port}")));
+        // Port 1 needs root to listen on: a freed ephemeral port can be taken by a parallel test before the check.
+        assert!(!reachable("http://127.0.0.1:1"));
         assert!(reachable("file:///tmp/a.html"));
     }
 }

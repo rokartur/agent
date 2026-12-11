@@ -1,11 +1,12 @@
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _};
+use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::*;
 
-use super::{CONTROL, CONTROL_SMALL};
+use super::{CONTROL, CONTROL_SMALL, resting_shadow};
 
 /// How long a changed label takes to fade in, as @rokartur/ui's buttons do.
 const LABEL_FADE: Duration = Duration::from_millis(150);
@@ -18,7 +19,7 @@ pub enum Variant {
     Ghost,
 }
 
-/// A button with a label, 28 px high; an `.icon(...)` added to it draws at 16 px. A new label fades in.
+/// A button with a label, 44 px high; an `.icon(...)` added to it draws at 16 px. A new label fades in.
 /// GPUI cannot scale the button on press: its scene carries no transformation for quads, only for SVGs and glyphs.
 pub fn button(id: impl Into<ElementId>, variant: Variant, label: impl Into<SharedString>) -> Button {
     let (id, label) = (id.into(), label.into());
@@ -64,10 +65,28 @@ pub fn danger_button(id: impl Into<ElementId>, label: impl Into<SharedString>, c
     Button::new(id).font_medium().custom(colors).h(CONTROL).label(label).border_1().border_color(theme.border).bg(theme.button_danger)
 }
 
-/// An icon-only button, 24 x 24 with a 16 px icon. `name` is what a screen reader says and the tooltip shows.
+/// An icon-only button, 36 x 36 with a 16 px icon. `name` is what a screen reader says and the tooltip shows.
 pub fn icon_button(id: impl Into<ElementId>, variant: Variant, icon: IconName, name: impl Into<SharedString>) -> Button {
     let name = name.into();
     styled(Button::new(id), variant).size(CONTROL_SMALL).icon(icon).accessibility_label(name.clone()).tooltip(name)
+}
+
+/// @rokartur/ui tabs: a muted shell holding `tab`s 3 px in.
+pub fn tabs(cx: &App) -> Div {
+    let theme = cx.theme();
+    h_flex().p(px(3.)).gap(px(3.)).rounded(theme.radius).border_1().border_color(theme.border).bg(theme.muted)
+}
+
+/// One of `tabs`: 36 px, at least 88 wide; the chosen one is the raised surface.
+pub fn tab(id: impl Into<ElementId>, label: impl Into<SharedString>, chosen: bool, cx: &App) -> Button {
+    let theme = cx.theme();
+    button(id, Variant::Ghost, label)
+        .h(CONTROL_SMALL)
+        .min_w(px(88.))
+        .px_2p5()
+        .rounded(theme.radius - px(3.))
+        .text_color(if chosen { theme.foreground } else { theme.muted_foreground })
+        .when(chosen, |tab| tab.bg(theme.background).border_1().border_color(theme.border).shadow(resting_shadow(cx)))
 }
 
 // The kit's medium size is the one that draws its icon at 16 px; the height comes from the caller above.

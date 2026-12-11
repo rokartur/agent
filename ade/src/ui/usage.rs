@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui_kit::component::chart::BarChart;
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Colorize as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::event::{Event, Record};
 use crate::store::{SessionMeta, Store, now_ms, read_records};
-use crate::ui::arc::{self, TEXT, Variant};
+use crate::ui::{self, TEXT, Variant};
 
 /// The spans the page offers, in days.
 const SPANS: [(u64, &str); 4] = [(1, "24 h"), (7, "7 d"), (30, "30 d"), (90, "90 d")];
@@ -165,21 +165,26 @@ fn thousands(count: u64) -> String {
 impl Render for UsagePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<UsagePage>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let mut spans = h_flex().gap_1();
+        let mut spans = ui::tabs(cx);
         for (days, label) in SPANS {
-            let variant = if self.days == days { Variant::Secondary } else { Variant::Ghost };
-            spans = spans.child(arc::button(("usage-span", days as usize), variant, label).on_click(cx.listener(move |this, _, _, cx| this.set_span(days, cx))));
+            let tab = ui::tab(("usage-span", days as usize), label, self.days == days, cx);
+            spans = spans.child(tab.on_click(cx.listener(move |this, _, _, cx| this.set_span(days, cx))));
         }
         let header = h_flex()
             .gap_2()
             .child(div().flex_1().text_lg().font_semibold().child("Usage"))
             .child(spans)
-            .child(arc::button("close-usage", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(UsageEvent::Close))));
+            .child(ui::button("close-usage", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(UsageEvent::Close))));
         let Some(usage) = self.usage.clone() else {
             return v_flex().id("usage-page").size_full().p_4().gap_3().child(header).child(div().text_size(TEXT).text_color(theme.muted_foreground).child("Reading the session logs"));
         };
         let stat = |label: &str, value: String| {
-            v_flex().flex_1().gap_0p5().child(div().text_xs().text_color(theme.muted_foreground).child(label.to_string())).child(div().text_lg().font_semibold().child(value))
+            // @rokartur/ui metric: a text-sm label over a 30 px Geist figure.
+            v_flex()
+                .flex_1()
+                .gap_0p5()
+                .child(div().text_sm().text_color(theme.secondary_foreground).child(label.to_string()))
+                .child(div().font_family(ui::DISPLAY_FONT).text_3xl().font_medium().child(value))
         };
         let stats = h_flex()
             .id("usage-totals")
@@ -188,7 +193,8 @@ impl Render for UsagePage {
             .child(stat("Cache hits", format!("{:.0}%", usage.total.hit_rate() * 100.)))
             .child(stat("Cost", format!("${:.2}", usage.total.cost)))
             .child(stat("Turns", usage.total.turns.to_string()));
-        let accent = theme.primary;
+        // @rokartur/ui bar chart: the accent at 62% over the surface, 76% in dark.
+        let accent = theme.progress_bar.mix_oklab(theme.background, if theme.is_dark() { 0.76 } else { 0.62 });
         let chart = BarChart::new(usage.days.clone())
             .id("usage-days")
             .band(|(day, _): &(String, u64)| SharedString::from(day.clone()))

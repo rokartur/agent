@@ -2778,7 +2778,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.13.0"
-source = "git+https://github.com/rokartur/gpui-kit?rev=5db2c47053f0238707548da624e4fc313524febf#5db2c47053f0238707548da624e4fc313524febf"
+source = "git+https://github.com/rokartur/gpui-kit?rev=0689281af2683de9637f719eb747d10f36616360#0689281af2683de9637f719eb747d10f36616360"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -2822,7 +2822,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.13.0"
-source = "git+https://github.com/rokartur/gpui-kit?rev=5db2c47053f0238707548da624e4fc313524febf#5db2c47053f0238707548da624e4fc313524febf"
+source = "git+https://github.com/rokartur/gpui-kit?rev=0689281af2683de9637f719eb747d10f36616360#0689281af2683de9637f719eb747d10f36616360"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2876,7 +2876,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "0.13.0"
-source = "git+https://github.com/rokartur/gpui-kit?rev=5db2c47053f0238707548da624e4fc313524febf#5db2c47053f0238707548da624e4fc313524febf"
+source = "git+https://github.com/rokartur/gpui-kit?rev=0689281af2683de9637f719eb747d10f36616360#0689281af2683de9637f719eb747d10f36616360"
 dependencies = [
  "proc-macro-crate 3.5.0",
  "proc-macro2",
@@ -3234,7 +3234,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit"
 version = "0.13.0"
-source = "git+https://github.com/rokartur/gpui-kit?rev=5db2c47053f0238707548da624e4fc313524febf#5db2c47053f0238707548da624e4fc313524febf"
+source = "git+https://github.com/rokartur/gpui-kit?rev=0689281af2683de9637f719eb747d10f36616360#0689281af2683de9637f719eb747d10f36616360"
 dependencies = [
  "gpui-base",
  "gpui-component",
@@ -3250,7 +3250,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit-assets"
 version = "0.13.0"
-source = "git+https://github.com/rokartur/gpui-kit?rev=5db2c47053f0238707548da624e4fc313524febf#5db2c47053f0238707548da624e4fc313524febf"
+source = "git+https://github.com/rokartur/gpui-kit?rev=0689281af2683de9637f719eb747d10f36616360#0689281af2683de9637f719eb747d10f36616360"
 dependencies = [
  "anyhow",
  "gpui-fast",
@@ -3765,7 +3765,7 @@ dependencies = [
 [[package]]
 name = "gpui-webview"
 version = "0.13.0"
-source = "git+https://github.com/rokartur/gpui-kit?rev=5db2c47053f0238707548da624e4fc313524febf#5db2c47053f0238707548da624e4fc313524febf"
+source = "git+https://github.com/rokartur/gpui-kit?rev=0689281af2683de9637f719eb747d10f36616360#0689281af2683de9637f719eb747d10f36616360"
 dependencies = [
  "anyhow",
  "block2 0.6.2",

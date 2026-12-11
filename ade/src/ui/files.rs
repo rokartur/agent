@@ -16,8 +16,8 @@ use gpui_kit::*;
 use notify::Watcher as _;
 
 use crate::session::Session;
-use crate::ui::arc::{self, TEXT, Tone, Variant};
 use crate::ui::editor::FileView;
+use crate::ui::{self, TEXT, Tone, Variant};
 use crate::workspace;
 
 /// Folders are tree items too; their id ends in `/` so a file and a folder of one name never share one.
@@ -487,10 +487,10 @@ impl Render for FilesView {
                 _ => IconName::File,
             };
             let label = div().flex_1().truncate().when_some(change, |label, change| label.text_color(change.color(cx))).child(item.label.clone());
-            let row = ListItem::new(ix).selected(selected).pl(px(8. + 12. * entry.depth() as f32)).child(
+            let row = ListItem::new(ix).selected(selected).pl(px(10. + 18. * entry.depth() as f32)).child(
                 h_flex()
                     .w_full()
-                    .gap_1p5()
+                    .gap_2()
                     .min_w_0()
                     .text_size(TEXT)
                     .child(Icon::new(icon).size_4().text_color(muted))
@@ -536,10 +536,10 @@ impl Render for FilesView {
             .size_full()
             .child(
                 h_flex().px_2().py_1().gap_1().text_size(TEXT).child(self.breadcrumbs(cx)).when(self.file.is_none(), |this| {
-                    this.child(arc::button("files-refresh", Variant::Ghost, "Refresh").disabled(self.reading).on_click(cx.listener(|this, _, _, cx| this.refresh(cx))))
+                    this.child(ui::button("files-refresh", Variant::Ghost, "Refresh").disabled(self.reading).on_click(cx.listener(|this, _, _, cx| this.refresh(cx))))
                 }),
             )
-            .when_some(self.error.clone(), |this, error| this.child(div().px_2().child(arc::Alert::new("files-error", Tone::Danger, error))))
+            .when_some(self.error.clone(), |this, error| this.child(div().px_2().child(ui::Alert::new("files-error", Tone::Danger, error))))
             .child(div().flex_1().min_h_0().map(|this| match &self.file {
                 Some(file) => this.child(file.clone()),
                 None => this.child(files),

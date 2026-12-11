@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant};
 use gpui_kit::component::hover_card::HoverCard;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::spinner::Spinner;
@@ -21,7 +21,7 @@ use rust_i18n::t;
 use crate::event::Event;
 use crate::session::{Session, Status};
 use crate::store::{CardStyle, Filter, Section, SessionMeta, Settings, Store, now_ms};
-use crate::ui::arc::{self, Variant};
+use crate::ui::{self, Variant};
 
 actions!(sidebar, [SelectPrevious, SelectNext, OpenSelected, OpenSelectedInLane]);
 
@@ -413,7 +413,7 @@ impl Sidebar {
         let toast = Notification::new().id::<Undo>().message(message).action(move |_, _, cx| {
             let (sidebar, before) = (sidebar.clone(), before.clone());
             let note = cx.entity().downgrade();
-            arc::button("undo", Variant::Secondary, t!("sidebar.undo").to_string()).on_click(move |_, window, cx| {
+            ui::button("undo", Variant::Secondary, t!("sidebar.undo").to_string()).on_click(move |_, window, cx| {
                 let _ = sidebar.update(cx, |this, cx| {
                     for meta in &before {
                         this.change(&meta.id, |now| (now.section, now.archived) = (meta.section, meta.archived), cx);
@@ -481,12 +481,12 @@ impl Sidebar {
             .bg(cx.theme().sidebar_accent)
             .text_xs()
             .child(div().flex_1().child(format!("{} selected", ids.len())))
-            .child(arc::button("archive-selected", Variant::Ghost, label).on_click(cx.listener(move |this, _, window, cx| this.file(&ids, None, !archived, label, window, cx))))
+            .child(ui::button("archive-selected", Variant::Ghost, label).on_click(cx.listener(move |this, _, window, cx| this.file(&ids, None, !archived, label, window, cx))))
             .child(
-                arc::icon_button("selection-actions", Variant::Ghost, IconName::Ellipsis, t!("sidebar.more_actions").to_string())
+                ui::icon_button("selection-actions", Variant::Ghost, IconName::Ellipsis, t!("sidebar.more_actions").to_string())
                     .dropdown_menu(move |menu, _, _| selection_menu(menu, sidebar.clone(), menu_ids.clone(), archived)),
             )
-            .child(arc::icon_button("clear-selection", Variant::Ghost, IconName::Close, t!("sidebar.clear_selection").to_string()).on_click(cx.listener(|this, _, _, cx| {
+            .child(ui::icon_button("clear-selection", Variant::Ghost, IconName::Close, t!("sidebar.clear_selection").to_string()).on_click(cx.listener(|this, _, _, cx| {
                 this.picked.clear();
                 cx.notify();
             })));
@@ -597,7 +597,14 @@ impl Sidebar {
             let initial = title(&meta).chars().next().unwrap_or('C').to_uppercase().to_string();
             div().flex_none().size_4().rounded_full().bg(theme.primary).text_color(theme.primary_foreground).text_size(rems(0.5625)).flex().items_center().justify_center().child(initial)
         });
-        let title_line = h_flex().gap_1p5().min_w_0().text_sm().text_color(theme.sidebar_foreground).when(status == Status::Done, |this| this.font_medium()).children(avatar).child(title_text);
+        let title_line = h_flex()
+            .gap_1p5()
+            .min_w_0()
+            .text_sm()
+            .text_color(if current || picked { theme.foreground } else { theme.secondary_foreground })
+            .when(status == Status::Done, |this| this.font_medium())
+            .children(avatar)
+            .child(title_text);
         let host = crate::agents::attach::host(&meta.command).map(|host| {
             let dot = if self.store.borrow().unreachable().contains(&meta.id) { theme.danger } else { theme.success };
             h_flex().id("host").test_support().flex_none().gap_1().px_1p5().rounded_full().bg(theme.muted).child(div().size_1p5().rounded_full().bg(dot)).child(host.to_string())
@@ -624,14 +631,14 @@ impl Sidebar {
             .id(SharedString::from(format!("session-{}", meta.id)))
             .test_support()
             .gap_0p5()
-            .px_2p5()
-            .py_2()
+            .p_2()
             .rounded(px(8.))
             .border_1()
             .border_color(if selected { theme.ring } else { transparent_black() })
             .cursor_pointer()
-            .when(current || picked, |this| this.bg(theme.sidebar_accent))
-            .when(!current && !picked, |this| this.hover(|this| this.bg(theme.sidebar_accent.opacity(0.5))))
+            // @rokartur/ui's chat sidebar rows: the foreground at 7% when current, 4.5% on hover (8% and 5% in dark).
+            .when(current || picked, |this| this.bg(theme.foreground.opacity(if theme.is_dark() { 0.08 } else { 0.07 })))
+            .when(!current && !picked, |this| this.hover(|this| this.bg(theme.foreground.opacity(if theme.is_dark() { 0.05 } else { 0.045 }))))
             .child(place)
             .child(title_line)
             .children(pr_card)
@@ -845,7 +852,8 @@ impl Sidebar {
     fn render_heading(&mut self, group: &Group, cx: &mut Context<Sidebar>) -> AnyElement {
         let theme = cx.theme().clone();
         let heading =
-            h_flex().id(SharedString::from(format!("group-{}", group.title))).test_support().gap_2().px_2().pt_2().pb_0p5().min_h_6().text_xs().font_medium().text_color(theme.muted_foreground);
+            // @rokartur/ui's chat sidebar group label: 32 px, its text 7 px off the bottom.
+            h_flex().id(SharedString::from(format!("group-{}", group.title))).test_support().gap_2().px_3().pb(px(7.)).min_h_8().items_end().text_xs().font_medium().text_color(theme.muted_foreground);
         let Kind::Project { pinned, hidden } = group.kind else {
             let (fold, folded) = (group.title.clone(), self.folded.contains(&group.title));
             let heading = heading
@@ -877,7 +885,7 @@ impl Sidebar {
             .child(icon)
             .child(div().flex_1().min_w_0().truncate().child(name))
             .when(folded, |this| this.child(Icon::new(IconName::ChevronRight).size_4()))
-            .child(arc::icon_button(SharedString::from(format!("new-in-{cwd}")), Variant::Ghost, IconName::Plus, t!("sidebar.new_in_project").to_string()).on_click(cx.listener(move |_, _, _, cx| {
+            .child(ui::icon_button(SharedString::from(format!("new-in-{cwd}")), Variant::Ghost, IconName::Plus, t!("sidebar.new_in_project").to_string()).on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
                 cx.emit(SidebarEvent::New(new_in.clone()));
             })))
@@ -927,7 +935,7 @@ impl Sidebar {
         let mut projects: Vec<String> = self.store.borrow().sessions().iter().filter(|meta| !meta.archived).map(|meta| meta.project().to_string()).collect();
         projects.sort();
         projects.dedup();
-        arc::icon_button("views", Variant::Ghost, IconName::FolderOpen, t!("sidebar.views").to_string()).dropdown_menu(move |mut menu, _, _| {
+        ui::icon_button("views", Variant::Ghost, IconName::FolderOpen, t!("sidebar.views").to_string()).dropdown_menu(move |mut menu, _, _| {
             let item = |label: String, change: Change| {
                 let sidebar = sidebar.clone();
                 PopupMenuItem::new(label).on_click(move |_, _, cx| {
@@ -1116,11 +1124,11 @@ impl Render for Sidebar {
             .gap_1()
             .pl_1()
             .pb_2()
-            .child(div().flex_1().min_w_0().child(Input::new(&search).small().appearance(false).cleanable(true).prefix(Icon::new(IconName::Search).size_4().text_color(theme.muted_foreground))))
+            .child(div().flex_1().min_w_0().child(ui::input(&search).appearance(false).cleanable(true).prefix(Icon::new(IconName::Search).size_4().text_color(theme.muted_foreground))))
             .child(self.views_menu(cx))
             .when(!self.welcome, |this| {
                 this.child(
-                    arc::icon_button("new-session", Variant::Ghost, IconName::Plus, t!("sidebar.new_session").to_string())
+                    ui::icon_button("new-session", Variant::Ghost, IconName::Plus, t!("sidebar.new_session").to_string())
                         .tooltip_with_action(t!("sidebar.new_session").to_string(), &crate::NewSession, None)
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::NewSession), cx)),
                 )
@@ -1131,7 +1139,7 @@ impl Render for Sidebar {
         let mut child = 0;
         let groups = self.groups();
         if groups.is_empty() && !self.welcome {
-            list = list.child(arc::EmptyState::new("start-hint", IconName::Inbox, t!("sidebar.no_sessions").to_string()).description(t!("sidebar.start_hint").to_string()));
+            list = list.child(ui::EmptyState::new("start-hint", IconName::Inbox, t!("sidebar.no_sessions").to_string()).description(t!("sidebar.start_hint").to_string()));
             child += 1;
         }
         let card_style = self.store.borrow().settings(None).sidebar_card;

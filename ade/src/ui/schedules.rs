@@ -6,13 +6,13 @@ use std::rc::Rc;
 
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::store::{Store, now_ms};
-use crate::ui::arc::{self, TEXT, Variant};
+use crate::ui::{self, TEXT, Variant};
 use crate::wake::{Cron, Schedule};
 
 pub enum SchedulesEvent {
@@ -117,7 +117,7 @@ impl SchedulesPage {
         };
         let project = crate::ui::projects::label_of(&schedule.project, &self.store.borrow().root);
         let (toggle, run, delete) = (schedule.id.clone(), schedule.id.clone(), schedule.id.clone());
-        arc::card(cx)
+        ui::card(cx)
             .p_3()
             .gap_1()
             .child(
@@ -131,11 +131,11 @@ impl SchedulesPage {
                     )
                     .child(div().flex_1().min_w_0().truncate().font_medium().text_size(TEXT).child(schedule.name.clone()))
                     .child(
-                        arc::button(SharedString::from(format!("schedule-run-{}", schedule.id)), Variant::Secondary, "Run now")
+                        ui::button(SharedString::from(format!("schedule-run-{}", schedule.id)), Variant::Secondary, "Run now")
                             .on_click(cx.listener(move |_, _, _, cx| cx.emit(SchedulesEvent::RunNow(run.clone())))),
                     )
                     .child(
-                        arc::icon_button(SharedString::from(format!("schedule-delete-{}", schedule.id)), Variant::Ghost, IconName::Delete, "Delete")
+                        ui::icon_button(SharedString::from(format!("schedule-delete-{}", schedule.id)), Variant::Ghost, IconName::Delete, "Delete")
                             .on_click(cx.listener(move |this, _, _, cx| this.change(&delete, |schedules, at| drop(schedules.remove(at)), cx))),
                     ),
             )
@@ -160,7 +160,7 @@ impl Render for SchedulesPage {
         let schedules = self.store.borrow().schedules().to_vec();
         let rows: Vec<_> = schedules.iter().map(|schedule| self.render_row(schedule, cx)).collect();
         let (store, page) = (self.store.clone(), cx.entity().downgrade());
-        let project = arc::button("schedule-project", Variant::Ghost, crate::ui::projects::label_of(&self.project, &self.store.borrow().root)).dropdown_menu(move |mut menu, _, _| {
+        let project = ui::button("schedule-project", Variant::Ghost, crate::ui::projects::label_of(&self.project, &self.store.borrow().root)).dropdown_menu(move |mut menu, _, _| {
             for (name, path) in crate::ui::projects::named(&store.borrow()) {
                 let page = page.clone();
                 menu = menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
@@ -172,14 +172,14 @@ impl Render for SchedulesPage {
             }
             menu
         });
-        let form = arc::card(cx)
+        let form = ui::card(cx)
             .p_3()
             .gap_2()
             .child(div().font_medium().text_size(TEXT).child("New schedule"))
-            .child(Input::new(&self.name).small())
-            .child(h_flex().gap_2().child(div().w(px(220.)).child(Input::new(&self.cron).small())).child(div().text_xs().text_color(theme.muted_foreground).child("in")).child(project))
-            .child(Input::new(&self.prompt).small())
-            .child(Input::new(&self.precheck).small())
+            .child(ui::input(&self.name))
+            .child(h_flex().gap_2().child(div().w(px(220.)).child(ui::input(&self.cron))).child(div().text_xs().text_color(theme.muted_foreground).child("in")).child(project))
+            .child(ui::input(&self.prompt))
+            .child(ui::input(&self.precheck))
             .child(
                 h_flex()
                     .gap_4()
@@ -192,12 +192,12 @@ impl Render for SchedulesPage {
                         cx.notify();
                     }))),
             )
-            .child(h_flex().child(arc::button("schedule-add", Variant::Primary, "Add schedule").disabled(self.project.is_empty()).on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))));
+            .child(h_flex().child(ui::button("schedule-add", Variant::Primary, "Add schedule").disabled(self.project.is_empty()).on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))));
         let header = h_flex()
             .gap_2()
             .child(div().flex_1().text_lg().font_semibold().child("Schedules"))
             .child(div().text_xs().text_color(theme.muted_foreground).child("Run while ADE is open; a run missed while it was closed runs once at the next start."))
-            .child(arc::button("close-schedules", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(SchedulesEvent::Close))));
+            .child(ui::button("close-schedules", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(SchedulesEvent::Close))));
         v_flex()
             .id("schedules-page")
             .size_full()

@@ -35,16 +35,16 @@ impl RenderOnce for EmptyState {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let tile = div()
-            .size_10()
+            .size_12()
             .flex()
             .items_center()
             .justify_center()
-            .rounded(theme.radius)
+            .rounded(theme.radius_lg)
             .border_1()
             .border_color(theme.border)
             .bg(theme.muted)
             .text_color(theme.secondary_foreground)
-            .child(Icon::new(self.icon).size_4());
+            .child(Icon::new(self.icon).size_6());
         let id = self.id;
         v_flex()
             .id(id.clone())
@@ -55,12 +55,21 @@ impl RenderOnce for EmptyState {
             .py_6()
             .text_center()
             .child(tile)
-            .child(div().id(SharedString::from(format!("{id}-title"))).test_support().mt_4().text_base().font_medium().text_color(theme.foreground).child(self.title))
-            .children(
-                self.description.map(|description| {
-                    div().id(SharedString::from(format!("{id}-description"))).test_support().mt_1p5().max_w_72().text_sm().text_color(theme.secondary_foreground).child(description)
-                }),
+            .child(
+                div()
+                    .id(SharedString::from(format!("{id}-title")))
+                    .test_support()
+                    .mt_4()
+                    .font_family(super::DISPLAY_FONT)
+                    .text_base()
+                    .line_height(relative(1.1))
+                    .font_medium()
+                    .text_color(theme.foreground)
+                    .child(self.title),
             )
+            .children(self.description.map(|description| {
+                div().id(SharedString::from(format!("{id}-description"))).test_support().mt_1p5().max_w(rems(18.)).text_sm().text_color(theme.secondary_foreground).child(description)
+            }))
             .when(!self.actions.is_empty(), |this| this.child(h_flex().mt_4().flex_wrap().justify_center().gap_2p5().children(self.actions)))
     }
 }

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
+use gpui_kit::component::input::{Editor, EditorState, InputEvent, InputState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -13,7 +13,7 @@ use gpui_kit::*;
 
 use crate::review::{self, Comment};
 use crate::session::Session;
-use crate::ui::arc::{self, TEXT, Tone, Variant};
+use crate::ui::{self, TEXT, Tone, Variant};
 
 /// Typing pauses this long before the file is written.
 const AUTOSAVE: Duration = Duration::from_millis(800);
@@ -308,10 +308,10 @@ impl FileView {
                 .iter()
                 .filter(|comment| comment.path == self.path && comment.start == first + 1)
                 .map(|comment| div().pl_3().text_size(TEXT).text_color(muted).child(format!("Comment: {}", comment.text)));
-            let draft = self.draft.as_ref().filter(|(start, _)| *start == first).map(|(_, input)| Input::new(input).small());
+            let draft = self.draft.as_ref().filter(|(start, _)| *start == first).map(|(_, input)| ui::input(input));
             let row = h_flex().id(("markdown-block", first)).group("markdown-block").items_start().gap_1().child(div().flex_1().min_w_0().child(TextView::markdown(("markdown", first), text))).child(
                 div().invisible().group_hover("markdown-block", |style| style.visible()).child(
-                    arc::icon_button(("comment-block", first), Variant::Ghost, IconName::Plus, "Comment on this block")
+                    ui::icon_button(("comment-block", first), Variant::Ghost, IconName::Plus, "Comment on this block")
                         .xsmall()
                         .on_click(cx.listener(move |this, _, window, cx| this.start_comment(first, window, cx))),
                 ),
@@ -345,27 +345,27 @@ impl Render for FileView {
             .size_full()
             .when(self.conflict, |this| {
                 this.child(
-                    v_flex().px_2().gap_1().child(arc::Alert::new("file-conflict", Tone::Warning, format!("{} changed on disk while it had unsaved edits here.", self.path))).child(
+                    v_flex().px_2().gap_1().child(ui::Alert::new("file-conflict", Tone::Warning, format!("{} changed on disk while it had unsaved edits here.", self.path))).child(
                         h_flex()
                             .gap_1()
-                            .child(arc::button("file-keep-mine", Variant::Ghost, "Keep mine").on_click(cx.listener(|this, _, _, cx| this.keep_mine(cx))))
-                            .child(arc::button("file-take-theirs", Variant::Ghost, "Take the disk's").on_click(cx.listener(|this, _, window, cx| this.take_theirs(window, cx)))),
+                            .child(ui::button("file-keep-mine", Variant::Ghost, "Keep mine").on_click(cx.listener(|this, _, _, cx| this.keep_mine(cx))))
+                            .child(ui::button("file-take-theirs", Variant::Ghost, "Take the disk's").on_click(cx.listener(|this, _, window, cx| this.take_theirs(window, cx)))),
                     ),
                 )
             })
-            .when_some(self.error.clone(), |this, error| this.child(div().px_2().child(arc::Alert::new("file-error", Tone::Danger, error))))
+            .when_some(self.error.clone(), |this, error| this.child(div().px_2().child(ui::Alert::new("file-error", Tone::Danger, error))))
             .when(self.path.ends_with(".md") || self.path.ends_with(".markdown"), |this| {
                 let count = self.session.read(cx).comments.len();
                 this.child(
                     h_flex()
                         .px_2()
                         .gap_1()
-                        .child(arc::button("markdown-toggle", Variant::Ghost, if self.preview { "Edit" } else { "Preview" }).on_click(cx.listener(|this, _, _, cx| {
+                        .child(ui::button("markdown-toggle", Variant::Ghost, if self.preview { "Edit" } else { "Preview" }).on_click(cx.listener(|this, _, _, cx| {
                             this.preview = !this.preview;
                             cx.notify();
                         })))
                         .when(count > 0, |this| {
-                            this.child(arc::button("markdown-send", Variant::Ghost, format!("Send {count} comment(s)")).on_click(cx.listener(|this, _, _, cx| this.send_comments(cx))))
+                            this.child(ui::button("markdown-send", Variant::Ghost, format!("Send {count} comment(s)")).on_click(cx.listener(|this, _, _, cx| this.send_comments(cx))))
                         }),
                 )
             })

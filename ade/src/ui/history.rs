@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use serde_json::Value;
@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::event::{Event, Record};
 use crate::session::Session;
 use crate::store::{SessionMeta, Store};
-use crate::ui::arc::{self, TEXT, Variant};
+use crate::ui::{self, TEXT, Variant};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Provider {
@@ -231,8 +231,8 @@ impl Render for HistoryPage {
         let header = h_flex()
             .gap_2()
             .child(div().flex_1().text_lg().font_semibold().child("History"))
-            .child(arc::button("close-history", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(HistoryEvent::Close))));
-        let mut page = v_flex().id("history-page").size_full().p_4().gap_3().overflow_y_scroll().child(header).child(Input::new(&self.search));
+            .child(ui::button("close-history", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(HistoryEvent::Close))));
+        let mut page = v_flex().id("history-page").size_full().p_4().gap_3().overflow_y_scroll().child(header).child(ui::input(&self.search));
         if let Some(error) = &self.error {
             page = page.child(div().text_size(TEXT).text_color(theme.danger).child(error.clone()));
         }
@@ -248,7 +248,7 @@ impl Render for HistoryPage {
             let provider = if found.provider == Provider::Claude { "Claude Code" } else { "Codex" };
             let detail = format!("{provider}, {}, {}", found.cwd, crate::wake::date(found.updated / 1000));
             let title = found.title.clone();
-            let resume = arc::button(("history-resume", at), Variant::Secondary, "Resume in a new chat").on_click(cx.listener(move |this, _, _, cx| this.resume(&found, cx)));
+            let resume = ui::button(("history-resume", at), Variant::Secondary, "Resume in a new chat").on_click(cx.listener(move |this, _, _, cx| this.resume(&found, cx)));
             page = page.child(
                 h_flex()
                     .gap_2()

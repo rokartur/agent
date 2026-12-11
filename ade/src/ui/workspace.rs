@@ -17,7 +17,7 @@ use crate::event::Event;
 use crate::session::Session;
 use crate::store::Layers;
 use crate::store::SessionMeta;
-use crate::ui::arc::{self, Variant};
+use crate::ui::{self, Variant};
 use crate::workspace::{self, Ask, Creation, Progress, ProjectFile, Script, WorkspaceMode};
 
 const NEW_WORKTREE: &str = "New worktree";
@@ -268,7 +268,7 @@ pub fn ask_to_run(ask: Ask, purpose: &'static str, cancellable: bool, window: &m
         let mono = cx.theme().mono_font_family.clone();
         let choose = |id: &'static str, label: &'static str, consent: Option<SharedString>| {
             let decide = decide.clone();
-            arc::button(id, Variant::Secondary, label).on_click(move |_, window, cx| {
+            ui::button(id, Variant::Secondary, label).on_click(move |_, window, cx| {
                 window.close_dialog(cx);
                 decide(consent.as_ref().map(ToString::to_string), window, cx);
             })
@@ -277,7 +277,7 @@ pub fn ask_to_run(ask: Ask, purpose: &'static str, cancellable: bool, window: &m
             .w_full()
             .gap_2()
             .justify_end()
-            .when(cancellable, |this| this.child(arc::button("script-cancel", Variant::Ghost, "Cancel").on_click(|_, window, cx| window.close_dialog(cx))))
+            .when(cancellable, |this| this.child(ui::button("script-cancel", Variant::Ghost, "Cancel").on_click(|_, window, cx| window.close_dialog(cx))))
             .child(choose("script-skip", "Skip", None))
             .child(choose("script-run", "Run", Some(raw.clone())).primary());
         let escape = decide.clone();
