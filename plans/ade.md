@@ -244,11 +244,13 @@ An attach costs nothing measurable once the server runs: the replay of an empty 
 
 #412, `main` at bd1c1f0 plus the `x11` kit feature, `cargo build --release --locked` in a `rust:bookworm` container (aarch64) on the Studio, the macOS profile (opt-level s, fat LTO, strip). The window draws through gpui's wgpu renderer; under Xvfb that is Mesa's software Vulkan (lavapipe).
 
-| Metric | aarch64, container |
-| :- | -: |
-| Binary, stripped | 31,668,200 bytes, 30.20 MB |
-| gzip -9 of the binary | 13,863,765 bytes, 13.22 MB |
-| `ade --bench-start` under `xvfb-run` | 300.0 ms, one run, to the 10 ms clock tick of `/proc/self/stat` |
+| Metric | aarch64, container | x86_64, CI run 48775060270 |
+| :- | -: | -: |
+| Binary, stripped | 31,668,200 bytes, 30.20 MB | 33.74 MB |
+| gzip -9 of the binary | 13,863,765 bytes, 13.22 MB | 13.82 MB |
+| `ade --bench-start` under `xvfb-run` | 300.0 ms | 3,510.0 ms |
+
+One run each, to the 10 ms clock tick of `/proc/self/stat`.
 
 The binary is 2.4 times the macOS one: it links wgpu and naga, Wayland and X11 together, where macOS draws through Metal; the split per part is not measured. The CI job `linux` in `.github/workflows/ade.yml` builds on x86_64 (`ubuntu-24.04`), prints both sizes in its summary and fails when no first frame comes within 120 s. Start under Xvfb on a software renderer says the window opens, not how fast it opens on a desktop.
 
@@ -317,7 +319,7 @@ Each one is a check that fails in CI or in a bench.
 | Key to painted echo in an idle terminal, p95 | one frame: 16.7 ms on the 60 Hz Studio display (M4 measured 7.37 ms on the native key path; 5.20 to 5.70 ms on main after #314) | `ade --bench-echo`, native key line |
 | RSS with 8 sessions of 2,000 events each | 132 MB (measured 112 to 120 MB in M2; 125.9 to 128.5 MB on main after #314), agent processes not counted | `scripts/bench.sh`, peak RSS, median over its rounds |
 | RSS with 16 terminals of 5,000 lines (8 sessions x 2), hidden ones dropped, one session shown | 133 MB (measured 120.6 to 120.9 MB on #333), no session events | `ade --bench-rss`, resident after showing the first session again; `terms_shown_mb` in `scripts/bench.sh` |
-| Binary, stripped, Linux | no limit (30.20 MB aarch64, 2026-12-11) | the `linux` job of `ade.yml` prints it, x86_64 |
+| Binary, stripped, Linux | no limit (33.74 MB x86_64, 30.20 MB aarch64, 2026-12-11) | the `linux` job of `ade.yml` prints it, x86_64 |
 | Crates in the graph | 540 | `cargo tree -e normal,build` in `scripts/size.sh`, fails above the limit |
 
 The limits for frame and RSS are targets set before the first measurement. M2 and M4 replace each with the measured number plus 10% headroom; M0 did this for start, M2 for the stream frame time and RSS.
