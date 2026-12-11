@@ -798,7 +798,7 @@ pub(crate) mod tests {
         let reply = parse_stream(&mut body.as_bytes(), &owner, &AtomicBool::new(false), &mut |delta| match delta {
             Delta::Text(t) => streamed.push_str(t),
             Delta::Thinking(t) => streamed.push_str(&format!("[{t}]")),
-            Delta::Notice(_) => {}
+            _ => {}
         })
         .ok()
         .unwrap();

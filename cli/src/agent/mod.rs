@@ -705,6 +705,9 @@ impl Agent {
                 Delta::Text(text) => emit(Event::Text(text.to_string())),
                 Delta::Thinking(text) => emit(Event::Thinking(text.to_string())),
                 Delta::Notice(text) => emit(Event::Notice(text.to_string())),
+                // shortcut: accept edits and auto ask too, as agy's paths and commands skip the agent's own checks; map them to agy's modes if that asks too often.
+                Delta::Permission(_, reply) if *self.permission_mode.lock().unwrap() == Mode::FullAccess => _ = reply.send(Decision::Allow),
+                Delta::Permission(request, reply) => emit(Event::Permission { call: None, request, reply }),
             });
             let mut reply = match sent {
                 Ok(reply) => reply,

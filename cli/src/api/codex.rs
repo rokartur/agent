@@ -264,7 +264,7 @@ mod tests {
         let on_delta = &mut |delta: Delta| match delta {
             Delta::Text(t) => streamed.push_str(t),
             Delta::Thinking(t) => streamed.push_str(&format!("[{t}]")),
-            Delta::Notice(_) => {}
+            _ => {}
         };
         let reply = parse_stream(&mut body.as_bytes(), &AtomicBool::new(false), on_delta).ok().unwrap();
         assert_eq!(streamed, "[think]Hi");

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 pub mod accounts;
+pub mod antigravity;
 pub mod codex;
 pub mod copilot;
 pub mod google;
@@ -65,6 +66,8 @@ pub struct Client {
     /// Codex prompt_cache_key; one per process, like pi's session id.
     cache_key: String,
     state: Arc<Mutex<State>>,
+    /// The `agy acp` process Antigravity turns run in, started by the first one.
+    agy: Arc<Mutex<Option<antigravity::Agy>>>,
 }
 
 #[derive(Default)]
@@ -127,6 +130,8 @@ pub enum Delta<'a> {
     Thinking(&'a str),
     /// A retry or an account switch, shown as a system line.
     Notice(&'a str),
+    /// A provider that runs tools itself (agy) asks before one; dropping the sender denies.
+    Permission(crate::agent::permissions::Request, std::sync::mpsc::Sender<crate::agent::permissions::Decision>),
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
@@ -193,6 +198,7 @@ impl Client {
             catalog: Arc::default(),
             cache_key: format!("agent-{}-{}", std::process::id(), crate::process::now_ms()),
             state: Arc::new(Mutex::new(State { threshold: 90.0, ..State::default() })),
+            agy: Arc::default(),
         };
         client.reload(accounts::load(home)?);
         Ok(client)
@@ -363,6 +369,10 @@ impl Client {
     /// Picks the account for this request and reports a change of account as "Switched to <name>: <reason>".
     fn choose(&self, model: &Model, fell_back: bool, on_delta: &mut dyn FnMut(Delta)) -> Result<Choice, String> {
         let provider = model.provider.as_str();
+        // agy signs in and keeps its own quota, so there is no account to pick.
+        if provider == antigravity::PROVIDER {
+            return Ok(Choice::Use(Account { provider: provider.into(), name: antigravity::PROGRAM.into(), secret: Secret::ApiKey(String::new()) }));
+        }
         if let Some(custom) = self.custom_provider(provider) {
             return Ok(Choice::Use(Account { provider: custom.name.clone(), name: custom.name, secret: Secret::ApiKey(custom_key(&custom.api_key_env)?) }));
         }
@@ -545,6 +555,20 @@ impl Client {
         Ok(reply)
     }
 
+    /// A turn in the `agy acp` process; after an error the next turn starts a new one, since agy's state is then unknown.
+    fn send_to_agy(&self, request: &Value, abort: &AtomicBool, on_delta: &mut dyn FnMut(Delta)) -> Result<Reply, ApiError> {
+        let mut agy = self.agy.lock().unwrap();
+        let running = match &mut *agy {
+            Some(running) => running,
+            None => agy.insert(antigravity::Agy::spawn().map_err(ApiError::fatal)?),
+        };
+        let reply = running.send(request, abort, on_delta);
+        if reply.is_err() {
+            *agy = None;
+        }
+        reply
+    }
+
     /// The request `account` sends for `request`, and the parser its reply stream needs.
     fn outgoing(&self, account: &Account, request: &Value) -> Result<Outgoing, ApiError> {
         let (headroom, headroom_token) = {
@@ -687,6 +711,9 @@ impl Client {
     }
 
     fn try_send(&self, account: &Account, request: &Value, abort: &AtomicBool, on_delta: &mut dyn FnMut(Delta)) -> Result<Reply, ApiError> {
+        if account.provider == antigravity::PROVIDER {
+            return self.send_to_agy(request, abort, on_delta);
+        }
         let Outgoing { call, fallback, body, parser, hint } = self.outgoing(account, request)?;
         let body = body.to_string();
         let send = |call: ureq::RequestBuilder<ureq::typestate::WithBody>| call.header("content-type", "application/json").send(body.as_str());
