@@ -29,6 +29,9 @@ const ZOOMS: [f64; 9] = [0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0];
 /// How long a URL's server gets to accept a connection before the tab shows it as unreachable.
 const CONNECT_LIMIT: Duration = Duration::from_secs(2);
 const DESIGN_SCRIPT: &str = include_str!("design.js");
+/// Local files load through this scheme, not `file://`: wry drops a `window.ipc` message from a page whose URL
+/// `http::Uri` cannot parse, `file:///` among them, so design mode would hear nothing from a local page.
+const LOCAL_SCHEME: &str = "adefile";
 
 thread_local! {
     /// Every page made and its window, for `sweep_soon`.
@@ -285,7 +288,8 @@ impl Browser {
     /// The tab's page, made on first use.
     fn page(&mut self, window: &mut Window, cx: &mut Context<Browser>) -> Option<Entity<WebView>> {
         if self.page.is_none() {
-            match new_page(wry::WebViewBuilder::new(), self.events.clone(), window, cx) {
+            let builder = wry::WebViewBuilder::new().with_custom_protocol(LOCAL_SCHEME.into(), |_, request| serve_local(request.uri().path()));
+            match new_page(builder, self.events.clone(), window, cx) {
                 Ok(page) => self.page = Some(page),
                 Err(error) => window.push_notification(Notification::error(error), cx),
             }
@@ -435,6 +439,7 @@ impl Browser {
             }
             menu
         });
+        let browser = cx.entity().downgrade();
         h_flex()
             .flex_none()
             .gap_0p5()
@@ -456,9 +461,13 @@ impl Browser {
                     .selected(self.find.is_some())
                     .on_click(cx.listener(|browser, _, window, cx| browser.toggle_find(window, cx))),
             )
-            .child(arc::icon_button("browser-zoom-out", Variant::Ghost, IconName::Minus, "Zoom out").on_click(cx.listener(|browser, _, _, cx| browser.zoom_by(-1, cx))))
-            .child(arc::button("browser-zoom", Variant::Ghost, zoom).tooltip("Actual size").on_click(cx.listener(|browser, _, _, cx| browser.zoom_by(0, cx))))
-            .child(arc::icon_button("browser-zoom-in", Variant::Ghost, IconName::Plus, "Zoom in").on_click(cx.listener(|browser, _, _, cx| browser.zoom_by(1, cx))))
+            .child(arc::button("browser-zoom", Variant::Ghost, zoom).dropdown_menu(move |menu, _, _| {
+                let step = |label: &'static str, steps: isize| {
+                    let browser = browser.clone();
+                    PopupMenuItem::new(label).on_click(move |_, _, cx| drop(browser.update(cx, |browser, cx| browser.zoom_by(steps, cx))))
+                };
+                menu.item(step("Zoom in", 1)).item(step("Zoom out", -1)).item(step("Actual size", 0))
+            }))
     }
 
     fn render_start(&self, cx: &mut Context<Browser>) -> impl IntoElement + use<> {
@@ -623,18 +632,39 @@ fn snapshot(page: &WebView, rect: PickedBox, zoom: f64, shot: PathBuf, note: Pat
     }
 }
 
-/// The URL for what was typed: kept when it has a scheme, `http://` for a local host, `file://` for a path, else
-/// `https://`. None for blank input.
+/// The file at the percent-encoded `path` of an `adefile://localhost` URL, with a content type the page needs.
+fn serve_local(path: &str) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+    let path = percent_encoding::percent_decode_str(path).decode_utf8_lossy().into_owned();
+    let Ok(bytes) = std::fs::read(&path) else {
+        return wry::http::Response::builder().status(404).body(format!("Cannot read {path}").into_bytes().into()).expect("a static response");
+    };
+    let mime = match Path::new(&path).extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_ascii_lowercase().as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css",
+        "js" | "mjs" => "text/javascript",
+        "json" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        _ => "application/octet-stream",
+    };
+    wry::http::Response::builder().header("Content-Type", mime).body(bytes.into()).expect("a static response")
+}
+
+/// The URL for what was typed: kept when it has a scheme, `http://` for a local host, `adefile://localhost` for a
+/// path or a `file://` URL, else `https://`. None for blank input.
 pub fn normalize(typed: &str) -> Option<String> {
     let typed = typed.trim();
     if typed.is_empty() {
         return None;
     }
+    if let Some(path) = typed.strip_prefix("file://").or(typed.starts_with('/').then_some(typed)) {
+        return Some(format!("{LOCAL_SCHEME}://localhost{path}"));
+    }
     if typed.contains("://") || typed.starts_with("about:") || typed.starts_with("data:") {
         return Some(typed.to_string());
-    }
-    if typed.starts_with('/') {
-        return Some(format!("file://{typed}"));
     }
     let host = typed.split(['/', ':']).next().unwrap_or_default();
     let local = host == "localhost" || host.ends_with(".localhost") || host.starts_with("127.") || host == "0.0.0.0" || typed.starts_with('[');
@@ -672,7 +702,23 @@ mod tests {
         assert_eq!(normalize("127.0.0.1:8000/a").as_deref(), Some("http://127.0.0.1:8000/a"));
         assert_eq!(normalize("example.com").as_deref(), Some("https://example.com"));
         assert_eq!(normalize("http://x.test/").as_deref(), Some("http://x.test/"));
-        assert_eq!(normalize("/tmp/a.html").as_deref(), Some("file:///tmp/a.html"));
+        assert_eq!(normalize("/tmp/a.html").as_deref(), Some("adefile://localhost/tmp/a.html"));
+        assert_eq!(normalize("file:///tmp/a.html").as_deref(), Some("adefile://localhost/tmp/a.html"));
+    }
+
+    #[test]
+    fn a_local_url_serves_the_file_with_its_type_or_a_404() {
+        let dir = std::env::temp_dir().join(format!("ade-local {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a b.html"), "<p>hi</p>").unwrap();
+        let path = format!("{}/a%20b.html", dir.display()).replace(' ', "%20");
+        let served = super::serve_local(&path);
+        assert_eq!((served.status().as_u16(), served.headers()["Content-Type"].to_str().unwrap()), (200, "text/html; charset=utf-8"));
+        assert_eq!(served.body().as_ref(), b"<p>hi</p>");
+        assert_eq!(super::serve_local("/nonexistent/x.html").status().as_u16(), 404);
+        // `http::Uri` takes the scheme, so wry passes the page's `window.ipc` messages on.
+        assert!(wry::http::Request::builder().uri(normalize("/tmp/a b.html").unwrap().replace(' ', "%20")).body(()).is_ok());
+        assert!(wry::http::Request::builder().uri("file:///tmp/a.html").body(()).is_err());
     }
 
     #[test]
