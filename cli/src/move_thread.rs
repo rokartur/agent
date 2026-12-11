@@ -108,7 +108,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let (here, there, pack) = (root.join("here"), root.join("there"), root.join("pack"));
         repo(&here);
-        git(&root, &["clone", "-q", &path(&here), &path(&there)]).unwrap();
+        // windows-latest sets core.autocrlf, which would check `there` out with CRLF.
+        git(&root, &["clone", "-q", "-c", "core.autocrlf=false", &path(&here), &path(&there)]).unwrap();
         git(&here, &["checkout", "-qb", "feature"]).unwrap();
         std::fs::write(here.join("kept.txt"), "two\n").unwrap();
         git(&here, &["commit", "-qam", "second"]).unwrap();
