@@ -94,6 +94,37 @@ impl App {
         self.release_typing_client(|client| client.switch(name));
     }
 
+    /// /move: packs the thread and its checkout off the UI thread, since ssh and rsync take seconds.
+    pub(super) fn move_thread(&mut self, environment: &str) {
+        let Some(path) = self.session_path.clone() else {
+            return self.push(Item::Error("This session is not saved, so there is no thread to move.".into()));
+        };
+        if environment.is_empty() || environment == crate::tailnet::LOCAL {
+            return self.push(Item::Error("Name the computer to move the thread to: /move <name>.".into()));
+        }
+        if let Err(error) = crate::tailnet::check(&self.settings, environment) {
+            return self.push(Item::Error(error));
+        }
+        self.system("move", format!("Moving this thread to {environment}..."));
+        let (settings, environment, cwd, id, events) = (self.settings.clone(), environment.to_string(), self.cwd.clone(), self.session_id.clone(), self.events.clone());
+        std::thread::spawn(move || {
+            let moved = crate::tailnet::move_thread(&settings, &environment, &cwd, Path::new(&path), &id);
+            let _ = events.send(Msg::Moved(environment, moved));
+        });
+    }
+
+    /// The thread goes on there: every terminal follows it, and this session ends.
+    pub(super) fn moved(&mut self, environment: String, moved: Result<(), String>) {
+        if let Err(error) = moved {
+            return self.push(Item::Error(format!("The thread stays here: {error}")));
+        }
+        let goto = json!({"environment": environment, "session": self.session_id, "cwd": self.cwd, "resume": true});
+        for client in std::mem::take(&mut self.clients) {
+            client.goto(goto.clone());
+        }
+        self.quit = true;
+    }
+
     /// Hands the terminal that typed the command to `goodbye`. A session that never got a message and has no other
     /// terminal ends instead of idling.
     pub(super) fn release_typing_client(&mut self, goodbye: impl FnOnce(server::Client)) {

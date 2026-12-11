@@ -13,6 +13,7 @@ mod image;
 mod local_socket;
 mod mcp;
 mod message;
+mod move_thread;
 mod plugins;
 mod process;
 mod serve;

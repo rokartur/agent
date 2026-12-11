@@ -64,6 +64,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("detach", MidTurn::Runs, "Close this terminal's view and leave the session running; `agent attach` returns to it"),
     ("attach", MidTurn::Runs, "Show the running sessions: switch this terminal to one, or stop it"),
     ("back", MidTurn::Runs, "Switch this terminal to the session that started this one with StartSession"),
+    ("move", MidTurn::Waits, "<name>: Move this thread with its branch, commits and uncommitted changes to another computer and go on there"),
     ("env", MidTurn::Runs, "[name]: Pick, add or remove the computers sessions can run on, or start a new session on one; this one keeps running"),
     ("quit", MidTurn::Runs, "Quit agent"),
 ];
@@ -142,6 +143,7 @@ impl App {
             "attach" => self.open_running(),
             "back" => self.back_to_starter(),
             "env" => self.switch_environment(args),
+            "move" => self.move_thread(args),
             "compact" => {
                 self.system("compact", "Compacting context...");
                 self.start(Command::Compact(Some(args.to_string()).filter(|focus| !focus.is_empty())));

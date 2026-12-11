@@ -92,6 +92,12 @@ impl Client {
         self.close();
     }
 
+    /// /move: tells the terminal to show session `goto` names on another computer instead, lets go of it.
+    pub fn goto(self, goto: Value) {
+        self.send(json!({"goto": goto}));
+        self.close();
+    }
+
     fn close(self) {
         drop(self.lines);
         let _ = self.writer.join();

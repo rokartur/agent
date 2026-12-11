@@ -106,12 +106,40 @@ pub fn start(settings: &Settings, environment: &str, cwd: &Path, args: &[String]
 /// Copies `dir` to the same path on `environment` over ssh, `.git` included; what `.gitignore` names and this
 /// agent's worktrees, each a checkout of its own, stay behind.
 fn copy_to(environment: &str, dir: &Path) -> Result<(), String> {
-    let remote = crate::agent::edit_hooks::shell_quote(&dir.display().to_string());
+    copy_to_path(environment, dir, &dir.display().to_string())
+}
+
+/// Copies `dir` to `remote` on `environment`, leaving out what `.gitignore` names and this agent's worktrees.
+fn copy_to_path(environment: &str, dir: &Path, remote: &str) -> Result<(), String> {
+    let remote = crate::agent::edit_hooks::shell_quote(remote);
     // BatchMode: a password prompt would draw over the full-screen terminal and wait unseen. accept-new: the
     // tailnet already vouched for the host, which ssh may not know by its Tailscale name yet.
     let options = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"];
     run("ssh", &[&options[..], &[environment, &format!("mkdir -p {remote}")]].concat())?;
     run("rsync", &["-az", "-e", &format!("ssh {}", options.join(" ")), "--filter=:- .gitignore", "--exclude=/.agents/worktrees/", &format!("{}/", dir.display()), &format!("{environment}:{remote}/")])
+}
+
+/// Moves thread `id`, whose session file is `session`, from `cwd` here to the same directory on `environment` (#394). A
+/// project missing there is copied over whole; one there gets the packed checkout of `move_thread`.
+pub fn move_thread(settings: &Settings, environment: &str, cwd: &Path, session: &Path, id: &str) -> Result<(), String> {
+    if cfg!(windows) {
+        return Err("A thread moves over rsync, which Git for Windows does not ship.".into());
+    }
+    let (_, _, listed) = request(settings, environment, json!({"list": true, "cwd": cwd}), LIST_TIMEOUT)?;
+    let checkout = listed["has_cwd"] != false;
+    let name = format!("agent-move-{id}-{}", crate::process::now_ms());
+    let pack = std::env::temp_dir().join(&name);
+    let remote = format!("/tmp/{name}");
+    let sent = crate::move_thread::pack(cwd, session, &pack).and_then(|()| {
+        if !checkout {
+            copy_to(environment, cwd)?;
+        }
+        copy_to_path(environment, &pack, &remote)?;
+        let body = json!({"move_in": {"pack": remote, "cwd": cwd, "session": id, "checkout": checkout}});
+        request(settings, environment, body, START_REPLY_TIMEOUT).map_err(|refusal| too_old(environment, refusal, "moved threads"))
+    });
+    let _ = std::fs::remove_dir_all(&pack);
+    sent.map(|_| ())
 }
 
 fn run(program: &str, args: &[&str]) -> Result<(), String> {
@@ -546,7 +574,29 @@ fn answer(home: &Path, device: &str, request: &Value) -> Result<Answer, String> 
     if request["stop"].is_object() {
         return stop_here(home, device, &request["stop"]).map(Answer::Reply);
     }
+    if request["move_in"].is_object() {
+        return move_in_here(home, &request["move_in"]).map(Answer::Reply);
+    }
     Err(UNKNOWN_REQUEST.into())
+}
+
+/// A thread another of the owner's computers moved here: its pack, copied to `pack` beforehand, recreates the
+/// checkout in `cwd` unless the whole project was copied, and its session file joins the saved sessions.
+fn move_in_here(home: &Path, moved: &Value) -> Result<Value, String> {
+    let text = |key: &str| moved[key].as_str().filter(|value| !value.is_empty()).ok_or_else(|| format!("The move names no {key}."));
+    let (pack, cwd, id) = (PathBuf::from(text("pack")?), PathBuf::from(text("cwd")?), text("session")?);
+    // The id names a file in the sessions directory.
+    if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(format!("{id} is no session id."));
+    }
+    let session = if moved["checkout"] == true { crate::move_thread::unpack(&pack, &cwd) } else { Ok(crate::move_thread::session(&pack)) };
+    let saved = session.and_then(|session| {
+        let sessions = home.join(".agents/sessions");
+        std::fs::create_dir_all(&sessions).map_err(|e| format!("Cannot create {}: {e}", sessions.display()))?;
+        std::fs::copy(&session, sessions.join(format!("{id}.jsonl"))).map_err(|e| format!("Cannot save the moved session: {e}"))
+    });
+    let _ = std::fs::remove_dir_all(&pack);
+    saved.map(|_| json!({"ok": true}))
 }
 
 /// A StartSession from session `by` on `device`: a session here that reports to `<device>:<by>`.

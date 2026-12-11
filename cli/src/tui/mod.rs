@@ -149,6 +149,8 @@ enum Msg {
     /// A window's prompt as ACP content blocks.
     WindowPrompt(u64, Value),
     WindowCancel,
+    /// /move ended: the computer the thread went to, or why it stays.
+    Moved(String, Result<(), String>),
     /// A window's answer to the waiting request `request`, shaped as ACP's result.
     WindowAnswer {
         request: String,

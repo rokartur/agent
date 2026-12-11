@@ -17,6 +17,7 @@ impl App {
                 }
             }
             Msg::WindowAnswer { request, result } => self.window_answer(&request, &result),
+            Msg::Moved(environment, moved) => self.moved(environment, moved),
             Msg::Input(id, input) => self.input(id, input),
             Msg::Image { id, paste, image } => {
                 self.typing_client = Some(id);
