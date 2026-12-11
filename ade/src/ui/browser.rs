@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui_kit::base::Disableable as _;
@@ -196,6 +197,8 @@ pub struct Browser {
     /// Design mode is on: the next click in the page picks an element instead.
     design: bool,
     recent: Vec<String>,
+    /// The only folder the `adefile` scheme serves from: the opened file's, so a local page cannot read `~/.ssh`.
+    local_folder: Arc<Mutex<Option<PathBuf>>>,
     root: PathBuf,
     events: async_channel::Sender<PageEvent>,
     /// The dock its close button takes it out of.
@@ -238,6 +241,7 @@ impl Browser {
             zoom: 1.,
             design: false,
             recent: recent.unwrap_or_default(),
+            local_folder: Arc::default(),
             root: root.to_path_buf(),
             events,
             dock,
@@ -259,6 +263,9 @@ impl Browser {
     /// answers, so a dead one shows as unreachable instead of as a blank page.
     pub fn open(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Browser>) {
         let Some(url) = normalize(typed) else { return };
+        if let Some(path) = url.strip_prefix(&format!("{LOCAL_SCHEME}://localhost")) {
+            *self.local_folder.lock().expect("not poisoned") = folder_of(path);
+        }
         self.address.update(cx, |address, cx| address.set_value(url.clone(), window, cx));
         self.body = Body::Checking(url.clone());
         cx.notify();
@@ -288,7 +295,8 @@ impl Browser {
     /// The tab's page, made on first use.
     fn page(&mut self, window: &mut Window, cx: &mut Context<Browser>) -> Option<Entity<WebView>> {
         if self.page.is_none() {
-            let builder = wry::WebViewBuilder::new().with_custom_protocol(LOCAL_SCHEME.into(), |_, request| serve_local(request.uri().path()));
+            let folder = self.local_folder.clone();
+            let builder = wry::WebViewBuilder::new().with_custom_protocol(LOCAL_SCHEME.into(), move |_, request| serve_local(folder.lock().expect("not poisoned").as_deref(), request.uri().path()));
             match new_page(builder, self.events.clone(), window, cx) {
                 Ok(page) => self.page = Some(page),
                 Err(error) => window.push_notification(Notification::error(error), cx),
@@ -632,10 +640,18 @@ fn snapshot(page: &WebView, rect: PickedBox, zoom: f64, shot: PathBuf, note: Pat
     }
 }
 
-/// The file at the percent-encoded `path` of an `adefile://localhost` URL, with a content type the page needs.
-fn serve_local(path: &str) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+/// The canonical folder of the file at a typed or percent-encoded path.
+fn folder_of(path: &str) -> Option<PathBuf> {
     let path = percent_encoding::percent_decode_str(path).decode_utf8_lossy().into_owned();
-    let Ok(bytes) = std::fs::read(&path) else {
+    Path::new(&path).parent()?.canonicalize().ok()
+}
+
+/// The file at the percent-encoded `path` of an `adefile://localhost` URL, with a content type the page needs. A
+/// 404 outside `folder`, symlinks and `..` resolved first.
+fn serve_local(folder: Option<&Path>, path: &str) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+    let path = percent_encoding::percent_decode_str(path).decode_utf8_lossy().into_owned();
+    let inside = folder.is_some_and(|folder| Path::new(&path).canonicalize().is_ok_and(|file| file.starts_with(folder)));
+    let Some(bytes) = inside.then(|| std::fs::read(&path).ok()).flatten() else {
         return wry::http::Response::builder().status(404).body(format!("Cannot read {path}").into_bytes().into()).expect("a static response");
     };
     let mime = match Path::new(&path).extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_ascii_lowercase().as_str() {
@@ -707,15 +723,21 @@ mod tests {
     }
 
     #[test]
-    fn a_local_url_serves_the_file_with_its_type_or_a_404() {
-        let dir = std::env::temp_dir().join(format!("ade-local {}", std::process::id()));
+    fn a_local_url_serves_only_files_in_the_opened_folder_with_their_type() {
+        let outer = std::env::temp_dir().join(format!("ade-local {}", std::process::id()));
+        let dir = outer.join("site");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a b.html"), "<p>hi</p>").unwrap();
-        let path = format!("{}/a%20b.html", dir.display()).replace(' ', "%20");
-        let served = super::serve_local(&path);
+        std::fs::write(outer.join("secret"), "key").unwrap();
+        let path = format!("{}/a b.html", dir.display()).replace(' ', "%20");
+        let folder = super::folder_of(&path);
+        let served = super::serve_local(folder.as_deref(), &path);
         assert_eq!((served.status().as_u16(), served.headers()["Content-Type"].to_str().unwrap()), (200, "text/html; charset=utf-8"));
         assert_eq!(served.body().as_ref(), b"<p>hi</p>");
-        assert_eq!(super::serve_local("/nonexistent/x.html").status().as_u16(), 404);
+        assert_eq!(super::serve_local(None, &path).status().as_u16(), 404);
+        for outside in [format!("{}/secret", outer.display()), format!("{}/../secret", dir.display()), "/nonexistent/x.html".into()] {
+            assert_eq!(super::serve_local(folder.as_deref(), &outside.replace(' ', "%20")).status().as_u16(), 404, "{outside}");
+        }
         // `http::Uri` takes the scheme, so wry passes the page's `window.ipc` messages on.
         assert!(wry::http::Request::builder().uri(normalize("/tmp/a b.html").unwrap().replace(' ', "%20")).body(()).is_ok());
         assert!(wry::http::Request::builder().uri("file:///tmp/a.html").body(()).is_err());
