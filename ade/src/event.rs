@@ -485,18 +485,6 @@ pub fn ready_tasks(events: &[&Event]) -> Vec<(String, String)> {
     ready
 }
 
-/// The question of the decision gate the user has not answered since, if any.
-pub fn open_gate<'a>(events: impl DoubleEndedIterator<Item = &'a Event>) -> Option<&'a str> {
-    for event in events.rev() {
-        match event {
-            Event::Gate { question } => return Some(question),
-            Event::Decided => return None,
-            _ => {}
-        }
-    }
-    None
-}
-
 /// Another thread's conversation, as `@thread:<id>` attaches it to a prompt: at most `budget` bytes, newest kept.
 pub fn transcript<'a>(title: &str, id: &str, events: impl IntoIterator<Item = &'a Event>, budget: usize) -> String {
     excerpt(&format!("The thread \"{title}\" (session {id}), as attached with @thread:{id}:\n\n"), events, budget)

@@ -1,5 +1,6 @@
 //! A Session's Turn state, folded from its events: whether a Turn is open, the request the agent waits on, the tool it
-//! runs, how the Turns ended. No GPUI and no store, so a fold is a plain call; a replay rebuilds it from the events.
+//! runs, the open decision gate, how the Turns ended. No GPUI and no store, so a fold is a plain call; a replay rebuilds
+//! it from the events.
 
 use serde_json::Value;
 
@@ -13,6 +14,8 @@ pub struct Turn {
     requests: Vec<Event>,
     /// The title of the open Turn's last tool call.
     tool: Option<String>,
+    /// The coordinator's decision gate the user has not answered yet; it outlives Turns.
+    gate: Option<String>,
     /// How many Turns ended, and whether any ended in an error.
     pub ends: usize,
     pub errored: bool,
@@ -74,6 +77,8 @@ impl Turn {
                 Event::Permission { .. } | Event::Question { .. } => self.requests.push(record.event.clone()),
                 Event::Answered { request, .. } => self.requests.retain(|asked| request_of(asked) != Some(request)),
                 Event::ToolCall { title, .. } => self.tool = Some(title.clone()),
+                Event::Gate { question } => self.gate = Some(question.clone()),
+                Event::Decided => self.gate = None,
                 _ => {}
             }
         }
@@ -88,6 +93,10 @@ impl Turn {
     /// The tool call the open Turn runs last.
     pub fn tool(&self) -> Option<&str> {
         self.tool.as_deref().filter(|_| self.open)
+    }
+
+    pub fn gate(&self) -> Option<&str> {
+        self.gate.as_deref()
     }
 
     /// The Stop button: the Turn ends and the queue holds, when it has prompts.
@@ -167,6 +176,14 @@ mod tests {
             });
             assert_eq!((turn.open, asked, turn.tool()), (open, request, tool), "{name}");
         }
+    }
+
+    #[test]
+    fn a_gate_stays_open_across_turns_until_decided() {
+        let gate = |question: &str| Event::Gate { question: question.into() };
+        let open = Turn::of(&records(vec![gate("a"), Event::TurnStart, end("end_turn"), gate("b")]));
+        assert_eq!(open.gate(), Some("b"));
+        assert_eq!(Turn::of(&records(vec![gate("a"), Event::Decided, Event::TurnStart])).gate(), None);
     }
 
     #[test]

@@ -194,7 +194,12 @@ impl Sidebar {
         self.open.insert(id, session.clone());
         let observation = cx.observe(session, |this, session, cx| {
             let session = session.read(cx);
-            let row = (session.status(), title(&session.meta), session.doing(), session.setup_notice());
+            let (status, title, doing) = (session.status(), title(&session.meta), session.doing());
+            // A streamed batch changes none of them; the folder check in setup_notice is a stat, so it waits for one that does.
+            if this.shown.get(&session.meta.id).is_some_and(|shown| (&shown.0, &shown.1, &shown.2) == (&status, &title, &doing)) {
+                return;
+            }
+            let row = (status, title, doing, session.setup_notice());
             if this.shown.get(&session.meta.id) != Some(&row) {
                 this.shown.insert(session.meta.id.clone(), row);
                 cx.notify();

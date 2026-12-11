@@ -373,7 +373,7 @@ impl Session {
 
     /// The coordinator's decision gate the user has not answered yet.
     pub fn gate(&self) -> Option<&str> {
-        event::open_gate(self.records.iter().map(|record| &record.event))
+        self.turn.gate()
     }
 
     /// The agent waits on a request, or a coordinator on a decision.
