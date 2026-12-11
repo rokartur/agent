@@ -426,7 +426,7 @@ A row that says "measure" may not ship before its cost is written in "Baseline".
 | Setup script on worktree creation; the agent waits for it | Orca, T3, Capy | `runOnWorktreeCreate` | M3 |
 | Project actions as buttons that run in a terminal | T3 | Script rows in the session toolbar | M4 |
 | Shared directories and copied ignored files (`.worktreeinclude`) | Orca | Symlink and copy after `worktree add` | M3 |
-| Sparse checkout and submodule policy | T3, Orca | Passed to `git` | Later |
+| Sparse checkout and submodule policy | T3, Orca | `worktree.sparse` and `worktree.submodules` passed to `git` | Later, built (#411) |
 | Multi-repo project: aligned worktrees, one diff view, PR rollup | T3, Orca | A project holds a list of repos; one worktree each per session | Later |
 | Branch switch blocked while a thread on that checkout runs | T3 | Guard in `workspace.rs` | M3 |
 | Missing folder recovery: check again, choose folder | T3 | Banner at the end of the thread | M3 |
@@ -1117,7 +1117,7 @@ Check: a policy file that caps the mode at "ask" makes the "full access" choice 
   - The list of repos lives in the project's entry in `settings.json`, as `"repos": [path, ..]`, beside the project's other overrides. Paths are this computer's, so not in a repo's `agent.json`; the index keeps only session records.
   - The agent runs in a session folder that is not a repo: it holds one worktree per repo, named by the repo's folder, each on the session's branch. ACP's one cwd is that folder.
   - The diff pane reads each worktree as today and shows one tree with a top folder per repo; stage, commit and push act on the repo of the file or folder. The rollup is one PR per repo with changes, each body linking the others, and the title bar shows one PR button whose state is the worst of them.
-- **Sparse checkout and submodule policy** for new worktrees, passed to `git`. Decisions first: the `agent.json` keys and their values, and the default (full checkout, submodules left uninitialized, as `git worktree add` does today).
+- **Sparse checkout and submodule policy** for new worktrees, passed to `git`. Built (#411): `worktree.sparse` in `agent.json` lists the directories a new worktree checks out in git's cone mode (`worktree add --no-checkout`, `sparse-checkout set --cone`, `read-tree -mu HEAD`); `worktree.submodules` is `none` (the default, as `git worktree add` leaves them), `init` or `recursive`. A failed submodule update is a step in the thread, not a failed creation.
 - **Linux and Windows.** gpui-fast, libghostty-vt and portable-pty support both. macOS arm64 first; each platform gets its own size budget.
 
 Not planned: see "Not planned, with the reason" under "Feature inventory".

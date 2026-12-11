@@ -335,12 +335,25 @@ pub struct WorktreeDefaults {
     pub branch_prefix: String,
     /// Serialized as null when unset, so the settings page finds the key in the defaults.
     pub start_from: Option<String>,
+    /// Directories a new worktree checks out, in git's cone mode; empty checks out everything.
+    pub sparse: Vec<String>,
+    pub submodules: Submodules,
 }
 
 impl Default for WorktreeDefaults {
     fn default() -> WorktreeDefaults {
-        WorktreeDefaults { shared: Vec::new(), branch_prefix: "ade/".into(), start_from: None }
+        WorktreeDefaults { shared: Vec::new(), branch_prefix: "ade/".into(), start_from: None, sparse: Vec::new(), submodules: Submodules::None }
     }
+}
+
+/// What a new worktree does with the repo's submodules. `None` leaves them uninitialized, as `git worktree add` does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Submodules {
+    #[default]
+    None,
+    Init,
+    Recursive,
 }
 
 fn default_true() -> bool {

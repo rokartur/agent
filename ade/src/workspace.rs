@@ -6,7 +6,7 @@
 //! ```json
 //! {
 //!   "scripts": { "setup": "bun install", "cleanup": "docker compose down" },
-//!   "worktree": { "shared": ["node_modules"], "branchPrefix": "ade/", "startFrom": "origin/main" },
+//!   "worktree": { "shared": ["node_modules"], "branchPrefix": "ade/", "startFrom": "origin/main", "sparse": ["app"], "submodules": "init" },
 //!   "commands": [{ "name": "dev", "command": "bun dev" }],
 //!   "tabs": ["dev"]
 //! }
@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use serde_json::Value;
 
-use crate::store::{Layers, Scripts, WorktreeDefaults, read_json, repo_file};
+use crate::store::{Layers, Scripts, Submodules, WorktreeDefaults, read_json, repo_file};
 
 /// The git config key on a session's branch that holds the commit it started from, the base of its diff.
 const BASE_KEY: &str = "adeBase";
@@ -428,12 +428,34 @@ pub fn create(creation: &Creation, root: &Path, layers: &Layers, consent: Option
     {
         // Two sessions made at once (shift-click on models) fail on git's config lock without this.
         let _writing = writing();
-        git(repo, &["worktree", "add", "-b", branch, &target, &base])?;
+        let sparse = &project.worktree.sparse;
+        if sparse.is_empty() {
+            git(repo, &["worktree", "add", "-b", branch, &target, &base])?;
+        } else {
+            git(repo, &["worktree", "add", "--no-checkout", "-b", branch, &target, &base])?;
+            let mut set = vec!["sparse-checkout", "set", "--cone", "--end-of-options"];
+            set.extend(sparse.iter().map(String::as_str));
+            git(path, &set)?;
+            // `set` checks out nothing in a worktree added without its files.
+            git(path, &["read-tree", "-mu", "HEAD"])?;
+        }
         git(repo, &["config", &format!("branch.{branch}.{BASE_KEY}"), &base])?;
         git(repo, &["config", &format!("branch.{branch}.{START_KEY}"), start_from])?;
         share(repo, path, &project.worktree.shared)?;
     }
     copy_included(repo, path)?;
+    let submodules = match project.worktree.submodules {
+        Submodules::None => None,
+        Submodules::Init => Some(&["submodule", "update", "--init"][..]),
+        Submodules::Recursive => Some(&["submodule", "update", "--init", "--recursive"][..]),
+    };
+    if let Some(update) = submodules {
+        step(Progress::Step("Checking out the submodules".into()));
+        // The worktree stays usable without them, as after an offline fetch.
+        if let Err(error) = git(path, update) {
+            step(Progress::Step(error));
+        }
+    }
     if run_setup {
         step(Progress::Step("Running the setup script".into()));
         // The worktree stays and the agent still starts: the user can fix what the script left undone.
@@ -1389,6 +1411,37 @@ pub mod tests {
         assert_eq!(uncommitted(&worktree.path).unwrap(), ["setup.out"]);
         assert_eq!(discard(&worktree, &["setup.out".into()], None, &app_root(&repo), &Layers::default()).unwrap(), Discard::Removed(None));
         assert!(repo.join("node_modules/pkg/index.js").exists());
+    }
+
+    #[test]
+    fn a_sparse_worktree_holds_only_its_directories_and_checks_out_the_submodules_asked_for() {
+        // git refuses file:// submodules by default. nextest gives each test its own process, so the variables stay here.
+        unsafe {
+            std::env::set_var("GIT_CONFIG_COUNT", "1");
+            std::env::set_var("GIT_CONFIG_KEY_0", "protocol.file.allow");
+            std::env::set_var("GIT_CONFIG_VALUE_0", "always");
+        }
+        let library = repo("sparse-library");
+        let repo = repo("sparse");
+        for dir in ["app/src", "docs", "vendor"] {
+            std::fs::create_dir_all(repo.join(dir)).unwrap();
+            std::fs::write(repo.join(dir).join("file"), "x\n").unwrap();
+        }
+        git(&repo, &["submodule", "add", "--quiet", &library.to_string_lossy(), "app/lib"]).unwrap();
+        std::fs::write(repo.join("agent.json"), r#"{"worktree": {"sparse": ["app"], "submodules": "init"}}"#).unwrap();
+        commit_all(&repo, "project");
+        let worktree = create(&Creation::new(&repo, &repo.parent().unwrap().join("s1"), "s1", "main"), &app_root(&repo), &Layers::default(), None, &mut |_| {}).unwrap();
+        assert!(worktree.path.join("app/src/file").exists());
+        assert!(worktree.path.join("agent.json").exists(), "cone mode keeps the files at the root");
+        assert!(!worktree.path.join("docs").exists() && !worktree.path.join("vendor").exists());
+        assert!(worktree.path.join("app/lib/README.md").exists());
+        assert_eq!(uncommitted(&worktree.path).unwrap(), Vec::<String>::new());
+
+        std::fs::write(repo.join("agent.json"), "{}").unwrap();
+        commit_all(&repo, "full");
+        let full = create(&Creation::new(&repo, &repo.parent().unwrap().join("s2"), "s2", "main"), &app_root(&repo), &Layers::default(), None, &mut |_| {}).unwrap();
+        assert!(full.path.join("docs/file").exists());
+        assert!(!full.path.join("app/lib/README.md").exists(), "submodules stay uninitialized by default");
     }
 
     #[test]
