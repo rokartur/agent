@@ -537,6 +537,12 @@ fn accept(listener: &TcpListener, owner: u64, home: &Path) {
 
 fn admit(stream: TcpStream, owner: u64, home: &Path) {
     let Ok(peer) = stream.peer_addr() else { return };
+    // whois names the owner for this computer's own address, so any local account could connect through it.
+    if stream.local_addr().is_ok_and(|local| local.ip() == peer.ip()) {
+        eprintln!("Refused {peer}: a connection from this computer");
+        reply(&stream, json!({"error": "This computer takes its own sessions over local sockets, not the tailnet."}));
+        return;
+    }
     let device = match same_owner(peer.ip(), owner) {
         Ok(device) => device,
         Err(refusal) => {
@@ -638,6 +644,10 @@ fn answer(home: &Path, device: &str, request: &Value) -> Result<Answer, String> 
 fn move_in_here(home: &Path, moved: &Value) -> Result<Value, String> {
     let text = |key: &str| moved[key].as_str().filter(|value| !value.is_empty()).ok_or_else(|| format!("The move names no {key}."));
     let (pack, cwd, id) = (PathBuf::from(text("pack")?), PathBuf::from(text("cwd")?), text("session")?);
+    // The pack is deleted below, so only the /tmp/agent-move-* directory move_thread copies to.
+    if pack.parent() != Some(Path::new("/tmp")) || !pack.file_name().is_some_and(|name| name.to_string_lossy().starts_with("agent-move-")) {
+        return Err(format!("{} is no moved-thread pack.", pack.display()));
+    }
     // The id names a file in the sessions directory.
     if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err(format!("{id} is no session id."));
