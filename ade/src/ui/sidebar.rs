@@ -1509,6 +1509,7 @@ mod tests {
         assert_eq!(order(cx), ["e", "a", "c", "b"]);
     }
 
+    #[cfg(unix)]
     #[gpui_kit::test]
     fn a_hover_card_shows_the_pull_request_the_configured_gh_reports(cx: &mut gpui_kit::TestAppContext) {
         use std::os::unix::fs::PermissionsExt as _;

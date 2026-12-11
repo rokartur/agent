@@ -20,6 +20,9 @@ pub struct Rpc {
     /// The agent was asked to exit by itself, as `session/close` may make it.
     exit_expected: AtomicBool,
     pending: Mutex<HashMap<u64, async_channel::Sender<Result<Value, String>>>>,
+    /// The agent and every process it starts; they end with ADE, a crash included.
+    #[cfg(windows)]
+    job: crate::windows::Job,
 }
 
 impl Rpc {
@@ -40,10 +43,24 @@ impl Rpc {
             .stderr(Stdio::inherit())
             .spawn()
             .map_err(|error| format!("Cannot start {}: {error}", command.join(" ")))?;
+        #[cfg(windows)]
+        let job = crate::windows::Job::for_child(&child, true).map_err(|error| {
+            let _ = child.kill();
+            format!("Cannot start {} in a job: {error}", command.join(" "))
+        })?;
         let stdin = child.stdin.take().expect("stdin is piped");
         let stdout = child.stdout.take().expect("stdout is piped");
         Ok((
-            Rpc { stdin: Mutex::new(stdin), child: Mutex::new(child), next_id: AtomicU64::new(1), killed: AtomicBool::new(false), exit_expected: AtomicBool::new(false), pending: Mutex::default() },
+            Rpc {
+                stdin: Mutex::new(stdin),
+                child: Mutex::new(child),
+                next_id: AtomicU64::new(1),
+                killed: AtomicBool::new(false),
+                exit_expected: AtomicBool::new(false),
+                pending: Mutex::default(),
+                #[cfg(windows)]
+                job,
+            },
             stdout,
         ))
     }
@@ -105,8 +122,9 @@ impl Rpc {
         self.exit_expected.store(true, Ordering::Relaxed);
     }
 
-    /// Ends the agent and, on Unix, its whole process group: a launcher's binary, a shell's children. Returns at once;
-    /// the returned thread waits for the group, so a close on the UI thread does not, and a quit can.
+    /// Ends the agent and its children: its process group on Unix, its job on Windows; a launcher's binary, a shell's
+    /// children. Returns at once; the returned thread waits for the group, so a close on the UI thread does not, and a
+    /// quit can.
     pub fn kill(&self) -> std::thread::JoinHandle<()> {
         if self.killed.swap(true, Ordering::Relaxed) {
             return std::thread::spawn(|| {});
@@ -117,11 +135,10 @@ impl Rpc {
             unsafe { libc::kill(-pid, libc::SIGTERM) };
             std::thread::spawn(move || end_group(pid))
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
         {
-            let mut child = self.child.lock().unwrap();
-            let _ = child.kill();
-            let _ = child.wait();
+            self.job.terminate();
+            let _ = self.child.lock().unwrap().wait();
             std::thread::spawn(|| {})
         }
     }

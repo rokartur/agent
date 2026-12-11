@@ -7,6 +7,7 @@ mod forge;
 mod highlight;
 mod keys;
 mod link;
+mod local_socket;
 mod notify;
 mod placement;
 mod policy;
@@ -20,6 +21,8 @@ mod turn;
 mod ui;
 mod update;
 mod wake;
+#[cfg(windows)]
+mod windows;
 mod workspace;
 
 use std::cell::RefCell;
@@ -2510,7 +2513,7 @@ fn main() {
             arg => dir = Some(arg.to_string()),
         }
     }
-    let home = PathBuf::from(std::env::var_os("HOME").expect("HOME is set"));
+    let home = std::env::home_dir().expect("a home directory");
     let mut cwd = match dir.clone().map(PathBuf::from).unwrap_or_else(|| std::env::current_dir().expect("a current directory")).canonicalize() {
         Ok(cwd) => cwd.to_string_lossy().into_owned(),
         Err(error) => {
@@ -2587,7 +2590,6 @@ fn main() {
             unsafe { app.setApplicationIconImage(Some(&icon)) };
         }
         ui::term::init(&root);
-        #[cfg(unix)]
         if let Some(Err(error)) = bench.is_none().then(|| store.borrow_mut().publish_peers(&home.join(".agents/peers"), root.join("ade.sock"))) {
             eprintln!("ade: {error}");
         }
@@ -2828,7 +2830,12 @@ fn measure_attach(cx: &mut App) {
         let server_kb: f64 = String::from_utf8_lossy(&ps.stdout).trim().parse().unwrap_or_default();
         println!("attached idle: {idle:.3} s CPU per 60 s; window resident {:.1} MB, server resident {:.1} MB", resident() as f64 / 1e6, server_kb * 1024. / 1e6);
         second.close();
-        unsafe { libc::kill(server as i32, libc::SIGTERM) };
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(server as i32, libc::SIGTERM)
+        };
+        #[cfg(windows)]
+        windows::terminate(server);
         cx.update(|cx| cx.quit());
     })
     .detach();
@@ -2881,13 +2888,20 @@ async fn cpu_over(span: Duration, cx: &mut AsyncApp) -> f64 {
     (usage().0 - before) * 60. / span.as_secs_f64()
 }
 
-/// The machine's load average over the last minute; None when the kernel does not report it.
+/// The machine's load average over the last minute; None when the kernel does not report it. Windows keeps none.
+#[cfg(unix)]
 fn machine_load() -> Option<f64> {
     let mut load = [0f64; 1];
     (unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1).then_some(load[0])
 }
 
+#[cfg(windows)]
+fn machine_load() -> Option<f64> {
+    None
+}
+
 /// The process's CPU seconds so far and its peak resident bytes.
+#[cfg(unix)]
 fn usage() -> (f64, u64) {
     let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
     assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) }, 0, "getrusage failed");
@@ -2896,6 +2910,9 @@ fn usage() -> (f64, u64) {
     let rss = if cfg!(target_os = "macos") { usage.ru_maxrss as u64 } else { usage.ru_maxrss as u64 * 1024 };
     (seconds(usage.ru_utime) + seconds(usage.ru_stime), rss)
 }
+
+#[cfg(windows)]
+use windows::usage;
 
 /// The process's CPU cycles so far. CPU seconds move with the P cores' clock, which follows their load: the stream
 /// bench on 13cf9c3 took 3.6 s CPU for 5.7 G cycles, on 118f9be 2.5 s for 6.7 G.
@@ -2945,10 +2962,8 @@ fn dock_icon(exe: &std::path::Path) -> Option<impl std::ops::Deref<Target = objc
     Some(icon)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn ms_since_process_start() -> f64 {
-    unimplemented!("--bench-start reads the process start time through proc_pidinfo or /proc, macOS and Linux only")
-}
+#[cfg(windows)]
+use windows::ms_since_process_start;
 
 /// To the clock tick, 10 ms on most kernels: enough to prove the window opened, not to bench it.
 #[cfg(target_os = "linux")]
@@ -3263,7 +3278,7 @@ mod tests {
         use std::io::{Read as _, Write as _};
         let (store, _ade, _) = ade_with_two_sessions("peer-message", cx);
         let send = |line: String| {
-            let (mut writer, reader) = std::os::unix::net::UnixStream::pair().unwrap();
+            let (mut writer, reader) = crate::local_socket::pair();
             writer.write_all(line.as_bytes()).unwrap();
             writer.shutdown(std::net::Shutdown::Write).unwrap();
             crate::terminal::read_hooks(reader);
@@ -4549,6 +4564,7 @@ done
         assert_eq!(ade.read_with(cx, |ade, _| ade.store.borrow().reported()), 0, "a render looked the settings up");
     }
 
+    #[cfg(unix)]
     #[gpui_kit::test]
     fn a_notice_that_leaves_the_branch_as_it_was_runs_no_gh(cx: &mut TestAppContext) {
         use std::os::unix::fs::PermissionsExt as _;

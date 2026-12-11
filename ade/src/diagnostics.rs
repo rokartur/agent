@@ -30,48 +30,55 @@ pub fn tail(log: &Path, count: usize) -> String {
 
 /// From here on, what the process writes to stderr also goes to `log`, each line after the local time. The terminal
 /// that started the window still sees it. Children inherit the pipe, so an agent's stderr lands there too.
-#[cfg(unix)]
 pub fn capture(log: &Path) -> Result<(), String> {
     use std::io::{BufRead as _, Write as _};
-    use std::os::fd::FromRawFd as _;
 
     if std::fs::metadata(log).is_ok_and(|meta| meta.len() > ROTATE_AT) {
         let _ = std::fs::rename(log, log.with_extension("log.1"));
     }
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(log).map_err(|error| format!("Cannot open {}: {error}", log.display()))?;
-    let mut fds = [0; 2];
-    // Safe: plain fd calls; each fd is owned by exactly one File below.
-    let (terminal, reader) = unsafe {
-        if libc::pipe(fds.as_mut_ptr()) != 0 {
-            return Err(format!("Cannot make a pipe for the log: {}", std::io::Error::last_os_error()));
-        }
-        let terminal = libc::dup(2);
-        libc::dup2(fds[1], 2);
-        libc::close(fds[1]);
-        (std::fs::File::from_raw_fd(terminal), std::fs::File::from_raw_fd(fds[0]))
-    };
+    let (terminal, reader) = redirect_stderr().map_err(|error| format!("Cannot make a pipe for the log: {error}"))?;
     // With panic = "abort" a panic's message in the pipe dies with the reader thread, so the hook writes it itself.
-    let (panic_terminal, panic_file) = (terminal.try_clone().map_err(|error| error.to_string())?, file.try_clone().map_err(|error| error.to_string())?);
+    let panic_terminal = terminal.as_ref().map(std::fs::File::try_clone).transpose().map_err(|error| error.to_string())?;
+    let panic_file = file.try_clone().map_err(|error| error.to_string())?;
     std::panic::set_hook(Box::new(move |info| {
         let thread = std::thread::current().name().unwrap_or("unnamed").to_string();
         let text = format!("thread '{thread}' {info}\n{}", std::backtrace::Backtrace::capture());
-        let _ = writeln!(&panic_terminal, "{text}");
+        if let Some(terminal) = &panic_terminal {
+            let _ = writeln!(&*terminal, "{text}");
+        }
         let _ = writeln!(&panic_file, "{} {text}", now());
     }));
-    let mut terminal = terminal;
     std::thread::spawn(move || {
         for line in std::io::BufReader::new(reader).lines().map_while(Result::ok) {
-            let _ = writeln!(terminal, "{line}");
+            if let Some(mut terminal) = terminal.as_ref() {
+                let _ = writeln!(terminal, "{line}");
+            }
             let _ = writeln!(file, "{} {line}", now());
         }
     });
     Ok(())
 }
 
-#[cfg(not(unix))]
-pub fn capture(_: &Path) -> Result<(), String> {
-    Ok(())
+/// Points stderr at a new pipe; returns the stderr it had and the pipe's read end.
+#[cfg(unix)]
+fn redirect_stderr() -> std::io::Result<(Option<std::fs::File>, std::fs::File)> {
+    use std::os::fd::FromRawFd as _;
+    let mut fds = [0; 2];
+    // Safe: plain fd calls; each fd is owned by exactly one File below.
+    unsafe {
+        if libc::pipe(fds.as_mut_ptr()) != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let terminal = libc::dup(2);
+        libc::dup2(fds[1], 2);
+        libc::close(fds[1]);
+        Ok((Some(std::fs::File::from_raw_fd(terminal)), std::fs::File::from_raw_fd(fds[0])))
+    }
 }
+
+#[cfg(windows)]
+use crate::windows::redirect_stderr;
 
 #[cfg(unix)]
 fn now() -> String {
@@ -83,6 +90,13 @@ fn now() -> String {
         tm
     };
     format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
+}
+
+#[cfg(windows)]
+fn now() -> String {
+    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("the clock is past 1970").as_secs();
+    let (tm, _) = crate::windows::local(seconds);
+    format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", tm.wYear, tm.wMonth, tm.wDay, tm.wHour, tm.wMinute, tm.wSecond)
 }
 
 #[cfg(test)]

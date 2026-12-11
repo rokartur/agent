@@ -171,6 +171,7 @@ mod tests {
         assert_eq!(leftovers, ["Agent.app"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_archive_reaching_outside_its_folder_is_refused_unopened() {
         let dir = std::env::temp_dir().join(format!("ade-update-zip-{}", std::process::id()));

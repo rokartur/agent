@@ -149,7 +149,6 @@ pub type Transition = (bool, bool);
 
 pub fn init(root: &Path) {
     let _ = ROOT.set(root.to_path_buf());
-    #[cfg(unix)]
     listen(root.join("ade.sock"));
 }
 
@@ -592,7 +591,8 @@ struct Scrollback {
 impl Scrollback {
     fn open(dir: &Path, id: &str) -> Scrollback {
         let _ = fs::create_dir_all(dir);
-        // Terminal output can hold secrets, and new files get the umask's 0644.
+        // Terminal output can hold secrets, and new files get the umask's 0644. On Windows they take the ACL of the
+        // user's profile.
         #[cfg(unix)]
         let _ = fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700));
         let (log, old) = (dir.join(format!("{id}.log")), dir.join(format!("{id}.old")));
@@ -627,17 +627,18 @@ impl Scrollback {
 }
 
 /// Mechanic 11: `agent hook` writes one JSON line per event to this socket.
-#[cfg(unix)]
 fn listen(path: PathBuf) {
     let _ = fs::remove_file(&path);
-    let listener = match std::os::unix::net::UnixListener::bind(&path) {
+    let listener = match crate::local_socket::bind(&path) {
         Ok(listener) => listener,
         Err(error) => {
             eprintln!("ade: cannot listen for agent hooks on {}: {error}", path.display());
             return;
         }
     };
-    // Only this user may connect: a peer message becomes a prompt.
+    // Only this user may connect: a peer message becomes a prompt. On Windows the socket takes the ACL of the user's
+    // profile it sits in.
+    #[cfg(unix)]
     if let Err(error) = fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600)) {
         eprintln!("ade: cannot make {} private: {error}", path.display());
         return;
@@ -801,6 +802,12 @@ mod tests {
         }
     }
 
+    /// A command that runs 30 s and reads no input; Windows has no `sleep`.
+    fn long_running() -> Vec<String> {
+        let argv: &[&str] = if cfg!(windows) { &["ping", "-n", "30", "127.0.0.1"] } else { &["sleep", "30"] };
+        argv.iter().map(|arg| arg.to_string()).collect()
+    }
+
     /// Blocks until `done`, checking it after each output and restore of `terminal`. The ceiling only turns a hang into a
     /// failure: on a loaded machine a parse of 6,000 lines once took over 10 s.
     fn wait_for(what: &str, terminal: &Terminal, done: impl Fn() -> bool) {
@@ -920,10 +927,10 @@ mod tests {
     fn a_hooked_stop_is_one_working_to_idle_transition() {
         root();
         let cwd = std::env::temp_dir().to_string_lossy().into_owned();
-        let terminal = spawn(&cwd, "hooked", Some(&["sleep".to_string(), "30".to_string()]), &[], false).unwrap();
+        let terminal = spawn(&cwd, "hooked", Some(&long_running()), &[], false).unwrap();
         let line = |state: &str, token: &str| format!("{{\"state\":\"{state}\",\"terminal\":\"{}\",\"token\":\"{token}\"}}\n", terminal.id);
         let send = |lines: String| {
-            let (mut writer, reader) = std::os::unix::net::UnixStream::pair().unwrap();
+            let (mut writer, reader) = crate::local_socket::pair();
             writer.write_all(lines.as_bytes()).unwrap();
             drop(writer);
             read_hooks(reader)
@@ -1015,13 +1022,13 @@ mod tests {
     fn starting_an_open_name_again_reuses_its_terminal_until_it_exits() {
         root();
         let cwd = std::env::temp_dir().join("same-name").to_string_lossy().into_owned();
-        let sleep = ["sleep".to_string(), "30".to_string()];
+        let sleep = long_running();
         let first = spawn(&cwd, "twice", Some(&sleep), &[], false).unwrap();
         let second = spawn(&cwd, "twice", Some(&sleep), &[], false).unwrap();
         assert!(Arc::ptr_eq(&first, &second), "one process");
         assert_eq!(in_dir(&cwd).iter().filter(|terminal| terminal.id == first.id).count(), 1, "one id");
         let line = format!("{{\"state\":\"working\",\"terminal\":\"{}\",\"token\":\"{}\"}}\n", second.id, second.token);
-        let (mut writer, reader) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (mut writer, reader) = crate::local_socket::pair();
         writer.write_all(line.as_bytes()).unwrap();
         drop(writer);
         assert_eq!(read_hooks(reader), vec![(false, true)], "the hook reaches the running terminal");

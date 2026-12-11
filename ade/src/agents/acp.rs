@@ -404,6 +404,7 @@ mod tests {
         assert!(!["session/load", "session/resume", "session/list", "session/close"].iter().any(|method| supports(&json!({}), method)));
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_agent_of_another_protocol_version_is_refused_and_stopped() {
         let pid_file = std::env::temp_dir().join(format!("ade-acp-version-{}", std::process::id()));

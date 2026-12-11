@@ -77,13 +77,69 @@ const RUNS_WHEN_OPENED: [&str; 21] = [
     "shortcut",
 ];
 
+/// What Windows runs, or hands to an interpreter that runs it, when opened: PATHEXT's kinds, Windows Script Host's,
+/// PowerShell and Python scripts, installers, control panel items and shortcuts.
+#[cfg(windows)]
+const RUNS_ON_WINDOWS: [&str; 30] = [
+    "exe",
+    "com",
+    "bat",
+    "cmd",
+    "ps1",
+    "psm1",
+    "vbs",
+    "vbe",
+    "js",
+    "jse",
+    "wsf",
+    "wsh",
+    "hta",
+    "py",
+    "pyw",
+    "msc",
+    "msi",
+    "msp",
+    "msix",
+    "appx",
+    "appinstaller",
+    "scr",
+    "cpl",
+    "lnk",
+    "pif",
+    "reg",
+    "url",
+    "scf",
+    "application",
+    "appref-ms",
+];
+
+/// Whether the system runs `file` when opened, beyond `RUNS_WHEN_OPENED`: its execute bits on Unix, its kind on Windows.
+#[cfg(unix)]
+pub fn executable(file: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::metadata(file).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(windows)]
+pub fn executable(file: &Path) -> bool {
+    let kind = file.extension().map(|kind| kind.to_string_lossy().to_lowercase()).unwrap_or_default();
+    RUNS_ON_WINDOWS.contains(&kind.as_str())
+}
+
+/// The file manager: Windows' Explorer opens a file in its app as `open` and `xdg-open` do.
+const OPEN: &str = if cfg!(target_os = "macos") {
+    "open"
+} else if cfg!(windows) {
+    "explorer"
+} else {
+    "xdg-open"
+};
+
 /// Opens the file, or only shows it in its folder when it is executable or of a kind that runs when opened.
 fn opener(file: &Path) -> std::process::Command {
-    use std::os::unix::fs::PermissionsExt as _;
     let kind = file.extension().map(|kind| kind.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let executable = std::fs::metadata(file).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0);
-    let runs = executable || RUNS_WHEN_OPENED.contains(&kind.as_str());
-    let mut command = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
+    let runs = executable(file) || RUNS_WHEN_OPENED.contains(&kind.as_str());
+    let mut command = std::process::Command::new(OPEN);
     match (runs, cfg!(target_os = "macos")) {
         (false, _) => command.arg(file),
         (true, true) => command.arg("-R").arg(file),
@@ -586,7 +642,7 @@ fn open(file: PathBuf, cx: &mut App) {
 }
 
 fn reveal(path: PathBuf, cx: &mut App) {
-    let mut command = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
+    let mut command = std::process::Command::new(OPEN);
     match cfg!(target_os = "macos") {
         true => command.arg("-R").arg(&path),
         false => command.arg(path.parent().unwrap_or(&path)),
@@ -703,6 +759,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_file_that_would_run_is_shown_in_its_folder_not_opened() {
         use std::os::unix::fs::PermissionsExt as _;

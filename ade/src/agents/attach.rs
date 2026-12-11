@@ -4,7 +4,6 @@
 //! `agent serve --on <host>` runs it on another computer, reached through `agent connect` (#392).
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -14,6 +13,7 @@ use serde_json::{Value, json};
 
 use super::{acp, text};
 use crate::event::{Event, Tokens};
+use crate::local_socket;
 
 /// `PROTOCOL` of `cli/src/tui/wire.rs`, which refuses a client of another one.
 const PROTOCOL: u64 = 5;
@@ -47,7 +47,7 @@ struct State {
 
 /// Starts `agent serve` in `cwd`, or finds the one that runs the agent session `resume`, and attaches to it.
 pub fn start(command: &[String], cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Attach, String> {
-    let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set.")?);
+    let home = std::env::home_dir().ok_or("No home directory.")?;
     start_in(home, command, cwd, resume, events)
 }
 
@@ -108,7 +108,7 @@ enum Link {
 type Reader = BufReader<Box<dyn Read + Send>>;
 
 enum Connection {
-    Socket(UnixStream),
+    Socket(local_socket::Stream),
     Relay(Child),
 }
 
@@ -183,7 +183,7 @@ pub fn serving(command: &[String], session: &str) -> bool {
     if host(command).is_some() {
         return !session.is_empty();
     }
-    std::env::var_os("HOME").is_some_and(|home| running(Path::new(&home), session).is_some())
+    std::env::home_dir().is_some_and(|home| running(&home, session).is_some())
 }
 
 /// The server that runs agent session `session`, from the cards `agent` sessions write to `~/.agents/peers`.
@@ -199,30 +199,27 @@ fn running(home: &Path, session: &str) -> Option<u32> {
     })
 }
 
+#[cfg(unix)]
 fn alive(pid: u32) -> bool {
     unsafe { libc::kill(pid as i32, 0) == 0 }
 }
+
+#[cfg(windows)]
+use crate::windows::alive;
 
 fn socket(home: &Path, pid: u32) -> PathBuf {
     home.join(format!(".agents/serve/{pid}.sock"))
 }
 
-/// sh starts the server in the background and exits, so the server is no child of the window and outlives it.
 fn launch(home: &Path, command: &[String], cwd: &str, resume: &str) -> Result<u32, String> {
     let (program, args) = command.split_first().ok_or("The agent command is empty.")?;
     let mut args: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
     if !resume.is_empty() {
         args.extend(["--resume", resume]);
     }
-    let output = std::process::Command::new("sh")
-        .args(["-c", r#""$0" serve "$@" </dev/null >/dev/null 2>&1 & echo $!"#, program])
-        .args(&args)
-        .current_dir(cwd)
-        .output()
-        .map_err(|error| format!("Cannot start {program} serve: {error}"))?;
-    let pid: u32 = String::from_utf8_lossy(&output.stdout).trim().parse().map_err(|_| format!("Cannot start {program} serve: sh exited with {}.", output.status))?;
+    let pid = start_server(program, &args, cwd)?;
     let deadline = Instant::now() + START_TIMEOUT;
-    while UnixStream::connect(socket(home, pid)).is_err() {
+    while local_socket::connect(&socket(home, pid)).is_err() {
         // The server writes why it stopped to its log, next to its socket.
         if !alive(pid) {
             let log = std::fs::read_to_string(socket(home, pid).with_extension("log")).unwrap_or_default();
@@ -236,9 +233,39 @@ fn launch(home: &Path, command: &[String], cwd: &str, resume: &str) -> Result<u3
     Ok(pid)
 }
 
+/// sh starts the server in the background and exits, so the server is no child of the window and outlives it.
+#[cfg(unix)]
+fn start_server(program: &str, args: &[&str], cwd: &str) -> Result<u32, String> {
+    let output = Command::new("sh")
+        .args(["-c", r#""$0" serve "$@" </dev/null >/dev/null 2>&1 & echo $!"#, program])
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .map_err(|error| format!("Cannot start {program} serve: {error}"))?;
+    String::from_utf8_lossy(&output.stdout).trim().parse().map_err(|_| format!("Cannot start {program} serve: sh exited with {}.", output.status))
+}
+
+/// A child outlives the window on Windows; on a hidden console of its own, as `agent serve` starts its own servers.
+#[cfg(windows)]
+fn start_server(program: &str, args: &[&str], cwd: &str) -> Result<u32, String> {
+    use std::os::windows::process::CommandExt as _;
+    use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+    let child = Command::new(program)
+        .arg("serve")
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|error| format!("Cannot start {program} serve: {error}"))?;
+    Ok(child.id())
+}
+
 /// Says hello for events, resuming after `seq` of server `pid` when given.
 fn connect(home: &Path, pid: u32, seq: Option<u64>) -> Result<(Connection, Reader), String> {
-    let stream = UnixStream::connect(socket(home, pid)).map_err(|error| format!("Cannot reach session server {pid}: {error}"))?;
+    let stream = local_socket::connect(&socket(home, pid)).map_err(|error| format!("Cannot reach session server {pid}: {error}"))?;
     writeln!(&stream, "{}", hello(pid, seq)).map_err(|error| format!("Cannot reach session server {pid}: {error}"))?;
     stream.set_read_timeout(Some(SILENCE)).map_err(|error| error.to_string())?;
     let reader: Reader = BufReader::new(Box::new(stream.try_clone().map_err(|error| error.to_string())?));
@@ -409,7 +436,8 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
     }
 }
 
-#[cfg(test)]
+// Each test drives a fake server written in sh.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

@@ -96,3 +96,50 @@ jobs:
       - run: HOME=$(mktemp -d) timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/release/ade --bench-start
       - if: steps.cache.outputs.cache-hit != 'true'
         run: rm -rf target/release/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}
+
+  # The window on Windows (#480): a release build, its size, and a first frame on the runner's desktop. The tests are
+  # the ones that check Windows' own code: the rest drive sh scripts as fake agents and fake gh.
+  windows:
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        task: [window, test]
+    name: windows-${{ matrix.task }}
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: ade
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      # C: is slow on Windows runners and D: holds the checkout, as in cli.yml.
+      - run: printf '%s\n' 'CARGO_HOME=D:\.cargo' "TEMP=$RUNNER_TEMP" "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ade
+          key: windows-${{ matrix.task }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSLO --retry 3 https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip
+          echo "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e  zig-x86_64-windows-0.17.1.zip" | sha256sum -c
+          unzip -q zig-x86_64-windows-0.17.1.zip
+          cygpath -w "$PWD/zig-x86_64-windows-0.17.1" >> "$GITHUB_PATH"
+      - if: matrix.task == 'window'
+        run: cargo build --release --locked
+      - if: matrix.task == 'window'
+        run: |
+          7z a -tzip -mx=9 ade.zip target/release/ade.exe > /dev/null
+          awk -v b="$(stat -c %s target/release/ade.exe)" -v z="$(stat -c %s ade.zip)" 'BEGIN { printf "binary_mb %.2f\nzip_mb %.2f\n", b / 1048576, z / 1048576 }' | tee -a "$GITHUB_STEP_SUMMARY"
+      # --bench-start prints the milliseconds to the first presented frame and quits, so a window that never draws fails here.
+      - if: matrix.task == 'window'
+        run: timeout 120 target/release/ade --bench-start
+      - if: matrix.task == 'test'
+        run: >-
+          cargo test --locked --
+          windows::tests local_socket::tests a_command_past_its_limit_is_stopped_with_its_children a_hooked_stop_is_one_working_to_idle_transition
+          starting_an_open_name_again_reuses_its_terminal_until_it_exits a_peer_message_to_a_thread_arrives_there_as_a_prompt_not_from_the_user
+          only_plain_documents_open_from_a_link skipping_by_hour_and_day_finds_the_minute_a_scan_finds the_triage_prompt_names_the_log
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: rm -rf target/*/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}
