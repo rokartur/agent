@@ -47,6 +47,10 @@ pub fn unpack(pack: &Path, cwd: &Path) -> Result<PathBuf, String> {
     if branch.is_empty() {
         git(cwd, &["checkout", "--quiet", "--detach", "FETCH_HEAD"])?;
     } else {
+        let local = format!("refs/heads/{branch}");
+        if git(cwd, &["rev-parse", "--verify", "--quiet", &local]).is_ok() && git(cwd, &["merge-base", "--is-ancestor", &local, "FETCH_HEAD"]).is_err() {
+            return Err(format!("{branch} in {} has commits the moved thread lacks; push, rename or delete it, then move the thread again.", cwd.display()));
+        }
         git(cwd, &["checkout", "--quiet", "-B", &branch, "FETCH_HEAD"])?;
     }
     for (patch, index) in [(STAGED, true), (UNSTAGED, false)] {
@@ -132,6 +136,23 @@ mod tests {
         assert_eq!(std::fs::read_to_string(there.join("staged.txt")).unwrap(), "staged, then edited\n");
         assert_eq!(std::fs::read_to_string(saved).unwrap(), "{\"type\":\"session\"}\n");
         assert!(unpack(&pack, &there).unwrap_err().contains("changes of its own"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_branch_with_commits_of_its_own_refuses_the_move() {
+        let root = std::env::temp_dir().join(format!("agent-move-diverged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (here, there, pack) = (root.join("here"), root.join("there"), root.join("pack"));
+        repo(&here);
+        git(&root, &["clone", "-q", &path(&here), &path(&there)]).unwrap();
+        for dir in [&here, &there] {
+            git(dir, &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", &path(dir)]).unwrap();
+        }
+        let kept = git(&there, &["rev-parse", "main"]).unwrap();
+        super::pack(&here, &here.join("kept.txt"), &pack).unwrap();
+        assert!(unpack(&pack, &there).unwrap_err().contains("commits the moved thread lacks"));
+        assert_eq!(git(&there, &["rev-parse", "main"]).unwrap(), kept);
         let _ = std::fs::remove_dir_all(&root);
     }
 
