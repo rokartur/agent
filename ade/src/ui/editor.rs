@@ -304,19 +304,18 @@ impl FileView {
         let mut list = v_flex().id("markdown-preview").flex_1().min_h_0().overflow_y_scroll().px_3().py_2().gap_2();
         for (first, last) in blocks(&source) {
             let text = lines[first..=last].join("\n");
-            let notes = comments.iter().filter(|comment| comment.path == self.path && comment.start == first + 1).map(|comment| div().pl_3().text_size(TEXT).text_color(muted).child(format!("Comment: {}", comment.text)));
+            let notes = comments
+                .iter()
+                .filter(|comment| comment.path == self.path && comment.start == first + 1)
+                .map(|comment| div().pl_3().text_size(TEXT).text_color(muted).child(format!("Comment: {}", comment.text)));
             let draft = self.draft.as_ref().filter(|(start, _)| *start == first).map(|(_, input)| Input::new(input).small());
-            let row = h_flex()
-                .id(("markdown-block", first))
-                .group("markdown-block")
-                .items_start()
-                .gap_1()
-                .child(div().flex_1().min_w_0().child(TextView::markdown(("markdown", first), text)))
-                .child(
-                    div().invisible().group_hover("markdown-block", |style| style.visible()).child(
-                        arc::icon_button(("comment-block", first), Variant::Ghost, IconName::Plus, "Comment on this block").xsmall().on_click(cx.listener(move |this, _, window, cx| this.start_comment(first, window, cx))),
-                    ),
-                );
+            let row = h_flex().id(("markdown-block", first)).group("markdown-block").items_start().gap_1().child(div().flex_1().min_w_0().child(TextView::markdown(("markdown", first), text))).child(
+                div().invisible().group_hover("markdown-block", |style| style.visible()).child(
+                    arc::icon_button(("comment-block", first), Variant::Ghost, IconName::Plus, "Comment on this block")
+                        .xsmall()
+                        .on_click(cx.listener(move |this, _, window, cx| this.start_comment(first, window, cx))),
+                ),
+            );
             list = list.child(v_flex().gap_1().child(row).children(notes).children(draft));
         }
         list
@@ -365,11 +364,15 @@ impl Render for FileView {
                             this.preview = !this.preview;
                             cx.notify();
                         })))
-                        .when(count > 0, |this| this.child(arc::button("markdown-send", Variant::Ghost, format!("Send {count} comment(s)")).on_click(cx.listener(|this, _, _, cx| this.send_comments(cx))))),
+                        .when(count > 0, |this| {
+                            this.child(arc::button("markdown-send", Variant::Ghost, format!("Send {count} comment(s)")).on_click(cx.listener(|this, _, _, cx| this.send_comments(cx))))
+                        }),
                 )
             })
             .map(|this| match (is_image(&self.path), self.preview) {
-                (true, _) => this.child(div().id("image-view").flex_1().min_h_0().p_2().flex().items_center().justify_center().child(img(self.file.clone()).max_w_full().max_h_full().object_fit(ObjectFit::Contain))),
+                (true, _) => this.child(
+                    div().id("image-view").flex_1().min_h_0().p_2().flex().items_center().justify_center().child(img(self.file.clone()).max_w_full().max_h_full().object_fit(ObjectFit::Contain)),
+                ),
                 (false, true) => this.child(self.render_preview(cx)),
                 (false, false) => this.child(div().flex_1().min_h_0().child(Editor::new(&self.editor).bordered(false).h_full())),
             })
