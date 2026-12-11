@@ -46,7 +46,7 @@ pub const WIDTH: f32 = 816.;
 const IMAGE_TOKENS: u64 = 1600;
 
 /// The mark of each agent in `agents::KNOWN`, by name; an agent without one gets ADE's.
-const AGENT_MARKS: [(&str, &str); 8] = [
+const AGENT_MARKS: [(&str, &str); 9] = [
     ("agent", "brands/agent.svg"),
     ("agent serve", "brands/agent.svg"),
     ("Codex", "brands/openai.svg"),
@@ -55,6 +55,7 @@ const AGENT_MARKS: [(&str, &str); 8] = [
     ("Claude Code", "brands/claude.svg"),
     ("Claude Code in a terminal", "brands/claude.svg"),
     ("Codex in a terminal", "brands/openai.svg"),
+    ("Cursor", "brands/cursor.svg"),
 ];
 
 /// When a limit resets, in local time: the time of day within a day, else the month and day.
