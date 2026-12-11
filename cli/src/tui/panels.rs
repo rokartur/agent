@@ -411,7 +411,7 @@ impl App {
             Panel::History(history) => self.history_panel(history, width),
             Panel::Rewind { index, points } => self.rewind_panel(index, points, width),
             Panel::Changes { files, index } => self.changes_panel(files, index, width),
-            Panel::Plan { index } => plan_lines(*index),
+            Panel::Plan { index } => plan_lines(*index, width),
             Panel::PlanFresh { index } => self.plan_fresh_panel(index, width),
         }
     }

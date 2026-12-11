@@ -765,7 +765,9 @@ pub(super) fn duration(d: Duration) -> String {
 pub(super) fn permission_lines(request: &Request, selected: usize, width: usize) -> Vec<Line> {
     let title = vec![span("  ", PLAIN), span("Permission needed · Choose one", PLAIN.bold())];
     let always = request.kind.always();
-    let mut lines = vec![Vec::new(), spread(title, vec![span(request.kind.label(), MUTED)], width), Vec::new(), vec![span(format!("  {}", request.question), PLAIN.bold())], Vec::new()];
+    let mut lines = vec![Vec::new(), spread(title, vec![span(request.kind.label(), MUTED)], width), Vec::new()];
+    lines.extend(wrap(&[span(request.question, PLAIN.bold())], width, &vec![span("  ", PLAIN)]));
+    lines.push(Vec::new());
     let prefix = if request.kind == Kind::Command { "$ " } else { "" };
     for (index, line) in request.detail.lines().enumerate() {
         let lead = if index == 0 { prefix } else { "  " };
@@ -773,10 +775,11 @@ pub(super) fn permission_lines(request: &Request, selected: usize, width: usize)
     }
     lines.push(Vec::new());
     for (index, option) in ["Yes", always, "No"].iter().enumerate() {
-        let label = format!("{}. {option}", index + 1);
-        lines.push(if index == selected { vec![span("  ", PLAIN), span("→ ", OK), span(label, BRIGHT.bold())] } else { vec![span(format!("    {label}"), PLAIN)] });
+        let (marker, style) = if index == selected { ("→ ", BRIGHT.bold()) } else { ("  ", PLAIN) };
+        let lead = vec![span("  ", PLAIN), span(marker, OK), span(format!("{}. ", index + 1), style)];
+        lines.extend(list::hang(lead, &vec![span(*option, style)], width));
     }
-    lines.push(vec![span("↑↓ move     enter choose     1-3 pick     esc deny", MUTED)]);
+    lines.extend(list::hints("↑↓ move     enter choose     1-3 pick     esc deny", width));
     lines
 }
 
@@ -791,13 +794,13 @@ pub(super) fn plan_file_name(plan: &str) -> String {
     format!("{name}PLAN.md")
 }
 
-pub(super) fn plan_lines(selected: usize) -> Vec<Line> {
+pub(super) fn plan_lines(selected: usize, width: usize) -> Vec<Line> {
     let mut lines = vec![Vec::new(), vec![span("  ", PLAIN), span("Plan ready · Choose one", PLAIN.bold())], Vec::new()];
     for (index, option) in PLAN_OPTIONS.iter().enumerate() {
         let label = format!("{}. {option}", index + 1);
         lines.push(if index == selected { vec![span("  ", PLAIN), span("→ ", OK), span(label, BRIGHT.bold())] } else { vec![span(format!("    {label}"), PLAIN)] });
     }
-    lines.push(vec![span("↑↓ move     enter choose     1-3 pick     esc keep planning", MUTED)]);
+    lines.extend(list::hints("↑↓ move     enter choose     1-3 pick     esc keep planning", width));
     lines
 }
 

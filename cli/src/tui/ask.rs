@@ -4,6 +4,7 @@ use std::sync::mpsc::Sender;
 
 use super::OK;
 use super::editor::Editor;
+use super::list;
 use super::render::{ACTIVE_TAB, BRIGHT, Line, MUTED, PLAIN, Style, span, wrap};
 use crate::tools::ask::{Answer, Question, TYPE_SOMETHING};
 
@@ -100,7 +101,8 @@ impl AskPanel {
     pub fn render(&self, width: usize) -> Vec<Line> {
         let question = &self.questions[self.current];
         let draft = &self.drafts[self.current];
-        let mut lines = vec![Vec::new(), self.tabs()];
+        let mut lines = vec![Vec::new()];
+        lines.extend(wrap(&self.tabs(), width, &Vec::new()));
         lines.extend(wrap(&[span(question.question.clone(), PLAIN.bold())], width, &Vec::new()));
         lines.push(Vec::new());
         // As wide as the widest `lead`, so wrapped text lines up under the labels.
@@ -111,9 +113,7 @@ impl AskPanel {
                 (true, true) => "[x] ",
                 (true, false) => "[ ] ",
             };
-            let mut line = lead(draft.row, index);
-            line.push(span(format!("{check}{}", option.label), style(draft.row, index)));
-            lines.push(line);
+            lines.extend(list::hang(lead(draft.row, index), &vec![span(format!("{check}{}", option.label), style(draft.row, index))], width));
             if !option.description.is_empty() {
                 lines.extend(wrap(&[span(option.description.as_str(), MUTED)], width, &indent));
             }
@@ -131,7 +131,7 @@ impl AskPanel {
         }
         let switch = if self.questions.len() > 1 { "←→ question     " } else { "" };
         let action = if question.multi { "space toggle     enter submit" } else { "enter choose" };
-        lines.push(vec![span(format!("↑↓ move     {switch}{action}     esc cancel"), MUTED)]);
+        lines.extend(list::hints(&format!("↑↓ move     {switch}{action}     esc cancel"), width));
         lines
     }
 
@@ -205,6 +205,22 @@ mod tests {
         let label = text.iter().position(|row| row.ends_with("1. a")).expect("label on its own row");
         assert!(text[label + 1].trim_start().starts_with("one"), "{text:#?}");
         assert_eq!(text[label + 4], "       ten", "{text:#?}");
+    }
+
+    #[test]
+    fn a_narrow_terminal_wraps_the_tabs_labels_and_key_hints() {
+        let input = json!({"questions": [
+            {"question": "Q1?", "header": "Database", "options": [{"label": "SQLite with WAL mode and one file", "description": ""}, {"label": "b", "description": ""}]},
+            {"question": "Q2?", "header": "Deployment", "options": [{"label": "c", "description": ""}, {"label": "d", "description": ""}]},
+        ]});
+        let (reply, _answers) = mpsc::channel();
+        let panel = AskPanel::new(crate::tools::ask::parse(&input).unwrap(), reply);
+        let text: Vec<String> = panel.render(24).iter().map(|l| l.iter().map(|s| s.text.as_str()).collect()).collect();
+        assert!(text.iter().all(|row| super::super::render::width(row) <= 24), "{text:#?}");
+        let label = text.iter().position(|row| row.trim_end().ends_with("1. SQLite with WAL")).expect("label wraps after a word");
+        assert_eq!(text[label + 1], "       mode and one file", "{text:#?}");
+        let joined = text.join(" ");
+        assert!(["Deployment", "enter choose", "esc cancel"].iter().all(|word| joined.contains(word)), "{text:#?}");
     }
 
     #[test]

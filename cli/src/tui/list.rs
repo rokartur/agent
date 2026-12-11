@@ -74,25 +74,59 @@ pub fn frame(head: Vec<Line>, len: usize, selected: usize, hint: &str, columns: 
     let mut lines = vec![Vec::new()];
     lines.extend(head);
     let first = (selected + 1).saturating_sub(max_rows);
+    let mut rows = Vec::new();
     for index in first..len.min(first + max_rows) {
         let marker = if index == selected { "→ " } else { "  " };
         let (left, rest) = row(index);
         let mut prefix = vec![span(marker, OK)];
         prefix.extend(left);
-        lines.extend(hang(prefix, &rest, columns));
+        rows.push((prefix, rest));
+    }
+    // One row too wide to hang stacks them all, so the values stay in one column.
+    let stacked = rows.iter().any(|(prefix, rest)| too_wide_to_hang(prefix, rest, columns));
+    for (prefix, rest) in rows {
+        lines.extend(if stacked { stack(prefix, &rest, columns) } else { hang(prefix, &rest, columns) });
     }
     if len > max_rows {
         lines.extend([Vec::new(), vec![span(format!("  {}/{len}", selected + 1), DIM)]]);
     }
     lines.push(Vec::new());
-    lines.extend(wrap(&[span(hint, MUTED)], columns, &Vec::new()));
+    lines.extend(hints(hint, columns));
     lines
 }
 
+/// Key hints `key action     key action` wrapped between hints, so a key stays on the line of its action.
+pub fn hints(hint: &str, columns: usize) -> Vec<Line> {
+    let mut rows: Vec<String> = Vec::new();
+    for part in hint.split("     ") {
+        match rows.last_mut() {
+            Some(row) if width(row) + 5 + width(part) <= columns => *row = format!("{row}     {part}"),
+            _ => rows.push(part.to_string()),
+        }
+    }
+    rows.iter().flat_map(|row| wrap(&[span(row.as_str(), MUTED)], columns, &Vec::new())).collect()
+}
+
 /// `prefix` then `rest` wrapped to `columns`, its next lines indented to the width of `prefix`.
+/// A word of `rest` wider than the room beside `prefix` stacks `rest` under `prefix` instead, so it does not break mid-word.
 pub fn hang(prefix: Line, rest: &Line, columns: usize) -> Vec<Line> {
+    if too_wide_to_hang(&prefix, rest, columns) {
+        return stack(prefix, rest, columns);
+    }
     let mut lines = wrap(rest, columns, &vec![span(" ".repeat(line_width(&prefix)), PLAIN)]);
     lines[0].splice(..1, prefix);
+    lines
+}
+
+fn too_wide_to_hang(prefix: &Line, rest: &Line, columns: usize) -> bool {
+    let widest = rest.iter().flat_map(|s| s.text.split([' ', '\n'])).map(width).max().unwrap_or(0);
+    line_width(prefix) + widest > columns
+}
+
+/// `prefix` on its own line, `rest` wrapped under it.
+fn stack(prefix: Line, rest: &Line, columns: usize) -> Vec<Line> {
+    let mut lines = vec![prefix];
+    lines.extend(wrap(rest, columns, &vec![span("    ", PLAIN)]));
     lines
 }
 
@@ -116,6 +150,14 @@ mod tests {
         assert_eq!(lines[3][0].style, OK);
         assert_eq!(lines[3][1].style, BRIGHT.bold());
         assert_eq!(text(&lines[5]), "esc close");
+    }
+
+    #[test]
+    fn a_value_too_wide_to_hang_stacks_every_row_and_hints_keep_keys_with_actions() {
+        let rows = [Row { left: "a".into(), right: vec![span("x", MUTED)] }, Row { left: "abc".into(), right: vec![span("✓\u{a0}standard  fast", MUTED)] }];
+        let panel = List { title: "S".into(), tabs: &[], tab: 0, search: None, rows: &rows, selected: 0, empty: "", hint: "↑↓ navigate     esc close" };
+        let lines: Vec<String> = panel.render(16, 5).iter().map(text).collect();
+        assert_eq!(lines[2..], ["→ a      ", "    x", "  abc    ", "    ✓\u{a0}standard  ", "    fast", "", "↑↓ navigate", "esc close"]);
     }
 
     #[test]
