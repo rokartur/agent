@@ -309,6 +309,10 @@ impl Browser {
                 struct Posted {
                     design: Pick,
                 }
+                // Any page can post; only a pick the user is making may reach the draft.
+                if !self.design {
+                    return;
+                }
                 match serde_json::from_str::<Posted>(&message) {
                     Ok(posted) => self.on_pick(posted.design, window, cx),
                     Err(error) => eprintln!("ade: a message from the page that is no pick: {error}"),
@@ -317,6 +321,11 @@ impl Browser {
             PageEvent::Picked(paths) => cx.emit(BrowserEvent::Attach(paths)),
         }
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn set_design(&mut self, on: bool) {
+        self.design = on;
     }
 
     /// Turns design mode on or off in the shown page.

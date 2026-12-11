@@ -3601,9 +3601,14 @@ mod tests {
         let browser = ade.read_with(cx, |ade, _| ade.browsers[0].0.upgrade().unwrap());
         let posted =
             r##"{"design":{"url":"file:///fixture.html","selector":"#buy","html":"<button id=\"buy\">Buy</button>","styles":{"color":"rgb(255, 0, 0)"},"rect":{"x":1,"y":2,"width":3,"height":4}}}"##;
-        cx.update_window(window, |_, window, cx| browser.update(cx, |browser, cx| browser.on_page(crate::ui::browser::PageEvent::Message(posted.into()), window, cx))).unwrap();
-        cx.run_until_parked();
-        let attached = ade.read_with(cx, |ade, cx| ade.composer(cx).read(cx).attachments().to_vec());
+        let post = |cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| browser.update(cx, |browser, cx| browser.on_page(crate::ui::browser::PageEvent::Message(posted.into()), window, cx))).unwrap();
+            cx.run_until_parked();
+            ade.read_with(cx, |ade, cx| ade.composer(cx).read(cx).attachments().to_vec())
+        };
+        assert!(post(cx).is_empty(), "a page posts a pick while design mode is off");
+        browser.update(cx, |browser, _| browser.set_design(true));
+        let attached = post(cx);
         assert_eq!(attached.len(), 1, "{attached:?}");
         let note = std::fs::read_to_string(&attached[0]).unwrap();
         assert!(note.contains("Selector: `#buy`") && note.contains("color: rgb(255, 0, 0)"), "{note}");
