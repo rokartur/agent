@@ -16,6 +16,7 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use rust_i18n::t;
 
 use crate::event::Event;
 use crate::session::{Session, Status};
@@ -407,7 +408,7 @@ impl Sidebar {
         let toast = Notification::new().id::<Undo>().message(message).action(move |_, _, cx| {
             let (sidebar, before) = (sidebar.clone(), before.clone());
             let note = cx.entity().downgrade();
-            arc::button("undo", Variant::Secondary, "Undo").on_click(move |_, window, cx| {
+            arc::button("undo", Variant::Secondary, t!("sidebar.undo").to_string()).on_click(move |_, window, cx| {
                 let _ = sidebar.update(cx, |this, cx| {
                     for meta in &before {
                         this.change(&meta.id, |now| (now.section, now.archived) = (meta.section, meta.archived), cx);
@@ -477,10 +478,10 @@ impl Sidebar {
             .child(div().flex_1().child(format!("{} selected", ids.len())))
             .child(arc::button("archive-selected", Variant::Ghost, label).on_click(cx.listener(move |this, _, window, cx| this.file(&ids, None, !archived, label, window, cx))))
             .child(
-                arc::icon_button("selection-actions", Variant::Ghost, IconName::Ellipsis, "More actions")
+                arc::icon_button("selection-actions", Variant::Ghost, IconName::Ellipsis, t!("sidebar.more_actions").to_string())
                     .dropdown_menu(move |menu, _, _| selection_menu(menu, sidebar.clone(), menu_ids.clone(), archived)),
             )
-            .child(arc::icon_button("clear-selection", Variant::Ghost, IconName::Close, "Clear selection").on_click(cx.listener(|this, _, _, cx| {
+            .child(arc::icon_button("clear-selection", Variant::Ghost, IconName::Close, t!("sidebar.clear_selection").to_string()).on_click(cx.listener(|this, _, _, cx| {
                 this.picked.clear();
                 cx.notify();
             })));
@@ -533,10 +534,10 @@ impl Sidebar {
 
     fn confirm_delete(&self, meta: &SessionMeta, window: &mut Window, cx: &mut Context<Sidebar>) {
         let (sidebar, id) = (cx.entity().downgrade(), meta.id.clone());
-        let title = format!("Delete \u{201c}{}\u{201d}?", title(meta));
+        let title = t!("sidebar.delete_title", title = title(meta)).to_string();
         window.open_alert_dialog(cx, move |alert, _, _| {
             let (sidebar, id) = (sidebar.clone(), id.clone());
-            alert.title(title.clone()).description("Its thread is deleted from this computer. The agent's own history is kept.").confirm().ok_text("Delete").ok_variant(ButtonVariant::Danger).on_ok(
+            alert.title(title.clone()).description(t!("sidebar.delete_description").to_string()).confirm().ok_text(t!("sidebar.delete").to_string()).ok_variant(ButtonVariant::Danger).on_ok(
                 move |_, _, cx| {
                     let _ = sidebar.update(cx, |_, cx| cx.emit(SidebarEvent::Delete(id.clone())));
                     true
@@ -655,19 +656,19 @@ impl Sidebar {
                 };
                 let lane = {
                     let (sidebar, id) = (sidebar.clone(), meta.id.clone());
-                    PopupMenuItem::new("Open in new lane").on_click(move |_, _, cx| {
+                    PopupMenuItem::new(t!("sidebar.open_in_lane").to_string()).on_click(move |_, _, cx| {
                         let _ = sidebar.update(cx, |_, cx| cx.emit(SidebarEvent::OpenInLane(id.clone())));
                     })
                 };
                 let child = meta.parent.is_empty().then(|| {
                     let (sidebar, id) = (sidebar.clone(), meta.id.clone());
-                    PopupMenuItem::new("New child session").on_click(move |_, _, cx| {
+                    PopupMenuItem::new(t!("sidebar.new_child").to_string()).on_click(move |_, _, cx| {
                         let _ = sidebar.update(cx, |_, cx| cx.emit(SidebarEvent::NewChild(id.clone())));
                     })
                 });
                 let coordinator = meta.parent.is_empty().then(|| {
                     let (sidebar, id, promote) = (sidebar.clone(), meta.id.clone(), !meta.coordinator);
-                    PopupMenuItem::new(if promote { "Make coordinator" } else { "Make a regular thread" }).on_click(move |_, _, cx| {
+                    PopupMenuItem::new(if promote { t!("sidebar.make_coordinator") } else { t!("sidebar.make_regular") }.to_string()).on_click(move |_, _, cx| {
                         let _ = sidebar.update(cx, |this, cx| this.change(&id, |meta| meta.coordinator = promote, cx));
                     })
                 });
@@ -675,7 +676,7 @@ impl Sidebar {
                     .iter()
                     .map(|(coordinator, name, mode)| {
                         let (sidebar, id, coordinator, mode) = (sidebar.clone(), meta.id.clone(), coordinator.clone(), mode.clone());
-                        PopupMenuItem::new(format!("Move into the crew of {name}")).on_click(move |_, _, cx| {
+                        PopupMenuItem::new(t!("sidebar.move_into_crew", name = name).to_string()).on_click(move |_, _, cx| {
                             let (coordinator, mode) = (coordinator.clone(), mode.clone());
                             let _ = sidebar.update(cx, |this, cx| this.change(&id, |meta| (meta.parent, meta.max_mode) = (coordinator, mode), cx));
                         })
@@ -683,13 +684,13 @@ impl Sidebar {
                     .collect();
                 let unread = {
                     let (sidebar, id) = (sidebar.clone(), meta.id.clone());
-                    PopupMenuItem::new("Mark unread").on_click(move |_, _, cx| {
+                    PopupMenuItem::new(t!("sidebar.mark_unread").to_string()).on_click(move |_, _, cx| {
                         let _ = sidebar.update(cx, |this, cx| this.change(&id, |meta| meta.unread = true, cx));
                     })
                 };
                 let scratch = (meta.project == crate::workspace::scratch_root(&root).to_string_lossy()).then(|| {
                     let (sidebar, meta) = (sidebar.clone(), meta.clone());
-                    PopupMenuItem::new("Turn into project").on_click(move |_, _, cx| {
+                    PopupMenuItem::new(t!("sidebar.turn_into_project").to_string()).on_click(move |_, _, cx| {
                         let _ = sidebar.update(cx, |this, cx| this.turn_into_project(&meta, cx));
                     })
                 });
@@ -705,15 +706,17 @@ impl Sidebar {
                     .filter(|project| movable && **project != meta.project())
                     .map(|project| {
                         let (sidebar, id, project) = (sidebar.clone(), meta.id.clone(), project.clone());
-                        PopupMenuItem::new(format!("Move to {}", crate::ui::projects::name_of(&project))).on_click(move |_, _, cx| {
+                        PopupMenuItem::new(t!("sidebar.move_to", project = crate::ui::projects::name_of(&project)).to_string()).on_click(move |_, _, cx| {
                             let _ = sidebar.update(cx, |this, cx| this.move_to_project(&id, &project, cx));
                         })
                     })
                     .collect();
-                let regenerate = regenerate.clone().map(|session| PopupMenuItem::new("Regenerate title").on_click(move |_, _, cx| session.update(cx, |session, cx| session.regenerate_title(cx))));
+                let regenerate = regenerate
+                    .clone()
+                    .map(|session| PopupMenuItem::new(t!("sidebar.regenerate_title").to_string()).on_click(move |_, _, cx| session.update(cx, |session, cx| session.regenerate_title(cx))));
                 let delete = {
                     let (sidebar, meta) = (sidebar.clone(), meta.clone());
-                    PopupMenuItem::new("Delete").on_click(move |_, window, cx| {
+                    PopupMenuItem::new(t!("sidebar.delete").to_string()).on_click(move |_, window, cx| {
                         let _ = sidebar.update(cx, |this, cx| this.delete(&meta, window, cx));
                     })
                 };
@@ -842,7 +845,7 @@ impl Sidebar {
             let (fold, folded) = (group.title.clone(), self.folded.contains(&group.title));
             let heading = heading
                 .cursor_pointer()
-                .child(div().flex_1().min_w_0().truncate().child(group.title.clone()))
+                .child(div().flex_1().min_w_0().truncate().child(group_name(&group.title)))
                 .child(group.rows.len().to_string())
                 .child(Icon::new(if folded { IconName::ChevronRight } else { IconName::ChevronDown }).size_3p5())
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -869,7 +872,7 @@ impl Sidebar {
             .child(icon)
             .child(div().flex_1().min_w_0().truncate().child(name))
             .when(folded, |this| this.child(Icon::new(IconName::ChevronRight).size_4()))
-            .child(arc::icon_button(SharedString::from(format!("new-in-{cwd}")), Variant::Ghost, IconName::Plus, "New session in this project").on_click(cx.listener(move |_, _, _, cx| {
+            .child(arc::icon_button(SharedString::from(format!("new-in-{cwd}")), Variant::Ghost, IconName::Plus, t!("sidebar.new_in_project").to_string()).on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
                 cx.emit(SidebarEvent::New(new_in.clone()));
             })))
@@ -880,7 +883,7 @@ impl Sidebar {
                 cx.notify();
             }))
             .context_menu(move |menu, _, _| {
-                let toggle = |label: &'static str, list: fn(&mut Settings) -> &mut Vec<String>| {
+                let toggle = |label: String, list: fn(&mut Settings) -> &mut Vec<String>| {
                     let (sidebar, cwd) = (sidebar.clone(), cwd.clone());
                     PopupMenuItem::new(label).on_click(move |_, _, cx| {
                         let _ = sidebar.update(cx, |this, cx| {
@@ -899,12 +902,12 @@ impl Sidebar {
                 };
                 let sleep = {
                     let (sidebar, cwd) = (sidebar.clone(), cwd.clone());
-                    PopupMenuItem::new("Sleep project").on_click(move |_, _, cx| {
+                    PopupMenuItem::new(t!("sidebar.sleep_project").to_string()).on_click(move |_, _, cx| {
                         let _ = sidebar.update(cx, |this, cx| this.sleep_project(&cwd, cx));
                     })
                 };
-                menu.item(toggle(if pinned { "Unpin project" } else { "Pin project" }, |settings| &mut settings.pinned_projects))
-                    .item(toggle(if hidden { "Show project" } else { "Hide project" }, |settings| &mut settings.hidden_projects))
+                menu.item(toggle(if pinned { t!("sidebar.unpin_project") } else { t!("sidebar.pin_project") }.to_string(), |settings| &mut settings.pinned_projects))
+                    .item(toggle(if hidden { t!("sidebar.show_project") } else { t!("sidebar.hide_project") }.to_string(), |settings| &mut settings.hidden_projects))
                     .separator()
                     .item(sleep)
             })
@@ -919,7 +922,7 @@ impl Sidebar {
         let mut projects: Vec<String> = self.store.borrow().sessions().iter().filter(|meta| !meta.archived).map(|meta| meta.project().to_string()).collect();
         projects.sort();
         projects.dedup();
-        arc::icon_button("views", Variant::Ghost, IconName::FolderOpen, "Projects, filters and views").dropdown_menu(move |mut menu, _, _| {
+        arc::icon_button("views", Variant::Ghost, IconName::FolderOpen, t!("sidebar.views").to_string()).dropdown_menu(move |mut menu, _, _| {
             let item = |label: String, change: Change| {
                 let sidebar = sidebar.clone();
                 PopupMenuItem::new(label).on_click(move |_, _, cx| {
@@ -930,7 +933,7 @@ impl Sidebar {
                 })
             };
             let all = filter.project.is_none();
-            menu = menu.item(item("All projects".into(), Box::new(|this, _| this.filter.project = None)).checked(all));
+            menu = menu.item(item(t!("sidebar.all_projects").into(), Box::new(|this, _| this.filter.project = None)).checked(all));
             for project in &projects {
                 let picked = project.clone();
                 let name = crate::ui::projects::label_of(project, &root);
@@ -938,11 +941,11 @@ impl Sidebar {
             }
             menu = menu
                 .separator()
-                .item(item("Group by project".into(), Box::new(|this, _| this.by_project ^= true)).checked(by_project))
-                .item(item(if show { "Hide filters" } else { "Show filters" }.into(), Box::new(|this, _| this.show_filters ^= true)))
-                .item(item("New scratch session".into(), Box::new(|_, cx| cx.emit(SidebarEvent::NewScratch))));
+                .item(item(t!("sidebar.group_by_project").into(), Box::new(|this, _| this.by_project ^= true)).checked(by_project))
+                .item(item(if show { t!("sidebar.hide_filters") } else { t!("sidebar.show_filters") }.into(), Box::new(|this, _| this.show_filters ^= true)))
+                .item(item(t!("sidebar.new_scratch").into(), Box::new(|_, cx| cx.emit(SidebarEvent::NewScratch))));
             if !views.is_empty() {
-                menu = menu.separator().label("Saved views");
+                menu = menu.separator().label(t!("sidebar.saved_views").to_string());
             }
             for view in &views {
                 let picked = view.clone();
@@ -953,11 +956,11 @@ impl Sidebar {
             }
             let current = filter.clone();
             menu = menu.separator().item(if views.contains(&filter) {
-                item("Delete this view".into(), Box::new(move |this, cx| this.change_settings(|settings| settings.views.retain(|view| *view != current), cx)))
+                item(t!("sidebar.delete_view").into(), Box::new(move |this, cx| this.change_settings(|settings| settings.views.retain(|view| *view != current), cx)))
             } else {
-                item("Save this view".into(), Box::new(move |this, cx| this.change_settings(|settings| settings.views.push(current.clone()), cx)))
+                item(t!("sidebar.save_view").into(), Box::new(move |this, cx| this.change_settings(|settings| settings.views.push(current.clone()), cx)))
             });
-            menu.item(item("Clear filters".into(), Box::new(|this, _| this.filter = Filter::default())))
+            menu.item(item(t!("sidebar.clear_filters").into(), Box::new(|this, _| this.filter = Filter::default())))
         })
     }
 
@@ -1012,7 +1015,7 @@ impl Sidebar {
         if let Some((input, _)) = &self.search {
             return input.clone();
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("sidebar.search").to_string()));
         let typed = cx.subscribe(&input, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.query = input.read(cx).value().trim().to_lowercase();
@@ -1112,8 +1115,8 @@ impl Render for Sidebar {
             .child(self.views_menu(cx))
             .when(!self.welcome, |this| {
                 this.child(
-                    arc::icon_button("new-session", Variant::Ghost, IconName::Plus, "New session")
-                        .tooltip_with_action("New session", &crate::NewSession, None)
+                    arc::icon_button("new-session", Variant::Ghost, IconName::Plus, t!("sidebar.new_session").to_string())
+                        .tooltip_with_action(t!("sidebar.new_session").to_string(), &crate::NewSession, None)
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::NewSession), cx)),
                 )
             });
@@ -1123,7 +1126,7 @@ impl Render for Sidebar {
         let mut child = 0;
         let groups = self.groups();
         if groups.is_empty() && !self.welcome {
-            list = list.child(arc::EmptyState::new("start-hint", IconName::Inbox, "No sessions yet").description("Start one with \u{2318}N."));
+            list = list.child(arc::EmptyState::new("start-hint", IconName::Inbox, t!("sidebar.no_sessions").to_string()).description(t!("sidebar.start_hint").to_string()));
             child += 1;
         }
         let card_style = self.store.borrow().settings(None).sidebar_card;
@@ -1162,11 +1165,11 @@ impl Render for Sidebar {
             }))
         };
         if hidden > 0 {
-            let label = if self.show_hidden { "Hide hidden projects".to_string() } else { format!("Hidden projects ({hidden})") };
+            let label = if self.show_hidden { t!("sidebar.hide_hidden") } else { t!("sidebar.hidden_projects", count = hidden) }.to_string();
             list = list.child(toggle("toggle-hidden", label, |this| this.show_hidden = !this.show_hidden));
         }
         if archived > 0 {
-            let label = if self.show_archived { "Hide archived".to_string() } else { format!("Archived ({archived})") };
+            let label = if self.show_archived { t!("sidebar.hide_archived") } else { t!("sidebar.archived_count", count = archived) }.to_string();
             list = list.child(toggle("toggle-archived", label, |this| this.show_archived = !this.show_archived));
         }
         v_flex()
@@ -1362,17 +1365,32 @@ pub fn glyph(status: Status, cx: &App) -> AnyElement {
     div().flex_none().size_4().flex().items_center().justify_center().child(glyph).into_any_element()
 }
 
-fn status_word(status: Status) -> &'static str {
+fn status_word(status: Status) -> std::borrow::Cow<'static, str> {
     match status {
-        Status::Working => "Working",
-        Status::Starting => "Starting",
-        Status::NeedsYou => "Needs you",
-        Status::Done => "Done",
-        Status::Failed => "Failed",
-        Status::Waiting => "Waiting",
-        Status::Idle => "Idle",
-        Status::Asleep => "Asleep",
+        Status::Working => t!("status.working"),
+        Status::Starting => t!("status.starting"),
+        Status::NeedsYou => t!("status.needs_you"),
+        Status::Done => t!("status.done"),
+        Status::Failed => t!("status.failed"),
+        Status::Waiting => t!("status.waiting"),
+        Status::Idle => t!("status.idle"),
+        Status::Asleep => t!("status.asleep"),
     }
+}
+
+/// A section's heading in the locale; its English title stays the group's key.
+pub(crate) fn group_name(title: &str) -> String {
+    match title {
+        "Drafts" => t!("sidebar.group.drafts"),
+        "Pinned" => t!("sidebar.group.pinned"),
+        "Working" => t!("sidebar.group.working"),
+        "Active" => t!("sidebar.group.active"),
+        "Settled" => t!("sidebar.group.settled"),
+        "Snoozed" => t!("sidebar.group.snoozed"),
+        "Archived" => t!("sidebar.group.archived"),
+        other => other.to_string().into(),
+    }
+    .to_string()
 }
 
 /// `now`, `5m`, `3h`, `2d`.

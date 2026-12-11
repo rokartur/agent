@@ -189,6 +189,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-user-notifications",
  "portable-pty",
+ "rust-i18n",
  "serde",
  "serde_json",
  "syntect",

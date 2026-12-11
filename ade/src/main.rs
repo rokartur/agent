@@ -37,6 +37,8 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Siz
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+rust_i18n::i18n!("locales", fallback = "en");
+
 use crate::event::{Event, Record};
 use crate::session::{Appended, Attention, Session, Status};
 use crate::store::{SessionMeta, Store, ToolCalls};
@@ -1181,6 +1183,10 @@ impl Ade {
             let project = self.session.read(cx).meta.project().to_string();
             let layers = self.store.borrow().layers(&project);
             self.workspace = cx.new(|cx| WorkspacePickers::new(&project, layers, window, cx));
+        }
+        if before.language != settings.language {
+            rust_i18n::set_locale(settings.language.code());
+            window.refresh();
         }
         cx.notify();
     }
@@ -2458,6 +2464,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    rust_i18n::set_locale(store.settings(None).language.code());
     let mut cut_off = Vec::new();
     for mut meta in store.sessions().into_iter().filter(|meta| meta.working) {
         if store.settings(Some(meta.project())).resume_on_start {
@@ -3550,6 +3557,52 @@ mod tests {
             gpui_kit::base::Root::new(view, window, cx)
         });
         (store, ade.unwrap(), window.into())
+    }
+
+    /// Every key the code reads with `t!` is in `locales/app.json`, and every key there has each locale.
+    #[test]
+    fn every_string_key_has_every_locale() {
+        let locales: serde_json::Value = serde_json::from_str(include_str!("../locales/app.json")).unwrap();
+        let keys = locales.as_object().unwrap();
+        for (key, texts) in keys.iter().filter(|(key, _)| *key != "_version") {
+            for locale in [crate::store::Language::English, crate::store::Language::Polish].map(crate::store::Language::code) {
+                assert!(texts[locale].as_str().is_some_and(|text| !text.is_empty()), "{key} has no {locale} text");
+            }
+        }
+        let mut sources = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        let mut used = 0;
+        while let Some(path) = sources.pop() {
+            if path.is_dir() {
+                sources.extend(std::fs::read_dir(&path).unwrap().map(|entry| entry.unwrap().path()));
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            // A `format!` call ends like a `t!` call; only `t!` follows no identifier character.
+            let calls = text.match_indices("t!(\"").filter(|(at, _)| !text[..*at].ends_with(|c: char| c.is_alphanumeric() || c == '_'));
+            for (at, call) in calls {
+                let key = text[at + call.len()..].split('"').next().unwrap();
+                assert!(keys.contains_key(key), "{} reads {key}, which locales/app.json lacks", path.display());
+                used += 1;
+            }
+        }
+        assert!(used > 50, "the scan found the t! calls");
+    }
+
+    #[gpui_kit::test]
+    fn polish_switches_the_sidebar_and_composer_strings(cx: &mut TestAppContext) {
+        let (store, ade, window) = open_ade("m15-polish", cx);
+        let placeholder = |cx: &mut TestAppContext| ade.read_with(cx, |ade, cx| ade.composer(cx).read(cx).input.read(cx).presentation().placeholder().to_string());
+        cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+        assert_eq!(placeholder(cx), "Ask anything. @ files, $ skills, / commands");
+        for (language, active, prompt) in [("polish", "Aktywne", "Zapytaj o cokolwiek. @ pliki, $ umiejętności, / polecenia"), ("english", "Active", "Ask anything. @ files, $ skills, / commands")] {
+            store.borrow_mut().set_key(None, &["language"], Some(serde_json::json!(language))).unwrap();
+            cx.update_window(window, |_, window, cx| {
+                ade.update(cx, |ade, cx| ade.settings_changed(window, cx));
+                window.render_frame(cx);
+            })
+            .unwrap();
+            assert_eq!((crate::ui::sidebar::group_name("Active"), placeholder(cx)), (active.to_string(), prompt.to_string()));
+        }
     }
 
     #[gpui_kit::test]

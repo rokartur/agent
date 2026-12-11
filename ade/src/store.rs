@@ -259,6 +259,9 @@ pub struct Settings {
     /// Enter sends and shift-enter breaks the line; when false, `mod+enter` sends and Enter breaks the line.
     #[serde(default = "default_true")]
     pub enter_sends: bool,
+    /// The language of the window's text.
+    #[serde(default)]
+    pub language: Language,
     /// Project directories listed under "Hidden projects" instead of with the others.
     #[serde(default)]
     pub hidden_projects: Vec<String>,
@@ -334,6 +337,24 @@ pub struct AgentSettings {
     pub accounts: Vec<String>,
     /// The account a new session starts under; empty uses the agent's own config directory.
     pub account: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Language {
+    #[default]
+    English,
+    Polish,
+}
+
+impl Language {
+    /// The locale in `locales/app.json`.
+    pub fn code(self) -> &'static str {
+        match self {
+            Language::English => "en",
+            Language::Polish => "pl",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
