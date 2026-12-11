@@ -309,8 +309,11 @@ impl ModelPicker {
         }
         self.listed.push((key.clone(), Listed::Loading));
         let cwd = self.cwd.clone();
+        let store = self.store.borrow();
+        let (command, launch) = crate::agents::launch(&store.settings(None), &command, None, &store.accounts());
+        drop(store);
         cx.spawn(async move |this, cx| {
-            let listed = match crate::agents::models(&command, &cwd).await {
+            let listed = match crate::agents::models(&command, &launch, &cwd).await {
                 Ok(models) => Listed::Models(models),
                 Err(error) => Listed::Failed(error),
             };

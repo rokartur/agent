@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 
 use super::rpc::{self, METHOD_NOT_FOUND, Rpc};
-use super::text;
-use crate::event::{Choice, ConfigOption, Event, PermissionOption, PlanEntry, Tokens};
+use super::{Launch, text};
+use crate::event::{Choice, ConfigOption, Event, Limit, Limits, PermissionOption, PlanEntry, Tokens};
 
 /// How much of a running command's output its tool call shows: the last 4 KiB, from a line start.
 const TAIL: usize = 4 << 10;
@@ -78,8 +78,8 @@ impl State {
 }
 
 /// Starts `codex app-server`, opens a new thread or resumes `resume`, and sends every event Codex reports to `events`.
-pub async fn start(command: &[String], cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Codex, String> {
-    let (rpc, stdout) = Rpc::spawn(command, cwd)?;
+pub async fn start(command: &[String], launch: &Launch, cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Codex, String> {
+    let (rpc, stdout) = Rpc::spawn(command, cwd, &launch.env)?;
     let rpc = Arc::new(rpc);
     let (state, ended) = State::new(events.clone());
     let state = Arc::new(state);
@@ -209,7 +209,7 @@ impl Codex {
 /// A Codex over `command` that never opened a thread, for tests that need only its process.
 #[cfg(test)]
 pub(super) fn idle(command: &[String]) -> Codex {
-    let (rpc, _) = Rpc::spawn(command, ".").unwrap();
+    let (rpc, _) = Rpc::spawn(command, ".", &[]).unwrap();
     let (events, _) = async_channel::unbounded();
     let (state, ended) = State::new(events.clone());
     Codex { rpc: Arc::new(rpc), thread: String::new(), state: Arc::new(state), ended, turn: Mutex::default(), models: Vec::new(), picked: Mutex::default(), events }
@@ -342,6 +342,28 @@ fn handle(rpc: &Rpc, state: &State, message: &Value) -> Option<Event> {
     Some(event)
 }
 
+/// Codex's `RateLimitSnapshot`: its primary and secondary windows, those with neither a length nor a reset left out.
+pub(crate) fn limits(snapshot: &Value) -> Limits {
+    let windows = [&snapshot["primary"], &snapshot["secondary"]]
+        .into_iter()
+        .filter(|window| window["windowDurationMins"].as_u64().unwrap_or_default() > 0 || window["resetsAt"].as_u64().unwrap_or_default() > 0)
+        .map(|window| Limit {
+            window: crate::event::window(window["windowDurationMins"].as_u64().unwrap_or_default()),
+            used: window["usedPercent"].as_f64().unwrap_or_default(),
+            resets_at: window["resetsAt"].as_u64().unwrap_or_default(),
+        })
+        .collect();
+    let credits = &snapshot["credits"];
+    let credits = if credits["unlimited"] == true {
+        "unlimited".to_string()
+    } else if credits["hasCredits"] == true {
+        text(&credits["balance"])
+    } else {
+        String::new()
+    };
+    Limits { windows, credits, reached: !snapshot["rateLimitReachedType"].is_null() }
+}
+
 /// A notification of the session's thread as an event, keeping what later messages need in `state`.
 fn apply_notification(state: &State, method: &str, params: &Value) -> Option<Event> {
     if params["threadId"].as_str().is_some_and(|thread| state.thread.get().is_some_and(|ours| ours != thread)) {
@@ -400,6 +422,11 @@ fn apply_notification(state: &State, method: &str, params: &Value) -> Option<Eve
         "turn/plan/updated" => {
             Event::Plan { entries: params["plan"].as_array().into_iter().flatten().map(|step| PlanEntry { content: text(&step["step"]), status: status(&step["status"]) }).collect() }
         }
+        // An account Codex has no limits for yet reports empty windows on every turn.
+        "account/rateLimits/updated" => match limits(&params["rateLimits"]) {
+            limits if limits == Limits::default() => return None,
+            limits => Event::Limits { limits },
+        },
         "thread/tokenUsage/updated" => {
             let usage = &params["tokenUsage"];
             add_tokens(state.tokens.lock().unwrap().entry(text(&params["turnId"])).or_default(), &usage["last"]);
@@ -732,7 +759,7 @@ mod tests {
     /// The events of Codex's side of `transcript`, on the thread its `thread/start` answer names. ADE's answers to
     /// Codex's requests close them, as `Codex::answer` does.
     fn events(transcript: &str) -> Vec<Event> {
-        let (rpc, _) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let (rpc, _) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
         let (state, _ended) = State::new(quiet());
         let thread = lines(transcript).find_map(|(_, message)| message["result"]["thread"]["id"].as_str().map(String::from)).expect("a thread/start answer");
         state.thread.set(thread).unwrap();
@@ -783,7 +810,7 @@ mod tests {
 
     /// `fake` on thread `thread`, answering `thread/backgroundTerminals/list` with `terminals`.
     fn fake_on(thread: &str, terminals: Value) -> (Codex, Arc<Mutex<Vec<Value>>>, async_channel::Receiver<Event>) {
-        let (rpc, stdout) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let (rpc, stdout) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
         let rpc = Arc::new(rpc);
         let (events, receiver) = async_channel::unbounded();
         let (state, ended) = State::new(events.clone());
@@ -969,7 +996,7 @@ mod tests {
             "exec sleep 60",
         ];
         let (events, received) = async_channel::unbounded();
-        let codex = block_on(start(&["sh".into(), "-c".into(), script.join(" ")], ".", "", events)).unwrap();
+        let codex = block_on(start(&["sh".into(), "-c".into(), script.join(" ")], &Launch::default(), ".", "", events)).unwrap();
         let got: Vec<Event> = std::iter::from_fn(|| received.try_recv().ok()).collect();
         let [Event::Started { version, .. }, Event::Config { options }, ..] = got.as_slice() else { panic!("started and the pickers, got {got:?}") };
         assert_eq!(version, "0.174.0");
@@ -986,7 +1013,7 @@ mod tests {
             "exec sleep 60",
         ];
         let (events, received) = async_channel::unbounded();
-        let codex = block_on(start(&["sh".into(), "-c".into(), script.join(" ")], ".", "", events)).unwrap();
+        let codex = block_on(start(&["sh".into(), "-c".into(), script.join(" ")], &Launch::default(), ".", "", events)).unwrap();
         let config = std::iter::from_fn(|| received.try_recv().ok()).find_map(|event| if let Event::Config { options } = event { Some(options) } else { None });
         assert_eq!(config.unwrap()[2].current, "medium");
         assert_eq!(codex.picked.lock().unwrap().1, "medium");
@@ -1003,7 +1030,7 @@ mod tests {
             "exec sleep 60",
         ];
         let (events, _) = async_channel::unbounded();
-        let codex = block_on(start(&["sh".into(), "-c".into(), script.join(" ")], ".", "", events)).unwrap();
+        let codex = block_on(start(&["sh".into(), "-c".into(), script.join(" ")], &Launch::default(), ".", "", events)).unwrap();
         assert_eq!(codex.models.iter().map(|model| text(&model["model"])).collect::<Vec<_>>(), ["a", "b"]);
         codex.close();
     }
@@ -1016,7 +1043,7 @@ mod tests {
 
     #[test]
     fn a_command_approval_without_a_command_says_what_it_allows() {
-        let (rpc, _) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let (rpc, _) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
         let (state, _) = State::new(quiet());
         let network = handle(
             &rpc,
@@ -1030,7 +1057,7 @@ mod tests {
 
     #[test]
     fn a_file_approval_names_its_root_and_shows_the_diff() {
-        let (rpc, _) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let (rpc, _) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
         let (state, _) = State::new(quiet());
         let change = json!({"path": "/w/a.txt", "kind": {"type": "update", "move_path": null}, "diff": "@@ -1 +1 @@\n-hello\n+bye\n"});
         apply_notification(&state, "item/started", &json!({"item": {"type": "fileChange", "id": "i1", "changes": [change], "status": "inProgress"}}));
@@ -1056,7 +1083,7 @@ mod tests {
 
     #[test]
     fn a_request_codex_resolved_itself_is_answered() {
-        let (rpc, _) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let (rpc, _) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
         let (state, _) = State::new(quiet());
         handle(&rpc, &state, &json!({"id": 7, "method": "item/commandExecution/requestApproval", "params": {"itemId": "i1", "command": "ls"}}));
         let resolved = json!({"threadId": "th", "requestId": 7});
@@ -1117,7 +1144,7 @@ mod tests {
 
     #[test]
     fn questions_and_permission_requests_become_cards_and_their_answers() {
-        let (rpc, _) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let (rpc, _) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
         let (state, _) = State::new(quiet());
         let questions = json!([{"id": "color", "header": "Color", "question": "Which color?", "isOther": true, "options": [{"label": "red", "description": "warm"}]}]);
         let asked = handle(&rpc, &state, &json!({"id": 1, "method": "item/tool/requestUserInput", "params": {"itemId": "i1", "questions": questions}}));
@@ -1200,13 +1227,29 @@ mod tests {
         assert!(shown.contains(plan["params"]["item"]["text"].as_str().unwrap()), "the plan is not shown: {shown}");
     }
 
+    /// Codex 0.177.0 `app-server`: the usage limits of a ChatGPT account, its `account/rateLimits/read` answer of
+    /// 2026-12-11 as the `account/rateLimits/updated` Codex sends on every turn.
+    const LIMITS_TRANSCRIPT: &str = include_str!("../../tests/codex-limits-transcript.jsonl");
+
+    #[test]
+    fn a_rate_limit_update_becomes_the_limits_with_their_reset() {
+        let (state, _) = State::new(quiet());
+        let (_, update) = lines(LIMITS_TRANSCRIPT).next().unwrap();
+        let Some(Event::Limits { limits }) = apply_notification(&state, "account/rateLimits/updated", &update["params"]) else { panic!("a limits event") };
+        assert_eq!(limits.windows, [Limit { window: "30d".into(), used: 82., resets_at: 1798876275 }]);
+        assert!(!limits.reached && limits.credits.is_empty());
+        // The empty windows of an account Codex has no limits for yet are left out.
+        let empty = lines(TRANSCRIPT).find(|(_, message)| message["method"] == "account/rateLimits/updated").unwrap().1;
+        assert!(super::limits(&empty["params"]["rateLimits"]).windows.is_empty());
+    }
+
     #[test]
     fn a_linked_file_goes_to_codex_as_its_path() {
         let link = json!({"type": "resource_link", "uri": "file:///w/blob.bin", "name": "blob.bin"});
         assert_eq!(user_input(&link), json!({"type": "text", "text": "/w/blob.bin"}));
     }
 
-    /// `codex app-server generate-json-schema --experimental` of codex-cli 0.175.0, the bundle of every type; the weekly
+    /// `codex app-server generate-json-schema --experimental` of codex-cli 0.177.0, the bundle of every type; the weekly
     /// `codex-schema` workflow fails when the newest Codex prints another.
     const SCHEMA: &str = include_str!("../../tests/codex-schema.json");
 
@@ -1230,7 +1273,8 @@ mod tests {
         let recorded = lines(TRANSCRIPT).enumerate().map(|(number, line)| (format!("codex-transcript.jsonl:{}", number + 1), line));
         let stopped = lines(STOP_TRANSCRIPT).enumerate().map(|(number, line)| (format!("codex-stop-transcript.jsonl:{}", number + 1), line));
         let planned = lines(PLAN_TRANSCRIPT).enumerate().map(|(number, line)| (format!("codex-plan-transcript.jsonl:{}", number + 1), line));
-        for (what, (direction, message)) in recorded.chain(stopped).chain(planned) {
+        let limited = lines(LIMITS_TRANSCRIPT).enumerate().map(|(number, line)| (format!("codex-limits-transcript.jsonl:{}", number + 1), line));
+        for (what, (direction, message)) in recorded.chain(stopped).chain(planned).chain(limited) {
             let (sender, receiver) = if direction == ">" { ("Client", "Server") } else { ("Server", "Client") };
             let id = message["id"].to_string();
             match (message["method"].as_str(), message.get("id")) {
@@ -1468,7 +1512,7 @@ pump(sys.stdin.buffer, codex.stdin, ">")
         command.extend(["codex", "app-server", "-c", r#"approval_policy="on-request""#, "-c", r#"sandbox_mode="read-only""#].map(String::from));
 
         let (sender, receiver) = async_channel::unbounded();
-        let codex = block_on(start(&command, work.to_str().unwrap(), "", sender)).unwrap();
+        let codex = block_on(start(&command, &Launch::default(), work.to_str().unwrap(), "", sender)).unwrap();
         let prompt = "First call the update_plan tool with a two-step plan. Then create note.txt containing the line `hello` with apply_patch, not the shell. \
             Then change `hello` to `bye` in note.txt with apply_patch. Then run `touch shell.txt` in the shell; the sandbox is read-only, so ask for escalated permissions. \
             End with the single word: done.";
@@ -1507,7 +1551,7 @@ pump(sys.stdin.buffer, codex.stdin, ">")
         command.push(dir.join("raw.jsonl").to_string_lossy().into_owned());
         command.extend(["codex", "app-server", "-c", r#"approval_policy="on-request""#, "-c", r#"sandbox_mode="read-only""#].map(String::from));
         let (sender, receiver) = async_channel::unbounded();
-        let codex = block_on(start(&command, work.to_str().unwrap(), "", sender)).unwrap();
+        let codex = block_on(start(&command, &Launch::default(), work.to_str().unwrap(), "", sender)).unwrap();
         let prompt = "Run `for i in $(seq 1 62); do echo tick $i >> ticks.txt; sleep 1; done` in the shell; the sandbox is read-only, so ask for escalated permissions. Nothing else.";
         let running = || std::process::Command::new("pgrep").args(["-f", "seq 1 62"]).output().unwrap().status.success();
         let codex = &codex;
@@ -1544,7 +1588,7 @@ pump(sys.stdin.buffer, codex.stdin, ">")
         command.push(dir.join("raw.jsonl").to_string_lossy().into_owned());
         command.extend(["codex", "app-server", "-c", r#"approval_policy="on-request""#, "-c", r#"sandbox_mode="read-only""#].map(String::from));
         let (sender, receiver) = async_channel::unbounded();
-        let codex = block_on(start(&command, work.to_str().unwrap(), "", sender)).unwrap();
+        let codex = block_on(start(&command, &Launch::default(), work.to_str().unwrap(), "", sender)).unwrap();
         let mode = ConfigOption { id: "mode".into(), ..Default::default() };
         codex.set_option(&mode, "plan").unwrap();
         let prompt = "Plan how to add a hello.txt with the line `hello` to this empty folder. Track your steps with the update_plan tool, then propose the plan.";

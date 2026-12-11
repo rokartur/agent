@@ -1040,6 +1040,17 @@ impl Terminals {
         self.start(&name, None, window, cx);
     }
 
+    /// Runs `command` with `env` in a terminal of its own named `name`; while one of that name runs, shows it instead.
+    pub fn run(&mut self, name: &str, command: Vec<String>, env: &[(String, String)], window: &mut Window, cx: &mut Context<Terminals>) {
+        if let Some(running) = terminal::in_dir(&self.cwd).into_iter().find(|terminal| terminal.name == name) {
+            if running.exit_status().is_none() {
+                return self.activate(running.id.clone(), window, cx);
+            }
+            running.remove(true);
+        }
+        self.start_with(name, Some(command), env, window, cx);
+    }
+
     /// Runs the project script `name` as the folder's config names it now.
     pub fn run_script_named(&mut self, name: &str, window: &mut Window, cx: &mut Context<Terminals>) {
         let script = self.commands.as_ref().ok().and_then(|commands| commands.iter().find(|script| script.name == name)).cloned();
@@ -1050,19 +1061,15 @@ impl Terminals {
 
     /// Runs a project script in its own terminal; a click while it still runs shows that terminal.
     fn run_script(&mut self, script: &QuickCommand, window: &mut Window, cx: &mut Context<Terminals>) {
-        let name = format!("script-{}", script.name);
-        if let Some(running) = terminal::in_dir(&self.cwd).into_iter().find(|terminal| terminal.name == name) {
-            if running.exit_status().is_none() {
-                self.activate(running.id.clone(), window, cx);
-                return;
-            }
-            running.remove(true);
-        }
-        self.start(&name, Some(script_command(script)), window, cx);
+        self.run(&format!("script-{}", script.name), script_command(script), &[], window, cx);
     }
 
     fn start(&mut self, name: &str, command: Option<Vec<String>>, window: &mut Window, cx: &mut Context<Terminals>) {
-        match terminal::spawn(&self.cwd, name, command.as_deref(), &[], command.is_none()) {
+        self.start_with(name, command, &[], window, cx);
+    }
+
+    fn start_with(&mut self, name: &str, command: Option<Vec<String>>, env: &[(String, String)], window: &mut Window, cx: &mut Context<Terminals>) {
+        match terminal::spawn(&self.cwd, name, command.as_deref(), env, command.is_none()) {
             Ok(terminal) => {
                 self.sync(window, cx);
                 self.activate(terminal.id.clone(), window, cx);

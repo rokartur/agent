@@ -10,7 +10,7 @@ use gpui_kit::component::setting::{NumberFieldOptions, SettingField, SettingGrou
 use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::keys;
 use crate::store::{Layers, Settings, Store};
@@ -21,7 +21,16 @@ pub enum SettingsEvent {
     /// A setting was written.
     Changed,
     Close,
+    /// Run `command` with `env` in a terminal named `name`: an install or a sign-in, which the user watches.
+    Run {
+        name: String,
+        command: Vec<String>,
+        env: Vec<(String, String)>,
+    },
 }
+
+/// Keys with a page of their own instead of a generated one.
+const OWN_PAGES: [&str; 3] = ["agents", "mcp_servers", "env"];
 
 impl EventEmitter<SettingsEvent> for SettingsPage {}
 
@@ -187,23 +196,23 @@ impl SettingsPage {
                 SettingItem::new(title, field.on_reset(dirty, reset))
             }
             default => {
-                let list = default.is_array();
+                let list = default.clone();
                 let shown = {
-                    let (layers, pointer, page) = (layers.clone(), pointer.clone(), page.clone());
+                    let (layers, pointer, page, list) = (layers.clone(), pointer.clone(), page.clone(), list.clone());
                     move |cx: &App| {
                         let own = set(&layers[0].1, &pointer).cloned();
                         let draft = page.upgrade().and_then(|page| page.read(cx).drafts.get(&pointer).cloned());
                         match draft {
-                            Some(draft) if parse(&draft, list) == own => draft.into(),
+                            Some(draft) if parse(&draft, &list) == own => draft.into(),
                             _ => own.as_ref().map(text).unwrap_or_default().into(),
                         }
                     }
                 };
                 let typed = {
-                    let (pointer, write) = (pointer.clone(), write.clone());
+                    let (pointer, write, list) = (pointer.clone(), write.clone(), list.clone());
                     move |typed: SharedString, cx: &mut App| {
                         let _ = page.update(cx, |page, _| page.drafts.insert(pointer.clone(), typed.to_string()));
-                        write(parse(&typed, list), cx);
+                        write(parse(&typed, &list), cx);
                     }
                 };
                 SettingItem::new(title, SettingField::input(shown, typed).on_reset(dirty, reset))
@@ -253,6 +262,241 @@ impl SettingsPage {
         });
         SettingPage::new("Shortcuts").group(SettingGroup::new().items(items))
     }
+
+    /// A group per known agent: installed or the command that installs it, its sign-in, its command line, variables,
+    /// default mode, accent and accounts. Accounts are this device's, so the page shows only at device scope.
+    fn agents(&self, layers: &Rc<Vec<Layer>>, cx: &Context<SettingsPage>) -> SettingPage {
+        let settings = self.store.borrow().settings(None);
+        let accounts_root = self.store.borrow().accounts();
+        let groups = crate::agents::detect(&crate::agents::path()).into_iter().map(|(known, installed)| {
+            let page = cx.entity().downgrade();
+            let status = SettingItem::render({
+                let page = page.clone();
+                move |_, _, cx| {
+                    let theme = cx.theme();
+                    let run = |id: &str, label: &str, command: Vec<String>| {
+                        let page = page.clone();
+                        let name = format!("{} {}", label.to_lowercase(), known.name);
+                        arc::button(SharedString::from(format!("{id}-{}", known.name)), Variant::Secondary, label.to_string()).on_click(move |_, _, cx| {
+                            let event = SettingsEvent::Run { name: name.clone(), command: command.clone(), env: Vec::new() };
+                            let _ = page.update(cx, |_, cx| cx.emit(event));
+                        })
+                    };
+                    let row = h_flex().w_full().gap_2().text_size(TEXT);
+                    if installed {
+                        let login = known.login.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+                        return row.child(div().flex_1().child("Installed")).when(!login.is_empty(), |row| row.child(run("sign-in", "Sign in", login)));
+                    }
+                    let install = vec!["/bin/sh".to_string(), "-c".to_string(), known.install.to_string()];
+                    row.child(div().flex_1().min_w_0().truncate().font_family(theme.mono_font_family.clone()).child(known.install)).child(run("install", "Install", install))
+                }
+            });
+            let field = |name: &str, default: Value| Key { path: vec!["agents".to_string(), known.name.to_string(), name.to_string()], default, choices: Vec::new() };
+            let mut items = vec![status];
+            for (name, default) in [("command", json!([])), ("args", json!([])), ("env", json!({})), ("mode", json!("")), ("accent", json!(""))] {
+                items.push(self.item(&field(name, default), layers, cx));
+            }
+            if !known.home.is_empty() {
+                let own = settings.agents.get(known.name).cloned().unwrap_or_default();
+                items.push(self.accounts(known, own, accounts_root.clone(), cx));
+            }
+            let description = if installed { format!("{} on PATH", known.program()) } else { format!("{} is not on PATH", known.program()) };
+            SettingGroup::new().title(known.name).description(description).items(items)
+        });
+        SettingPage::new("Agents").groups(groups.collect::<Vec<_>>())
+    }
+
+    /// The agent's accounts, each a config directory in \`home\`: pick the one new sessions use, sign in to it, add one.
+    fn accounts(&self, known: &'static crate::agents::Known, own: crate::store::AgentSettings, root: std::path::PathBuf, cx: &Context<SettingsPage>) -> SettingItem {
+        let page = cx.entity().downgrade();
+        SettingItem::render(move |_, window, cx| {
+            let mut list = v_flex().w_full().gap_1().text_size(TEXT);
+            for (at, account) in std::iter::once(String::new()).chain(own.accounts.iter().cloned()).enumerate() {
+                let current = own.account == account;
+                let shown = if account.is_empty() { "Default".to_string() } else { account.clone() };
+                let pick = {
+                    let (page, account) = (page.clone(), account.clone());
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        let _ = page.update(cx, |page, cx| page.write_device(&["agents", known.name, "account"], Some(Value::String(account.clone())), cx));
+                    }
+                };
+                let dir = if account.is_empty() { None } else { Some(crate::agents::account_dir(&root, known.name, &account)) };
+                let sign_in = {
+                    let (page, dir) = (page.clone(), dir.clone());
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        let env = dir.iter().map(|dir| (known.home.to_string(), dir.to_string_lossy().into_owned())).collect();
+                        let command = known.login.iter().map(|arg| arg.to_string()).collect();
+                        let event = SettingsEvent::Run { name: format!("sign in {}", known.name), command, env };
+                        let _ = page.update(cx, |_, cx| cx.emit(event));
+                    }
+                };
+                let remove = {
+                    let (page, account) = (page.clone(), account.clone());
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        let _ = page.update(cx, |page, cx| page.remove_account(known.name, &account, cx));
+                    }
+                };
+                list = list.child(
+                    h_flex()
+                        .gap_1()
+                        .child(arc::button(("account", at), if current { Variant::Secondary } else { Variant::Ghost }, shown).on_click(pick))
+                        .child(div().flex_1())
+                        .when(!known.login.is_empty(), |row| row.child(arc::button(("account-sign-in", at), Variant::Ghost, "Sign in").on_click(sign_in)))
+                        .when(!account.is_empty(), |row| row.child(arc::icon_button(("account-remove", at), Variant::Ghost, IconName::Close, "Remove account").on_click(remove))),
+                );
+            }
+            let input =
+                window.use_keyed_state(SharedString::from(format!("new-account-{}", known.name)), cx, |window, cx| gpui_kit::component::input::InputState::new(window, cx).placeholder("Account name"));
+            let add = {
+                let (page, input) = (page.clone(), input.clone());
+                move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    let name = input.read(cx).value().trim().to_string();
+                    let _ = page.update(cx, |page, cx| page.add_account(known.name, &name, cx));
+                }
+            };
+            list.child(
+                h_flex()
+                    .gap_1()
+                    .child(div().flex_1().child(gpui_kit::component::input::Input::new(&input)))
+                    .child(arc::button(SharedString::from(format!("add-account-{}", known.name)), Variant::Secondary, "Add account").on_click(add)),
+            )
+        })
+        .id(SharedString::from(format!("accounts-{}", known.name)))
+        .keywords(["account", known.home])
+    }
+
+    fn write_device(&mut self, path: &[&str], value: Option<Value>, cx: &mut Context<SettingsPage>) {
+        let written = self.store.borrow_mut().set_key(None, path, value);
+        self.error = written.err().map(Into::into);
+        cx.emit(SettingsEvent::Changed);
+        cx.notify();
+    }
+
+    /// Adds account \`name\` to \`agent\` with its config directory, and makes it the one new sessions use.
+    fn add_account(&mut self, agent: &str, name: &str, cx: &mut Context<SettingsPage>) {
+        if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
+            self.error = Some("An account name is a plain name, without slashes or a leading dot.".into());
+            return cx.notify();
+        }
+        let mut own = self.store.borrow().settings(None).agents.remove(agent).unwrap_or_default();
+        if own.accounts.iter().any(|account| account == name) {
+            return;
+        }
+        let dir = crate::agents::account_dir(&self.store.borrow().accounts(), agent, name);
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            self.error = Some(format!("Cannot make {}: {error}", dir.display()).into());
+            return cx.notify();
+        }
+        own.accounts.push(name.to_string());
+        self.write_device(&["agents", agent, "accounts"], Some(json!(own.accounts)), cx);
+        self.write_device(&["agents", agent, "account"], Some(json!(name)), cx);
+    }
+
+    /// Forgets account \`name\`; its config directory stays, so adding it again signs nobody out.
+    fn remove_account(&mut self, agent: &str, name: &str, cx: &mut Context<SettingsPage>) {
+        let mut own = self.store.borrow().settings(None).agents.remove(agent).unwrap_or_default();
+        own.accounts.retain(|account| account != name);
+        self.write_device(&["agents", agent, "accounts"], Some(json!(own.accounts)), cx);
+        if own.account == name {
+            self.write_device(&["agents", agent, "account"], None, cx);
+        }
+    }
+
+    /// The variables every agent gets, at the page's scope: a project's win over the device's.
+    fn variables(&self, layers: &Rc<Vec<Layer>>, cx: &Context<SettingsPage>) -> SettingPage {
+        let key = Key { path: vec!["env".to_string()], default: json!({}), choices: Vec::new() };
+        let item = self.item(&key, layers, cx);
+        let note = "KEY=value pairs, comma separated. A value keychain:<service> is read from the login Keychain and op://vault/item/field from 1Password when the agent starts; neither is written to the session log.";
+        SettingPage::new("Environment").group(SettingGroup::new().description(note).item(item))
+    }
+
+    /// The MCP servers every agent session gets in \`session/new\`: a command line, or an http URL.
+    fn mcp_servers(&self, layers: &Rc<Vec<Layer>>, cx: &Context<SettingsPage>) -> SettingPage {
+        let servers = layers.iter().find_map(|(_, layer)| set(layer, "/mcp_servers")).and_then(Value::as_array).cloned().unwrap_or_default();
+        let page = cx.entity().downgrade();
+        let list = SettingItem::render(move |_, window, cx| {
+            let mut list = v_flex().w_full().gap_1().text_size(TEXT);
+            for (at, server) in servers.iter().enumerate() {
+                let remove = {
+                    let page = page.clone();
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        let _ = page.update(cx, |page, cx| page.remove_mcp_server(at, cx));
+                    }
+                };
+                let target = server["url"].as_str().map(str::to_string).unwrap_or_else(|| {
+                    let args = server["args"].as_array().into_iter().flatten().map(text);
+                    std::iter::once(text(&server["command"])).chain(args).collect::<Vec<_>>().join(" ")
+                });
+                list = list.child(
+                    h_flex()
+                        .gap_2()
+                        .child(div().font_semibold().child(text(&server["name"])))
+                        .child(div().flex_1().min_w_0().truncate().font_family(cx.theme().mono_font_family.clone()).child(target))
+                        .child(arc::icon_button(("mcp-remove", at), Variant::Ghost, IconName::Close, "Remove server").on_click(remove)),
+                );
+            }
+            let name = window.use_keyed_state("new-mcp-name", cx, |window, cx| gpui_kit::component::input::InputState::new(window, cx).placeholder("Name"));
+            let target = window.use_keyed_state("new-mcp-target", cx, |window, cx| gpui_kit::component::input::InputState::new(window, cx).placeholder("Command and arguments, or an http URL"));
+            let add = {
+                let (page, name, target) = (page.clone(), name.clone(), target.clone());
+                move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    let server = mcp_server(name.read(cx).value().trim(), target.read(cx).value().trim());
+                    let _ = page.update(cx, |page, cx| page.add_mcp_server(server, cx));
+                }
+            };
+            list.child(
+                h_flex()
+                    .gap_1()
+                    .child(div().w_32().child(gpui_kit::component::input::Input::new(&name)))
+                    .child(div().flex_1().child(gpui_kit::component::input::Input::new(&target)))
+                    .child(arc::button("add-mcp-server", Variant::Secondary, "Add server").on_click(add)),
+            )
+        })
+        .id("mcp-servers")
+        .keywords(["mcp", "server"]);
+        SettingPage::new("MCP servers").group(SettingGroup::new().description("Given to every agent session that speaks ACP when it starts.").item(list))
+    }
+
+    fn mcp_servers_set(&self) -> Vec<Value> {
+        let layers = self.layers();
+        layers.iter().find_map(|(_, layer)| set(layer, "/mcp_servers")).and_then(Value::as_array).cloned().unwrap_or_default()
+    }
+
+    fn add_mcp_server(&mut self, server: Result<Value, String>, cx: &mut Context<SettingsPage>) {
+        let server = match server {
+            Ok(server) => server,
+            Err(error) => {
+                self.error = Some(error.into());
+                return cx.notify();
+            }
+        };
+        let mut servers = self.mcp_servers_set();
+        servers.retain(|known| known["name"] != server["name"]);
+        servers.push(server);
+        self.write(&["mcp_servers".to_string()], Some(Value::Array(servers)), cx);
+    }
+
+    fn remove_mcp_server(&mut self, at: usize, cx: &mut Context<SettingsPage>) {
+        let mut servers = self.mcp_servers_set();
+        if at < servers.len() {
+            servers.remove(at);
+        }
+        self.write(&["mcp_servers".to_string()], if servers.is_empty() { None } else { Some(Value::Array(servers)) }, cx);
+    }
+}
+
+/// ACP's \`McpServer\` for \`name\` and what was typed for it: an http server for a URL, else a command line split on
+/// whitespace.
+fn mcp_server(name: &str, target: &str) -> Result<Value, String> {
+    if name.is_empty() || target.is_empty() {
+        return Err("An MCP server needs a name and a command or URL.".into());
+    }
+    if target.starts_with("http://") || target.starts_with("https://") {
+        return Ok(json!({"type": "http", "name": name, "url": target, "headers": []}));
+    }
+    let mut words = target.split_whitespace();
+    let command = words.next().expect("target is not empty");
+    Ok(json!({"name": name, "command": command, "args": words.collect::<Vec<_>>(), "env": []}))
 }
 
 /// Every leaf key of `Settings` under its page title, read from the serialized defaults.
@@ -260,6 +504,9 @@ fn schema(defaults: &Value) -> Vec<(String, Vec<Key>)> {
     let mut general = Vec::new();
     let mut groups = Vec::new();
     for (name, value) in defaults.as_object().expect("Settings serialize to an object") {
+        if OWN_PAGES.contains(&name.as_str()) {
+            continue;
+        }
         let mut keys = Vec::new();
         leaves(vec![name.clone()], value, defaults, &mut keys);
         if value.is_object() {
@@ -336,20 +583,24 @@ fn text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         Value::Array(items) => items.iter().map(text).collect::<Vec<_>>().join(", "),
+        Value::Object(variables) => variables.iter().map(|(key, value)| format!("{key}={}", text(value))).collect::<Vec<_>>().join(", "),
         Value::Null => String::new(),
         other => other.to_string(),
     }
 }
 
-/// Typed text as the value it sets: None when empty, so the layers under it show through.
-fn parse(typed: &str, list: bool) -> Option<Value> {
+/// Typed text as the value it sets, in the shape of the key's `default`: a comma list, `KEY=value` pairs, or text.
+/// None when empty, so the layers under it show through.
+fn parse(typed: &str, default: &Value) -> Option<Value> {
     if typed.trim().is_empty() {
         return None;
     }
-    if !list {
-        return Some(Value::String(typed.to_string()));
+    let items = typed.split(',').map(str::trim).filter(|item| !item.is_empty());
+    match default {
+        Value::Array(_) => Some(items.map(|item| Value::String(item.to_string())).collect()),
+        Value::Object(_) => Some(Value::Object(items.filter_map(|item| item.split_once('=')).map(|(key, value)| (key.trim().to_string(), Value::String(value.trim().to_string()))).collect())),
+        _ => Some(Value::String(typed.to_string())),
     }
-    Some(typed.split(',').map(str::trim).filter(|item| !item.is_empty()).map(|item| Value::String(item.to_string())).collect())
 }
 
 impl Render for SettingsPage {
@@ -360,8 +611,9 @@ impl Render for SettingsPage {
         for (title, keys) in &self.groups {
             panel = panel.page(SettingPage::new(title.clone()).group(SettingGroup::new().items(keys.iter().map(|key| self.item(key, &layers, cx)))));
         }
+        panel = panel.page(self.variables(&layers, cx)).page(self.mcp_servers(&layers, cx));
         if self.scope().is_none() {
-            panel = panel.page(self.shortcuts(cx));
+            panel = panel.page(self.agents(&layers, cx)).page(self.shortcuts(cx));
         }
         let notice = match self.scope() {
             Some(project) => format!("Saved for {} only. These win over settings.json and the repo's agent.json.", name_of(project)),

@@ -955,7 +955,7 @@ mod tests {
     #[test]
     fn acp_terminal_requests_run_a_command_on_a_pty() {
         root();
-        let (rpc, stdout) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let (rpc, stdout) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
         let rpc = Arc::new(rpc);
         let mut answers = BufReader::new(stdout).lines();
         let mut ask = |id: u64, method: &str, params: Value| {

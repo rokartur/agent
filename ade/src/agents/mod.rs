@@ -6,22 +6,135 @@ pub mod codex;
 pub mod rpc;
 pub mod terminal;
 
+use std::ffi::OsStr;
+use std::path::Path;
+
 use serde_json::Value;
 
 use crate::event::{Choice, ConfigOption, Event, Tokens};
+use crate::store::Settings;
 
-/// The agents ADE knows by name, each with the command line that starts it: ACP agents, Codex, and agent CLIs that
-/// run in their own TUI through the `terminal` adapter.
-pub const KNOWN: [(&str, &[&str]); 8] = [
-    ("agent", &["agent", "acp"]),
-    ("agent serve", &["agent", "serve"]),
-    ("Codex", &["codex", "app-server"]),
-    ("Gemini CLI", &["gemini", "--experimental-acp"]),
-    ("OpenCode", &["opencode", "acp"]),
-    ("Claude Code", &["claude-agent-acp"]),
-    ("Claude Code in a terminal", &["terminal", "claude"]),
-    ("Codex in a terminal", &["terminal", "codex"]),
+/// An agent ADE knows by name: the command line that starts it, the command that installs it, the one that signs in
+/// in a terminal (empty when it has none), and the variable that points it at an account's config directory (empty
+/// when it takes none).
+pub struct Known {
+    pub name: &'static str,
+    pub command: &'static [&'static str],
+    pub install: &'static str,
+    pub login: &'static [&'static str],
+    pub home: &'static str,
+}
+
+/// ACP agents, Codex, and agent CLIs that run in their own TUI through the `terminal` adapter. The ACP Registry's
+/// agents (cdn.agentclientprotocol.com, read 2026-12-11) that install a program on `PATH` are listed too.
+pub const KNOWN: [Known; 15] = [
+    Known { name: "agent", command: &["agent", "acp"], install: "curl -fsSL https://agent.rokartur.com/install.sh | sh", login: &["agent"], home: "" },
+    Known { name: "agent serve", command: &["agent", "serve"], install: "curl -fsSL https://agent.rokartur.com/install.sh | sh", login: &["agent"], home: "" },
+    Known { name: "Codex", command: &["codex", "app-server"], install: "npm install -g @openai/codex", login: &["codex", "login"], home: "CODEX_HOME" },
+    Known { name: "Gemini CLI", command: &["gemini", "--experimental-acp"], install: "npm install -g @google/gemini-cli", login: &["gemini"], home: "" },
+    Known { name: "OpenCode", command: &["opencode", "acp"], install: "npm install -g opencode-ai", login: &["opencode", "auth", "login"], home: "" },
+    Known {
+        name: "Claude Code",
+        command: &["claude-agent-acp"],
+        install: "npm install -g @agentclientprotocol/claude-agent-acp @anthropic-ai/claude-code",
+        login: &["claude"],
+        home: "CLAUDE_CONFIG_DIR",
+    },
+    Known { name: "Claude Code in a terminal", command: &["terminal", "claude"], install: "npm install -g @anthropic-ai/claude-code", login: &["claude"], home: "CLAUDE_CONFIG_DIR" },
+    Known { name: "Codex in a terminal", command: &["terminal", "codex"], install: "npm install -g @openai/codex", login: &["codex", "login"], home: "CODEX_HOME" },
+    Known { name: "GitHub Copilot", command: &["copilot", "--acp"], install: "npm install -g @github/copilot", login: &["copilot"], home: "" },
+    Known { name: "Qwen Code", command: &["qwen", "--acp"], install: "npm install -g @qwen-code/qwen-code", login: &["qwen"], home: "" },
+    Known { name: "Auggie CLI", command: &["auggie", "--acp"], install: "npm install -g @augmentcode/auggie", login: &["auggie", "login"], home: "" },
+    Known { name: "Cline", command: &["cline", "--acp"], install: "npm install -g cline", login: &["cline"], home: "" },
+    Known { name: "goose", command: &["goose", "acp"], install: "brew install block-goose-cli", login: &["goose", "configure"], home: "" },
+    Known { name: "Cursor", command: &["cursor-agent", "acp"], install: "curl https://cursor.com/install -fsS | bash", login: &["cursor-agent", "login"], home: "" },
+    Known { name: "Mistral Vibe", command: &["vibe-acp"], install: "uv tool install mistral-vibe", login: &["vibe"], home: "" },
 ];
+
+impl Known {
+    /// The program the agent runs, after `terminal` for a TUI agent.
+    pub fn program(&self) -> &'static str {
+        self.command.iter().find(|program| **program != "terminal").expect("a program")
+    }
+
+    pub fn command_line(&self) -> Vec<String> {
+        self.command.iter().map(|arg| arg.to_string()).collect()
+    }
+}
+
+/// The known agent `command` starts, by its command line as `KNOWN` lists it.
+pub fn known(command: &[String]) -> Option<&'static Known> {
+    KNOWN.iter().find(|known| known.command.iter().eq(command.iter()))
+}
+
+/// Every known agent and whether its program is in a directory of `path`.
+pub fn detect(path: &OsStr) -> Vec<(&'static Known, bool)> {
+    KNOWN.iter().map(|known| (known, std::env::split_paths(path).any(|dir| dir.join(known.program()).is_file()))).collect()
+}
+
+/// What a start needs beside the agent's command line: its environment and the MCP servers every session gets.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Launch {
+    pub env: Vec<(String, String)>,
+    /// ACP's `McpServer` objects, as `session/new` takes them.
+    pub mcp_servers: Vec<Value>,
+}
+
+impl Launch {
+    pub fn var(&self, name: &str) -> Option<&str> {
+        self.env.iter().rev().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
+    }
+}
+
+/// The command line and launch of a session on `command` under `settings`: the agent's own command and arguments
+/// from its settings, then the variables of the settings and of the agent, and the config directory of `account`
+/// under `accounts` (`~/.agents/app/accounts`); None takes the account the agent's settings pick for new sessions.
+pub fn launch(settings: &Settings, command: &[String], account: Option<&str>, accounts: &Path) -> (Vec<String>, Launch) {
+    let env = settings.env.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
+    let mut launch = Launch { env, mcp_servers: settings.mcp_servers.clone() };
+    let Some(known) = known(command) else { return (command.to_vec(), launch) };
+    let Some(own) = settings.agents.get(known.name) else { return (command.to_vec(), launch) };
+    let mut line = if own.command.is_empty() { command.to_vec() } else { own.command.clone() };
+    line.extend(own.args.iter().cloned());
+    launch.env.extend(own.env.iter().map(|(key, value)| (key.clone(), value.clone())));
+    let account = account.unwrap_or(&own.account);
+    if !known.home.is_empty() && !account.is_empty() {
+        launch.env.push((known.home.to_string(), account_dir(accounts, known.name, account).to_string_lossy().into_owned()));
+    }
+    (line, launch)
+}
+
+/// `env` with each secret reference read: `keychain:<service>` from the login Keychain, `op://...` from 1Password.
+/// An error names the variable, never a value.
+pub fn secrets(env: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
+    read_secrets(env, |program, args| {
+        let output = std::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).output().map_err(|error| format!("cannot run {program}: {error}"))?;
+        if !output.status.success() {
+            return Err(format!("{program} exited with {}", output.status));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim_end_matches('\n').to_string())
+    })
+}
+
+fn read_secrets(env: &[(String, String)], run: impl Fn(&str, &[&str]) -> Result<String, String>) -> Result<Vec<(String, String)>, String> {
+    let mut read = Vec::new();
+    for (key, value) in env {
+        let secret = if let Some(service) = value.strip_prefix("keychain:") {
+            run("security", &["find-generic-password", "-s", service, "-w"])
+        } else if value.starts_with("op://") {
+            run("op", &["read", "--no-newline", value])
+        } else {
+            Ok(value.clone())
+        };
+        read.push((key.clone(), secret.map_err(|error| format!("Cannot read the secret for {key}: {error}"))?));
+    }
+    Ok(read)
+}
+
+/// The config directory of `agent`'s account `account`.
+pub fn account_dir(accounts: &Path, agent: &str, account: &str) -> std::path::PathBuf {
+    accounts.join(agent).join(account)
+}
 
 /// What an agent can do, read from its command line alone: no process starts.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,14 +161,18 @@ pub fn name(command: &[String]) -> &str {
     command.first().map_or("agent", |program| program.rsplit('/').next().unwrap_or(program))
 }
 
-/// The known agents whose program is on `PATH`: name and command line.
-pub fn on_path() -> Vec<(&'static str, &'static [&'static str])> {
-    KNOWN.into_iter().filter(|(_, command)| program_on_path(command.iter().find(|program| **program != "terminal").expect("a program"))).collect()
+/// The known agents whose program is on `PATH`.
+pub fn on_path() -> Vec<&'static Known> {
+    detect(&path()).into_iter().filter(|(_, installed)| *installed).map(|(known, _)| known).collect()
 }
 
 pub fn program_on_path(program: &str) -> bool {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
+    std::env::split_paths(&path()).any(|dir| dir.join(program).is_file())
+}
+
+/// The app's `PATH`, which is the login shell's once `main` has read it for an app opened from the Finder.
+pub fn path() -> std::ffi::OsString {
+    std::env::var_os("PATH").unwrap_or_default()
 }
 
 /// Claude Code's own CLI is on `PATH`, which ADE runs only through its ACP bridge or a terminal.
@@ -76,32 +193,32 @@ pub enum Agent {
 }
 
 /// Starts `command` in `cwd`, resuming the agent's own session `resume` when it is not empty.
-pub async fn start(command: &[String], cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Agent, String> {
+pub async fn start(command: &[String], launch: &Launch, cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Agent, String> {
     if let Some(tui) = tui_of(command) {
-        return terminal::start(tui, cwd, resume, events).map(Agent::Terminal);
+        return terminal::start(tui, launch, cwd, resume, events).map(Agent::Terminal);
     }
     if speaks_codex(command) {
-        return codex::start(command, cwd, resume, events).await.map(Agent::Codex);
+        return codex::start(command, launch, cwd, resume, events).await.map(Agent::Codex);
     }
     if attaches(command) {
         return attach::start(command, cwd, resume, events).map(Agent::Attach);
     }
-    acp::start(command, cwd, resume, events).await.map(Agent::Acp)
+    acp::start(command, launch, cwd, resume, events).await.map(Agent::Acp)
 }
 
 /// Starts `command` on its agent session `resume`, replaying the conversation into the thread when the agent can.
-pub async fn load(command: &[String], cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Agent, String> {
+pub async fn load(command: &[String], launch: &Launch, cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Agent, String> {
     if !abilities(command).replays {
-        return start(command, cwd, resume, events).await;
+        return start(command, launch, cwd, resume, events).await;
     }
-    acp::load(command, cwd, resume, events).await.map(Agent::Acp)
+    acp::load(command, launch, cwd, resume, events).await.map(Agent::Acp)
 }
 
 /// The models `command` offers in `cwd`: it starts on a new session, lists its pickers, and closes.
-pub async fn models(command: &[String], cwd: &str) -> Result<Vec<Choice>, String> {
+pub async fn models(command: &[String], launch: &Launch, cwd: &str) -> Result<Vec<Choice>, String> {
     let (events, received) = async_channel::unbounded();
     // Each adapter sends its pickers before its start returns; dropping the agent closes it.
-    drop(start(command, cwd, "", events).await?);
+    drop(start(command, launch, cwd, "", events).await?);
     let options = std::iter::from_fn(|| received.try_recv().ok()).find_map(|event| if let Event::Config { options } = event { Some(options) } else { None });
     Ok(options.into_iter().flatten().filter(|option| option.category == "model").flat_map(|option| option.choices).collect())
 }
@@ -204,6 +321,18 @@ pub fn speaks_codex(command: &[String]) -> bool {
 pub(crate) mod tests {
     use super::*;
 
+    #[test]
+    fn keychain_and_1password_references_become_their_secrets_and_a_failed_read_names_only_the_variable() {
+        let env = [("PLAIN", "value"), ("TOKEN", "keychain:ade-token"), ("KEY", "op://Work/api/key")].map(|(key, value)| (key.to_string(), value.to_string()));
+        let run = |program: &str, args: &[&str]| Ok(format!("{program} {}", args.join(" ")));
+        let read = read_secrets(&env, run).unwrap();
+        assert_eq!(read[0].1, "value");
+        assert_eq!(read[1].1, "security find-generic-password -s ade-token -w");
+        assert_eq!(read[2].1, "op read --no-newline op://Work/api/key");
+        let error = read_secrets(&env, |_, _| Err("exit status: 1".into())).unwrap_err();
+        assert_eq!(error, "Cannot read the secret for TOKEN: exit status: 1");
+    }
+
     /// A shell named `name` that writes its pid to `pid`, runs `script`, and then sleeps whatever its input does.
     fn fake_agent(pid: &std::path::Path, name: &str, script: &str) -> Vec<String> {
         let script = format!(r#"echo $$ > "$1"; {script} exec sleep 60"#);
@@ -266,7 +395,7 @@ pub(crate) mod tests {
             let pid = std::env::temp_dir().join(format!("ade-agent-failed-{name}-{}", std::process::id()));
             let (events, _) = async_channel::unbounded();
             let refuse = r#"read line; echo '{"id":1,"error":{"code":-1,"message":"no"}}';"#;
-            let started = block_on(start(&fake_agent(&pid, name, refuse), ".", "", events));
+            let started = block_on(start(&fake_agent(&pid, name, refuse), &Launch::default(), ".", "", events));
             assert!(started.is_err(), "{name}");
             assert!(ends(&pid), "{name} still runs");
             let _ = std::fs::remove_file(&pid);
@@ -286,6 +415,48 @@ pub(crate) mod tests {
         assert_eq!(abilities("terminal /usr/local/bin/claude"), (true, false, false, Some("claude-agent-acp".into())));
         assert_eq!(abilities("terminal codex"), (true, false, false, None));
         assert_eq!((name(&command("/opt/bin/codex app-server")), name(&[])), ("codex", "agent"));
+    }
+
+    #[test]
+    fn a_path_with_two_agent_programs_lists_their_agents_installed_and_the_rest_with_an_install_command() {
+        let bin = std::env::temp_dir().join(format!("ade-m12-path-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&bin);
+        std::fs::create_dir_all(&bin).unwrap();
+        for program in ["codex", "claude-agent-acp"] {
+            std::fs::write(bin.join(program), "#!/bin/sh\n").unwrap();
+        }
+        let detected = detect(bin.as_os_str());
+        let installed: Vec<&str> = detected.iter().filter(|(_, installed)| *installed).map(|(known, _)| known.name).collect();
+        assert_eq!(installed, ["Codex", "Claude Code", "Codex in a terminal"]);
+        assert!(detected.iter().filter(|(_, installed)| !installed).all(|(known, _)| !known.install.is_empty()));
+        assert_eq!(detected.len(), KNOWN.len());
+        let _ = std::fs::remove_dir_all(&bin);
+    }
+
+    #[test]
+    fn an_agent_started_from_its_settings_gets_their_command_arguments_and_variables() {
+        let out = std::env::temp_dir().join(format!("ade-m12-launch-{}", std::process::id()));
+        let _ = std::fs::remove_file(&out);
+        let record = format!(r#"printf '%s\n' "$@" "$ADE_AGENT_ONLY" "$ADE_EVERY_AGENT" > {}.tmp; mv {0}.tmp {0}"#, out.display());
+        let mut settings = Settings::default();
+        settings.env.insert("ADE_EVERY_AGENT".into(), "from-settings".into());
+        let own = crate::store::AgentSettings {
+            command: vec!["sh".into(), "-c".into(), record, "sh".into()],
+            args: vec!["--model".into(), "fast one".into()],
+            env: [("ADE_AGENT_ONLY".to_string(), "from-agent".to_string())].into(),
+            ..Default::default()
+        };
+        settings.agents.insert("agent".into(), own);
+        let (command, launch) = super::launch(&settings, &["agent".into(), "acp".into()], None, Path::new("/nowhere"));
+        let (events, _) = async_channel::unbounded();
+        // The script exits at once, so the start fails; what it recorded is the check.
+        let _ = block_on(start(&command, &launch, ".", "", events));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !out.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "--model\nfast one\nfrom-agent\nfrom-settings\n");
+        let _ = std::fs::remove_file(&out);
     }
 
     #[test]

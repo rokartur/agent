@@ -3,7 +3,6 @@
 //! Not handled yet, each with its milestone or the reason it can wait:
 //! - `authMethods` and the client's `auth.terminal`: a terminal login needs the terminal of M4.
 //! - The `-32000` auth-required error: shown as its message, which names the login; a login button waits for M4.
-//! - `mcpServers`: sent empty until the MCP settings of M12.
 //! - `$/cancel_request`: ADE has no way to cancel a starting session; closing stdin ends it.
 //! - `additionalDirectories`: a session is one worktree; no milestone adds a second directory.
 //! - `terminal/*` and terminal tool content: M4.
@@ -19,8 +18,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::rpc::{self, METHOD_NOT_FOUND, Rpc};
-use super::text;
-use crate::event::{Choice, Command, ConfigOption, Event, PermissionOption, PlanEntry, SUBAGENT, Tokens};
+use super::{Launch, text};
+use crate::event::{Choice, Command, ConfigOption, Event, Limit, Limits, PermissionOption, PlanEntry, SUBAGENT, Tokens};
 
 const PROTOCOL_VERSION: u64 = 1;
 const INVALID_PARAMS: i64 = -32602;
@@ -35,19 +34,19 @@ pub struct Acp {
 }
 
 /// Starts the agent, opens a new session or resumes `resume`, and sends every event the agent reports to `events`.
-pub async fn start(command: &[String], cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Acp, String> {
+pub async fn start(command: &[String], launch: &Launch, cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Acp, String> {
     let method = if resume.is_empty() { "session/new" } else { "session/resume" };
-    open(command, cwd, method, resume, events).await
+    open(command, launch, cwd, method, resume, events).await
 }
 
 /// Starts the agent on its stored session `session`, whose history it replays as events before it answers.
-pub async fn load(command: &[String], cwd: &str, session: &str, events: async_channel::Sender<Event>) -> Result<Acp, String> {
-    open(command, cwd, "session/load", session, events).await
+pub async fn load(command: &[String], launch: &Launch, cwd: &str, session: &str, events: async_channel::Sender<Event>) -> Result<Acp, String> {
+    open(command, launch, cwd, "session/load", session, events).await
 }
 
 /// `method` is `session/new`, or `session/resume` or `session/load` of the agent's session `session`.
-async fn open(command: &[String], cwd: &str, method: &str, session: &str, events: async_channel::Sender<Event>) -> Result<Acp, String> {
-    let (rpc, stdout) = Rpc::spawn(command, cwd)?;
+async fn open(command: &[String], launch: &Launch, cwd: &str, method: &str, session: &str, events: async_channel::Sender<Event>) -> Result<Acp, String> {
+    let (rpc, stdout) = Rpc::spawn(command, cwd, &launch.env)?;
     let rpc = Arc::new(rpc);
     let reader = rpc.clone();
     let root = PathBuf::from(cwd);
@@ -63,11 +62,15 @@ async fn open(command: &[String], cwd: &str, method: &str, session: &str, events
             if crate::terminal::acp(&reader, &root.to_string_lossy(), message) {
                 return None;
             }
+            // Claude Code's bridge sends its rate limit with the context size, one update for two events.
+            if let Some(limits) = claude_limits(&message["params"]["update"]) {
+                let _ = sender.send_blocking(Event::Limits { limits });
+            }
             handle(&reader, &root, message)
         })
     });
 
-    let opened = initialize_and_open(&rpc, cwd, method, session, &events).await;
+    let opened = initialize_and_open(&rpc, cwd, method, session, &launch.mcp_servers, &events).await;
     replaying.store(false, Ordering::Relaxed);
     // An agent that ignores the closed stdin would outlive a start that failed.
     let (info, opened) = opened.inspect_err(|_| {
@@ -81,7 +84,7 @@ async fn open(command: &[String], cwd: &str, method: &str, session: &str, events
 }
 
 /// The initialize answer and the answer to `method`, which the agent must support.
-async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, events: &async_channel::Sender<Event>) -> Result<(Value, Value), String> {
+async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, mcp_servers: &[Value], events: &async_channel::Sender<Event>) -> Result<(Value, Value), String> {
     let capabilities = json!({"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": true, "elicitation": {"form": {}}, "session": {"notices": {}}});
     let initialize = json!({"protocolVersion": PROTOCOL_VERSION, "clientCapabilities": capabilities, "clientInfo": {"name": "ade", "version": env!("CARGO_PKG_VERSION")}});
     let info = rpc::result(rpc.request("initialize", initialize)).await?;
@@ -91,7 +94,10 @@ async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, 
     if !supports(&info["agentCapabilities"], method) {
         return Err(format!("The agent does not offer {method}."));
     }
-    let mut params = json!({"cwd": cwd, "mcpServers": []});
+    // A stdio server every agent takes; http and sse only one whose `mcpCapabilities` name them.
+    let mcp = &info["agentCapabilities"]["mcpCapabilities"];
+    let servers: Vec<&Value> = mcp_servers.iter().filter(|server| server["type"].as_str().is_none_or(|kind| mcp[kind] == true)).collect();
+    let mut params = json!({"cwd": cwd, "mcpServers": servers});
     if method != "session/new" {
         params["sessionId"] = session.into();
     }
@@ -269,6 +275,20 @@ pub fn event(update: &Value) -> Option<Event> {
     })
 }
 
+/// `_claude/rateLimit` in a `usage_update`: one window per entry of `unifiedWindows`, `seven_day` as `7d`.
+fn claude_limits(update: &Value) -> Option<Limits> {
+    let limit = update["_meta"].get("_claude/rateLimit").filter(|_| update["sessionUpdate"] == "usage_update")?;
+    let windows = limit["unifiedWindows"].as_object().into_iter().flatten().map(|(name, window)| {
+        let label = match name.as_str() {
+            "five_hour" => "5h".to_string(),
+            "seven_day" => "7d".to_string(),
+            other => other.replace("seven_day", "7d").replace('_', " "),
+        };
+        Limit { window: label, used: window["utilization"].as_f64().unwrap_or_default() * 100., resets_at: window["resetsAt"].as_u64().unwrap_or_default() }
+    });
+    Some(Limits { windows: windows.collect(), credits: String::new(), reached: limit["status"] == "rejected" })
+}
+
 /// The pickers in a `session/new` answer or a config update: the select options, grouped ones flattened, and the
 /// modes as one more picker when no option already has the mode category.
 fn config_options(result: &Value) -> Vec<ConfigOption> {
@@ -347,7 +367,7 @@ mod tests {
     const TRANSCRIPT: &str = include_str!("../../tests/acp-transcript.jsonl");
 
     fn events(transcript: &str) -> Vec<Event> {
-        let (rpc, _) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let (rpc, _) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
         let root = std::env::current_dir().unwrap();
         let events = transcript.lines().filter_map(|line| rpc.route(serde_json::from_str(line).unwrap())).filter_map(|message| handle(&rpc, &root, &message)).collect();
         rpc.kill();
@@ -389,7 +409,7 @@ mod tests {
         let answer = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":2}}"#;
         let script = format!("echo $$ > {}; read line; echo '{answer}'; exec sleep 30", pid_file.display());
         let (events, _received) = async_channel::unbounded();
-        let error = block_on(start(&["sh".into(), "-c".into(), script], ".", "", events)).err().unwrap();
+        let error = block_on(start(&["sh".into(), "-c".into(), script], &Launch::default(), ".", "", events)).err().unwrap();
         assert!(error.contains("version 2"), "{error}");
         let pid: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
         std::fs::remove_file(&pid_file).unwrap();
@@ -421,7 +441,7 @@ mod tests {
     fn a_loaded_session_replays_its_history_before_it_starts() {
         let (events, received) = async_channel::unbounded();
         let cwd = std::env::temp_dir().to_string_lossy().into_owned();
-        let acp = block_on(load(&crate::fake::command(), &cwd, "s1", events)).unwrap();
+        let acp = block_on(load(&crate::fake::command(), &Launch::default(), &cwd, "s1", events)).unwrap();
         acp.close();
         let got: Vec<Event> = std::iter::from_fn(|| received.try_recv().ok()).take(3).collect();
         assert_eq!(got[..2], [Event::Replay, Event::User { text: "hello".into(), attachments: Vec::new() }]);
@@ -432,7 +452,7 @@ mod tests {
     fn a_prompt_the_agent_echoes_in_a_live_turn_is_not_a_second_user_event() {
         let (events, received) = async_channel::unbounded();
         let cwd = std::env::temp_dir().to_string_lossy().into_owned();
-        let acp = block_on(start(&crate::fake::command(), &cwd, "", events)).unwrap();
+        let acp = block_on(start(&crate::fake::command(), &Launch::default(), &cwd, "", events)).unwrap();
         block_on(acp.prompt(vec![json!({"type": "text", "text": "hi"})])).unwrap();
         acp.close();
         let got: Vec<Event> = std::iter::from_fn(|| received.try_recv().ok()).collect();
@@ -442,7 +462,7 @@ mod tests {
 
     #[test]
     fn close_sends_session_close_and_stops_an_agent_that_never_answers() {
-        let (rpc, stdout) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let (rpc, stdout) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
         let acp = Acp { rpc: Arc::new(rpc), session: "s1".into(), capabilities: json!({"sessionCapabilities": {"close": {}}}) };
         acp.close();
         assert!(acp.rpc.killed(), "the exit is not reported as a crash");
@@ -455,7 +475,7 @@ mod tests {
 
     #[test]
     fn close_without_the_capability_sends_nothing_and_stops_the_agent_at_once() {
-        let (rpc, stdout) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let (rpc, stdout) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
         let acp = Acp { rpc: Arc::new(rpc), session: "s1".into(), capabilities: json!({}) };
         let started = Instant::now();
         acp.close().join().unwrap();
@@ -478,6 +498,15 @@ mod tests {
     fn the_claude_bridge_transcript_becomes_the_expected_events() {
         let expected: Vec<Event> = include_str!("../../tests/claude-acp-events.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         assert_eq!(events(include_str!("../../tests/claude-acp-transcript.jsonl")), expected);
+    }
+
+    #[test]
+    fn the_claude_bridge_rate_limit_becomes_the_limits() {
+        let transcript = include_str!("../../tests/claude-acp-transcript.jsonl");
+        let messages: Vec<Value> = transcript.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let limits = messages.iter().find_map(|message| claude_limits(&message["params"]["update"])).expect("the bridge sends its rate limit");
+        assert_eq!(limits.windows, [Limit { window: "7d".into(), used: 0.13 * 100., resets_at: 1797033600 }]);
+        assert!(!limits.reached);
     }
 
     #[test]

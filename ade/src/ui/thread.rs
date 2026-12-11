@@ -471,7 +471,7 @@ impl ThreadView {
                 }
                 self.remeasure(ix, cx);
             }
-            Event::Commands { .. } | Event::Title { .. } | Event::Started { .. } | Event::Wrote { .. } => {}
+            Event::Commands { .. } | Event::Limits { .. } | Event::Title { .. } | Event::Started { .. } | Event::Wrote { .. } => {}
         }
     }
 

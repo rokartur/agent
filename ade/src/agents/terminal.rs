@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use super::Launch;
 use crate::event::{Event, Tokens};
 use crate::terminal::{self, Terminal};
 
@@ -16,19 +17,20 @@ pub struct Tui {
 
 /// Starts `command` in a terminal named `agent`, so its scrollback comes back when the session's agent starts again.
 /// Claude Code gets the agent session id `resume`, or a new one, so a restart and the chat adapter resume it.
-pub fn start(command: &[String], cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Tui, String> {
+pub fn start(command: &[String], launch: &Launch, cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Tui, String> {
     let Some(program) = command.first() else {
         return Err("The terminal agent command is empty.".into());
     };
+    let env = super::secrets(&launch.env)?;
     if !is_claude(program) {
-        return Ok(Tui { terminal: terminal::spawn(cwd, "agent", Some(command), &[], true)? });
+        return Ok(Tui { terminal: terminal::spawn(cwd, "agent", Some(command), &env, true)? });
     }
     let session = if resume.is_empty() { new_uuid() } else { resume.to_string() };
     // `--resume` refuses an id Claude Code has no transcript for: one whose TUI exited before its first prompt.
-    let resumed = claude_transcript(&session).is_some_and(|transcript| transcript.is_file());
+    let resumed = claude_transcript(launch.var("CLAUDE_CONFIG_DIR"), &session).is_some_and(|transcript| transcript.is_file());
     let mut argv = command.to_vec();
     argv.extend([if resumed { "--resume" } else { "--session-id" }.to_string(), session.clone()]);
-    let tui = Tui { terminal: terminal::spawn(cwd, "agent", Some(&argv), &[], true)? };
+    let tui = Tui { terminal: terminal::spawn(cwd, "agent", Some(&argv), &env, true)? };
     let _ = events.try_send(Event::Started { agent_session: session, resumed, version: String::new() });
     Ok(tui)
 }
@@ -42,9 +44,10 @@ fn is_claude(program: &str) -> bool {
     Path::new(program).file_name().is_some_and(|name| name == "claude")
 }
 
-/// Where Claude Code keeps the transcript of session `id`, under any project folder.
-fn claude_transcript(id: &str) -> Option<PathBuf> {
-    let config = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".claude")))?;
+/// Where Claude Code keeps the transcript of session `id`, under any project folder of its config directory `config`,
+/// or of the app's own.
+fn claude_transcript(config: Option<&str>, id: &str) -> Option<PathBuf> {
+    let config = config.map(PathBuf::from).or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)).or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".claude")))?;
     let file = format!("{id}.jsonl");
     std::fs::read_dir(config.join("projects")).ok()?.flatten().map(|project| project.path().join(&file)).find(|path| path.is_file())
 }

@@ -94,6 +94,8 @@ actions!(
         ShowPullRequests,
         ShowIssues,
         ShowSchedules,
+        ShowUsage,
+        ShowHistory,
         PopOutTab,
         ShowFiles,
         SideChat,
@@ -153,6 +155,8 @@ struct Ade {
     forge: Option<(Entity<ui::forge::ForgePage>, Subscription)>,
     /// The schedules page, shown in place of the thread while open.
     schedules: Option<(Entity<ui::schedules::SchedulesPage>, Subscription)>,
+    usage: Option<(Entity<ui::usage::UsagePage>, Subscription)>,
+    history: Option<(Entity<ui::history::HistoryPage>, Subscription)>,
     terminals: Entity<Terminals>,
     /// The open palette and the focus it gives back when closed with nothing else focused.
     palette: Option<(Entity<Palette>, Option<FocusHandle>, Subscription)>,
@@ -292,6 +296,8 @@ impl Ade {
             activity: None,
             forge: None,
             schedules: None,
+            usage: None,
+            history: None,
             palette: None,
 
             terminals,
@@ -346,7 +352,7 @@ impl Ade {
     /// A notification's click: the notification kept only the session id, so this shows that session wherever it is now.
     fn jump_to(&mut self, id: &str, window: &mut Window, cx: &mut Context<Ade>) {
         window.activate_window();
-        (self.projects, self.activity, self.forge, self.schedules) = (None, None, None, None);
+        (self.projects, self.activity, self.forge, self.schedules, self.usage, self.history) = (None, None, None, None, None, None);
         self.open_id(id, window, cx);
         cx.notify();
     }
@@ -427,15 +433,15 @@ impl Ade {
 
     /// A fork that starts from a summary of `turns` turns of `source`, which a side turn of its agent writes.
     fn fork_with_summary(&mut self, source: &Entity<Session>, turns: usize, window: &mut Window, cx: &mut Context<Ade>) {
-        let (command, cwd, id, title, history) = {
+        let (agent, cwd, id, title, history) = {
             let session = source.read(cx);
             let events = session.fork_events(turns);
-            (session::command_of(&session.meta), session.meta.cwd.clone(), session.meta.id.clone(), ui::sidebar::title(&session.meta), event::history(&events, 64_000))
+            (session.launch(), session.meta.cwd.clone(), session.meta.id.clone(), ui::sidebar::title(&session.meta), event::history(&events, 64_000))
         };
         let source = source.clone();
         let ask = format!("Summarize this conversation for another agent that continues it: the task, what was decided and done, and what is left. Reply with the summary only.\n\n{history}");
         cx.spawn_in(window, async move |this, cx| {
-            let summary = session::side_turn(&command, &cwd, ask, cx.background_executor().timer(session::SIDE_TURN_LIMIT)).await;
+            let summary = session::side_turn(&agent, &cwd, ask, cx.background_executor().timer(session::SIDE_TURN_LIMIT)).await;
             let _ = this.update_in(cx, |this, window, cx| match summary {
                 Ok(text) => drop(this.fork_with(&source, vec![Event::Report { session: id, title: format!("summary of {title}"), text: text.trim().to_string() }], false, None, window, cx)),
                 Err(error) => window.push_notification(Notification::error(format!("No summary for the fork: {error}")), cx),
@@ -1138,6 +1144,7 @@ impl Ade {
                 this.settings_page = None;
                 cx.notify();
             }
+            SettingsEvent::Run { name, command, env } => this.terminals.update(cx, |terminals, cx| terminals.run(name, command.clone(), env, window, cx)),
         });
         self.close_pages();
         self.settings_page = Some((page, events));
@@ -1181,12 +1188,45 @@ impl Ade {
     }
 
     fn close_pages(&mut self) {
-        (self.projects, self.settings_page, self.activity, self.forge, self.schedules) = (None, None, None, None, None);
+        (self.projects, self.settings_page, self.activity, self.forge, self.schedules, self.usage, self.history) = (None, None, None, None, None, None, None);
     }
 
     /// A page shows in place of the thread.
     fn page_open(&self) -> bool {
-        self.projects.is_some() || self.settings_page.is_some() || self.activity.is_some() || self.forge.is_some() || self.schedules.is_some()
+        self.projects.is_some() || self.settings_page.is_some() || self.activity.is_some() || self.forge.is_some() || self.schedules.is_some() || self.usage.is_some() || self.history.is_some()
+    }
+
+    /// Shows the provider history page in place of the thread.
+    fn open_history(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        let page = cx.new(|cx| ui::history::HistoryPage::new(self.store.clone(), window, cx));
+        let events = cx.subscribe_in(&page, window, |this, _, event: &ui::history::HistoryEvent, window, cx| match event {
+            ui::history::HistoryEvent::Open(id) => {
+                this.jump_to(id, window, cx);
+                this.sidebar.update(cx, |_, cx| cx.notify());
+            }
+            ui::history::HistoryEvent::Close => {
+                this.history = None;
+                cx.notify();
+            }
+        });
+        self.close_pages();
+        self.history = Some((page, events));
+        cx.notify();
+    }
+
+    /// Shows the usage page in place of the thread.
+    fn open_usage(&mut self, window: &mut Window, cx: &mut Context<Ade>) {
+        let page = cx.new(|cx| ui::usage::UsagePage::new(self.store.clone(), cx));
+        let events = cx.subscribe_in(&page, window, |this, _, event: &ui::usage::UsageEvent, window, cx| match event {
+            ui::usage::UsageEvent::Open(id) => this.jump_to(id, window, cx),
+            ui::usage::UsageEvent::Close => {
+                this.usage = None;
+                cx.notify();
+            }
+        });
+        self.close_pages();
+        self.usage = Some((page, events));
+        cx.notify();
     }
 
     /// Shows the pull requests, or the issues, of the shown session's repository in place of the thread.
@@ -1688,6 +1728,10 @@ impl Ade {
             v_flex().size_full().child(page.clone())
         } else if let Some((page, _)) = &self.schedules {
             v_flex().size_full().child(page.clone())
+        } else if let Some((page, _)) = &self.usage {
+            v_flex().size_full().child(page.clone())
+        } else if let Some((page, _)) = &self.history {
+            v_flex().size_full().child(page.clone())
         } else if self.fresh {
             let no_project = self.project == ui::projects::NO_PROJECT;
             let heading = if no_project { "What should we work on?".to_string() } else { format!("What should we build in {}?", self.project) };
@@ -1880,6 +1924,7 @@ impl Ade {
                     .on_click(cx.listener(|this, _, window, cx| this.open_forge(ui::forge::Kind::PullRequests, window, cx))),
             )
             .child(arc::icon_button("schedules", Variant::Ghost, IconName::Calendar, "Schedules").on_click(cx.listener(|this, _, window, cx| this.open_schedules(window, cx))))
+            .child(arc::icon_button("usage", Variant::Ghost, IconName::ChartPie, "Usage").on_click(cx.listener(|this, _, window, cx| this.open_usage(window, cx))))
             .child(self.bell(cx))
             .child(div().flex_1())
             .child(awake_button)
@@ -2033,6 +2078,8 @@ impl Render for Ade {
             .on_action(cx.listener(|this, _: &ShowPullRequests, window, cx| this.open_forge(ui::forge::Kind::PullRequests, window, cx)))
             .on_action(cx.listener(|this, _: &ShowIssues, window, cx| this.open_forge(ui::forge::Kind::Issues, window, cx)))
             .on_action(cx.listener(|this, _: &ShowSchedules, window, cx| this.open_schedules(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowUsage, window, cx| this.open_usage(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowHistory, window, cx| this.open_history(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &FocusNextPane, window, cx| this.focus_pane(1, window, cx)))
             .on_action(cx.listener(|this, _: &FocusPreviousPane, window, cx| this.focus_pane(-1, window, cx)))
@@ -2357,13 +2404,14 @@ fn main() {
             std::process::exit(2);
         }
     };
-    // Finder, the Dock and `open` start an app in / with launchd's PATH, which lacks where agent CLIs install.
+    // Finder, the Dock and `open` start an app in / with launchd's environment, which lacks the login shell's: the PATH
+    // where agent CLIs install, and the variables agents, git and gh read. Children inherit what is set here.
     let from_finder = dir.is_none() && cwd == "/" && bench.is_none();
     if from_finder {
         cwd = home.to_string_lossy().into_owned();
-        if let Some(path) = login_path(&std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())) {
+        for (key, value) in login_env(&std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())).unwrap_or_default() {
             // Safe: no other thread reads the environment; the shell's has sent its output and only exits.
-            unsafe { std::env::set_var("PATH", path) };
+            unsafe { std::env::set_var(key, value) };
         }
     }
     // Benches run on a store of their own, so they neither read the user's sessions nor start an agent.
@@ -2445,7 +2493,7 @@ fn main() {
             ade.update(cx, |ade, cx| {
                 ade.resume(cut_off, cx);
                 if first_run {
-                    let agents = agents::on_path().into_iter().map(|(name, command)| (name, command.iter().map(|arg| arg.to_string()).collect())).collect();
+                    let agents = agents::on_path().into_iter().map(|known| (known.name, known.command_line())).collect();
                     ade.show_welcome(agents, cx);
                 }
                 if let Some(app) = update::bundle().filter(|_| bench.is_none()) {
@@ -2481,16 +2529,19 @@ fn main() {
     });
 }
 
-/// The PATH an interactive login `shell` sets up, where installers put agent CLIs; `None` when it fails or takes over 5 s.
-fn login_path(shell: &str) -> Option<String> {
+/// The variables an interactive login `shell` sets up, read once: the PATH where installers put agent CLIs, and what
+/// the user's profile exports. `None` when it fails or takes over 5 s.
+fn login_env(shell: &str) -> Option<Vec<(String, String)>> {
     let mut command = std::process::Command::new(shell);
-    command.args(["-l", "-i", "-c", "printf '\nADE_PATH=%s' \"$PATH\""]).stdin(std::process::Stdio::null());
+    command.args(["-l", "-i", "-c", "printf '\nADE_ENV='; env -0"]).stdin(std::process::Stdio::null());
     let (sent, received) = std::sync::mpsc::channel();
     std::thread::spawn(move || sent.send(command.output()));
     let output = received.recv_timeout(Duration::from_secs(5)).ok()?.ok()?;
-    // An interactive shell's startup files may print first; the path is what follows the last marker.
-    let path = String::from_utf8_lossy(&output.stdout).rsplit_once("\nADE_PATH=")?.1.to_string();
-    (!path.is_empty()).then_some(path)
+    // An interactive shell's startup files may print first; the variables are what follows the last marker.
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let (_, env) = stdout.rsplit_once("\nADE_ENV=")?;
+    let shell_own = ["PWD", "OLDPWD", "SHLVL", "_"];
+    Some(env.split('\0').filter_map(|entry| entry.split_once('=')).filter(|(key, _)| !key.is_empty() && !shell_own.contains(key)).map(|(key, value)| (key.to_string(), value.to_string())).collect())
 }
 
 /// A fresh store; the frame bench's holds one session of `BENCH_ROWS` messages, the stream bench's `BENCH_STREAMS`
@@ -3545,9 +3596,17 @@ mod tests {
     }
 
     #[test]
-    fn the_login_shell_path_is_what_follows_the_marker() {
-        let path = super::login_path("/bin/sh").unwrap();
-        assert!(path.split(':').any(|dir| dir == "/usr/bin"), "{path}");
+    fn the_login_shell_environment_is_what_follows_the_marker() {
+        let shell = std::env::temp_dir().join(format!("ade-m12-login-shell-{}", std::process::id()));
+        // A shell whose startup files print noise and export a variable, as a user's .zprofile may.
+        std::fs::write(&shell, "#!/bin/sh\necho 'Welcome back'\nexport ADE_LOGIN_ONLY=from-profile\nshift 3\nexec /bin/sh -c \"$@\"\n").unwrap();
+        std::process::Command::new("chmod").args(["+x"]).arg(&shell).status().unwrap();
+        let env = super::login_env(&shell.to_string_lossy()).unwrap();
+        let _ = std::fs::remove_file(&shell);
+        let var = |name: &str| env.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
+        assert_eq!(var("ADE_LOGIN_ONLY"), Some("from-profile"));
+        assert!(var("PATH").is_some_and(|path| path.split(':').any(|dir| dir == "/usr/bin")), "{env:?}");
+        assert_eq!(var("SHLVL"), None);
     }
 
     #[cfg(target_os = "macos")]

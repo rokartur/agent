@@ -3,6 +3,8 @@
 //! until it is cancelled. `session/resume` keeps the session id it was given; `session/load` replays one prompt, `hello`.
 //! Each prompt is echoed back as a `user_message_chunk`, as some agents do. `ADE_FAKE_MODELS`, a comma list, gives it a
 //! model picker on the first of them. `ADE_FAKE_SWITCHES=1` adds Claude Code's fast mode and ultracode switches, both off.
+//! `ADE_FAKE_DUMP`, a directory, gets `<pid>.json` with the agent's environment and the method and params of its
+//! `session/new`, `session/resume` or `session/load`.
 
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,13 +47,21 @@ pub fn run() {
         let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
         let id = message["id"].clone();
         let params = &message["params"];
-        let result = match message["method"].as_str().unwrap_or_default() {
+        let method = message["method"].as_str().unwrap_or_default();
+        // Tests read what a fake agent was started with and asked for: `<pid>.json` in `ADE_FAKE_DUMP`.
+        if let Some(dir) = std::env::var_os("ADE_FAKE_DUMP").filter(|_| ["session/new", "session/resume", "session/load"].contains(&method)) {
+            let env: serde_json::Map<String, Value> = std::env::vars().map(|(key, value)| (key, Value::String(value))).collect();
+            let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{}.json", std::process::id())), json!({"env": env, "method": method, "params": params}).to_string());
+        }
+        let result = match method {
             "initialize" => json!({
                 "protocolVersion": 1,
                 "agentCapabilities": {"loadSession": true, "sessionCapabilities": {"resume": {}, "close": {}}},
                 "agentInfo": {"name": "fake", "version": "0.0.0"},
             }),
-            "session/new" => json!({"sessionId": format!("fake-{}", std::process::id()), "configOptions": pickers(&current)}),
+            "session/new" => {
+                json!({"sessionId": format!("fake-{}", std::process::id()), "configOptions": pickers(&current)})
+            }
             "session/set_config_option" => {
                 if let Some((_, value)) = current.iter_mut().find(|(id, _)| params["configId"] == id.as_str()) {
                     *value = params["value"].as_str().unwrap_or_default().to_string();

@@ -23,14 +23,17 @@ pub struct Rpc {
 }
 
 impl Rpc {
-    /// Starts `command` in `cwd`; the caller reads the returned stdout and passes each message to `route`.
-    pub fn spawn(command: &[String], cwd: &str) -> Result<(Rpc, ChildStdout), String> {
+    /// Starts `command` in `cwd` with `env` over the app's environment; the caller reads the returned stdout and
+    /// passes each message to `route`.
+    pub fn spawn(command: &[String], cwd: &str, env: &[(String, String)]) -> Result<(Rpc, ChildStdout), String> {
         let (program, args) = command.split_first().ok_or("The agent command is empty.")?;
+        let env = super::secrets(env)?;
         let mut command_line = Command::new(program);
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command_line, 0);
         let mut child = command_line
             .args(args)
+            .envs(env)
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

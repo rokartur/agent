@@ -28,7 +28,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
-use crate::event::{Choice, ConfigOption, Event, Tokens};
+use crate::event::{Choice, ConfigOption, Event, Limits, Tokens};
 use crate::session::{Queued, Session, default_command, image_mime};
 use crate::store::SessionMeta;
 use crate::ui::arc::{self, CONTROL, CONTROL_SMALL, MENU_ROW, TEXT, Tone, Variant};
@@ -56,6 +56,15 @@ const AGENT_MARKS: [(&str, &str); 8] = [
     ("Claude Code in a terminal", "brands/claude.svg"),
     ("Codex in a terminal", "brands/openai.svg"),
 ];
+
+/// When a limit resets, in local time: the time of day within a day, else the month and day.
+fn resets(at: u64) -> String {
+    if at.saturating_sub(crate::store::now_ms() / 1000) < 86_400 {
+        let local = crate::wake::local(at);
+        return format!("at {:02}:{:02}", local.hour, local.minute);
+    }
+    format!("on {}", crate::wake::date(at))
+}
 
 /// Provider marks for model names: the first word found in a model's name or id picks its mark.
 const MODEL_MARKS: [(&[&str], &str); 8] = [
@@ -115,6 +124,8 @@ struct Drawn {
     needs_you: Option<Event>,
     archived: bool,
     stash: Vec<String>,
+    limits: Option<Limits>,
+    account: String,
 }
 
 impl Drawn {
@@ -130,6 +141,8 @@ impl Drawn {
             needs_you,
             archived: session.meta.archived,
             stash: session.meta.stash.clone(),
+            limits: session.limits.clone(),
+            account: session.meta.account.clone(),
         }
     }
 }
@@ -238,7 +251,7 @@ impl Composer {
         let draft = session.read(cx).meta.draft.clone();
         let enter_sends = session.read(cx).enter_sends();
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 12).submit_on_enter(enter_sends).placeholder("Ask anything. @ files, $ skills, / commands").default_value(draft));
-        let harnesses = crate::agents::on_path().into_iter().map(|(name, command)| Harness { name, mark: agent_mark(name), command: command.iter().map(|arg| arg.to_string()).collect() }).collect();
+        let harnesses = crate::agents::on_path().into_iter().map(|known| Harness { name: known.name, mark: agent_mark(known.name), command: known.command_line() }).collect();
         let speech = cx.new(SpeechState::new);
         let store = session.read(cx).store();
         let models = cx.new(|cx| ModelPicker::new(harnesses, store, window, cx));
@@ -781,6 +794,9 @@ impl Composer {
         if starting {
             banners.push(arc::Alert::new("starting", Tone::Neutral, "Starting the agent").icon(Spinner::new()).into_any_element());
         }
+        if let Some(limits) = self.drawn.limits.as_ref().filter(|limits| limits.reached) {
+            banners.push(self.render_limit_reached(limits, cx));
+        }
         if let Some((running, Some(installed))) = &self.versions
             && newer(installed, running)
             && !working
@@ -790,6 +806,77 @@ impl Composer {
             banners.push(arc::Alert::new("agent-update", Tone::Info, text).icon(Icon::new(IconName::RefreshCw).size_4()).action(restart).into_any_element());
         }
         banners
+    }
+
+    /// A usage limit is reached: the window and when it resets, then switch to another account of the agent, or to
+    /// another model in the model menu.
+    fn render_limit_reached(&self, limits: &Limits, cx: &mut Context<Composer>) -> AnyElement {
+        let text = match limits.tightest().filter(|limit| limit.resets_at > 0) {
+            Some(limit) => format!("The {} usage limit is reached; it resets {}.", limit.window, resets(limit.resets_at)),
+            None => "A usage limit is reached.".to_string(),
+        };
+        let other = self.session.read(cx).agent_settings().accounts.into_iter().chain([String::new()]).find(|account| *account != self.drawn.account);
+        let switch_account = other.map(|account| {
+            let shown = if account.is_empty() { "the default account".to_string() } else { account.clone() };
+            arc::button("switch-account", Variant::Secondary, format!("Switch to {shown}")).on_click(cx.listener(move |this, _, _, cx| {
+                this.session.update(cx, |session, cx| session.switch_account(account.clone(), cx));
+            }))
+        });
+        let switch_model = arc::button("switch-model", Variant::Secondary, "Switch model").on_click(cx.listener(|this, _, window, cx| this.models.update(cx, |models, cx| models.show(window, cx))));
+        arc::Alert::new("limit-reached", Tone::Warning, text).action(h_flex().gap_1().children(switch_account).child(switch_model)).into_any_element()
+    }
+
+    /// The usage limits next to the context meter: the window nearest its limit, and in its popover every window, the
+    /// credits, and the agent's accounts to switch to.
+    fn render_limits(&self, cx: &mut Context<Composer>) -> Option<AnyElement> {
+        let limits = self.drawn.limits.clone();
+        let account = self.drawn.account.clone();
+        if limits.is_none() && account.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        let tightest = limits.as_ref().and_then(|limits| limits.tightest().cloned());
+        let (label, spoken) = match &tightest {
+            Some(limit) => {
+                let reset = if limit.resets_at > 0 { format!(", resets {}", resets(limit.resets_at)) } else { String::new() };
+                (format!("{:.0}% of {}", limit.used, limit.window), format!("{:.0}% of the {} limit used{reset}", limit.used, limit.window))
+            }
+            None => (account.clone(), format!("Account {account}")),
+        };
+        let trigger = Button::new("limits")
+            .ghost()
+            .h(CONTROL)
+            .accessibility_label(spoken)
+            .child(h_flex().gap_1().text_xs().text_color(theme.muted_foreground).children(tightest.map(|limit| ProgressCircle::new("limits-ring").value(limit.used as f32))).child(label));
+        let session = self.session.downgrade();
+        let popover = Popover::new("limits-details").anchor(Anchor::BottomRight).trigger(trigger).content(move |_, _, cx| {
+            let muted = cx.theme().muted_foreground;
+            let line = |label: String, value: String| h_flex().gap_4().justify_between().child(div().text_color(muted).child(label)).child(value);
+            let mut body = v_flex().id("limits-details-body").test_support().w(px(260.)).gap_1().text_size(TEXT).child(div().font_semibold().child("Usage limits"));
+            for limit in limits.iter().flat_map(|limits| &limits.windows) {
+                let reset = if limit.resets_at > 0 { format!(", resets {}", resets(limit.resets_at)) } else { String::new() };
+                body = body.child(line(limit.window.clone(), format!("{:.0}%{reset}", limit.used)));
+            }
+            if let Some(credits) = limits.as_ref().map(|limits| limits.credits.clone()).filter(|credits| !credits.is_empty()) {
+                body = body.child(line("Credits".into(), credits));
+            }
+            let Some(session) = session.upgrade() else { return body };
+            let own = session.read(cx).agent_settings();
+            if own.accounts.is_empty() {
+                return body;
+            }
+            body = body.child(div().pt_2().font_semibold().child("Account"));
+            for (at, name) in std::iter::once(String::new()).chain(own.accounts).enumerate() {
+                let current = name == account;
+                let shown = if name.is_empty() { "Default".to_string() } else { name.clone() };
+                let session = session.clone();
+                body = body.child(arc::button(("limits-account", at), if current { Variant::Secondary } else { Variant::Ghost }, shown).on_click(move |_, _, cx| {
+                    session.update(cx, |session, cx| session.switch_account(name.clone(), cx));
+                }));
+            }
+            body
+        });
+        Some(popover.into_any_element())
     }
 
     /// The agent's TUI exited: Restart starts it again on its agent session, and Resume in chat moves that agent session to
@@ -960,6 +1047,7 @@ impl Render for Composer {
                 .into_any_element()
         };
         let send_menu = self.render_send_menu(working, cx);
+        let limits = self.render_limits(cx);
         let narrow = self.width.get() < px(NARROW);
         let pickers: Vec<(String, String, String, PickerState)> = self.pickers.iter().map(|(option, state)| (option.id.clone(), option.name.clone(), option.category.clone(), state.clone())).collect();
         let models = self.models.clone();
@@ -1019,6 +1107,7 @@ impl Render for Composer {
                 }))
                 .child(div().flex_1())
             })
+            .children(limits)
             .children(meter);
         let field = v_flex()
             .border_1()
@@ -1364,8 +1453,8 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_agent_picker_offers_codex_on_its_own_adapter() {
-        let (_, codex) = crate::agents::KNOWN.iter().find(|(name, _)| *name == "Codex").expect("Codex is offered");
-        assert!(crate::agents::speaks_codex(&codex.iter().map(|arg| arg.to_string()).collect::<Vec<_>>()));
+        let codex = crate::agents::KNOWN.iter().find(|known| known.name == "Codex").expect("Codex is offered");
+        assert!(crate::agents::speaks_codex(&codex.command_line()));
     }
 
     #[::core::prelude::v1::test]
@@ -1484,6 +1573,22 @@ pub(crate) mod gui_tests {
             window.click("context", cx);
             window.render_frame(cx);
             assert!(window.try_find("context-details-body").is_some());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_recorded_codex_rate_limit_shows_its_use_and_reset_by_the_context_meter(cx: &mut TestAppContext) {
+        let line = include_str!("../../tests/codex-limits-transcript.jsonl").lines().next().unwrap();
+        let update: serde_json::Value = serde_json::from_str(line.split_once(' ').unwrap().1).unwrap();
+        let limits = crate::agents::codex::limits(&update["params"]["rateLimits"]);
+        let (window, _, _) = open(cx, "limits", 900., vec![Event::Usage { used: 1000, size: 200_000, cost: None }, Event::Limits { limits }]);
+        cx.update_window(window, |_, window, cx| {
+            let spoken = format!("82% of the 30d limit used, resets {}", super::resets(1798876275));
+            assert_eq!(window.find("limits").label(), Some(spoken.as_str()));
+            window.click("limits", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("limits-details-body").is_some());
         })
         .unwrap();
     }

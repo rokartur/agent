@@ -586,15 +586,15 @@ impl DiffPane {
     /// Asks the session's agent in a side turn for a commit message of the worktree's changes.
     fn write_message(&mut self, window: &mut Window, cx: &mut Context<DiffPane>) {
         let Some(worktree) = self.worktree.clone() else { return };
-        let meta = &self.session.read(cx).meta;
-        let (command, cwd) = (crate::session::command_of(meta), meta.cwd.clone());
+        let session = self.session.read(cx);
+        let (agent, cwd) = (session.launch(), session.meta.cwd.clone());
         self.writing = true;
         let changes = cx.background_spawn(async move { review::summary(&worktree) });
         cx.spawn_in(window, async move |this, cx| {
             let reply = match changes.await {
                 Ok(changes) => {
                     let ask = format!("Reply with only a git commit message for these changes: a subject line of at most 72 characters, then a blank line and a short body if needed.\n\n{changes}");
-                    crate::session::side_turn(&command, &cwd, ask, cx.background_executor().timer(crate::session::SIDE_TURN_LIMIT)).await
+                    crate::session::side_turn(&agent, &cwd, ask, cx.background_executor().timer(crate::session::SIDE_TURN_LIMIT)).await
                 }
                 Err(error) => Err(error),
             };
@@ -618,8 +618,8 @@ impl DiffPane {
             return;
         }
         let Some(worktree) = self.worktree.clone() else { return };
-        let meta = &self.session.read(cx).meta;
-        let (command, cwd, gh) = (crate::session::command_of(meta), meta.cwd.clone(), self.gh.clone());
+        let session = self.session.read(cx);
+        let (agent, cwd, gh) = (session.launch(), session.meta.cwd.clone(), self.gh.clone());
         self.acting = true;
         let summary = cx.background_spawn({
             let worktree = worktree.clone();
@@ -632,7 +632,7 @@ impl DiffPane {
             let text = match summary.await {
                 Ok(summary) => {
                     let deadline = cx.background_executor().timer(crate::session::SIDE_TURN_LIMIT);
-                    crate::session::side_turn(&command, &cwd, ask(summary), deadline).await.and_then(|reply| workspace::pr_text(&reply))
+                    crate::session::side_turn(&agent, &cwd, ask(summary), deadline).await.and_then(|reply| workspace::pr_text(&reply))
                 }
                 Err(error) => Err(error),
             };

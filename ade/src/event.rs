@@ -110,6 +110,12 @@ pub enum Event {
         #[serde(default)]
         commands: Vec<Command>,
     },
+    /// The account's usage limits, where the protocol reports them: Codex's `account/rateLimits/updated`, Claude Code's
+    /// `_claude/rateLimit` in `usage_update`.
+    Limits {
+        #[serde(default)]
+        limits: Limits,
+    },
     /// The agent's pickers: its modes and its select config options, each as the full list.
     Config {
         #[serde(default)]
@@ -241,6 +247,47 @@ pub enum Event {
         #[serde(default)]
         tokens: Option<Tokens>,
     },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Limits {
+    #[serde(default)]
+    pub windows: Vec<Limit>,
+    /// The credit balance, as the agent words it; empty when it reports none.
+    #[serde(default)]
+    pub credits: String,
+    /// A limit is reached: turns fail until a window resets.
+    #[serde(default)]
+    pub reached: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Limit {
+    /// The window's length, as `5h` or `7d`.
+    #[serde(default)]
+    pub window: String,
+    /// Percent of the window's allowance used.
+    #[serde(default)]
+    pub used: f64,
+    /// When the window resets, in seconds since the Unix epoch; 0 when unknown.
+    #[serde(default)]
+    pub resets_at: u64,
+}
+
+impl Limits {
+    /// The window nearest its limit.
+    pub fn tightest(&self) -> Option<&Limit> {
+        self.windows.iter().max_by(|a, b| a.used.total_cmp(&b.used))
+    }
+}
+
+/// A window of `minutes` as its label: `5h`, `7d`, `45m`.
+pub fn window(minutes: u64) -> String {
+    match minutes {
+        minutes if minutes >= 1440 && minutes % 1440 == 0 => format!("{}d", minutes / 1440),
+        minutes if minutes >= 60 && minutes % 60 == 0 => format!("{}h", minutes / 60),
+        minutes => format!("{minutes}m"),
+    }
 }
 
 /// ACP's `usage` of a prompt answer.

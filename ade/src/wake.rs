@@ -320,25 +320,35 @@ fn number(text: &str) -> Result<u32, String> {
     text.parse().map_err(|_| format!("\"{text}\" is not a number"))
 }
 
-struct Local {
-    minute: u32,
-    hour: u32,
-    day: u32,
-    month: u32,
-    weekday: u32,
+pub struct Local {
+    pub minute: u32,
+    pub hour: u32,
+    pub day: u32,
+    pub month: u32,
+    pub weekday: u32,
+    /// Seconds east of UTC.
+    pub offset: i64,
 }
 
 #[cfg(unix)]
-fn local(seconds: u64) -> Local {
+pub fn local(seconds: u64) -> Local {
     let time = seconds as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe { libc::localtime_r(&time, &mut tm) };
-    Local { minute: tm.tm_min as u32, hour: tm.tm_hour as u32, day: tm.tm_mday as u32, month: tm.tm_mon as u32 + 1, weekday: tm.tm_wday as u32 }
+    Local { minute: tm.tm_min as u32, hour: tm.tm_hour as u32, day: tm.tm_mday as u32, month: tm.tm_mon as u32 + 1, weekday: tm.tm_wday as u32, offset: tm.tm_gmtoff as i64 }
+}
+
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// The local date of `seconds` since the Unix epoch, as `Jan 3`.
+pub fn date(seconds: u64) -> String {
+    let local = local(seconds);
+    format!("{} {}", MONTHS[local.month as usize - 1], local.day)
 }
 
 // shortcut: UTC off unix, where localtime_r is missing; use the system time zone once ADE ships on Windows.
 #[cfg(not(unix))]
-fn local(seconds: u64) -> Local {
+pub fn local(seconds: u64) -> Local {
     let days = seconds / 86_400;
     let (minute, hour) = ((seconds / 60 % 60) as u32, (seconds / 3600 % 24) as u32);
     // Howard Hinnant's civil_from_days.
@@ -350,7 +360,7 @@ fn local(seconds: u64) -> Local {
     let mp = (5 * doy + 2) / 153;
     let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    Local { minute, hour, day, month, weekday: ((days + 4) % 7) as u32 }
+    Local { minute, hour, day, month, weekday: ((days + 4) % 7) as u32, offset: 0 }
 }
 
 #[cfg(test)]

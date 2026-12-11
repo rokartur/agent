@@ -1,0 +1,9 @@
+{"type":"summary","summary":"Fix the parser","leafUuid":"x"}
+{"type":"user","isMeta":true,"sessionId":"5f0c0c1e-1111-4222-8333-944455556666","cwd":"/tmp/ade-import","message":{"role":"user","content":"<local-command-caveat>Caveat</local-command-caveat>"}}
+{"type":"user","sessionId":"5f0c0c1e-1111-4222-8333-944455556666","cwd":"/tmp/ade-import","message":{"role":"user","content":"Why does the parser drop the last line?"}}
+{"type":"assistant","sessionId":"5f0c0c1e-1111-4222-8333-944455556666","message":{"role":"assistant","content":[{"type":"thinking","thinking":"The loop stops early."},{"type":"text","text":"The loop ends before the last line."},{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"parse.rs"}}]}}
+{"type":"user","sessionId":"5f0c0c1e-1111-4222-8333-944455556666","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"fn parse() {}"}]}}
+{"type":"assistant","sessionId":"5f0c0c1e-1111-4222-8333-944455556666","message":{"role":"assistant","content":[{"type":"text","text":"Fixed: it reads to the end now."}]}}
+{"type":"user","sessionId":"5f0c0c1e-1111-4222-8333-944455556666","message":{"role":"user","content":[{"type":"text","text":"Thanks, add a test."}]}}
+{"type":"assistant","isSidechain":true,"sessionId":"5f0c0c1e-1111-4222-8333-944455556666","message":{"role":"assistant","content":[{"type":"text","text":"A sub-agent reply."}]}}
+{"type":"assistant","sessionId":"5f0c0c1e-1111-4222-8333-944455556666","message":{"role":"assistant","content":[{"type":"text","text":"Added."}]}}

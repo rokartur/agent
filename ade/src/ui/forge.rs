@@ -235,7 +235,7 @@ impl ForgePage {
     pub fn start_guide(&mut self, window: &mut Window, cx: &mut Context<ForgePage>) {
         let Some(number) = self.number() else { return };
         let (gh, dir) = (self.gh.clone(), self.dir.clone());
-        let command = session::command_of(&self.session.read(cx).meta);
+        let agent = self.session.read(cx).launch();
         self.guiding = true;
         cx.spawn_in(window, async move |this, cx| {
             let patch = cx.background_spawn({
@@ -246,7 +246,7 @@ impl ForgePage {
             let ask = format!(
                 "Write a guided tour of this pull request for a reviewer: 3 to 8 stops in reading order. Reply with only the stops, one a line, as `path:line: what to look at`, where line is a line number in the new version of the file.\n\n{patch}"
             );
-            let reply = session::side_turn(&command, &dir.to_string_lossy(), ask, cx.background_executor().timer(session::SIDE_TURN_LIMIT)).await;
+            let reply = session::side_turn(&agent, &dir.to_string_lossy(), ask, cx.background_executor().timer(session::SIDE_TURN_LIMIT)).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.guiding = false;
                 match reply {

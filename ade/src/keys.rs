@@ -13,7 +13,8 @@ use crate::ui::term::{
 use crate::ui::thread::{FindInThread, ScrollDown, ScrollToBottom, ScrollToTop, ScrollUp};
 use crate::{
     CloseOtherTabs, CloseTab, FocusNextPane, FocusPreviousPane, GoBack, GoForward, NewSession, NextTab, OpenSettings, PickAgent, PickBranch, PickEffort, PickMode, PickModel, PickWorkspace, PopOutTab,
-    PreviousRecentTab, PreviousTab, Quit, ReviewChanges, ShowActivity, ShowFiles, ShowIssues, ShowPullRequests, ShowSchedules, SideChat, SplitDown, SplitRight, TogglePanel, ToggleSidebar,
+    PreviousRecentTab, PreviousTab, Quit, ReviewChanges, ShowActivity, ShowFiles, ShowHistory, ShowIssues, ShowPullRequests, ShowSchedules, ShowUsage, SideChat, SplitDown, SplitRight, TogglePanel,
+    ToggleSidebar,
 };
 
 /// Under the app's root, `~/.agents/app`.
@@ -52,6 +53,8 @@ pub const COMMANDS: &[Command] = &[
     Command { title: "Show pull requests", key: None, context: None, action: || Box::new(ShowPullRequests) },
     Command { title: "Show issues", key: None, context: None, action: || Box::new(ShowIssues) },
     Command { title: "Show schedules", key: None, context: None, action: || Box::new(ShowSchedules) },
+    Command { title: "Show usage", key: None, context: None, action: || Box::new(ShowUsage) },
+    Command { title: "Import Claude Code or Codex history", key: None, context: None, action: || Box::new(ShowHistory) },
     Command { title: "Back to the previous session", key: Some("cmd-["), context: None, action: || Box::new(GoBack) },
     Command { title: "Forward to the next session", key: Some("cmd-]"), context: None, action: || Box::new(GoForward) },
     Command { title: "Previous recent tab", key: Some("ctrl-tab"), context: None, action: || Box::new(PreviousRecentTab) },

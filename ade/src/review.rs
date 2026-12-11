@@ -329,7 +329,7 @@ mod tests {
 
     /// What `acp::handle` makes of an agent's `fs/write_text_file` request for `path`.
     fn write_through_acp(root: &Path, path: &Path, content: &str) -> Record {
-        let (rpc, _) = Rpc::spawn(&["cat".into()], ".").unwrap();
+        let (rpc, _) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
         let request = json!({"jsonrpc": "2.0", "id": 7, "method": "fs/write_text_file", "params": {"sessionId": "s", "path": path, "content": content}});
         let event = acp::handle(&rpc, root, &request).expect("a write becomes an event");
         rpc.kill();

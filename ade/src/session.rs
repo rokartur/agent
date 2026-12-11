@@ -11,7 +11,7 @@ use base64::Engine as _;
 use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 use serde_json::{Value, json};
 
-use crate::agents::{self, Agent};
+use crate::agents::{self, Agent, Launch};
 use crate::event::{self, Command, ConfigOption, Event, Record};
 use crate::store::{Log, SessionMeta, Store, now_ms};
 use crate::turn::{Effect, Turn};
@@ -31,6 +31,8 @@ pub struct Session {
     pub usage: Option<(u64, u64)>,
     /// The session's cost so far in dollars, from the last `usage_update` that carried one.
     pub cost: Option<f64>,
+    /// The account's usage limits as the agent last reported them.
+    pub limits: Option<crate::event::Limits>,
     /// The version the running agent reported, empty before it starts.
     pub agent_version: String,
     /// The Turn state folded from `records`.
@@ -182,6 +184,7 @@ impl Session {
             commands: Vec::new(),
             usage: None,
             cost: None,
+            limits: None,
             agent_version: String::new(),
             turn,
             visible: false,
@@ -212,6 +215,14 @@ impl Session {
         session.agent_version.clear();
         session.records = records;
         session.meta.working = false;
+        // A new session starts under its agent's account and in its default mode.
+        if session.records.is_empty() {
+            let own = session.agent_settings();
+            if session.meta.account.is_empty() {
+                session.meta.account = own.account;
+            }
+            session.wanted_mode = Some(own.mode).filter(|mode| !mode.is_empty());
+        }
         // ADR 0006: a session server that runs on without the window shows what it did meanwhile.
         if agents::attaches(&command_of(&session.meta)) && agents::attach::serving(&session.meta.agent_session) {
             cx.spawn(async move |this, cx| {
@@ -732,10 +743,31 @@ impl Session {
             self.push(vec![Event::Handoff { from, to }], cx);
         }
         self.meta.command = command;
+        self.meta.account = self.agent_settings().account;
         self.wanted_model = model;
         self.meta.agent_session.clear();
         (self.config, self.commands) = (Vec::new(), Vec::new());
         // A new channel: what the replaced agent still sends, its Started with its session id too, goes nowhere.
+        (self.events, self._intake) = intake(cx);
+        self.save_meta();
+        self.restart_agent(cx);
+    }
+
+    /// Runs the agent under `account` from its next start, on the same model. No agent session carries over, since the
+    /// account's config directory holds none of it: after a prompt the switch is a handoff (mechanic 16).
+    pub fn switch_account(&mut self, account: String, cx: &mut Context<Session>) {
+        if account == self.meta.account || self.working() {
+            return;
+        }
+        if self.prompted() {
+            let name = |account: &str| if account.is_empty() { "the default account".to_string() } else { account.to_string() };
+            self.meta.handoff = true;
+            self.push(vec![Event::Handoff { from: name(&self.meta.account), to: name(&account) }], cx);
+        }
+        self.meta.account = account;
+        self.wanted_model = self.config.iter().find(|option| option.category == "model").map(|option| option.current.clone());
+        self.meta.agent_session.clear();
+        self.limits = None;
         (self.events, self._intake) = intake(cx);
         self.save_meta();
         self.restart_agent(cx);
@@ -863,7 +895,7 @@ impl Session {
     /// Names the branch ADE made for the session from its task, through a side turn; the agent keeps its folder.
     fn name_branch(&self, cx: &mut Context<Session>) {
         let Some(prompt) = self.first_prompt() else { return };
-        let (command, cwd, id, layers) = (command_of(&self.meta), self.meta.cwd.clone(), self.meta.id.clone(), self.layers());
+        let (agent, cwd, id, layers) = (self.launch(), self.meta.cwd.clone(), self.meta.id.clone(), self.layers());
         cx.spawn(async move |this, cx| {
             let (dir, session, check) = (cwd.clone(), id.clone(), layers.clone());
             // A cheap check first, so a session outside an ADE worktree costs no side turn.
@@ -871,7 +903,7 @@ impl Session {
                 return;
             }
             let ask = format!("Reply with only a git branch name of 2 to 5 lowercase words joined by hyphens for this request:\n\n{prompt}");
-            let named = match side_turn(&command, &cwd, ask, cx.background_executor().timer(SIDE_TURN_LIMIT)).await {
+            let named = match side_turn(&agent, &cwd, ask, cx.background_executor().timer(SIDE_TURN_LIMIT)).await {
                 Ok(reply) => {
                     // Read after the side turn: another session's turn may have started in the worktree meanwhile.
                     let busy = this.read_with(cx, |session, _| session.busy_elsewhere()).unwrap_or_default();
@@ -916,10 +948,10 @@ impl Session {
     /// A side turn: asks a second process of the session's own agent for a short title, so the thread gets no extra turn.
     pub fn regenerate_title(&mut self, cx: &mut Context<Session>) {
         let Some(prompt) = self.first_prompt() else { return };
-        let (command, cwd) = (command_of(&self.meta), self.meta.cwd.clone());
+        let (agent, cwd) = (self.launch(), self.meta.cwd.clone());
         cx.spawn(async move |this, cx| {
             let ask = format!("Reply with only a title of 3 to 6 words for this request, without quotes or punctuation at the end:\n\n{prompt}");
-            let reply = match side_turn(&command, &cwd, ask, cx.background_executor().timer(SIDE_TURN_LIMIT)).await {
+            let reply = match side_turn(&agent, &cwd, ask, cx.background_executor().timer(SIDE_TURN_LIMIT)).await {
                 Ok(reply) => reply,
                 Err(error) => return eprintln!("ade: no title: {error}"),
             };
@@ -936,6 +968,7 @@ impl Session {
             Event::Config { options } => self.config = options.clone(),
             Event::Mode { id } => self.config = event::with_mode(&self.config, id),
             Event::Commands { commands } => self.commands = commands.clone(),
+            Event::Limits { limits } => self.limits = Some(limits.clone()),
             Event::Usage { used, size, cost } => {
                 self.usage = Some((*used, *size));
                 self.cost = cost.or(self.cost);
@@ -963,6 +996,17 @@ impl Session {
     /// The settings in effect for the session's project.
     pub fn settings(&self) -> crate::store::Settings {
         self.store.borrow().settings(Some(self.meta.project()))
+    }
+
+    /// The settings of the session's agent, the defaults for an agent `agents::KNOWN` does not list.
+    pub fn agent_settings(&self) -> crate::store::AgentSettings {
+        let known = agents::known(&command_of(&self.meta));
+        known.and_then(|known| self.settings().agents.remove(known.name)).unwrap_or_default()
+    }
+
+    /// The command line and launch of the session's agent under the settings in effect and the session's account.
+    pub fn launch(&self) -> (Vec<String>, Launch) {
+        agents::launch(&self.settings(), &command_of(&self.meta), Some(&self.meta.account), &self.store.borrow().accounts())
     }
 
     /// The settings layers over the project's `agent.json`, for a lookup off the UI thread.
@@ -1177,7 +1221,7 @@ impl Session {
 
 /// A side turn: `ask` goes to a second process of `command` in `cwd`, so the session's thread gets no extra turn; the
 /// reply's text comes back. Nobody answers its requests, so each is turned down; once `deadline` ends, it is stopped.
-pub async fn side_turn(command: &[String], cwd: &str, ask: String, deadline: impl Future<Output = ()>) -> Result<String, String> {
+pub async fn side_turn((command, launch): &(Vec<String>, Launch), cwd: &str, ask: String, deadline: impl Future<Output = ()>) -> Result<String, String> {
     // A TUI agent's prompt ends at once with no text, and a second one would share the session TUI's scrollback.
     if !agents::abilities(command).side_turns {
         return Err("A terminal agent answers only in its terminal.".into());
@@ -1185,7 +1229,7 @@ pub async fn side_turn(command: &[String], cwd: &str, ask: String, deadline: imp
     let mut deadline = std::pin::pin!(deadline);
     let timed_out = || format!("The side turn ran past {} s and was stopped.", SIDE_TURN_LIMIT.as_secs());
     let (events, replies) = async_channel::unbounded();
-    let agent = before(agents::start(command, cwd, "", events), deadline.as_mut()).await.ok_or_else(timed_out)??;
+    let agent = before(agents::start(command, launch, cwd, "", events), deadline.as_mut()).await.ok_or_else(timed_out)??;
     let mut answered = std::pin::pin!(agent.prompt(vec![json!({"type": "text", "text": ask})]));
     let mut reply = String::new();
     let ended = loop {
@@ -1249,7 +1293,8 @@ fn intake(cx: &mut Context<Session>) -> (async_channel::Sender<Event>, Task<()>)
     (events, intake)
 }
 
-/// The command that starts the session's agent: its own, or `agent acp`.
+/// The command that starts the session's agent as the session stores it: its own, or `agent acp`. `Session::launch`
+/// applies the agent's settings to it.
 pub fn command_of(meta: &SessionMeta) -> Vec<String> {
     if meta.command.is_empty() { default_command() } else { meta.command.clone() }
 }
@@ -1290,30 +1335,33 @@ async fn agent(this: WeakEntity<Session>, cx: &mut AsyncApp) -> Result<Rc<Agent>
         let _ = setup.recv().await;
     }
     // Read after the gates: the session's folder may have moved while they held it.
-    let (meta, refused, replay) = this
+    let (meta, (command, launch), refused, replay) = this
         .update(cx, |session, _| {
             if session.refused.is_some() {
                 session.starting = None;
             }
-            (session.meta.clone(), session.refused.clone(), std::mem::take(&mut session.replay))
+            (session.meta.clone(), session.launch(), session.refused.clone(), std::mem::take(&mut session.replay))
         })
         .map_err(gone)?;
     if let Some(reason) = refused {
         return Err(reason);
     }
-    let command = command_of(&meta);
-    let mut started = if replay { agents::load(&command, &meta.cwd, &meta.agent_session, events.clone()).await } else { agents::start(&command, &meta.cwd, &meta.agent_session, events.clone()).await };
+    let mut started = if replay {
+        agents::load(&command, &launch, &meta.cwd, &meta.agent_session, events.clone()).await
+    } else {
+        agents::start(&command, &launch, &meta.cwd, &meta.agent_session, events.clone()).await
+    };
     if let Err(error) = &started
         && !meta.agent_session.is_empty()
     {
         let _ = events.send(Event::Notice { text: format!("Could not resume the agent's session ({error}); started a new one without its history.") }).await;
-        started = agents::start(&command, &meta.cwd, "", events).await;
+        started = agents::start(&command, &launch, &meta.cwd, "", events).await;
     }
     let started = started.map(Rc::new);
     let moved = this
         .update(cx, |session, cx| {
             session.starting = None;
-            let moved = session.meta.cwd != meta.cwd || session.meta.command != meta.command;
+            let moved = session.meta.cwd != meta.cwd || session.meta.command != meta.command || session.meta.account != meta.account;
             if !moved {
                 session.agent = started.as_ref().ok().cloned();
                 if session.agent.as_ref().is_some_and(|agent| agent.tui_working().is_some()) {
@@ -1325,7 +1373,7 @@ async fn agent(this: WeakEntity<Session>, cx: &mut AsyncApp) -> Result<Rc<Agent>
         })
         .map_err(gone)?;
     drop(done);
-    // The session moved to another folder or agent while this agent started: a prompt must not reach it.
+    // The session moved to another folder, agent or account while this agent started: a prompt must not reach it.
     if moved {
         if let Ok(agent) = started {
             agent.close();
@@ -1707,6 +1755,83 @@ mod tests {
         cx.update(|cx| assert!(session.read(cx).records.iter().any(|record| record.event == cancelled)));
     }
 
+    /// A session on Claude Code under `account`, its agent the fake one of `dumping_store`, and its agent's pid once it
+    /// runs.
+    fn start_dumping(cx: &mut gpui_kit::TestAppContext, store: &Rc<RefCell<Store>>, account: &str) -> (gpui_kit::Entity<Session>, u32) {
+        use gpui_kit::AppContext as _;
+        let mut meta = Session::new_meta(&std::env::temp_dir().to_string_lossy(), vec!["claude-agent-acp".into()]);
+        meta.account = account.into();
+        let session = cx.new(|cx| Session::open(store.clone(), meta, cx).unwrap());
+        session.update(cx, |session, cx| session.send("hello".into(), Vec::new(), cx));
+        wait_until(cx, &session, |session| session.agent.is_some());
+        let pid = cx.update(|cx| session.read(cx).agent.as_ref().unwrap().pid());
+        (session, pid)
+    }
+
+    /// The store of a test whose Claude Code is the fake agent dumping into `<root>/dump`, with two accounts.
+    fn dumping_store(name: &str) -> (Rc<RefCell<Store>>, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("ade-m12-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dump = root.join("dump");
+        std::fs::create_dir_all(&dump).unwrap();
+        let mut store = Store::open(&root).unwrap();
+        let env = [("ADE_FAKE_DUMP".to_string(), dump.to_string_lossy().into_owned())].into();
+        let claude = crate::store::AgentSettings { command: crate::fake::command(), env, accounts: vec!["work".into(), "home".into()], account: "work".into(), ..Default::default() };
+        store.change_settings(None, |settings| _ = settings.agents.insert("Claude Code".into(), claude)).unwrap();
+        (Rc::new(RefCell::new(store)), dump)
+    }
+
+    fn dumped(dump: &std::path::Path, pid: u32) -> Value {
+        serde_json::from_str(&std::fs::read_to_string(dump.join(format!("{pid}.json"))).unwrap()).unwrap()
+    }
+
+    #[gpui_kit::test]
+    fn an_imported_claude_session_resumes_its_agent_by_the_files_session_id(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        cx.executor().allow_parking();
+        let (store, dump) = dumping_store("import");
+        let mut meta = crate::ui::history::import(&mut store.borrow_mut(), &crate::ui::history::tests::fixture()).unwrap();
+        meta.cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let session = cx.new(|cx| Session::open(store.clone(), meta, cx).unwrap());
+        assert_eq!(cx.update(|cx| session.read(cx).records.len()), 10, "the imported conversation shows");
+        session.update(cx, |session, cx| session.send("go on".into(), Vec::new(), cx));
+        wait_until(cx, &session, |session| session.agent.is_some());
+        let pid = cx.update(|cx| session.read(cx).agent.as_ref().unwrap().pid());
+        let started = dumped(&dump, pid);
+        assert_eq!(started["method"], "session/resume");
+        assert_eq!(started["params"]["sessionId"], "5f0c0c1e-1111-4222-8333-944455556666");
+        session.update(cx, |session, cx| drop(session.close(cx).map(|closing| closing.join())));
+    }
+
+    #[gpui_kit::test]
+    fn two_sessions_under_two_accounts_each_start_their_agent_in_its_own_config_directory(cx: &mut gpui_kit::TestAppContext) {
+        cx.executor().allow_parking();
+        let (store, dump) = dumping_store("accounts");
+        let accounts = store.borrow().accounts();
+        let (work, work_pid) = start_dumping(cx, &store, "work");
+        let (home, home_pid) = start_dumping(cx, &store, "home");
+        assert_ne!(work_pid, home_pid);
+        let config = |pid| dumped(&dump, pid)["env"]["CLAUDE_CONFIG_DIR"].as_str().map(std::path::PathBuf::from);
+        assert_eq!(config(work_pid), Some(accounts.join("Claude Code").join("work")));
+        assert_eq!(config(home_pid), Some(accounts.join("Claude Code").join("home")));
+        for session in [work, home] {
+            session.update(cx, |session, cx| drop(session.close(cx).map(|closing| closing.join())));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_new_session_takes_the_account_its_agent_picks_and_its_agent_gets_the_mcp_servers(cx: &mut gpui_kit::TestAppContext) {
+        cx.executor().allow_parking();
+        let (store, dump) = dumping_store("mcp");
+        let server = json!({"name": "docs", "command": "docs-mcp", "args": ["--stdio"], "env": []});
+        store.borrow_mut().change_settings(None, |settings| settings.mcp_servers = vec![server.clone(), json!({"type": "http", "name": "web", "url": "https://mcp.example", "headers": []})]).unwrap();
+        let (session, pid) = start_dumping(cx, &store, "");
+        cx.update(|cx| assert_eq!(session.read(cx).meta.account, "work", "a new session starts under the agent's account"));
+        // The fake names no http in its mcpCapabilities, so it gets only the stdio server.
+        assert_eq!(dumped(&dump, pid)["params"]["mcpServers"], json!([server]));
+        session.update(cx, |session, cx| drop(session.close(cx).map(|closing| closing.join())));
+    }
+
     #[gpui_kit::test]
     fn a_hibernated_session_releases_its_agent_and_resumes_the_same_agent_session(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::AppContext as _;
@@ -1871,13 +1996,13 @@ cat > /dev/null
         .unwrap();
         let command = vec!["sh".to_string(), agent.to_string_lossy().into_owned()];
         let cwd = dir.to_string_lossy().into_owned();
-        let reply = cx.foreground_executor().block_test(side_turn(&command, &cwd, "go".into(), std::future::pending()));
+        let reply = cx.foreground_executor().block_test(side_turn(&(command.clone(), Launch::default()), &cwd, "go".into(), std::future::pending()));
         assert_eq!(reply.unwrap(), "cancelled");
         // Never answers, not even initialize: the deadline, already over, stops the side turn.
         let silent = vec!["sh".to_string(), "-c".to_string(), "cat > /dev/null".to_string()];
         let (ended, end) = async_channel::bounded::<()>(1);
         drop(ended);
-        let stopped = cx.foreground_executor().block_test(side_turn(&silent, &cwd, "go".into(), async move {
+        let stopped = cx.foreground_executor().block_test(side_turn(&(silent, Launch::default()), &cwd, "go".into(), async move {
             let _ = end.recv().await;
         }));
         assert!(stopped.unwrap_err().contains("ran past"));
@@ -1887,7 +2012,7 @@ cat > /dev/null
     fn a_side_turn_of_a_terminal_agent_starts_no_second_tui(cx: &mut gpui_kit::TestAppContext) {
         let cwd = std::env::temp_dir().join(format!("ade-side-tui-{}", std::process::id())).to_string_lossy().into_owned();
         let command = vec!["terminal".to_string(), "cat".to_string()];
-        let reply = cx.foreground_executor().block_test(side_turn(&command, &cwd, "go".into(), std::future::pending()));
+        let reply = cx.foreground_executor().block_test(side_turn(&(command.clone(), Launch::default()), &cwd, "go".into(), std::future::pending()));
         assert!(reply.unwrap_err().contains("terminal"));
         assert!(crate::terminal::in_dir(&cwd).is_empty(), "the side turn started a TUI");
     }
