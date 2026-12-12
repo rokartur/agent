@@ -111,8 +111,9 @@ jobs:
           71b2fef860abe467217a538ff31de02f5258807c0129f771846f87bd029aafc5  ripgrep-15.2.0-x86_64-pc-windows-msvc.zip
           7edac75ef96b7e9a01ebb251a21ee86ea365a09adcfb865f1ec3346a906153b6  fd-v10.5.2-x86_64-pc-windows-msvc.zip
           EOF
-          unzip -jq ripgrep-15.2.0-x86_64-pc-windows-msvc.zip ripgrep-15.2.0-x86_64-pc-windows-msvc/rg.exe -d bin
-          unzip -jq fd-v10.5.2-x86_64-pc-windows-msvc.zip fd-v10.5.2-x86_64-pc-windows-msvc/fd.exe -d bin
+          # The windows-latest image dropped unzip; 7z's e flattens the path as unzip -j did.
+          7z e -y -obin ripgrep-15.2.0-x86_64-pc-windows-msvc.zip ripgrep-15.2.0-x86_64-pc-windows-msvc/rg.exe > /dev/null
+          7z e -y -obin fd-v10.5.2-x86_64-pc-windows-msvc.zip fd-v10.5.2-x86_64-pc-windows-msvc/fd.exe > /dev/null
           cygpath -w "$PWD/bin" >> "$GITHUB_PATH"
           cygpath -w "/c/Program Files"/ImageMagick-* >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
