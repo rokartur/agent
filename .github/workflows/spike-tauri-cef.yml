@@ -53,10 +53,10 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           dpkg-deb -x src-tauri/target/release/bundle/deb/*.deb "$RUNNER_TEMP/deb"
-          exe="$RUNNER_TEMP/deb/usr/share/ADE Spike/ade-spike"
-          ls -la "$(dirname "$exe")" | head -30
-          ldd "$exe" | grep "not found" || true
-          SPIKE_PAGE=nothing.html timeout 30 xvfb-run -a -s "-screen 0 1280x800x24" "$exe" 2>&1 | tail -40 || true
+          # As dpkg installs it: Ubuntu 24.04 blocks unprivileged user namespaces, so Chromium needs the setuid helper.
+          sandbox="$RUNNER_TEMP/deb/usr/share/ADE Spike/chrome-sandbox"
+          sudo chown root:root "$sandbox"
+          sudo chmod 4755 "$sandbox"
       - name: Bench
         run: |
           case "${{ runner.os }}" in
