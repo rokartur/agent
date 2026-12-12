@@ -61,6 +61,7 @@ jobs:
           esac
           { echo '```json'; cat bench.json; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Terminal bench (#495)
+        timeout-minutes: 8
         run: |
           case "${{ runner.os }}" in
             macOS) exe=$(ls -d src-tauri/target/release/bundle/macos/*.app)/Contents/MacOS/ade-spike; run=() ;;
