@@ -190,6 +190,9 @@ jobs:
         with:
           workspaces: ade
           key: tauri
+      - if: runner.os == 'Linux'
+        run: rustup component add clippy rustfmt
+        working-directory: ade
       - run: bun install --frozen-lockfile
       - if: runner.os == 'Linux'
         run: |
@@ -214,9 +217,13 @@ jobs:
         run: |
           case "${{ runner.os }}" in
             macOS) target/release/bundle/macos/ADE.app/Contents/MacOS/ade-tauri --bench-start ;;
-            Windows) timeout 180 target/release/ade-tauri.exe --bench-start ;;
+            Windows)
+              # Unbundled, the binary finds libcef.dll only beside it.
+              cp -a "$(cygpath "$LOCALAPPDATA")"/tauri-cef/*/cef_windows_*/. target/release/
+              timeout 180 target/release/ade-tauri.exe --bench-start
+              ;;
             Linux)
-              # The binary finds libcef.so beside it ($ORIGIN), as the .deb lays it out.
+              # Unbundled, the binary finds libcef.so only beside it ($ORIGIN), as the .deb lays it out.
               cp -a ~/.cache/tauri-cef/*/cef_linux_*/. target/release/
               # Ubuntu 24.04 blocks unprivileged user namespaces, so Chromium's sandbox needs the setuid helper.
               sudo chown root:root target/release/chrome-sandbox
