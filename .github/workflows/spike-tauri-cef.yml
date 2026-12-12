@@ -51,7 +51,12 @@ jobs:
           ls -la src-tauri/target/release
       # The .deb moves the binary next to libcef.so in usr/share/<product>; target/release has no CEF files beside it.
       - if: runner.os == 'Linux'
-        run: dpkg-deb -x src-tauri/target/release/bundle/deb/*.deb "$RUNNER_TEMP/deb"
+        run: |
+          dpkg-deb -x src-tauri/target/release/bundle/deb/*.deb "$RUNNER_TEMP/deb"
+          exe="$RUNNER_TEMP/deb/usr/share/ADE Spike/ade-spike"
+          ls -la "$(dirname "$exe")" | head -30
+          ldd "$exe" | grep "not found" || true
+          SPIKE_PAGE=nothing.html timeout 30 xvfb-run -a -s "-screen 0 1280x800x24" "$exe" 2>&1 | tail -40 || true
       - name: Bench
         run: |
           case "${{ runner.os }}" in
