@@ -2493,6 +2493,7 @@ fn divider() -> ResizeHandleRenderer {
 fn main() {
     let mut bench = None;
     let mut dir = None;
+    let mut link_arg = None;
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
             "--bench-start" => bench = Some(Bench::Start),
@@ -2506,6 +2507,8 @@ fn main() {
             "--fake-agent" => return fake::run(),
             // Older macOS passes a process serial number to an app Finder starts.
             arg if arg.starts_with("-psn_") => {}
+            // Windows starts the app with the link as its argument (`link::register`).
+            arg if arg.starts_with("agent://") => link_arg = Some(arg.to_string()),
             arg if arg.starts_with('-') => {
                 eprintln!("unknown argument {arg}; expected a directory, --bench-start, --bench-frames, --bench-streams, --bench-terminal, --bench-echo, --bench-rss, --bench-crew or --bench-attach");
                 std::process::exit(2);
@@ -2572,6 +2575,15 @@ fn main() {
     let store = Rc::new(RefCell::new(store));
 
     let (links, link_drafts) = async_channel::unbounded();
+    if let Some(draft) = link_arg.as_deref().and_then(link::draft) {
+        let _ = links.try_send(draft);
+    }
+    #[cfg(windows)]
+    if let Some(app) = update::bundle().filter(|_| bench.is_none())
+        && let Err(error) = link::register(&app.join("ade.exe"))
+    {
+        eprintln!("ade: {error}");
+    }
     let app = gpui_kit::application().with_assets(ui::icons::Icons);
     // Registered before run: a link that launches the app arrives before its window exists and waits in the channel.
     app.on_open_urls(move |urls| {
