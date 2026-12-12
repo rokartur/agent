@@ -182,6 +182,9 @@ struct Ade {
     title: SharedString,
     /// The shown session's status, copied with its title for the window title and the screen reader.
     status: Status,
+    /// The last status change for screen readers and its count: each one is a new live region node, so a repeated
+    /// text is read again.
+    announcement: Option<(&'static str, usize)>,
     /// The shown session's project directory name, copied so the top bar reads no session: a view that reads an
     /// entity is drawn again whenever it changes, and a streaming session changes every frame.
     project: SharedString,
@@ -331,6 +334,7 @@ impl Ade {
             bench,
             title,
             status: Status::Idle,
+            announcement: None,
             project: SharedString::default(),
             fresh: true,
             renaming: None,
@@ -2263,7 +2267,17 @@ impl Render for Ade {
             )
             .children(palette)
             .children(quit_hold)
+            .children(self.announcement.map(live_region))
     }
+}
+
+/// An unseen live region: VoiceOver, Narrator and Orca read `text` when this node appears, without moving focus.
+fn live_region((text, count): (&'static str, usize)) -> impl IntoElement {
+    div().id(("announcement", count)).role(Role::Label).absolute().size_0().a11y_synthetic_children(move |builder| {
+        let node = builder.parent_node();
+        node.set_value(text);
+        node.set_live(gpui_kit::accesskit::Live::Polite);
+    })
 }
 
 /// The chat tab's content, drawn by `Ade`. The dock caches a tab until the tab's own entity changes, so it redraws
@@ -2396,7 +2410,7 @@ fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Win
         let status = session.read(cx).status();
         if (&title, status) != (&this.title, this.status) {
             if let Some(text) = announcement(this.status, status) {
-                a11y::announce(text, window);
+                this.announcement = Some((text, this.announcement.map_or(0, |(_, count)| count + 1)));
             }
             window.set_window_title(&window_title(&title, status));
             (this.title, this.status) = (title, status);
@@ -4923,16 +4937,17 @@ exit 1
     #[gpui_kit::test]
     fn the_shown_sessions_turn_status_reaches_the_window_title_and_the_screen_reader(cx: &mut TestAppContext) {
         let (_, ade, window) = open_ade("ade-m7-status", cx);
-        let shown = |cx: &mut TestAppContext| ade.read_with(cx, |ade, _| (super::window_title(&ade.title, ade.status), ade.status));
-        let (idle, before) = shown(cx);
+        let shown = |cx: &mut TestAppContext| ade.read_with(cx, |ade, _| (super::window_title(&ade.title, ade.status), ade.announcement));
+        let (idle, none) = shown(cx);
+        assert_eq!(none, None);
         cx.update_window(window, |_, _, cx| ade.read(cx).session.clone().update(cx, |session, cx| session.push(vec![Event::TurnStart], cx))).unwrap();
-        let (working, during) = shown(cx);
+        let (working, announced) = shown(cx);
         assert_eq!(working, idle.replace(" - ADE", " (working) - ADE"));
-        assert_eq!(super::announcement(before, during), Some("Agent working"));
+        assert_eq!(announced, Some(("Agent working", 0)));
         cx.update_window(window, |_, _, cx| ade.read(cx).session.clone().update(cx, |session, cx| session.push(vec![Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }], cx))).unwrap();
-        let (done, after) = shown(cx);
+        let (done, announced) = shown(cx);
         assert_eq!(done, idle);
-        assert_eq!(super::announcement(during, after), Some("Agent done"));
+        assert_eq!(announced, Some(("Agent done", 1)));
     }
 
     #[gpui_kit::test]
