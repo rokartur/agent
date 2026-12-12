@@ -116,9 +116,11 @@ async function flood(open: (element: HTMLElement) => Term) {
   const started = performance.now();
   const { received, opened } = attach(term, [python, "-u", "-c", FLOOD]);
   await opened;
+  await mark("flood_opened");
   // The program prints for 5 s; then wait for the stream to stop and the last chunk to paint.
   while (performance.now() - started < 5_000 || performance.now() - (received.at(-1) ?? 0) < 500) await sleep(100);
   const lastByte = received.at(-1) ?? 0;
+  await mark(`flood_drained_${received.length}`);
   await new Promise<void>((resolve) => term.write("", resolve));
   running = false;
   term.dispose();
