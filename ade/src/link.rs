@@ -12,6 +12,20 @@ pub fn draft(url: &str) -> Option<String> {
     Some(decode(prompt))
 }
 
+/// Makes `agent://` links start `exe` with the link as its argument, for this Windows user; macOS reads the scheme from
+/// Info.plist.
+// shortcut: a link starts a second window when ADE runs already; pass it to the first over ade.sock if that bothers.
+#[cfg(windows)]
+pub fn register(exe: &std::path::Path) -> Result<(), String> {
+    let classes = windows_registry::CURRENT_USER;
+    let written = classes.create(r"Software\Classes\agent").and_then(|scheme| {
+        scheme.set_string("", "URL:Agent")?;
+        scheme.set_string("URL Protocol", "")?;
+        scheme.create(r"shell\open\command")?.set_string("", format!("\"{}\" \"%1\"", exe.display()))
+    });
+    written.map_err(|error| format!("Cannot register agent:// links: {error}"))
+}
+
 /// Percent-decoding with `+` as a space, as a browser's URLSearchParams writes a query.
 fn decode(text: &str) -> String {
     let bytes = text.as_bytes();

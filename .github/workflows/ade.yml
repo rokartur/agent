@@ -155,5 +155,7 @@ jobs:
           windows::tests local_socket::tests a_command_past_its_limit_is_stopped_with_its_children a_hooked_stop_is_one_working_to_idle_transition
           starting_an_open_name_again_reuses_its_terminal_until_it_exits a_peer_message_to_a_thread_arrives_there_as_a_prompt_not_from_the_user
           only_plain_documents_open_from_a_link skipping_by_hour_and_day_finds_the_minute_a_scan_finds the_triage_prompt_names_the_log
+          a_signed_newer_build_takes_the_place_of_the_running_one a_changed_an_older_or_another_keys_build_is_refused
+          only_a_higher_release_with_the_app_counts
       - if: steps.cache.outputs.cache-hit != 'true'
         run: rm -rf target/*/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}

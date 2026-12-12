@@ -141,3 +141,70 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" dist/Agent.zip --repo "$GITHUB_REPOSITORY"
+
+  # The Windows app: ade.exe in an Agent folder with the Ed25519 signature update.rs checks (scripts/package-windows.sh).
+  # Without the key it attaches nothing and stays green, as the macOS job does.
+  windows-app:
+    needs: publish
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: ade
+        shell: bash
+    env:
+      ADE_WINDOWS_SIGNING_KEY: ${{ secrets.ADE_WINDOWS_SIGNING_KEY }}
+    steps:
+      - id: secrets
+        run: |
+          if [ -z "$ADE_WINDOWS_SIGNING_KEY" ]; then
+            echo "::notice::ADE_WINDOWS_SIGNING_KEY is not set, so this release ships without Agent-windows-x86_64.zip"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+        working-directory: .
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/checkout@v7
+      - if: steps.secrets.outputs.ready == 'true'
+        run: printf '%s\n' 'CARGO_HOME=D:\.cargo' "TEMP=$RUNNER_TEMP" "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - if: steps.secrets.outputs.ready == 'true'
+        env:
+          ICONS_DEPLOY_KEY: ${{ secrets.ICONS_DEPLOY_KEY }}
+        run: scripts/iconly.sh
+      - if: steps.secrets.outputs.ready == 'true'
+        id: zig
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/zig-x86_64-windows-0.17.1
+          key: zig-x86_64-windows-0.17.1
+      - if: steps.secrets.outputs.ready == 'true' && steps.zig.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSLO --retry 3 https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip
+          echo "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e  zig-x86_64-windows-0.17.1.zip" | sha256sum -c
+          7z x -y zig-x86_64-windows-0.17.1.zip > /dev/null
+      - if: steps.secrets.outputs.ready == 'true'
+        run: cygpath -w "$RUNNER_TEMP/zig-x86_64-windows-0.17.1" >> "$GITHUB_PATH"
+      - if: steps.secrets.outputs.ready == 'true'
+        name: Tag matches Cargo.toml
+        run: test "${GITHUB_REF_NAME#v}" = "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ade
+          key: windows-release
+      - if: steps.secrets.outputs.ready == 'true'
+        run: cargo build --release --locked
+      - if: steps.secrets.outputs.ready == 'true'
+        name: Package and sign
+        run: |
+          printf '%s\n' "$ADE_WINDOWS_SIGNING_KEY" > "$RUNNER_TEMP/signing.pem"
+          scripts/package-windows.sh target/release/ade.exe "${GITHUB_REF_NAME#v}" "$RUNNER_TEMP/signing.pem" "$(cygpath -m "$PWD/Agent-windows-x86_64.zip")"
+          rm "$RUNNER_TEMP/signing.pem"
+      - if: steps.secrets.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" Agent-windows-x86_64.zip --repo "$GITHUB_REPOSITORY"
