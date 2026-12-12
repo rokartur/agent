@@ -231,4 +231,5 @@ jobs:
               HOME=$(mktemp -d) timeout 180 xvfb-run -a -s "-screen 0 1280x800x24" target/release/ade-tauri --bench-start
               ;;
           esac | tee first-paint.json
-          jq -r '.user_agent | capture("Chrome/(?<v>[0-9.]+)").v | "chromium \(.)"' first-paint.json | tee -a "$GITHUB_STEP_SUMMARY"
+          # Mesa writes its libEGL warnings to stdout on Linux, so only the JSON line counts.
+          jq -rR 'fromjson? | .user_agent | capture("Chrome/(?<v>[0-9.]+)").v | "chromium \(.)"' first-paint.json | tee -a "$GITHUB_STEP_SUMMARY"
