@@ -146,6 +146,12 @@ jobs:
         run: |
           7z a -tzip -mx=9 ade.zip target/release/ade.exe > /dev/null
           awk -v b="$(stat -c %s target/release/ade.exe)" -v z="$(stat -c %s ade.zip)" 'BEGIN { printf "binary_mb %.2f\nzip_mb %.2f\n", b / 1048576, z / 1048576 }' | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: matrix.task == 'window'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ade-exe
+          path: ade/target/release/ade.exe
+          retention-days: 1
       # --bench-start prints the milliseconds to the first presented frame and quits, so a window that never draws fails here.
       - if: matrix.task == 'window'
         run: timeout 120 target/release/ade --bench-start
