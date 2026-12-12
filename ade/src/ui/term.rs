@@ -33,6 +33,7 @@ use crate::store::Layers;
 use crate::terminal::{self, Activity, Terminal};
 use crate::ui::dock;
 use crate::ui::ghostty::{self, GhosttyTheme};
+use crate::ui::icons::AppIcon;
 use crate::ui::workspace::ask_to_run;
 use crate::ui::{self, Variant};
 use crate::workspace::{self, Ask, ProjectFile, QuickCommand};
@@ -738,7 +739,11 @@ impl Render for TerminalView {
                     .on_action(cx.listener(|this, _: &SendTab, _, _| this.terminal.write(b"\t")))
                     .on_action(cx.listener(|this, _: &SendBackTab, _, _| this.terminal.write(b"\x1b[Z")))
                     .context_menu(|menu, _, _| {
-                        menu.menu("Copy", Box::new(CopySelection)).menu("Paste", Box::new(PasteClipboard)).separator().menu("Select All", Box::new(SelectAll)).menu("Find", Box::new(Find))
+                        menu.menu_with_icon("Copy", IconName::Copy, Box::new(CopySelection))
+                            .menu_with_icon("Paste", AppIcon::ClipboardPaste, Box::new(PasteClipboard))
+                            .separator()
+                            .menu_with_icon("Select All", AppIcon::Scan, Box::new(SelectAll))
+                            .menu_with_icon("Find", IconName::Search, Box::new(Find))
                     })
                     .child(self.paint_grid(window, cx)),
             )

@@ -53,6 +53,7 @@ use crate::ui::composer::{Composer, ComposerEvent};
 use crate::ui::diff::{DiffPane, DiffPaneEvent};
 use crate::ui::dock::{self, Tab};
 use crate::ui::files::FilesView;
+use crate::ui::icons::AppIcon;
 use crate::ui::lane::Lane;
 use crate::ui::palette::{ChangeSetting, CommandPalette, Dismissed, JumpPalette, NewSessionIn, NewWorktree, OpenSession, Palette, QuickOpen, SearchFiles, SearchSessions, Setting, ShowShortcuts};
 use crate::ui::projects::{ProjectsEvent, ProjectsPage};
@@ -1644,7 +1645,7 @@ impl Ade {
             };
             let open = ade.clone();
             let mut menu = menu
-                .item(PopupMenuItem::new("All settings").on_click(move |_, window, cx| {
+                .item(PopupMenuItem::new("All settings").icon(IconName::Settings).on_click(move |_, window, cx| {
                     let _ = open.update(cx, |ade, cx| ade.open_settings(window, cx));
                 }))
                 .separator()
@@ -1678,7 +1679,7 @@ impl Ade {
                 return menu;
             }
             let (ade, skills, hidden) = (ade.clone(), skills.clone(), settings.hidden_skills.clone());
-            menu.separator().submenu("Skills in / and $", window, cx, move |mut menu, _, _| {
+            menu.separator().submenu_with_icon(Some(IconName::BookOpen.into()), "Skills in / and $", window, cx, move |mut menu, _, _| {
                 menu = menu.scrollable(true).max_h(px(320.));
                 for skill in &skills {
                     let (ade, skill) = (ade.clone(), skill.clone());
@@ -1828,7 +1829,7 @@ impl Ade {
                     .dropdown_menu(move |mut menu, _, _| {
                         for (name, path) in ui::projects::named(&store.borrow()) {
                             let ade = ade.clone();
-                            menu = menu.item(PopupMenuItem::new(name).on_click(move |_, window, cx| {
+                            menu = menu.item(PopupMenuItem::new(name).icon(IconName::Folder).on_click(move |_, window, cx| {
                                 let _ = ade.update(cx, |ade, cx| {
                                     let command = ade.session.read(cx).meta.command.clone();
                                     ade.new_in(&path, command, window, cx);
@@ -1957,18 +1958,18 @@ impl Ade {
         }
         let ade = cx.entity().downgrade();
         let menu = ui::button("title", Variant::Ghost, self.title.clone()).dropdown_menu(move |menu, _, _| {
-            let act = |label: &'static str, run: fn(&mut Ade, &mut Window, &mut Context<Ade>)| {
+            let act = |label: &'static str, icon: Icon, run: fn(&mut Ade, &mut Window, &mut Context<Ade>)| {
                 let ade = ade.clone();
-                PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                PopupMenuItem::new(label).icon(icon).on_click(move |_, window, cx| {
                     let _ = ade.update(cx, |ade, cx| run(ade, window, cx));
                 })
             };
             // Deferred: the menu gives focus back as it closes, which would blur the rename field at once.
-            menu.item(act("Rename", |_, window, cx| cx.defer_in(window, |this, window, cx| this.start_rename(window, cx))))
-                .item(act("Regenerate title", |ade, _, cx| ade.session.update(cx, |session, cx| session.regenerate_title(cx))))
-                .item(act("Copy session ID", |ade, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(ade.session.read(cx).meta.id.clone()))))
+            menu.item(act("Rename", AppIcon::Pencil.into(), |_, window, cx| cx.defer_in(window, |this, window, cx| this.start_rename(window, cx))))
+                .item(act("Regenerate title", AppIcon::WandSparkles.into(), |ade, _, cx| ade.session.update(cx, |session, cx| session.regenerate_title(cx))))
+                .item(act("Copy session ID", IconName::Copy.into(), |ade, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(ade.session.read(cx).meta.id.clone()))))
                 .separator()
-                .item(act("Archive", |ade, window, cx| {
+                .item(act("Archive", AppIcon::Archive.into(), |ade, window, cx| {
                     let ids = [ade.session.read(cx).meta.id.clone()];
                     ade.sidebar.update(cx, |sidebar, cx| sidebar.file(&ids, None, true, "Archive", window, cx));
                 }))
@@ -2030,7 +2031,7 @@ impl Ade {
         Some(ui::button("ports", Variant::Ghost, label).icon(IconName::Network).tooltip("Local servers in this worktree").dropdown_menu(move |mut menu, _, _| {
             for server in &servers {
                 let (ade, url) = (ade.clone(), server.url());
-                menu = menu.item(PopupMenuItem::new(format!("Open localhost:{} ({})", server.port, server.command)).on_click(move |_, window, cx| {
+                menu = menu.item(PopupMenuItem::new(format!("Open localhost:{} ({})", server.port, server.command)).icon(IconName::Globe).on_click(move |_, window, cx| {
                     let _ = ade.update(cx, |ade, cx| ade.open_browser(Some(url.clone()), window, cx));
                 }));
             }

@@ -444,7 +444,7 @@ impl ModelPicker {
             item.context_menu(move |menu, _, _| {
                 let (picker, favorite) = (menu_picker.clone(), favorite.clone());
                 let label = if starred { "Remove from favorites" } else { "Add to favorites" };
-                menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                menu.item(PopupMenuItem::new(label).icon(if starred { IconName::StarOff } else { IconName::Star }).on_click(move |_, _, cx| {
                     let _ = picker.update(cx, |picker, cx| picker.toggle_favorite(&favorite, cx));
                 }))
             })

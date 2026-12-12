@@ -163,7 +163,7 @@ impl Render for SchedulesPage {
         let project = ui::button("schedule-project", Variant::Ghost, crate::ui::projects::label_of(&self.project, &self.store.borrow().root)).dropdown_menu(move |mut menu, _, _| {
             for (name, path) in crate::ui::projects::named(&store.borrow()) {
                 let page = page.clone();
-                menu = menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
+                menu = menu.item(PopupMenuItem::new(name).icon(IconName::Folder).on_click(move |_, _, cx| {
                     let _ = page.update(cx, |page, cx| {
                         page.project = path.clone();
                         cx.notify();

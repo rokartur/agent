@@ -12,13 +12,14 @@ use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::text::{TextView, TextViewState};
-use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
 
 use crate::forge::{self, Outcome};
 use crate::session::{self, Session};
+use crate::ui::icons::AppIcon;
 use crate::ui::{self, Badge, TEXT, Tone, Variant};
 
 pub enum ForgeEvent {
@@ -424,18 +425,18 @@ impl ForgePage {
             let page = cx.entity().downgrade();
             let can_merge = blocked.is_none();
             move |menu, _, _| {
-                let item = |label: &'static str, enabled: bool, action: fn(&str, &std::path::Path, u64) -> Result<(), String>| {
+                let item = |label: &'static str, icon: Icon, enabled: bool, action: fn(&str, &std::path::Path, u64) -> Result<(), String>| {
                     let page = page.clone();
-                    PopupMenuItem::new(label).disabled(!enabled).on_click(move |_, window, cx| {
+                    PopupMenuItem::new(label).icon(icon).disabled(!enabled).on_click(move |_, window, cx| {
                         let _ = page.update(cx, |page, cx| page.act(action, window, cx));
                     })
                 };
-                menu.item(item("Squash and merge", can_merge, |gh, dir, n| forge::merge(gh, dir, n, "squash", false)))
-                    .item(item("Create a merge commit", can_merge, |gh, dir, n| forge::merge(gh, dir, n, "merge", false)))
-                    .item(item("Rebase and merge", can_merge, |gh, dir, n| forge::merge(gh, dir, n, "rebase", false)))
+                menu.item(item("Squash and merge", AppIcon::GitMerge.into(), can_merge, |gh, dir, n| forge::merge(gh, dir, n, "squash", false)))
+                    .item(item("Create a merge commit", AppIcon::GitMerge.into(), can_merge, |gh, dir, n| forge::merge(gh, dir, n, "merge", false)))
+                    .item(item("Rebase and merge", AppIcon::GitMerge.into(), can_merge, |gh, dir, n| forge::merge(gh, dir, n, "rebase", false)))
                     .separator()
-                    .item(item("Update branch", true, forge::update_branch))
-                    .item(item("Merge when ready (auto-merge)", !can_merge, |gh, dir, n| forge::merge(gh, dir, n, "squash", true)))
+                    .item(item("Update branch", IconName::RefreshCw.into(), true, forge::update_branch))
+                    .item(item("Merge when ready (auto-merge)", AppIcon::Clock.into(), !can_merge, |gh, dir, n| forge::merge(gh, dir, n, "squash", true)))
             }
         });
         let blocked_line = div()

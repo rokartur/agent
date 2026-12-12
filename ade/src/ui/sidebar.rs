@@ -21,6 +21,7 @@ use rust_i18n::t;
 use crate::event::Event;
 use crate::session::{Session, Status};
 use crate::store::{CardStyle, Filter, Section, SessionMeta, Settings, Store, now_ms};
+use crate::ui::icons::AppIcon;
 use crate::ui::{self, Variant};
 
 actions!(sidebar, [SelectPrevious, SelectNext, OpenSelected, OpenSelectedInLane]);
@@ -660,27 +661,27 @@ impl Sidebar {
                     return selection_menu(menu, sidebar.clone(), ids.clone(), menu_meta.archived);
                 }
                 let meta = menu_meta.clone();
-                let item = |label: &'static str, section: Section, archived: bool| {
+                let item = |label: &'static str, icon: Icon, section: Section, archived: bool| {
                     let (sidebar, ids) = (sidebar.clone(), vec![meta.id.clone()]);
-                    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                    PopupMenuItem::new(label).icon(icon).on_click(move |_, window, cx| {
                         let _ = sidebar.update(cx, |this, cx| this.file(&ids, Some(section), archived, label, window, cx));
                     })
                 };
                 let lane = {
                     let (sidebar, id) = (sidebar.clone(), meta.id.clone());
-                    PopupMenuItem::new(t!("sidebar.open_in_lane").to_string()).on_click(move |_, _, cx| {
+                    PopupMenuItem::new(t!("sidebar.open_in_lane").to_string()).icon(IconName::PanelRight).on_click(move |_, _, cx| {
                         let _ = sidebar.update(cx, |_, cx| cx.emit(SidebarEvent::OpenInLane(id.clone())));
                     })
                 };
                 let child = meta.parent.is_empty().then(|| {
                     let (sidebar, id) = (sidebar.clone(), meta.id.clone());
-                    PopupMenuItem::new(t!("sidebar.new_child").to_string()).on_click(move |_, _, cx| {
+                    PopupMenuItem::new(t!("sidebar.new_child").to_string()).icon(IconName::Plus).on_click(move |_, _, cx| {
                         let _ = sidebar.update(cx, |_, cx| cx.emit(SidebarEvent::NewChild(id.clone())));
                     })
                 });
                 let coordinator = meta.parent.is_empty().then(|| {
                     let (sidebar, id, promote) = (sidebar.clone(), meta.id.clone(), !meta.coordinator);
-                    PopupMenuItem::new(if promote { t!("sidebar.make_coordinator") } else { t!("sidebar.make_regular") }.to_string()).on_click(move |_, _, cx| {
+                    PopupMenuItem::new(if promote { t!("sidebar.make_coordinator") } else { t!("sidebar.make_regular") }.to_string()).icon(AppIcon::Users).on_click(move |_, _, cx| {
                         let _ = sidebar.update(cx, |this, cx| this.change(&id, |meta| meta.coordinator = promote, cx));
                     })
                 });
@@ -688,7 +689,7 @@ impl Sidebar {
                     .iter()
                     .map(|(coordinator, name, mode)| {
                         let (sidebar, id, coordinator, mode) = (sidebar.clone(), meta.id.clone(), coordinator.clone(), mode.clone());
-                        PopupMenuItem::new(t!("sidebar.move_into_crew", name = name).to_string()).on_click(move |_, _, cx| {
+                        PopupMenuItem::new(t!("sidebar.move_into_crew", name = name).to_string()).icon(AppIcon::Users).on_click(move |_, _, cx| {
                             let (coordinator, mode) = (coordinator.clone(), mode.clone());
                             let _ = sidebar.update(cx, |this, cx| this.change(&id, |meta| (meta.parent, meta.max_mode) = (coordinator, mode), cx));
                         })
@@ -696,13 +697,13 @@ impl Sidebar {
                     .collect();
                 let unread = {
                     let (sidebar, id) = (sidebar.clone(), meta.id.clone());
-                    PopupMenuItem::new(t!("sidebar.mark_unread").to_string()).on_click(move |_, _, cx| {
+                    PopupMenuItem::new(t!("sidebar.mark_unread").to_string()).icon(IconName::EyeOff).on_click(move |_, _, cx| {
                         let _ = sidebar.update(cx, |this, cx| this.change(&id, |meta| meta.unread = true, cx));
                     })
                 };
                 let scratch = (meta.project == crate::workspace::scratch_root(&root).to_string_lossy()).then(|| {
                     let (sidebar, meta) = (sidebar.clone(), meta.clone());
-                    PopupMenuItem::new(t!("sidebar.turn_into_project").to_string()).on_click(move |_, _, cx| {
+                    PopupMenuItem::new(t!("sidebar.turn_into_project").to_string()).icon(AppIcon::FolderPlus).on_click(move |_, _, cx| {
                         let _ = sidebar.update(cx, |this, cx| this.turn_into_project(&meta, cx));
                     })
                 });
@@ -718,36 +719,39 @@ impl Sidebar {
                     .filter(|project| movable && **project != meta.project())
                     .map(|project| {
                         let (sidebar, id, project) = (sidebar.clone(), meta.id.clone(), project.clone());
-                        PopupMenuItem::new(t!("sidebar.move_to", project = crate::ui::projects::name_of(&project)).to_string()).on_click(move |_, _, cx| {
+                        PopupMenuItem::new(t!("sidebar.move_to", project = crate::ui::projects::name_of(&project)).to_string()).icon(IconName::Folder).on_click(move |_, _, cx| {
                             let _ = sidebar.update(cx, |this, cx| this.move_to_project(&id, &project, cx));
                         })
                     })
                     .collect();
-                let regenerate = regenerate
-                    .clone()
-                    .map(|session| PopupMenuItem::new(t!("sidebar.regenerate_title").to_string()).on_click(move |_, _, cx| session.update(cx, |session, cx| session.regenerate_title(cx))));
+                let regenerate = regenerate.clone().map(|session| {
+                    PopupMenuItem::new(t!("sidebar.regenerate_title").to_string()).icon(AppIcon::WandSparkles).on_click(move |_, _, cx| session.update(cx, |session, cx| session.regenerate_title(cx)))
+                });
                 let delete = {
                     let (sidebar, meta) = (sidebar.clone(), meta.clone());
-                    PopupMenuItem::new(t!("sidebar.delete").to_string()).on_click(move |_, window, cx| {
+                    PopupMenuItem::new(t!("sidebar.delete").to_string()).icon(IconName::Delete).on_click(move |_, window, cx| {
                         let _ = sidebar.update(cx, |this, cx| this.delete(&meta, window, cx));
                     })
                 };
-                let section = |label, section| (meta.section != section || meta.archived).then(|| item(label, section, false));
+                let section = |label, icon: Icon, section| (meta.section != section || meta.archived).then(|| item(label, icon, section, false));
                 menu.item(lane)
                     .when_some(child, |menu, item| menu.item(item))
                     .when_some(coordinator, |menu, item| menu.item(item))
                     .when(!joins.is_empty(), |menu| joins.into_iter().fold(menu, |menu, item| menu.item(item)))
                     .separator()
-                    .when_some(section("Pin", Section::Pinned), |menu, item| menu.item(item))
-                    .when_some(section(if meta.section == Section::Pinned { "Unpin" } else { "Move to Active" }, Section::Active), |menu, item| menu.item(item))
-                    .when_some(section("Settle", Section::Settled), |menu, item| menu.item(item))
-                    .when_some(section("Snooze", Section::Snoozed), |menu, item| menu.item(item))
+                    .when_some(section("Pin", AppIcon::Pin.into(), Section::Pinned), |menu, item| menu.item(item))
+                    .when_some(
+                        if meta.section == Section::Pinned { section("Unpin", AppIcon::Pin.into(), Section::Active) } else { section("Move to Active", IconName::Inbox.into(), Section::Active) },
+                        |menu, item| menu.item(item),
+                    )
+                    .when_some(section("Settle", IconName::CircleCheck.into(), Section::Settled), |menu, item| menu.item(item))
+                    .when_some(section("Snooze", AppIcon::Clock.into(), Section::Snoozed), |menu, item| menu.item(item))
                     .separator()
                     .item(unread)
                     .when_some(regenerate, |menu, item| menu.item(item))
                     .when_some(scratch, |menu, item| menu.item(item))
                     .when(!moves.is_empty(), |menu| moves.into_iter().fold(menu.separator(), |menu, item| menu.item(item)))
-                    .item(if meta.archived { item("Unarchive", meta.section, false) } else { item("Archive", meta.section, true) })
+                    .item(if meta.archived { item("Unarchive", AppIcon::ArchiveRestore.into(), meta.section, false) } else { item("Archive", AppIcon::Archive.into(), meta.section, true) })
                     .separator()
                     .item(delete)
             });
@@ -900,9 +904,9 @@ impl Sidebar {
                 cx.notify();
             }))
             .context_menu(move |menu, _, _| {
-                let toggle = |label: String, list: fn(&mut Settings) -> &mut Vec<String>| {
+                let toggle = |label: String, icon: Icon, list: fn(&mut Settings) -> &mut Vec<String>| {
                     let (sidebar, cwd) = (sidebar.clone(), cwd.clone());
-                    PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                    PopupMenuItem::new(label).icon(icon).on_click(move |_, _, cx| {
                         let _ = sidebar.update(cx, |this, cx| {
                             this.change_settings(
                                 |settings| {
@@ -919,12 +923,14 @@ impl Sidebar {
                 };
                 let sleep = {
                     let (sidebar, cwd) = (sidebar.clone(), cwd.clone());
-                    PopupMenuItem::new(t!("sidebar.sleep_project").to_string()).on_click(move |_, _, cx| {
+                    PopupMenuItem::new(t!("sidebar.sleep_project").to_string()).icon(IconName::Moon).on_click(move |_, _, cx| {
                         let _ = sidebar.update(cx, |this, cx| this.sleep_project(&cwd, cx));
                     })
                 };
-                menu.item(toggle(if pinned { t!("sidebar.unpin_project") } else { t!("sidebar.pin_project") }.to_string(), |settings| &mut settings.pinned_projects))
-                    .item(toggle(if hidden { t!("sidebar.show_project") } else { t!("sidebar.hide_project") }.to_string(), |settings| &mut settings.hidden_projects))
+                menu.item(toggle(if pinned { t!("sidebar.unpin_project") } else { t!("sidebar.pin_project") }.to_string(), AppIcon::Pin.into(), |settings| &mut settings.pinned_projects))
+                    .item(toggle(if hidden { t!("sidebar.show_project") } else { t!("sidebar.hide_project") }.to_string(), if hidden { IconName::Eye } else { IconName::EyeOff }.into(), |settings| {
+                        &mut settings.hidden_projects
+                    }))
                     .separator()
                     .item(sleep)
             })
@@ -959,8 +965,8 @@ impl Sidebar {
             menu = menu
                 .separator()
                 .item(item(t!("sidebar.group_by_project").into(), Box::new(|this, _| this.by_project ^= true)).checked(by_project))
-                .item(item(if show { t!("sidebar.hide_filters") } else { t!("sidebar.show_filters") }.into(), Box::new(|this, _| this.show_filters ^= true)))
-                .item(item(t!("sidebar.new_scratch").into(), Box::new(|_, cx| cx.emit(SidebarEvent::NewScratch))));
+                .item(item(if show { t!("sidebar.hide_filters") } else { t!("sidebar.show_filters") }.into(), Box::new(|this, _| this.show_filters ^= true)).icon(AppIcon::Funnel))
+                .item(item(t!("sidebar.new_scratch").into(), Box::new(|_, cx| cx.emit(SidebarEvent::NewScratch))).icon(IconName::Plus));
             if !views.is_empty() {
                 menu = menu.separator().label(t!("sidebar.saved_views").to_string());
             }
@@ -973,11 +979,11 @@ impl Sidebar {
             }
             let current = filter.clone();
             menu = menu.separator().item(if views.contains(&filter) {
-                item(t!("sidebar.delete_view").into(), Box::new(move |this, cx| this.change_settings(|settings| settings.views.retain(|view| *view != current), cx)))
+                item(t!("sidebar.delete_view").into(), Box::new(move |this, cx| this.change_settings(|settings| settings.views.retain(|view| *view != current), cx))).icon(IconName::Delete)
             } else {
-                item(t!("sidebar.save_view").into(), Box::new(move |this, cx| this.change_settings(|settings| settings.views.push(current.clone()), cx)))
+                item(t!("sidebar.save_view").into(), Box::new(move |this, cx| this.change_settings(|settings| settings.views.push(current.clone()), cx))).icon(AppIcon::Bookmark)
             });
-            menu.item(item(t!("sidebar.clear_filters").into(), Box::new(|this, _| this.filter = Filter::default())))
+            menu.item(item(t!("sidebar.clear_filters").into(), Box::new(|this, _| this.filter = Filter::default())).icon(IconName::Close))
         })
     }
 
@@ -1232,24 +1238,24 @@ fn nest(groups: &mut Vec<Group>) {
 
 /// The actions on several picked sessions at once, from the selection bar or a picked row's menu.
 fn selection_menu(menu: PopupMenu, sidebar: WeakEntity<Sidebar>, ids: Vec<String>, archived: bool) -> PopupMenu {
-    let item = |label: &'static str, run: fn(&mut Sidebar, &[String], &'static str, &mut Window, &mut Context<Sidebar>)| {
+    let item = |label: &'static str, icon: Icon, run: fn(&mut Sidebar, &[String], &'static str, &mut Window, &mut Context<Sidebar>)| {
         let (sidebar, ids) = (sidebar.clone(), ids.clone());
-        PopupMenuItem::new(label).on_click(move |_, window, cx| {
+        PopupMenuItem::new(label).icon(icon).on_click(move |_, window, cx| {
             let _ = sidebar.update(cx, |this, cx| run(this, &ids, label, window, cx));
         })
     };
-    menu.item(item("Pin", |this, ids, label, window, cx| this.file(ids, Some(Section::Pinned), false, label, window, cx)))
-        .item(item("Move to Active", |this, ids, label, window, cx| this.file(ids, Some(Section::Active), false, label, window, cx)))
-        .item(item("Settle", |this, ids, label, window, cx| this.file(ids, Some(Section::Settled), false, label, window, cx)))
-        .item(item("Snooze", |this, ids, label, window, cx| this.file(ids, Some(Section::Snoozed), false, label, window, cx)))
+    menu.item(item("Pin", AppIcon::Pin.into(), |this, ids, label, window, cx| this.file(ids, Some(Section::Pinned), false, label, window, cx)))
+        .item(item("Move to Active", IconName::Inbox.into(), |this, ids, label, window, cx| this.file(ids, Some(Section::Active), false, label, window, cx)))
+        .item(item("Settle", IconName::CircleCheck.into(), |this, ids, label, window, cx| this.file(ids, Some(Section::Settled), false, label, window, cx)))
+        .item(item("Snooze", AppIcon::Clock.into(), |this, ids, label, window, cx| this.file(ids, Some(Section::Snoozed), false, label, window, cx)))
         .separator()
-        .item(item("Mark read", |this, ids, _, _, cx| this.set_unread(ids, false, cx)))
-        .item(item("Mark unread", |this, ids, _, _, cx| this.set_unread(ids, true, cx)))
+        .item(item("Mark read", IconName::Eye.into(), |this, ids, _, _, cx| this.set_unread(ids, false, cx)))
+        .item(item("Mark unread", IconName::EyeOff.into(), |this, ids, _, _, cx| this.set_unread(ids, true, cx)))
         .separator()
         .item(if archived {
-            item("Unarchive", |this, ids, label, window, cx| this.file(ids, None, false, label, window, cx))
+            item("Unarchive", AppIcon::ArchiveRestore.into(), |this, ids, label, window, cx| this.file(ids, None, false, label, window, cx))
         } else {
-            item("Archive", |this, ids, label, window, cx| this.file(ids, None, true, label, window, cx))
+            item("Archive", AppIcon::Archive.into(), |this, ids, label, window, cx| this.file(ids, None, true, label, window, cx))
         })
 }
 
