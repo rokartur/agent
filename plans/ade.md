@@ -258,6 +258,20 @@ One run each, to the 10 ms clock tick of `/proc/self/stat`.
 
 The binary is 2.4 times the macOS one: it links wgpu and naga, Wayland and X11 together, where macOS draws through Metal; the split per part is not measured. The CI job `linux` in `.github/workflows/ade.yml` builds on x86_64 (`ubuntu-24.04`), prints both sizes in its summary and fails when no first frame comes within 120 s. Start under Xvfb on a software renderer says the window opens, not how fast it opens on a desktop.
 
+### Windows, measured 2026-12-12
+
+#480, the `windows-window` job of `.github/workflows/ade.yml` (`windows-latest`, x86_64 MSVC, Zig 0.17.1 for Ghostty's VT library at the same rev `89a9fb1`), `cargo build --release --locked` with the macOS profile, CI run 48911905707.
+
+| Metric | x86_64 |
+| :- | -: |
+| `ade.exe`, stripped | 23.17 MB |
+| zip -9 of the exe (7-Zip) | 9.54 MB |
+| `ade --bench-start` on the runner's desktop | 507.9 ms |
+
+The exe is a third smaller than the Linux binary: gpui draws through Direct3D 11 (`gpui-fast-d3d11`) with precompiled shaders, so neither wgpu nor naga is linked. The release asset `Agent-windows-x86_64.zip` adds `VERSION` and the 64-byte `ade.sig` to this zip (`scripts/package-windows.sh`).
+
+One start run, to `GetProcessTimes`' creation time, on a GitHub runner, which has no GPU; like Xvfb on Linux it says the window opens, not how fast. The exe needs `ade.exe.manifest` linked in: without Common Controls 6 the loader stops at `comctl32!TaskDialogIndirect` (`STATUS_ENTRYPOINT_NOT_FOUND`, exit 127 in bash).
+
 ### M14, measured 2026-12-11
 
 `scripts/size.sh` on 586e3ea (A, before M14) and the M14 branch (B: browser tab on `gpui-webview` 0.13.0 with `wry` 0.57, design mode, HTML render rows, window snap shot through `objc2-core-graphics` and `objc2-application-services`, image annotation; `speech` was already on in A): binary 19.12 to 19.43 MB (+0.31 MB), zip 9.80 to 9.93 MB, crate count under the 540 limit.
@@ -357,6 +371,7 @@ Each one is a check that fails in CI or in a bench.
 | RSS with 8 sessions of 2,000 events each | 132 MB (measured 112 to 120 MB in M2; 125.9 to 128.5 MB on main after #314), agent processes not counted | `scripts/bench.sh`, peak RSS, median over its rounds |
 | RSS with 16 terminals of 5,000 lines (8 sessions x 2), hidden ones dropped, one session shown | 133 MB (measured 120.6 to 120.9 MB on #333), no session events | `ade --bench-rss`, resident after showing the first session again; `terms_shown_mb` in `scripts/bench.sh` |
 | Binary, stripped, Linux | no limit (33.74 MB x86_64, 30.20 MB aarch64, 2026-12-11) | the `linux` job of `ade.yml` prints it, x86_64 |
+| Binary, stripped, Windows | no limit (23.17 MB x86_64, zip 9.54 MB, 2026-12-12) | the `windows-window` job of `ade.yml` prints both |
 | Crates in the graph | 540 | `cargo tree -e normal,build` in `scripts/size.sh`, fails above the limit |
 
 The limits for frame and RSS are targets set before the first measurement. M2 and M4 replace each with the measured number plus 10% headroom; M0 did this for start, M2 for the stream frame time and RSS.
@@ -1172,7 +1187,7 @@ Check: a policy file that caps the mode at "ask" makes the "full access" choice 
   - The agent runs in a session folder that is not a repo: it holds one worktree per repo, named by the repo's folder, each on the session's branch. ACP's one cwd is that folder.
   - The diff pane reads each worktree as today and shows one tree with a top folder per repo; stage, commit and push act on the repo of the file or folder. The rollup is one PR per repo with changes, each body linking the others, and the title bar shows one PR button whose state is the worst of them.
 - **Sparse checkout and submodule policy** for new worktrees, passed to `git`. Built (#411): `worktree.sparse` in `agent.json` lists the directories a new worktree checks out in git's cone mode (`worktree add --no-checkout`, `sparse-checkout set --cone`, `read-tree -mu HEAD`); `worktree.submodules` is `none` (the default, as `git worktree add` leaves them), `init` or `recursive`. A failed submodule update is a step in the thread, not a failed creation.
-- **Linux and Windows.** gpui-fast, libghostty-vt and portable-pty support both. macOS arm64 first; each platform gets its own size budget. Linux built (#412): the `x11` kit feature beside Wayland, `--bench-start` through `/proc`, and the `linux` CI job ("Baseline", Linux). Windows is planned in #480 (build and window in CI), #433 (job object for scripts and agents), #481 (hook socket and peers), #482 (time zone, reduced motion, announcements, stderr log) and #483 (package, signing, update).
+- **Linux and Windows.** gpui-fast, libghostty-vt and portable-pty support both. macOS arm64 first; each platform gets its own size budget. Linux built (#412): the `x11` kit feature beside Wayland, `--bench-start` through `/proc`, and the `linux` CI job ("Baseline", Linux). Windows built (#480, "Baseline", Windows): job objects end scripts and agents with their children (#433), `ade.sock` and peer cards over AF_UNIX as `agent` speaks it (#481), the local time zone, the animation setting and the stderr log (#482), and a zip signed with ADE's own Ed25519 key that the update checks, no Authenticode, so SmartScreen warns on first start (#483). Screen reader announcements on Windows wait in #486.
 
 Not planned: see "Not planned, with the reason" under "Feature inventory".
 
