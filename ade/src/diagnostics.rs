@@ -114,4 +114,24 @@ mod tests {
         assert_eq!(tail(&log, 2), "two\nthree");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Runs in a child test process: `capture` takes over the process's stderr.
+    #[cfg(windows)]
+    #[test]
+    fn stderr_lands_in_the_log() {
+        if let Some(log) = std::env::var_os("ADE_TEST_STDERR_LOG") {
+            capture(Path::new(&log)).unwrap();
+            eprintln!("from the window");
+            std::process::Command::new("cmd").args(["/c", "echo from a child 1>&2"]).status().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            return;
+        }
+        let log = std::env::temp_dir().join(format!("ade-stderr-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&log);
+        let exe = std::env::current_exe().unwrap();
+        let status = std::process::Command::new(exe).args(["diagnostics::tests::stderr_lands_in_the_log", "--exact", "--nocapture"]).env("ADE_TEST_STDERR_LOG", &log).status().unwrap();
+        assert!(status.success());
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(text.contains("from the window") && text.contains("from a child"), "{text}");
+    }
 }

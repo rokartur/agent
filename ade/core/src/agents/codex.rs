@@ -200,7 +200,7 @@ impl Codex {
         self.rpc.kill()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn pid(&self) -> u32 {
         self.rpc.pid()
     }
@@ -343,7 +343,7 @@ fn handle(rpc: &Rpc, state: &State, message: &Value) -> Option<Event> {
 }
 
 /// Codex's `RateLimitSnapshot`: its primary and secondary windows, those with neither a length nor a reset left out.
-pub(crate) fn limits(snapshot: &Value) -> Limits {
+pub fn limits(snapshot: &Value) -> Limits {
     let windows = [&snapshot["primary"], &snapshot["secondary"]]
         .into_iter()
         .filter(|window| window["windowDurationMins"].as_u64().unwrap_or_default() > 0 || window["resetsAt"].as_u64().unwrap_or_default() > 0)
@@ -747,7 +747,7 @@ mod tests {
     use std::path::Path;
 
     /// A real `codex app-server` session, both directions: `> ` lines ADE wrote, `< ` lines Codex wrote.
-    const TRANSCRIPT: &str = include_str!("../../tests/codex-transcript.jsonl");
+    const TRANSCRIPT: &str = include_str!("../../../tests/codex-transcript.jsonl");
 
     fn lines(transcript: &str) -> impl Iterator<Item = (&str, Value)> {
         transcript.lines().map(|line| {
@@ -785,7 +785,7 @@ mod tests {
     }
 
     fn expected() -> Vec<Event> {
-        include_str!("../../tests/codex-events.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+        include_str!("../../../tests/codex-events.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect()
     }
 
     #[test]
@@ -880,7 +880,7 @@ mod tests {
 
     /// Codex 0.174.0 `app-server`: a command approved with escalated access runs on, Stop, and ADE's terminate of its
     /// background terminal; recorded by `record_a_stop_transcript`.
-    const STOP_TRANSCRIPT: &str = include_str!("../../tests/codex-stop-transcript.jsonl");
+    const STOP_TRANSCRIPT: &str = include_str!("../../../tests/codex-stop-transcript.jsonl");
 
     #[test]
     fn stop_terminates_the_background_terminal_of_an_approved_command() {
@@ -1216,7 +1216,7 @@ mod tests {
 
     /// Codex 0.175.0 `app-server`: one turn in plan mode, whose plan streams as a plan item; recorded by
     /// `record_a_plan_transcript`.
-    const PLAN_TRANSCRIPT: &str = include_str!("../../tests/codex-plan-transcript.jsonl");
+    const PLAN_TRANSCRIPT: &str = include_str!("../../../tests/codex-plan-transcript.jsonl");
 
     #[test]
     fn a_plan_mode_turn_shows_its_plan() {
@@ -1229,7 +1229,7 @@ mod tests {
 
     /// Codex 0.177.0 `app-server`: the usage limits of a ChatGPT account, its `account/rateLimits/read` answer of
     /// 2026-12-11 as the `account/rateLimits/updated` Codex sends on every turn.
-    const LIMITS_TRANSCRIPT: &str = include_str!("../../tests/codex-limits-transcript.jsonl");
+    const LIMITS_TRANSCRIPT: &str = include_str!("../../../tests/codex-limits-transcript.jsonl");
 
     #[test]
     fn a_rate_limit_update_becomes_the_limits_with_their_reset() {
@@ -1251,7 +1251,7 @@ mod tests {
 
     /// `codex app-server generate-json-schema --experimental` of codex-cli 0.177.0, the bundle of every type; the weekly
     /// `codex-schema` workflow fails when the newest Codex prints another.
-    const SCHEMA: &str = include_str!("../../tests/codex-schema.json");
+    const SCHEMA: &str = include_str!("../../../tests/codex-schema.json");
 
     /// The definition `name` of the committed schema, at its top level or under `v2`.
     fn definition<'a>(root: &'a Value, name: &str) -> Option<&'a Value> {
@@ -1623,7 +1623,7 @@ pump(sys.stdin.buffer, codex.stdin, ">")
             anonymize(&mut message);
             recorded.push_str(&format!("{direction} {message}\n"));
         }
-        std::fs::write(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(name), &recorded).unwrap();
+        std::fs::write(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests").join(name), &recorded).unwrap();
     }
 
     /// Replaces what names the account or the machine with fixed values of the same type.
@@ -1651,7 +1651,7 @@ pump(sys.stdin.buffer, codex.stdin, ">")
     #[test]
     #[ignore = "rewrites the expected events"]
     fn rewrite_expected_events() {
-        let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+        let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests");
         let recorded = std::fs::read_to_string(tests.join("codex-transcript.jsonl")).unwrap();
         let events: Vec<String> = events(&recorded).iter().map(|event| serde_json::to_string(event).unwrap()).collect();
         std::fs::write(tests.join("codex-events.jsonl"), events.join("\n") + "\n").unwrap();

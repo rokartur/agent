@@ -844,7 +844,7 @@ mod gui_tests {
 
     /// Waits until `done`, letting the session take in its agent's events.
     fn wait(cx: &mut TestAppContext, what: &str, done: &dyn Fn(&gpui_kit::App) -> bool) {
-        crate::workspace::tests::wait_for(what, || {
+        crate::workspace::test_support::wait_for(what, || {
             // The session takes in the agent's events once a frame's timer fires.
             cx.executor().advance_clock(std::time::Duration::from_secs(1));
             cx.run_until_parked();

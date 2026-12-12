@@ -876,9 +876,9 @@ mod tests {
     #[test]
     fn a_recorded_stream_paints_the_stored_grid() {
         let mut vt = Vt::new(60, 16).unwrap();
-        vt.vt_write(include_bytes!("../tests/terminal-stream.bin"));
+        vt.vt_write(include_bytes!("../../tests/terminal-stream.bin"));
         let actual = grid(&vt);
-        let expected = include_str!("../tests/terminal-grid.txt");
+        let expected = include_str!("../../tests/terminal-grid.txt");
         if actual != expected {
             fs::write(std::env::temp_dir().join("terminal-grid.actual"), &actual).unwrap();
         }

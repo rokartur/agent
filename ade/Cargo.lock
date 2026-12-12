@@ -175,11 +175,11 @@ dependencies = [
 name = "ade"
 version = "0.1.125"
 dependencies = [
+ "ade-core",
  "ashpd",
  "async-channel",
  "base64 0.23.1",
  "block2 0.6.2",
- "crc32fast",
  "ed25519-compact",
  "gpui-kit",
  "gpui-webview",
@@ -188,22 +188,36 @@ dependencies = [
  "notify",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
- "objc2-application-services",
  "objc2-core-foundation",
- "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "objc2-user-notifications",
  "objc2-web-kit",
  "percent-encoding",
- "portable-pty",
  "rust-i18n",
  "serde",
  "serde_json",
  "syntect",
  "two-face",
  "windows-registry 0.6.1",
- "windows-sys 0.61.2",
  "wry",
+]
+
+[[package]]
+name = "ade-core"
+version = "0.1.125"
+dependencies = [
+ "async-channel",
+ "crc32fast",
+ "libc",
+ "libghostty-vt",
+ "objc2-application-services",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "portable-pty",
+ "serde",
+ "serde_json",
+ "windows-registry 0.6.1",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

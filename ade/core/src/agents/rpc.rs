@@ -112,7 +112,7 @@ impl Rpc {
         self.killed.load(Ordering::Relaxed) || self.exit_expected.load(Ordering::Relaxed)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn pid(&self) -> u32 {
         self.child.lock().unwrap().id()
     }

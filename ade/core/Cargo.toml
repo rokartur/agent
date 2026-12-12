@@ -1,0 +1,29 @@
+[package]
+name = "ade-core"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[features]
+# The fixtures the window's tests build on: a fake gh, a scratch repo with worktrees, a blocking executor.
+test-support = []
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+crc32fast = "1"
+async-channel = "2"
+portable-pty = "0.9"
+libghostty-vt.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
+# A window snap shot: the windows on screen, and the text of one through the accessibility API.
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGWindow"] }
+objc2-application-services = { version = "0.3", default-features = false, features = ["std", "AXUIElement", "AXError", "HIServices", "libc"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-registry = "0.6"
+# Job objects, process times, the time zone, the animation setting and stderr; already in the tree through notify and rustix.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Time", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }

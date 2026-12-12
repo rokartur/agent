@@ -415,7 +415,7 @@ mod tests {
 
     #[test]
     fn blame_names_each_line_s_author_and_the_uncommitted_ones() {
-        let repo = crate::workspace::tests::repo("m11-blame");
+        let repo = crate::workspace::test_support::repo("m11-blame");
         let git = |args: &[&str]| crate::workspace::git(&repo, args).unwrap();
         std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
         git(&["add", "a.txt"]);
@@ -434,7 +434,7 @@ mod tests {
     #[gpui_kit::test]
     fn the_status_line_names_the_cursor_line_s_author(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
-        let repo = crate::workspace::tests::repo("m11-blame-status");
+        let repo = crate::workspace::test_support::repo("m11-blame-status");
         let mut view = None;
         cx.open_window(size(px(800.), px(600.)), |window, cx| {
             let session = session(&repo, cx);

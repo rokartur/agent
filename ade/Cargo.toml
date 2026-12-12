@@ -1,19 +1,32 @@
-[package]
-name = "ade"
+[workspace]
+members = [".", "core"]
+# Plain cargo commands in ade/ (the gate, CI) cover the core's tests too.
+default-members = [".", "core"]
+
+# One version for both: the update check and the ACP client info read CARGO_PKG_VERSION in either crate.
+[workspace.package]
 version = "0.1.125"
 edition = "2024"
+
+[workspace.dependencies]
+# Pinned by revision: crates.io 0.2.2 pins a Ghostty commit that needs Zig 0.15.2; this one builds with Zig 0.17.1.
+libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "89a9fb1ff115026ec3c0c52953f9fe8ba520b96c", default-features = false }
+
+[package]
+name = "ade"
+version.workspace = true
+edition.workspace = true
 publish = false
 
 [dependencies]
 # x11: Linux gets X11 beside the kit's Wayland, so a window opens under Xvfb in CI and on X11 desktops; macOS links neither.
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fast", "component", "assets", "speech", "x11"] }
+ade-core = { path = "core" }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-crc32fast = "1"
 base64 = "0.23"
 async-channel = "2"
-portable-pty = "0.9"
 syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
 notify = "9"
 # The kit's own strings use it, so one set_locale switches both.
@@ -22,8 +35,7 @@ rust-i18n = "4.2.4"
 gpui-webview = { version = "=0.13.0", default-features = false, features = ["gpui-fast"] }
 wry = "0.57"
 percent-encoding = "2"
-# Pinned by revision: crates.io 0.2.2 pins a Ghostty commit that needs Zig 0.15.2; this one builds with Zig 0.17.1.
-libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "89a9fb1ff115026ec3c0c52953f9fe8ba520b96c", default-features = false }
+libghostty-vt.workspace = true
 
 # The system accent color and reduced motion, the echo bench's native key events, the bare
 # binary's Dock icon, the Dock badge, its notification permission and notification sounds, design mode's screenshot;
@@ -33,9 +45,6 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSColor", "NSColorSpace", "NSApplication", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSWindow", "NSWorkspace"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
-# A window snap shot: the windows on screen, and the text of one through the accessibility API.
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGWindow"] }
-objc2-application-services = { version = "0.3", default-features = false, features = ["std", "AXUIElement", "AXError", "HIServices", "libc"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSString", "NSURL"] }
 # Design mode's screenshot of the picked element, from the page itself.
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKSnapshotConfiguration"] }
@@ -45,8 +54,6 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 windows-registry = "0.6"
 # The update's signature check (update.rs); one crate, without its key generation.
 ed25519-compact = { version = "2.6", default-features = false, features = ["std"] }
-# Job objects, process times, the time zone, the animation setting and stderr; already in the tree through notify and rustix.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Time", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13", default-features = false, features = ["settings", "async-io"] }
@@ -56,6 +63,7 @@ syntect = { version = "5.3", default-features = false, features = ["parsing", "r
 two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
 
 [dev-dependencies]
+ade-core = { path = "core", features = ["test-support"] }
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fast", "component", "assets", "test-support"] }
 
 # shortcut: gpui-kit 0.13.0 plus the cached speech authorization status (longbridge/gpui-kit#4602), so the mic button

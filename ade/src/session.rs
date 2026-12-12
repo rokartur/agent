@@ -1535,7 +1535,7 @@ mod tests {
             let root = std::env::temp_dir().join(format!("ade-m10-wake-{ignore}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             let bin = root.join("bin");
-            let gh = crate::forge::tests::fake_gh(&bin, &[("pr view", &pull_request(RUNNING))]).to_string_lossy().into_owned();
+            let gh = crate::forge::test_support::fake_gh(&bin, &[("pr view", &pull_request(RUNNING))]).to_string_lossy().into_owned();
             let store = Rc::new(RefCell::new(Store::open(&root.join("store")).unwrap()));
             if ignore {
                 store.borrow_mut().set_key(None, &["wake", "checks"], Some(json!("ignore"))).unwrap();
@@ -1549,7 +1549,7 @@ mod tests {
                 assert_eq!(session.read(cx).doing().as_deref(), Some("Waiting on api#212 checks"));
             });
 
-            crate::forge::tests::fake_gh(&bin, &[("pr view", &pull_request(FAILED))]);
+            crate::forge::test_support::fake_gh(&bin, &[("pr view", &pull_request(FAILED))]);
             cx.executor().advance_clock(wake::POLL);
             wait_until(cx, &session, |session| session.meta.wake.as_ref().is_some_and(|wake| wake.head == "a"));
             if !ignore {
@@ -1595,7 +1595,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let bin = root.join("bin");
         let passed = r#"[{"name":"test","conclusion":"SUCCESS"}]"#;
-        let gh = crate::forge::tests::fake_gh(&bin, &[("pr view", &pull_request(passed))]).to_string_lossy().into_owned();
+        let gh = crate::forge::test_support::fake_gh(&bin, &[("pr view", &pull_request(passed))]).to_string_lossy().into_owned();
         let store = Rc::new(RefCell::new(Store::open(&root.join("store")).unwrap()));
         store.borrow_mut().set_key(None, &["wake", "checks"], Some(json!("ignore"))).unwrap();
         let open = |cx: &mut gpui_kit::TestAppContext| {
@@ -1611,7 +1611,7 @@ mod tests {
         wait_until(cx, &last, |session| session.meta.wake.as_ref().is_some_and(|wake| wake.number == 212));
 
         let reviewed = pull_request(passed).replace(r#""reviews":[]"#, r#""reviews":[{"author":{"login":"ann"},"state":"CHANGES_REQUESTED","body":"Rename it."}]"#);
-        crate::forge::tests::fake_gh(&bin, &[("pr view", &reviewed)]);
+        crate::forge::test_support::fake_gh(&bin, &[("pr view", &reviewed)]);
         cx.executor().advance_clock(wake::POLL);
         wait_until(cx, &last, |session| turns_ended(session) == 1);
         wait_until(cx, &first, |session| session.meta.wake.is_none());
@@ -2023,8 +2023,8 @@ mod tests {
     fn the_first_turn_names_the_branch_of_the_sessions_worktree(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::AppContext as _;
         cx.executor().allow_parking();
-        let repo = crate::workspace::tests::repo("session-branch");
-        let worktree = crate::workspace::tests::new_worktree(&repo, "s1");
+        let repo = crate::workspace::test_support::repo("session-branch");
+        let worktree = crate::workspace::test_support::new_worktree(&repo, "s1");
         let store = Rc::new(RefCell::new(Store::open(&repo.parent().unwrap().join("store")).unwrap()));
         let meta = SessionMeta { id: "s1".into(), ..Session::new_meta(&worktree.path.to_string_lossy(), crate::fake::command()) };
         let session = cx.new(|cx| Session::open(store, meta, cx).unwrap());

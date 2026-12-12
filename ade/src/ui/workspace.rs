@@ -340,7 +340,7 @@ mod tests {
     use super::{WorkspacePickers, create_for, shown};
     use crate::session::Session;
     use crate::store::Store;
-    use crate::workspace::tests::{app_root, repo, wait_for};
+    use crate::workspace::test_support::{app_root, repo, wait_for};
     use crate::workspace::{self, Creation, Worktree, approve};
 
     fn pickers_on(cwd: &str, cx: &mut TestAppContext) -> Entity<WorkspacePickers> {

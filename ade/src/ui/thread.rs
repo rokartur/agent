@@ -2350,7 +2350,7 @@ mod tests {
             view.rows.iter().map(row).collect()
         };
         let expected = [format!("user: {prompt}"), "tools: Write /private/tmp/ade-m6/repo2/plan.txt".into(), "text: done".into(), "divider: Resumed the agent's session".into()];
-        crate::workspace::tests::wait_for("the replayed reply", || {
+        crate::workspace::test_support::wait_for("the replayed reply", || {
             // The session takes in the agent's events once a frame's timer fires.
             cx.executor().advance_clock(std::time::Duration::from_secs(1));
             cx.run_until_parked();

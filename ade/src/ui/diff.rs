@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -10,7 +11,9 @@ use std::sync::Arc;
 use gpui_kit::base::{Disableable as _, TestSupportExt as _};
 use gpui_kit::component::button::{ButtonVariant, DropdownButton};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffFileStatus, DiffGutterMarker, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight, DiffState};
+use gpui_kit::component::diff::{
+    Diff, DiffAnnotation, DiffFile, DiffFileStatus, DiffGutterMarker, DiffLinePosition, DiffLineRange, DiffMode, DiffParseOptions, DiffSide, DiffSpanHighlight, DiffState,
+};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -20,7 +23,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::event::{Event, Record};
-use crate::review::{self, Comment, Span};
+use crate::review::{self, Comment};
 use crate::session::{Appended, Session};
 use crate::ui::files::file_tree;
 use crate::ui::icons::AppIcon;
@@ -232,12 +235,17 @@ impl DiffPane {
                 None => worktree.clone(),
             };
             let changes = review::changes(&shown, &wrote)?;
-            let images = changes.files.iter().filter(|file| file.is_binary() && crate::session::image_mime(file.path()).is_some()).map(|file| file.path().to_string()).collect::<Vec<_>>();
+            let diff_files = if changes.patch.is_empty() {
+                Vec::new()
+            } else {
+                DiffFile::parse_with(&changes.patch, DiffParseOptions::new().truncated_hunks(changes.truncated)).map_err(|error| error.message().to_string())?
+            };
+            let images = diff_files.iter().filter(|file| file.is_binary() && crate::session::image_mime(file.path()).is_some()).map(|file| file.path().to_string()).collect::<Vec<_>>();
             let images = images.into_iter().map(|path| (review::image_sides(&shown, &path), path)).collect::<Vec<_>>();
             let files = workspace::files(&worktree.path)?;
             let conflicts = workspace::conflicts(&worktree.path)?;
             let refs = workspace::start_points(&worktree.repo).unwrap_or_default();
-            Ok::<_, String>(Some(Some((worktree, changes, images, files, conflicts, refs))))
+            Ok::<_, String>(Some(Some((worktree, changes, diff_files, images, files, conflicts, refs))))
         });
         cx.spawn(async move |this, cx| {
             let read = read.await;
@@ -249,7 +257,7 @@ impl DiffPane {
                         (this.worktree, this.error) = (None, None);
                         this.files.clear();
                     }
-                    Ok(Some(Some((worktree, changes, images, files, conflicts, refs)))) => {
+                    Ok(Some(Some((worktree, changes, diff_files, images, files, conflicts, refs)))) => {
                         this.error = None;
                         this.omitted = changes.omitted;
                         this.files = files;
@@ -261,7 +269,7 @@ impl DiffPane {
                         this.worktree = Some(worktree);
                         this.images = images.into_iter().map(|((before, after), path)| (path.clone(), image(&path, before), image(&path, after))).collect();
                         this.agent_lines = changes.agent_lines;
-                        this.state.update(cx, |state, cx| state.set_files(changes.files, cx));
+                        this.state.update(cx, |state, cx| state.set_files(diff_files, cx));
                         cx.emit(DiffPaneEvent::Read);
                         this.update_tree(cx);
                         this.update_matches(cx);
@@ -326,7 +334,7 @@ impl DiffPane {
 
     fn update_matches(&mut self, cx: &mut Context<DiffPane>) {
         let query = self.find.read(cx).value().to_string();
-        self.matches = review::find_spans(self.state.read(cx).files(), &query);
+        self.matches = find_spans(self.state.read(cx).files(), &query);
         self.current = None;
         cx.notify();
     }
@@ -966,7 +974,7 @@ impl Render for DiffPane {
         let pane = cx.entity().downgrade();
         let mut highlights = Vec::new();
         if self.whitespace {
-            for (position, span) in review::whitespace_spans(self.state.read(cx).files()) {
+            for (position, span) in whitespace_spans(self.state.read(cx).files()) {
                 highlights.push(DiffSpanHighlight::new(position, span).with_background(theme.danger.opacity(0.25)));
             }
         }
@@ -1049,6 +1057,44 @@ impl Render for DiffPane {
     }
 }
 
+/// A character span on one line of the diff: the unit of a span highlight.
+type Span = (DiffLinePosition, Range<usize>);
+
+/// The whitespace a reader cannot see: each tab, and each run of spaces or tabs that ends a line.
+fn whitespace_spans(files: &[DiffFile]) -> Vec<Span> {
+    let mut spans = Vec::new();
+    for file in files {
+        for (position, text) in file.source_lines() {
+            let trailing = text.trim_end_matches([' ', '\t']).len();
+            for (at, _) in text[..trailing].match_indices('\t') {
+                spans.push((position.clone(), at..at + 1));
+            }
+            if trailing < text.len() {
+                spans.push((position, trailing..text.len()));
+            }
+        }
+    }
+    spans
+}
+
+/// Each place `query` occurs in the diff's lines, ASCII letters matched in either case, in diff order.
+fn find_spans(files: &[DiffFile], query: &str) -> Vec<Span> {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    // ASCII-only lowering keeps every byte offset, so a match in the lowered line is a span of the line itself.
+    let query = query.to_ascii_lowercase();
+    let mut spans = Vec::new();
+    for file in files {
+        for (position, text) in file.source_lines() {
+            for (at, _) in text.to_ascii_lowercase().match_indices(&query) {
+                spans.push((position.clone(), at..at + query.len()));
+            }
+        }
+    }
+    spans
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -1060,13 +1106,13 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AppContext as _, Entity, TestAppContext, px, size};
 
-    use super::DiffPane;
+    use super::{DiffFile, DiffPane, Span, find_spans, whitespace_spans};
     use crate::event::Event;
     use crate::review::{self, Comment};
     use crate::session::Session;
     use crate::store::Store;
     use crate::workspace;
-    use crate::workspace::tests::{app_root, new_worktree, repo, wait_for};
+    use crate::workspace::test_support::{app_root, new_worktree, repo, wait_for};
 
     /// A pane in a window on a session working in `cwd`, read once.
     fn pane_on(repo: &Path, cwd: &Path, cx: &mut TestAppContext) -> (Entity<DiffPane>, Entity<Session>, gpui_kit::AnyWindowHandle) {
@@ -1093,6 +1139,19 @@ mod tests {
             cx.run_until_parked();
             pane.read_with(cx, |pane, _| !pane.reading && !pane.acting)
         });
+    }
+
+    #[test]
+    fn whitespace_marks_tabs_and_trailing_runs_and_find_matches_either_case() {
+        let patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,2 @@\n-Old line\n+\tnew Line  \n+old\n";
+        let files = DiffFile::parse(patch).unwrap();
+        let shown = |spans: Vec<Span>| -> Vec<(bool, usize, std::ops::Range<usize>)> {
+            spans.into_iter().map(|(position, span)| (position.side() == gpui_kit::component::diff::DiffSide::Modified, position.line(), span)).collect()
+        };
+        assert_eq!(shown(whitespace_spans(&files)), [(true, 1, 0..1), (true, 1, 9..11)]);
+        assert_eq!(shown(find_spans(&files, "LINE")), [(false, 1, 4..8), (true, 1, 5..9)]);
+        assert_eq!(shown(find_spans(&files, "old")), [(false, 1, 0..3), (true, 2, 0..3)]);
+        assert!(find_spans(&files, "").is_empty());
     }
 
     #[gpui_kit::test]
@@ -1168,7 +1227,7 @@ mod tests {
         cx.executor().allow_parking();
         let repo = repo("ade-m3-pane-ignored");
         std::fs::write(repo.join(".gitignore"), ".env\n").unwrap();
-        workspace::tests::commit_all(&repo, "ignore");
+        workspace::test_support::commit_all(&repo, "ignore");
         let worktree = new_worktree(&repo, "s1");
         std::fs::write(worktree.path.join(".env"), "KEY=1").unwrap();
         let (pane, _, window) = pane_on(&repo, &worktree.path, cx);
@@ -1334,7 +1393,7 @@ mod tests {
         let dir = repo.parent().unwrap().to_path_buf();
         let worktree = new_worktree(&repo, "s1");
         std::fs::write(worktree.path.join("new.txt"), "x").unwrap();
-        workspace::tests::commit_all(&worktree.path, "Add new.txt");
+        workspace::test_support::commit_all(&worktree.path, "Add new.txt");
         let agent = dir.join("pr-agent.sh");
         std::fs::write(
             &agent,
@@ -1401,9 +1460,9 @@ b
         let repo = repo("m10-pane-conflict");
         let worktree = new_worktree(&repo, "s1");
         std::fs::write(repo.join("README.md"), "one\nmain\n").unwrap();
-        workspace::tests::commit_all(&repo, "on main");
+        workspace::test_support::commit_all(&repo, "on main");
         std::fs::write(worktree.path.join("README.md"), "one\nbranch\n").unwrap();
-        workspace::tests::commit_all(&worktree.path, "on the branch");
+        workspace::test_support::commit_all(&worktree.path, "on the branch");
         std::fs::write(worktree.path.join("clean.txt"), "x\n").unwrap();
         assert!(workspace::git(&worktree.path, &["-c", "user.name=ade", "-c", "user.email=ade@localhost", "merge", "main"]).is_err(), "the merge conflicts");
         let (pane, _, _) = pane_on(&repo, &worktree.path, cx);
@@ -1426,7 +1485,7 @@ b
 ",
         )
         .unwrap();
-        workspace::tests::commit_all(&worktree.path, "a");
+        workspace::test_support::commit_all(&worktree.path, "a");
         let (pane, _, window) = pane_on(&repo, &worktree.path, cx);
         let paths = |cx: &mut TestAppContext| pane.read_with(cx, |pane, cx| pane.state.read(cx).files().iter().map(|file| file.path().to_string()).collect::<Vec<_>>());
         assert_eq!(paths(cx), ["a.txt"]);

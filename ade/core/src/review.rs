@@ -2,10 +2,7 @@
 //! through `fs/write_text_file` or a Codex file change, and diff comments folded into one prompt.
 
 use std::collections::HashMap;
-use std::ops::Range;
 use std::path::Path;
-
-use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffParseOptions};
 
 use crate::event::{Event, Record};
 use crate::workspace::{Worktree, git, git_raw};
@@ -16,7 +13,9 @@ const PATCH_LIMIT: usize = 3 << 20;
 const UNTRACKED_LIMIT: usize = 300;
 
 pub struct Changes {
-    pub files: Vec<DiffFile>,
+    /// Unified diff of every file; `truncated` when its last hunk was cut at `PATCH_LIMIT`.
+    pub patch: String,
+    pub truncated: bool,
     /// Per path relative to the worktree, the 1-based lines of the current file the agent wrote.
     pub agent_lines: HashMap<String, Vec<usize>>,
     /// Untracked files left out: past `UNTRACKED_LIMIT`, or larger than the diff has room for.
@@ -49,9 +48,8 @@ pub fn changes(worktree: &Worktree, wrote: &[Record]) -> Result<Changes, String>
         patch.push_str(&diff(&worktree.path, &["--no-index", "--", "/dev/null", name])?);
     }
     let truncated = cut(&mut patch)?;
-    let files = if patch.is_empty() { Vec::new() } else { DiffFile::parse_with(&patch, DiffParseOptions::new().truncated_hunks(truncated)).map_err(|error| error.message().to_string())? };
     let root = worktree.path.canonicalize().map_err(|error| format!("Cannot resolve {}: {error}", worktree.path.display()))?;
-    Ok(Changes { files, agent_lines: agent_lines(wrote, &root), omitted })
+    Ok(Changes { patch, truncated, agent_lines: agent_lines(wrote, &root), omitted })
 }
 
 /// What "Commit all" commits, for the agent to write the message from: the diff against HEAD, its first 32,000
@@ -213,44 +211,6 @@ pub fn image_sides(worktree: &Worktree, path: &str) -> (Option<Vec<u8>>, Option<
     (before.map(|output| output.stdout), std::fs::read(worktree.path.join(path)).ok())
 }
 
-/// A character span on one line of the diff: the unit of a span highlight.
-pub type Span = (DiffLinePosition, Range<usize>);
-
-/// The whitespace a reader cannot see: each tab, and each run of spaces or tabs that ends a line.
-pub fn whitespace_spans(files: &[DiffFile]) -> Vec<Span> {
-    let mut spans = Vec::new();
-    for file in files {
-        for (position, text) in file.source_lines() {
-            let trailing = text.trim_end_matches([' ', '\t']).len();
-            for (at, _) in text[..trailing].match_indices('\t') {
-                spans.push((position.clone(), at..at + 1));
-            }
-            if trailing < text.len() {
-                spans.push((position, trailing..text.len()));
-            }
-        }
-    }
-    spans
-}
-
-/// Each place `query` occurs in the diff's lines, ASCII letters matched in either case, in diff order.
-pub fn find_spans(files: &[DiffFile], query: &str) -> Vec<Span> {
-    if query.is_empty() {
-        return Vec::new();
-    }
-    // ASCII-only lowering keeps every byte offset, so a match in the lowered line is a span of the line itself.
-    let query = query.to_ascii_lowercase();
-    let mut spans = Vec::new();
-    for file in files {
-        for (position, text) in file.source_lines() {
-            for (at, _) in text.to_ascii_lowercase().match_indices(&query) {
-                spans.push((position.clone(), at..at + query.len()));
-            }
-        }
-    }
-    spans
-}
-
 const COMMENTS_INTRO: &str = "Review comments on your changes. Address each one:\n";
 
 /// Every comment as one prompt, anchored by path and line, in file order.
@@ -293,7 +253,11 @@ mod tests {
 
     impl Changes {
         fn paths(&self) -> Vec<&str> {
-            self.files.iter().map(|file| file.path().as_ref()).collect()
+            self.patch.lines().filter_map(|line| line.strip_prefix("+++ b/")).collect()
+        }
+
+        fn added(&self) -> Vec<&str> {
+            self.patch.lines().filter(|line| !line.starts_with("+++")).filter_map(|line| line.strip_prefix('+')).collect()
         }
 
         fn marked(&self, path: &str) -> &[usize] {
@@ -316,8 +280,8 @@ mod tests {
 
     #[test]
     fn a_file_codex_changed_carries_the_agent_mark_in_the_diff() {
-        let repo = workspace::tests::repo("ade-426-codex-mark");
-        let worktree = workspace::tests::new_worktree(&repo, "s1");
+        let repo = workspace::test_support::repo("ade-426-codex-mark");
+        let worktree = workspace::test_support::new_worktree(&repo, "s1");
         let file = worktree.path.join("README.md");
         let before = std::fs::read_to_string(&file).unwrap();
         std::fs::write(&file, format!("agent\n{before}")).unwrap();
@@ -338,34 +302,34 @@ mod tests {
 
     #[test]
     fn a_session_lists_the_agents_file_then_discard_removes_worktree_and_branch() {
-        let repo = workspace::tests::repo("review");
-        let worktree = workspace::tests::new_worktree(&repo, "s1");
+        let repo = workspace::test_support::repo("review");
+        let worktree = workspace::test_support::new_worktree(&repo, "s1");
         let written = write_through_acp(&worktree.path, &worktree.path.join("agent.txt"), "from the agent\n");
         let changes = changes(&worktree, &[written]).unwrap();
         assert_eq!(changes.paths(), ["agent.txt"]);
-        assert_eq!(discard(&worktree, &[], None, &workspace::tests::app_root(&repo), &Default::default()).unwrap(), Discard::Confirm(vec!["agent.txt".into()]));
-        assert_eq!(discard(&worktree, &["agent.txt".into()], None, &workspace::tests::app_root(&repo), &Default::default()).unwrap(), Discard::Removed(None));
+        assert_eq!(discard(&worktree, &[], None, &workspace::test_support::app_root(&repo), &Default::default()).unwrap(), Discard::Confirm(vec!["agent.txt".into()]));
+        assert_eq!(discard(&worktree, &["agent.txt".into()], None, &workspace::test_support::app_root(&repo), &Default::default()).unwrap(), Discard::Removed(None));
         assert!(!worktree.path.exists());
         assert!(!git(&repo, &["branch", "--list"]).unwrap().contains("ade/s1"));
     }
 
     #[test]
     fn only_the_file_written_through_acp_carries_the_agent_mark() {
-        let repo = workspace::tests::repo("marks");
-        let worktree = workspace::tests::new_worktree(&repo, "s1");
+        let repo = workspace::test_support::repo("marks");
+        let worktree = workspace::test_support::new_worktree(&repo, "s1");
         let written = write_through_acp(&worktree.path, &worktree.path.join("README.md"), "one\nagent line\ntwo\n");
         std::fs::write(worktree.path.join("person.txt"), "typed by hand\n").unwrap();
         let changes = changes(&worktree, &[written]).unwrap();
         assert_eq!(changes.paths(), ["README.md", "person.txt"]);
         assert_eq!(changes.marked("README.md"), [2]);
         assert!(changes.marked("person.txt").is_empty());
-        assert!(changes.files.iter().all(|file| file.additions() == 1));
+        assert_eq!(changes.added().len(), 2, "one added line per file");
     }
 
     #[test]
     fn lines_a_person_inserts_above_move_the_agent_mark_with_its_line() {
-        let repo = workspace::tests::repo("ade-431-shift");
-        let worktree = workspace::tests::new_worktree(&repo, "s1");
+        let repo = workspace::test_support::repo("ade-431-shift");
+        let worktree = workspace::test_support::new_worktree(&repo, "s1");
         let file = worktree.path.join("README.md");
         let written = [write_through_acp(&worktree.path, &file, "one\nagent line\ntwo\n")];
         std::fs::write(&file, "typed\nby hand\none\nagent line\ntwo\n").unwrap();
@@ -376,26 +340,25 @@ mod tests {
 
     #[test]
     fn paths_match_the_agents_marks_whatever_the_users_diff_config() {
-        let repo = workspace::tests::repo("diff-config");
+        let repo = workspace::test_support::repo("diff-config");
         for (key, value) in [("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("core.quotePath", "true"), ("diff.upper.textconv", "tr a-z A-Z")] {
             git(&repo, &["config", key, value]).unwrap();
         }
         std::fs::write(repo.join(".gitattributes"), "*.md diff=upper\n").unwrap();
-        workspace::tests::commit_all(&repo, "attributes");
-        let worktree = workspace::tests::new_worktree(&repo, "s1");
+        workspace::test_support::commit_all(&repo, "attributes");
+        let worktree = workspace::test_support::new_worktree(&repo, "s1");
         let edited = write_through_acp(&worktree.path, &worktree.path.join("README.md"), "one\nagent\ntwo\n");
         let added = write_through_acp(&worktree.path, &worktree.path.join("zażółć.txt"), "agent\n");
         let changes = changes(&worktree, &[edited, added]).unwrap();
         assert_eq!(changes.paths(), ["README.md", "zażółć.txt"]);
         assert_eq!(changes.marked("zażółć.txt"), [1]);
-        let lines: Vec<String> = changes.files[0].source_lines().map(|(_, text)| text.trim_end().to_string()).collect();
-        assert!(lines.contains(&"agent".to_string()), "the diff shows text conversion output: {lines:?}");
+        assert!(changes.added().contains(&"agent"), "the diff shows text conversion output: {}", changes.patch);
     }
 
     #[test]
     fn a_file_that_is_not_utf8_keeps_its_unchanged_lines_unmarked() {
-        let repo = workspace::tests::repo("latin1");
-        let worktree = workspace::tests::new_worktree(&repo, "s1");
+        let repo = workspace::test_support::repo("latin1");
+        let worktree = workspace::test_support::new_worktree(&repo, "s1");
         let file = worktree.path.join("old.txt");
         std::fs::write(&file, b"kept\ncaf\xe9\n").unwrap();
         let written = write_through_acp(&worktree.path, &file, "kept\ncafe\nnew\n");
@@ -405,8 +368,8 @@ mod tests {
 
     #[test]
     fn untracked_files_past_the_limit_or_too_large_are_counted_not_diffed() {
-        let repo = workspace::tests::repo("ade-m3-untracked-limit");
-        let worktree = workspace::tests::new_worktree(&repo, "s1");
+        let repo = workspace::test_support::repo("ade-m3-untracked-limit");
+        let worktree = workspace::test_support::new_worktree(&repo, "s1");
         std::fs::write(worktree.path.join("a-huge.log"), "x\n".repeat(PATCH_LIMIT)).unwrap();
         std::fs::write(worktree.path.join("b.txt"), "small\n").unwrap();
         let listed = changes(&worktree, &[]).unwrap();
@@ -416,7 +379,7 @@ mod tests {
             std::fs::write(worktree.path.join(format!("c{n}.txt")), "x\n").unwrap();
         }
         let listed = changes(&worktree, &[]).unwrap();
-        assert_eq!((listed.files.len(), listed.omitted), (UNTRACKED_LIMIT, 1));
+        assert_eq!((listed.paths().len(), listed.omitted), (UNTRACKED_LIMIT, 1));
     }
 
     #[test]
@@ -442,19 +405,6 @@ mod tests {
         assert_eq!(agent_lines(&appended, &root)["a.txt"], [1, 4]);
         let deleted = [record("", "a\nb\nc\n"), record("a\nb\nc\n", "a\nc\n")];
         assert_eq!(agent_lines(&deleted, &root)["a.txt"], [1, 2]);
-    }
-
-    #[test]
-    fn whitespace_marks_tabs_and_trailing_runs_and_find_matches_either_case() {
-        let patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,2 @@\n-Old line\n+\tnew Line  \n+old\n";
-        let files = DiffFile::parse(patch).unwrap();
-        let shown = |spans: Vec<Span>| -> Vec<(bool, usize, Range<usize>)> {
-            spans.into_iter().map(|(position, span)| (position.side() == gpui_kit::component::diff::DiffSide::Modified, position.line(), span)).collect()
-        };
-        assert_eq!(shown(whitespace_spans(&files)), [(true, 1, 0..1), (true, 1, 9..11)]);
-        assert_eq!(shown(find_spans(&files, "LINE")), [(false, 1, 4..8), (true, 1, 5..9)]);
-        assert_eq!(shown(find_spans(&files, "old")), [(false, 1, 0..3), (true, 2, 0..3)]);
-        assert!(find_spans(&files, "").is_empty());
     }
 
     #[test]
