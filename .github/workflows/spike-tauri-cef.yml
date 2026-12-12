@@ -1,0 +1,68 @@
+name: spike-tauri-cef
+
+# #491: the Tauri window on CEF, built, sized and measured on each OS. Lives on the spike branch only.
+on:
+  push:
+    branches: [spike-tauri-cef]
+    paths: [ade/spike/**, .github/workflows/spike-tauri-cef.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  spike:
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: ade/spike
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-4-dev libxdo-dev libayatana-appindicator3-dev ninja-build xvfb libnss3 libgbm1 libasound2t64 libxss1
+      - if: runner.os == 'macOS'
+        run: brew install ninja
+      - if: runner.os == 'Windows'
+        run: choco install ninja --no-progress
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ade/spike/src-tauri
+          cache-all-crates: true
+      - run: ./build.sh
+      - name: Sizes
+        run: |
+          {
+            echo "### ${{ runner.os }}"
+            echo '```'
+            find src-tauri/target/release/bundle -maxdepth 2 -type f -exec ls -l {} \; | awk '{ printf "%8.1f MB  %s\n", $5 / 1048576, $NF }'
+            for dir in src-tauri/target/release/bundle/macos/*.app; do [ -d "$dir" ] && du -sk "$dir" | awk '{ printf "%8.1f MB  installed .app\n", $1 / 1024 }'; done
+            for deb in src-tauri/target/release/bundle/deb/*.deb; do [ -f "$deb" ] && dpkg-deb -f "$deb" Installed-Size | awk '{ printf "%8.1f MB  installed .deb\n", $1 / 1024 }'; done
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          ls -la src-tauri/target/release
+      - name: Bench
+        run: |
+          case "${{ runner.os }}" in
+            macOS) exe=$(ls -d src-tauri/target/release/bundle/macos/*.app)/Contents/MacOS/ade-spike; bun bench.ts "$exe" > bench.json ;;
+            Windows) bun bench.ts src-tauri/target/release/ade-spike.exe > bench.json ;;
+            Linux) xvfb-run -a -s "-screen 0 1280x800x24" bun bench.ts src-tauri/target/release/ade-spike > bench.json ;;
+          esac
+          { echo '```json'; cat bench.json; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: spike-${{ runner.os }}
+          path: |
+            ade/spike/bench.json
+            ade/spike/src-tauri/target/release/bundle/*/*.dmg
+            ade/spike/src-tauri/target/release/bundle/*/*.deb
+            ade/spike/src-tauri/target/release/bundle/*/*.exe
+          if-no-files-found: ignore
