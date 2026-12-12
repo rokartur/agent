@@ -306,9 +306,9 @@ pub struct PeerMessage {
     pub from_cwd: String,
     pub text: String,
 }
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 static PEER_MESSAGES: Mutex<Option<async_channel::Sender<PeerMessage>>> = Mutex::new(None);
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     // cargo test runs each test's app on its own thread; a shared sender let one app close another's channel from
     // the wrong thread, which gpui's test scheduler aborts on ("local task dropped by a thread that didn't spawn it").
@@ -324,12 +324,12 @@ pub fn peer_messages() -> async_channel::Receiver<PeerMessage> {
     receiver
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn with_peer_sender<R>(f: impl FnOnce(&mut Option<async_channel::Sender<PeerMessage>>) -> R) -> R {
     f(&mut PEER_MESSAGES.lock().unwrap())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn with_peer_sender<R>(f: impl FnOnce(&mut Option<async_channel::Sender<PeerMessage>>) -> R) -> R {
     PEER_MESSAGES.with(|slot| f(&mut slot.lock().unwrap()))
 }
