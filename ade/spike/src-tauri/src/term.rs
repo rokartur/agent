@@ -1,0 +1,68 @@
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::sync::{Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+use tauri::State;
+use tauri::ipc::{Channel, InvokeResponseBody};
+
+/// Each open terminal's PTY master and its input end.
+#[derive(Default)]
+pub struct Terminals(Mutex<HashMap<u32, (Box<dyn MasterPty + Send>, Box<dyn Write + Send>)>>);
+
+/// The shortest gap between two output messages: a send per read is 10,000 messages a second at 10 MB/s, more than
+/// the Channel carries, so reads inside one frame go out together.
+const FRAME: Duration = Duration::from_millis(8);
+
+/// Starts `command` in a PTY; its output goes to `output` as raw bytes, at most one message per `FRAME`.
+#[tauri::command]
+pub fn term_open(terminals: State<Terminals>, id: u32, command: Vec<String>, cols: u16, rows: u16, output: Channel<InvokeResponseBody>) -> Result<(), String> {
+    let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }).map_err(|error| error.to_string())?;
+    let mut builder = CommandBuilder::new(&command[0]);
+    builder.args(&command[1..]);
+    builder.env("TERM", "xterm-256color");
+    let mut child = pair.slave.spawn_command(builder).map_err(|error| error.to_string())?;
+    drop(pair.slave);
+    let mut reader = pair.master.try_clone_reader().map_err(|error| error.to_string())?;
+    let writer = pair.master.take_writer().map_err(|error| error.to_string())?;
+    terminals.0.lock().unwrap().insert(id, (pair.master, writer));
+    let (reads, batches) = mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let mut buffer = vec![0; 64 * 1024];
+        while let Ok(read) = reader.read(&mut buffer) {
+            if read == 0 || reads.send(buffer[..read].to_vec()).is_err() {
+                break;
+            }
+        }
+        let _ = child.wait();
+    });
+    std::thread::spawn(move || {
+        let mut last = Instant::now() - FRAME;
+        while let Ok(mut batch) = batches.recv() {
+            let due = last + FRAME;
+            while let Some(wait) = due.checked_duration_since(Instant::now())
+                && let Ok(more) = batches.recv_timeout(wait)
+            {
+                batch.extend(more);
+            }
+            last = Instant::now();
+            if output.send(InvokeResponseBody::Raw(batch)).is_err() {
+                break;
+            }
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn term_write(terminals: State<Terminals>, id: u32, data: String) -> Result<(), String> {
+    let mut open = terminals.0.lock().unwrap();
+    let (_, writer) = open.get_mut(&id).ok_or("no such terminal")?;
+    writer.write_all(data.as_bytes()).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn term_close(terminals: State<Terminals>, id: u32) {
+    terminals.0.lock().unwrap().remove(&id);
+}

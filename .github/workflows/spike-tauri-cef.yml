@@ -36,7 +36,8 @@ jobs:
         with:
           workspaces: ade/spike/src-tauri
           cache-all-crates: true
-      - run: ./build.sh
+      # The AppImage bundler fails on CEF's locales directory (quick-sharun), so Linux ships the .deb only.
+      - run: ./build.sh ${{ runner.os == 'Linux' && '--bundles deb' || '' }}
       - name: Sizes
         run: |
           {
@@ -56,12 +57,24 @@ jobs:
             Linux) xvfb-run -a -s "-screen 0 1280x800x24" bun bench.ts src-tauri/target/release/ade-spike > bench.json ;;
           esac
           { echo '```json'; cat bench.json; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Terminal bench (#495)
+        run: |
+          case "${{ runner.os }}" in
+            macOS) exe=$(ls -d src-tauri/target/release/bundle/macos/*.app)/Contents/MacOS/ade-spike; run=() ;;
+            Windows) exe=src-tauri/target/release/ade-spike.exe; run=() ;;
+            Linux) exe=src-tauri/target/release/ade-spike; run=(xvfb-run -a -s "-screen 0 1280x800x24") ;;
+          esac
+          for impl in xterm ghostty; do
+            SPIKE_PAGE="term.html?impl=$impl" "${run[@]}" bun bench.ts "$exe" > "term-$impl.json"
+            { echo '```json'; cat "term-$impl.json"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          done
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: spike-${{ runner.os }}
           path: |
             ade/spike/bench.json
+            ade/spike/term-*.json
             ade/spike/src-tauri/target/release/bundle/*/*.dmg
             ade/spike/src-tauri/target/release/bundle/*/*.deb
             ade/spike/src-tauri/target/release/bundle/*/*.exe

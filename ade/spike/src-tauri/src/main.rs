@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod term;
+
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tauri::ipc::Channel;
@@ -58,18 +60,21 @@ fn stream(channel: Channel<Vec<(u8, String)>>) {
 fn main() {
     tauri::Builder::default()
         .runtime(tauri_runtime_cef::Cef::default())
-        .invoke_handler(tauri::generate_handler![mark, report, quit, stream])
+        .manage(term::Terminals::default())
+        .invoke_handler(tauri::generate_handler![mark, report, quit, stream, term::term_open, term::term_write, term::term_close])
         .setup(|app| {
             let (width, height) = (1200., 800.);
+            // SPIKE_PAGE=term.html?impl=xterm: the terminal candidates of #495 instead of the stream page.
+            let page = WebviewUrl::App(std::env::var("SPIKE_PAGE").unwrap_or_else(|_| "index.html".into()).into());
             // SPIKE_BROWSER=<url>: the browser tab's shape, a second web view beside the app page.
             match std::env::var("SPIKE_BROWSER") {
                 Ok(url) => {
                     let window = WindowBuilder::new(app, "main").title("ADE spike").inner_size(width, height).build()?;
-                    window.add_child(WebviewBuilder::new("main", WebviewUrl::default()), LogicalPosition::new(0., 0.), LogicalSize::new(width / 2., height))?;
+                    window.add_child(WebviewBuilder::new("main", page), LogicalPosition::new(0., 0.), LogicalSize::new(width / 2., height))?;
                     window.add_child(WebviewBuilder::new("browser", WebviewUrl::External(url.parse()?)), LogicalPosition::new(width / 2., 0.), LogicalSize::new(width / 2., height))?;
                 }
                 Err(_) => {
-                    WebviewWindowBuilder::new(app, "main", WebviewUrl::default()).title("ADE spike").inner_size(width, height).build()?;
+                    WebviewWindowBuilder::new(app, "main", page).title("ADE spike").inner_size(width, height).build()?;
                 }
             }
             Ok(())

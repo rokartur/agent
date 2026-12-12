@@ -119,14 +119,36 @@ for await (const chunk of app.stdout) {
     if (message.report) report = message.report;
     if (!message.mark) continue;
     marks[message.mark] = message.at;
+    console.error(`mark ${message.mark}`);
     samples[message.mark] = tree(app.pid);
-    if (message.mark === "idle_end" || message.mark === "idle2_end") footprints[message.mark] = footprintMb(app.pid);
+    if (["idle_end", "idle2_end", "rss_full", "rss_one_shown"].includes(message.mark)) footprints[message.mark] = footprintMb(app.pid);
     if (message.mark === "stream_start") streaming = true;
     if (message.mark === "stream_end") streaming = false;
   }
 }
 await app.exited;
 clearInterval(sampler);
+// CEF's helpers outlive the browser process; a launch before they exit finds the profile locked and aborts.
+const helpers = new Set(Object.values(samples).flatMap((sample) => [...sample.cpu.keys()]));
+while (processes().some((proc) => helpers.has(proc.pid))) await Bun.sleep(250);
+
+if (process.env.SPIKE_PAGE) {
+  console.log(
+    JSON.stringify(
+      {
+        platform: `${process.platform}-${process.arch}`,
+        page: report,
+        rss_16_terminals_mb: samples.rss_full.rssMb,
+        footprint_16_terminals_mb: footprints.rss_full,
+        rss_one_terminal_mb: samples.rss_one_shown.rssMb,
+        footprint_one_terminal_mb: footprints.rss_one_shown,
+      },
+      null,
+      2,
+    ),
+  );
+  process.exit(0);
+}
 
 const perMinute = (from: string, to: string) => (cpuBetween(samples[from], samples[to]) * 60_000) / (marks[to] - marks[from]);
 console.log(
