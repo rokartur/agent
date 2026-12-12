@@ -198,16 +198,15 @@ jobs:
           bun run typecheck
           bun run test
       - run: bun run icons
-      - run: bun run tauri build --bundles ${{ runner.os == 'macOS' && 'app' || runner.os == 'Windows' && 'nsis' || 'deb' }} -- --locked
+      # The NSIS and .deb bundlers copy libEGL and libGLESv2, which CEF 154 no longer ships (tauri-apps/tauri#16702), so
+      # Windows and Linux build without a bundle until #500.
+      - run: bun run tauri build ${{ runner.os == 'macOS' && '--bundles app' || '--no-bundle' }} -- --locked
       # generate_context! needs the built frontend, so clippy runs after the build.
       - if: runner.os == 'Linux'
         working-directory: ade
         run: |
           cargo fmt --check -p ade-tauri
           cargo clippy -p ade-tauri --all-targets --locked -- -D warnings
-      - name: Sizes
-        working-directory: ade/target/release/bundle
-        run: find . -maxdepth 2 -type f \( -name '*.deb' -o -name '*-setup.exe' \) -exec ls -l {} \; | awk '{ printf "%8.1f MB  %s\n", $5 / 1048576, $NF }' | tee -a "$GITHUB_STEP_SUMMARY"
       # --bench-start prints the milliseconds to the first painted frame and the user agent, then quits, so a window that
       # never paints fails here.
       - name: First paint
@@ -217,11 +216,12 @@ jobs:
             macOS) target/release/bundle/macos/ADE.app/Contents/MacOS/ade-tauri --bench-start ;;
             Windows) timeout 180 target/release/ade-tauri.exe --bench-start ;;
             Linux)
-              # As dpkg installs it: Ubuntu 24.04 blocks unprivileged user namespaces, so Chromium needs the setuid helper.
-              dpkg-deb -x target/release/bundle/deb/*.deb "$RUNNER_TEMP/deb"
-              sudo chown root:root "$RUNNER_TEMP/deb/usr/share/ADE/chrome-sandbox"
-              sudo chmod 4755 "$RUNNER_TEMP/deb/usr/share/ADE/chrome-sandbox"
-              HOME=$(mktemp -d) timeout 180 xvfb-run -a -s "-screen 0 1280x800x24" "$RUNNER_TEMP/deb/usr/share/ADE/ade-tauri" --bench-start
+              # The binary finds libcef.so beside it ($ORIGIN), as the .deb lays it out.
+              cp -a ~/.cache/tauri-cef/*/cef_linux_*/. target/release/
+              # Ubuntu 24.04 blocks unprivileged user namespaces, so Chromium's sandbox needs the setuid helper.
+              sudo chown root:root target/release/chrome-sandbox
+              sudo chmod 4755 target/release/chrome-sandbox
+              HOME=$(mktemp -d) timeout 180 xvfb-run -a -s "-screen 0 1280x800x24" target/release/ade-tauri --bench-start
               ;;
           esac | tee first-paint.json
           jq -r '.user_agent | capture("Chrome/(?<v>[0-9.]+)").v | "chromium \(.)"' first-paint.json | tee -a "$GITHUB_STEP_SUMMARY"
