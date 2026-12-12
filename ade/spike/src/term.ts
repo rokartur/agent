@@ -56,13 +56,15 @@ function attach(term: Term, command: string[], painted?: () => void) {
   const id = nextId++;
   const output = new Channel<ArrayBuffer>();
   const received: number[] = [];
+  const bytesReceived = { total: 0 };
   output.onmessage = (bytes) => {
     received.push(performance.now());
+    bytesReceived.total += bytes.byteLength;
     term.write(new Uint8Array(bytes));
     if (painted) requestAnimationFrame(painted);
   };
   term.onData((data) => void invoke("term_write", { id, data }));
-  return { id, received, opened: invoke("term_open", { id, command, cols: options.cols, rows: options.rows, output }) };
+  return { id, received, bytesReceived, opened: invoke("term_open", { id, command, cols: options.cols, rows: options.rows, output }) };
 }
 
 // 10 MB/s of colored compiler-style lines for 5 s, as `ade --bench-terminal` prints.
@@ -73,7 +75,7 @@ chunk = "".join(line % n for n in range(100)).encode()
 start = time.time()
 sent = 0
 while time.time() - start < 5:
-    while sent < (time.time() - start) * 10_000_000:
+    while sent < (time.time() - start) * 10_000_000 and time.time() - start < 5:
         sys.stdout.buffer.write(chunk)
         sent += len(chunk)
     sys.stdout.flush()
@@ -114,7 +116,7 @@ async function flood(open: (element: HTMLElement) => Term) {
   };
   requestAnimationFrame(tick);
   const started = performance.now();
-  const { received, opened } = attach(term, [python, "-u", "-c", FLOOD]);
+  const { received, bytesReceived, opened } = attach(term, [python, "-u", "-c", FLOOD]);
   await opened;
   await mark("flood_opened");
   // The program prints for 5 s; then wait for the stream to stop and the last chunk to paint.
@@ -129,6 +131,7 @@ async function flood(open: (element: HTMLElement) => Term) {
     flood_frame_interval_p95: percentile(frames.slice(1), 95),
     flood_frame_interval_max: Math.max(...frames.slice(1)),
     flood_chunks: received.length,
+    flood_mb_per_s: bytesReceived.total / 1e6 / ((lastByte - started) / 1000),
     flood_drained_ms_after_last_byte: performance.now() - lastByte,
   };
 }
