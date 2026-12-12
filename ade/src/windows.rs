@@ -19,7 +19,7 @@ use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject};
 use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, RegisterClassW, SPI_GETCLIENTAREAANIMATION, SPI_SETCLIENTAREAANIMATION, SystemParametersInfoW, WM_SETTINGCHANGE, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, RegisterClassW, SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW, WM_SETTINGCHANGE, WNDCLASSW,
 };
 
 /// FILETIME counts 100 ns ticks from 1601; the Unix epoch is this many seconds later.
@@ -153,7 +153,7 @@ pub fn reduces_motion() -> bool {
 
 static ANIMATION_CHANGED: OnceLock<async_channel::Sender<()>> = OnceLock::new();
 
-/// Sends `()` on each change of the animation setting. gpui's windows pass WM_SETTINGCHANGE on only for the theme, so
+/// Sends `()` on each change of a system setting, the animation one among them. gpui's windows pass WM_SETTINGCHANGE on only for the theme, so
 /// a hidden top-level window of ADE's own, on a thread of its own, takes the broadcast.
 pub fn observe_animation_setting(changed: async_channel::Sender<()>) {
     if ANIMATION_CHANGED.set(changed).is_err() {
@@ -182,8 +182,8 @@ pub fn observe_animation_setting(changed: async_channel::Sender<()>) {
 }
 
 unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // Any setting: a re-read costs one call, and the wparam a change carries is not documented per setting.
     if message == WM_SETTINGCHANGE
-        && wparam == SPI_SETCLIENTAREAANIMATION as WPARAM
         && let Some(changed) = ANIMATION_CHANGED.get()
     {
         let _ = changed.try_send(());
@@ -219,7 +219,7 @@ mod tests {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    use windows_sys::Win32::UI::WindowsAndMessaging::SPIF_SENDCHANGE;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_SETCLIENTAREAANIMATION, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE};
 
     use super::*;
 
@@ -268,7 +268,7 @@ mod tests {
     fn turning_animations_off_reaches_the_app() {
         let set = |on: bool| {
             // SAFETY: SPI_SETCLIENTAREAANIMATION takes the BOOL in the pointer argument itself.
-            let changed = unsafe { SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, on as usize as *mut std::ffi::c_void, SPIF_SENDCHANGE) };
+            let changed = unsafe { SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, on as usize as *mut std::ffi::c_void, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) };
             assert_ne!(changed, 0, "{}", io::Error::last_os_error());
         };
         let before = reduces_motion();

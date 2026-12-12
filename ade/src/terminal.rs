@@ -216,21 +216,30 @@ pub fn spawn(cwd: &str, name: &str, command: Option<&[String]>, env: &[(String, 
         changed: async_channel::bounded(1),
         shown: Mutex::new(Instant::now()),
     });
-    let reading = terminal.clone();
+    // ConPTY keeps the output open until the pseudoconsole closes, so on Windows the read never ends at the exit.
+    #[cfg(windows)]
+    {
+        let waiting = terminal.clone();
+        std::thread::spawn(move || waiting.exited_with(child.wait()));
+    }
+    // Weak: on Windows the read ends only once the last Terminal drops and closes the pseudoconsole.
+    let reading = Arc::downgrade(&terminal);
     std::thread::spawn(move || {
         let mut reader = reader;
         let mut buffer = vec![0; 64 * 1024];
-        while let Ok(read) = reader.read(&mut buffer) {
-            if read == 0 {
-                break;
-            }
-            reading.ingest(&buffer[..read]);
+        while let Ok(read) = reader.read(&mut buffer)
+            && read > 0
+        {
+            let Some(terminal) = reading.upgrade() else { return };
+            terminal.ingest(&buffer[..read]);
         }
-        let status = child.wait().unwrap_or_else(|_| ExitStatus::with_exit_code(1));
-        *reading.exit.lock().unwrap() = Some(status);
-        reading.exited.notify_all();
-        let _ = reading.changed.0.try_send(());
-        announce(&reading.cwd);
+        #[cfg(unix)]
+        {
+            let status = child.wait();
+            if let Some(terminal) = reading.upgrade() {
+                terminal.exited_with(status);
+            }
+        }
     });
     TERMINALS.lock().unwrap().push(terminal.clone());
     announce(cwd);
@@ -416,6 +425,13 @@ impl Terminal {
         drop(self.exit.lock().unwrap());
         self.exited.notify_all();
         let _ = self.changed.0.try_send(());
+    }
+
+    fn exited_with(&self, status: std::io::Result<ExitStatus>) {
+        *self.exit.lock().unwrap() = Some(status.unwrap_or_else(|_| ExitStatus::with_exit_code(1)));
+        self.exited.notify_all();
+        let _ = self.changed.0.try_send(());
+        announce(&self.cwd);
     }
 
     pub fn ingested(&self) -> u64 {
