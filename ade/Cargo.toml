@@ -43,10 +43,12 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-registry = "0.6"
+# The window's HWND for UI Automation announcements (a11y.rs); gpui already links it.
+raw-window-handle = "0.6"
 # The update's signature check (update.rs); one crate, without its key generation.
 ed25519-compact = { version = "2.6", default-features = false, features = ["std"] }
-# Job objects, process times, the time zone, the animation setting and stderr; already in the tree through notify and rustix.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Time", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+# Job objects, process times, the time zone, the animation setting, stderr and announcements; already in the tree through notify and rustix.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Time", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Accessibility"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13", default-features = false, features = ["settings", "async-io"] }

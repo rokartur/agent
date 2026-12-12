@@ -1,6 +1,6 @@
 //! The system's reduced motion setting and screen reader announcements.
 
-use gpui_kit::App;
+use gpui_kit::{App, Window};
 
 /// Sets the app's reduced motion from the system's now and on each change of it; kit spinners, shimmers and
 /// transitions then rest on one frame.
@@ -52,7 +52,7 @@ fn observe_display_options(changed: async_channel::Sender<()>) {
 
 /// Has VoiceOver say `text` without moving its cursor.
 #[cfg(target_os = "macos")]
-pub fn announce(text: &str) {
+pub fn announce(text: &str, _: &Window) {
     use objc2_app_kit::{NSAccessibilityAnnouncementKey, NSAccessibilityAnnouncementRequestedNotification, NSAccessibilityPostNotificationWithUserInfo, NSApplication};
     use objc2_foundation::{MainThreadMarker, NSDictionary, NSString};
     // gpui tests run off the main thread, with no app to speak for.
@@ -63,6 +63,16 @@ pub fn announce(text: &str) {
     unsafe { NSAccessibilityPostNotificationWithUserInfo(&app, NSAccessibilityAnnouncementRequestedNotification, Some(&info)) };
 }
 
-/// shortcut: macOS only; post through UI Automation (#486) and AT-SPI once ADE ships there.
-#[cfg(not(target_os = "macos"))]
-pub fn announce(_: &str) {}
+/// Has Narrator say `text` for `window` without moving its focus.
+#[cfg(windows)]
+pub fn announce(text: &str, window: &Window) {
+    let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(window) else { return };
+    let raw_window_handle::RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
+    if let Err(error) = crate::windows::announce(handle.hwnd.get() as _, text) {
+        eprintln!("ade: cannot announce {text:?}: {error}");
+    }
+}
+
+/// shortcut: macOS and Windows only; post through AT-SPI once ADE ships on Linux.
+#[cfg(not(any(target_os = "macos", windows)))]
+pub fn announce(_: &str, _: &Window) {}

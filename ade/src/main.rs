@@ -2395,7 +2395,7 @@ fn views(session: &Entity<Session>, store: &Rc<RefCell<Store>>, window: &mut Win
         let status = session.read(cx).status();
         if (&title, status) != (&this.title, this.status) {
             if let Some(text) = announcement(this.status, status) {
-                a11y::announce(text);
+                a11y::announce(text, window);
             }
             window.set_window_title(&window_title(&title, status));
             (this.title, this.status) = (title, status);
