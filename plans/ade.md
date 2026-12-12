@@ -4,7 +4,7 @@ Status: M0 to M13 and M15 done (`ade/`), M14 open: see each milestone's "measure
 
 ## What it is
 
-One native window to run many coding agents in parallel, each in its own git worktree, to talk to them in a chat view or in their own terminal UI, and to review what they changed. Rust, `gpui-fast` (retained mode) through `gpui-kit` components. One binary, no Electron, no bundled browser.
+One native window to run many coding agents in parallel, each in its own git worktree, to talk to them in a chat view or in their own terminal UI, and to review what they changed. Rust, `gpui-fast` (retained mode) through `gpui-kit` components. One binary, no Electron, no bundled browser. The rewrite on Tauri with one bundled Chromium (#490) reverses this: see `docs/adr/0008-ade-runs-on-one-chromium-through-tauris-cef-runtime.md`.
 
 It ranks two things above every feature: the smallest download and the fastest start and frame. A feature that breaks a budget in "Budgets" does not ship until it fits.
 
@@ -355,7 +355,7 @@ arm64 macOS download:
 
 ## Budgets
 
-Each one is a check that fails in CI or in a bench.
+Each one is a check that fails in CI or in a bench. The table below holds the gpui build until the cutover (#517). The Tauri build has its own table after it, from ADR 0008.
 
 | Budget | Limit | How it is measured |
 | :- | -: | :- |
@@ -377,6 +377,21 @@ Each one is a check that fails in CI or in a bench.
 The limits for frame and RSS are targets set before the first measurement. M2 and M4 replace each with the measured number plus 10% headroom; M0 did this for start, M2 for the stream frame time and RSS.
 
 The binary and zip have no fixed ceiling since 2026-12-08: M3, M4 and M5 together pass the 14 MB and 8 MB limits (measured 13.87 MB and 7.58 MB with M4 and M5 alone), and the user lifted both. The goal stays: small for the number of features. A milestone that links a new part (SQLite, `syntect`, the editor, `webview`, `speech`) first measures it the way "The parts added to the window" does and writes the row there, so every megabyte has a named feature against it. A part whose cost is out of proportion to its use ships as a cargo feature that is off in the release build.
+
+### Budgets for the Tauri build (ADR 0008)
+
+The spike's numbers (#491, #495) on the Studio, 120 Hz, plus 10% headroom, as M0 and M2 did. Frames are `requestAnimationFrame` intervals in the page; RSS is summed over the app's process tree. The benches come with #497.
+
+| Budget | Limit | Spike measured |
+| :- | -: | :- |
+| Download (dmg) | no limit | 139.4 MB; Windows setup.exe 122.8 MB, Linux deb 134.8 MB |
+| Process start to first paint | 510 ms | 440 to 463 ms |
+| CPU with every session idle, per 60 s | 2.4 s | 1.6 to 2.2 s |
+| Frame interval while 8 sessions stream, p95 | 10.2 ms | 9.1 to 9.3 ms |
+| Peak RSS while 8 sessions stream | 860 MB | 777 to 780 MB |
+| Frame interval while a terminal prints 10 MB/s, p95 | 10.2 ms | 9.0 to 9.3 ms |
+| Key to painted echo, p95 | 11.1 ms | 7.3 to 10.1 ms |
+| RSS with 16 terminals of 6,000 lines | 1,150 MB | 852 to 1,048 MB |
 
 ## Feature inventory: everything the five apps do
 
@@ -668,11 +683,11 @@ A row that says "measure" may not ship before its cost is written in "Baseline".
 ### Not planned, with the reason
 
 - **Anything that needs a hosted service**: relay, Hub, cloud VMs, organization sharing, guest links, mobile push, webhook triggers. ADE is one binary on the user's machines. A cloud machine is reached as an SSH host.
-- **Anything that needs a second runtime in the binary**: plugins, Luau templates, custom CSS, durable workflow scripts, Chromium. Each would cost more than the whole ADE binary. The same needs are met by MCP servers, skills, the `agent` CLI, the coordinator and the system WKWebView.
+- **Anything that needs a second runtime in the binary**: plugins, Luau templates, custom CSS, durable workflow scripts. Each would cost more than the whole ADE binary. Chromium was on this list until ADR 0008. The same needs are met by MCP servers, skills, the `agent` CLI, the coordinator and the system WKWebView.
 - **Other products inside the product**: browser profiles and password manager, device streaming, notebooks, media viewers, a git graph. The system app or a terminal does it.
 - **A second sync model**: CRDT documents. One host owns each session.
 
-Embedded Chromium is the single thing that makes the other apps 200 MB. ADE uses the system WKWebView and opens everything else in the system browser.
+Embedded Chromium is the single thing that makes the other apps 200 MB. The gpui build uses the system WKWebView and opens everything else in the system browser; the Tauri build bundles Chromium on purpose (ADR 0008).
 
 ## UI inventory: every surface the five apps draw
 
