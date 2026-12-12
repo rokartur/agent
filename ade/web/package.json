@@ -1,0 +1,35 @@
+{
+  "name": "ade-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "vitest run",
+    "lint": "oxlint",
+    "fmt": "oxfmt --check",
+    "typecheck": "tsc --noEmit",
+    "tauri": "TAURI_APP_PATH=../tauri tauri",
+    "icons": "TAURI_APP_PATH=../tauri tauri icon ../Icon/export/macos-default-1024.png -o ../tauri/icons"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.108.7",
+    "@tanstack/react-router": "^1.171.0",
+    "@tauri-apps/api": "3.0.0-alpha.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "3.0.0-alpha.6",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

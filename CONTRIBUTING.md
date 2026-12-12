@@ -25,6 +25,22 @@ cargo fmt --check
 
 CI runs these three checks on each pull request, the tests on Linux, macOS and Windows.
 
+The ADE app on Tauri (`ade/tauri` and its web frontend `ade/web`) needs [Bun](https://bun.sh), CMake and Ninja. Its checks:
+
+```sh
+cd ade/web
+bun install --frozen-lockfile
+bun run lint
+bun run fmt
+bun run typecheck
+bun run test
+bun run icons
+bun run tauri build
+cd .. && cargo clippy -p ade-tauri --all-targets --locked -- -D warnings
+```
+
+`bun run tauri dev` starts the app on the Vite dev server: a change to the web code reloads in the window without restarting the Rust side.
+
 ## Pull requests
 
 - Keep one change in one pull request.
