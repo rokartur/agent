@@ -151,10 +151,23 @@ jobs:
         shell: pwsh
         run: |
           $dumpbin = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
-          & $dumpbin /nologo /dependents target\release\ade.exe
-          $p = Start-Process target\release\ade.exe -ArgumentList --bench-start -NoNewWindow -Wait -PassThru
-          "exit 0x{0:X8}" -f $p.ExitCode
-          Get-WinEvent -LogName Application -MaxEvents 5 | Format-List TimeCreated, ProviderName, Message
+          Add-Type -TypeDefinition @'
+          using System; using System.Runtime.InteropServices;
+          public static class L {
+            [DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string name);
+            [DllImport("kernel32", CharSet = CharSet.Ansi)] public static extern IntPtr GetProcAddress(IntPtr module, string name);
+          }
+          '@
+          $module = [IntPtr]::Zero
+          & $dumpbin /nologo /imports target\release\ade.exe | ForEach-Object {
+            if ($_ -match '^\s{4}(\S+\.dll)\s*$') {
+              $dll = $Matches[1]; $module = [L]::LoadLibraryW($dll)
+              if ($module -eq [IntPtr]::Zero) { "missing dll $dll" }
+            } elseif ($module -ne [IntPtr]::Zero -and $_ -match '^\s+[0-9A-F]+\s+(\S+)\s*$') {
+              if ([L]::GetProcAddress($module, $Matches[1]) -eq [IntPtr]::Zero) { "missing $dll!$($Matches[1])" }
+            }
+          }
+          [System.Environment]::OSVersion.VersionString
       # --bench-start prints the milliseconds to the first presented frame and quits, so a window that never draws fails here.
       - if: matrix.task == 'window'
         run: timeout 120 target/release/ade --bench-start
