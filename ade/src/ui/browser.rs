@@ -13,12 +13,13 @@ use gpui_kit::component::dock::{BasePanel, DockArea, Panel, PanelEvent, PanelSta
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, StyledExt as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, StyledExt as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use gpui_webview::WebView;
 
 use crate::ports::Server;
 use crate::ui::dock;
+use crate::ui::icons::AppIcon;
 use crate::ui::term::Terminals;
 use crate::ui::{self, EmptyState, Variant};
 
@@ -443,7 +444,7 @@ impl Browser {
         let history = ui::icon_button("browser-recent", Variant::Ghost, IconName::ChevronDown, "Recent URLs").disabled(recent.is_empty()).dropdown_menu(move |mut menu, _, _| {
             for url in &recent {
                 let (this, url) = (this.clone(), url.clone());
-                menu = menu.item(PopupMenuItem::new(url.clone()).on_click(move |_, window, cx| drop(this.update(cx, |browser, cx| browser.open(&url, window, cx)))));
+                menu = menu.item(PopupMenuItem::new(url.clone()).icon(IconName::Globe).on_click(move |_, window, cx| drop(this.update(cx, |browser, cx| browser.open(&url, window, cx)))));
             }
             menu
         });
@@ -470,11 +471,11 @@ impl Browser {
                     .on_click(cx.listener(|browser, _, window, cx| browser.toggle_find(window, cx))),
             )
             .child(ui::button("browser-zoom", Variant::Ghost, zoom).dropdown_menu(move |menu, _, _| {
-                let step = |label: &'static str, steps: isize| {
+                let step = |label: &'static str, icon: Icon, steps: isize| {
                     let browser = browser.clone();
-                    PopupMenuItem::new(label).on_click(move |_, _, cx| drop(browser.update(cx, |browser, cx| browser.zoom_by(steps, cx))))
+                    PopupMenuItem::new(label).icon(icon).on_click(move |_, _, cx| drop(browser.update(cx, |browser, cx| browser.zoom_by(steps, cx))))
                 };
-                menu.item(step("Zoom in", 1)).item(step("Zoom out", -1)).item(step("Actual size", 0))
+                menu.item(step("Zoom in", AppIcon::ZoomIn.into(), 1)).item(step("Zoom out", AppIcon::ZoomOut.into(), -1)).item(step("Actual size", IconName::Search.into(), 0))
             }))
     }
 

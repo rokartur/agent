@@ -573,18 +573,18 @@ impl Render for FilesView {
                 let menu = if entry.is_folder() {
                     menu
                 } else {
-                    menu.item(PopupMenuItem::new("Open with the default app").on_click({
+                    menu.item(PopupMenuItem::new("Open with the default app").icon(IconName::ExternalLink).on_click({
                         let path = path.clone();
                         move |_, _, cx| open(path.clone(), cx)
                     }))
                 };
-                menu.item(PopupMenuItem::new(if cfg!(target_os = "macos") { "Reveal in Finder" } else { "Show in folder" }).on_click({
+                menu.item(PopupMenuItem::new(if cfg!(target_os = "macos") { "Reveal in Finder" } else { "Show in folder" }).icon(IconName::FolderOpen).on_click({
                     let path = path.clone();
                     move |_, _, cx| reveal(path.clone(), cx)
                 }))
                 .separator()
-                .item(PopupMenuItem::new("Copy path").on_click(copy(path.to_string_lossy().into_owned())))
-                .item(PopupMenuItem::new("Copy relative path").on_click(copy(relative)))
+                .item(PopupMenuItem::new("Copy path").icon(IconName::Copy).on_click(copy(path.to_string_lossy().into_owned())))
+                .item(PopupMenuItem::new("Copy relative path").icon(IconName::Copy).on_click(copy(relative)))
             }
         });
         v_flex()

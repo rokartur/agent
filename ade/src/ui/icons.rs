@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 
+use gpui_kit::component::IconNamed;
 use gpui_kit::{AssetSource, Result, SharedString};
 
 pub struct Icons;
@@ -48,6 +49,8 @@ mod iconly {
     // Kit path, Iconly file, and the transform that turns an Iconly icon into its mirrored or turned twin.
     pub const ICONLY: &[(&str, &[u8], &str)] = &[
         iconly!("a-large-small", "Light/Editor/Type.svg"),
+        iconly!("archive-restore", "Light/Arrow Actions/Unarchive.svg"),
+        iconly!("archive", "Light/Arrow Actions/Archive.svg"),
         iconly!("arrow-down", "Light/Arrow/Arrow Down MD.svg"),
         iconly!("arrow-left", "Light/Arrow/Arrow left MD.svg"),
         iconly!("arrow-right", "Light/Arrow/Arrow right MD.svg"),
@@ -62,9 +65,11 @@ mod iconly {
         iconly!("battery", "Light/Devices/Battery.svg"),
         iconly!("bell", "Light/Essential/Notification.svg"),
         iconly!("book-open", "Light/School & Learning/Book.svg"),
+        iconly!("bookmark", "Light/Essential/Bookmark.svg"),
         iconly!("bot", "Light/Development/Bot.svg"),
         iconly!("building-2", "Light/Building/Building.svg"),
         iconly!("calendar", "Light/Essential/Calendar.svg"),
+        iconly!("camera", "Light/Essential/Camera.svg"),
         iconly!("case-sensitive", "Light/Editor/Title case.svg"),
         iconly!("chart-pie", "Light/Chart & Analytics/pie chart.svg"),
         iconly!("check", "Light/Alert/Checkmark.svg"),
@@ -77,6 +82,8 @@ mod iconly {
         iconly!("circle-check", "Light/Alert/Check circle.svg"),
         iconly!("circle-user", "Light/User/user circle.svg"),
         iconly!("circle-x", "Light/Alert/remove circle.svg"),
+        iconly!("clipboard-paste", "Light/Documentation/Clipboard.svg"),
+        iconly!("clock", "Light/Essential/Time Circle.svg"),
         iconly!("close", "Light/Alert/Close remove.svg"),
         iconly!("copy", "Light/Documentation/Copy 1.svg"),
         iconly!("cpu", "Light/Computer & TV/cpu processor.svg"),
@@ -91,9 +98,15 @@ mod iconly {
         iconly!("file", "Light/Essential/Paper.svg"),
         iconly!("folder-closed", "Light/Essential/Folder.svg"),
         iconly!("folder-open", "Light/Files/Folder File Open.svg"),
+        iconly!("folder-plus", "Light/Files/Folder File Add Plus.svg"),
         iconly!("folder", "Light/Essential/Folder.svg"),
         iconly!("frame", "Light/Cryptocurrency/Frame.svg"),
+        iconly!("funnel", "Light/Essential/Filter.svg"),
         iconly!("gallery-vertical-end", "Light/Grids & Layout/Gallery view.svg"),
+        iconly!("git-branch", "Light/Development/Git branch.svg"),
+        iconly!("git-commit-horizontal", "Light/Development/Commit git.svg"),
+        iconly!("git-merge", "Light/Development/Git merge.svg"),
+        iconly!("git-pull-request", "Light/Development/Git Pull request.svg"),
         iconly!("github", "Light/Brands/Github.svg"),
         iconly!("globe", "Light/Location/Globe.svg"),
         iconly!("hard-drive", "Light/Server/Server.svg"),
@@ -102,6 +115,7 @@ mod iconly {
         iconly!("inbox", "Light/Message/Inbox.svg"),
         iconly!("info", "Light/Alert/info circle.svg"),
         iconly!("inspector", "Light/Search/Search scan 1.svg"),
+        iconly!("layers", "Light/Design/Layers.svg"),
         iconly!("layout-dashboard", "Light/Essential/Category.svg"),
         iconly!("loader-circle", "Light/Loading/Loading circle-1.svg"),
         iconly!("loader", "Light/Development/Loading.svg"),
@@ -109,6 +123,7 @@ mod iconly {
         iconly!("maximize", "Light/Arrow/arrows diagonal maximize.svg"),
         iconly!("memory-stick", "Light/Computer & TV/cpu processor 2.svg"),
         iconly!("menu", "Light/Editor/Hamburger menu.svg"),
+        iconly!("message-circle", "Light/Essential/Chat.svg"),
         iconly!("mic", "Light/Audio/Microphone.svg"),
         iconly!("minimize", "Light/Arrow/Shrink.svg"),
         iconly!("minus", "Light/Math/Minus 4.svg"),
@@ -128,7 +143,10 @@ mod iconly {
         iconly!("panel-right-close", "Light/Arrow Actions/Menu close left 56000.svg", MIRRORED),
         iconly!("panel-right-open", "Light/Arrow Actions/Menu open right.svg", MIRRORED),
         iconly!("panel-right", "Light/Arrow Actions/Menu close left 56002.svg", MIRRORED),
+        iconly!("paperclip", "Light/Documentation/Attach.svg"),
+        iconly!("pencil", "Light/Essential/Edit.svg"),
         iconly!("pause", "Light/Audio/Pause.svg"),
+        iconly!("pin", "Light/Location/Pin.svg"),
         iconly!("play", "Light/Essential/Play.svg"),
         iconly!("plus", "Light/Math/Plus 4.svg"),
         iconly!("redo-2", "Light/Arrow/redo.svg"),
@@ -137,7 +155,9 @@ mod iconly {
         iconly!("replace", "Light/Essential/Swap.svg"),
         iconly!("resize-corner", "Light/Photo/Resize.svg"),
         iconly!("rotate-cw", "Light/Arrow/Right Rotation.svg"),
+        iconly!("scan", "Light/Essential/Scan.svg"),
         iconly!("search", "Light/Essential/Search.svg"),
+        iconly!("send", "Light/Essential/Send.svg"),
         iconly!("settings-2", "Light/Essential/Filter.svg"),
         iconly!("settings", "Light/Essential/Setting.svg"),
         iconly!("sort-ascending", "Light/Editor/Sort up.svg"),
@@ -154,10 +174,16 @@ mod iconly {
         iconly!("undo-2", "Light/Arrow/undo.svg"),
         iconly!("undo", "Light/Arrow/undo.svg"),
         iconly!("user", "Light/User/user.svg"),
+        iconly!("users", "Light/User/users.svg"),
+        iconly!("volume-2", "Light/Essential/Volume Up.svg"),
+        iconly!("wand-sparkles", "Light/AI/Magic wand.svg"),
         iconly!("window-close", "Light/Alert/Close remove.svg"),
         iconly!("window-maximize", "Light/Shape/Square.svg"),
         iconly!("window-minimize", "Light/Math/Minus 4.svg"),
         iconly!("window-restore", "Light/Documentation/Copy 2.svg"),
+        iconly!("zap", "Light/Photo/Flash.svg"),
+        iconly!("zoom-in", "Light/Search/zoom in.svg"),
+        iconly!("zoom-out", "Light/Search/zoom out.svg"),
     ];
 }
 
@@ -184,6 +210,100 @@ impl AssetSource for Icons {
             }
         }
         Ok(paths)
+    }
+}
+
+/// Icons the kit's `IconName` lacks, under their Lucide names so a build without Iconly draws Lucide's.
+#[derive(Clone, Copy, Debug)]
+pub enum AppIcon {
+    Archive,
+    ArchiveRestore,
+    Bookmark,
+    Camera,
+    ClipboardPaste,
+    Clock,
+    FolderPlus,
+    Funnel,
+    GitBranch,
+    GitCommit,
+    GitMerge,
+    GitPullRequest,
+    Layers,
+    MessageCircle,
+    Paperclip,
+    Pencil,
+    Pin,
+    Scan,
+    Send,
+    Users,
+    Volume,
+    WandSparkles,
+    Zap,
+    ZoomIn,
+    ZoomOut,
+}
+
+impl AppIcon {
+    #[cfg(test)]
+    const ALL: [AppIcon; 25] = [
+        AppIcon::Archive,
+        AppIcon::ArchiveRestore,
+        AppIcon::Bookmark,
+        AppIcon::Camera,
+        AppIcon::ClipboardPaste,
+        AppIcon::Clock,
+        AppIcon::FolderPlus,
+        AppIcon::Funnel,
+        AppIcon::GitBranch,
+        AppIcon::GitCommit,
+        AppIcon::GitMerge,
+        AppIcon::GitPullRequest,
+        AppIcon::Layers,
+        AppIcon::MessageCircle,
+        AppIcon::Paperclip,
+        AppIcon::Pencil,
+        AppIcon::Pin,
+        AppIcon::Scan,
+        AppIcon::Send,
+        AppIcon::Users,
+        AppIcon::Volume,
+        AppIcon::WandSparkles,
+        AppIcon::Zap,
+        AppIcon::ZoomIn,
+        AppIcon::ZoomOut,
+    ];
+}
+
+impl IconNamed for AppIcon {
+    fn path(self) -> SharedString {
+        let name = match self {
+            AppIcon::Archive => "icons/archive.svg",
+            AppIcon::ArchiveRestore => "icons/archive-restore.svg",
+            AppIcon::Bookmark => "icons/bookmark.svg",
+            AppIcon::Camera => "icons/camera.svg",
+            AppIcon::ClipboardPaste => "icons/clipboard-paste.svg",
+            AppIcon::Clock => "icons/clock.svg",
+            AppIcon::FolderPlus => "icons/folder-plus.svg",
+            AppIcon::Funnel => "icons/funnel.svg",
+            AppIcon::GitBranch => "icons/git-branch.svg",
+            AppIcon::GitCommit => "icons/git-commit-horizontal.svg",
+            AppIcon::GitMerge => "icons/git-merge.svg",
+            AppIcon::GitPullRequest => "icons/git-pull-request.svg",
+            AppIcon::Layers => "icons/layers.svg",
+            AppIcon::MessageCircle => "icons/message-circle.svg",
+            AppIcon::Paperclip => "icons/paperclip.svg",
+            AppIcon::Pencil => "icons/pencil.svg",
+            AppIcon::Pin => "icons/pin.svg",
+            AppIcon::Scan => "icons/scan.svg",
+            AppIcon::Send => "icons/send.svg",
+            AppIcon::Users => "icons/users.svg",
+            AppIcon::Volume => "icons/volume-2.svg",
+            AppIcon::WandSparkles => "icons/wand-sparkles.svg",
+            AppIcon::Zap => "icons/zap.svg",
+            AppIcon::ZoomIn => "icons/zoom-in.svg",
+            AppIcon::ZoomOut => "icons/zoom-out.svg",
+        };
+        name.into()
     }
 }
 
@@ -231,6 +351,14 @@ mod tests {
     #[test]
     fn draws_every_kit_icon() {
         for path in gpui_kit::assets::Assets.list("icons/").unwrap() {
+            assert!(super::Icons.load(&path).unwrap().is_some(), "{path} draws nothing");
+        }
+    }
+
+    #[test]
+    fn draws_every_app_icon() {
+        for icon in super::AppIcon::ALL {
+            let path = gpui_kit::component::IconNamed::path(icon);
             assert!(super::Icons.load(&path).unwrap().is_some(), "{path} draws nothing");
         }
     }

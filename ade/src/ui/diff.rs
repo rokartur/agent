@@ -23,6 +23,7 @@ use crate::event::{Event, Record};
 use crate::review::{self, Comment, Span};
 use crate::session::{Appended, Session};
 use crate::ui::files::file_tree;
+use crate::ui::icons::AppIcon;
 use crate::ui::workspace::ask_to_run;
 use crate::ui::{self, CONTROL_SMALL, TEXT, Tone, Variant};
 use crate::workspace::{self, Ask, Discard, Script, Worktree};
@@ -686,10 +687,10 @@ impl DiffPane {
         let target = self.worktree.as_ref().map(|worktree| worktree.start_from.clone()).unwrap_or_default();
         let more = ui::icon_button("diff-more", Variant::Ghost, IconName::Ellipsis, "More actions").dropdown_menu(move |menu, _, _| {
             let (merge, discard) = (pane.clone(), pane.clone());
-            menu.item(PopupMenuItem::new(format!("Merge into {target}, then remove the worktree")).disabled(!idle).on_click(move |_, window, cx| {
+            menu.item(PopupMenuItem::new(format!("Merge into {target}, then remove the worktree")).icon(AppIcon::GitMerge).disabled(!idle).on_click(move |_, window, cx| {
                 let _ = merge.update(cx, |pane, cx| pane.merge(window, cx));
             }))
-            .item(PopupMenuItem::new("Discard the worktree").danger().disabled(!idle).on_click(move |_, window, cx| {
+            .item(PopupMenuItem::new("Discard the worktree").icon(IconName::Delete).danger().disabled(!idle).on_click(move |_, window, cx| {
                 let _ = discard.update(cx, |pane, cx| pane.discard(false, window, cx));
             }))
         });
@@ -875,17 +876,17 @@ impl DiffPane {
         };
         let pane = cx.entity().downgrade();
         let git = DropdownButton::new("diff-git").button(main.disabled(!idle)).menu_accessibility_label("Git actions").dropdown_menu(move |menu, _, _| {
-            let item = |label: &'static str, enabled: bool, action: fn(&mut DiffPane, &mut Window, &mut Context<DiffPane>)| {
+            let item = |label: &'static str, icon: Icon, enabled: bool, action: fn(&mut DiffPane, &mut Window, &mut Context<DiffPane>)| {
                 let pane = pane.clone();
-                PopupMenuItem::new(label).disabled(!idle || !enabled).on_click(move |_, window, cx| {
+                PopupMenuItem::new(label).icon(icon).disabled(!idle || !enabled).on_click(move |_, window, cx| {
                     let _ = pane.update(cx, |pane, cx| action(pane, window, cx));
                 })
             };
-            menu.item(item("Commit staged", staged, |pane, window, cx| pane.commit_with(false, window, cx)))
-                .item(item("Commit all", changed, |pane, window, cx| pane.commit_with(true, window, cx)))
-                .item(item("Push", can_push, |pane, window, cx| pane.push(false, window, cx)))
-                .item(item("Create PR", can_open_pr, |pane, window, cx| pane.create_pr(false, window, cx)))
-                .item(item("Create draft PR", can_open_pr, |pane, window, cx| pane.create_pr(true, window, cx)))
+            menu.item(item("Commit staged", AppIcon::GitCommit.into(), staged, |pane, window, cx| pane.commit_with(false, window, cx)))
+                .item(item("Commit all", AppIcon::GitCommit.into(), changed, |pane, window, cx| pane.commit_with(true, window, cx)))
+                .item(item("Push", IconName::ArrowUp.into(), can_push, |pane, window, cx| pane.push(false, window, cx)))
+                .item(item("Create PR", AppIcon::GitPullRequest.into(), can_open_pr, |pane, window, cx| pane.create_pr(false, window, cx)))
+                .item(item("Create draft PR", AppIcon::GitPullRequest.into(), can_open_pr, |pane, window, cx| pane.create_pr(true, window, cx)))
         });
         h_flex()
             .gap_1()
@@ -916,7 +917,7 @@ pub fn open_in(path: PathBuf) -> impl IntoElement {
     ui::button("diff-open-in", Variant::Ghost, "Open in").px_2().dropdown_menu(move |menu, _, _| {
         let mut menu = menu;
         for (label, command) in workspace::openers(&path, &workspace::application_dirs()) {
-            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+            menu = menu.item(PopupMenuItem::new(label).icon(IconName::ExternalLink).on_click(move |_, _, cx| {
                 let command = command.clone();
                 cx.background_spawn(async move {
                     if let Err(error) = workspace::launch(&command) {

@@ -32,6 +32,7 @@ use serde_json::{Map, Value, json};
 use crate::event::{Choice, ConfigOption, Event, Limits, Tokens};
 use crate::session::{Queued, Session, default_command, image_mime};
 use crate::store::SessionMeta;
+use crate::ui::icons::AppIcon;
 use crate::ui::model_picker::{self, Harness, ModelPicker, Picked, SwitchAgent};
 use crate::ui::{self, CONTROL, CONTROL_SMALL, MENU_ROW, TEXT, Tone, Variant};
 
@@ -751,7 +752,7 @@ impl Composer {
         let composer = cx.entity().downgrade();
         ui::icon_button("attach", Variant::Ghost, IconName::Plus, t!("composer.attach").to_string()).rounded_full().dropdown_menu(move |menu, _, _| {
             let picker = composer.clone();
-            let mut menu = menu.item(PopupMenuItem::new(t!("composer.attach_files").to_string()).on_click(move |_, _, cx| {
+            let mut menu = menu.item(PopupMenuItem::new(t!("composer.attach_files").to_string()).icon(AppIcon::Paperclip).on_click(move |_, _, cx| {
                 let _ = picker.update(cx, |composer, cx| composer.pick_files(cx));
             }));
             let shown = crate::snap::windows();
@@ -760,7 +761,7 @@ impl Composer {
             }
             for target in shown {
                 let composer = composer.clone();
-                menu = menu.item(PopupMenuItem::new(target.label()).on_click(move |_, window, cx| {
+                menu = menu.item(PopupMenuItem::new(target.label()).icon(AppIcon::Camera).on_click(move |_, window, cx| {
                     let _ = composer.update(cx, |composer, cx| composer.snap(target.clone(), window, cx));
                 }));
             }
@@ -1000,26 +1001,30 @@ impl Composer {
         let composer = cx.entity().downgrade();
         let stash = self.drawn.stash.clone();
         ui::icon_button("send-menu", Variant::Ghost, IconName::ChevronDown, t!("composer.more_ways").to_string()).rounded_full().dropdown_menu(move |menu, _, _| {
-            let item = |label: String, run: fn(&mut Composer, &mut Window, &mut Context<Composer>)| {
+            let item = |label: String, icon: Icon, run: fn(&mut Composer, &mut Window, &mut Context<Composer>)| {
                 let composer = composer.clone();
-                PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                PopupMenuItem::new(label).icon(icon).on_click(move |_, window, cx| {
                     let _ = composer.update(cx, |composer, cx| run(composer, window, cx));
                 })
             };
             let mut menu = menu
-                .item(item(if working { t!("composer.queue") } else { t!("composer.send") }.into(), |this, window, cx| _ = this.send(window, cx)))
-                .item(item(if working { t!("composer.interrupt") } else { t!("composer.send_next") }.into(), Composer::interrupt))
-                .item(item(t!("composer.send_background").into(), |this, window, cx| {
+                .item(item(if working { t!("composer.queue") } else { t!("composer.send") }.into(), AppIcon::Send.into(), |this, window, cx| _ = this.send(window, cx)))
+                .item(item(
+                    if working { t!("composer.interrupt") } else { t!("composer.send_next") }.into(),
+                    if working { Icon::from(AppIcon::Zap) } else { IconName::ArrowRight.into() },
+                    Composer::interrupt,
+                ))
+                .item(item(t!("composer.send_background").into(), AppIcon::Layers.into(), |this, window, cx| {
                     if this.send(window, cx) {
                         cx.emit(ComposerEvent::SentNew);
                     }
                 }))
                 .separator()
-                .item(item(t!("composer.stash").into(), Composer::stash));
+                .item(item(t!("composer.stash").into(), AppIcon::Archive.into(), Composer::stash));
             for (ix, draft) in stash.iter().enumerate().rev() {
                 let composer = composer.clone();
                 let label = t!("composer.restore", draft = draft.lines().next().unwrap_or_default().chars().take(48).collect::<String>()).to_string();
-                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                menu = menu.item(PopupMenuItem::new(label).icon(AppIcon::ArchiveRestore).on_click(move |_, window, cx| {
                     let _ = composer.update(cx, |composer, cx| composer.restore(ix, window, cx));
                 }));
             }

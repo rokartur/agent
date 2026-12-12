@@ -445,10 +445,10 @@ pub fn subtitle(key: &str, cwd: &str, branch: Option<&str>, cx: &App) -> impl In
 fn new_tab_menu(menu: PopupMenu, pane: &FocusHandle, commands: Result<Vec<QuickCommand>, String>) -> PopupMenu {
     let menu = menu
         .action_context(pane.clone())
-        .menu("New session", Box::new(NewSession))
-        .menu("New terminal", Box::new(NewTerminal))
-        .menu("Files", Box::new(ShowFiles))
-        .menu("Browser", Box::new(OpenBrowser));
+        .menu_with_icon("New session", IconName::Bot, Box::new(NewSession))
+        .menu_with_icon("New terminal", IconName::SquareTerminal, Box::new(NewTerminal))
+        .menu_with_icon("Files", IconName::Folder, Box::new(ShowFiles))
+        .menu_with_icon("Browser", IconName::Globe, Box::new(OpenBrowser));
     let scripts = match commands {
         Ok(scripts) if scripts.is_empty() => return menu,
         Ok(scripts) => scripts,
@@ -456,7 +456,7 @@ fn new_tab_menu(menu: PopupMenu, pane: &FocusHandle, commands: Result<Vec<QuickC
     };
     let mut menu = menu.separator().label("Quick commands");
     for script in scripts {
-        menu = menu.menu(script.name.clone(), Box::new(RunScript { name: script.name.into() }));
+        menu = menu.menu_with_icon(script.name.clone(), IconName::Play, Box::new(RunScript { name: script.name.into() }));
     }
     menu
 }
@@ -464,7 +464,7 @@ fn new_tab_menu(menu: PopupMenu, pane: &FocusHandle, commands: Result<Vec<QuickC
 /// A tab's context menu: copy its id, split it off its group, close the group's other tabs.
 pub fn tab_menu(menu: PopupMenu, area: &WeakEntity<DockArea>, panel: PanelId, id: &str, cx: &App) -> PopupMenu {
     let id = id.to_string();
-    let menu = menu.item(PopupMenuItem::new("Copy tab ID").on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(id.clone()))));
+    let menu = menu.item(PopupMenuItem::new("Copy tab ID").icon(IconName::Copy).on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(id.clone()))));
     let Some(dock) = area.upgrade() else { return menu };
     let alone = tabs_of(dock.read(cx), panel).is_none_or(|(panels, _)| panels.len() < 2);
     let others = !others_of(dock.read(cx), panel).is_empty();
@@ -476,10 +476,10 @@ pub fn tab_menu(menu: PopupMenu, area: &WeakEntity<DockArea>, panel: PanelId, id
             }
         }
     };
-    menu.item(PopupMenuItem::new("Split right").disabled(alone).on_click(act(|area, panel, window, cx| split(area, panel, Placement::Right, window, cx))))
-        .item(PopupMenuItem::new("Split down").disabled(alone).on_click(act(|area, panel, window, cx| split(area, panel, Placement::Bottom, window, cx))))
+    menu.item(PopupMenuItem::new("Split right").icon(IconName::PanelRight).disabled(alone).on_click(act(|area, panel, window, cx| split(area, panel, Placement::Right, window, cx))))
+        .item(PopupMenuItem::new("Split down").icon(IconName::PanelBottom).disabled(alone).on_click(act(|area, panel, window, cx| split(area, panel, Placement::Bottom, window, cx))))
         .separator()
-        .item(PopupMenuItem::new("Close other tabs").disabled(!others).on_click(act(close_others)))
+        .item(PopupMenuItem::new("Close other tabs").icon(IconName::Close).disabled(!others).on_click(act(close_others)))
 }
 
 /// Moves `panel` into a new group on the `placement` side of its own; a tab alone in its group stays.

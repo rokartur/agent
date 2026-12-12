@@ -29,6 +29,7 @@ use crate::session::{Appended, SETUP_LINES, Session, SetupOutput};
 use crate::store::{ToolCalls, now_ms};
 use crate::ui::browser::HtmlFrame;
 use crate::ui::composer::column;
+use crate::ui::icons::AppIcon;
 use crate::ui::{self, CONTROL_SMALL, TEXT, Tone, Variant};
 
 /// How many lines of a tool call's output its detail shows: the last ones.
@@ -1599,26 +1600,26 @@ const SAY: &str = if cfg!(test) { "cat" } else { "say" };
 fn row_menu(menu: PopupMenu, view: WeakEntity<ThreadView>, ix: usize, cx: &App) -> PopupMenu {
     let prompt = view.upgrade().is_some_and(|view| matches!(view.read(cx).rows.get(ix), Some(Row::User { .. })));
     let copy = view.clone();
-    let menu = menu.item(PopupMenuItem::new("Copy").on_click(move |_, _, cx| {
+    let menu = menu.item(PopupMenuItem::new("Copy").icon(IconName::Copy).on_click(move |_, _, cx| {
         if let Some(view) = copy.upgrade() {
             cx.write_to_clipboard(ClipboardItem::new_string(view.read(cx).row_text(ix)));
         }
     }));
     let turns = view.upgrade().map_or(0, |view| view.read(cx).turns_through(ix));
-    let emit = |label: &'static str, event: ThreadEvent| {
+    let emit = |label: &'static str, icon: AppIcon, event: ThreadEvent| {
         let view = view.clone();
-        PopupMenuItem::new(label).on_click(move |_, _, cx| {
+        PopupMenuItem::new(label).icon(icon).on_click(move |_, _, cx| {
             let _ = view.update(cx, |_, cx| cx.emit(event.clone()));
         })
     };
     let menu = menu
-        .item(emit("Fork from here", ThreadEvent::Fork { turns, summary: false, quote: None }))
-        .item(emit("Fork from here with a summary", ThreadEvent::Fork { turns, summary: true, quote: None }))
-        .item(emit("Open a side chat from here", ThreadEvent::SideChat { turns, quote: None }));
+        .item(emit("Fork from here", AppIcon::GitBranch, ThreadEvent::Fork { turns, summary: false, quote: None }))
+        .item(emit("Fork from here with a summary", AppIcon::GitBranch, ThreadEvent::Fork { turns, summary: true, quote: None }))
+        .item(emit("Open a side chat from here", AppIcon::MessageCircle, ThreadEvent::SideChat { turns, quote: None }));
     let text = view.upgrade().is_some_and(|view| matches!(view.read(cx).rows.get(ix), Some(Row::Text { .. })));
     let reader = view.clone();
     let menu = menu.when(text, |menu| {
-        menu.item(PopupMenuItem::new("Read aloud").on_click(move |_, _, cx| {
+        menu.item(PopupMenuItem::new("Read aloud").icon(AppIcon::Volume).on_click(move |_, _, cx| {
             let _ = reader.update(cx, |view, cx| view.read_aloud(ix, cx));
         }))
     });
@@ -1626,14 +1627,14 @@ fn row_menu(menu: PopupMenu, view: WeakEntity<ThreadView>, ix: usize, cx: &App) 
         return menu;
     }
     let rewind = view.clone();
-    menu.item(PopupMenuItem::new("Edit as a new prompt").on_click(move |_, _, cx| {
+    menu.item(PopupMenuItem::new("Edit as a new prompt").icon(AppIcon::Pencil).on_click(move |_, _, cx| {
         let _ = view.update(cx, |view, cx| {
             if let Some(Row::User { text, .. }) = view.rows.get(ix) {
                 cx.emit(ThreadEvent::Draft(text.to_string()));
             }
         });
     }))
-    .item(PopupMenuItem::new("Rewind to here").on_click(move |_, _, cx| {
+    .item(PopupMenuItem::new("Rewind to here").icon(IconName::Undo2).on_click(move |_, _, cx| {
         let _ = rewind.update(cx, |view, cx| view.rewind_to(ix, cx));
     }))
 }

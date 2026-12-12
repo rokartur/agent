@@ -7,7 +7,7 @@ use std::process::Child;
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, SYSTEMTIME, SysAllocString, SysFreeString, WAIT_TIMEOUT, WPARAM};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, SYSTEMTIME, WAIT_TIMEOUT, WPARAM};
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, SetStdHandle};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
@@ -18,7 +18,6 @@ use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject};
 use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime};
-use windows_sys::Win32::UI::Accessibility::{NotificationKind_Other, NotificationProcessing_ImportantMostRecent, UiaHostProviderFromHwnd, UiaRaiseNotificationEvent};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, RegisterClassW, SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW, WM_SETTINGCHANGE, WNDCLASSW,
 };
@@ -193,30 +192,6 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM,
     unsafe { DefWindowProcW(window, message, wparam, lparam) }
 }
 
-/// Has UI Automation readers (Narrator, NVDA) say `text` for `window` without moving their focus; a newer status
-/// replaces one not yet read.
-pub fn announce(window: HWND, text: &str) -> io::Result<()> {
-    let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
-    let activity: Vec<u16> = "ade-status\0".encode_utf16().collect();
-    let mut provider = std::ptr::null_mut();
-    // SAFETY: both strings are NUL-terminated and live through the call; the provider is released once, after it.
-    unsafe {
-        hresult(UiaHostProviderFromHwnd(window, &mut provider))?;
-        let (display, activity) = (SysAllocString(text.as_ptr()), SysAllocString(activity.as_ptr()));
-        let raised = UiaRaiseNotificationEvent(provider, NotificationKind_Other, NotificationProcessing_ImportantMostRecent, display, activity);
-        SysFreeString(display);
-        SysFreeString(activity);
-        // IUnknown::Release, the third entry of any COM object's vtable.
-        let vtable = *(provider as *const *const [unsafe extern "system" fn(*mut std::ffi::c_void) -> u32; 3]);
-        ((*vtable)[2])(provider);
-        hresult(raised)
-    }
-}
-
-fn hresult(code: windows_sys::core::HRESULT) -> io::Result<()> {
-    if code < 0 { Err(io::Error::from_raw_os_error(code)) } else { Ok(()) }
-}
-
 /// Points this process's stderr at a new pipe. Returns the stderr it had, None when it had none (a window started from
 /// Explorer), and the pipe's read end. std looks the handle up on each write, and a child takes it at spawn.
 pub fn redirect_stderr() -> io::Result<(Option<File>, File)> {
@@ -244,7 +219,7 @@ mod tests {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyWindow, SPI_SETCLIENTAREAANIMATION, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_SETCLIENTAREAANIMATION, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE};
 
     use super::*;
 
@@ -287,19 +262,6 @@ mod tests {
         set(zone.trim());
         assert_eq!((summer.hour, summer.offset, winter.hour, winter.offset), (14, 7200, 13, 3600));
         assert_eq!(nine, Some(1_782_889_200_000));
-    }
-
-    /// UI Automation takes the notification; that Narrator reads it aloud is checked by ear (#486).
-    #[test]
-    fn an_announcement_is_raised_on_the_window() {
-        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
-        // SAFETY: a plain hidden window of a system class, destroyed below.
-        let window = unsafe { CreateWindowExW(0, class.as_ptr(), std::ptr::null(), 0, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null()) };
-        assert!(!window.is_null(), "{}", io::Error::last_os_error());
-        let announced = announce(window, "Session finished");
-        // SAFETY: the window made above.
-        unsafe { DestroyWindow(window) };
-        announced.unwrap();
     }
 
     #[test]
