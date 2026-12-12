@@ -67,13 +67,36 @@ function tree(root: number) {
     }
   }
   const mine = all.filter((proc) => pids.has(proc.pid));
-  return { count: mine.length, rssMb: mine.reduce((sum, proc) => sum + proc.rssMb, 0), cpuS: mine.reduce((sum, proc) => sum + proc.cpuS, 0) };
+  return { count: mine.length, rssMb: mine.reduce((sum, proc) => sum + proc.rssMb, 0), cpu: new Map(mine.map((proc) => [proc.pid, proc.cpuS])) };
+}
+
+// CPU spent between two samples: a process that exited in between drops out of the later sum, so each pid counts its
+// own growth, and one new since the first sample counts whole.
+function cpuBetween(from: ReturnType<typeof tree>, to: ReturnType<typeof tree>) {
+  let total = 0;
+  for (const [pid, cpuS] of to.cpu) total += cpuS - (from.cpu.get(pid) ?? 0);
+  return total;
+}
+
+// macOS only: RSS counts the Chromium framework once per process; the physical footprint does not.
+function footprintMb(root: number) {
+  if (process.platform !== "darwin") return undefined;
+  const pids = [...tree(root).cpu.keys()].flatMap((pid) => ["-p", String(pid)]);
+  const out = Bun.spawnSync(["footprint", ...pids]).stdout.toString();
+  const total = out.match(/Footprint:\s*([\d.]+)\s*(KB|MB|GB)/g) ?? [];
+  let mb = 0;
+  for (const line of total) {
+    const [, value, unit] = line.match(/([\d.]+)\s*(KB|MB|GB)/)!;
+    mb += Number(value) * (unit === "GB" ? 1024 : unit === "KB" ? 1 / 1024 : 1);
+  }
+  return mb;
 }
 
 const launched = Date.now();
 const app = Bun.spawn([exe], { stdout: "pipe", stderr: "inherit", env: process.env });
 const marks: Record<string, number> = {};
 const samples: Record<string, ReturnType<typeof tree>> = {};
+const footprints: Record<string, number | undefined> = {};
 let report: unknown;
 let peakRssMb = 0;
 let streaming = false;
@@ -97,6 +120,7 @@ for await (const chunk of app.stdout) {
     if (!message.mark) continue;
     marks[message.mark] = message.at;
     samples[message.mark] = tree(app.pid);
+    if (message.mark === "idle_end" || message.mark === "idle2_end") footprints[message.mark] = footprintMb(app.pid);
     if (message.mark === "stream_start") streaming = true;
     if (message.mark === "stream_end") streaming = false;
   }
@@ -104,7 +128,7 @@ for await (const chunk of app.stdout) {
 await app.exited;
 clearInterval(sampler);
 
-const perMinute = (from: string, to: string) => ((samples[to].cpuS - samples[from].cpuS) * 60_000) / (marks[to] - marks[from]);
+const perMinute = (from: string, to: string) => (cpuBetween(samples[from], samples[to]) * 60_000) / (marks[to] - marks[from]);
 console.log(
   JSON.stringify(
     {
@@ -112,11 +136,13 @@ console.log(
       start_to_first_paint_ms: marks.first_paint - launched,
       processes: samples.idle_end.count,
       idle_rss_mb: samples.idle_end.rssMb,
+      idle_footprint_mb: footprints.idle_end,
       idle_cpu_s_per_60s: perMinute("idle_start", "idle_end"),
-      stream_cpu_s: samples.stream_end.cpuS - samples.stream_start.cpuS,
+      stream_cpu_s: cpuBetween(samples.stream_start, samples.stream_end),
       stream_peak_rss_mb: peakRssMb,
       idle_after_stream_cpu_s_per_60s: perMinute("idle2_start", "idle2_end"),
       idle_after_stream_rss_mb: samples.idle2_end.rssMb,
+      idle_after_stream_footprint_mb: footprints.idle2_end,
       page: report,
     },
     null,

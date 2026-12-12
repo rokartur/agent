@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { memo, Profiler, useEffect, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 const SESSIONS = 8;
@@ -13,7 +13,9 @@ const Paragraph = memo(function Paragraph({ text }: { text: string }) {
   return <p>{text}</p>;
 });
 
+// Each flush's time from setState to the DOM committed: React's render and commit, without layout and paint.
 const commits: number[] = [];
+let flushedAt = 0;
 
 function percentile(values: number[], p: number) {
   const sorted = [...values].sort((a, b) => a - b);
@@ -23,24 +25,27 @@ function percentile(values: number[], p: number) {
 function App() {
   const [sessions, setSessions] = useState<Session[]>(() => Array.from({ length: SESSIONS }, () => ({ done: [], draft: "" })));
 
+  useLayoutEffect(() => {
+    if (flushedAt) commits.push(performance.now() - flushedAt);
+    flushedAt = 0;
+  }, [sessions]);
+
   useEffect(() => {
     requestAnimationFrame(() => requestAnimationFrame(() => invoke("mark", { name: "first_paint" })));
     void run(setSessions);
   }, []);
 
   return (
-    <Profiler id="sessions" onRender={(_, __, actual) => commits.push(actual)}>
-      <div className="grid">
-        {sessions.map((session, ix) => (
-          <div className="session" key={ix}>
-            {session.done.map((text, n) => (
-              <Paragraph key={n} text={text} />
-            ))}
-            <p>{session.draft}</p>
-          </div>
-        ))}
-      </div>
-    </Profiler>
+    <div className="grid">
+      {sessions.map((session, ix) => (
+        <div className="session" key={ix}>
+          {session.done.map((text, n) => (
+            <Paragraph key={n} text={text} />
+          ))}
+          <p>{session.draft}</p>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -63,6 +68,7 @@ async function run(setSessions: (update: (sessions: Session[]) => Session[]) => 
   };
   const flush = () => {
     scheduled = false;
+    flushedAt = performance.now();
     const batch = pending.splice(0);
     setSessions((sessions) => {
       const next = sessions.map((session) => ({ done: session.done, draft: session.draft }));
