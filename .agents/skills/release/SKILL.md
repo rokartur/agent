@@ -9,7 +9,7 @@ disable-model-invocation: true
 Straight on `main`, from a clean tree with `main` up to date with `origin/main`. The release commit holds the version bump only.
 
 1. Pick the version: the next patch after `git describe --tags --abbrev=0`, unless the user names one. A semver pre-release (`0.2.0-beta.1`) stays off the latest channel.
-2. Set `version` in `cli/Cargo.toml` and `ade/Cargo.toml`, then run `cargo update -p agent --offline` in `cli/` and `cargo update -p ade --offline` in `ade/`. The app and the CLI ship in one release, and the app's update check compares its own version with the tag. When `--offline` fails on a crate missing from the local index (`cpal`), set the `version` line under `name = "ade"` in `ade/Cargo.lock` by hand. Done when `git diff --stat` shows only those two `Cargo.toml` and two `Cargo.lock`, one line each.
+2. Set `version` in `cli/Cargo.toml` and under `[workspace.package]` in `ade/Cargo.toml`, then run `cargo update -p agent --offline` in `cli/` and `cargo update -p ade -p ade-core --offline` in `ade/`. The app and the CLI ship in one release, and the app's update check compares its own version with the tag. When `--offline` fails on a crate missing from the local index (`cpal`), set the `version` lines under `name = "ade"` and `name = "ade-core"` in `ade/Cargo.lock` by hand. Done when `git diff --stat` shows only those two `Cargo.toml` and two `Cargo.lock`: one line each, two in `ade/Cargo.lock`.
 3. Commit `chore(release): X.Y.Z` and tag `vX.Y.Z`.
 4. Push `main`, then the tag. `release.yml` fails when the tag differs from the crate version.
 5. Follow the run with `gh run watch --exit-status`. Done when the run is green and `gh release view vX.Y.Z` lists the assets.

@@ -1893,13 +1893,13 @@ esac
         .unwrap();
         cx.simulate_input(window, "see @login");
         let listed = |cx: &mut TestAppContext| cx.update(|cx| composer.read(cx).menu.as_ref().map(|menu| menu.items.iter().map(|item| item.id.clone()).collect::<Vec<_>>()));
-        crate::workspace::tests::wait_for("the pull requests", || {
+        crate::workspace::test_support::wait_for("the pull requests", || {
             cx.run_until_parked();
             listed(cx).is_some()
         });
         assert_eq!(listed(cx), Some(vec!["pr:12".to_string()]));
         cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap();
-        crate::workspace::tests::wait_for("the attachment", || {
+        crate::workspace::test_support::wait_for("the attachment", || {
             cx.run_until_parked();
             cx.update(|cx| !composer.read(cx).attachments.is_empty())
         });
@@ -1998,7 +1998,7 @@ cat > /dev/null
         });
         let (composer, session) = views.unwrap();
         let wait = |cx: &mut TestAppContext, what: &str, done: &dyn Fn(&Session) -> bool| {
-            crate::workspace::tests::wait_for(what, || {
+            crate::workspace::test_support::wait_for(what, || {
                 // The session takes in the agent's events once a frame's timer fires.
                 cx.executor().advance_clock(std::time::Duration::from_secs(1));
                 cx.run_until_parked();
@@ -2013,7 +2013,7 @@ cat > /dev/null
         models.update(cx, |_, cx| cx.emit(SwitchAgent { command: picked.split(' ').map(String::from).collect(), model: None }));
         wait(cx, "the picked agent", &|session| session.agent_version == "picked" && session.agent_pid().is_some());
         cx.update(|cx| assert_eq!(session.read(cx).meta.command.join(" "), picked));
-        crate::workspace::tests::wait_for("the warm agent to end", || unsafe { libc::kill(warm, 0) } == -1);
+        crate::workspace::test_support::wait_for("the warm agent to end", || unsafe { libc::kill(warm, 0) } == -1);
         session.update(cx, |session, cx| _ = session.close(cx));
     }
 }

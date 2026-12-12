@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn folding_the_fixture_in_batches_gives_the_state_of_one_fold() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/store");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/store");
         for version in std::fs::read_dir(dir).unwrap() {
             let records = crate::store::read_records(&version.unwrap().path().join("sessions/fixture.log"));
             assert!(records.iter().any(|record| matches!(record.event, Event::TurnEnd { .. })), "the fixture holds a Turn end");

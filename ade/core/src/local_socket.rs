@@ -136,7 +136,7 @@ mod windows {
 }
 
 /// Two connected ends, as `UnixStream::pair` gives on Unix only.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn pair() -> (Stream, Stream) {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

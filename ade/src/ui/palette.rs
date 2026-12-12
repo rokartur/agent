@@ -522,7 +522,7 @@ mod tests {
 
     #[test]
     fn a_search_lists_each_line_with_its_file_and_number() {
-        let repo = crate::workspace::tests::repo("m11-grep");
+        let repo = crate::workspace::test_support::repo("m11-grep");
         std::fs::write(repo.join("notes.txt"), "alpha\nthe Needle here\n").unwrap();
         let found = grep(&repo, "needle").unwrap();
         assert_eq!(found, [Found { path: "notes.txt".into(), line: 2, text: "the Needle here".into() }]);

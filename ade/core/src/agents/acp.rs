@@ -182,7 +182,7 @@ impl Acp {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn pid(&self) -> u32 {
         self.rpc.pid()
     }
@@ -365,7 +365,7 @@ mod tests {
     use crate::agents::tests::block_on;
 
     /// What `agent acp` wrote during one recorded turn: a tool call that asked for permission, a plan, the reply.
-    const TRANSCRIPT: &str = include_str!("../../tests/acp-transcript.jsonl");
+    const TRANSCRIPT: &str = include_str!("../../../tests/acp-transcript.jsonl");
 
     fn events(transcript: &str) -> Vec<Event> {
         let (rpc, _) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
@@ -377,18 +377,18 @@ mod tests {
 
     #[test]
     fn a_recorded_transcript_becomes_the_expected_events() {
-        let expected: Vec<Event> = include_str!("../../tests/acp-events.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let expected: Vec<Event> = include_str!("../../../tests/acp-events.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         assert_eq!(events(TRANSCRIPT), expected);
     }
 
     /// A later `agent acp`, driven like ADE: pickers set, a prompt with every content type that ran Todo, Read, Edit,
     /// Bash and AskUserQuestion with permissions and a question, a cancelled prompt, session/list, then the session
     /// closed, loaded with its history replayed, closed, resumed and closed.
-    const FULL_TRANSCRIPT: &str = include_str!("../../tests/acp-transcript-full.jsonl");
+    const FULL_TRANSCRIPT: &str = include_str!("../../../tests/acp-transcript-full.jsonl");
 
     #[test]
     fn the_full_recorded_transcript_becomes_the_expected_events() {
-        let expected: Vec<Event> = include_str!("../../tests/acp-events-full.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let expected: Vec<Event> = include_str!("../../../tests/acp-events-full.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         assert_eq!(events(FULL_TRANSCRIPT), expected);
         let answers: Vec<Value> = FULL_TRANSCRIPT.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).filter(|message| message["result"]["stopReason"].is_string()).collect();
         assert_eq!(answers[0]["result"]["stopReason"], "end_turn");
@@ -487,7 +487,7 @@ mod tests {
 
     #[test]
     fn a_reordered_transcript_fails_the_match() {
-        let expected: Vec<Event> = include_str!("../../tests/acp-events.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let expected: Vec<Event> = include_str!("../../../tests/acp-events.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         let mut lines: Vec<&str> = TRANSCRIPT.lines().collect();
         lines.reverse();
         assert_ne!(events(&lines.join("\n")), expected);
@@ -498,13 +498,13 @@ mod tests {
     /// `rawInput: {}` and the real input in a later `tool_call_update`.
     #[test]
     fn the_claude_bridge_transcript_becomes_the_expected_events() {
-        let expected: Vec<Event> = include_str!("../../tests/claude-acp-events.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-        assert_eq!(events(include_str!("../../tests/claude-acp-transcript.jsonl")), expected);
+        let expected: Vec<Event> = include_str!("../../../tests/claude-acp-events.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(events(include_str!("../../../tests/claude-acp-transcript.jsonl")), expected);
     }
 
     #[test]
     fn the_claude_bridge_rate_limit_becomes_the_limits() {
-        let transcript = include_str!("../../tests/claude-acp-transcript.jsonl");
+        let transcript = include_str!("../../../tests/claude-acp-transcript.jsonl");
         let messages: Vec<Value> = transcript.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         let limits = messages.iter().find_map(|message| claude_limits(&message["params"]["update"])).expect("the bridge sends its rate limit");
         assert_eq!(limits.windows, [Limit { window: "7d".into(), used: 0.13 * 100., resets_at: 1797033600 }]);

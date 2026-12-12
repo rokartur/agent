@@ -117,8 +117,9 @@ fn env_number(name: &str, default: u64) -> u64 {
     std::env::var(name).ok().and_then(|value| value.parse().ok()).unwrap_or(default)
 }
 
-/// The fake agent as a command a unit test can start: the test binary itself, running only `agent` below.
-#[cfg(test)]
+/// The fake agent as a command a unit test can start: the test binary itself, running only its `fake::tests::agent`.
+/// A crate whose tests call this defines that test too, as `ade`'s `main.rs` does.
+#[cfg(any(test, feature = "test-support"))]
 pub fn command() -> Vec<String> {
     let exe = std::env::current_exe().unwrap().to_string_lossy().into_owned();
     ["env", "ADE_FAKE_AGENT=1", &exe, "fake::tests::agent", "--exact", "--quiet"].map(String::from).to_vec()

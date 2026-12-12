@@ -1143,10 +1143,9 @@ pub fn commit(worktree: &Worktree, message: &str) -> Result<(), String> {
     git(&worktree.path, &["add", "--all"])?;
     git(&worktree.path, &["commit", "--message", message]).map(drop)
 }
-#[cfg(test)]
-pub mod tests {
-    use serde_json::Value;
-
+/// Fixtures the window's tests build on too.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
     use super::*;
 
     /// A repository with one commit on `main`, in a fresh temporary directory.
@@ -1186,6 +1185,18 @@ pub mod tests {
         }
     }
 
+    pub fn new_worktree(repo: &Path, id: &str) -> Worktree {
+        create(&Creation::new(repo, &repo.parent().unwrap().join(id), id, "main"), &app_root(repo), &Layers::default(), None, &mut |_| {}).unwrap()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::test_support::*;
+    use super::*;
+
     #[test]
     fn open_in_ade_links_the_https_page_github_keeps_as_a_link() {
         let line = open_in_ade("ade/s1");
@@ -1214,10 +1225,6 @@ pub mod tests {
             command.env("GIT_CEILING_DIRECTORIES", git_ceiling(&root));
             assert!(!run(command, None, LOCAL_LIMIT).unwrap().status.success(), "{}", dir.display());
         }
-    }
-
-    pub fn new_worktree(repo: &Path, id: &str) -> Worktree {
-        create(&Creation::new(repo, &repo.parent().unwrap().join(id), id, "main"), &app_root(repo), &Layers::default(), None, &mut |_| {}).unwrap()
     }
 
     fn branches(repo: &Path) -> String {

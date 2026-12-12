@@ -1,29 +1,33 @@
 mod a11y;
-mod agents;
 mod diagnostics;
-mod event;
-mod fake;
-mod forge;
 mod highlight;
 mod keys;
-mod link;
-mod local_socket;
 mod notify;
-mod placement;
-mod policy;
-mod ports;
-mod review;
 mod session;
-mod snap;
-mod store;
-mod terminal;
-mod turn;
 mod ui;
 mod update;
-mod wake;
+
+#[cfg(test)]
+use ade_core::local_socket;
 #[cfg(windows)]
-mod windows;
-mod workspace;
+use ade_core::windows;
+use ade_core::{agents, event, forge, link, placement, policy, ports, review, snap, store, terminal, turn, wake, workspace};
+
+mod fake {
+    pub use ade_core::fake::*;
+
+    #[cfg(test)]
+    mod tests {
+        /// The fake agent `command` starts from this test binary.
+        #[test]
+        fn agent() {
+            if std::env::var_os("ADE_FAKE_AGENT").is_some() {
+                super::run();
+                std::process::exit(0);
+            }
+        }
+    }
+}
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -263,7 +267,8 @@ impl Ade {
         let terminals = cx.new(|cx| Terminals::new(session.read(cx).meta.cwd.clone(), &root, session.read(cx).layers(), dock.clone(), window, cx));
         let mut sessions = vec![session.clone()];
         let mut lanes = Vec::new();
-        let layout = store.borrow().layout();
+        // A layout of a kit version that no longer parses is dropped, as an unknown record was before.
+        let layout = store.borrow().layout().and_then(|layout| serde_json::from_value::<gpui_kit::component::dock::DockAreaState>(layout).ok());
         if let Some(layout) = layout {
             // The main chat shows the newest session, so a lane saved with it is left out.
             let ids: Vec<String> = dock::saved_lanes(&layout).into_iter().filter(|id| *id != session.read(cx).meta.id).collect();
@@ -286,7 +291,7 @@ impl Ade {
                 // The chat draws its header only beside another tab of the center.
                 ade.chat_tab.update(cx, |_, cx| cx.notify());
                 let layout = dock.read(cx).dump(cx);
-                if let Err(error) = ade.store.borrow_mut().save_layout(layout) {
+                if let Err(error) = serde_json::to_value(layout).map_err(|error| error.to_string()).and_then(|layout| ade.store.borrow_mut().save_layout(layout)) {
                     eprintln!("ade: {error}");
                 }
             }
@@ -3166,8 +3171,8 @@ mod tests {
     fn a_fork_from_a_reply_holds_the_events_up_to_it_and_none_after_in_its_own_worktree(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
-        let repo = crate::workspace::tests::repo("fork");
-        let worktree = crate::workspace::tests::new_worktree(&repo, "s1");
+        let repo = crate::workspace::test_support::repo("fork");
+        let worktree = crate::workspace::test_support::new_worktree(&repo, "s1");
         let root = repo.parent().unwrap().join("store");
         let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
         let cwd = worktree.path.to_string_lossy().into_owned();
@@ -3618,7 +3623,7 @@ mod tests {
         let cwd = root.join("worktree");
         std::fs::create_dir_all(&cwd).unwrap();
         let cwd = cwd.canonicalize().unwrap();
-        let (mut server, port) = crate::ports::tests::serve_in(&cwd);
+        let (mut server, port) = crate::ports::test_support::serve_in(&cwd);
         let store = Rc::new(RefCell::new(Store::open(&root.join("store")).unwrap()));
         let meta = Session::new_meta(&cwd.to_string_lossy(), vec!["/nonexistent/agent".into()]);
         let mut ade = None;
@@ -3959,7 +3964,7 @@ mod tests {
     fn each_new_session_gets_its_own_worktree_in_its_project_and_a_removal_archives_it_without_warming_an_agent(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         cx.executor().allow_parking();
-        let repo = crate::workspace::tests::repo("ade-sessions");
+        let repo = crate::workspace::test_support::repo("ade-sessions");
         let project = repo.to_string_lossy().into_owned();
         let root = repo.parent().unwrap().join("store");
         let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
@@ -3971,7 +3976,7 @@ mod tests {
             gpui_kit::base::Root::new(view, window, cx)
         });
         let ade = ade.unwrap();
-        crate::workspace::tests::wait_for("the pickers", || {
+        crate::workspace::test_support::wait_for("the pickers", || {
             cx.run_until_parked();
             ade.read_with(cx, |ade, cx| ade.workspace.read(cx).place(&mut Session::new_meta(&project, Vec::new()), &root, cx).is_some())
         });
@@ -4035,7 +4040,7 @@ mod tests {
     fn a_worktree_being_set_up_shows_its_step_in_its_row_and_in_the_sidebar_callout(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         cx.executor().allow_parking();
-        let repo = crate::workspace::tests::repo("ade-progress");
+        let repo = crate::workspace::test_support::repo("ade-progress");
         // The script runs until the test creates `go`: a fixed sleep can end inside one slow `run_until_parked`.
         let go = repo.parent().unwrap().join("go");
         let setup = format!("for i in $(seq 400); do [ -f '{}' ] && break; sleep 0.05; done", go.display());
@@ -4052,14 +4057,14 @@ mod tests {
             gpui_kit::base::Root::new(view, window, cx)
         });
         let ade = ade.unwrap();
-        crate::workspace::tests::wait_for("the pickers", || {
+        crate::workspace::test_support::wait_for("the pickers", || {
             cx.run_until_parked();
             ade.read_with(cx, |ade, cx| ade.workspace.read(cx).place(&mut Session::new_meta(&project, Vec::new()), &root, cx).is_some())
         });
         cx.update_window(window.into(), |_, window, cx| ade.update(cx, |ade, cx| ade.new_session(window, cx))).unwrap();
         let session = ade.read_with(cx, |ade, _| ade.session.clone());
         let callout = gpui_kit::SharedString::from(format!("callout-{}", session.read_with(cx, |session, _| session.meta.id.clone())));
-        crate::workspace::tests::wait_for("a setup step in the row", || {
+        crate::workspace::test_support::wait_for("a setup step in the row", || {
             cx.run_until_parked();
             session.read_with(cx, |session, _| session.setting_up() && session.doing().is_some())
         });
@@ -4069,7 +4074,7 @@ mod tests {
         });
         assert!(shown.unwrap(), "no callout while the worktree is set up");
         std::fs::write(&go, "").unwrap();
-        crate::workspace::tests::wait_for("the agent's failed start", || {
+        crate::workspace::test_support::wait_for("the agent's failed start", || {
             cx.run_until_parked();
             session.read_with(cx, |session, _| session.records.iter().any(|record| matches!(record.event, Event::Error { .. })))
         });
@@ -4112,7 +4117,7 @@ mod tests {
         assert!(second.cwd != first.cwd && second.project() == scratch.to_string_lossy(), "{second:?}");
         let sidebar = ade.read_with(cx, |ade, _| ade.sidebar.clone());
         sidebar.update(cx, |sidebar, cx| sidebar.turn_into_project(&first, cx));
-        crate::workspace::tests::wait_for("the project", || {
+        crate::workspace::test_support::wait_for("the project", || {
             cx.run_until_parked();
             store.borrow().session(&first.id).is_some_and(|meta| meta.project() == meta.cwd)
         });
@@ -4123,7 +4128,7 @@ mod tests {
     fn a_prompt_sent_to_two_more_models_starts_a_session_and_worktree_for_each(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         cx.executor().allow_parking();
-        let repo = crate::workspace::tests::repo("ade-models");
+        let repo = crate::workspace::test_support::repo("ade-models");
         let project = repo.to_string_lossy().into_owned();
         let root = repo.parent().unwrap().join("store");
         // An ACP agent in sh that logs each request in its folder and answers it.
@@ -4152,7 +4157,7 @@ done
             gpui_kit::base::Root::new(view, window, cx)
         });
         let ade = ade.unwrap();
-        crate::workspace::tests::wait_for("the pickers", || {
+        crate::workspace::test_support::wait_for("the pickers", || {
             cx.run_until_parked();
             ade.read_with(cx, |ade, cx| ade.workspace.read(cx).place(&mut Session::new_meta(&project, Vec::new()), &root, cx).is_some())
         });
@@ -4169,7 +4174,7 @@ done
         assert_ne!(cwds[0], cwds[1]);
         for (cwd, model) in cwds.iter().zip(["b", "c"]) {
             let log = std::path::Path::new(cwd).join("requests.log");
-            crate::workspace::tests::wait_for("the prompt", || {
+            crate::workspace::test_support::wait_for("the prompt", || {
                 cx.run_until_parked();
                 std::fs::read_to_string(&log).is_ok_and(|text| text.contains("session/prompt"))
             });
@@ -4182,8 +4187,8 @@ done
     fn ade_in_worktree(name: &str, cx: &mut TestAppContext) -> (gpui_kit::Entity<Ade>, gpui_kit::AnyWindowHandle, crate::workspace::Worktree) {
         cx.update(gpui_kit::init);
         cx.executor().allow_parking();
-        let repo = crate::workspace::tests::repo(name);
-        let worktree = crate::workspace::tests::new_worktree(&repo, "s1");
+        let repo = crate::workspace::test_support::repo(name);
+        let worktree = crate::workspace::test_support::new_worktree(&repo, "s1");
         let store = Rc::new(RefCell::new(Store::open(&repo.parent().unwrap().join("store")).unwrap()));
         let meta = crate::store::SessionMeta { id: "s1".into(), ..Session::new_meta(&worktree.path.to_string_lossy(), vec!["/nonexistent/agent".into()]) };
         let mut ade = None;
@@ -4222,7 +4227,7 @@ done
     fn the_title_bar_shows_a_renamed_branch_at_once(cx: &mut TestAppContext) {
         let (ade, _, worktree) = ade_in_worktree("ade-title-branch", cx);
         let branch = |cx: &mut TestAppContext, want: &str| {
-            crate::workspace::tests::wait_for(want, || {
+            crate::workspace::test_support::wait_for(want, || {
                 cx.run_until_parked();
                 ade.read_with(cx, |ade, _| ade.branch.as_deref() == Some(want))
             })
@@ -4236,18 +4241,18 @@ done
     #[gpui_kit::test]
     fn the_title_bar_drops_the_branch_once_a_refresh_finds_head_detached(cx: &mut TestAppContext) {
         let (ade, _, worktree) = ade_in_worktree("ade-m3-title-detached", cx);
-        crate::workspace::tests::wait_for("the branch", || {
+        crate::workspace::test_support::wait_for("the branch", || {
             cx.run_until_parked();
             ade.read_with(cx, |ade, _| ade.branch.as_deref() == Some("ade/s1"))
         });
         let diff = ade.read_with(cx, |ade, _| ade.diff.clone());
-        crate::workspace::tests::wait_for("the diff's first read", || {
+        crate::workspace::test_support::wait_for("the diff's first read", || {
             cx.run_until_parked();
             diff.read_with(cx, |diff, _| diff.worktree.is_some())
         });
         crate::workspace::git(&worktree.path, &["checkout", "--quiet", "--detach"]).unwrap();
         diff.update(cx, |diff, cx| diff.refresh(cx));
-        crate::workspace::tests::wait_for("no branch in the title bar", || {
+        crate::workspace::test_support::wait_for("no branch in the title bar", || {
             cx.run_until_parked();
             ade.read_with(cx, |ade, _| ade.branch.is_none())
         });
@@ -4275,7 +4280,7 @@ done
 
     /// Waits for the prompt in `log` and asserts an agent in a worktree under `root` got it, with `repo` unchanged.
     fn assert_prompted_in_a_worktree(log: &std::path::Path, root: &std::path::Path, repo: &std::path::Path, cx: &mut TestAppContext) {
-        crate::workspace::tests::wait_for("the prompt", || {
+        crate::workspace::test_support::wait_for("the prompt", || {
             cx.run_until_parked();
             std::fs::read_to_string(log).is_ok_and(|text| text.contains("session/prompt"))
         });
@@ -4290,7 +4295,7 @@ done
     fn a_first_prompt_in_the_main_checkout_moves_the_session_into_a_new_worktree(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         cx.executor().allow_parking();
-        let repo = crate::workspace::tests::repo("ade-m3-first-prompt");
+        let repo = crate::workspace::test_support::repo("ade-m3-first-prompt");
         let project = repo.to_string_lossy().into_owned();
         let root = repo.parent().unwrap().join("store");
         let (command, log) = slow_agent(&repo);
@@ -4303,7 +4308,7 @@ done
             gpui_kit::base::Root::new(view, window, cx)
         });
         let ade = ade.unwrap();
-        crate::workspace::tests::wait_for("the pickers", || {
+        crate::workspace::test_support::wait_for("the pickers", || {
             cx.run_until_parked();
             ade.read_with(cx, |ade, cx| ade.workspace.read(cx).place(&mut Session::new_meta(&project, Vec::new()), &root, cx).is_some())
         });
@@ -4326,7 +4331,7 @@ done
     fn a_first_prompt_from_a_lane_moves_its_session_into_a_new_worktree(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         cx.executor().allow_parking();
-        let repo = crate::workspace::tests::repo("ade-m7-lane-first-prompt");
+        let repo = crate::workspace::test_support::repo("ade-m7-lane-first-prompt");
         let project = repo.to_string_lossy().into_owned();
         let root = repo.parent().unwrap().join("store");
         let (command, log) = slow_agent(&repo);
@@ -4340,7 +4345,7 @@ done
             gpui_kit::base::Root::new(view, window, cx)
         });
         let ade = ade.unwrap();
-        crate::workspace::tests::wait_for("the pickers", || {
+        crate::workspace::test_support::wait_for("the pickers", || {
             cx.run_until_parked();
             ade.read_with(cx, |ade, cx| ade.workspace.read(cx).place(&mut Session::new_meta(&project, Vec::new()), &root, cx).is_some())
         });
@@ -4371,12 +4376,12 @@ done
     #[gpui_kit::test]
     fn a_prompt_to_a_held_session_waits_for_the_hold_even_with_its_agent_running(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
-        let repo = crate::workspace::tests::repo("ade-m3-held-agent");
+        let repo = crate::workspace::test_support::repo("ade-m3-held-agent");
         let (command, log) = slow_agent(&repo);
         let store = Rc::new(RefCell::new(Store::open(&repo.parent().unwrap().join("store")).unwrap()));
         let session = cx.new(|cx| Session::open(store, Session::new_meta(&repo.to_string_lossy(), command), cx).unwrap());
         session.update(cx, |session, cx| session.warm(cx));
-        crate::workspace::tests::wait_for("the agent", || {
+        crate::workspace::test_support::wait_for("the agent", || {
             cx.run_until_parked();
             session.read_with(cx, |session, _| session.agent_running())
         });
@@ -4390,7 +4395,7 @@ done
         std::fs::create_dir_all(&moved).unwrap();
         session.update(cx, |session, cx| session.move_to(moved.to_string_lossy().into_owned(), cx));
         drop(release);
-        crate::workspace::tests::wait_for("the prompt", || {
+        crate::workspace::test_support::wait_for("the prompt", || {
             cx.run_until_parked();
             std::fs::read_to_string(&log).is_ok_and(|text| text.contains("session/prompt"))
         });
@@ -4404,7 +4409,7 @@ done
     fn a_first_prompt_sent_before_the_pickers_read_the_repo_waits_for_them_and_goes_to_a_new_worktree(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         cx.executor().allow_parking();
-        let repo = crate::workspace::tests::repo("ade-m3-early-prompt");
+        let repo = crate::workspace::test_support::repo("ade-m3-early-prompt");
         let root = repo.parent().unwrap().join("store");
         let (command, log) = slow_agent(&repo);
         let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
@@ -4438,7 +4443,7 @@ done
         assert_eq!(diff.read_with(cx, |diff, _| diff.jump.clone()).as_deref(), Some("later.txt"), "a file not in the diff yet was dropped");
         std::fs::write(worktree.path.join("later.txt"), "x").unwrap();
         diff.update(cx, |diff, cx| diff.refresh(cx));
-        crate::workspace::tests::wait_for("the jump", || {
+        crate::workspace::test_support::wait_for("the jump", || {
             cx.run_until_parked();
             diff.read_with(cx, |diff, _| diff.jump.is_none())
         });
@@ -4472,8 +4477,8 @@ done
     fn a_new_session_in_a_project_not_shown_starts_in_the_worktree_its_pickers_name(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         cx.executor().allow_parking();
-        let shown = crate::workspace::tests::repo("ade-428-shown");
-        let other = crate::workspace::tests::repo("ade-428-other");
+        let shown = crate::workspace::test_support::repo("ade-428-shown");
+        let other = crate::workspace::test_support::repo("ade-428-other");
         let root = other.parent().unwrap().join("store");
         let (command, log) = slow_agent(&other);
         let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
@@ -4486,7 +4491,7 @@ done
         });
         let session = placed.unwrap();
         let worktrees = root.join("worktrees/repo").to_string_lossy().into_owned();
-        crate::workspace::tests::wait_for("the worktree", || {
+        crate::workspace::test_support::wait_for("the worktree", || {
             cx.run_until_parked();
             session.read_with(cx, |session, _| session.meta.cwd.starts_with(&worktrees))
         });
@@ -4499,7 +4504,7 @@ done
     fn a_prompt_to_another_model_sent_before_the_pickers_read_the_repo_goes_to_a_new_worktree(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         cx.executor().allow_parking();
-        let repo = crate::workspace::tests::repo("ade-m3-early-model");
+        let repo = crate::workspace::test_support::repo("ade-m3-early-model");
         let root = repo.parent().unwrap().join("store");
         let (command, log) = slow_agent(&repo);
         let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
@@ -4528,7 +4533,7 @@ done
             ade.update(cx, |ade, _| ade.workspace = pickers);
         })
         .unwrap();
-        crate::workspace::tests::wait_for("the pickers", || {
+        crate::workspace::test_support::wait_for("the pickers", || {
             cx.run_until_parked();
             ade.read_with(cx, |ade, cx| ade.workspace.read(cx).place(&mut Session::new_meta(&project, Vec::new()), &root, cx).is_some())
         });
@@ -4553,7 +4558,7 @@ done
             show_right_dock(&ade, false, window, cx);
         })
         .unwrap();
-        crate::workspace::tests::wait_for("the pickers", || {
+        crate::workspace::test_support::wait_for("the pickers", || {
             cx.run_until_parked();
             ade.read_with(cx, |ade, cx| ade.workspace.read(cx).place(&mut Session::new_meta(&project, Vec::new()), &root, cx).is_some())
         });
@@ -4597,7 +4602,7 @@ done
         use std::os::unix::fs::PermissionsExt as _;
         let (ade, _, worktree) = ade_in_worktree("ade-m3-branch-gh", cx);
         let wait_branch = |cx: &mut TestAppContext, want: &str| {
-            crate::workspace::tests::wait_for(want, || {
+            crate::workspace::test_support::wait_for(want, || {
                 cx.run_until_parked();
                 ade.read_with(cx, |ade, _| ade.branch.as_deref() == Some(want))
             })
@@ -4629,7 +4634,7 @@ exit 1
         crate::workspace::name_branch(&worktree.path, "s1", "new name", &Default::default(), &[]).unwrap().unwrap();
         notice(cx);
         wait_branch(cx, "ade/new-name");
-        crate::workspace::tests::wait_for("gh", || log.exists());
+        crate::workspace::test_support::wait_for("gh", || log.exists());
     }
 
     #[gpui_kit::test]
@@ -4640,7 +4645,7 @@ exit 1
             session.meta.command = crate::fake::command();
             session.warm(cx);
         });
-        crate::workspace::tests::wait_for("the agent", || {
+        crate::workspace::test_support::wait_for("the agent", || {
             cx.run_until_parked();
             session.read_with(cx, |session, _| session.agent_running())
         });
@@ -4659,7 +4664,7 @@ exit 1
             ade.session.read(cx).meta.clone()
         });
         cx.update_window(window, |_, window, cx| sidebar.update(cx, |sidebar, cx| sidebar.delete(&meta, window, cx))).unwrap();
-        crate::workspace::tests::wait_for("the session's deletion", || {
+        crate::workspace::test_support::wait_for("the session's deletion", || {
             cx.run_until_parked();
             store.borrow().session("s1").is_none()
         });
@@ -4991,7 +4996,7 @@ exit 1
         })
         .unwrap();
         let saved = ade.read_with(cx, |ade, cx| ade.dock.read(cx).dump(cx));
-        assert_eq!(store.borrow().layout().as_ref(), Some(&saved), "the split was not written to the index");
+        assert_eq!(store.borrow().layout(), Some(serde_json::to_value(&saved).unwrap()), "the split was not written to the index");
         fn splits(panel: &gpui_kit::component::dock::PanelState) -> usize {
             usize::from(panel.info.axis().is_some()) + panel.children.iter().map(splits).sum::<usize>()
         }
@@ -5048,7 +5053,7 @@ exit 1
         fn names(panel: &gpui_kit::component::dock::PanelState) -> Vec<String> {
             std::iter::once(panel.panel_name.clone()).chain(panel.children.iter().flat_map(names)).collect()
         }
-        let saved = store.borrow().layout().expect("no layout saved");
+        let saved: gpui_kit::component::dock::DockAreaState = serde_json::from_value(store.borrow().layout().expect("no layout saved")).unwrap();
         assert!(!names(&saved.center).iter().any(|name| name == crate::ui::dock::CHAT), "the popped-out chat is in the saved layout");
 
         let root = store.borrow().root.clone();
@@ -5320,7 +5325,7 @@ exit 1
     #[gpui_kit::test]
     fn the_thread_details_show_the_sessions_folder_and_branch(cx: &mut TestAppContext) {
         let (ade, window, worktree) = ade_in_worktree("ade-m7-subtitle", cx);
-        crate::workspace::tests::wait_for("the branch", || {
+        crate::workspace::test_support::wait_for("the branch", || {
             cx.run_until_parked();
             ade.read_with(cx, |ade, _| ade.branch.as_deref() == Some("ade/s1"))
         });

@@ -254,8 +254,9 @@ pub fn stack(prs: &[Value], number: u64) -> Vec<u64> {
     layers
 }
 
-#[cfg(test)]
-pub mod tests {
+/// A fake `gh` the window's tests use too.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
     use super::*;
 
     /// A `gh` that answers each command from `answers`, (the start of its arguments, its stdout), first match wins, and
@@ -275,6 +276,12 @@ pub mod tests {
         std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         gh
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::*;
+    use super::*;
 
     #[test]
     fn a_check_opens_only_a_web_url() {

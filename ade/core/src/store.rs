@@ -13,8 +13,6 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use gpui_kit::component::dock::DockAreaState;
-
 use crate::event::{Event, Record};
 
 pub struct Log {
@@ -727,7 +725,8 @@ struct Layout {
     /// it as a session with no id.
     #[serde(skip_deserializing)]
     id: (),
-    dock: DockAreaState,
+    /// The window's own shape; the store only keeps it.
+    dock: Value,
 }
 
 #[derive(Deserialize)]
@@ -745,7 +744,7 @@ pub struct Store {
     index: Log,
     sessions: Vec<SessionMeta>,
     projects: Vec<Project>,
-    layout: Option<DockAreaState>,
+    layout: Option<Value>,
     written: usize,
     /// Settings errors already printed, so a broken file is reported once, not on every lookup.
     reported: RefCell<HashSet<String>>,
@@ -827,7 +826,7 @@ impl Store {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn reported(&self) -> usize {
         self.reported.borrow().len()
     }
@@ -924,12 +923,12 @@ impl Store {
         self.compact_when_grown()
     }
 
-    pub fn layout(&self) -> Option<DockAreaState> {
+    pub fn layout(&self) -> Option<Value> {
         self.layout.clone()
     }
 
     /// Writes the layout when it differs from the last one written.
-    pub fn save_layout(&mut self, dock: DockAreaState) -> Result<(), String> {
+    pub fn save_layout(&mut self, dock: Value) -> Result<(), String> {
         if self.layout.as_ref() == Some(&dock) {
             return Ok(());
         }
@@ -1171,7 +1170,7 @@ mod tests {
 
     /// The store folder of each released format under `tests/fixtures/store/`.
     fn fixtures() -> Vec<PathBuf> {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/store");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/store");
         let mut versions: Vec<PathBuf> = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()).collect();
         versions.sort();
         versions
@@ -1182,13 +1181,13 @@ mod tests {
     #[test]
     #[ignore = "writes tests/fixtures/store/<version>"]
     fn write_the_store_fixture() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/store").join(env!("CARGO_PKG_VERSION"));
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/store").join(env!("CARGO_PKG_VERSION"));
         let _ = fs::remove_dir_all(&dir);
         let mut store = Store::open(&dir).unwrap();
         store.save_project(Project { path: "/code/app".into(), name: "App".into(), ..Project::default() }).unwrap();
         let meta = SessionMeta { id: "fixture".into(), cwd: "/code/app".into(), title: "Fixture".into(), updated: 1, ..SessionMeta::default() };
         store.save_session(meta).unwrap();
-        store.save_layout(DockAreaState::default()).unwrap();
+        store.save_layout(json!({})).unwrap();
         let (mut log, _) = store.open_session("fixture").unwrap();
         let records: Vec<Record> = EVENT_TYPES.iter().zip(0..).map(|(kind, seq)| Record { seq, at: seq, event: serde_json::from_value(serde_json::json!({"type": kind})).unwrap() }).collect();
         log.append(&records).unwrap();
@@ -1344,19 +1343,16 @@ mod tests {
 
     #[test]
     fn a_layout_with_two_splits_and_a_focused_tab_comes_back_after_a_reopen() {
-        use gpui_kit::component::dock::{DockPlacement, DockState, PanelInfo, PanelState};
-        use gpui_kit::{Axis, px};
-        let node = |name: &str, info: PanelInfo, children: Vec<PanelState>| PanelState { panel_name: name.into(), children, info };
-        let tab = |name: &str| node(name, PanelInfo::panel(serde_json::Value::Null), Vec::new());
-        let tabs = |active: usize, panels: Vec<PanelState>| node("TabPanel", PanelInfo::tabs(active), panels);
-        let terminal = node("Terminal", PanelInfo::panel(serde_json::json!({"terminal": "0123-shell-1"})), Vec::new());
-        let right = node("StackPanel", PanelInfo::stack(vec![px(300.), px(200.)], Axis::Vertical), vec![tabs(1, vec![tab("Diff"), tab("Files")]), tabs(0, vec![terminal])]);
-        let center = node("StackPanel", PanelInfo::stack(vec![px(700.), px(500.)], Axis::Horizontal), vec![tabs(0, vec![tab("Chat")]), right]);
-        let layout = DockAreaState { version: Some(1), center, bottom_dock: Some(DockState::new(tabs(0, Vec::new()), DockPlacement::Bottom, px(240.), false)), ..DockAreaState::default() };
+        let tabs = |active: usize, panels: Vec<Value>| json!({"panel_name": "TabPanel", "info": {"tabs": {"active_index": active}}, "children": panels});
+        let tab = |name: &str| json!({"panel_name": name, "info": {"panel": null}, "children": []});
+        let terminal = json!({"panel_name": "Terminal", "info": {"panel": {"terminal": "0123-shell-1"}}, "children": []});
+        let right = json!({"panel_name": "StackPanel", "info": {"stack": {"sizes": [300.0, 200.0], "axis": 1}}, "children": [tabs(1, vec![tab("Diff"), tab("Files")]), tabs(0, vec![terminal])]});
+        let center = json!({"panel_name": "StackPanel", "info": {"stack": {"sizes": [700.0, 500.0], "axis": 0}}, "children": [tabs(0, vec![tab("Chat")]), right]});
+        let layout = json!({"version": 1, "center": center, "bottom_dock": {"panel": tabs(0, Vec::new()), "placement": "Bottom", "size": 240.0, "open": false}});
         let dir = temp_dir("layout");
         let mut store = Store::open(&dir).unwrap();
         store.save_session(SessionMeta { id: "a".into(), ..SessionMeta::default() }).unwrap();
-        store.save_layout(DockAreaState::default()).unwrap();
+        store.save_layout(json!({})).unwrap();
         store.save_layout(layout.clone()).unwrap();
         let store = Store::open(&dir).unwrap();
         assert_eq!(store.layout(), Some(layout));
@@ -1365,7 +1361,7 @@ mod tests {
 
     #[test]
     fn a_layout_record_is_no_session_to_a_build_before_it() {
-        let record = serde_json::to_value(Layout { kind: LayoutKind::Layout, id: (), dock: DockAreaState::default() }).unwrap();
+        let record = serde_json::to_value(Layout { kind: LayoutKind::Layout, id: (), dock: json!({}) }).unwrap();
         assert!(serde_json::from_value::<SessionMeta>(record.clone()).is_err() && serde_json::from_value::<Project>(record).is_err());
     }
 
@@ -1374,10 +1370,10 @@ mod tests {
         let dir = temp_dir("layout-compact");
         let mut store = Store::open(&dir).unwrap();
         for version in 0..10 {
-            store.save_layout(DockAreaState { version: Some(version), ..DockAreaState::default() }).unwrap();
+            store.save_layout(json!({"version": version})).unwrap();
         }
         assert!(store.written < 10, "the index was compacted");
-        assert_eq!(Store::open(&dir).unwrap().layout().and_then(|layout| layout.version), Some(9));
+        assert_eq!(Store::open(&dir).unwrap().layout().and_then(|layout| layout["version"].as_u64()), Some(9));
     }
 
     #[test]

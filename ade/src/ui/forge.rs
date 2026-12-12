@@ -762,7 +762,7 @@ mod tests {
         cx.executor().allow_parking();
         let root = std::env::temp_dir().join(format!("ade-m10-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let gh = crate::forge::tests::fake_gh(&root.join("bin"), answers).to_string_lossy().into_owned();
+        let gh = crate::forge::test_support::fake_gh(&root.join("bin"), answers).to_string_lossy().into_owned();
         let store = Rc::new(RefCell::new(Store::open(&root.join("store")).unwrap()));
         let meta = Session::new_meta(&root.to_string_lossy(), agent);
         let mut views = None;

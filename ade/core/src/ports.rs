@@ -70,8 +70,25 @@ fn parse_cwds(text: &str) -> BTreeMap<u32, String> {
     cwds
 }
 
+/// A server the window's tests find through `lsof`.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use super::*;
+
+    /// A test server listening in `dir`, and its port.
+    pub fn serve_in(dir: &Path) -> (std::process::Child, u16) {
+        let script = "import socket,sys\ns=socket.socket()\ns.bind(('127.0.0.1',0))\ns.listen()\nprint(s.getsockname()[1],flush=True)\nsys.stdin.read()";
+        let mut child =
+            Command::new("python3").args(["-c", script]).current_dir(dir).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().expect("python3 runs the test server");
+        let mut port = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(child.stdout.take().unwrap()), &mut port).unwrap();
+        (child, port.trim().parse().unwrap())
+    }
+}
+
 #[cfg(test)]
-pub mod tests {
+mod tests {
+    use super::test_support::*;
     use super::*;
 
     #[test]
@@ -87,16 +104,6 @@ pub mod tests {
         let cwds = parse_cwds("p101\nfcwd\nn/tmp/a b\np202\nfcwd\nn/\n");
         assert_eq!(cwds.get(&101).map(String::as_str), Some("/tmp/a b"));
         assert_eq!(cwds.get(&202).map(String::as_str), Some("/"));
-    }
-
-    /// A test server listening in `dir`, and its port.
-    pub fn serve_in(dir: &Path) -> (std::process::Child, u16) {
-        let script = "import socket,sys\ns=socket.socket()\ns.bind(('127.0.0.1',0))\ns.listen()\nprint(s.getsockname()[1],flush=True)\nsys.stdin.read()";
-        let mut child =
-            Command::new("python3").args(["-c", script]).current_dir(dir).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().expect("python3 runs the test server");
-        let mut port = String::new();
-        std::io::BufRead::read_line(&mut std::io::BufReader::new(child.stdout.take().unwrap()), &mut port).unwrap();
-        (child, port.trim().parse().unwrap())
     }
 
     /// A server started in a worktree is found with its port; the same scan of another folder does not find it.

@@ -286,7 +286,7 @@ impl Agent {
         matches!(self, Agent::Terminal(tui) if tui.exited())
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn pid(&self) -> u32 {
         match self {
             Agent::Acp(acp) => acp.pid(),
