@@ -836,6 +836,8 @@ impl Panel for TerminalView {
             .id(SharedString::from(format!("tab-{id}")))
             .test_support()
             .gap_1()
+            // A lone tab draws as the dock's title bar, which sets no size: without this it reads larger than the tabs beside it.
+            .text_size(ui::TEXT)
             .child(Icon::new(IconName::SquareTerminal).size_4())
             .child(div().max_w(px(160.)).truncate().child(self.title.clone()))
             .children(dot.map(|color| div().size(px(6.)).rounded_full().bg(color)))

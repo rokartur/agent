@@ -215,9 +215,7 @@ impl Render for ProjectsPage {
                 .child(v_flex().min_w_0().child(div().truncate().text_size(TEXT).child(name)).child(div().truncate().text_xs().text_color(theme.muted_foreground).child(path)))
                 .on_click(cx.listener(move |this, _, window, cx| this.select(pick.clone(), window, cx)))
         });
-        let header = h_flex()
-            .gap_2()
-            .child(div().flex_1().text_lg().font_semibold().child("Projects"))
+        let header = ui::page_header("Projects")
             .child(ui::button("add-project", Variant::Secondary, "Add project").on_click(cx.listener(|this, _, window, cx| this.choose_folder(window, cx))))
             .child(ui::button("close-projects", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectsEvent::Close))));
         let labeled = |label: &'static str, input: &Entity<InputState>| v_flex().gap_1().child(div().text_xs().text_color(theme.muted_foreground).child(label)).child(ui::input(input));
@@ -225,6 +223,7 @@ impl Render for ProjectsPage {
             Some(path) => v_flex()
                 .flex_1()
                 .min_w_0()
+                .max_w(ui::FORM_WIDTH)
                 .gap_3()
                 .child(div().text_size(TEXT).font_medium().child(path.clone()))
                 .child(labeled("Name", &self.name))
@@ -235,9 +234,9 @@ impl Render for ProjectsPage {
             .id("projects-page")
             .size_full()
             .p_4()
-            .gap_4()
+            .gap_3()
             .child(header)
-            .when_some(self.error.clone(), |this, error| this.child(div().text_xs().text_color(theme.danger).child(error)))
+            .when_some(self.error.clone(), |this, error| this.child(ui::Alert::new("projects-error", ui::Tone::Danger, error)))
             .child(h_flex().flex_1().min_h_0().items_start().gap_4().child(v_flex().id("project-list").w_56().flex_none().max_h_full().overflow_y_scroll().gap_0p5().children(rows)).child(form))
     }
 }

@@ -2,14 +2,10 @@ use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as
 use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui_kit::*;
 
 use super::{CONTROL, CONTROL_SMALL, resting_shadow};
-
-/// How long a changed label takes to fade in, as @rokartur/ui's buttons do.
-const LABEL_FADE: Duration = Duration::from_millis(150);
 
 /// @rokartur/ui's button variants but Danger, which is `danger_button`. Secondary is the kit's default button: the one with a border.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -52,7 +48,9 @@ impl RenderOnce for FadingLabel {
             return text.into_any_element();
         }
         let key = ElementId::NamedChild(Arc::new(self.id), self.label);
-        text.with_animation(key, Animation::new(LABEL_FADE).with_easing(ease_out_quint()), |text, delta| text.opacity(delta)).into_any_element()
+        let motion = cx.theme().motion_tokens();
+        let easing = motion.easing_enter.clone();
+        text.with_animation(key, Animation::new(motion.duration_normal).with_easing(move |progress| easing.sample(progress)), |text, delta| text.opacity(delta)).into_any_element()
     }
 }
 

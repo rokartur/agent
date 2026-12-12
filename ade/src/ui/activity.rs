@@ -250,7 +250,7 @@ impl Render for ActivityPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<ActivityPage>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let unread: Vec<String> = self.entries.iter().filter(|entry| entry.unread && entry.kind != Kind::NeedsYou).map(|entry| entry.id.clone()).collect();
-        let mut header = h_flex().gap_2().child(div().flex_1().text_lg().font_semibold().child("Activity"));
+        let mut header = ui::page_header("Activity");
         if self.selected.is_empty() {
             header = header.child(
                 ui::button("mark-all-read", Variant::Secondary, "Mark all read").disabled(unread.is_empty()).on_click(cx.listener(move |_, _, _, cx| cx.emit(ActivityEvent::MarkRead(unread.clone())))),

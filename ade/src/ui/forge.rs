@@ -12,7 +12,7 @@ use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::text::{TextView, TextViewState};
-use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
@@ -391,17 +391,13 @@ impl ForgePage {
             return detail.overflow_y_scroll().children(self.body.as_ref().map(body)).child(self.render_comments(&shown, cx)).child(self.render_composer("issue", cx)).into_any_element();
         }
         let tab = |id: &'static str, label: &'static str, tab: Tab, cx: &mut Context<ForgePage>| {
-            ui::button(id, Variant::Ghost, label).selected(self.tab == tab).on_click(cx.listener(move |this, _, _, cx| {
+            ui::tab(id, label, self.tab == tab, cx).on_click(cx.listener(move |this, _, _, cx| {
                 this.tab = tab;
                 cx.notify();
             }))
         };
-        detail = detail.child(h_flex().gap_1().child(tab("forge-summary", "Summary", Tab::Summary, cx)).child(tab("forge-timeline", "Timeline", Tab::Timeline, cx)).child(tab(
-            "forge-code",
-            "Code",
-            Tab::Code,
-            cx,
-        )));
+        let tabs = ui::tabs(cx).child(tab("forge-summary", "Summary", Tab::Summary, cx)).child(tab("forge-timeline", "Timeline", Tab::Timeline, cx)).child(tab("forge-code", "Code", Tab::Code, cx));
+        detail = detail.child(h_flex().child(tabs));
         let body = match self.tab {
             Tab::Summary => self.render_summary(&shown, cx),
             Tab::Timeline => v_flex()
@@ -690,15 +686,11 @@ pub fn stops(reply: &str) -> Vec<Stop> {
 
 impl Render for ForgePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<ForgePage>) -> impl IntoElement {
-        let theme = cx.theme().clone();
         let kind = |id: &'static str, label: &'static str, kind: Kind, cx: &mut Context<ForgePage>| {
-            ui::button(id, Variant::Ghost, label).selected(self.kind == kind).on_click(cx.listener(move |this, _, _, cx| this.show_kind(kind, cx)))
+            ui::tab(id, label, self.kind == kind, cx).on_click(cx.listener(move |this, _, _, cx| this.show_kind(kind, cx)))
         };
-        let mut header = h_flex()
-            .gap_2()
-            .child(kind("forge-pull-requests", "Pull requests", Kind::PullRequests, cx))
-            .child(kind("forge-issues", "Issues", Kind::Issues, cx))
-            .child(div().flex_1().child(ui::input(&self.filter)));
+        let kinds = ui::tabs(cx).flex_none().child(kind("forge-pull-requests", "Pull requests", Kind::PullRequests, cx)).child(kind("forge-issues", "Issues", Kind::Issues, cx));
+        let mut header = h_flex().flex_none().h(ui::BAR).gap_2().child(kinds).child(div().flex_1().child(ui::input(&self.filter)));
         if self.kind == Kind::PullRequests {
             let picked = self.group;
             let page = cx.entity().downgrade();
@@ -728,14 +720,7 @@ impl Render for ForgePage {
         } else {
             h_flex().flex_1().min_h_0().items_start().gap_4().child(self.render_list(cx)).child(self.render_detail(cx)).into_any_element()
         };
-        v_flex()
-            .id("forge-page")
-            .size_full()
-            .p_4()
-            .gap_3()
-            .child(header)
-            .children(self.error.clone().map(|error| div().id("forge-error").text_size(TEXT).text_color(theme.danger).child(error)))
-            .child(body)
+        v_flex().id("forge-page").size_full().p_4().gap_3().child(header).children(self.error.clone().map(|error| ui::Alert::new("forge-error", Tone::Danger, error))).child(body)
     }
 }
 

@@ -872,7 +872,7 @@ impl Composer {
                     .child(remove)
             });
             // ACP has no way to steer a running turn, so Enter queues.
-            let keys = if self.enter_sends { "Enter queues; cmd-enter interrupts" } else { "cmd-enter queues; the send menu interrupts" };
+            let keys = if self.enter_sends { "Enter queues; Cmd-Enter interrupts" } else { "Cmd-Enter queues; the send menu interrupts" };
             let note = format!("Queued: each goes when a turn ends. This agent cannot steer, so {keys}.");
             banners.push(ui::Alert::new("queued", Tone::Neutral, note).icon(Icon::new(IconName::Inbox).size_4()).children(rows).into_any_element());
         }

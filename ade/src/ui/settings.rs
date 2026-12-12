@@ -710,9 +710,7 @@ impl Render for SettingsPage {
         let scope = |id: &'static str, label: String, project_scope: bool| {
             ui::tab(id, label, self.project_scope == project_scope, cx).on_click(cx.listener(move |this, _, _, cx| this.set_scope(project_scope, cx)))
         };
-        let header = h_flex()
-            .gap_2()
-            .child(div().flex_1().text_lg().font_semibold().child("Settings"))
+        let header = ui::page_header("Settings")
             .child(
                 ui::tabs(cx)
                     .child(scope("scope-device", "This device".to_string(), false))
@@ -723,10 +721,10 @@ impl Render for SettingsPage {
             .id("settings-page")
             .size_full()
             .p_4()
-            .gap_2()
+            .gap_3()
             .child(header)
             .child(div().text_size(TEXT).text_color(theme.muted_foreground).child(notice))
-            .when_some(self.error.clone(), |this, error| this.child(div().text_xs().text_color(theme.danger).child(error)))
+            .when_some(self.error.clone(), |this, error| this.child(ui::Alert::new("settings-error", ui::Tone::Danger, error)))
             .child(div().flex_1().min_h_0().child(panel))
     }
 }

@@ -18,7 +18,7 @@ use gpui_kit::*;
 use crate::event::{Choice, ConfigOption};
 use crate::store::Store;
 use crate::ui::composer::{mode_text, model_mark};
-use crate::ui::{self, CONTROL, MENU_ROW, TEXT};
+use crate::ui::{self, BAR, CONTROL, MENU_ROW, TEXT};
 
 /// The categories this menu sets.
 pub const CATEGORIES: [&str; 4] = ["model", "thought_level", "mode", "speed"];
@@ -451,7 +451,7 @@ impl ModelPicker {
             .into_any_element()
         });
         let search = h_flex()
-            .h(px(44.))
+            .h(BAR)
             .px_2()
             .border_b_1()
             .border_color(theme.border)
@@ -567,7 +567,7 @@ impl ModelPicker {
         let effort = self.option("thought_level")?;
         let theme = cx.theme().clone();
         let model = self.option("model").map(|model| short_name(current_name(model)).to_string()).unwrap_or_default();
-        let header = h_flex().h(px(44.)).px_3().justify_between().border_b_1().border_color(theme.border).text_color(theme.muted_foreground).child("Effort").child(model);
+        let header = h_flex().h(BAR).px_3().justify_between().border_b_1().border_color(theme.border).text_color(theme.muted_foreground).child("Effort").child(model);
         let efforts = v_flex().p_1().children(effort.choices.iter().map(|choice| {
             let value = choice.value.clone();
             h_flex()

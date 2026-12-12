@@ -39,7 +39,8 @@ pub use badge::Badge;
 pub use button::{Variant, button, danger_button, icon_button, tab, tabs};
 pub use empty_state::EmptyState;
 
-use gpui_kit::component::{ActiveTheme as _, Colorize as _, Theme, v_flex};
+use gpui_kit::base::{Transition, transition};
+use gpui_kit::component::{ActiveTheme as _, Colorize as _, Icon, IconName, StyledExt as _, Theme, h_flex, v_flex};
 use gpui_kit::*;
 
 /// Sidebar rows, menu rows, the title.
@@ -56,6 +57,14 @@ pub const DISPLAY_FONT: &str = "Geist";
 /// The sidebar's and the panes' top bars, as T3 Code's.
 pub const BAR: Pixels = px(44.);
 pub const MENU_ROW: Pixels = px(32.);
+/// Forms on a page: a field wider than this reads as a rule across the window.
+pub const FORM_WIDTH: Pixels = px(640.);
+
+/// A page's top row: its title, then the caller's controls. One height on every page, so a row of tabs does not sit
+/// lower than a row of buttons.
+pub fn page_header(title: &'static str) -> Div {
+    h_flex().flex_none().h(BAR).gap_2().child(div().flex_1().text_lg().font_semibold().child(title))
+}
 
 /// The status colors of badges, alerts and tags.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -93,6 +102,48 @@ pub fn input(state: &Entity<gpui_kit::component::input::InputState>) -> gpui_kit
 pub fn focus_ring(focused: bool, window: &Window, cx: &App) -> Option<Div> {
     let theme = cx.theme();
     (focused && window.last_input_was_keyboard()).then(|| div().absolute().inset_0().rounded(theme.radius_lg).border_2().border_color(theme.ring))
+}
+
+/// A disclosure's chevron: right when closed, down when open, turning between the two over `duration_fast`.
+#[derive(IntoElement)]
+pub struct Chevron {
+    id: ElementId,
+    open: bool,
+    small: bool,
+}
+
+pub fn chevron(id: impl Into<ElementId>, open: bool) -> Chevron {
+    Chevron { id: id.into(), open, small: false }
+}
+
+impl Chevron {
+    /// 14 px, beside 12 px text.
+    pub fn small(mut self) -> Chevron {
+        self.small = true;
+        self
+    }
+}
+
+impl RenderOnce for Chevron {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let motion = cx.theme().motion_tokens();
+        let policy = Transition::new(motion.duration_fast).easing(motion.easing_move.clone());
+        let turn = transition(self.id, if self.open { 0.25 } else { 0. }, policy, window, cx);
+        let icon = Icon::new(IconName::ChevronRight).flex_none().rotate(percentage(turn));
+        if self.small { icon.size_3p5() } else { icon.size_4() }
+    }
+}
+
+/// Fades `element` in as it first draws, rising `distance_short` into place over `duration_normal`. It sets the
+/// element's `top`, so an absolute element goes in a wrapper that carries its place.
+pub fn appear<E: Styled + IntoElement + 'static>(id: impl Into<ElementId>, element: E, cx: &App) -> AnyElement {
+    if cx.reduce_motion() {
+        return element.into_any_element();
+    }
+    let motion = cx.theme().motion_tokens();
+    let (easing, rise) = (motion.easing_enter.clone(), motion.distance_short.0);
+    let animation = Animation::new(motion.duration_normal).with_easing(move |progress| easing.sample(progress));
+    element.relative().with_animation(id, animation, move |element, shown| element.top(rems(rise * (1. - shown))).opacity(shown)).into_any_element()
 }
 
 /// `shadow-resting`: a card at rest.

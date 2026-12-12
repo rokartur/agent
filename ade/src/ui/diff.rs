@@ -669,7 +669,8 @@ impl DiffPane {
         let (added, removed) = files.iter().fold((0, 0), |(added, removed), file| (added + file.additions(), removed + file.deletions()));
         let mut summary = match files.len() {
             0 => "No changes".to_string(),
-            count => format!("{count} file(s) +{added} -{removed}"),
+            1 => format!("1 file +{added} -{removed}"),
+            count => format!("{count} files +{added} -{removed}"),
         };
         if !self.conflicts.is_empty() {
             summary.push_str(&format!(", {} conflicted", self.conflicts.len()));
@@ -716,7 +717,11 @@ impl DiffPane {
                 None => this.child(div().flex_1()),
             })
             .when(comments > 0, |this| {
-                this.child(ui::button("diff-send-comments", Variant::Primary, format!("Send {comments} comment(s)")).disabled(!idle).on_click(cx.listener(|this, _, _, cx| this.send_comments(cx))))
+                this.child(
+                    ui::button("diff-send-comments", Variant::Primary, if comments == 1 { "Send 1 comment".to_string() } else { format!("Send {comments} comments") })
+                        .disabled(!idle)
+                        .on_click(cx.listener(|this, _, _, cx| this.send_comments(cx))),
+                )
             })
             .child(self.render_view_toggles(more, cx))
     }
@@ -907,7 +912,8 @@ impl DiffPane {
 
 /// The "Open in" menu: each editor and terminal installed, and the file manager, opened on `path`.
 pub fn open_in(path: PathBuf) -> impl IntoElement {
-    ui::button("diff-open-in", Variant::Ghost, "Open in").dropdown_menu(move |menu, _, _| {
+    // 8 px, not the kit's 10: in the details card the label lines up with the rows that sit a `gap_2` after their icon.
+    ui::button("diff-open-in", Variant::Ghost, "Open in").px_2().dropdown_menu(move |menu, _, _| {
         let mut menu = menu;
         for (label, command) in workspace::openers(&path, &workspace::application_dirs()) {
             menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {

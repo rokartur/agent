@@ -142,7 +142,7 @@ struct Dragged {
 impl Render for Dragged {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Dragged>) -> impl IntoElement {
         let theme = cx.theme();
-        div().px_2().py_1().rounded(theme.radius).border_1().border_color(theme.border).bg(theme.popover).text_sm().shadow_md().child(self.title.clone())
+        div().px_2().py_1().rounded(theme.radius).border_1().border_color(theme.border).bg(theme.popover).text_size(ui::TEXT).shadow(ui::floating_shadow(cx)).child(self.title.clone())
     }
 }
 
@@ -576,7 +576,7 @@ impl Sidebar {
         let chip = div()
             .flex_none()
             .size_4()
-            .rounded(px(4.))
+            .rounded(theme.radius / 2.)
             .bg(theme.muted)
             .text_color(theme.foreground)
             .text_size(rems(0.5625))
@@ -632,7 +632,7 @@ impl Sidebar {
             .test_support()
             .gap_0p5()
             .p_2()
-            .rounded(px(8.))
+            .rounded(theme.radius)
             .border_1()
             .border_color(if selected { theme.ring } else { transparent_black() })
             .cursor_pointer()
@@ -792,7 +792,8 @@ impl Sidebar {
             .child(div().font_medium().child(title(meta)))
             .child(muted(place))
             .children(card.pr.map(|(number, checks)| muted(format!("#{number}: {checks}"))))
-            .children(reply.map(|reply| div().pt_1().line_clamp(4).child(reply)))
+            // shortcut: only code ticks are dropped from the reply's Markdown, the rest reads as written; render it if cards grow.
+            .children(reply.map(|reply| div().pt_1().line_clamp(4).text_ellipsis().text_color(theme.secondary_foreground).child(reply.replace('`', ""))))
     }
 
     /// A row's third line: the tool the agent runs, else the last `agent status` from its folder, else its status.
@@ -856,11 +857,14 @@ impl Sidebar {
             h_flex().id(SharedString::from(format!("group-{}", group.title))).test_support().gap_2().px_3().pb_1().min_h_8().items_end().text_xs().font_medium().text_color(theme.muted_foreground);
         let Kind::Project { pinned, hidden } = group.kind else {
             let (fold, folded) = (group.title.clone(), self.folded.contains(&group.title));
+            // Centered, so the chevron sits on the label's line; 8 px above keeps the label where the bottom alignment had it.
             let heading = heading
+                .items_center()
+                .pt_2()
                 .cursor_pointer()
                 .child(div().flex_1().min_w_0().truncate().child(group_name(&group.title)))
                 .child(group.rows.len().to_string())
-                .child(Icon::new(if folded { IconName::ChevronRight } else { IconName::ChevronDown }).size_3p5())
+                .child(ui::chevron("chevron", !folded).small())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.folded.remove(&fold) {
                         this.folded.insert(fold.clone());

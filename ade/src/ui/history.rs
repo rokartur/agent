@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::*;
 use serde_json::Value;
 
@@ -228,13 +228,10 @@ impl HistoryPage {
 impl Render for HistoryPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<HistoryPage>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let header = h_flex()
-            .gap_2()
-            .child(div().flex_1().text_lg().font_semibold().child("History"))
-            .child(ui::button("close-history", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(HistoryEvent::Close))));
+        let header = ui::page_header("History").child(ui::button("close-history", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(HistoryEvent::Close))));
         let mut page = v_flex().id("history-page").size_full().p_4().gap_3().overflow_y_scroll().child(header).child(ui::input(&self.search));
         if let Some(error) = &self.error {
-            page = page.child(div().text_size(TEXT).text_color(theme.danger).child(error.clone()));
+            page = page.child(ui::Alert::new("history-error", ui::Tone::Danger, error.clone()));
         }
         let Some(found) = &self.found else {
             return page.child(div().text_size(TEXT).text_color(theme.muted_foreground).child("Reading the Claude Code and Codex sessions"));

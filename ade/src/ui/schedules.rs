@@ -173,6 +173,7 @@ impl Render for SchedulesPage {
             menu
         });
         let form = ui::card(cx)
+            .max_w(ui::FORM_WIDTH)
             .p_3()
             .gap_2()
             .child(div().font_medium().text_size(TEXT).child("New schedule"))
@@ -182,7 +183,9 @@ impl Render for SchedulesPage {
             .child(ui::input(&self.precheck))
             .child(
                 h_flex()
-                    .gap_4()
+                    .flex_wrap()
+                    .gap_x_4()
+                    .gap_y_2()
                     .child(Checkbox::new("schedule-reuse").label("Reuse one session (a loop or a heartbeat)").checked(self.reuse).on_click(cx.listener(|this, _, _, cx| {
                         this.reuse ^= true;
                         cx.notify();
@@ -193,9 +196,7 @@ impl Render for SchedulesPage {
                     }))),
             )
             .child(h_flex().child(ui::button("schedule-add", Variant::Primary, "Add schedule").disabled(self.project.is_empty()).on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))));
-        let header = h_flex()
-            .gap_2()
-            .child(div().flex_1().text_lg().font_semibold().child("Schedules"))
+        let header = ui::page_header("Schedules")
             .child(div().text_xs().text_color(theme.muted_foreground).child("Run while ADE is open; a run missed while it was closed runs once at the next start."))
             .child(ui::button("close-schedules", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(SchedulesEvent::Close))));
         v_flex()
@@ -206,7 +207,7 @@ impl Render for SchedulesPage {
             .overflow_y_scroll()
             .child(header)
             .child(form)
-            .children(self.error.clone().map(|error| div().text_size(TEXT).text_color(theme.danger).child(error)))
+            .children(self.error.clone().map(|error| ui::Alert::new("schedules-error", ui::Tone::Danger, error)))
             .children(rows)
     }
 }

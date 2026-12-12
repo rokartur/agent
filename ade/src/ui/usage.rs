@@ -170,11 +170,7 @@ impl Render for UsagePage {
             let tab = ui::tab(("usage-span", days as usize), label, self.days == days, cx);
             spans = spans.child(tab.on_click(cx.listener(move |this, _, _, cx| this.set_span(days, cx))));
         }
-        let header = h_flex()
-            .gap_2()
-            .child(div().flex_1().text_lg().font_semibold().child("Usage"))
-            .child(spans)
-            .child(ui::button("close-usage", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(UsageEvent::Close))));
+        let header = ui::page_header("Usage").child(spans).child(ui::button("close-usage", Variant::Ghost, "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(UsageEvent::Close))));
         let Some(usage) = self.usage.clone() else {
             return v_flex().id("usage-page").size_full().p_4().gap_3().child(header).child(div().text_size(TEXT).text_color(theme.muted_foreground).child("Reading the session logs"));
         };

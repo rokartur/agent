@@ -5,7 +5,7 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use gpui_kit::base::TestSupportExt as _;
@@ -36,6 +36,11 @@ const OUTPUT_TAIL: usize = 40;
 /// A user message longer than `FOLD_AFTER` lines shows its first `FOLDED_LINES` until expanded.
 const FOLD_AFTER: usize = 12;
 const FOLDED_LINES: usize = 8;
+/// How long a row counts as just added or just opened: the entrance plays in this window and not again when the row
+/// scrolls back into view.
+const ENTRANCE: Duration = Duration::from_secs(1);
+/// Between rows, where a row's hover actions draw.
+const ROW_GAP: Pixels = px(24.);
 /// Unchanged lines kept around a diff preview's change, and the most lines the preview shows.
 const DIFF_CONTEXT: usize = 2;
 const DIFF_LINES: usize = 200;
@@ -92,6 +97,9 @@ pub struct ThreadView {
     revealing: bool,
     /// The first row a batch of events inserted, so the list re-lays out from there.
     changed_from: usize,
+    /// The rows a live event added and the row last opened, with when: what fades in.
+    added: Option<(Range<usize>, Instant)>,
+    opened: Option<(usize, Instant)>,
     /// The pickers as last seen, so a changed mode or model gets a divider.
     config: Vec<ConfigOption>,
     /// The session's cost so far, so each footer shows its own turn's part.
@@ -250,6 +258,9 @@ impl ThreadView {
             }
             let start = this.changed_from.min(before);
             let count = this.rows.len() - start;
+            if this.rows.len() > before {
+                this.added = Some((start..start + this.rows.len() - before, Instant::now()));
+            }
             this.scroller.update(cx, |scroller, cx| scroller.splice(start..before, count, cx));
             if prompted {
                 cx.emit(ThreadEvent::Prompted);
@@ -272,6 +283,8 @@ impl ThreadView {
             backlog: None,
             revealing: false,
             changed_from: 0,
+            added: None,
+            opened: None,
             config: Vec::new(),
             cost: None,
             lightbox: None,
@@ -598,6 +611,7 @@ impl ThreadView {
             (Row::Tools { calls, .. }, Some(call)) => calls[call].open = !calls[call].open,
             _ => return,
         }
+        self.opened = Some((ix, Instant::now()));
         self.scroller.update(cx, |scroller, cx| {
             let top = scroller.logical_scroll_top();
             scroller.remeasure_items(ix..ix + 1, cx);
@@ -950,7 +964,7 @@ impl ThreadView {
             .border_1()
             .border_color(theme.border)
             .bg(theme.background)
-            .shadow_lg();
+            .shadow(ui::floating_shadow(cx));
         Some(player.child(bar).child(div().flex_1().min_h_0().child(frame)))
     }
 
@@ -1012,12 +1026,12 @@ impl ThreadView {
                 };
                 let chips: Vec<AnyElement> = mentions(text).into_iter().map(|mention| link_chip(mention, cx)).chain(attachments.iter().map(|path| attachment_preview(path, cx))).collect();
                 v_flex()
-                    .group("row")
+                    .relative()
                     .items_end()
                     .gap_1()
                     .child(bubble)
                     .when(!chips.is_empty(), |this| this.child(h_flex().gap_1().flex_wrap().justify_end().children(chips)))
-                    .child(hover_actions(Clipboard::new(("copy-user", ix)).value(text.clone())))
+                    .child(hover_actions(Clipboard::new(("copy-user", ix)).value(text.clone())).right_0())
                     .into_any_element()
             }
             Row::Text { markdown, source } => {
@@ -1031,7 +1045,7 @@ impl ThreadView {
                     }
                 });
                 v_flex()
-                    .group("row")
+                    .relative()
                     .gap_1()
                     .text_size(ui::BODY)
                     .line_height(relative(1.6))
@@ -1039,7 +1053,7 @@ impl ThreadView {
                     .child(TextView::new(markdown).code_block_actions(code_block_actions).on_link_click(|url, _, window, cx| window.dispatch_action(Box::new(OpenLink { url: url.clone() }), cx)))
                     .when(!chips.is_empty(), |this| this.child(h_flex().gap_1().flex_wrap().children(chips)))
                     .children(self.render_selection_bar(entity, ix, window))
-                    .child(hover_actions(copy))
+                    .child(hover_actions(copy).left_0())
                     .into_any_element()
             }
             Row::Thought { text, open } => {
@@ -1054,7 +1068,7 @@ impl ThreadView {
                 );
                 v_flex()
                     .child(trigger)
-                    .when(*open, |this| this.child(div().pl_5().text_size(TEXT).text_color(theme.muted_foreground).child(self.painted(ix, text.clone().into(), cx))))
+                    .when(*open, |this| this.child(self.opening(ix, div().pl_5().text_size(TEXT).text_color(theme.muted_foreground).child(self.painted(ix, text.clone().into(), cx)), cx)))
                     .into_any_element()
             }
             Row::Image { image } => {
@@ -1246,6 +1260,14 @@ impl ThreadView {
         }
     }
 
+    /// What a row shows once opened; it fades in when the click that opened it is fresh.
+    fn opening(&self, ix: usize, content: Div, cx: &App) -> AnyElement {
+        match self.opened {
+            Some((row, at)) if row == ix && at.elapsed() < ENTRANCE => ui::appear(("opened", ix), content, cx),
+            _ => content.into_any_element(),
+        }
+    }
+
     fn render_tools(&self, entity: &Entity<ThreadView>, ix: usize, calls: &[Call], open: bool, window: &mut Window, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let failed = calls.iter().filter(|call| call.status == "failed").count();
@@ -1255,7 +1277,8 @@ impl ThreadView {
         let summary = if failed > 0 { format!("{count}, {failed} failed: {}", last.title) } else { format!("{count}: {}", last.title) };
         let color = if failed > 0 { theme.danger } else { theme.muted_foreground };
         let toggle = window.listener_for(entity, move |this: &mut ThreadView, _, _, cx| this.toggle(ix, None, cx));
-        let mut column = v_flex().gap_1().child(disclosure(("tools", ix), open, Some(kind_icon(&last.kind)), summary.into(), running, color, toggle));
+        let trigger = disclosure(("tools", ix), open, Some(kind_icon(&last.kind)), summary.into(), running, color, toggle);
+        let mut column = v_flex().gap_1();
         if open {
             for (j, call) in calls.iter().enumerate() {
                 let color = match call.status.as_str() {
@@ -1271,7 +1294,7 @@ impl ThreadView {
                 }
             }
         }
-        column.into_any_element()
+        v_flex().gap_1().child(trigger).when(open, |this| this.child(self.opening(ix, column, cx))).into_any_element()
     }
 
     /// The image over the whole window: deferred so it paints above every pane, anchored at the window's origin.
@@ -1538,16 +1561,18 @@ impl Render for ThreadView {
                     let matched = !words && !thread.matches_in(ix).is_empty();
                     let row = thread.render_row(&view, ix, window, cx);
                     let menu_view = view.downgrade();
-                    let shown = column(div().id(("row", ix)).test_support())
-                        .py_1()
-                        .rounded(cx.theme().radius_lg)
-                        .when(matched, |this| this.bg(cx.theme().warning.opacity(if found { 0.16 } else { 0.06 })))
-                        .child(row)
-                        .context_menu(move |menu, _, cx| row_menu(menu, menu_view.clone(), ix, cx));
-                    h_flex().w_full().justify_center().child(shown).into_any_element()
+                    let tinted = div().py_1().rounded(cx.theme().radius_lg).when(matched, |this| this.bg(cx.theme().warning.opacity(if found { 0.16 } else { 0.06 }))).child(row);
+                    let shown = column(div().id(("row", ix)).test_support()).group("row").pb(ROW_GAP).child(tinted).context_menu(move |menu, _, cx| row_menu(menu, menu_view.clone(), ix, cx));
+                    let line = h_flex().w_full().justify_center().child(shown);
+                    match &thread.added {
+                        Some((rows, at)) if rows.contains(&ix) && at.elapsed() < ENTRANCE => ui::appear(("added", ix), line, cx),
+                        _ => line.into_any_element(),
+                    }
                 })
-                // The scroller insets rows by 12 px; the composer's column already carries the inset.
-                .with_row_style(StyleRefinement::default().px_0())
+                // The scroller insets rows by 12 px and parts them by 32 px; the composer's column already carries the
+                // inset, and each row its own gap, where its hover actions draw.
+                .with_row_style(StyleRefinement::default().px_0().pb_0())
+                .with_bottom_fade(cx.theme().background)
                 .with_jump_button_label("Scroll to bottom")
                 .size_full(),
             )
@@ -1625,7 +1650,7 @@ fn disclosure(
         .text_size(TEXT)
         .text_color(color)
         .cursor_pointer()
-        .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).size_4())
+        .child(ui::chevron("chevron", open))
         .children(icon.map(|icon| Icon::new(icon).size_4()))
         .child(div().min_w_0().truncate().child(label))
         .on_click(on_click)
@@ -1644,9 +1669,10 @@ fn code_block_actions(block: &CodeBlock, _: &mut Window, cx: &mut App) -> AnyEle
         .into_any_element()
 }
 
-/// Actions under a message that show while the pointer is over it.
-fn hover_actions(copy: Clipboard) -> impl IntoElement {
-    h_flex().opacity(0.).group_hover("row", |this| this.opacity(1.)).child(copy)
+/// Actions under a message that show while the pointer is over its row. They draw in the gap after the row, so a row
+/// with them is no taller than one without.
+fn hover_actions(copy: Clipboard) -> Div {
+    h_flex().absolute().top_full().opacity(0.).group_hover("row", |this| this.opacity(1.)).child(copy)
 }
 
 fn kind_icon(kind: &str) -> IconName {
@@ -1708,7 +1734,12 @@ fn diff_header(path: &str, cx: &App) -> impl IntoElement {
         let path = path.clone();
         move |_, window, cx| window.dispatch_action(Box::new(OpenDiff { path: path.clone() }), cx)
     });
-    h_flex().px_2().py_1().gap_2().child(div().flex_1().min_w_0().truncate().text_color(cx.theme().muted_foreground).child(path)).child(open)
+    h_flex()
+        .px_2()
+        .py_1()
+        .gap_2()
+        .child(div().flex_1().min_w_0().truncate().text_color(cx.theme().muted_foreground).child(path))
+        .child(div().flex_none().font_family(cx.theme().font_family.clone()).child(open))
 }
 
 /// A diff as removed and added lines, colored, around the changed region.
@@ -1947,7 +1978,7 @@ impl Render for TurnFooter {
             }
             let _ = self.clock.read(cx).second;
             tick_soon(&self.clock, cx);
-            return row.child(Spinner::new()).child(format!("Working {}", seconds(now_ms().saturating_sub(self.started))));
+            return row.child(Spinner::new()).child(ShimmerText::new(format!("Working {}", seconds(now_ms().saturating_sub(self.started)))));
         };
         let took = seconds(ended.saturating_sub(self.started));
         let label = match reason.as_str() {

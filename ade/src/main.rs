@@ -59,11 +59,9 @@ use crate::ui::surface::Surface;
 use crate::ui::term::{FloatTerminal, NewTerminal, RunScript, TerminalView, Terminals, ToggleTerminal};
 use crate::ui::thread::{FindInThread, OpenDiff, ThreadEvent, ThreadView};
 use crate::ui::workspace::WorkspacePickers;
-use crate::ui::{BAR, CONTROL, SIDEBAR_WIDTH, TEXT, Variant};
+use crate::ui::{BAR, CONTROL, CONTROL_SMALL, SIDEBAR_WIDTH, TEXT, Variant};
 
 const BENCH_FRAMES: usize = 500;
-// @rokartur/ui's sidebar buttons are 32 px, so the footer's seven fit the 256 px sidebar.
-const SIDEBAR_BUTTON: Pixels = px(32.);
 // About three screens of thread text, so the frame bench lays out more than empty panes.
 const BENCH_ROWS: usize = 200;
 /// The M2 bench: this many fake agents, each streaming this many chunks at 200 a second.
@@ -1630,7 +1628,7 @@ impl Ade {
         let settings = self.settings.clone();
         let project = self.session.read(cx).meta.project().to_string();
         let skills: Vec<String> = self.session.read(cx).commands.iter().filter_map(|command| command.name.strip_prefix("skill:").map(String::from)).collect();
-        ui::icon_button("settings", Variant::Ghost, IconName::Settings, "Settings").size(SIDEBAR_BUTTON).dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, window, cx| {
+        ui::icon_button("settings", Variant::Ghost, IconName::Settings, "Settings").dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, window, cx| {
             let item = |label: &str, checked: bool, change: Box<dyn Fn(&mut store::Settings)>| {
                 let ade = ade.clone();
                 PopupMenuItem::new(label.to_string()).checked(checked).on_click(move |_, _, cx| {
@@ -1648,8 +1646,8 @@ impl Ade {
                 }))
                 .separator()
                 .label("Composer")
-                .item(item("Enter sends, shift-enter adds a line", settings.enter_sends, Box::new(|settings| settings.enter_sends = true)))
-                .item(item("cmd-enter sends, Enter adds a line", !settings.enter_sends, Box::new(|settings| settings.enter_sends = false)))
+                .item(item("Enter sends, Shift-Enter adds a line", settings.enter_sends, Box::new(|settings| settings.enter_sends = true)))
+                .item(item("Cmd-Enter sends, Enter adds a line", !settings.enter_sends, Box::new(|settings| settings.enter_sends = false)))
                 .separator()
                 .item(item("Resume interrupted sessions on start", settings.resume_on_start, Box::new(|settings| settings.resume_on_start = !settings.resume_on_start)))
                 .separator()
@@ -1703,9 +1701,10 @@ impl Ade {
     /// from its session, with Mark all read and the way to the activity page.
     fn bell(&self, cx: &mut Context<Ade>) -> impl IntoElement + use<> {
         let trigger = match self.badge {
-            0 => ui::icon_button("bell", Variant::Ghost, IconName::Bell, "Notifications").size(SIDEBAR_BUTTON),
-            count => ui::button("bell", Variant::Ghost, count.to_string())
-                .h(SIDEBAR_BUTTON)
+            0 => ui::icon_button("bell", Variant::Ghost, IconName::Bell, "Notifications"),
+            // Two characters at most: the footer's seven buttons fill the sidebar's 240 px.
+            count => ui::button("bell", Variant::Ghost, if count > 9 { "9+".to_string() } else { count.to_string() })
+                .h(CONTROL_SMALL)
                 .px_1p5()
                 .icon(IconName::Bell)
                 .accessibility_label(format!("Notifications, {count} waiting"))
@@ -1921,12 +1920,10 @@ impl Ade {
                 }
                 menu
             });
-        let crumb = h_flex().flex_1().min_w_0().gap_2().text_size(TEXT).children(nav).when(!first_run, |this| {
-            this.child(div().flex_none().text_color(theme.muted_foreground).child(self.project.clone()))
-                .child(div().flex_none().text_color(theme.muted_foreground).child("/"))
-                .child(title)
-                .children(self.branch.clone().map(|branch| div().flex_none().text_xs().text_color(theme.muted_foreground).child(branch)))
-                .children(pr)
+        // No gap after the slash: the title and the pull request are buttons, their own padding is the space.
+        let place = h_flex().flex_none().gap_2().when(nav.is_some(), |this| this.pl_2()).text_color(theme.muted_foreground).child(self.project.clone()).child("/");
+        let crumb = h_flex().flex_1().min_w_0().text_size(TEXT).children(nav).when(!first_run, |this| {
+            this.child(place).child(title).children(self.branch.clone().map(|branch| div().flex_none().text_xs().text_color(theme.muted_foreground).child(branch))).children(pr)
         });
         let toggles = h_flex().flex_none().gap_0p5().when(!first_run, |this| {
             this.child(tool_calls)
@@ -1953,7 +1950,7 @@ impl Ade {
     /// instead of starting an edit.
     fn render_title(&self, cx: &mut Context<Ade>) -> AnyElement {
         if let Some((input, _)) = &self.renaming {
-            return ui::input(input).w(px(320.)).into_any_element();
+            return div().mx_2().child(ui::input(input).w(px(320.))).into_any_element();
         }
         let ade = cx.entity().downgrade();
         let menu = ui::button("title", Variant::Ghost, self.title.clone()).dropdown_menu(move |menu, _, _| {
@@ -1988,9 +1985,9 @@ impl Ade {
             (true, false) => "Keeps the Mac awake while agents work. Click to let it sleep.",
             (false, _) => "The Mac may sleep while agents work. Click to keep it awake.",
         };
-        // Icon only, as the footer's other buttons: a labeled "Awake" overflowed the 256 px sidebar. The sun turns warm instead.
+        // Icon only, as the footer's other buttons: a labeled "Awake" overflowed the sidebar. The sun turns warm instead.
         let warm = cx.theme().warning;
-        let awake_button = ui::icon_button("keep-awake", Variant::Ghost, IconName::Sun, if awake { "Awake" } else { "Keep awake" }).size(SIDEBAR_BUTTON).when(awake, |this| this.text_color(warm));
+        let awake_button = ui::icon_button("keep-awake", Variant::Ghost, IconName::Sun, if awake { "Awake" } else { "Keep awake" }).when(awake, |this| this.text_color(warm));
         let awake_button = awake_button.selected(keep_awake).when(!keep_awake, |this| this.opacity(0.5)).tooltip(tooltip).on_click(cx.listener(|this, _, _, cx| {
             let mut store = this.store.borrow_mut();
             if let Err(error) = store.change_settings(None, |settings| settings.keep_awake ^= true) {
@@ -2001,18 +1998,17 @@ impl Ade {
         }));
         h_flex()
             .flex_none()
-            .h(px(44.))
-            .px_2()
+            .h(BAR)
+            .px_1p5()
             .gap_0p5()
             .child(self.settings_menu(cx))
-            .child(ui::icon_button("projects", Variant::Ghost, IconName::LayoutDashboard, "Projects").size(SIDEBAR_BUTTON).on_click(cx.listener(|this, _, window, cx| this.open_projects(window, cx))))
+            .child(ui::icon_button("projects", Variant::Ghost, IconName::LayoutDashboard, "Projects").on_click(cx.listener(|this, _, window, cx| this.open_projects(window, cx))))
             .child(
                 ui::icon_button("pull-requests", Variant::Ghost, IconName::Github, "Pull requests and issues")
-                    .size(SIDEBAR_BUTTON)
                     .on_click(cx.listener(|this, _, window, cx| this.open_forge(ui::forge::Kind::PullRequests, window, cx))),
             )
-            .child(ui::icon_button("schedules", Variant::Ghost, IconName::Calendar, "Schedules").size(SIDEBAR_BUTTON).on_click(cx.listener(|this, _, window, cx| this.open_schedules(window, cx))))
-            .child(ui::icon_button("usage", Variant::Ghost, IconName::ChartPie, "Usage").size(SIDEBAR_BUTTON).on_click(cx.listener(|this, _, window, cx| this.open_usage(window, cx))))
+            .child(ui::icon_button("schedules", Variant::Ghost, IconName::Calendar, "Schedules").on_click(cx.listener(|this, _, window, cx| this.open_schedules(window, cx))))
+            .child(ui::icon_button("usage", Variant::Ghost, IconName::ChartPie, "Usage").on_click(cx.listener(|this, _, window, cx| this.open_usage(window, cx))))
             .child(self.bell(cx))
             .child(div().flex_1())
             .children(self.ports_segment(cx))
@@ -2067,12 +2063,9 @@ impl Ade {
             .map(|(number, url)| ui::button(SharedString::from(format!("details-issue-{number}")), Variant::Ghost, format!("#{number}")).on_click(move |_, _, cx| cx.open_url(&url)))
             .collect::<Vec<_>>();
         let load = machine_load();
-        v_flex()
+        let card = v_flex()
             .id("thread-details")
             .test_support()
-            .absolute()
-            .top_3()
-            .right_3()
             .w(px(236.))
             .p_1()
             .gap_0p5()
@@ -2080,7 +2073,7 @@ impl Ade {
             .border_1()
             .border_color(theme.border)
             .bg(theme.popover)
-            .shadow_lg()
+            .shadow(ui::floating_shadow(cx))
             .child(
                 row("details-place")
                     .aria_label(format!("{place} in {cwd}"))
@@ -2089,7 +2082,7 @@ impl Ade {
                     .child(div().flex_1().min_w_0().truncate().child(place))
                     .child(ui::icon_button("close-details", Variant::Ghost, IconName::Close, "Close thread details").on_click(cx.listener(|this, _, _, cx| this.show_details(false, cx)))),
             )
-            .children(folder.map(|folder| row("details-open-in").pl_2().pr_0().child(icon(IconName::ExternalLink)).child(ui::diff::open_in(folder))))
+            .children(folder.map(|folder| row("details-open-in").pl_2().pr_0().gap_0().child(icon(IconName::ExternalLink)).child(ui::diff::open_in(folder))))
             .child(div().my_1().h_px().bg(theme.border))
             .child(row("details-branch").child(icon(IconName::Network)).child(div().flex_1().min_w_0().truncate().child(branch)).children(pr))
             .when(!issue_buttons.is_empty(), |this| {
@@ -2101,12 +2094,17 @@ impl Ade {
                     .cursor_pointer()
                     .hover(|this| this.bg(theme.accent))
                     .child(icon(IconName::File))
-                    .child(div().flex_1().child(if files == 0 { "No changes".to_string() } else { format!("Changes in {files} file(s)") }))
+                    .child(div().flex_1().child(match files {
+                        0 => "No changes".to_string(),
+                        1 => "Changes in 1 file".to_string(),
+                        files => format!("Changes in {files} files"),
+                    }))
                     .child(div().text_xs().text_color(muted).child(format!("+{added} -{removed}")))
                     .on_click(cx.listener(|this, _, window, cx| {
                         dock::reveal(&this.dock, PanelId::from(this.diff_tab.entity_id()), window, cx);
                     })),
-            )
+            );
+        div().absolute().top_3().right_3().child(ui::appear("thread-details-enter", card, cx))
     }
 
     /// Opens or closes the thread details on every project: the choice is this device's.
@@ -2150,7 +2148,8 @@ impl Render for Ade {
             )
         });
         let quit_hold = self.quit_hold.map(|start| quit_overlay(start, cx));
-        let palette = self.palette.as_ref().map(|(palette, ..)| div().absolute().top(px(56.)).left_0().right_0().flex().justify_center().child(palette.clone()));
+        let palette =
+            self.palette.as_ref().map(|(palette, ..)| div().absolute().top(px(56.)).left_0().right_0().flex().justify_center().child(ui::appear("palette-enter", div().child(palette.clone()), cx)));
         v_flex()
             .relative()
             .size_full()
@@ -2308,7 +2307,7 @@ fn quit_overlay(start: Instant, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let progress = (start.elapsed().as_secs_f32() / QUIT_HOLD.as_secs_f32()).min(1.);
     let bar = div().h_1().w_full().rounded_full().bg(theme.muted).child(div().h_full().rounded_full().bg(theme.primary).w(relative(progress)));
-    let card = v_flex().gap_2().p_4().w(px(300.)).rounded(theme.radius_lg).border_1().border_color(theme.border).bg(theme.popover).shadow_lg().text_sm();
+    let card = v_flex().gap_2().p_4().w(px(300.)).rounded(theme.radius_lg).border_1().border_color(theme.border).bg(theme.popover).shadow(ui::floating_shadow(cx)).text_size(TEXT);
     div().id("quit-hold").test_support().absolute().inset_0().flex().items_center().justify_center().child(card.child("Agents are working. Keep holding Cmd-Q to quit.").child(bar))
 }
 
