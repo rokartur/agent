@@ -154,10 +154,10 @@ impl ActivityPage {
         &self.entries
     }
 
-    /// A plain click shows the entry and drops the selection; cmd-click picks or unpicks it, shift-click picks the
+    /// A plain click shows the entry and drops the selection; cmd-click (ctrl-click off macOS) picks or unpicks it, shift-click picks the
     /// entries from the last one picked.
     fn click(&mut self, id: &str, modifiers: Modifiers, cx: &mut Context<ActivityPage>) {
-        if !modifiers.platform && !modifiers.shift {
+        if !modifiers.secondary(cx) && !modifiers.shift {
             self.selected.clear();
             self.shown = Some(id.to_string());
             return cx.notify();

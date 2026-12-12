@@ -412,12 +412,12 @@ impl ModelPicker {
                     .xsmall()
                     .icon(Icon::new(if starred { IconName::StarFill } else { IconName::Star }).text_color(theme.muted_foreground))
                     .accessibility_label(label)
-                    .tooltip(format!("{label} (⌘D)"))
+                    .tooltip(format!("{label} ({}D)", crate::keys::MOD))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.toggle_favorite(&favorite, cx);
                     }));
-                // T3 Code shows the star on hover; the highlighted row shows it too, as ⌘D stars that row.
+                // T3 Code shows the star on hover; the highlighted row shows it too, as cmd-d stars that row.
                 div().when(!starred && ix != self.highlighted, |this| this.invisible().group_hover(group.clone(), |style| style.visible())).child(button)
             });
             let menu_picker = picker.clone();
@@ -438,7 +438,7 @@ impl ModelPicker {
                 .when(checked, |this| this.child(Icon::new(IconName::Check).size_4().text_color(theme.muted_foreground)))
                 .child(div().flex_1())
                 .children(star)
-                .when(ix < 9, |this| this.child(Kbd::label(format!("⌘{}", ix + 1))))
+                .when(ix < 9, |this| this.child(Kbd::label(format!("{}{}", crate::keys::MOD, ix + 1))))
                 .on_click(cx.listener(move |this, _, window, cx| this.pick_row(row.clone(), window, cx)));
             let Some(favorite) = favorite else { return item.into_any_element() };
             item.context_menu(move |menu, _, _| {
@@ -464,7 +464,7 @@ impl ModelPicker {
             .text_size(TEXT)
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let keystroke = &event.keystroke;
-                if !keystroke.modifiers.platform {
+                if !keystroke.modifiers.secondary(cx) {
                     return;
                 }
                 if keystroke.key == "d" {

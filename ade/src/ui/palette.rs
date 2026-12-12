@@ -466,7 +466,7 @@ fn chip(id: String, label: &str, chosen: bool) -> gpui_kit::component::button::B
 fn setting_choices(settings: &Settings) -> Vec<(String, bool, Setting)> {
     let mut choices = vec![
         ("Enter sends, Shift-Enter adds a line".to_string(), settings.enter_sends, Setting::EnterSends(true)),
-        ("Cmd-Enter sends, Enter adds a line".to_string(), !settings.enter_sends, Setting::EnterSends(false)),
+        (format!("{}Enter sends, Enter adds a line", crate::keys::MOD), !settings.enter_sends, Setting::EnterSends(false)),
         ("Resume interrupted sessions on start".to_string(), settings.resume_on_start, Setting::ResumeOnStart(!settings.resume_on_start)),
     ];
     for (label, minutes) in [("5 minutes", 5), ("30 minutes", 30), ("2 hours", 120), ("24 hours", 1440)] {

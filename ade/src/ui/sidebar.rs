@@ -434,10 +434,10 @@ impl Sidebar {
         }
     }
 
-    /// A plain click opens the session and drops the selection. cmd-click picks or unpicks a row, shift-click picks the
+    /// A plain click opens the session and drops the selection. cmd-click (ctrl-click off macOS) picks or unpicks a row, shift-click picks the
     /// rows from the last one picked; the shown session is where a selection starts, as in Finder.
     fn click_row(&mut self, id: &str, modifiers: Modifiers, cx: &mut Context<Sidebar>) {
-        if !modifiers.platform && !modifiers.shift {
+        if !modifiers.secondary(cx) && !modifiers.shift {
             self.picked.clear();
             cx.emit(SidebarEvent::Open(id.to_string()));
             return cx.notify();
@@ -1149,7 +1149,9 @@ impl Render for Sidebar {
         let mut child = 0;
         let groups = self.groups();
         if groups.is_empty() && !self.welcome {
-            list = list.child(ui::EmptyState::new("start-hint", IconName::Inbox, t!("sidebar.no_sessions").to_string()).description(t!("sidebar.start_hint").to_string()));
+            list = list.child(
+                ui::EmptyState::new("start-hint", IconName::Inbox, t!("sidebar.no_sessions").to_string()).description(t!("sidebar.start_hint", key = format!("{}N", crate::keys::MOD)).to_string()),
+            );
             child += 1;
         }
         let card_style = self.store.borrow().settings(None).sidebar_card;

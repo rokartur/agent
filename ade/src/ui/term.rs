@@ -401,7 +401,7 @@ impl TerminalView {
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<TerminalView>) {
         self.focus(window, cx);
-        if event.modifiers.platform {
+        if event.modifiers.secondary(cx) {
             self.open_link(event.position, cx);
             return;
         }

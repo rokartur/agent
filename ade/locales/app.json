@@ -37,7 +37,7 @@
   "sidebar.search": { "en": "Search", "pl": "Szukaj" },
   "sidebar.new_session": { "en": "New session", "pl": "Nowa sesja" },
   "sidebar.no_sessions": { "en": "No sessions yet", "pl": "Nie ma jeszcze sesji" },
-  "sidebar.start_hint": { "en": "Start one with ⌘N.", "pl": "Zacznij skrótem ⌘N." },
+  "sidebar.start_hint": { "en": "Start one with %{key}.", "pl": "Zacznij skrótem %{key}." },
   "sidebar.hide_hidden": { "en": "Hide hidden projects", "pl": "Zwiń ukryte projekty" },
   "sidebar.hidden_projects": { "en": "Hidden projects (%{count})", "pl": "Ukryte projekty (%{count})" },
   "sidebar.hide_archived": { "en": "Hide archived", "pl": "Zwiń archiwum" },

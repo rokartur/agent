@@ -1651,7 +1651,7 @@ impl Ade {
                 .separator()
                 .label("Composer")
                 .item(item("Enter sends, Shift-Enter adds a line", settings.enter_sends, Box::new(|settings| settings.enter_sends = true)))
-                .item(item("Cmd-Enter sends, Enter adds a line", !settings.enter_sends, Box::new(|settings| settings.enter_sends = false)))
+                .item(item(&format!("{}Enter sends, Enter adds a line", keys::MOD), !settings.enter_sends, Box::new(|settings| settings.enter_sends = false)))
                 .separator()
                 .item(item("Resume interrupted sessions on start", settings.resume_on_start, Box::new(|settings| settings.resume_on_start = !settings.resume_on_start)))
                 .separator()
@@ -2167,7 +2167,7 @@ impl Render for Ade {
                 }
             }))
             .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
-                if !event.modifiers.platform {
+                if !event.modifiers.secondary(cx) {
                     this.let_go_of_quit(cx);
                 }
             }))
@@ -2312,7 +2312,7 @@ fn quit_overlay(start: Instant, cx: &App) -> impl IntoElement + use<> {
     let progress = (start.elapsed().as_secs_f32() / QUIT_HOLD.as_secs_f32()).min(1.);
     let bar = div().h_1().w_full().rounded_full().bg(theme.muted).child(div().h_full().rounded_full().bg(theme.primary).w(relative(progress)));
     let card = v_flex().gap_2().p_4().w(px(300.)).rounded(theme.radius_lg).border_1().border_color(theme.border).bg(theme.popover).shadow(ui::floating_shadow(cx)).text_size(TEXT);
-    div().id("quit-hold").test_support().absolute().inset_0().flex().items_center().justify_center().child(card.child("Agents are working. Keep holding Cmd-Q to quit.").child(bar))
+    div().id("quit-hold").test_support().absolute().inset_0().flex().items_center().justify_center().child(card.child(format!("Agents are working. Keep holding {}Q to quit.", keys::MOD)).child(bar))
 }
 
 /// The app's keys, `keys::COMMANDS` under `overrides`. ADE has no menu bar, so cmd-q is a binding; quitting runs the
