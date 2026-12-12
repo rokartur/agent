@@ -3,7 +3,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
-import { reportFirstPaint } from "./ipc";
+import { launchInfo, reportFirstPaint } from "./ipc";
 import { router } from "./router";
 
 const queryClient = new QueryClient();
@@ -18,3 +18,7 @@ createRoot(document.getElementById("root")!).render(
 
 // The second frame after the first render is the first one on screen.
 requestAnimationFrame(() => requestAnimationFrame(() => void reportFirstPaint()));
+
+void launchInfo().then((info) => {
+  if (info.bench === "streams") void router.navigate({ to: "/streams" });
+});

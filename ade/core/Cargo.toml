@@ -7,6 +7,8 @@ publish = false
 [features]
 # The fixtures the window's tests build on: a fake gh, a scratch repo with worktrees, a blocking executor.
 test-support = []
+# The TypeScript types of the event model, for the Tauri app's IPC contract.
+specta = ["dep:specta"]
 
 [dependencies]
 libc = "0.2"
@@ -16,6 +18,7 @@ crc32fast = "1"
 async-channel = "2"
 portable-pty = "0.9"
 libghostty-vt.workspace = true
+specta = { version = "=2.0.0-rc.29", features = ["derive", "serde_json1"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }

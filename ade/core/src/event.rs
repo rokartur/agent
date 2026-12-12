@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     /// The prompt the user sent, with the paths of its attachments.
@@ -263,6 +264,7 @@ pub enum Event {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Limits {
     #[serde(default)]
     pub windows: Vec<Limit>,
@@ -275,6 +277,7 @@ pub struct Limits {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Limit {
     /// The window's length, as `5h` or `7d`.
     #[serde(default)]
@@ -305,6 +308,7 @@ pub fn window(minutes: u64) -> String {
 
 /// ACP's `usage` of a prompt answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Tokens {
     #[serde(default)]
     pub input: u64,
@@ -324,6 +328,7 @@ impl Tokens {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct PlanEntry {
     #[serde(default)]
     pub content: String,
@@ -332,6 +337,7 @@ pub struct PlanEntry {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct PermissionOption {
     #[serde(default)]
     pub id: String,
@@ -342,6 +348,7 @@ pub struct PermissionOption {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Command {
     #[serde(default)]
     pub name: String,
@@ -353,6 +360,7 @@ pub struct Command {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ConfigOption {
     #[serde(default)]
     pub id: String,
@@ -406,6 +414,7 @@ fn mode_rank(mode: &str) -> Option<u8> {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Choice {
     #[serde(default)]
     pub value: String,

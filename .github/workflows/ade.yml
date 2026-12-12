@@ -186,6 +186,10 @@ jobs:
         run: brew install ninja
       - if: runner.os == 'Windows'
         run: choco install ninja --no-progress
+      # ade-core's terminal builds Ghostty with Zig, as in the jobs above.
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ade
@@ -204,23 +208,26 @@ jobs:
       # The NSIS and .deb bundlers copy libEGL and libGLESv2, which CEF 154 no longer ships (tauri-apps/tauri#16702), so
       # Windows and Linux build without a bundle until #500.
       - run: bun run tauri build ${{ runner.os == 'macOS' && '--bundles app' || '--no-bundle' }} -- --locked
-      # generate_context! needs the built frontend, so clippy runs after the build.
+      # generate_context! needs the built frontend, so clippy runs after the build. The test fails when
+      # ade/web/src/bindings.ts no longer matches the Rust types of the IPC contract.
       - if: runner.os == 'Linux'
         working-directory: ade
         run: |
           cargo fmt --check -p ade-tauri
           cargo clippy -p ade-tauri --all-targets --locked -- -D warnings
+          cargo test -p ade-tauri --release --locked
       # --bench-start prints the milliseconds to the first painted frame and the user agent, then quits, so a window that
-      # never paints fails here.
-      - name: First paint
+      # never paints fails here. --bench-streams streams 200 chunks in each of 8 fake agent sessions through the IPC
+      # contract and prints what the page received.
+      - name: First paint and streams
         working-directory: ade
         run: |
           case "${{ runner.os }}" in
-            macOS) target/release/bundle/macos/ADE.app/Contents/MacOS/ade-tauri --bench-start ;;
+            macOS) app() { target/release/bundle/macos/ADE.app/Contents/MacOS/ade-tauri "$@"; } ;;
             Windows)
               # Unbundled, the binary finds libcef.dll only beside it.
               cp -a "$(cygpath "$LOCALAPPDATA")"/tauri-cef/*/cef_windows_*/. target/release/
-              timeout 180 target/release/ade-tauri.exe --bench-start
+              app() { timeout 180 target/release/ade-tauri.exe "$@"; }
               ;;
             Linux)
               # Unbundled, the binary finds libcef.so only beside it ($ORIGIN), as the .deb lays it out.
@@ -228,8 +235,11 @@ jobs:
               # Ubuntu 24.04 blocks unprivileged user namespaces, so Chromium's sandbox needs the setuid helper.
               sudo chown root:root target/release/chrome-sandbox
               sudo chmod 4755 target/release/chrome-sandbox
-              HOME=$(mktemp -d) timeout 180 xvfb-run -a -s "-screen 0 1280x800x24" target/release/ade-tauri --bench-start
+              app() { HOME=$(mktemp -d) timeout 180 xvfb-run -a -s "-screen 0 1280x800x24" target/release/ade-tauri "$@"; }
               ;;
-          esac | tee first-paint.json
-          # Mesa writes its libEGL warnings to stdout on Linux, so only the JSON line counts.
+          esac
+          # Mesa writes its libEGL warnings to stdout on Linux, so only the JSON lines count.
+          app --bench-start | tee first-paint.json
           jq -rR 'fromjson? | .user_agent | capture("Chrome/(?<v>[0-9.]+)").v | "chromium \(.)"' first-paint.json | tee -a "$GITHUB_STEP_SUMMARY"
+          ADE_FAKE_CHUNKS=200 app --bench-streams | tee streams.json
+          jq -eR 'fromjson? | .chunks == [range(8) | 200] and all(.stopReasons[]; . == "end_turn")' streams.json

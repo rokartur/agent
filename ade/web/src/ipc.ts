@@ -1,5 +1,33 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type { LaunchInfo_Serialize as LaunchInfo, Update_Serialize } from "./bindings";
 
+export type Update = Update_Serialize;
+
+// shortcut: argument names are typed here by hand; tauri-specta generates them once a Tauri 3 alpha ships
+// tauri-apps/tauri#15326.
 export const appVersion = () => invoke<string>("version");
 
+export const launchInfo = () => invoke<LaunchInfo>("launch");
+
 export const reportFirstPaint = () => invoke("first_paint", { userAgent: navigator.userAgent });
+
+export const finishBench = (report: unknown) => invoke("finish_bench", { report });
+
+/** Delivers the window's agent events, at most one batch per frame. A second call replaces the first. */
+export function subscribe(onUpdates: (updates: Update[]) => void) {
+  const channel = new Channel<Update[]>();
+  channel.onmessage = onUpdates;
+  return invoke("subscribe", { channel });
+}
+
+export const startSession = (command: string[], cwd: string) => invoke<number>("start_session", { command, cwd });
+
+/** Resolves with ACP's stop reason when the turn ends. */
+export const sendPrompt = (session: number, text: string) => invoke<string>("send_prompt", { session, text });
+
+export const cancelTurn = (session: number) => invoke("cancel_turn", { session });
+
+export const answer = (session: number, request: unknown, answer: unknown) =>
+  invoke("answer", { session, request, answer });
+
+export const closeSession = (session: number) => invoke("close_session", { session });

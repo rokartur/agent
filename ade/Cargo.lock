@@ -216,6 +216,7 @@ dependencies = [
  "portable-pty",
  "serde",
  "serde_json",
+ "specta",
  "windows-registry 0.6.1",
  "windows-sys 0.61.2",
 ]
@@ -224,7 +225,14 @@ dependencies = [
 name = "ade-tauri"
 version = "0.1.125"
 dependencies = [
+ "ade-core",
+ "async-channel",
+ "serde",
  "serde_json",
+ "specta",
+ "specta-serde",
+ "specta-typescript",
+ "specta-util",
  "tauri",
  "tauri-build",
  "tauri-runtime-cef",
@@ -9477,6 +9485,55 @@ dependencies = [
  "gobject-sys 0.18.0",
  "libc",
  "system-deps 6.2.2",
+]
+
+[[package]]
+name = "specta"
+version = "2.0.0-rc.29"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a5773a351e1d62c132d5038dc941320d588febbb94c19047d606b2f8c228723"
+dependencies = [
+ "rustc_version",
+ "serde_json",
+ "specta-macros",
+]
+
+[[package]]
+name = "specta-macros"
+version = "2.0.0-rc.29"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f48f3dd94cd7753bbab47bb34d7e3b66899c1c43ec120f4a6a5479ec60c65fff"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "specta-serde"
+version = "0.0.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7243b1239aecc91cea5ca51b414bd10fe140bd32a2a6a60bcff350ce42683cff"
+dependencies = [
+ "specta",
+]
+
+[[package]]
+name = "specta-typescript"
+version = "0.0.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35714ece1d98b1d2adbda5ff3ed62c42a51e6ff187d27af6a4367c4c00d197cb"
+dependencies = [
+ "specta",
+]
+
+[[package]]
+name = "specta-util"
+version = "0.0.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "176267314d2ff1ae7c09bc445c404ab60f46a7c52d29bdaeb0337b32488a75c0"
+dependencies = [
+ "specta",
 ]
 
 [[package]]
