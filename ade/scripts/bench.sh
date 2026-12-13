@@ -3,6 +3,8 @@
 # drifts during the run hits both builds. A/A first gives the noise floor: scripts/bench.sh main main.
 # Needs a logged-in GUI session with the screen unlocked: scripts/bench.sh main HEAD
 # ADE_BENCH_ENV_A and ADE_BENCH_ENV_B set variables for one side: ADE_BENCH_ENV_B=GPUI_VIEW_RETENTION=0 scripts/bench.sh HEAD HEAD
+# ADE_BENCH_APP=tauri measures the Tauri build instead and checks B against the budgets of ADR 0008: it exits 1 when a
+# median is over its limit. ADE_BENCH_ENV_B=ADE_BENCH_SLOW_FRAME_MS=12 slows B's frames to see a budget fail.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -10,6 +12,7 @@ if [ $# -ne 2 ]; then
     echo "usage: scripts/bench.sh <refA> <refB>" >&2
     exit 2
 fi
+app=${ADE_BENCH_APP:-gpui}
 rounds=${ADE_BENCH_ROUNDS:-4}
 starts=${ADE_BENCH_STARTS:-5}
 work=$(mktemp -d "${TMPDIR:-/tmp}/ade-bench.XXXXXX")
@@ -19,12 +22,37 @@ build() {
     local ref=$1 name=$2
     mkdir "$work/src-$name"
     git archive "$ref" . | tar -x -C "$work/src-$name"
+    if [ "$app" = tauri ]; then
+        (target=$PWD/target && cd "$work/src-$name/web" && bun install --frozen-lockfile --silent && bun run icons >/dev/null &&
+            CARGO_TARGET_DIR="$target" bun run tauri build --bundles app -- --locked --quiet)
+        cp -R target/release/bundle/macos/ADE.app "$work/ADE-$name.app"
+        return
+    fi
     cargo build --release --locked --quiet --manifest-path "$work/src-$name/Cargo.toml" --target-dir target
     cp target/release/ade "$work/ade-$name"
 }
 
 record() {
     echo "$1 $2 $3" >>"$work/results"
+}
+
+bench_tauri() {
+    local name=$1 vars=ADE_BENCH_ENV_$1 metric
+    local exe="$work/ADE-$name.app/Contents/MacOS/ade-tauri"
+    # shellcheck disable=SC2206
+    local side=(env ${!vars:-})
+    for _ in $(seq "$starts"); do
+        record "$name" start_ms "$("${side[@]}" "$exe" --bench-start | jq -rR 'fromjson? | .first_paint_ms')"
+    done
+    # The gpui bench's load: 8 sessions of 2,000 chunks at 200 a second.
+    "${side[@]}" ADE_FAKE_CHUNKS=2000 bun web/bench/run.ts "$exe" streams >"$work/streams"
+    "${side[@]}" bun web/bench/run.ts "$exe" terminal >"$work/terminal"
+    for metric in idle_cpu_s stream_p95_ms stream_rss_mb; do
+        record "$name" "$metric" "$(jq -r ".$metric" "$work/streams")"
+    done
+    for metric in term_p95_ms echo_p95_ms terms_rss_mb; do
+        record "$name" "$metric" "$(jq -r ".$metric" "$work/terminal")"
+    done
 }
 
 bench() {
@@ -60,14 +88,14 @@ bench() {
 
 build "$1" A
 if [ "$(git rev-parse "$1^{commit}")" = "$(git rev-parse "$2^{commit}")" ]; then
-    cp "$work/ade-A" "$work/ade-B"
+    if [ "$app" = tauri ]; then cp -R "$work/ADE-A.app" "$work/ADE-B.app"; else cp "$work/ade-A" "$work/ade-B"; fi
 else
     build "$2" B
 fi
 
 # The bench rule in plans/ade.md: no cargo, rustc or other ade running, 1-minute load under 2.5.
 wait_until_quiet() {
-    until ! pgrep -qx 'cargo|rustc|ade' && awk '{ exit !($2 < 2.5) }' <<<"$(sysctl -n vm.loadavg)"; do
+    until ! pgrep -qx 'cargo|rustc|ade|ade-tauri' && awk '{ exit !($2 < 2.5) }' <<<"$(sysctl -n vm.loadavg)"; do
         sleep 10
     done
 }
@@ -77,18 +105,35 @@ for round in $(seq "$rounds"); do
     for name in $order; do
         wait_until_quiet
         echo "round $round of $rounds: $name, load $(sysctl -n vm.loadavg)" >&2
-        bench "$name"
+        if [ "$app" = tauri ]; then bench_tauri "$name"; else bench "$name"; fi
     done
 done
 
+# Each metric with the limit ADR 0008 sets for the Tauri build.
+if [ "$app" = tauri ]; then
+    metrics="start_ms:510 idle_cpu_s:2.4 stream_p95_ms:10.2 stream_rss_mb:860 term_p95_ms:10.2 echo_p95_ms:11.1 terms_rss_mb:1150"
+else
+    metrics="start_ms frame_p95_ms stream_cpu_s stream_gcycles stream_p95_ms stream_rss_mb idle_cpu_s hidden_cpu_s terms_peak_mb terms_shown_mb crew_cpu_s crew_rss_mb crew_idle_cpu_s"
+fi
+over=""
 echo "A = $1 ${ADE_BENCH_ENV_A:-}, B = $2 ${ADE_BENCH_ENV_B:-}, $rounds rounds, load $(sysctl -n vm.loadavg)"
-printf '%-14s %10s %10s %10s %10s\n' metric "A median" "B median" "A range" "B range"
-for metric in start_ms frame_p95_ms stream_cpu_s stream_gcycles stream_p95_ms stream_rss_mb idle_cpu_s hidden_cpu_s terms_peak_mb terms_shown_mb crew_cpu_s crew_rss_mb crew_idle_cpu_s; do
+printf '%-14s %10s %10s %10s %10s %10s\n' metric "A median" "B median" "A range" "B range" limit
+for entry in $metrics; do
+    metric=${entry%%:*}
+    limit=${entry#"$metric"}
+    limit=${limit#:}
     stats() {
         awk -v n="$1" -v m="$metric" '$1 == n && $2 == m { print $3 }' "$work/results" | sort -n |
             awk '{ v[NR] = $1 } END { printf "%s %s-%s", (NR % 2 ? v[(NR + 1) / 2] : (v[NR / 2] + v[NR / 2 + 1]) / 2), v[1], v[NR] }'
     }
     read -r a_median a_range <<<"$(stats A)"
     read -r b_median b_range <<<"$(stats B)"
-    printf '%-14s %10s %10s %10s %10s\n' "$metric" "$a_median" "$b_median" "$a_range" "$b_range"
+    printf '%-14s %10s %10s %10s %10s %10s\n' "$metric" "$a_median" "$b_median" "$a_range" "$b_range" "$limit"
+    if [ -n "$limit" ] && awk -v b="$b_median" -v l="$limit" 'BEGIN { exit !(b > l) }'; then
+        over="$over $metric"
+    fi
 done
+if [ -n "$over" ]; then
+    echo "B is over budget:$over" >&2
+    exit 1
+fi

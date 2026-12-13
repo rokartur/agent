@@ -217,17 +217,16 @@ jobs:
           cargo clippy -p ade-tauri --all-targets --locked -- -D warnings
           cargo test -p ade-tauri --release --locked
       # --bench-start prints the milliseconds to the first painted frame and the user agent, then quits, so a window that
-      # never paints fails here. --bench-streams streams 200 chunks in each of 8 fake agent sessions through the IPC
-      # contract and prints what the page received.
-      - name: First paint and streams
+      # never paints fails here. Then the end to end suite drives the window over CDP: one engine, one suite.
+      - name: First paint and end to end tests
         working-directory: ade
         run: |
           case "${{ runner.os }}" in
-            macOS) app() { target/release/bundle/macos/ADE.app/Contents/MacOS/ade-tauri "$@"; } ;;
+            macOS) exe=$PWD/target/release/bundle/macos/ADE.app/Contents/MacOS/ade-tauri ;;
             Windows)
               # Unbundled, the binary finds libcef.dll only beside it.
               cp -a "$(cygpath "$LOCALAPPDATA")"/tauri-cef/*/cef_windows_*/. target/release/
-              app() { timeout 180 target/release/ade-tauri.exe "$@"; }
+              exe=$(cygpath -w "$PWD/target/release/ade-tauri.exe")
               ;;
             Linux)
               # Unbundled, the binary finds libcef.so only beside it ($ORIGIN), as the .deb lays it out.
@@ -235,11 +234,13 @@ jobs:
               # Ubuntu 24.04 blocks unprivileged user namespaces, so Chromium's sandbox needs the setuid helper.
               sudo chown root:root target/release/chrome-sandbox
               sudo chmod 4755 target/release/chrome-sandbox
-              app() { HOME=$(mktemp -d) timeout 180 xvfb-run -a -s "-screen 0 1280x800x24" target/release/ade-tauri "$@"; }
+              exe=$PWD/target/release/ade-tauri
+              display=(xvfb-run -a -s "-screen 0 1280x800x24")
+              export HOME=$(mktemp -d)
               ;;
           esac
-          # Mesa writes its libEGL warnings to stdout on Linux, so only the JSON lines count.
-          app --bench-start | tee first-paint.json
+          # Mesa writes its libEGL warnings to stdout on Linux, so only the JSON line counts.
+          "${display[@]}" "$exe" --bench-start | tee first-paint.json
           jq -rR 'fromjson? | .user_agent | capture("Chrome/(?<v>[0-9.]+)").v | "chromium \(.)"' first-paint.json | tee -a "$GITHUB_STEP_SUMMARY"
-          ADE_FAKE_CHUNKS=200 app --bench-streams | tee streams.json
-          jq -eR 'fromjson? | .chunks == [range(8) | 200] and all(.stopReasons[]; . == "end_turn")' streams.json
+          cd web
+          ADE_APP=$exe "${display[@]}" bun run e2e

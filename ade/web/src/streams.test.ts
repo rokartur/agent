@@ -1,11 +1,21 @@
 import { expect, test } from "vitest";
 import type { Update } from "./ipc";
-import { countUpdates } from "./streams";
+import { applyUpdates, percentile } from "./streams";
 
-const text = (session: number): Update => ({ session, event: { type: "agent_text", text: "chunk " } });
+const text = (session: number, text: string): Update => ({ session, event: { type: "agent_text", text } });
 
-test("counts each session's text chunks and each channel message", () => {
-  let tally = countUpdates({ messages: 0, updates: 0, chunks: {} }, [text(0), text(1), text(0)]);
-  tally = countUpdates(tally, [text(1), { session: 1, event: { type: "turn_start" } }]);
-  expect(tally).toEqual({ messages: 2, updates: 5, chunks: { 0: 2, 1: 2 } });
+test("a blank line closes a session's paragraph; each session counts its own chunks", () => {
+  const sessions = applyUpdates({}, [text(0, "one "), text(1, "a"), text(0, "two\n\n"), text(0, "three")]);
+  expect(sessions).toEqual({
+    0: { done: ["one two"], draft: "three", chunks: 3 },
+    1: { done: [], draft: "a", chunks: 1 },
+  });
+});
+
+test("events other than agent text change nothing", () => {
+  expect(applyUpdates({}, [{ session: 0, event: { type: "turn_start" } }])).toEqual({});
+});
+
+test("the 95th percentile of 20 frame intervals is the 20th", () => {
+  expect(percentile([...Array.from({ length: 19 }, () => 8), 30], 95)).toBe(30);
 });

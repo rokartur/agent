@@ -21,4 +21,5 @@ requestAnimationFrame(() => requestAnimationFrame(() => void reportFirstPaint())
 
 void launchInfo().then((info) => {
   if (info.bench === "streams") void router.navigate({ to: "/streams" });
+  if (info.bench === "terminal") void router.navigate({ to: "/terminal-bench" });
 });

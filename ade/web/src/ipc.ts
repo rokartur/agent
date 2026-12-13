@@ -13,6 +13,9 @@ export const reportFirstPaint = () => invoke("first_paint", { userAgent: navigat
 
 export const finishBench = (report: unknown) => invoke("finish_bench", { report });
 
+/** A bench phase boundary, where `bench/run.ts` samples the app's CPU time and RSS. */
+export const mark = (name: string) => invoke("mark", { name });
+
 /** Delivers the window's agent events, at most one batch per frame. A second call replaces the first. */
 export function subscribe(onUpdates: (updates: Update[]) => void) {
   const channel = new Channel<Update[]>();
@@ -31,3 +34,20 @@ export const answer = (session: number, request: unknown, answer: unknown) =>
   invoke("answer", { session, request, answer });
 
 export const closeSession = (session: number) => invoke("close_session", { session });
+
+/** Starts `command` in a PTY as terminal `id`; its output arrives as raw bytes, at most one message per frame. */
+export function openTerminal(
+  id: number,
+  command: string[],
+  cols: number,
+  rows: number,
+  onOutput: (bytes: ArrayBuffer) => void,
+) {
+  const output = new Channel<ArrayBuffer>();
+  output.onmessage = onOutput;
+  return invoke("term_open", { id, command, cols, rows, output });
+}
+
+export const writeTerminal = (id: number, data: string) => invoke("term_write", { id, data });
+
+export const closeTerminal = (id: number) => invoke("term_close", { id });

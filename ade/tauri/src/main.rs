@@ -1,26 +1,31 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ipc;
+mod term;
 
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, State};
+use tauri_runtime_cef::RemoteDebugging;
 
 struct Launch {
     started: Instant,
     bench: Option<Bench>,
 }
 
-/// A bench the page runs, then reports with `first_paint` or `finish_bench`, and the app quits.
+/// A bench the page runs, then reports with `first_paint` or `finish_bench`, and the app quits. `ade/web/bench/run.ts`
+/// reads the marks and the report from stdout.
 #[derive(Clone, Copy, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum Bench {
     /// `--bench-start`: the milliseconds to the first painted frame, as the gpui app prints them.
     Start,
-    /// `--bench-streams`: 8 fake agent sessions streaming through the IPC contract at once.
+    /// `--bench-streams`: 8 fake agent sessions stream at once, then idle.
     Streams,
+    /// `--bench-terminal`: a terminal printing 10 MB/s, the key to painted echo time, then 16 full terminals.
+    Terminal,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -52,16 +57,24 @@ fn first_paint(app: AppHandle, launch: State<Launch>, user_agent: String) {
     app.exit(0);
 }
 
+/// A bench phase boundary, where the bench runner samples the process tree's CPU time and RSS.
+#[tauri::command]
+fn mark(name: String) {
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+    println!("{}", serde_json::json!({ "mark": name, "at": at }));
+}
+
 /// Prints the page's bench report as one JSON line and quits.
 #[tauri::command]
 fn finish_bench(app: AppHandle, report: Value) {
-    println!("{report}");
+    println!("{}", serde_json::json!({ "report": report }));
     app.exit(0);
 }
 
 #[tauri_runtime_cef::cef_entry_point]
 fn main() {
-    let arg = |name: &str| std::env::args().any(|arg| arg == name);
+    let args: Vec<String> = std::env::args().collect();
+    let arg = |name: &str| args.iter().any(|arg| arg == name);
     if arg("--fake-agent") {
         return ade_core::fake::run();
     }
@@ -69,19 +82,44 @@ fn main() {
         Some(Bench::Start)
     } else if arg("--bench-streams") {
         Some(Bench::Streams)
+    } else if arg("--bench-terminal") {
+        Some(Bench::Terminal)
     } else {
         None
     };
+    // The end to end tests drive the window over CDP. A listening port lets any local process drive it, so only on ask.
+    let debugging_port = args.iter().find_map(|arg| arg.strip_prefix("--remote-debugging-port=")).and_then(|port| port.parse().ok());
     let mut cef = tauri_runtime_cef::Cef::default();
-    if bench.is_some() {
-        // A bench must not wait on a keychain prompt: macOS asks when another Chromium app owns "Chromium Safe Storage".
+    if let Some(port) = debugging_port {
+        // A profile that ever ran without the port keeps the server pinned off in its Local State, so a CDP run gets
+        // its own cache root, away from the user's profile and its lock.
+        cef = cef.remote_debugging(RemoteDebugging::Port { port, allowed_origins: Vec::new() }).root_cache_path(std::env::temp_dir().join("ade-remote-debugging"));
+    }
+    if bench.is_some() || debugging_port.is_some() {
+        // A bench or test must not wait on a keychain prompt: macOS asks when another Chromium app owns "Chromium Safe Storage".
         cef = cef.secret_storage(tauri_runtime_cef::SecretStorage::Mock);
     }
     let app = tauri::Builder::default()
         .runtime(cef)
         .manage(Launch { started: Instant::now(), bench })
         .manage(ipc::Sessions::default())
-        .invoke_handler(tauri::generate_handler![version, launch, first_paint, finish_bench, ipc::subscribe, ipc::start_session, ipc::send_prompt, ipc::cancel_turn, ipc::answer, ipc::close_session])
+        .manage(term::Terminals::default())
+        .invoke_handler(tauri::generate_handler![
+            version,
+            launch,
+            first_paint,
+            mark,
+            finish_bench,
+            ipc::subscribe,
+            ipc::start_session,
+            ipc::send_prompt,
+            ipc::cancel_turn,
+            ipc::answer,
+            ipc::close_session,
+            term::term_open,
+            term::term_write,
+            term::term_close
+        ])
         .build(tauri::generate_context!());
     match app {
         Ok(app) => app.run(|_, _| {}),
