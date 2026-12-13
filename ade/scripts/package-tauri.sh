@@ -37,7 +37,10 @@ esac
 if [ "$(uname -s)" != Darwin ]; then
     # The newest CEF in the cache is the one the build linked: cef-dll-sys downloads its own version there.
     cp -a "$(ls -d "$cef"/*/cef_*/ | sort -V | tail -1)". "$installed/"
-    rm -rf "$installed"/{archive.json,cmake,CMakeLists.txt,include,libcef_dll} "$installed"/*.lib
+    # bootstrap*.exe launch an app built as a DLL; ade-tauri.exe is an exe that links libcef itself.
+    rm -rf "$installed"/{archive.json,cmake,CMakeLists.txt,include,libcef_dll,bootstrap.exe,bootstrapc.exe} "$installed"/*.lib
+    # CEF's Linux libcef.so carries its debug info: 1.4 GB of the 1.5 GB folder.
+    [ -f "$installed/libcef.so" ] && strip --strip-unneeded "$installed/libcef.so"
     case $archive in
         *.zip) (cd "$out" && 7z a -tzip -mx=9 "$(basename "$archive")" ADE > /dev/null) ;;
         # A user who extracts it gets chrome-sandbox without setuid root; Chromium then needs user namespaces.
