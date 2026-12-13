@@ -178,6 +178,8 @@ function GroupView({ group, workspace, change, place, popOut, startDrag }: NodeP
                     change(activate(workspace, group.id, index));
                     startDrag(key, event);
                   }}
+                  // The context menu's trigger opens on a plain click too; a tab's opens on a right click only.
+                  onClick={(event) => event.stopPropagation()}
                   className={cn(
                     "h-7 max-w-48 truncate rounded-t-md px-2.5 text-sm select-none",
                     index === group.active

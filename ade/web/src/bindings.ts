@@ -14,6 +14,27 @@ export type Bench =
 /**  `--bench-terminal`: a terminal printing 10 MB/s, the key to painted echo time, then 16 full terminals. */
 "terminal";
 
+/**  What a row's hover card adds to the index record, read when the card opens. */
+export type Card = Card_Serialize | Card_Deserialize;
+
+/**  What a row's hover card adds to the index record, read when the card opens. */
+export type Card_Deserialize = {
+	branch?: string | null,
+	/**  The pull request open from the branch. */
+	pr?: number | null,
+	/**  Its checks, as "3 passed, 1 failed". */
+	checks?: string | null,
+};
+
+/**  What a row's hover card adds to the index record, read when the card opens. */
+export type Card_Serialize = {
+	branch: string | null,
+	/**  The pull request open from the branch. */
+	pr: number | null,
+	/**  Its checks, as "3 passed, 1 failed". */
+	checks: string | null,
+};
+
 export type Choice = Choice_Serialize | Choice_Deserialize;
 
 export type Choice_Deserialize = {
@@ -247,6 +268,48 @@ hashes?: number[] } |
 /**  The turn's tokens, when the agent reports them in its prompt answer. */
 tokens: Tokens_Serialize | null };
 
+/**  A filed session's section and archive flag, as it was before a change, so one undo puts it back. */
+export type Filed = {
+	id: string,
+	section: Section,
+	archived: boolean,
+};
+
+/**  A titled run of rows and what its heading does. */
+export type Group = Group_Serialize | Group_Deserialize;
+
+/**  A titled run of rows and what its heading does. */
+export type Group_Deserialize = {
+	title: string,
+	kind: Kind_Deserialize,
+	rows: Row_Deserialize[],
+};
+
+/**  A titled run of rows and what its heading does. */
+export type Group_Serialize = {
+	title: string,
+	kind: Kind_Serialize,
+	rows: Row_Serialize[],
+};
+
+export type Kind = Kind_Serialize | Kind_Deserialize;
+
+export type Kind_Deserialize = 
+/**  A project directory: `title` is its path. */
+{ kind: "project"; label: string; monogram?: string | null; pinned: boolean; hidden: boolean } | 
+/**  A section of the attention list; `None` is Working, which follows the status and takes no drop. */
+{ kind: "section"; section?: Section | null } | 
+/**  Sessions with a draft and no prompt yet. */
+{ kind: "drafts" } | { kind: "archived" };
+
+export type Kind_Serialize = 
+/**  A project directory: `title` is its path. */
+{ kind: "project"; label: string; monogram: string | null; pinned: boolean; hidden: boolean } | 
+/**  A section of the attention list; `None` is Working, which follows the status and takes no drop. */
+{ kind: "section"; section: Section | null } | 
+/**  Sessions with a draft and no prompt yet. */
+{ kind: "drafts" } | { kind: "archived" };
+
 export type LaunchInfo = LaunchInfo_Serialize | LaunchInfo_Deserialize;
 
 export type LaunchInfo_Deserialize = {
@@ -315,12 +378,31 @@ export type Limits_Serialize = {
 	reached: boolean,
 };
 
+export type Listing = Listing_Serialize | Listing_Deserialize;
+
+export type Listing_Deserialize = {
+	groups: Group_Deserialize[],
+	/**  Callout lines: a session and why it needs a look. */
+	notices: Notice[],
+};
+
+export type Listing_Serialize = {
+	groups: Group_Serialize[],
+	/**  Callout lines: a session and why it needs a look. */
+	notices: Notice[],
+};
+
 export type Node = 
 /**
  *  Children side by side (`row`) or stacked (`column`); `sizes` are their shares, in any unit. Integers: a float
  *  reaches the page typed as nullable, for NaN.
  */
 { kind: "split"; axis: Axis; sizes: number[]; children: Node[] } | { kind: "tabs"; tabs: Tab[]; active: number };
+
+export type Notice = {
+	id: string,
+	text: string,
+};
 
 /**
  *  Something the OS asked the window to show. The page takes them with `take_opened` at start and on each `opened`
@@ -360,6 +442,56 @@ export type PlanEntry_Serialize = {
 	status: string,
 };
 
+/**  A row: its project and age, its title, then what the agent does or its status. */
+export type Row = Row_Serialize | Row_Deserialize;
+
+/**  A row: its project and age, its title, then what the agent does or its status. */
+export type Row_Deserialize = {
+	id: string,
+	title: string,
+	cwd: string,
+	project: string,
+	project_label: string,
+	monogram?: string | null,
+	/**  `now`, `5m`, `3h`, `2d`. */
+	ago: string,
+	status: Status,
+	state: string,
+	agent: string,
+	section: Section,
+	archived: boolean,
+	coordinator: boolean,
+	/**  Drawn on its parent's rail. */
+	nested: boolean,
+	/**  The child rows listed under it, folded or not. */
+	children: number,
+};
+
+/**  A row: its project and age, its title, then what the agent does or its status. */
+export type Row_Serialize = {
+	id: string,
+	title: string,
+	cwd: string,
+	project: string,
+	project_label: string,
+	monogram: string | null,
+	/**  `now`, `5m`, `3h`, `2d`. */
+	ago: string,
+	status: Status,
+	state: string,
+	agent: string,
+	section: Section,
+	archived: boolean,
+	coordinator: boolean,
+	/**  Drawn on its parent's rail. */
+	nested: boolean,
+	/**  The child rows listed under it, folded or not. */
+	children: number,
+};
+
+/**  The sidebar section a session was put in; Working is not stored, it follows the status. */
+export type Section = "active" | "pinned" | "settled" | "snoozed";
+
 /**  What a tab shows of a session: its title in the tab, its folder and branch in the pane's subtitle. */
 export type SessionInfo = SessionInfo_Serialize | SessionInfo_Deserialize;
 
@@ -384,6 +516,11 @@ export type SessionInfo_Serialize = {
 	folder: string,
 	branch: string | null,
 };
+
+/**  One glyph each in the sidebar. The order is the attention order: what needs the user sorts first. */
+export type Status = "needs_you" | "failed" | "done" | "working" | 
+/**  Sleeping on its pull request: a watch wakes it. */
+"waiting" | "starting" | "idle" | "asleep";
 
 export type Tab = { kind: "chat" } | { kind: "diff" } | { kind: "files" } | { kind: "overview" } | { kind: "terminal"; terminal: string } | 
 /**  Another session beside the chat, with its own transcript and composer. */
@@ -421,3 +558,42 @@ export type Update_Serialize = {
 };
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
+
+/**  How the page asks for the list: its toggles, chips, search and folds. */
+export type View = View_Serialize | View_Deserialize;
+
+/**  How the page asks for the list: its toggles, chips, search and folds. */
+export type View_Deserialize = {
+	/**  Grouped by project, else sorted by attention into sections. */
+	by_project?: boolean,
+	show_archived?: boolean,
+	show_hidden?: boolean,
+	/**  A status chip's label, such as "Needs you". */
+	status?: string | null,
+	/**  The agent's program name, such as `codex`. */
+	agent?: string | null,
+	project?: string | null,
+	query?: string,
+	/**  Group titles and parent session ids whose rows are folded away. */
+	folded?: string[],
+	/**  Coordinators whose whole crew is listed; the others list only the crew rows that need the user. */
+	crew_shown?: string[],
+};
+
+/**  How the page asks for the list: its toggles, chips, search and folds. */
+export type View_Serialize = {
+	/**  Grouped by project, else sorted by attention into sections. */
+	by_project: boolean,
+	show_archived: boolean,
+	show_hidden: boolean,
+	/**  A status chip's label, such as "Needs you". */
+	status: string | null,
+	/**  The agent's program name, such as `codex`. */
+	agent: string | null,
+	project: string | null,
+	query: string,
+	/**  Group titles and parent session ids whose rows are folded away. */
+	folded: string[],
+	/**  Coordinators whose whole crew is listed; the others list only the crew rows that need the user. */
+	crew_shown: string[],
+};

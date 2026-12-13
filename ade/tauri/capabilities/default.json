@@ -28,6 +28,13 @@
     "allow-sessions",
     "allow-pop-out",
     "allow-working",
-    "allow-quit"
+    "allow-quit",
+    "allow-sidebar",
+    "allow-file-sessions",
+    "allow-restore-sessions",
+    "allow-set-unread",
+    "allow-drop-session",
+    "allow-set-project",
+    "allow-session-card"
   ]
 }

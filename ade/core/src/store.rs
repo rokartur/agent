@@ -284,6 +284,7 @@ impl SessionMeta {
 
 /// The sidebar section a session was put in; Working is not stored, it follows the status.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Section {
     #[default]

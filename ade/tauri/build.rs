@@ -25,6 +25,13 @@ fn main() {
         "pop_out",
         "working",
         "quit",
+        "sidebar",
+        "file_sessions",
+        "restore_sessions",
+        "set_unread",
+        "drop_session",
+        "set_project",
+        "session_card",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest)).expect("tauri-build");
 }

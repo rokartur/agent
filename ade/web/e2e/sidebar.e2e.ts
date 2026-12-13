@@ -1,0 +1,79 @@
+import { expect, newHome, readIndex, seedIndex, test } from "./app";
+
+const session = (id: string, updated: number, more: Record<string, unknown> = {}) => ({
+  id,
+  title: id.toUpperCase(),
+  cwd: process.cwd(),
+  updated,
+  command: [],
+  ...more,
+});
+
+/** Each session's last record in the index: its section and whether it is archived. */
+const filed = (home: string) => {
+  const last = new Map<string, [string, boolean]>();
+  for (const record of readIndex(home)) {
+    if (record.kind === undefined)
+      last.set(record.id as string, [String(record.section ?? "active"), !!record.archived]);
+  }
+  return Object.fromEntries(last);
+};
+
+test("three picked sessions archive with one action and one undo restores all three", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [
+    session("a", 4, { section: "pinned" }),
+    session("b", 3, { section: "settled" }),
+    session("c", 2),
+    session("d", 1),
+  ]);
+  const app = await launch(home);
+  const before = filed(home);
+  await app.page.getByRole("button", { name: "Group by project" }).click();
+  const row = (id: string) => app.page.locator(`[data-session="${id}"]`);
+  await expect(row("b")).toBeVisible();
+  await row("a").click({ modifiers: ["ControlOrMeta"] });
+  await row("c").click({ modifiers: ["Shift"] });
+  await expect(app.page.getByRole("toolbar", { name: "Selected sessions" })).toContainText("3 selected");
+  await app.page.getByTestId("archive-selected").click();
+  await expect
+    .poll(() => filed(home))
+    .toEqual({
+      a: ["pinned", true],
+      b: ["settled", true],
+      c: ["active", true],
+      d: ["active", false],
+    });
+  await expect(row("a")).toHaveCount(0);
+  await app.page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => filed(home)).toEqual(before);
+  await expect(row("a")).toBeVisible();
+  await app.quit();
+});
+
+test("a click on a row shows its session in the chat, and the chips filter the list", async ({ launch }) => {
+  const home = newHome();
+  const codex = ["/opt/bin/codex", "app-server"];
+  seedIndex(home, [
+    session("a", 1, { command: codex, unread: true }),
+    session("b", 2),
+    session("c", 3, { command: codex }),
+  ]);
+  const app = await launch(home);
+  const row = (id: string) => app.page.locator(`[data-session="${id}"]`);
+  await expect(app.page.getByTestId("chat")).toContainText("C");
+  await row("a").click();
+  await expect(app.page.getByTestId("chat")).toContainText("A");
+  await expect(row("a")).toHaveAttribute("aria-current", "true");
+  // A plain click on a row or a tab opens no context menu.
+  await app.page.locator('[data-tab="chat"]').click();
+  await expect(app.page.getByRole("menu")).toHaveCount(0);
+
+  await app.page.getByRole("button", { name: "Filters" }).click();
+  await app.page.getByRole("combobox", { name: "Agent" }).selectOption("codex");
+  await expect(app.page.locator("[data-session]")).toHaveCount(2);
+  await app.page.getByRole("combobox", { name: "Status" }).selectOption("Done");
+  await expect(app.page.locator("[data-session]")).toHaveCount(1);
+  await expect(row("a")).toBeVisible();
+  await app.quit();
+});

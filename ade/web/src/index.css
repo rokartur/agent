@@ -2,6 +2,7 @@
 @import "tailwindcss" source(none);
 @import "@rokartur/ui/styles.css";
 @import "@rokartur/ui/sources/context-menu.css";
+@import "@rokartur/ui/sources/hover-card.css";
 @source "./";
 
 @font-face {

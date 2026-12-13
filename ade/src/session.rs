@@ -84,49 +84,7 @@ pub struct Stopped;
 
 pub use crate::turn::Queued;
 
-/// One glyph each in the sidebar. The order is the attention order: what needs the user sorts first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Status {
-    NeedsYou,
-    Failed,
-    Done,
-    Working,
-    /// Sleeping on its pull request: a watch wakes it.
-    Waiting,
-    Starting,
-    Idle,
-    Asleep,
-}
-
-impl Status {
-    pub fn label(self) -> &'static str {
-        match self {
-            Status::NeedsYou => "Needs you",
-            Status::Failed => "Failed",
-            Status::Done => "Done",
-            Status::Working => "Working",
-            Status::Waiting => "Waiting",
-            Status::Starting => "Starting",
-            Status::Idle => "Idle",
-            Status::Asleep => "Asleep",
-        }
-    }
-
-    /// The status of a session that is not open: what its index record says.
-    pub fn of(meta: &SessionMeta) -> Status {
-        if meta.failed {
-            Status::Failed
-        } else if meta.unread {
-            Status::Done
-        } else if meta.wake.is_some() {
-            Status::Waiting
-        } else if meta.asleep {
-            Status::Asleep
-        } else {
-            Status::Idle
-        }
-    }
-}
+pub use ade_core::sidebar::Status;
 
 /// Why a session waits on the user. System notifications, the Dock badge, the bell and the attention pill all read it
 /// through `waiting`.

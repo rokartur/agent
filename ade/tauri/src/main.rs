@@ -2,6 +2,7 @@
 
 mod ipc;
 mod os;
+mod sidebar;
 mod term;
 mod window;
 
@@ -146,6 +147,7 @@ fn main() {
     };
     let app = tauri::Builder::default()
         .runtime(cef)
+        .manage(sidebar::Missing(ade_core::sidebar::missing(&store)))
         .manage(std::sync::Mutex::new(store))
         .plugin(tauri_plugin_notification::init())
         .manage(Launch { started: Instant::now(), bench })
@@ -176,7 +178,14 @@ fn main() {
             window::sessions,
             window::pop_out,
             window::working,
-            window::quit
+            window::quit,
+            sidebar::sidebar,
+            sidebar::file_sessions,
+            sidebar::restore_sessions,
+            sidebar::set_unread,
+            sidebar::drop_session,
+            sidebar::set_project,
+            sidebar::session_card
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

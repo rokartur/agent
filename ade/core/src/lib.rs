@@ -15,6 +15,7 @@ pub mod placement;
 pub mod policy;
 pub mod ports;
 pub mod review;
+pub mod sidebar;
 pub mod snap;
 pub mod sound;
 pub mod store;

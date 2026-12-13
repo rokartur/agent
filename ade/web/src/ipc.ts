@@ -1,6 +1,14 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  Card_Serialize as Card,
+  Filed,
+  Group_Serialize,
   LaunchInfo_Serialize as LaunchInfo,
+  Listing_Serialize as Listing,
+  Row_Serialize,
+  Section,
+  Status,
+  View_Deserialize as View,
   Layout_Serialize,
   Node,
   SessionInfo_Serialize,
@@ -11,7 +19,9 @@ import type {
 export type Update = Update_Serialize;
 export type Layout = Layout_Serialize;
 export type SessionInfo = SessionInfo_Serialize;
-export type { Node, Tab };
+export type SidebarGroup = Group_Serialize;
+export type Row = Row_Serialize;
+export type { Card, Filed, Listing, Node, Section, Status, Tab, View };
 
 // shortcut: argument names are typed here by hand; tauri-specta generates them once a Tauri 3 alpha ships
 // tauri-apps/tauri#15326.
@@ -80,3 +90,23 @@ export const popOut = (tab: Tab, title: string) => invoke("pop_out", { tab, titl
 export const working = () => invoke<boolean>("working");
 
 export const quit = () => invoke("quit");
+
+export const sidebar = (view: View) => invoke<Listing>("sidebar", { view });
+
+/** Files sessions into `section` (each keeps its own on null) and in or out of the archive; resolves with how they were. */
+export const fileSessions = (ids: string[], section: Section | null, archived: boolean) =>
+  invoke<Filed[]>("file_sessions", { ids, section, archived });
+
+export const restoreSessions = (filed: Filed[]) => invoke("restore_sessions", { filed });
+
+export const setUnread = (ids: string[], unread: boolean) => invoke("set_unread", { ids, unread });
+
+/** Puts `dragged` just above `target`, filed into `section` when the drop names one. */
+export const dropSession = (dragged: string, target: string, section: Section | null, byProject: boolean) =>
+  invoke("drop_session", { dragged, target, section, byProject });
+
+export const setProject = (path: string, change: { hidden?: boolean; pinned?: boolean }) =>
+  invoke("set_project", { path, hidden: change.hidden ?? null, pinned: change.pinned ?? null });
+
+/** The branch of `cwd` and the pull request open from it. */
+export const sessionCard = (cwd: string) => invoke<Card>("session_card", { cwd });

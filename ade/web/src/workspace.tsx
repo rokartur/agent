@@ -6,7 +6,8 @@ import { useEffect, useRef, useState } from "react";
 import { DockView, title } from "./dock";
 import { Icon } from "./icon";
 import { loadLayout, popOut, quit, saveLayout, sessions, working, type SessionInfo, type Tab } from "./ipc";
-import { fromSaved, removeTab, restoreTab, setDock, tabKey, toSaved, type Workspace } from "./layout";
+import { fromSaved, openLane, removeTab, restoreTab, setDock, tabKey, toSaved, type Workspace } from "./layout";
+import { Sidebar } from "./sidebar";
 import { TabContent } from "./tab-content";
 
 /** How long cmd-q is held to quit while a turn runs, as in the gpui ADE. */
@@ -18,6 +19,7 @@ export function WorkspacePage() {
   const saved = useQuery({ queryKey: ["layout"], queryFn: loadLayout, staleTime: Infinity });
   const list = useQuery({ queryKey: ["sessions"], queryFn: sessions });
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [current, setCurrent] = useState<string>();
   if (saved.data && !workspace) setWorkspace(fromSaved(saved.data));
 
   useSave(workspace);
@@ -28,7 +30,7 @@ export function WorkspacePage() {
   const holding = useQuitHold();
 
   if (!workspace) return null;
-  const chat = list.data?.[0];
+  const chat = list.data?.find((session) => session.id === current) ?? list.data?.[0];
   const place = (tab: Tab): SessionInfo | undefined =>
     tab.kind === "lane"
       ? list.data?.find((session) => session.id === tab.session)
@@ -43,16 +45,23 @@ export function WorkspacePage() {
         workspace={workspace}
         toggle={(region) => setWorkspace(setDock(workspace, region, { open: !workspace[region]?.open }))}
       />
-      <DockView
-        workspace={workspace}
-        change={setWorkspace}
-        place={place}
-        popOut={(tab) => {
-          setWorkspace(removeTab(workspace, tabKey(tab)));
-          void popOut(tab, tab.kind === "lane" ? (place(tab)?.title ?? "Lane") : title(tab));
-        }}
-        content={(tab) => <TabContent tab={tab} session={place(tab)} />}
-      />
+      <div className="flex min-h-0 flex-1">
+        <Sidebar
+          current={chat?.id}
+          open={setCurrent}
+          openInLane={(session) => setWorkspace(openLane(workspace, session))}
+        />
+        <DockView
+          workspace={workspace}
+          change={setWorkspace}
+          place={place}
+          popOut={(tab) => {
+            setWorkspace(removeTab(workspace, tabKey(tab)));
+            void popOut(tab, tab.kind === "lane" ? (place(tab)?.title ?? "Lane") : title(tab));
+          }}
+          content={(tab) => <TabContent tab={tab} session={place(tab)} />}
+        />
+      </div>
       {holding !== null && <QuitOverlay started={holding} />}
     </main>
   );
