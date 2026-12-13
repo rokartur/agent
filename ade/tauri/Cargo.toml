@@ -14,6 +14,7 @@ tauri-build = { version = "=3.0.0-alpha.4", features = [] }
 [dependencies]
 ade-core = { path = "../core", features = ["specta"] }
 async-channel = "2"
+open = "5"
 portable-pty = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

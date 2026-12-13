@@ -517,6 +517,25 @@ export type SessionInfo_Serialize = {
 	branch: string | null,
 };
 
+/**  One line of a session log. */
+export type SessionRecord = SessionRecord_Serialize | SessionRecord_Deserialize;
+
+/**  One line of a session log. */
+export type SessionRecord_Deserialize = {
+	seq?: number,
+	/**  Milliseconds since the Unix epoch. */
+	at?: number,
+	event: Event_Deserialize,
+};
+
+/**  One line of a session log. */
+export type SessionRecord_Serialize = {
+	seq: number,
+	/**  Milliseconds since the Unix epoch. */
+	at: number,
+	event: Event_Serialize,
+};
+
 /**  One glyph each in the sidebar. The order is the attention order: what needs the user sorts first. */
 export type Status = "needs_you" | "failed" | "done" | "working" | 
 /**  Sleeping on its pull request: a watch wakes it. */

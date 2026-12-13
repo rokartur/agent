@@ -3,6 +3,8 @@
 @import "@rokartur/ui/styles.css";
 @import "@rokartur/ui/sources/context-menu.css";
 @import "@rokartur/ui/sources/hover-card.css";
+@import "@rokartur/ui/sources/markdown.css";
+@import "@rokartur/ui/sources/text-shimmer.css";
 @source "./";
 
 @font-face {
@@ -14,13 +16,13 @@
 
 @theme {
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
-}
-
   /* @rokartur/ui resets Tailwind's radius scale (--radius-*: initial) and its components use none of these names. */
   --radius-sm: 0.25rem;
   --radius-md: 0.375rem;
   --radius-lg: 0.5rem;
   --radius-xl: 0.75rem;
+}
+
 /* The OS accent tints the text selection, as in the gpui ADE (assets/theme.json, ACCENT at 0x5c alpha); theme.ts sets
    --system-accent. */
 :root {

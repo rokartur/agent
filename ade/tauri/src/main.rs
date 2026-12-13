@@ -4,6 +4,7 @@ mod ipc;
 mod os;
 mod sidebar;
 mod term;
+mod thread;
 mod window;
 
 use std::path::Path;
@@ -185,7 +186,9 @@ fn main() {
             sidebar::set_unread,
             sidebar::drop_session,
             sidebar::set_project,
-            sidebar::session_card
+            sidebar::session_card,
+            thread::session_records,
+            thread::open_link
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

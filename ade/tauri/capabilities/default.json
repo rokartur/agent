@@ -35,6 +35,8 @@
     "allow-set-unread",
     "allow-drop-session",
     "allow-set-project",
-    "allow-session-card"
+    "allow-session-card",
+    "allow-session-records",
+    "allow-open-link"
   ]
 }

@@ -1,0 +1,696 @@
+import { completeMarkdown, Markdown } from "@rokartur/ui/markdown";
+import { useSmoothText } from "@rokartur/ui/streaming";
+import { TextShimmer } from "@rokartur/ui/text-shimmer";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { cn } from "cn";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { IconName } from "../icons";
+import { Icon } from "./icon";
+import type { Tokens } from "./ipc";
+import { diffLines, mentions, promptComments, type Call, type Mention, type Row, type TurnEnd } from "./thread";
+
+const FOLD_AFTER = 12;
+const FOLDED_LINES = 8;
+const OUTPUT_TAIL = 40;
+/** From the end, within which the list keeps following new output. */
+const FOLLOW_SLACK = 32;
+
+type Props = {
+  rows: Row[];
+  /** The session is streaming: its last text row reveals at a steady pace. */
+  live: boolean;
+  onLink: (url: string) => void;
+};
+
+/** A session's transcript: a virtualized list that follows new output while it is scrolled to the end. */
+export function ThreadView({ rows, live, onLink }: Props) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const list = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scroller.current,
+    estimateSize: () => 64,
+    getItemKey: (ix) => rows[ix].id,
+    overscan: 6,
+    paddingStart: 16,
+  });
+  const toggle = useCallback(
+    (key: string) =>
+      setOpen((open) => {
+        const next = new Set(open);
+        if (!next.delete(key)) next.add(key);
+        return next;
+      }),
+    [],
+  );
+  const streamed = live ? findLastText(rows) : -1;
+
+  // At the next frame, not in the commit: a read of scrollHeight after each commit forced a layout per view per
+  // commit, 11% of the main thread with 8 sessions streaming. In one frame's callbacks only the first read lays out.
+  const pinning = useRef(0);
+  useLayoutEffect(() => {
+    if (!following.current || pinning.current) return;
+    pinning.current = requestAnimationFrame(() => {
+      pinning.current = 0;
+      const element = scroller.current;
+      if (element && following.current) element.scrollTop = element.scrollHeight;
+    });
+  });
+  useEffect(() => () => cancelAnimationFrame(pinning.current), []);
+
+  // Links stay in the app's window: the page hands each one to `onLink`.
+  const click = (event: React.MouseEvent) => {
+    const link = (event.target as HTMLElement).closest("a[href]");
+    if (!link) return;
+    event.preventDefault();
+    onLink(link.getAttribute("href")!);
+  };
+
+  return (
+    <div
+      ref={scroller}
+      role="log"
+      aria-label="Thread"
+      aria-busy={live}
+      className="h-full overflow-y-auto"
+      onScroll={(event) => {
+        const element = event.currentTarget;
+        following.current = element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_SLACK;
+      }}
+      onClick={click}
+      onAuxClick={click}
+    >
+      <div className="relative w-full" style={{ height: list.getTotalSize() }}>
+        {list.getVirtualItems().map((item) => {
+          const row = rows[item.index];
+          return (
+            <div
+              key={item.key}
+              data-index={item.index}
+              data-row={row.kind}
+              ref={list.measureElement}
+              className="absolute top-0 left-0 flex w-full justify-center"
+              style={{ transform: `translateY(${item.start}px)` }}
+            >
+              <div className="w-full max-w-[760px] px-6 pb-6">
+                <RowView
+                  row={row}
+                  streaming={item.index === streamed}
+                  openKeys={keysOf(open, row.id)}
+                  toggle={toggle}
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function findLastText(rows: Row[]) {
+  for (let ix = rows.length - 1; ix >= 0; ix--) if (rows[ix].kind === "text") return ix;
+  return -1;
+}
+
+/** The open parts of row `id` as one string, so a row whose parts did not change skips its render. */
+function keysOf(open: ReadonlySet<string>, id: number) {
+  const keys: string[] = [];
+  for (const key of open) if (key === String(id) || key.startsWith(`${id}:`)) keys.push(key);
+  return keys.sort().join(" ");
+}
+
+type RowProps = { row: Row; streaming: boolean; openKeys: string; toggle: (key: string) => void };
+
+const RowView = memo(function RowView({ row, streaming, openKeys, toggle }: RowProps) {
+  const isOpen = (part?: number) =>
+    openKeys.split(" ").includes(part === undefined ? `${row.id}` : `${row.id}:${part}`);
+  const flip = (part?: number) => toggle(part === undefined ? `${row.id}` : `${row.id}:${part}`);
+  switch (row.kind) {
+    case "user":
+      return <UserRow text={row.text} attachments={row.attachments} open={isOpen()} onFold={() => flip()} />;
+    case "text":
+      return <TextRow text={row.text} streaming={streaming} />;
+    case "thought":
+      return (
+        <div>
+          <Disclosure open={isOpen()} label="Thinking" onClick={() => flip()} />
+          {isOpen() && <p className="ps-5 text-[13px] whitespace-pre-wrap text-secondary">{row.text}</p>}
+        </div>
+      );
+    case "image":
+      return <ImageRow src={`data:${row.mime};base64,${row.data}`} />;
+    case "tools":
+      return <ToolsRow calls={row.calls} isOpen={isOpen} flip={flip} />;
+    case "html":
+      // Opaque origin: an agent's frame runs no script against the app.
+      return (
+        <iframe title="Agent frame" sandbox="" srcDoc={row.html} className="h-[360px] w-full rounded-lg border-0" />
+      );
+    case "report":
+      return (
+        <Card>
+          <CardHead icon="bot">Report from {row.title}</CardHead>
+          <Markdown text={row.text} smooth={false} />
+        </Card>
+      );
+    case "trigger": {
+      const [icon, lead]: [IconName, string] =
+        row.trigger === "schedule"
+          ? ["calendar", "Started by a schedule"]
+          : row.context
+            ? ["inbox", `Kept for the next prompt (${row.trigger})`]
+            : ["bell", `Woke on ${row.trigger}`];
+      return (
+        <div className="flex items-center gap-2 text-[13px] text-secondary">
+          <Icon name={icon} />
+          <span className="shrink-0 font-medium">{lead}</span>
+          <span className="min-w-0 truncate">{row.text}</span>
+        </div>
+      );
+    }
+    case "link_request": {
+      const noun = row.link === "pr" ? "pull request" : "issue";
+      return (
+        <Card>
+          <div className="flex items-center gap-2 text-[13px]">
+            <Icon name="github" className="text-secondary" />
+            <span className="min-w-0 flex-1">
+              The agent asks to link {noun} #{row.number} to this session
+            </span>
+            <span className="text-secondary">
+              {row.answer === null ? "not answered" : row.answer ? "Linked" : "Dismissed"}
+            </span>
+          </div>
+        </Card>
+      );
+    }
+    case "gate":
+      return (
+        <Card>
+          <CardHead icon="triangle-alert" iconClass="text-warning">
+            Needs your decision: answer in the composer
+          </CardHead>
+          <Markdown text={row.text} smooth={false} />
+        </Card>
+      );
+    case "subagent": {
+      const status = row.call.status === "failed" ? "failed" : row.call.status === "completed" ? "done" : "running";
+      const steps = row.steps.length === 1 ? "1 step" : `${row.steps.length} steps`;
+      const report = row.steps.map(message).findLast((text) => text !== null);
+      return (
+        <Card>
+          <CardHead icon="bot">{row.call.title}</CardHead>
+          <p className={cn("text-xs", status === "failed" ? "text-danger" : "text-secondary")}>
+            Subagent, {steps}, {status}
+          </p>
+          {report && <p className="text-[13px] text-secondary">{report}</p>}
+        </Card>
+      );
+    }
+    case "plan":
+      return (
+        <Card>
+          <p className="text-[13px] font-medium">Tasks</p>
+          {row.entries.map((entry, ix) => (
+            <div key={ix} className="flex items-center gap-2 text-[13px]">
+              <Icon
+                name={
+                  entry.status === "completed"
+                    ? "circle-check"
+                    : entry.status === "in_progress"
+                      ? "loader-circle"
+                      : "square"
+                }
+                className={
+                  entry.status === "completed" ? "text-success" : entry.status === "in_progress" ? "" : "text-secondary"
+                }
+              />
+              <span className={cn(entry.status === "completed" && "text-secondary line-through")}>{entry.content}</span>
+            </div>
+          ))}
+        </Card>
+      );
+    case "permission":
+      return (
+        <Card>
+          <CardHead icon="triangle-alert" iconClass="text-warning">
+            {row.title}
+          </CardHead>
+          <ToolPreview tool={row.tool} />
+          <p className="text-xs text-secondary">{row.answer ?? "not answered"}</p>
+        </Card>
+      );
+    case "question":
+      return (
+        <Card>
+          <Markdown text={row.message} smooth={false} />
+          <p className="text-xs text-secondary">{row.answer ?? "not answered"}</p>
+        </Card>
+      );
+    case "divider":
+      return (
+        <div role="separator" className="flex items-center gap-3 text-xs text-secondary">
+          <span className="h-px flex-1 bg-border" />
+          {row.text}
+          <span className="h-px flex-1 bg-border" />
+        </div>
+      );
+    case "note":
+      return <p className="text-[13px] text-secondary">{row.text}</p>;
+    case "banner":
+      return (
+        <div
+          role="alert"
+          className={cn(
+            "rounded-lg border px-3 py-2 text-[13px]",
+            row.rateLimit ? "border-warning/40 bg-warning/10" : "border-danger/40 bg-danger/10",
+          )}
+        >
+          {row.rateLimit && <p className="font-medium">Rate limited</p>}
+          <p>{row.text}</p>
+        </div>
+      );
+    case "footer":
+      return <FooterRow started={row.started} ended={row.ended} compacted={row.compacted} />;
+  }
+});
+
+function UserRow({
+  text,
+  attachments,
+  open,
+  onFold,
+}: {
+  text: string;
+  attachments: string[];
+  open: boolean;
+  onFold: () => void;
+}) {
+  const lines = text.split("\n");
+  const long = lines.length > FOLD_AFTER;
+  const comments = promptComments(text);
+  const chips = mentions(text);
+  return (
+    <div className="flex flex-col items-end gap-1">
+      {/* @rokartur/ui's chat bubble: the foreground mixed 9% into the surface, as in the gpui ADE. */}
+      <div className="max-w-[85%] rounded-xl bg-[color-mix(in_oklab,var(--color-foreground)_9%,var(--color-background))] px-3 py-[7px] text-sm/[1.5]">
+        {comments ? (
+          <div className="flex flex-col gap-2">
+            <p className="text-xs text-secondary">Review comments</p>
+            {comments.map(([anchor, comment], ix) => (
+              <div key={ix}>
+                <p className="font-mono text-xs text-secondary">{anchor}</p>
+                <p className="whitespace-pre-wrap">{comment}</p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <>
+            <p className="whitespace-pre-wrap">{long && !open ? lines.slice(0, FOLDED_LINES).join("\n") : text}</p>
+            {long && (
+              <button type="button" onClick={onFold} className="pt-1 text-xs text-secondary">
+                {open ? "Show less" : "Show more"}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      {(chips.length > 0 || attachments.length > 0) && (
+        <div className="flex flex-wrap justify-end gap-1">
+          {chips.map((mention) => (
+            <MentionChip key={`${mention.kind}:${mention.value}`} mention={mention} />
+          ))}
+          {attachments.map((path) => (
+            <Chip key={path} icon="file" label={path.split(/[\\/]/).pop()!} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MentionChip({ mention }: { mention: Mention }) {
+  if (mention.kind === "file") return <Chip icon="file" label={mention.value} />;
+  if (mention.kind === "skill") return <Chip icon="book-open" label={mention.value} />;
+  return (
+    <a href={`ade://session/${mention.value}`}>
+      <Chip icon="inbox" label="Session" />
+    </a>
+  );
+}
+
+function Chip({ icon, label }: { icon: IconName; label: string }) {
+  return (
+    <span className="inline-flex h-7 items-center gap-1 rounded-full border border-border px-2 text-xs text-secondary">
+      <Icon name={icon} />
+      {label}
+    </span>
+  );
+}
+
+/** Mechanic 3: text streams into its last block; every finished block renders once. Mechanic 2: the reveal is paced. */
+function TextRow({ text, streaming }: { text: string; streaming: boolean }) {
+  const paced = useSmoothText(text, { streaming });
+  const busy = streaming || paced.animating;
+  const { finished, tail } = useMemo(() => finishedBlocks(paced.text), [paced.text]);
+  return (
+    <div className="flex flex-col gap-3 text-sm/[1.6]">
+      {finished.map(([key, block]) => (
+        <Block key={key} text={block} />
+      ))}
+      {/* The kit's own streaming mode fades in each word and pulses a caret: with 8 sessions streaming that alone
+          missed the frame budget (--bench-streams p95 33 ms), so the open block only has its syntax closed. */}
+      <Markdown text={busy ? completeMarkdown(tail) : tail} smooth={false} />
+    </div>
+  );
+}
+
+/** Finished blocks gather in groups of 8, one Markdown each: in --bench-streams 8 replies of 100 short blocks held 800
+ * Markdown views, and groups cut peak RSS from 925 to 898 MB. A block renders alone, then once in its group. */
+const GROUP = 8;
+
+/** The finished blocks of `text`, whole groups first, each with its key, and the block still streaming. */
+export function finishedBlocks(text: string) {
+  const blocks = splitBlocks(text);
+  const tail = blocks.pop() ?? "";
+  const whole = blocks.length - (blocks.length % GROUP);
+  const finished: [string, string][] = [];
+  for (let at = 0; at < whole; at += GROUP) finished.push([`group ${at}`, blocks.slice(at, at + GROUP).join("\n\n")]);
+  for (let at = whole; at < blocks.length; at++) finished.push([`block ${at}`, blocks[at]]);
+  return { finished, tail };
+}
+
+const Block = memo(function Block({ text }: { text: string }) {
+  return <Markdown text={text} smooth={false} />;
+});
+
+/** Markdown split at blank lines outside code fences. A blank line inside a list, or before an indented line, keeps
+ * the blocks around it together, so a loose list stays one list. */
+export function splitBlocks(text: string) {
+  const blocks: string[] = [];
+  const lines = text.split("\n");
+  let current: string[] = [];
+  let fence: string | null = null;
+  for (let ix = 0; ix < lines.length; ix++) {
+    const line = lines[ix];
+    const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (marker && (fence === null || (marker[0] === fence[0] && marker.length >= fence.length)))
+      fence = fence === null ? marker : null;
+    const next = lines[ix + 1];
+    const splits =
+      fence === null &&
+      line.trim() === "" &&
+      current.length > 0 &&
+      next !== undefined &&
+      next.trim() !== "" &&
+      !/^\s/.test(next) &&
+      !(isListItem(current[0]) && isListItem(next));
+    if (splits) {
+      blocks.push(current.join("\n"));
+      current = [];
+    } else current.push(line);
+  }
+  blocks.push(current.join("\n"));
+  return blocks;
+}
+
+function isListItem(line: string) {
+  return /^\s*([-*+]|\d+[.)])\s/.test(line);
+}
+
+function ImageRow({ src }: { src: string }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  return (
+    <>
+      <button type="button" aria-label="Open image" onClick={() => dialog.current?.showModal()}>
+        <img src={src} alt="" className="max-h-[360px] max-w-[480px] rounded-md" />
+      </button>
+      {/* The lightbox: a click anywhere or Escape closes it. */}
+      <dialog
+        ref={dialog}
+        aria-label="Image"
+        onClick={() => dialog.current?.close()}
+        className="m-auto max-h-full max-w-full bg-transparent backdrop:bg-black/80"
+      >
+        <img src={src} alt="" className="max-h-[90vh] max-w-[90vw] object-contain" />
+      </dialog>
+    </>
+  );
+}
+
+function ToolsRow({
+  calls,
+  isOpen,
+  flip,
+}: {
+  calls: Call[];
+  isOpen: (part?: number) => boolean;
+  flip: (part?: number) => void;
+}) {
+  const failed = calls.filter((call) => call.status === "failed").length;
+  const running = calls.some(isRunning);
+  const last = calls[calls.length - 1];
+  const count = calls.length === 1 ? "1 tool call" : `${calls.length} tool calls`;
+  const summary = failed > 0 ? `${count}, ${failed} failed: ${last.title}` : `${count}: ${last.title}`;
+  return (
+    <div className="flex flex-col gap-1">
+      <Disclosure
+        open={isOpen()}
+        icon={kindIcon(last.kind)}
+        label={summary}
+        running={running}
+        className={failed > 0 ? "text-danger" : "text-secondary"}
+        onClick={() => flip()}
+      />
+      {isOpen() &&
+        calls.map((call, ix) => (
+          <div key={call.id} className="flex flex-col gap-1">
+            <Disclosure
+              open={isOpen(ix)}
+              icon={kindIcon(call.kind)}
+              label={call.title}
+              running={isRunning(call)}
+              className={cn(
+                "ps-5",
+                call.status === "failed" ? "text-danger" : call.status === "completed" ? "" : "text-secondary",
+              )}
+              onClick={() => flip(ix)}
+            />
+            {isOpen(ix) && <CallDetail call={call} />}
+          </div>
+        ))}
+    </div>
+  );
+}
+
+function isRunning(call: Call) {
+  return call.status === "pending" || call.status === "in_progress";
+}
+
+function kindIcon(kind: string): IconName {
+  const icons: { [kind: string]: IconName } = {
+    read: "file-text",
+    edit: "replace",
+    delete: "delete",
+    move: "arrow-right",
+    search: "search",
+    execute: "square-terminal",
+    fetch: "globe",
+    think: "bot",
+  };
+  return icons[kind] ?? "settings-2";
+}
+
+function Disclosure({
+  open,
+  label,
+  icon,
+  running = false,
+  className = "text-secondary",
+  onClick,
+}: {
+  open: boolean;
+  label: string;
+  icon?: IconName;
+  running?: boolean;
+  className?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={onClick}
+      className={cn("flex w-full min-w-0 items-center gap-1.5 text-start text-[13px]", className)}
+    >
+      <Icon name="chevron-right" className={cn("transition-transform", open && "rotate-90")} />
+      {icon && <Icon name={icon} />}
+      <span className="min-w-0 truncate">{running ? <TextShimmer active>{label}</TextShimmer> : label}</span>
+    </button>
+  );
+}
+
+/** A call's command or input, its diffs, the last lines of its output and its exit code. */
+function CallDetail({ call }: { call: Call }) {
+  const output = call.content
+    .map((item) => {
+      const block = item as { type?: string; content?: { text?: string } };
+      return block.type === "content" ? (block.content?.text ?? "") : "";
+    })
+    .join("");
+  const lines = output.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  const tail = lines.slice(-OUTPUT_TAIL).join("\n");
+  const result = (call.output ?? {}) as { exit_code?: unknown; exitCode?: unknown };
+  const exit = result.exit_code ?? result.exitCode;
+  const command = (call.input as { command?: unknown } | null)?.command;
+  const input =
+    typeof command === "string"
+      ? `$ ${command}`
+      : call.kind === "edit" || call.input === null
+        ? null
+        : JSON.stringify(call.input, null, 2);
+  return (
+    <div className="flex flex-col gap-1 ps-8">
+      {input && <Code>{input}</Code>}
+      {call.content.filter(isDiff).map((diff, ix) => (
+        <DiffPreview key={ix} diff={diff} />
+      ))}
+      {tail && <Code>{lines.length > OUTPUT_TAIL ? `…\n${tail}` : tail}</Code>}
+      {typeof exit === "number" && <p className="text-xs text-secondary">exit code {exit}</p>}
+    </div>
+  );
+}
+
+type Diff = { type: "diff"; path?: string; oldText?: string | null; newText?: string };
+
+function isDiff(item: unknown): item is Diff {
+  return (item as { type?: string }).type === "diff";
+}
+
+/** What a permission request is about: the command it runs or the diffs it makes. */
+function ToolPreview({ tool }: { tool: unknown }) {
+  const { content, rawInput } = (tool ?? {}) as { content?: unknown[]; rawInput?: { command?: unknown } };
+  const command = rawInput?.command;
+  return (
+    <>
+      {typeof command === "string" && <Code>{`$ ${command}`}</Code>}
+      {(content ?? []).filter(isDiff).map((diff, ix) => (
+        <DiffPreview key={ix} diff={diff} />
+      ))}
+    </>
+  );
+}
+
+function DiffPreview({ diff }: { diff: Diff }) {
+  return (
+    <div className="overflow-hidden rounded-md bg-surface-muted font-mono text-xs">
+      <p className="truncate px-2 py-1 text-secondary">{diff.path}</p>
+      {diffLines(diff.oldText ?? "", diff.newText ?? "").map(([mark, line], ix) => (
+        <p
+          key={ix}
+          className={cn(
+            "px-2 whitespace-pre",
+            mark === "-" ? "bg-danger/15 text-danger" : mark === "+" ? "bg-success/15 text-success" : "text-secondary",
+          )}
+        >
+          {mark} {line}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function Code({ children }: { children: string }) {
+  return (
+    <pre className="overflow-x-auto rounded-md bg-surface-muted p-2 font-mono text-xs whitespace-pre-wrap">
+      {children}
+    </pre>
+  );
+}
+
+function Card({ children }: { children: ReactNode }) {
+  return <div className="flex flex-col gap-2 rounded-xl border border-border bg-surface p-3">{children}</div>;
+}
+
+function CardHead({
+  icon,
+  iconClass = "text-secondary",
+  children,
+}: {
+  icon: IconName;
+  iconClass?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-2 text-[13px]">
+      <Icon name={icon} className={iconClass} />
+      <span className="min-w-0 flex-1 truncate font-medium">{children}</span>
+    </div>
+  );
+}
+
+/** What a subagent handed back in a step: the `message` of Claude Code's SubagentHandback. */
+function message(step: Call) {
+  const text = (step.input as { message?: unknown } | null)?.message;
+  return typeof text === "string" ? text : null;
+}
+
+/** The turn's last row while it runs, the time so far; once it ends, its first row: how long it took, how it ended,
+ * its tokens and its cost. */
+function FooterRow({ started, ended, compacted }: { started: number; ended: TurnEnd | null; compacted: boolean }) {
+  const now = useSecond(ended === null);
+  if (ended === null)
+    return (
+      <p className="text-xs text-secondary">
+        <TextShimmer active>{`Working ${seconds(now - started)}`}</TextShimmer>
+      </p>
+    );
+  const took = seconds(ended.at - started);
+  const label =
+    ended.reason === "end_turn"
+      ? `Worked for ${took}`
+      : ended.reason === "cancelled"
+        ? `Cancelled after ${took}`
+        : ended.reason === "aborted"
+          ? "Interrupted: the app closed during this turn"
+          : `Ended (${ended.reason.replaceAll("_", " ")}) after ${took}`;
+  return (
+    <div className="flex gap-2 border-b border-border pb-2 text-[13px] text-secondary">
+      <span className="flex-1">{label}</span>
+      {ended.tokens && <span>{`${count(read(ended.tokens))} in, ${count(ended.tokens.output)} out`}</span>}
+      {ended.cost !== null && ended.cost >= 0.0005 && <span>${ended.cost.toFixed(3)}</span>}
+      {compacted && <span>compacted</span>}
+    </div>
+  );
+}
+
+/** Mechanic 9: the clock ticks only while a running footer is on screen. */
+function useSecond(running: boolean) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+  return now;
+}
+
+function seconds(ms: number) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  return total < 60 ? `${total} s` : `${Math.floor(total / 60)} min ${total % 60} s`;
+}
+
+/** Token counts as 950, 14k, 1.2M. */
+function count(tokens: number) {
+  if (tokens < 1000) return String(tokens);
+  if (tokens < 999_500) return `${Math.round(tokens / 1000)}k`;
+  return `${(tokens / 1e6).toFixed(1)}M`;
+}
+
+/** Every token the model read: new input, cache reads and cache writes, which `total` counts and `input` does not. */
+function read(tokens: Tokens) {
+  return Math.max(tokens.total - tokens.output, tokens.input + tokens.cached);
+}

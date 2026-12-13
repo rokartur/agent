@@ -1,6 +1,12 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   Card_Serialize as Card,
+  ConfigOption_Serialize as ConfigOption,
+  Event_Serialize as Event,
+  PermissionOption_Serialize as PermissionOption,
+  PlanEntry_Serialize as PlanEntry,
+  SessionRecord_Serialize as SessionRecord,
+  Tokens_Serialize as Tokens,
   Filed,
   Group_Serialize,
   LaunchInfo_Serialize as LaunchInfo,
@@ -21,7 +27,22 @@ export type Layout = Layout_Serialize;
 export type SessionInfo = SessionInfo_Serialize;
 export type SidebarGroup = Group_Serialize;
 export type Row = Row_Serialize;
-export type { Card, Filed, Listing, Node, Section, Status, Tab, View };
+export type {
+  Card,
+  ConfigOption,
+  Event,
+  Filed,
+  Listing,
+  Node,
+  PermissionOption,
+  PlanEntry,
+  Section,
+  SessionRecord,
+  Status,
+  Tab,
+  Tokens,
+  View,
+};
 
 // shortcut: argument names are typed here by hand; tauri-specta generates them once a Tauri 3 alpha ships
 // tauri-apps/tauri#15326.
@@ -57,6 +78,12 @@ export const answer = (session: number, request: unknown, answer: unknown) =>
   invoke("answer", { session, request, answer });
 
 export const closeSession = (session: number) => invoke("close_session", { session });
+
+/** A stored session's records, without those a rewind retired. */
+export const sessionRecords = (id: string) => invoke<SessionRecord[]>("session_records", { id });
+
+/** Opens a link from session `id`'s thread in the browser, a document's app or its folder. */
+export const openLink = (id: string, url: string) => invoke("open_link", { id, url });
 
 /** Starts `command` in a PTY as terminal `id`; its output arrives as raw bytes, at most one message per frame. */
 export function openTerminal(

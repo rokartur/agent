@@ -61,9 +61,9 @@ test("a click on a row shows its session in the chat, and the chips filter the l
   ]);
   const app = await launch(home);
   const row = (id: string) => app.page.locator(`[data-session="${id}"]`);
-  await expect(app.page.getByTestId("chat")).toContainText("C");
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "c");
   await row("a").click();
-  await expect(app.page.getByTestId("chat")).toContainText("A");
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
   await expect(row("a")).toHaveAttribute("aria-current", "true");
   // A plain click on a row or a tab opens no context menu.
   await app.page.locator('[data-tab="chat"]').click();

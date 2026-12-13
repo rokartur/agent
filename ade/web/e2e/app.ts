@@ -106,7 +106,15 @@ export async function show(app: Page, route: string) {
 
 /** Writes `records` as the index of the store under `home`, framed as `ade-core`'s log: length, CRC-32, JSON. */
 export function seedIndex(home: string, records: unknown[]) {
-  const dir = join(home, ".agents", "app");
+  writeLog(join(home, ".agents", "app"), "index.log", records);
+}
+
+/** Writes `records` as the log of session `id` in the store under `home`. */
+export function seedSession(home: string, id: string, records: unknown[]) {
+  writeLog(join(home, ".agents", "app", "sessions"), `${id}.log`, records);
+}
+
+function writeLog(dir: string, name: string, records: unknown[]) {
   mkdirSync(dir, { recursive: true });
   const frames = records.map((record) => {
     const payload = Buffer.from(JSON.stringify(record));
@@ -115,7 +123,7 @@ export function seedIndex(home: string, records: unknown[]) {
     head.writeUInt32LE(crc32(payload), 4);
     return Buffer.concat([head, payload]);
   });
-  writeFileSync(join(dir, "index.log"), Buffer.concat(frames));
+  writeFileSync(join(dir, name), Buffer.concat(frames));
 }
 
 /** The records of the index under `home`. */

@@ -232,6 +232,7 @@ version = "0.1.125"
 dependencies = [
  "ade-core",
  "async-channel",
+ "open",
  "portable-pty",
  "serde",
  "serde_json",

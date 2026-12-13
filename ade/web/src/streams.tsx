@@ -1,22 +1,34 @@
 import { useQuery } from "@tanstack/react-query";
-import { memo, useState } from "react";
+import { useState } from "react";
 import { closeSession, finishBench, launchInfo, mark, sendPrompt, startSession, subscribe, type Update } from "./ipc";
+import { applyRecords, emptyThread, type Thread } from "./thread";
+import { ThreadView } from "./thread-view";
 
 const SESSIONS = 8;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export type Session = { done: string[]; draft: string; chunks: number };
+/** `live` until the session's turn answers: its last text row reveals at a steady pace. */
+export type Session = { thread: Thread; chunks: number; live: boolean };
 
-/** Each session's text after `updates`: a paragraph ends at a blank line and never changes again. */
-export function applyUpdates(sessions: Record<number, Session>, updates: Update[]) {
-  const next = { ...sessions };
+/** Each session's thread after `updates`, and how many text chunks it took in. */
+export function applyUpdates(sessions: Record<number, Session>, updates: Update[], at = Date.now()) {
+  const bySession = new Map<number, Update["event"][]>();
   for (const { session, event } of updates) {
-    if (event.type !== "agent_text") continue;
-    const current = next[session] ?? { done: [], draft: "", chunks: 0 };
-    const draft = current.draft + event.text;
-    next[session] = draft.endsWith("\n\n")
-      ? { done: [...current.done, draft.trim()], draft: "", chunks: current.chunks + 1 }
-      : { done: current.done, draft, chunks: current.chunks + 1 };
+    const events = bySession.get(session) ?? [];
+    events.push(event);
+    bySession.set(session, events);
+  }
+  const next = { ...sessions };
+  for (const [session, events] of bySession) {
+    const current = next[session] ?? { thread: emptyThread, chunks: 0, live: true };
+    next[session] = {
+      ...current,
+      thread: applyRecords(
+        current.thread,
+        events.map((event) => ({ at, event })),
+      ),
+      chunks: current.chunks + events.filter((event) => event.type === "agent_text").length,
+    };
   }
   return next;
 }
@@ -25,11 +37,6 @@ export function percentile(values: number[], p: number) {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.floor((sorted.length * p) / 100))] ?? 0;
 }
-
-// A finished paragraph never renders again: the block-level streaming of mechanic 3 in plans/ade.md.
-const Paragraph = memo(function Paragraph({ text }: { text: string }) {
-  return <p>{text}</p>;
-});
 
 /** One prompt in each of 8 fake agent sessions at once. `--bench-streams` adds the idle phase and prints the report. */
 export function Streams() {
@@ -40,14 +47,13 @@ export function Streams() {
       <p role="status">{run.isSuccess ? `done in ${run.data.ms} ms` : run.isError ? String(run.error) : "streaming"}</p>
       <div className="grid min-h-0 flex-1 grid-cols-4 gap-2">
         {Object.entries(sessions).map(([id, session]) => (
-          <section key={id} aria-label={`session ${id}`} className="overflow-hidden">
+          <section key={id} aria-label={`session ${id}`} className="flex min-h-0 flex-col overflow-hidden">
             <h2 className="font-medium">
               session {id}: {session.chunks} chunks
             </h2>
-            {session.done.map((text, n) => (
-              <Paragraph key={n} text={text} />
-            ))}
-            <p>{session.draft}</p>
+            <div className="min-h-0 flex-1">
+              <ThreadView rows={session.thread.rows} live={session.live} onLink={() => {}} />
+            </div>
           </section>
         ))}
       </div>
@@ -99,7 +105,13 @@ async function streamSessions(
   const frames = frameIntervals();
   const started = performance.now();
   await mark("stream_start");
-  const stopReasons = await Promise.all(sessions.map((session) => sendPrompt(session, "stream")));
+  const stopReasons = await Promise.all(
+    sessions.map(async (session) => {
+      const reason = await sendPrompt(session, "stream");
+      setSessions((all) => ({ ...all, [session]: { ...all[session], live: false } }));
+      return reason;
+    }),
+  );
   // A turn's answer can overtake its last events, which wait up to a frame in the coalescer.
   while (performance.now() - lastMessage < 100) await sleep(20);
   const ms = Math.round(performance.now() - started);

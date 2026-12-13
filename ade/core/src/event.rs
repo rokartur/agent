@@ -426,6 +426,8 @@ pub struct Choice {
 
 /// One line of a session log.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+// TypeScript reserves `Record`; a struct's serde name changes no JSON, only the name specta exports.
+#[cfg_attr(feature = "specta", derive(specta::Type), serde(rename = "SessionRecord"))]
 pub struct Record {
     #[serde(default)]
     pub seq: u64,

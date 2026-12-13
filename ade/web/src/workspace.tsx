@@ -59,7 +59,7 @@ export function WorkspacePage() {
             setWorkspace(removeTab(workspace, tabKey(tab)));
             void popOut(tab, tab.kind === "lane" ? (place(tab)?.title ?? "Lane") : title(tab));
           }}
-          content={(tab) => <TabContent tab={tab} session={place(tab)} />}
+          content={(tab) => <TabContent tab={tab} session={place(tab)} openSession={setCurrent} />}
         />
       </div>
       {holding !== null && <QuitOverlay started={holding} />}
