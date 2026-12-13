@@ -37,7 +37,7 @@ while True:
 export function TerminalBench() {
   const run = useQuery({ queryKey: ["terminal-bench"], queryFn: runBench, staleTime: Infinity, retry: false });
   return (
-    <main className="bg-neutral-900 text-white">
+    <main className="bg-background text-foreground">
       <p role="status">{run.isError ? String(run.error) : run.isSuccess ? "done" : "running"}</p>
       <div id="shown" className="h-[640px] w-[1000px]" />
       <div id="hidden" className="absolute -left-[10000px]" />

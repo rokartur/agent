@@ -64,6 +64,20 @@ fn mark(name: String) {
     println!("{}", serde_json::json!({ "mark": name, "at": at }));
 }
 
+/// The OS accent as `#rrggbb`. Chromium's CSS AccentColor is its own blue, not the OS's. A sync command runs on the
+/// main thread, where macOS resolves the accent for the app's appearance.
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+fn system_accent() -> Option<String> {
+    ade_core::accent::system().map(|rgb| format!("#{rgb:06x}"))
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+async fn system_accent() -> Option<String> {
+    ade_core::accent::portal().await.map(|rgb| format!("#{rgb:06x}"))
+}
+
 /// Prints the page's bench report as one JSON line and quits.
 #[tauri::command]
 fn finish_bench(app: AppHandle, report: Value) {
@@ -110,6 +124,7 @@ fn main() {
             first_paint,
             mark,
             finish_bench,
+            system_accent,
             ipc::subscribe,
             ipc::start_session,
             ipc::send_prompt,

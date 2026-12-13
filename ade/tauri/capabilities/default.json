@@ -1,5 +1,5 @@
 {
   "identifier": "default",
   "windows": ["main"],
-  "permissions": ["allow-version", "allow-launch", "allow-first-paint", "allow-mark", "allow-finish-bench", "allow-subscribe", "allow-start-session", "allow-send-prompt", "allow-cancel-turn", "allow-answer", "allow-close-session", "allow-term-open", "allow-term-write", "allow-term-close"]
+  "permissions": ["allow-version", "allow-launch", "allow-first-paint", "allow-mark", "allow-finish-bench", "allow-system-accent", "allow-subscribe", "allow-start-session", "allow-send-prompt", "allow-cancel-turn", "allow-answer", "allow-close-session", "allow-term-open", "allow-term-write", "allow-term-close"]
 }

@@ -5,6 +5,10 @@ import { createRoot } from "react-dom/client";
 import "./index.css";
 import { launchInfo, reportFirstPaint } from "./ipc";
 import { router } from "./router";
+import { followSystem } from "./theme";
+
+followSystem();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", followSystem);
 
 const queryClient = new QueryClient();
 

@@ -1,1 +1,25 @@
-@import "tailwindcss";
+@import "@ui-sdk/core/layer.css";
+@import "tailwindcss" source(none);
+@import "@rokartur/ui/styles.css";
+@source "./";
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: block;
+}
+
+@theme {
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+/* The OS accent tints the text selection, as in the gpui ADE (assets/theme.json, ACCENT at 0x5c alpha); theme.ts sets
+   --system-accent. */
+:root {
+  --selection: color-mix(in srgb, var(--system-accent) 36%, transparent);
+}
+
+::selection {
+  background-color: var(--selection);
+}

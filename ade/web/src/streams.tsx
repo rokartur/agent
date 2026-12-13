@@ -41,7 +41,7 @@ export function Streams() {
       <div className="grid min-h-0 flex-1 grid-cols-4 gap-2">
         {Object.entries(sessions).map(([id, session]) => (
           <section key={id} aria-label={`session ${id}`} className="overflow-hidden">
-            <h2 className="font-semibold">
+            <h2 className="font-medium">
               session {id}: {session.chunks} chunks
             </h2>
             {session.done.map((text, n) => (

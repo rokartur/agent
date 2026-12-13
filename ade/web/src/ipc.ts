@@ -11,6 +11,9 @@ export const launchInfo = () => invoke<LaunchInfo>("launch");
 
 export const reportFirstPaint = () => invoke("first_paint", { userAgent: navigator.userAgent });
 
+/** The OS accent as `#rrggbb`; null where the OS names none. */
+export const systemAccent = () => invoke<string | null>("system_accent");
+
 export const finishBench = (report: unknown) => invoke("finish_bench", { report });
 
 /** A bench phase boundary, where `bench/run.ts` samples the app's CPU time and RSS. */

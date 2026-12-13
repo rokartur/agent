@@ -6,6 +6,7 @@ fn main() {
         "first_paint",
         "mark",
         "finish_bench",
+        "system_accent",
         "subscribe",
         "start_session",
         "send_prompt",

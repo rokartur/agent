@@ -6,12 +6,12 @@
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
     "strict": true,
-    "noUncheckedIndexedAccess": true,
+    // @rokartur/ui ships its sources, checked here with these options; it is written without noUncheckedIndexedAccess.
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
     "noEmit": true,
     "moduleDetection": "force",
     "types": ["vite/client", "bun"]
   },
-  "include": ["src", "bench", "e2e", "vite.config.ts", "playwright.config.ts"]
+  "include": ["src", "bench", "e2e", "vite.config.ts", "icons.ts", "playwright.config.ts"]
 }

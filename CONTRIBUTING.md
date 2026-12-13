@@ -25,7 +25,7 @@ cargo fmt --check
 
 CI runs these three checks on each pull request, the tests on Linux, macOS and Windows.
 
-The ADE app on Tauri (`ade/tauri` and its web frontend `ade/web`) needs [Bun](https://bun.sh), CMake and Ninja. Its checks:
+The ADE app on Tauri (`ade/tauri` and its web frontend `ade/web`) needs [Bun](https://bun.sh), CMake and Ninja. Its design system, `@rokartur/ui`, is private on GitHub Packages: `bun install` needs `//npm.pkg.github.com/:_authToken=<token>` in `~/.npmrc`, a classic token with `read:packages` from an account the package lists. Its checks:
 
 ```sh
 cd ade/web

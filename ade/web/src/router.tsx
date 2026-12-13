@@ -22,9 +22,18 @@ const terminalBenchRoute = createRoute({
   component: lazyRouteComponent(() => import("./terminal-bench"), "TerminalBench"),
 });
 
+// 412 demos in chunks of their own: only this page loads them.
+const componentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/components",
+  validateSearch: (search): { theme: "light" | "dark" } => ({ theme: search.theme === "dark" ? "dark" : "light" }),
+  loader: async () => (await import("./components-page")).loadDemos(),
+  component: lazyRouteComponent(() => import("./components-page"), "ComponentsPage"),
+});
+
 // Hash history: the app's asset protocol serves index.html at its root only.
 export const router = createRouter({
-  routeTree: rootRoute.addChildren([homeRoute, streamsRoute, terminalBenchRoute]),
+  routeTree: rootRoute.addChildren([homeRoute, streamsRoute, terminalBenchRoute, componentsRoute]),
   history: createHashHistory(),
 });
 
