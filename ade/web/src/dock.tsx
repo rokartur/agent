@@ -65,7 +65,7 @@ export function DockView({ workspace, change, place, popOut, content }: Props) {
     );
 
   return (
-    <div className="relative flex min-h-0 flex-1">
+    <div className="relative flex min-h-0 min-w-0 flex-1">
       {region(workspace.left, "left")}
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1">

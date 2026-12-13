@@ -63,6 +63,13 @@ test("a layout the gpui ADE wrote opens, and a lane comes back after a restart w
     (await box(app.page, '[data-tab="chat"]')).x,
   );
   expect(await inDock(app.page, "overview")).toBe("right");
+  // Beside the sidebar the panes still fit the window: CI's macOS runner opens it 1024 px wide.
+  const overflow = await app.page.evaluate(() =>
+    Math.max(
+      ...[...document.querySelectorAll("section[data-group]")].map((group) => group.getBoundingClientRect().right),
+    ),
+  );
+  expect(overflow).toBeLessThanOrEqual(await app.page.evaluate(() => innerWidth));
 
   // Under the chat now, by dragging its tab to the bottom edge of the chat's group.
   const chatGroup = await box(app.page, 'section[data-group]:has([data-tab="chat"])');
