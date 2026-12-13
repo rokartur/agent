@@ -4,7 +4,8 @@
 # Needs a logged-in GUI session with the screen unlocked: scripts/bench.sh main HEAD
 # ADE_BENCH_ENV_A and ADE_BENCH_ENV_B set variables for one side: ADE_BENCH_ENV_B=GPUI_VIEW_RETENTION=0 scripts/bench.sh HEAD HEAD
 # ADE_BENCH_APP=tauri measures the Tauri build instead and checks B against the budgets of ADR 0008: it exits 1 when a
-# median is over its limit. ADE_BENCH_ENV_B=ADE_BENCH_SLOW_FRAME_MS=12 slows B's frames to see a budget fail.
+# median is over its limit. ADE_BENCH_ENV_B=ADE_BENCH_SLOW_FRAME_MS=25 slows B's frames to see a budget fail; a burn
+# shorter than one frame (16.7 ms at 60 Hz) hides inside it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
