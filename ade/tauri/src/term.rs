@@ -10,9 +10,14 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use tauri::State;
 use tauri::ipc::{Channel, InvokeResponseBody};
 
-/// Each open terminal's PTY master and its input end.
 #[derive(Default)]
-pub struct Terminals(Mutex<HashMap<u32, (Box<dyn MasterPty + Send>, Box<dyn Write + Send>)>>);
+pub struct Terminals(Mutex<HashMap<u32, Pty>>);
+
+/// An open terminal's PTY master, which hangs up its program when dropped, and its input end.
+struct Pty {
+    _master: Box<dyn MasterPty + Send>,
+    writer: Box<dyn Write + Send>,
+}
 
 /// A send per read is 10,000 messages a second at 10 MB/s, more than the Channel carries, so reads inside one frame
 /// go out together.
@@ -30,7 +35,7 @@ pub fn term_open(terminals: State<Terminals>, id: u32, command: Vec<String>, col
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().map_err(|error| error.to_string())?;
     let writer = pair.master.take_writer().map_err(|error| error.to_string())?;
-    terminals.0.lock().unwrap().insert(id, (pair.master, writer));
+    terminals.0.lock().unwrap().insert(id, Pty { _master: pair.master, writer });
     let (reads, batches) = mpsc::channel::<Vec<u8>>();
     std::thread::spawn(move || {
         let mut buffer = vec![0; 64 * 1024];
@@ -62,8 +67,8 @@ pub fn term_open(terminals: State<Terminals>, id: u32, command: Vec<String>, col
 #[tauri::command]
 pub fn term_write(terminals: State<Terminals>, id: u32, data: String) -> Result<(), String> {
     let mut open = terminals.0.lock().unwrap();
-    let (_, writer) = open.get_mut(&id).ok_or_else(|| format!("No terminal {id}."))?;
-    writer.write_all(data.as_bytes()).map_err(|error| error.to_string())
+    let pty = open.get_mut(&id).ok_or_else(|| format!("No terminal {id}."))?;
+    pty.writer.write_all(data.as_bytes()).map_err(|error| error.to_string())
 }
 
 /// Dropping the PTY master hangs up its program.
