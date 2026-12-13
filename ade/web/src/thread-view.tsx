@@ -74,9 +74,22 @@ export function ThreadView({ rows, live, onLink }: Props) {
       aria-label="Thread"
       aria-busy={live}
       className="h-full overflow-y-auto"
+      // Only the user stops the follow: the list moves its own scrollTop when a row above the view measures other
+      // than its estimate, which on a slow machine left the follow off before the thread reached its end.
+      onWheel={(event) => {
+        if (event.deltaY < 0) following.current = false;
+      }}
+      onTouchMove={() => (following.current = false)}
+      onKeyDown={(event) => {
+        if (["ArrowUp", "PageUp", "Home"].includes(event.key)) following.current = false;
+      }}
+      onPointerDown={(event) => {
+        // A press on the scrollbar lands on the scroller itself.
+        if (event.target === event.currentTarget) following.current = false;
+      }}
       onScroll={(event) => {
         const element = event.currentTarget;
-        following.current = element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_SLACK;
+        if (element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_SLACK) following.current = true;
       }}
       onClick={click}
       onAuxClick={click}
