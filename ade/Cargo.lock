@@ -176,7 +176,6 @@ name = "ade"
 version = "0.1.125"
 dependencies = [
  "ade-core",
- "ashpd",
  "async-channel",
  "base64 0.23.1",
  "block2 0.6.2",
@@ -198,7 +197,6 @@ dependencies = [
  "serde_json",
  "syntect",
  "two-face",
- "windows-registry 0.6.1",
  "wry",
 ]
 
@@ -206,10 +204,12 @@ dependencies = [
 name = "ade-core"
 version = "0.1.125"
 dependencies = [
+ "ashpd",
  "async-channel",
  "crc32fast",
  "libc",
  "libghostty-vt",
+ "objc2-app-kit 0.3.2",
  "objc2-application-services",
  "objc2-core-foundation",
  "objc2-core-graphics",

@@ -1,3 +1,4 @@
+pub mod accent;
 pub mod agents;
 pub mod event;
 pub mod fake;

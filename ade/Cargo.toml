@@ -38,13 +38,13 @@ wry = "0.57"
 percent-encoding = "2"
 libghostty-vt.workspace = true
 
-# The system accent color and reduced motion, the echo bench's native key events, the bare
+# Reduced motion, the echo bench's native key events, the bare
 # binary's Dock icon, the Dock badge, its notification permission and notification sounds, design mode's screenshot;
 # each crate is already in gpui's or wry's tree for its platform.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSColor", "NSColorSpace", "NSApplication", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSWindow", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSApplication", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSWindow", "NSWorkspace"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSString", "NSURL"] }
 # Design mode's screenshot of the picked element, from the page itself.
@@ -52,12 +52,8 @@ objc2-web-kit = { version = "0.3", default-features = false, features = ["std", 
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-registry = "0.6"
 # The update's signature check (update.rs); one crate, without its key generation.
 ed25519-compact = { version = "2.6", default-features = false, features = ["std"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.13", default-features = false, features = ["settings", "async-io"] }
 
 [build-dependencies]
 syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
