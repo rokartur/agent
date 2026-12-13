@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ade_core::document::{is_document, local_file};
 use base64::Engine as _;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::base::text::{CodeBlock, RangeHighlight};
@@ -1887,35 +1888,6 @@ fn is_rate_limit(text: &str) -> bool {
     ["rate limit", "rate_limit", "usage limit", "429", "too many requests", "quota"].iter().any(|needle| text.contains(needle))
 }
 
-/// The file a link names, when it is a path that exists: absolute, `file://`, or relative to the session's directory,
-/// with an optional `:line` suffix.
-fn local_file(url: &str, cwd: &str) -> Option<std::path::PathBuf> {
-    if url.contains("://") && !url.starts_with("file://") {
-        return None;
-    }
-    let path = url.strip_prefix("file://").unwrap_or(url);
-    let path = match path.rsplit_once(':') {
-        Some((path, line)) if !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit()) => path,
-        _ => path,
-    };
-    let path = Path::new(cwd).join(path);
-    path.exists().then_some(path)
-}
-
-/// A file safe to open in its default app: a text, code, image or PDF file, not executable.
-fn is_document(path: &Path) -> bool {
-    const DOCUMENTS: [&str; 33] = [
-        "md", "txt", "rs", "toml", "json", "jsonl", "yaml", "yml", "ts", "tsx", "js", "jsx", "css", "py", "go", "swift", "c", "h", "cpp", "java", "kt", "rb", "lock", "log", "csv", "png", "jpg",
-        "jpeg", "gif", "webp", "svg", "pdf", "diff",
-    ];
-    let Ok(meta) = std::fs::metadata(path) else { return false };
-    if crate::ui::files::executable(path) {
-        return false;
-    }
-    let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_ascii_lowercase();
-    meta.is_file() && DOCUMENTS.contains(&extension.as_str())
-}
-
 /// The picked option's name, which Codex's ids such as `acceptForSession` need; its id when the agent named none.
 fn answer_label(answer: &Value, options: &[PermissionOption]) -> String {
     if let Some(option) = answer["outcome"]["optionId"].as_str() {
@@ -2041,7 +2013,7 @@ mod tests {
     use gpui_kit::{App, AppContext as _, TestAppContext, point, px, size};
     use serde_json::{Value, json};
 
-    use super::{Call, Mention, Row, ThreadView, answer_label, diff_lines, is_document, mentions, report, single_choice};
+    use super::{Call, Mention, Row, ThreadView, answer_label, diff_lines, mentions, report, single_choice};
     use crate::event::{Event, Record};
     use crate::session::Session;
     use crate::store::{Store, ToolCalls};
@@ -2571,23 +2543,6 @@ mod tests {
         assert_eq!(diff_lines(old, new), [(' ', "b"), (' ', "c"), ('-', "d"), ('+', "D"), (' ', "e"), (' ', "f")]);
         assert_eq!(diff_lines("", "new\n"), [('+', "new")]);
         assert!(diff_lines("same\n", "same\n").is_empty());
-    }
-
-    #[test]
-    fn only_plain_documents_open_from_a_link() {
-        let dir = std::env::temp_dir().join(format!("ade-links-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("Evil.app")).unwrap();
-        // Unix runs a file for its execute bits, Windows for its kind.
-        let script = if cfg!(windows) { "script.js" } else { "script.md" };
-        for name in ["notes.md", "run.command", script] {
-            std::fs::write(dir.join(name), "x").unwrap();
-        }
-        #[cfg(unix)]
-        std::fs::set_permissions(dir.join(script), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        assert!(is_document(&dir.join("notes.md")));
-        assert!(!is_document(&dir.join("run.command")));
-        assert!(!is_document(&dir.join("Evil.app")));
-        assert!(!is_document(&dir.join(script)));
     }
 
     #[test]

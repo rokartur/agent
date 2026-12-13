@@ -77,54 +77,7 @@ const RUNS_WHEN_OPENED: [&str; 21] = [
     "shortcut",
 ];
 
-/// What Windows runs, or hands to an interpreter that runs it, when opened: PATHEXT's kinds, Windows Script Host's,
-/// PowerShell and Python scripts, installers, control panel items and shortcuts.
-#[cfg(windows)]
-const RUNS_ON_WINDOWS: [&str; 30] = [
-    "exe",
-    "com",
-    "bat",
-    "cmd",
-    "ps1",
-    "psm1",
-    "vbs",
-    "vbe",
-    "js",
-    "jse",
-    "wsf",
-    "wsh",
-    "hta",
-    "py",
-    "pyw",
-    "msc",
-    "msi",
-    "msp",
-    "msix",
-    "appx",
-    "appinstaller",
-    "scr",
-    "cpl",
-    "lnk",
-    "pif",
-    "reg",
-    "url",
-    "scf",
-    "application",
-    "appref-ms",
-];
-
-/// Whether the system runs `file` when opened, beyond `RUNS_WHEN_OPENED`: its execute bits on Unix, its kind on Windows.
-#[cfg(unix)]
-pub fn executable(file: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::metadata(file).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(windows)]
-pub fn executable(file: &Path) -> bool {
-    let kind = file.extension().map(|kind| kind.to_string_lossy().to_lowercase()).unwrap_or_default();
-    RUNS_ON_WINDOWS.contains(&kind.as_str())
-}
+pub use ade_core::document::executable;
 
 /// The file manager: Windows' Explorer opens a file in its app as `open` and `xdg-open` do.
 const OPEN: &str = if cfg!(target_os = "macos") {
