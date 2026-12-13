@@ -1,5 +1,33 @@
 {
   "identifier": "default",
-  "windows": ["main"],
-  "permissions": ["allow-version", "allow-launch", "allow-first-paint", "allow-mark", "allow-finish-bench", "allow-system-accent", "allow-subscribe", "allow-start-session", "allow-send-prompt", "allow-cancel-turn", "allow-answer", "allow-close-session", "allow-term-open", "allow-term-write", "allow-term-close", "allow-take-opened", "allow-notify", "allow-set-badge"]
+  "windows": ["main", "pop-*"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "allow-version",
+    "allow-launch",
+    "allow-first-paint",
+    "allow-mark",
+    "allow-finish-bench",
+    "allow-system-accent",
+    "allow-subscribe",
+    "allow-start-session",
+    "allow-send-prompt",
+    "allow-cancel-turn",
+    "allow-answer",
+    "allow-close-session",
+    "allow-term-open",
+    "allow-term-write",
+    "allow-term-close",
+    "allow-take-opened",
+    "allow-notify",
+    "allow-set-badge",
+    "allow-layout",
+    "allow-save-layout",
+    "allow-sessions",
+    "allow-pop-out",
+    "allow-working",
+    "allow-quit"
+  ]
 }

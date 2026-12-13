@@ -1,0 +1,215 @@
+// The main window: the title bar over the panes, the layout saved as it changes, tabs popped out to windows of their
+// own, and cmd-q held while agents work.
+import { useQuery } from "@tanstack/react-query";
+import { listen } from "@tauri-apps/api/event";
+import { useEffect, useRef, useState } from "react";
+import { DockView, title } from "./dock";
+import { Icon } from "./icon";
+import { loadLayout, popOut, quit, saveLayout, sessions, working, type SessionInfo, type Tab } from "./ipc";
+import { fromSaved, removeTab, restoreTab, setDock, tabKey, toSaved, type Workspace } from "./layout";
+import { TabContent } from "./tab-content";
+
+/** How long cmd-q is held to quit while a turn runs, as in the gpui ADE. */
+const QUIT_HOLD_MS = 1200;
+const SAVE_DELAY_MS = 300;
+const mac = navigator.userAgent.includes("Mac");
+
+export function WorkspacePage() {
+  const saved = useQuery({ queryKey: ["layout"], queryFn: loadLayout, staleTime: Infinity });
+  const list = useQuery({ queryKey: ["sessions"], queryFn: sessions });
+  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  if (saved.data && !workspace) setWorkspace(fromSaved(saved.data));
+
+  useSave(workspace);
+  useEffect(() => {
+    const unlisten = listen<Tab>("popped_in", (event) => setWorkspace((old) => old && restoreTab(old, event.payload)));
+    return () => void unlisten.then((stop) => stop());
+  }, []);
+  const holding = useQuitHold();
+
+  if (!workspace) return null;
+  const chat = list.data?.[0];
+  const place = (tab: Tab): SessionInfo | undefined =>
+    tab.kind === "lane"
+      ? list.data?.find((session) => session.id === tab.session)
+      : tab.kind === "terminal"
+        ? undefined
+        : chat;
+
+  return (
+    <main className="flex h-screen flex-col bg-background text-foreground">
+      <TitleBar
+        session={chat}
+        workspace={workspace}
+        toggle={(region) => setWorkspace(setDock(workspace, region, { open: !workspace[region]?.open }))}
+      />
+      <DockView
+        workspace={workspace}
+        change={setWorkspace}
+        place={place}
+        popOut={(tab) => {
+          setWorkspace(removeTab(workspace, tabKey(tab)));
+          void popOut(tab, tab.kind === "lane" ? (place(tab)?.title ?? "Lane") : title(tab));
+        }}
+        content={(tab) => <TabContent tab={tab} session={place(tab)} />}
+      />
+      {holding !== null && <QuitOverlay started={holding} />}
+    </main>
+  );
+}
+
+function TitleBar({
+  session,
+  workspace,
+  toggle,
+}: {
+  session: SessionInfo | undefined;
+  workspace: Workspace;
+  toggle: (region: "right" | "bottom") => void;
+}) {
+  const crumbs = session ? breadcrumb(session) : [];
+  return (
+    // macOS draws its window buttons over the bar's left end (titleBarStyle Overlay); Windows and Linux keep their own
+    // title bar above it.
+    <header
+      data-tauri-drag-region
+      className="flex h-10 flex-none items-center gap-2 border-b border-border-subtle px-3"
+      style={{ paddingLeft: mac ? 84 : undefined }}
+    >
+      <nav aria-label="Breadcrumb" data-tauri-drag-region className="flex min-w-0 items-center gap-1.5 text-sm">
+        {crumbs.map((crumb, index) => (
+          <span
+            key={crumb}
+            className={index === crumbs.length - 1 ? "truncate text-foreground" : "truncate text-secondary"}
+          >
+            {index > 0 && <span className="pr-1.5 text-muted">/</span>}
+            {crumb}
+          </span>
+        ))}
+      </nav>
+      {session && <h1 className="ml-2 truncate text-sm font-medium">{session.title}</h1>}
+      <div data-tauri-drag-region className="flex-1 self-stretch" />
+      <ToggleButton
+        label="Bottom panel"
+        icon="panel-bottom"
+        pressed={!!workspace.bottom?.open}
+        onClick={() => toggle("bottom")}
+      />
+      <ToggleButton
+        label="Right panel"
+        icon="panel-right"
+        pressed={!!workspace.right?.open}
+        onClick={() => toggle("right")}
+      />
+    </header>
+  );
+}
+
+function ToggleButton({
+  label,
+  icon,
+  pressed,
+  onClick,
+}: {
+  label: string;
+  icon: "panel-bottom" | "panel-right";
+  pressed: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      aria-label={label}
+      aria-pressed={pressed}
+      title={label}
+      onClick={onClick}
+      className="rounded-md p-1.5 text-secondary hover:bg-surface-muted hover:text-foreground aria-pressed:text-foreground"
+    >
+      <Icon name={icon} />
+    </button>
+  );
+}
+
+/** Project, then the worktree when the session works in one, then the branch. */
+function breadcrumb(session: SessionInfo) {
+  const name = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+  const crumbs = [name(session.project)];
+  if (session.cwd !== session.project) crumbs.push(name(session.cwd));
+  if (session.branch) crumbs.push(session.branch);
+  return crumbs;
+}
+
+/** Writes the layout a moment after it last changed; the first one, as loaded, is not written back. */
+function useSave(workspace: Workspace | null) {
+  const first = useRef(true);
+  useEffect(() => {
+    if (!workspace) return;
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    const timer = setTimeout(() => void saveLayout(toSaved(workspace)), SAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [workspace]);
+}
+
+/**
+ * Cmd-q (ctrl-q off macOS) quits at once while no turn runs; otherwise it is held for QUIT_HOLD_MS under an overlay,
+ * and a release lets go. A quit from the menu or the OS arrives as the `quit` event and holds the same way.
+ */
+function useQuitHold() {
+  const [started, setStarted] = useState<number | null>(null);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const hold = () => {
+      if (timer) return;
+      setStarted(performance.now());
+      timer = setTimeout(() => void quit(), QUIT_HOLD_MS);
+    };
+    const release = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      setStarted(null);
+    };
+    const down = async (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "q" || !(mac ? event.metaKey : event.ctrlKey) || event.repeat) return;
+      event.preventDefault();
+      if (await working()) hold();
+      else void quit();
+    };
+    const up = (event: KeyboardEvent) => {
+      if (timer && ["q", "Q", "Meta", "Control"].includes(event.key)) release();
+    };
+    addEventListener("keydown", down);
+    addEventListener("keyup", up);
+    const unlisten = listen("quit", hold);
+    return () => {
+      removeEventListener("keydown", down);
+      removeEventListener("keyup", up);
+      void unlisten.then((stop) => stop());
+      clearTimeout(timer);
+    };
+  }, []);
+  return started;
+}
+
+function QuitOverlay({ started }: { started: number }) {
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const animation = bar.current?.animate([{ width: "0%" }, { width: "100%" }], {
+      duration: QUIT_HOLD_MS,
+      fill: "forwards",
+    });
+    if (animation) animation.currentTime = performance.now() - started;
+    return () => animation?.cancel();
+  }, [started]);
+  return (
+    <div role="alertdialog" aria-label="Quitting" className="fixed inset-0 flex items-center justify-center">
+      <div className="flex w-75 flex-col gap-2 rounded-xl border border-border bg-surface p-4 text-sm shadow-lg">
+        <p>Agents are working. Keep holding {mac ? "⌘" : "Ctrl+"}Q to quit.</p>
+        <div className="h-1 w-full overflow-hidden rounded-full bg-surface-muted">
+          <div ref={bar} className="h-full rounded-full bg-accent" />
+        </div>
+      </div>
+    </div>
+  );
+}

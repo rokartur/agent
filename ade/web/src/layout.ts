@@ -1,0 +1,256 @@
+// The window's panes as the page edits them: the saved layout's tree with an id on each group and split, so a drag or
+// a resize names its target across edits. Each edit returns a new workspace and leaves its input as it was.
+import type { Layout, Node as SavedNode, Tab } from "./ipc";
+
+export type Group = { kind: "group"; id: string; tabs: Tab[]; active: number };
+export type Split = { kind: "split"; id: string; axis: "row" | "column"; sizes: number[]; children: Node[] };
+export type Node = Group | Split;
+export type Dock = { node: Node; size: number; open: boolean };
+export type Region = "center" | "left" | "right" | "bottom";
+export type Workspace = { center: Node; left: Dock | null; right: Dock | null; bottom: Dock | null };
+/** Where a dragged tab lands in a group: among its tabs, or in a new group on one side of it. */
+export type Zone = "center" | "left" | "right" | "top" | "bottom";
+
+export const DOCKS = ["left", "right", "bottom"] as const;
+/** A new split's share for each side: integers, as the saved layout keeps them, that halve a few times evenly. */
+const SHARE = 1024;
+
+let lastId = 0;
+const nextId = () => `n${++lastId}`;
+
+/** A tab's identity in the window: one chat, diff, files and overview; a terminal or a lane per id. */
+export function tabKey(tab: Tab) {
+  if (tab.kind === "terminal") return `terminal:${tab.terminal}`;
+  if (tab.kind === "lane") return `lane:${tab.session}`;
+  return tab.kind;
+}
+
+export function fromSaved(layout: Layout): Workspace {
+  const node = (saved: SavedNode): Node =>
+    saved.kind === "tabs"
+      ? { kind: "group", id: nextId(), tabs: saved.tabs, active: saved.active }
+      : { kind: "split", id: nextId(), axis: saved.axis, sizes: saved.sizes, children: saved.children.map(node) };
+  const dock = (saved: Layout["right"]): Dock | null =>
+    saved && { node: node(saved.node), size: saved.size, open: saved.open };
+  return {
+    center: node(layout.center),
+    left: dock(layout.left),
+    right: dock(layout.right),
+    bottom: dock(layout.bottom),
+  };
+}
+
+export function toSaved(workspace: Workspace): Layout {
+  const save = (node: Node): SavedNode =>
+    node.kind === "group"
+      ? { kind: "tabs", tabs: node.tabs, active: node.active }
+      : { kind: "split", axis: node.axis, sizes: node.sizes, children: node.children.map(save) };
+  const dock = (dock: Dock | null) => dock && { node: save(dock.node), size: dock.size, open: dock.open };
+  return {
+    center: save(workspace.center),
+    left: dock(workspace.left),
+    right: dock(workspace.right),
+    bottom: dock(workspace.bottom),
+  };
+}
+
+/** The groups of `node`, left to right and top to bottom. */
+export function groups(node: Node): Group[] {
+  return node.kind === "group" ? [node] : node.children.flatMap(groups);
+}
+
+function roots(workspace: Workspace): { region: Region; node: Node }[] {
+  const docks = DOCKS.flatMap((region) => (workspace[region] ? [{ region, node: workspace[region].node }] : []));
+  return [{ region: "center" as const, node: workspace.center }, ...docks];
+}
+
+/** The group holding the tab `key`, and the region it is in. */
+export function groupOf(workspace: Workspace, key: string) {
+  for (const { region, node } of roots(workspace)) {
+    const group = groups(node).find((group) => group.tabs.some((tab) => tabKey(tab) === key));
+    if (group) return { region, group };
+  }
+  return null;
+}
+
+export function contains(workspace: Workspace, key: string) {
+  return groupOf(workspace, key) !== null;
+}
+
+/** Shows the tab at `index` of group `id`. */
+export function activate(workspace: Workspace, id: string, index: number): Workspace {
+  return edit(workspace, (group) => (group.id === id ? { ...group, active: index } : group));
+}
+
+/** The workspace without the tab `key`; a group it empties goes, except the one group a dock always has. */
+export function removeTab(workspace: Workspace, key: string): Workspace {
+  const removed = edit(workspace, (group) => {
+    const at = group.tabs.findIndex((tab) => tabKey(tab) === key);
+    if (at < 0) return group;
+    const tabs = group.tabs.filter((_, index) => index !== at);
+    const active = Math.max(0, Math.min(at < group.active ? group.active - 1 : group.active, tabs.length - 1));
+    return { ...group, tabs, active };
+  });
+  return prune(removed);
+}
+
+/** Moves the tab `key` into group `id`: among its tabs at `index` (the end by default), or beside it on `zone`'s side. */
+export function moveTab(workspace: Workspace, key: string, id: string, zone: Zone, index?: number): Workspace {
+  const from = groupOf(workspace, key);
+  if (!from) return workspace;
+  const tab = from.group.tabs.find((tab) => tabKey(tab) === key)!;
+  // A tab alone in its group has no side of its own to move to.
+  if (from.group.id === id && zone !== "center" && from.group.tabs.length === 1) return workspace;
+  // Removing first keeps the target's id; a group the removal empties is the source, never the target.
+  const reorder = from.group.id === id && zone === "center";
+  let moved = reorder ? workspace : removeTab(workspace, key);
+  if (zone === "center") {
+    moved = edit(moved, (group) => {
+      if (group.id !== id) return group;
+      const tabs = group.tabs.filter((existing) => tabKey(existing) !== key);
+      const at = Math.min(index ?? tabs.length, tabs.length);
+      tabs.splice(at, 0, tab);
+      return { ...group, tabs, active: at };
+    });
+    return prune(moved);
+  }
+  const fresh: Group = { kind: "group", id: nextId(), tabs: [tab], active: 0 };
+  return prune(splitBeside(moved, id, zone, fresh));
+}
+
+/** A new group with the tab `key` on `side` of its own group; a tab alone in its group stays. */
+export function splitTab(workspace: Workspace, key: string, side: "right" | "bottom"): Workspace {
+  const from = groupOf(workspace, key);
+  if (!from || from.group.tabs.length < 2) return workspace;
+  return moveTab(workspace, key, from.group.id, side);
+}
+
+/** Shows a session in a lane: a group of its own right of the chat's, or its tab when a lane shows it already. */
+export function openLane(workspace: Workspace, session: string): Workspace {
+  const key = `lane:${session}`;
+  const shown = groupOf(workspace, key);
+  if (shown)
+    return activate(
+      workspace,
+      shown.group.id,
+      shown.group.tabs.findIndex((tab) => tabKey(tab) === key),
+    );
+  const chat = groupOf(workspace, "chat");
+  const lane: Group = { kind: "group", id: nextId(), tabs: [{ kind: "lane", session }], active: 0 };
+  if (!chat) {
+    const center: Split = {
+      kind: "split",
+      id: nextId(),
+      axis: "row",
+      sizes: [SHARE, SHARE],
+      children: [workspace.center, lane],
+    };
+    return { ...workspace, center };
+  }
+  return splitBeside(workspace, chat.group.id, "right", lane);
+}
+
+/** Puts back a tab that comes home from a window of its own: the chat in the center, the rest in the right dock. */
+export function restoreTab(workspace: Workspace, tab: Tab): Workspace {
+  if (contains(workspace, tabKey(tab))) return workspace;
+  if (tab.kind === "chat" || tab.kind === "lane") {
+    const first = groups(workspace.center)[0]!;
+    return edit(workspace, (group) =>
+      group.id === first.id ? { ...group, tabs: [tab, ...group.tabs], active: 0 } : group,
+    );
+  }
+  const right = workspace.right ?? {
+    node: { kind: "group", id: nextId(), tabs: [], active: 0 },
+    size: 360,
+    open: true,
+  };
+  const first = groups(right.node)[0]!;
+  const placed = { ...workspace, right: { ...right, open: true } };
+  return edit(placed, (group) =>
+    group.id === first.id ? { ...group, tabs: [...group.tabs, tab], active: group.tabs.length } : group,
+  );
+}
+
+export function resize(workspace: Workspace, id: string, sizes: number[]): Workspace {
+  const walk = (node: Node): Node =>
+    node.kind === "group"
+      ? node
+      : { ...node, sizes: node.id === id ? sizes : node.sizes, children: node.children.map(walk) };
+  return mapRoots(workspace, walk);
+}
+
+export function setDock(workspace: Workspace, region: (typeof DOCKS)[number], change: Partial<Dock>): Workspace {
+  const dock = workspace[region] ?? {
+    node: { kind: "group", id: nextId(), tabs: [], active: 0 },
+    size: 240,
+    open: false,
+  };
+  return { ...workspace, [region]: { ...dock, ...change } };
+}
+
+/** Replaces group `id` with a split holding it and `fresh` on `zone`'s side; into its parent split when the axes match. */
+function splitBeside(workspace: Workspace, id: string, zone: Exclude<Zone, "center">, fresh: Group): Workspace {
+  const axis = zone === "left" || zone === "right" ? "row" : "column";
+  const before = zone === "left" || zone === "top";
+  const walk = (node: Node): Node => {
+    if (node.kind === "group") {
+      if (node.id !== id) return node;
+      return {
+        kind: "split",
+        id: nextId(),
+        axis,
+        sizes: [SHARE, SHARE],
+        children: before ? [fresh, node] : [node, fresh],
+      };
+    }
+    const at = node.children.findIndex((child) => child.kind === "group" && child.id === id);
+    if (at >= 0 && node.axis === axis) {
+      const children = [...node.children];
+      const sizes = [...node.sizes];
+      const half = Math.round(sizes[at]! / 2);
+      sizes.splice(at, 1, half, half);
+      children.splice(before ? at : at + 1, 0, fresh);
+      return { ...node, children, sizes };
+    }
+    return { ...node, children: node.children.map(walk) };
+  };
+  return mapRoots(workspace, walk);
+}
+
+/** Drops empty groups and collapses a split left with one child; a dock keeps one group, even empty. */
+function prune(workspace: Workspace): Workspace {
+  const walk = (node: Node): Node | null => {
+    if (node.kind === "group") return node.tabs.length > 0 ? node : null;
+    const kept = node.children.flatMap((child, index) => {
+      const pruned = walk(child);
+      return pruned ? [{ child: pruned, size: node.sizes[index] ?? SHARE }] : [];
+    });
+    if (kept.length === 0) return null;
+    if (kept.length === 1) return kept[0]!.child;
+    return { ...node, children: kept.map((entry) => entry.child), sizes: kept.map((entry) => entry.size) };
+  };
+  const empty = (): Group => ({ kind: "group", id: nextId(), tabs: [], active: 0 });
+  const dock = (dock: Dock | null) => dock && { ...dock, node: walk(dock.node) ?? empty() };
+  return {
+    center: walk(workspace.center) ?? empty(),
+    left: dock(workspace.left),
+    right: dock(workspace.right),
+    bottom: dock(workspace.bottom),
+  };
+}
+
+function edit(workspace: Workspace, change: (group: Group) => Group): Workspace {
+  const walk = (node: Node): Node =>
+    node.kind === "group" ? change(node) : { ...node, children: node.children.map(walk) };
+  return mapRoots(workspace, walk);
+}
+
+function mapRoots(workspace: Workspace, walk: (node: Node) => Node): Workspace {
+  const dock = (dock: Dock | null) => dock && { ...dock, node: walk(dock.node) };
+  return {
+    center: walk(workspace.center),
+    left: dock(workspace.left),
+    right: dock(workspace.right),
+    bottom: dock(workspace.bottom),
+  };
+}

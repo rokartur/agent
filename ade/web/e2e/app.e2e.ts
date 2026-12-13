@@ -2,8 +2,8 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, FAKE_CHUNKS, invoke, launchAgain, show, test } from "./app";
 
-test("the home page names the app's version and its Chromium", async ({ app }) => {
-  await show(app, "/");
+test("the about page names the app's version and its Chromium", async ({ app }) => {
+  await show(app, "/about");
   await expect(app.getByRole("heading", { level: 1 })).toHaveText(/^ADE \d+\.\d+\.\d+$/);
   await expect(app.getByText(/^Chromium \d+\.\d+\.\d+\.\d+$/)).toBeVisible();
 });
@@ -19,9 +19,9 @@ test("the page takes the system's appearance with @rokartur/ui's fonts and the O
   else await expect.poll(accent).not.toBe("#3584e4");
 });
 
-test("a later launch hands its link and its directory to the running app and exits", async ({ app }) => {
+test("a later launch hands its link and its directory to the running app and exits", async ({ app, home }) => {
   expect(await invoke(app, "take_opened")).toEqual([]);
-  expect(await launchAgain(["agent://new?prompt=fix+the%20build", "sub"])).toBe(0);
+  expect(await launchAgain(home, ["agent://new?prompt=fix+the%20build", "sub"])).toBe(0);
   // The running app reads the handed launch on a thread of its own, a moment after the later one exits.
   await expect
     .poll(() => invoke(app, "take_opened"))

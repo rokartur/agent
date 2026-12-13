@@ -9,7 +9,17 @@
     "beforeBuildCommand": { "script": "bun run build", "cwd": "../web" }
   },
   "app": {
-    "windows": [{ "label": "main", "title": "ADE", "width": 1200, "height": 800 }],
+    "windows": [
+      {
+        "label": "main",
+        "title": "ADE",
+        "width": 1200,
+        "height": 800,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 14, "y": 14 }
+      }
+    ],
     "security": {
       "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost",
       "devCsp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost ws://localhost:5173 http://localhost:5173"

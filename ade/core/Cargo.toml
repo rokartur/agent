@@ -21,7 +21,7 @@ libghostty-vt.workspace = true
 specta = { version = "=2.0.0-rc.29", features = ["derive", "serde_json1"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSColor", "NSColorSpace"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSColor", "NSColorSpace", "objc2-core-foundation"] }
 objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSError", "NSString", "NSURL"] }

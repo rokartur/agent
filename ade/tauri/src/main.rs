@@ -3,13 +3,14 @@
 mod ipc;
 mod os;
 mod term;
+mod window;
 
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_runtime_cef::RemoteDebugging;
 
 struct Launch {
@@ -105,20 +106,20 @@ fn main() {
     };
     // The end to end tests drive the window over CDP. A listening port lets any local process drive it, so only on ask.
     let debugging_port = args.iter().find_map(|arg| arg.strip_prefix("--remote-debugging-port=")).and_then(|port| port.parse().ok());
-    let test_root = std::env::temp_dir().join("ade-remote-debugging");
     let mut cef = tauri_runtime_cef::Cef::default();
     if let Some(port) = debugging_port {
         // A profile that ever ran without the port keeps the server pinned off in its Local State, so a CDP run gets
         // its own cache root, away from the user's profile and its lock.
-        cef = cef.remote_debugging(RemoteDebugging::Port { port, allowed_origins: Vec::new() }).root_cache_path(test_root.clone());
+        cef = cef.remote_debugging(RemoteDebugging::Port { port, allowed_origins: Vec::new() }).root_cache_path(std::env::temp_dir().join(format!("ade-remote-debugging-{port}")));
     }
     if bench.is_some() || debugging_port.is_some() {
         // A bench or test must not wait on a keychain prompt: macOS asks when another Chromium app owns "Chromium Safe Storage".
         cef = cef.secret_storage(tauri_runtime_cef::SecretStorage::Mock);
     }
-    // A test's app is the one its later launches reach, not the user's.
-    let root = match debugging_port {
-        Some(_) => test_root,
+    // Benches run on a store of their own, so they neither read the user's sessions nor write its layout. The end to
+    // end tests give the app a home of their own.
+    let root = match bench {
+        Some(_) => std::env::temp_dir().join(format!("ade-bench-{}", std::process::id())),
         None => std::env::home_dir().expect("a home directory").join(".agents/app"),
     };
     let instance = ade_core::instance::Launch { args: args[1..].to_vec(), cwd: std::env::current_dir().unwrap_or_default() };
@@ -136,8 +137,16 @@ fn main() {
     {
         eprintln!("ade: no log file: {error}");
     }
+    let store = match ade_core::store::Store::open(&root) {
+        Ok(store) => store,
+        Err(error) => {
+            eprintln!("ade: {error}");
+            std::process::exit(1);
+        }
+    };
     let app = tauri::Builder::default()
         .runtime(cef)
+        .manage(std::sync::Mutex::new(store))
         .plugin(tauri_plugin_notification::init())
         .manage(Launch { started: Instant::now(), bench })
         .manage(os::Inbox::new(os::from_args(&instance.args, &instance.cwd)))
@@ -161,7 +170,13 @@ fn main() {
             term::term_close,
             os::take_opened,
             os::notify,
-            os::set_badge
+            os::set_badge,
+            window::layout,
+            window::save_layout,
+            window::sessions,
+            window::pop_out,
+            window::working,
+            window::quit
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -174,10 +189,14 @@ fn main() {
         .build(tauri::generate_context!());
     match app {
         // macOS hands links to the running app as an open URLs event, as does CEF for a second launch with a link.
-        Ok(app) => app.run(|app, event| {
-            if let tauri::RunEvent::Opened { urls } = event {
-                os::deliver(app, os::from_args(&urls.iter().map(ToString::to_string).collect::<Vec<_>>(), Path::new("/")));
+        Ok(app) => app.run(|app, event| match event {
+            tauri::RunEvent::Opened { urls } => os::deliver(app, os::from_args(&urls.iter().map(ToString::to_string).collect::<Vec<_>>(), Path::new("/"))),
+            // A quit from the menu or the OS while a turn runs waits for the page's held key, as cmd-q in the page does.
+            tauri::RunEvent::ExitRequested { code: None, api, .. } if app.state::<ipc::Sessions>().working() => {
+                api.prevent_exit();
+                let _ = app.emit_to("main", "quit", ());
             }
+            _ => {}
         }),
         // CEF fails to start when another ADE holds its profile; Chromium has already handed this launch to it.
         Err(error) => {

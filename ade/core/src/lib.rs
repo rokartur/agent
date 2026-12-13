@@ -7,6 +7,7 @@ pub mod event;
 pub mod fake;
 pub mod forge;
 pub mod instance;
+pub mod layout;
 pub mod link;
 pub mod local_socket;
 pub mod log;

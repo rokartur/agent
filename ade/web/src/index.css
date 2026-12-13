@@ -1,6 +1,7 @@
 @import "@ui-sdk/core/layer.css";
 @import "tailwindcss" source(none);
 @import "@rokartur/ui/styles.css";
+@import "@rokartur/ui/sources/context-menu.css";
 @source "./";
 
 @font-face {

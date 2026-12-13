@@ -1,7 +1,17 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { LaunchInfo_Serialize as LaunchInfo, Update_Serialize } from "./bindings";
+import type {
+  LaunchInfo_Serialize as LaunchInfo,
+  Layout_Serialize,
+  Node,
+  SessionInfo_Serialize,
+  Tab,
+  Update_Serialize,
+} from "./bindings";
 
 export type Update = Update_Serialize;
+export type Layout = Layout_Serialize;
+export type SessionInfo = SessionInfo_Serialize;
+export type { Node, Tab };
 
 // shortcut: argument names are typed here by hand; tauri-specta generates them once a Tauri 3 alpha ships
 // tauri-apps/tauri#15326.
@@ -54,3 +64,19 @@ export function openTerminal(
 export const writeTerminal = (id: number, data: string) => invoke("term_write", { id, data });
 
 export const closeTerminal = (id: number) => invoke("term_close", { id });
+
+/** The saved layout made fit to show, or the default one. */
+export const loadLayout = () => invoke<Layout>("layout");
+
+export const saveLayout = (layout: Layout) => invoke("save_layout", { layout });
+
+/** The sessions not archived, the most recently updated first. */
+export const sessions = () => invoke<SessionInfo[]>("sessions");
+
+/** Shows `tab` in a window of its own; it comes back as a `popped_in` event when that window closes. */
+export const popOut = (tab: Tab, title: string) => invoke("pop_out", { tab, title });
+
+/** Whether a turn runs: quitting then waits for a held key. */
+export const working = () => invoke<boolean>("working");
+
+export const quit = () => invoke("quit");

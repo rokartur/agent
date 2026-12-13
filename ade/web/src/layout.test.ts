@@ -1,0 +1,84 @@
+import { describe, expect, test } from "vitest";
+import {
+  contains,
+  fromSaved,
+  groupOf,
+  groups,
+  moveTab,
+  openLane,
+  removeTab,
+  restoreTab,
+  splitTab,
+  toSaved,
+  type Workspace,
+} from "./layout";
+import type { Layout } from "./ipc";
+
+const saved: Layout = {
+  center: { kind: "tabs", tabs: [{ kind: "chat" }], active: 0 },
+  left: null,
+  right: {
+    node: { kind: "tabs", tabs: [{ kind: "diff" }, { kind: "files" }, { kind: "overview" }], active: 0 },
+    size: 360,
+    open: true,
+  },
+  bottom: { node: { kind: "tabs", tabs: [], active: 0 }, size: 240, open: false },
+};
+
+const keys = (workspace: Workspace, region: "center" | "right") => {
+  const node = region === "center" ? workspace.center : workspace.right!.node;
+  return groups(node).map((group) => group.tabs.map((tab) => tab.kind));
+};
+
+describe("layout", () => {
+  test("a saved layout comes back unchanged", () => {
+    expect(toSaved(fromSaved(saved))).toEqual(saved);
+  });
+
+  test("a tab dropped on a group's edge splits it, and the emptied group goes", () => {
+    const workspace = fromSaved(saved);
+    const chat = groupOf(workspace, "chat")!.group;
+    const moved = moveTab(workspace, "diff", chat.id, "right");
+    expect(keys(moved, "center")).toEqual([["chat"], ["diff"]]);
+    expect(moved.center.kind === "split" && moved.center.axis).toBe("row");
+    expect(keys(moved, "right")).toEqual([["files", "overview"]]);
+    const back = moveTab(moved, "diff", groupOf(moved, "files")!.group.id, "center", 0);
+    expect(keys(back, "center")).toEqual([["chat"]]);
+    expect(keys(back, "right")).toEqual([["diff", "files", "overview"]]);
+    expect(groupOf(back, "diff")!.group.active).toBe(0);
+  });
+
+  test("a split in the same direction adds a sibling instead of nesting", () => {
+    let workspace = fromSaved(saved);
+    workspace = splitTab(workspace, "files", "right");
+    workspace = splitTab(workspace, "overview", "right");
+    expect(keys(workspace, "right")).toEqual([["diff"], ["overview"], ["files"]]);
+    expect(workspace.right!.node.kind === "split" && workspace.right!.node.sizes).toEqual([512, 512, 1024]);
+  });
+
+  test("a tab alone in its group does not split, and the last tab of a dock leaves an empty group", () => {
+    const workspace = fromSaved(saved);
+    expect(splitTab(workspace, "chat", "right")).toBe(workspace);
+    let emptied = removeTab(removeTab(removeTab(workspace, "diff"), "files"), "overview");
+    expect(keys(emptied, "right")).toEqual([[]]);
+    emptied = restoreTab(emptied, { kind: "files" });
+    expect(keys(emptied, "right")).toEqual([["files"]]);
+  });
+
+  test("a popped-out chat comes home to the center and a lane opens beside the chat", () => {
+    let workspace = removeTab(fromSaved(saved), "chat");
+    expect(contains(workspace, "chat")).toBe(false);
+    workspace = restoreTab(workspace, { kind: "chat" });
+    workspace = openLane(workspace, "second");
+    expect(toSaved(workspace).center).toEqual({
+      kind: "split",
+      axis: "row",
+      sizes: [1024, 1024],
+      children: [
+        { kind: "tabs", tabs: [{ kind: "chat" }], active: 0 },
+        { kind: "tabs", tabs: [{ kind: "lane", session: "second" }], active: 0 },
+      ],
+    });
+    expect(openLane(workspace, "second").center).toEqual(workspace.center);
+  });
+});

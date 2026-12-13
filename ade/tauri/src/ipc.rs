@@ -34,6 +34,11 @@ pub struct Sessions {
 }
 
 impl Sessions {
+    /// Whether any session's turn runs.
+    pub fn working(&self) -> bool {
+        !self.running.lock().unwrap().0.is_empty()
+    }
+
     /// Marks `session`'s turn running or ended, and keeps the computer awake while any runs.
     fn set_running(&self, session: u32, running: bool) {
         let mut guard = self.running.lock().unwrap();
@@ -135,8 +140,14 @@ mod tests {
     #[test]
     fn bindings_match_the_rust_types() {
         // Every integer the contract sends (seq, milliseconds, counts) stays below 2^53, which a JS number holds exactly.
-        let types =
-            specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(specta::Types::default().register::<Update>().register::<crate::LaunchInfo>().register::<crate::os::Opened>());
+        let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(
+            specta::Types::default()
+                .register::<Update>()
+                .register::<crate::LaunchInfo>()
+                .register::<crate::os::Opened>()
+                .register::<ade_core::layout::Layout>()
+                .register::<crate::window::SessionInfo>(),
+        );
         // The `_Serialize` shapes are what Rust sends; serde defaults make the `_Deserialize` ones looser.
         let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-tauri` regenerates this file from the Rust types.";
         let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();

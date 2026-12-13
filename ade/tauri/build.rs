@@ -19,6 +19,12 @@ fn main() {
         "take_opened",
         "notify",
         "set_badge",
+        "layout",
+        "save_layout",
+        "sessions",
+        "pop_out",
+        "working",
+        "quit",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest)).expect("tauri-build");
 }

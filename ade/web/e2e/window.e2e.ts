@@ -1,0 +1,141 @@
+import { closeTarget, expect, invoke, newHome, pageTargets, readIndex, seedIndex, test } from "./app";
+import type { Page } from "@playwright/test";
+
+const session = (id: string, title: string, updated: number) => ({
+  id,
+  title,
+  cwd: process.cwd(),
+  updated,
+  command: [],
+});
+const tabs = (active: number, children: unknown[]) => ({
+  panel_name: "TabPanel",
+  info: { tabs: { active_index: active } },
+  children,
+});
+const panel = (name: string, state: unknown = null) => ({ panel_name: name, info: { panel: state }, children: [] });
+
+/** A layout as the gpui ADE writes it: the chat and a lane side by side, the diff, files and overview on the right. */
+const gpuiLayout = {
+  kind: "layout",
+  id: null,
+  dock: {
+    version: 1,
+    center: {
+      panel_name: "StackPanel",
+      info: { stack: { sizes: [600, 600], axis: 0 } },
+      children: [tabs(0, [panel("Chat")]), tabs(0, [panel("Lane", { session: "second" })])],
+    },
+    right_dock: {
+      panel: tabs(0, [panel("Diff"), panel("Files"), panel("Overview")]),
+      placement: "Right",
+      size: 360,
+      open: true,
+    },
+    bottom_dock: { panel: tabs(0, []), placement: "Bottom", size: 240, open: false },
+  },
+};
+
+const lastLayout = (home: string) =>
+  readIndex(home).findLast((record) => record.kind === "layout")?.dock as
+    | { version: number; layout?: unknown }
+    | undefined;
+const savedWithout = (home: string, kind: string) => {
+  const saved = lastLayout(home);
+  return saved?.version === 2 && !JSON.stringify(saved.layout).includes(`"kind":"${kind}"`);
+};
+const box = async (page: Page, selector: string) => (await page.locator(selector).boundingBox())!;
+const inDock = (page: Page, key: string) =>
+  page.evaluate(
+    (key) => document.querySelector(`[data-tab="${key}"]`)?.closest("[data-dock]")?.getAttribute("data-dock") ?? null,
+    key,
+  );
+
+test("a layout the gpui ADE wrote opens, and a lane comes back after a restart with its session", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [session("first", "First", 2), session("second", "Second", 1), gpuiLayout]);
+  let app = await launch(home);
+  const lane = app.page.locator('[data-tab="lane:second"]');
+  await expect(lane).toHaveText("Second");
+  expect((await box(app.page, '[data-tab="lane:second"]')).x).toBeGreaterThan(
+    (await box(app.page, '[data-tab="chat"]')).x,
+  );
+  expect(await inDock(app.page, "overview")).toBe("right");
+
+  // Under the chat now, by dragging its tab to the bottom edge of the chat's group.
+  const chatGroup = await box(app.page, 'section[data-group]:has([data-tab="chat"])');
+  const from = await box(app.page, '[data-tab="lane:second"]');
+  await app.page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await app.page.mouse.down();
+  await app.page.mouse.move(chatGroup.x + chatGroup.width / 2, chatGroup.y + chatGroup.height - 12, { steps: 8 });
+  await app.page.mouse.up();
+  const below = async (page: Page) => {
+    const [chat, moved] = [await box(page, '[data-tab="chat"]'), await box(page, '[data-tab="lane:second"]')];
+    return moved.y > chat.y + chat.height && Math.abs(moved.x - chat.x) < 4;
+  };
+  await expect.poll(() => below(app.page)).toBe(true);
+  await expect.poll(() => lastLayout(home)?.version).toBe(2);
+
+  expect(await app.quit()).toBe(0);
+  app = await launch(home);
+  await expect(app.page.locator('[data-tab="lane:second"]')).toHaveText("Second");
+  expect(await below(app.page)).toBe(true);
+  await app.quit();
+});
+
+test("a layout saved while the chat is popped out has the chat in the center after a restart", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("first", "First", 1)]);
+  let app = await launch(home);
+  await app.page.locator('[data-tab="chat"]').click({ button: "right" });
+  await app.page.getByRole("menuitem", { name: "Pop out" }).click();
+  await expect.poll(async () => (await pageTargets(app.port)).length).toBe(2);
+  await expect(app.page.locator('[data-tab="chat"]')).toHaveCount(0);
+  await expect.poll(() => savedWithout(home, "chat")).toBe(true);
+
+  expect(await app.quit()).toBe(0);
+  app = await launch(home);
+  await expect(app.page.locator('[data-tab="chat"]')).toHaveCount(1);
+  expect(await inDock(app.page, "chat")).toBeNull();
+
+  // Closing a popped-out window gives its tab back, and a later pop-out still gets a window beside the open one.
+  const popOut = async (key: string) => {
+    await app.page.locator(`[data-tab="${key}"]`).click({ button: "right" });
+    await app.page.getByRole("menuitem", { name: "Pop out" }).click();
+    await expect(app.page.locator(`[data-tab="${key}"]`)).toHaveCount(0);
+  };
+  await popOut("diff");
+  await popOut("files");
+  await expect.poll(async () => (await pageTargets(app.port)).length).toBe(3);
+  const diff = (await pageTargets(app.port)).find((target) => target.url.includes("diff"))!;
+  await closeTarget(app.port, diff.id);
+  await expect(app.page.locator('[data-tab="diff"]')).toHaveCount(1);
+  expect(await inDock(app.page, "diff")).toBe("right");
+  await popOut("overview");
+  await expect.poll(async () => (await pageTargets(app.port)).length).toBe(3);
+  await app.quit();
+});
+
+test("cmd-q while an agent works holds under an overlay, and a release keeps the app", async ({ launch }) => {
+  const home = newHome();
+  const app = await launch(home);
+  const info = (await invoke(app.page, "launch")) as { fake_agent: string[] };
+  const id = await invoke(app.page, "start_session", { command: info.fake_agent, cwd: process.cwd() });
+  // The fake agent holds a prompt of "hold" until it is cancelled.
+  const turn = invoke(app.page, "send_prompt", { session: id, text: "hold" }).catch((error: Error) => error.message);
+  await expect.poll(() => invoke(app.page, "working")).toBe(true);
+
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  await app.page.keyboard.down(mod);
+  await app.page.keyboard.down("q");
+  await expect(app.page.getByRole("alertdialog", { name: "Quitting" })).toBeVisible();
+  await app.page.keyboard.up("q");
+  await app.page.keyboard.up(mod);
+  await expect(app.page.getByRole("alertdialog", { name: "Quitting" })).toHaveCount(0);
+  expect(await invoke(app.page, "working"), `the turn ended: ${await Promise.race([turn, "still running"])}`).toBe(
+    true,
+  );
+  expect(await app.quit()).toBe(0);
+});
