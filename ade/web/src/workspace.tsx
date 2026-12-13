@@ -138,6 +138,9 @@ function breadcrumb(session: SessionInfo) {
   return crumbs;
 }
 
+/** The save `useSave` still waits to write; a quit writes it first. */
+let pendingSave: (() => Promise<unknown>) | undefined;
+
 /** Writes the layout a moment after it last changed; the first one, as loaded, is not written back. */
 function useSave(workspace: Workspace | null) {
   const first = useRef(true);
@@ -147,9 +150,19 @@ function useSave(workspace: Workspace | null) {
       first.current = false;
       return;
     }
-    const timer = setTimeout(() => void saveLayout(toSaved(workspace)), SAVE_DELAY_MS);
+    const save = () => {
+      pendingSave = undefined;
+      return saveLayout(toSaved(workspace));
+    };
+    pendingSave = save;
+    const timer = setTimeout(() => void save(), SAVE_DELAY_MS);
     return () => clearTimeout(timer);
   }, [workspace]);
+}
+
+async function saveAndQuit() {
+  await pendingSave?.();
+  await quit();
 }
 
 /**
@@ -163,7 +176,7 @@ function useQuitHold() {
     const hold = () => {
       if (timer) return;
       setStarted(performance.now());
-      timer = setTimeout(() => void quit(), QUIT_HOLD_MS);
+      timer = setTimeout(() => void saveAndQuit(), QUIT_HOLD_MS);
     };
     const release = () => {
       clearTimeout(timer);
@@ -174,7 +187,7 @@ function useQuitHold() {
       if (event.key.toLowerCase() !== "q" || !(mac ? event.metaKey : event.ctrlKey) || event.repeat) return;
       event.preventDefault();
       if (await working()) hold();
-      else void quit();
+      else void saveAndQuit();
     };
     const up = (event: KeyboardEvent) => {
       if (timer && ["q", "Q", "Meta", "Control"].includes(event.key)) release();

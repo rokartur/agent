@@ -76,7 +76,8 @@ test("a layout the gpui ADE wrote opens, and a lane comes back after a restart w
     return moved.y > chat.y + chat.height && Math.abs(moved.x - chat.x) < 4;
   };
   await expect.poll(() => below(app.page)).toBe(true);
-  await expect.poll(() => lastLayout(home)?.version).toBe(2);
+  // A press on the tab saved its activation before the drop; the quit below must come after the drop's save.
+  await expect.poll(() => JSON.stringify(lastLayout(home))).toContain('"axis":"column"');
 
   expect(await app.quit()).toBe(0);
   app = await launch(home);
