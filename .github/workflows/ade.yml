@@ -170,9 +170,6 @@ jobs:
         os: [macos-latest, windows-latest, ubuntu-24.04]
     name: tauri-${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-      packages: read
     defaults:
       run:
         working-directory: ade/web
@@ -200,11 +197,12 @@ jobs:
       - if: runner.os == 'Linux'
         run: rustup component add clippy rustfmt
         working-directory: ade
-      # @rokartur/ui is private on GitHub Packages (ade/web/.npmrc routes its scope there); the job's own token reads it.
-      # A fork's pull request gets a token without package access, so its install fails.
+      # @rokartur/ui is private on GitHub Packages (ade/web/.npmrc routes its scope there). The job's GITHUB_TOKEN got 403
+      # (run 49114692542), so a classic token with only read:packages reads it. A fork's pull request gets no secrets, so
+      # its install fails.
       - run: echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
         env:
-          PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
       - run: bun install --frozen-lockfile
       - if: runner.os == 'Linux'
         run: |
