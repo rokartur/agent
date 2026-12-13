@@ -8,9 +8,10 @@ app=$1
 entitlements=$(cd "$(dirname "$0")/../tauri" && pwd)/entitlements.plist
 
 identity=${ADE_SIGN_IDENTITY:--}
-timestamp=--timestamp
-[ "$identity" = - ] && timestamp=--timestamp=none
-sign() { codesign --force --options runtime "$timestamp" --sign "$identity" "$@"; }
+flags=(--timestamp --options runtime)
+# The hardened runtime's library validation refuses an ad hoc signed CEF framework: it has no team to match.
+[ "$identity" = - ] && flags=(--timestamp=none)
+sign() { codesign --force "${flags[@]}" --sign "$identity" "$@"; }
 
 framework="$app/Contents/Frameworks/Chromium Embedded Framework.framework"
 for library in "$framework"/Libraries/*.dylib; do sign "$library"; done

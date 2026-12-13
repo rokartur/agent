@@ -81,7 +81,7 @@ test("a layout the gpui ADE wrote opens, and a lane comes back after a restart w
   expect(await app.quit()).toBe(0);
   app = await launch(home);
   await expect(app.page.locator('[data-tab="lane:second"]')).toHaveText("Second");
-  expect(await below(app.page)).toBe(true);
+  await expect.poll(() => below(app.page)).toBe(true);
   await app.quit();
 });
 
