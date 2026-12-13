@@ -208,3 +208,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" Agent-windows-x86_64.zip --repo "$GITHUB_REPOSITORY"
+
+  # The Tauri app (ADR 0008) for the three OSes, packaged and signed by tauri.yml. Until the cutover (#517) it ships
+  # beside the gpui app, as ADE-* assets the gpui app's update check does not read.
+  tauri:
+    uses: ./.github/workflows/tauri.yml
+    with:
+      release: true
+    secrets: inherit
+
+  tauri-assets:
+    needs: [publish, tauri]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ade-tauri-*
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" ADE-* --repo "$GITHUB_REPOSITORY"
