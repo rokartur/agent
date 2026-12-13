@@ -22,15 +22,21 @@ specta = { version = "=2.0.0-rc.29", features = ["derive", "serde_json1"], optio
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSColor", "NSColorSpace"] }
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSError", "NSString", "NSURL"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
 # A window snap shot: the windows on screen, and the text of one through the accessibility API.
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGWindow"] }
 objc2-application-services = { version = "0.3", default-features = false, features = ["std", "AXUIElement", "AXError", "HIServices", "libc"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.13", default-features = false, features = ["settings", "async-io"] }
+ashpd = { version = "0.13", default-features = false, features = ["settings", "inhibit", "async-io"] }
+# The inhibit portal's calls run on a thread of their own; already in ashpd's tree.
+async-io = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-registry = "0.6"
 # Job objects, process times, the time zone, the animation setting and stderr; already in the tree through notify and rustix.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Time", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Time", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_Media_Audio", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }

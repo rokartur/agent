@@ -290,6 +290,18 @@ export type Limits_Serialize = {
 	reached: boolean,
 };
 
+/**
+ *  Something the OS asked the window to show. The page takes them with `take_opened` at start and on each `opened`
+ *  event, so one that arrives before the page loads waits here.
+ */
+export type Opened = 
+/**  An `agent://new?prompt=` link: a new session's draft, never sent on its own. */
+{ kind: "draft"; prompt: string } | 
+/**  A directory a launch named, as an absolute path. */
+{ kind: "project"; dir: string } | 
+/**  A click on the notification of this session; the page finds where it shows at click time. */
+{ kind: "session"; session: number };
+
 export type PermissionOption = PermissionOption_Serialize | PermissionOption_Deserialize;
 
 export type PermissionOption_Deserialize = {

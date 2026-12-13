@@ -1,0 +1,127 @@
+//! What the OS hands the app: links, later launches' arguments and notification clicks become `Opened` items the page
+//! takes; notifications, sounds and the unread badge go the other way.
+
+use std::path::Path;
+use std::sync::Mutex;
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, Window};
+use tauri_plugin_notification::NotificationExt;
+
+/// Something the OS asked the window to show. The page takes them with `take_opened` at start and on each `opened`
+/// event, so one that arrives before the page loads waits here.
+#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Opened {
+    /// An `agent://new?prompt=` link: a new session's draft, never sent on its own.
+    Draft { prompt: String },
+    /// A directory a launch named, as an absolute path.
+    Project { dir: String },
+    /// A click on the notification of this session; the page finds where it shows at click time.
+    Session { session: u32 },
+}
+
+pub struct Inbox(Mutex<Vec<Opened>>);
+
+impl Inbox {
+    pub fn new(opened: Vec<Opened>) -> Inbox {
+        Inbox(Mutex::new(opened))
+    }
+}
+
+/// The items a launch's arguments ask for: links and directories, relative ones against the launch's `cwd`. Flags
+/// such as `--remote-debugging-port=` are the launch's own.
+pub fn from_args(args: &[String], cwd: &Path) -> Vec<Opened> {
+    let mut opened = Vec::new();
+    for arg in args {
+        if arg.starts_with("agent://") {
+            opened.extend(ade_core::link::draft(arg).map(|prompt| Opened::Draft { prompt }));
+        } else if !arg.starts_with('-') {
+            opened.push(Opened::Project { dir: cwd.join(arg).to_string_lossy().into_owned() });
+        }
+    }
+    opened
+}
+
+/// Queues `opened` for the page and brings the window to the front: a later launch or a link asks for the app.
+pub fn deliver(app: &AppHandle, opened: Vec<Opened>) {
+    app.state::<Inbox>().0.lock().unwrap().extend(opened);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    let _ = app.emit("opened", ());
+}
+
+/// A click on a notification opens its session.
+pub fn on_notification_click(app: &AppHandle) -> tauri_plugin_notification::Result<()> {
+    let handle = app.clone();
+    app.notification().on_action(move |performed| {
+        let session = performed.notification().map(|notification| notification.id());
+        if let Some(session) = session.filter(|_| performed.action_id() == "tap").and_then(|id| u32::try_from(id).ok()) {
+            deliver(&handle, vec![Opened::Session { session }]);
+        }
+    })
+}
+
+#[tauri::command]
+pub fn take_opened(inbox: tauri::State<Inbox>) -> Vec<Opened> {
+    std::mem::take(&mut *inbox.0.lock().unwrap())
+}
+
+/// Posts a system notification for `session` and plays `sound`: a system sound's name or a file's path, "" for none.
+/// The page decides when, from the session's attention and the notification settings.
+#[tauri::command]
+pub fn notify(app: AppHandle, session: u32, title: String, body: String, sound: String) -> Result<(), String> {
+    let id = i32::try_from(session).map_err(|error| error.to_string())?;
+    app.notification().builder().id(id).title(title).body(body).show().map_err(|error| error.to_string())?;
+    ade_core::sound::play(&sound);
+    Ok(())
+}
+
+/// The unread count on the app's icon: the Dock badge on macOS, the launcher's count on Linux desktops that show one
+/// (the Unity launcher API), a dot over the taskbar button on Windows. 0 clears it.
+#[tauri::command]
+pub fn set_badge(window: Window, count: u32) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if count > 0 {
+        ade_core::badge::allow();
+    }
+    #[cfg(windows)]
+    let set = window.set_overlay_icon((count > 0).then(dot));
+    #[cfg(not(windows))]
+    let set = window.set_badge_count((count > 0).then_some(i64::from(count)));
+    set.map_err(|error| error.to_string())
+}
+
+/// A red dot for the taskbar overlay.
+// shortcut: no digits, Windows draws the overlay at 16 px where a count barely reads; draw one if users ask.
+#[cfg(windows)]
+fn dot() -> tauri::image::Image<'static> {
+    const SIZE: u32 = 16;
+    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
+            let inside = dx * dx + dy * dy <= 7.5 * 7.5;
+            rgba.extend(if inside { [0xe5, 0x48, 0x4d, 0xff] } else { [0, 0, 0, 0] });
+        }
+    }
+    tauri::image::Image::new_owned(rgba, SIZE, SIZE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_launch_asks_for_its_links_and_directories() {
+        let cwd = Path::new("/home/me");
+        let args = ["--remote-debugging-port=9333", "agent://new?prompt=fix+it", "agent://settings", "project", "/abs"].map(String::from);
+        assert_eq!(
+            from_args(&args, cwd),
+            vec![Opened::Draft { prompt: "fix it".into() }, Opened::Project { dir: cwd.join("project").to_string_lossy().into_owned() }, Opened::Project { dir: "/abs".into() },]
+        );
+    }
+}

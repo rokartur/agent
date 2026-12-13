@@ -410,7 +410,7 @@ impl Ade {
             self.terminals.update(cx, |terminals, cx| terminals.scan_ports(cx));
         }
         self.count_badge(cx);
-        // The keep-awake segment shows the store's `caffeinate`, which a turn's start and end move.
+        // The keep-awake segment shows the store's wake hold, which a turn's start and end move.
         cx.notify();
         let attention = if asks && session.read(cx).waits_on_user() {
             Attention::NeedsYou

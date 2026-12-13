@@ -1,8 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ipc;
+mod os;
 mod term;
 
+use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -103,19 +105,42 @@ fn main() {
     };
     // The end to end tests drive the window over CDP. A listening port lets any local process drive it, so only on ask.
     let debugging_port = args.iter().find_map(|arg| arg.strip_prefix("--remote-debugging-port=")).and_then(|port| port.parse().ok());
+    let test_root = std::env::temp_dir().join("ade-remote-debugging");
     let mut cef = tauri_runtime_cef::Cef::default();
     if let Some(port) = debugging_port {
         // A profile that ever ran without the port keeps the server pinned off in its Local State, so a CDP run gets
         // its own cache root, away from the user's profile and its lock.
-        cef = cef.remote_debugging(RemoteDebugging::Port { port, allowed_origins: Vec::new() }).root_cache_path(std::env::temp_dir().join("ade-remote-debugging"));
+        cef = cef.remote_debugging(RemoteDebugging::Port { port, allowed_origins: Vec::new() }).root_cache_path(test_root.clone());
     }
     if bench.is_some() || debugging_port.is_some() {
         // A bench or test must not wait on a keychain prompt: macOS asks when another Chromium app owns "Chromium Safe Storage".
         cef = cef.secret_storage(tauri_runtime_cef::SecretStorage::Mock);
     }
+    // A test's app is the one its later launches reach, not the user's.
+    let root = match debugging_port {
+        Some(_) => test_root,
+        None => std::env::home_dir().expect("a home directory").join(".agents/app"),
+    };
+    let instance = ade_core::instance::Launch { args: args[1..].to_vec(), cwd: std::env::current_dir().unwrap_or_default() };
+    let socket = root.join("instance.sock");
+    // Before CEF starts: a second CEF on the same profile stops, but hands the running one only its links.
+    if bench.is_none() && ade_core::instance::hand_off(&socket, &instance) {
+        return;
+    }
+    if let Err(error) = std::fs::create_dir_all(&root) {
+        eprintln!("ade: {}: {error}", root.display());
+    }
+    if bench.is_none()
+        && debugging_port.is_none()
+        && let Err(error) = ade_core::log::capture(&ade_core::log::log_path(&root))
+    {
+        eprintln!("ade: no log file: {error}");
+    }
     let app = tauri::Builder::default()
         .runtime(cef)
+        .plugin(tauri_plugin_notification::init())
         .manage(Launch { started: Instant::now(), bench })
+        .manage(os::Inbox::new(os::from_args(&instance.args, &instance.cwd)))
         .manage(ipc::Sessions::default())
         .manage(term::Terminals::default())
         .invoke_handler(tauri::generate_handler![
@@ -133,11 +158,27 @@ fn main() {
             ipc::close_session,
             term::term_open,
             term::term_write,
-            term::term_close
+            term::term_close,
+            os::take_opened,
+            os::notify,
+            os::set_badge
         ])
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            os::on_notification_click(&handle)?;
+            if bench.is_none() {
+                ade_core::instance::listen(&socket, move |launch| os::deliver(&handle, os::from_args(&launch.args, &launch.cwd)))?;
+            }
+            Ok(())
+        })
         .build(tauri::generate_context!());
     match app {
-        Ok(app) => app.run(|_, _| {}),
+        // macOS hands links to the running app as an open URLs event, as does CEF for a second launch with a link.
+        Ok(app) => app.run(|app, event| {
+            if let tauri::RunEvent::Opened { urls } = event {
+                os::deliver(app, os::from_args(&urls.iter().map(ToString::to_string).collect::<Vec<_>>(), Path::new("/")));
+            }
+        }),
         // CEF fails to start when another ADE holds its profile; Chromium has already handed this launch to it.
         Err(error) => {
             eprintln!("ADE did not start: {error}. Another ADE may be running.");

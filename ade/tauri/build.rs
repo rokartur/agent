@@ -16,6 +16,9 @@ fn main() {
         "term_open",
         "term_write",
         "term_close",
+        "take_opened",
+        "notify",
+        "set_badge",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest)).expect("tauri-build");
 }

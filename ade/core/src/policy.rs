@@ -6,7 +6,13 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::Value;
 
+#[cfg(target_os = "macos")]
 pub const PATH: &str = "/Library/Application Support/Agent/policy.json";
+/// Not `%ProgramData%`: the user sets that variable, and could point it at a policy of their own.
+#[cfg(windows)]
+pub const PATH: &str = r"C:\ProgramData\Agent\policy.json";
+#[cfg(target_os = "linux")]
+pub const PATH: &str = "/etc/agent/policy.json";
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]

@@ -206,13 +206,18 @@ version = "0.1.125"
 dependencies = [
  "ashpd",
  "async-channel",
+ "async-io",
+ "block2 0.6.2",
  "crc32fast",
  "libc",
  "libghostty-vt",
+ "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-application-services",
  "objc2-core-foundation",
  "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications",
  "portable-pty",
  "serde",
  "serde_json",
@@ -236,6 +241,7 @@ dependencies = [
  "specta-util",
  "tauri",
  "tauri-build",
+ "tauri-plugin-notification",
  "tauri-runtime-cef",
 ]
 
@@ -10056,6 +10062,42 @@ dependencies = [
  "syn 2.0.119",
  "tauri-codegen",
  "tauri-utils",
+]
+
+[[package]]
+name = "tauri-plugin"
+version = "3.0.0-alpha.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41a865f60dc34ac9ea2d69f8c65e1344709809cc5c50ce34ed0842d0faefe51f"
+dependencies = [
+ "anyhow",
+ "glob",
+ "plist",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "tauri-utils",
+ "walkdir",
+]
+
+[[package]]
+name = "tauri-plugin-notification"
+version = "3.0.0-alpha.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b72896d9e7baa15e08d7fdc5c308929f50cc25483cdf699b59231d0f28f3bedd"
+dependencies = [
+ "log",
+ "notify-rust",
+ "rand 0.9.5",
+ "serde",
+ "serde_json",
+ "serde_repr",
+ "tauri",
+ "tauri-plugin",
+ "thiserror 2.0.21",
+ "time",
+ "url",
+ "zbus 5.19.0",
 ]
 
 [[package]]

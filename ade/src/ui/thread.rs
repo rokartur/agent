@@ -2691,7 +2691,7 @@ mod tests {
         let session = cx.new(|cx| Session::open(store, Session::new_meta(&root.to_string_lossy(), Vec::new()), cx).unwrap());
         let window = cx.add_window(|window, cx| ThreadView::new(session.clone(), ToolCalls::All, window, cx));
         let footer_at = |cx: &mut TestAppContext| window.update(cx, |view, _, _| view.rows.iter().position(|row| matches!(row, Row::Footer { .. }))).unwrap();
-        // Applied directly: a pushed TurnStart would start caffeinate on another thread.
+        // Applied directly: a pushed TurnStart would take the wake hold on another thread.
         let apply = |events: Vec<Event>, cx: &mut TestAppContext| {
             window
                 .update(cx, |view, _, cx| {

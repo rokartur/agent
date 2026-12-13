@@ -1,7 +1,7 @@
 //! The one seam between ade-core and the web: plain commands, and each window's agent events as one Channel
 //! message per frame. The TypeScript side of every type here is generated into `ade/web/src/bindings.ts`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -28,6 +28,27 @@ pub struct Sessions {
     agents: Mutex<HashMap<u32, Arc<Agent>>>,
     /// Each window's coalescer, by window label. A page that reloads subscribes again and replaces its own.
     windows: Mutex<HashMap<String, async_channel::Sender<Update>>>,
+    /// The sessions whose turn runs, and the wake hold they keep while any does.
+    // shortcut: always held, the `keep_awake` setting reaches this app with the settings in #511.
+    running: Mutex<(HashSet<u32>, Option<ade_core::awake::Hold>)>,
+}
+
+impl Sessions {
+    /// Marks `session`'s turn running or ended, and keeps the computer awake while any runs.
+    fn set_running(&self, session: u32, running: bool) {
+        let mut guard = self.running.lock().unwrap();
+        let (sessions, hold) = &mut *guard;
+        if running {
+            sessions.insert(session);
+        } else {
+            sessions.remove(&session);
+        }
+        if sessions.is_empty() {
+            *hold = None;
+        } else if hold.is_none() {
+            *hold = ade_core::awake::hold().map_err(|error| eprintln!("ade: {error}")).ok();
+        }
+    }
 }
 
 #[tauri::command]
@@ -62,8 +83,10 @@ pub async fn start_session(app: AppHandle, window: Window, command: Vec<String>,
 #[tauri::command]
 pub async fn send_prompt(sessions: State<'_, Sessions>, session: u32, text: String) -> Result<String, String> {
     let agent = agent(&sessions, session)?;
-    let (stop_reason, _tokens) = agent.prompt(vec![json!({"type": "text", "text": text})]).await?;
-    Ok(stop_reason)
+    sessions.set_running(session, true);
+    let answer = agent.prompt(vec![json!({"type": "text", "text": text})]).await;
+    sessions.set_running(session, false);
+    Ok(answer?.0)
 }
 
 #[tauri::command]
@@ -112,7 +135,8 @@ mod tests {
     #[test]
     fn bindings_match_the_rust_types() {
         // Every integer the contract sends (seq, milliseconds, counts) stays below 2^53, which a JS number holds exactly.
-        let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(specta::Types::default().register::<Update>().register::<crate::LaunchInfo>());
+        let types =
+            specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(specta::Types::default().register::<Update>().register::<crate::LaunchInfo>().register::<crate::os::Opened>());
         // The `_Serialize` shapes are what Rust sends; serde defaults make the `_Deserialize` ones looser.
         let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-tauri` regenerates this file from the Rust types.";
         let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();

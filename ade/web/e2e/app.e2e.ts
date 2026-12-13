@@ -1,5 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
-import { expect, FAKE_CHUNKS, show, test } from "./app";
+import { join } from "node:path";
+import { expect, FAKE_CHUNKS, invoke, launchAgain, show, test } from "./app";
 
 test("the home page names the app's version and its Chromium", async ({ app }) => {
   await show(app, "/");
@@ -16,6 +17,18 @@ test("the page takes the system's appearance with @rokartur/ui's fonts and the O
   // A Linux desktop without an accent in its portal, as on CI, keeps libadwaita's blue.
   if (process.platform === "linux") await expect.poll(accent).toMatch(/^#[0-9a-f]{6}$/);
   else await expect.poll(accent).not.toBe("#3584e4");
+});
+
+test("a later launch hands its link and its directory to the running app and exits", async ({ app }) => {
+  expect(await invoke(app, "take_opened")).toEqual([]);
+  expect(await launchAgain(["agent://new?prompt=fix+the%20build", "sub"])).toBe(0);
+  // The running app reads the handed launch on a thread of its own, a moment after the later one exits.
+  await expect
+    .poll(() => invoke(app, "take_opened"))
+    .toEqual([
+      { kind: "draft", prompt: "fix the build" },
+      { kind: "project", dir: join(process.cwd(), "sub") },
+    ]);
 });
 
 test("8 fake agent sessions stream every chunk through the IPC contract", async ({ app }) => {

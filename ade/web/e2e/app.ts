@@ -30,6 +30,20 @@ export const test = base.extend<object, { app: Page }>({
   ],
 });
 
+/** Starts the app again, as a link or the launcher does while it runs; resolves with that launch's exit code. */
+export function launchAgain(args: string[]) {
+  const exe = process.env.ADE_APP;
+  if (!exe) throw new Error("ADE_APP names the built app's executable");
+  const launch = spawn(exe, [`--remote-debugging-port=${PORT}`, ...args], { stdio: "inherit" });
+  return new Promise<number | null>((resolve) => launch.on("exit", resolve));
+}
+
+/** Calls an app command from the page, as `ade/web/src/ipc.ts` does. */
+export function invoke(app: Page, command: string) {
+  type Tauri = { __TAURI_INTERNALS__: { invoke: (command: string) => Promise<unknown> } };
+  return app.evaluate((command) => (window as unknown as Tauri).__TAURI_INTERNALS__.invoke(command), command);
+}
+
 /** Opens `route` the way the app does, by its hash: the window runs on and keeps its state. */
 export async function show(app: Page, route: string) {
   await app.evaluate((hash) => {

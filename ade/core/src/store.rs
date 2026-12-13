@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, OnceLock, mpsc};
 
 use serde::de::DeserializeOwned;
@@ -344,7 +343,7 @@ pub struct Settings {
     pub worktree: WorktreeDefaults,
     #[serde(default)]
     pub notifications: Notifications,
-    /// `caffeinate` keeps the Mac awake while a turn runs.
+    /// The computer stays awake while a turn runs.
     #[serde(default = "default_true")]
     pub keep_awake: bool,
     /// The thread details card over the chat's top right.
@@ -456,7 +455,15 @@ pub struct Notifications {
 
 impl Default for Notifications {
     fn default() -> Notifications {
-        Notifications { finished: true, needs_you: true, finished_sound: "Glass".into(), needs_you_sound: "Funk".into(), muted_projects: Vec::new() }
+        // A name from each OS's own sounds: see `crate::sound`.
+        let (finished, needs_you) = if cfg!(windows) {
+            ("Windows Notify System Generic", "Windows Notify Messaging")
+        } else if cfg!(target_os = "linux") {
+            ("complete", "message-new-instant")
+        } else {
+            ("Glass", "Funk")
+        };
+        Notifications { finished: true, needs_you: true, finished_sound: finished.into(), needs_you_sound: needs_you.into(), muted_projects: Vec::new() }
     }
 }
 
@@ -752,8 +759,8 @@ pub struct Store {
     running: HashSet<String>,
     /// The sessions on another computer whose connection dropped and did not come back.
     unreachable: HashSet<String>,
-    /// `caffeinate -i`, while any turn runs: the Mac does not idle-sleep under a working agent.
-    caffeinate: Option<Child>,
+    /// Held while any turn runs: the computer does not idle-sleep under a working agent.
+    awake: Option<crate::awake::Hold>,
     /// The peer card listing the threads, `~/.agents/peers/<pid>.json`, and the socket that takes their messages.
     peer_card: Option<(PathBuf, PathBuf)>,
     schedules: Vec<crate::wake::Schedule>,
@@ -799,7 +806,7 @@ impl Store {
             reported: RefCell::default(),
             running: HashSet::new(),
             unreachable: HashSet::new(),
-            caffeinate: None,
+            awake: None,
             peer_card: None,
             schedules,
             policy,
@@ -1011,8 +1018,7 @@ impl Store {
         }
     }
 
-    /// Marks the session's turn running or ended, and holds `caffeinate` while any runs. `-w` ends it with ADE, so a
-    /// crash leaves no Mac awake.
+    /// Marks the session's turn running or ended, and keeps the computer awake while any runs.
     pub fn set_running(&mut self, id: &str, running: bool) {
         if running {
             self.running.insert(id.to_string());
@@ -1023,21 +1029,17 @@ impl Store {
         self.keep_awake();
     }
 
-    /// Starts or ends `caffeinate` as the running turns and the `keep_awake` setting say.
+    /// Holds or lets go of the computer's wake as the running turns and the `keep_awake` setting say.
     pub fn keep_awake(&mut self) {
         if self.running.is_empty() || !self.settings(None).keep_awake {
-            if let Some(mut child) = self.caffeinate.take() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        } else if self.caffeinate.is_none() && cfg!(target_os = "macos") {
-            let spawned = Command::new("caffeinate").args(["-i", "-w", &std::process::id().to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-            self.caffeinate = spawned.map_err(|error| eprintln!("ade: caffeinate: {error}")).ok();
+            self.awake = None;
+        } else if self.awake.is_none() {
+            self.awake = crate::awake::hold().map_err(|error| eprintln!("ade: {error}")).ok();
         }
     }
 
     pub fn awake(&self) -> bool {
-        self.caffeinate.is_some()
+        self.awake.is_some()
     }
 
     pub fn save_session(&mut self, meta: SessionMeta) -> Result<(), String> {
@@ -1120,6 +1122,7 @@ pub fn now_ms() -> u64 {
 mod tests {
     use super::*;
     use crate::event::Event;
+    use std::process::{Command, Stdio};
 
     #[test]
     #[cfg(target_os = "macos")]
@@ -1128,12 +1131,12 @@ mod tests {
         let alive = |pid: u32| Command::new("kill").args(["-0", &pid.to_string()]).stderr(Stdio::null()).status().unwrap().success();
         store.set_running("a", true);
         store.set_running("b", true);
-        let pid = store.caffeinate.as_ref().map(Child::id).expect("caffeinate started");
+        let pid = store.awake.as_ref().map(crate::awake::Hold::pid).expect("caffeinate started");
         assert!(alive(pid));
         store.set_running("a", false);
-        assert_eq!(store.caffeinate.as_ref().map(Child::id), Some(pid), "b still works");
+        assert_eq!(store.awake.as_ref().map(crate::awake::Hold::pid), Some(pid), "b still works");
         store.set_running("b", false);
-        assert!(store.caffeinate.is_none() && !alive(pid), "caffeinate outlived the last turn");
+        assert!(store.awake.is_none() && !alive(pid), "caffeinate outlived the last turn");
         store.set_running("c", true);
         store.change_settings(None, |settings| settings.keep_awake = false).unwrap();
         store.keep_awake();
