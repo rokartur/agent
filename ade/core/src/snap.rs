@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Accessibility nodes read from one window at most, so a huge web page or table cannot stall the snap shot.
+#[cfg(target_os = "macos")]
 const NODE_LIMIT: usize = 4000;
+#[cfg(target_os = "macos")]
 const TEXT_LIMIT: usize = 20_000;
 
 #[derive(Clone, Debug, PartialEq)]
