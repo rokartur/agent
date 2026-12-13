@@ -38,10 +38,19 @@ jobs:
       run:
         working-directory: ade/web
         shell: bash
-    env:
-      DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
     steps:
       - uses: actions/checkout@v7
+      # Only this step and the keychain's see the certificate: every other step runs package scripts from npm.
+      - id: signing
+        if: inputs.release && runner.os == 'macOS'
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+        run: |
+          if [ -n "$DEVELOPER_ID_P12" ]; then
+            echo "identity=Developer ID Application: Artur Rok (N529W98U62)" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::DEVELOPER_ID_P12 is not set, so this release ships without ADE-macos-arm64.zip"
+          fi
       - if: inputs.release
         name: Tag matches Cargo.toml
         working-directory: ade
@@ -96,11 +105,10 @@ jobs:
           cargo fmt --check -p ade-tauri
           cargo clippy -p ade-tauri --all-targets --locked -- -D warnings
           cargo test -p ade-tauri --release --locked
-      - if: inputs.release && runner.os == 'macOS' && env.DEVELOPER_ID_P12 == ''
-        run: echo "::notice::DEVELOPER_ID_P12 is not set, so this release ships without ADE-macos-arm64.zip"
-      - if: inputs.release && runner.os == 'macOS' && env.DEVELOPER_ID_P12 != ''
+      - if: steps.signing.outputs.identity
         name: Keychain with the Developer ID certificate and the notary key
         env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
           DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
           NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
@@ -122,7 +130,7 @@ jobs:
       - name: Package
         working-directory: ade
         env:
-          ADE_SIGN_IDENTITY: "${{ inputs.release && env.DEVELOPER_ID_P12 != '' && 'Developer ID Application: Artur Rok (N529W98U62)' || '' }}"
+          ADE_SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
         run: scripts/package-tauri.sh | tee -a "$GITHUB_STEP_SUMMARY"
       # --bench-start prints the milliseconds to the first painted frame and the user agent, then quits, so a window that
       # never paints fails here. Then the end to end suite drives the packaged app's window over CDP: one engine, one suite.
@@ -146,7 +154,7 @@ jobs:
           jq -rR 'fromjson? | .user_agent | capture("Chrome/(?<v>[0-9.]+)").v | "chromium \(.)"' first-paint.json | tee -a "$GITHUB_STEP_SUMMARY"
           cd web
           ADE_APP=$exe "${display[@]}" bun run e2e
-      - if: inputs.release && runner.os == 'macOS' && env.DEVELOPER_ID_P12 != ''
+      - if: steps.signing.outputs.identity
         working-directory: ade
         run: scripts/notarize.sh dist/tauri/ADE.app dist/tauri/ADE-macos-arm64.zip
       # ADR 0007: Windows trusts a download by the Ed25519 signature of the release key, here over the whole zip.
@@ -159,7 +167,7 @@ jobs:
           openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/signing.pem" -in dist/tauri/ADE-windows-x86_64.zip -out dist/tauri/ADE-windows-x86_64.zip.sig
           rm "$RUNNER_TEMP/signing.pem"
       # release.yml attaches these to the release.
-      - if: ${{ !(inputs.release && runner.os == 'macOS' && env.DEVELOPER_ID_P12 == '') }}
+      - if: ${{ !(inputs.release && runner.os == 'macOS' && !steps.signing.outputs.identity) }}
         uses: actions/upload-artifact@v7
         with:
           name: ade-tauri-${{ matrix.os }}
