@@ -101,7 +101,15 @@ impl Client {
         let request = match (&account.secret, account.provider.as_str()) {
             (Secret::ApiKey(key), "anthropic") => http.get(format!("{}/v1/models?limit=1000", self.anthropic_base)).header("anthropic-version", "2023-06-01").header("x-api-key", key),
             (Secret::Pool { url, token }, _) => {
-                return fetch_models(http.get(format!("{url}/api/v1/pool/v1/models")).header("anthropic-version", "2023-06-01").header("x-api-key", token), models::parse_pool);
+                let list = format!("{url}/api/v1/pool/v1/models");
+                let mut listed = fetch_models(http.get(&list).header("x-api-key", token), models::parse_pool_openai)?;
+                // Only Anthropic's own list gives a Claude model's context window and async tools.
+                if listed.iter().any(|m| models::pool_claude(&m.id)) {
+                    listed.retain(|m| !models::pool_claude(&m.id));
+                    let claude = fetch_models(http.get(&list).header("anthropic-version", "2023-06-01").header("x-api-key", token), models::parse_pool)?;
+                    listed.splice(0..0, claude);
+                }
+                return Ok(listed);
             }
             (Secret::OAuth(tokens), "anthropic") => http
                 .get(format!("{}/v1/models?limit=1000", self.anthropic_base))

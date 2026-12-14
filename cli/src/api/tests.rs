@@ -545,6 +545,84 @@ fn a_usagefleet_pool_gets_plain_messages_at_its_own_server_and_reports_stacked_w
     assert!(client.accounts()[0].oauth);
 }
 
+/// A usagefleet server whose OpenAI model list is `openai_list`; it sends each request's head and body to the receiver.
+fn mock_pool(openai_list: &'static str) -> (String, std::sync::mpsc::Receiver<(String, String)>) {
+    use std::io::{BufRead, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (seen, requests) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (mut head, mut header, mut length) = (String::new(), String::new(), 0);
+            while reader.read_line(&mut header).unwrap() > 2 {
+                if let Some(value) = header.to_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                head.push_str(&header.to_lowercase());
+                header.clear();
+            }
+            let mut body = vec![0; length];
+            std::io::Read::read_exact(&mut reader, &mut body).unwrap();
+            let reply = if head.contains("/models") && head.contains("anthropic-version") {
+                r#"{"data":[{"id":"claude-x","max_input_tokens":200000,"max_tokens":8192}]}"#.to_string()
+            } else if head.contains("/models") {
+                openai_list.to_string()
+            } else {
+                "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n".to_string()
+            };
+            let _ = seen.send((head, String::from_utf8(body).unwrap()));
+            write!(stream, "HTTP/1.1 200 X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+        }
+    });
+    (url, requests)
+}
+
+#[test]
+fn a_usagefleet_pool_lists_only_the_models_of_providers_it_has_accounts_for() {
+    let home = std::env::temp_dir().join(format!("agent-pool-models-{}", std::process::id()));
+    let client = Client::new(&home).unwrap();
+    let ids = |openai_list: &'static str| {
+        let (url, _) = mock_pool(openai_list);
+        let models = client.list_models(&Account { provider: accounts::POOL.into(), name: "fleet".into(), secret: Secret::Pool { url, token: "uf_1".into() } }).unwrap();
+        models.into_iter().map(|m| (m.id, m.context_window)).collect::<Vec<_>>()
+    };
+
+    let claude_only = ids(r#"{"data":[{"id":"claude-x","owned_by":"claude"}]}"#);
+    let all = ids(
+        r#"{"data":[{"id":"claude-x","owned_by":"claude"},{"id":"gpt-9","owned_by":"codex","context_window":272000},{"id":"grok-9","owned_by":"grok"},{"id":"grok-imagine-1","owned_by":"grok"}]}"#,
+    );
+    let gpt_only = ids(r#"{"data":[{"id":"gpt-9","owned_by":"codex","context_window":272000}]}"#);
+    std::fs::remove_dir_all(&home).ok();
+
+    assert_eq!(claude_only, [("usagefleet/claude-x".into(), 200_000)]);
+    assert_eq!(all, [("usagefleet/claude-x".into(), 200_000), ("usagefleet/gpt-9".into(), 272_000), ("usagefleet/grok-9".into(), xai::CONTEXT_WINDOW)]);
+    assert_eq!(gpt_only, [("usagefleet/gpt-9".into(), 272_000)]);
+}
+
+#[test]
+fn a_usagefleet_pool_sends_gpt_and_grok_to_its_responses_route() {
+    let (url, requests) = mock_pool(r#"{"data":[]}"#);
+    let home = std::env::temp_dir().join(format!("agent-pool-responses-{}", std::process::id()));
+    let client = Client::new(&home).unwrap();
+    client.reload(vec![Account { provider: accounts::POOL.into(), name: "fleet".into(), secret: Secret::Pool { url, token: "uf_1".into() } }]);
+    let pool_model = |id: &str| Model { provider: accounts::POOL.into(), id: id.into(), ..Model::default() };
+    *client.catalog.write().unwrap() = vec![pool_model("usagefleet/gpt-9"), pool_model("usagefleet/grok-9")].into();
+
+    for id in ["gpt-9", "grok-9"] {
+        let mut request = turn(&[user("ls")]);
+        request["model"] = json!(format!("usagefleet/{id}"));
+        client.send(&request, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        let (head, body) = requests.recv().unwrap();
+        assert!(head.starts_with("post /api/v1/pool/v1/responses "), "{head}");
+        assert!(head.contains("x-api-key: uf_1\r\n") && head.contains(&format!("x-session-id: {}\r\n", client.cache_key)), "{head}");
+        let body: Value = serde_json::from_str(&body).unwrap();
+        assert!(body["model"] == id && body.get("input").is_some(), "{body}");
+    }
+    std::fs::remove_dir_all(&home).ok();
+}
+
 #[test]
 fn a_gzipped_body_decodes_to_the_same_json() {
     let body = json!({"messages": [{"role": "user", "content": "hi ".repeat(1000)}]}).to_string();

@@ -128,6 +128,30 @@ pub fn parse_pool(body: &Value) -> Vec<Model> {
     parse_anthropic(body).into_iter().map(|m| Model { provider: pool.into(), id: format!("{pool}/{}", m.id), ..m }).collect()
 }
 
+/// A usagefleet pool's OpenAI list, as `usagefleet/<id>`: the server lists only providers with an account in the pool.
+/// Claude's entries carry no context window; `list_models` swaps them for Anthropic's list.
+pub fn parse_pool_openai(body: &Value) -> Vec<Model> {
+    let pool = super::accounts::POOL;
+    let mut models = Vec::new();
+    for m in body["data"].as_array().into_iter().flatten() {
+        let Some(id) = m["id"].as_str() else { continue };
+        let listed = m["context_window"].as_u64();
+        let (context_window, max_tokens) = match m["owned_by"].as_str() {
+            Some("claude") => (DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS),
+            Some("codex") => (listed.unwrap_or(DEFAULT_CONTEXT_WINDOW), CODEX_MAX_TOKENS),
+            Some("grok") if !super::xai::NOT_CHAT.iter().any(|prefix| id.starts_with(prefix)) => (listed.unwrap_or(super::xai::CONTEXT_WINDOW), super::xai::MAX_TOKENS),
+            _ => continue,
+        };
+        models.push(Model { provider: pool.into(), id: format!("{pool}/{id}"), name: id.into(), context_window, max_tokens, accounts: Vec::new(), price: None, async_tools: false });
+    }
+    models
+}
+
+/// Whether a pool model goes to the pool's Messages route; the server picks the provider by the same prefix.
+pub fn pool_claude(id: &str) -> bool {
+    id.strip_prefix("usagefleet/").unwrap_or(id).starts_with("claude")
+}
+
 /// Codex's `GET /codex/models`, in picker order; hidden models are internal.
 pub fn parse_codex(body: &Value) -> Vec<Model> {
     let mut models = Vec::new();

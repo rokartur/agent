@@ -341,12 +341,16 @@ impl Client {
                 continue;
             }
             // Which plans and models take a Codex tier changes often, so a rejected one retries once at standard speed.
-            if account.provider == "openai-codex" && error.message.contains("service_tier") && request.as_object_mut().expect("a request is an object").remove("speed").is_some() {
+            let pool_id = request["model"].as_str().unwrap_or_default().strip_prefix("usagefleet/");
+            let (codex, grok) = (pool_id.is_some_and(|id| !id.starts_with("claude") && !id.starts_with("grok")), pool_id.is_some_and(|id| id.starts_with("grok")));
+            if (account.provider == "openai-codex" || codex) && error.message.contains("service_tier") && request.as_object_mut().expect("a request is an object").remove("speed").is_some() {
                 on_delta(Delta::Notice(&format!("{} Retrying at standard speed.", error.message)));
                 continue;
             }
             // Only some Grok models take a reasoning effort, and xAI's list does not say which.
-            if account.provider == xai::PROVIDER && error.message.to_lowercase().contains("reasoning") && request["output_config"].as_object_mut().and_then(|config| config.remove("effort")).is_some()
+            if (account.provider == xai::PROVIDER || grok)
+                && error.message.to_lowercase().contains("reasoning")
+                && request["output_config"].as_object_mut().and_then(|config| config.remove("effort")).is_some()
             {
                 on_delta(Delta::Notice(&format!("{} Retrying without a reasoning effort.", error.message)));
                 continue;
@@ -661,6 +665,14 @@ impl Client {
                     let call = if key.is_empty() { call } else { call.header("authorization", format!("Bearer {key}")) };
                     (call, openai_chat::request(request, id), Parser::OpenAiChat)
                 }
+            }
+            (accounts::POOL, Secret::Pool { url, token }) if !models::pool_claude(request["model"].as_str().unwrap_or_default()) => {
+                let id = request["model"].as_str().unwrap_or_default();
+                let id = id.strip_prefix("usagefleet/").unwrap_or(id);
+                let mut body = if id.starts_with("grok") { xai::request(request, &self.cache_key) } else { codex::request(request, &self.cache_key) };
+                body["model"] = json!(id);
+                let call = self.http.post(format!("{url}/api/v1/pool/v1/responses")).header("x-api-key", token).header("accept", "text/event-stream").header("x-session-id", &self.cache_key);
+                (call, body, Parser::Codex)
             }
             ("anthropic" | accounts::POOL, secret) => {
                 // Headroom and ANTHROPIC_BASE_URL stand in for Anthropic; a pool is another server.

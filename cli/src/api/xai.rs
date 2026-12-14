@@ -18,10 +18,10 @@ const TOKEN_URL: &str = "https://auth.x.ai/oauth2/token";
 pub const API_BASE: &str = "https://api.x.ai/v1";
 pub const BILLING_BASE: &str = "https://cli-chat-proxy.grok.com/v1";
 /// For a model the list gives no `context_length`; current Grok models take 256k to 2M tokens.
-const CONTEXT_WINDOW: u64 = 256_000;
-const MAX_TOKENS: u64 = 64_000;
+pub(super) const CONTEXT_WINDOW: u64 = 256_000;
+pub(super) const MAX_TOKENS: u64 = 64_000;
 /// Speech, transcription and image models, which do not chat.
-const NOT_CHAT: [&str; 4] = ["grok-imagine", "grok-stt", "grok-voice", "grok-tts"];
+pub(super) const NOT_CHAT: [&str; 4] = ["grok-imagine", "grok-stt", "grok-voice", "grok-tts"];
 
 pub fn start() -> Result<Device, String> {
     device::start(PROVIDER, DEVICE_CODE_URL, &oauth::form(&[("client_id", CLIENT_ID), ("scope", SCOPES)]))

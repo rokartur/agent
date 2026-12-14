@@ -18,7 +18,7 @@
 
 OAuth accounts report subscription windows (5h, 7d) in percent; `/usage` and `/account` show them. API keys have none.
 
-A usagefleet pool (`Secret::Pool`, `"type": "usagefleet"` with `url` and `token`) is an `anthropic` account whose requests go to `{url}/api/v1/pool/v1/messages` with the device token as `x-api-key`. The server spreads them over the Claude subscriptions connected to it and answers with the windows of all of them together plus `x-usagefleet-pool-accounts`, so two subscriptions at 40% read "80% of 200%". `x-session-id` keeps one agent process on the subscription that holds its prompt cache. Such an account sends no gzip and no message threads, and skips headroom and `ANTHROPIC_BASE_URL`.
+A usagefleet pool (`Secret::Pool`, `"type": "usagefleet"` with `url` and `token`) is a `usagefleet` account, its models `usagefleet/<id>`. Its catalog is the server's OpenAI model list, which names only the providers with an account in the pool; Claude models then take their context window from the Anthropic list (`anthropic-version`). Claude requests go to `{url}/api/v1/pool/v1/messages`, GPT and Grok ones to `{url}/api/v1/pool/v1/responses` as Codex or xAI Responses bodies, all with the device token as `x-api-key`. The server spreads them over the subscriptions connected to it and answers with the windows of all of them together plus `x-usagefleet-pool-accounts`, so two subscriptions at 40% read "80% of 200%". `x-session-id` keeps one agent process on the subscription that holds its prompt cache. Such an account sends no gzip and no message threads, and skips headroom and `ANTHROPIC_BASE_URL`.
 
 ## Choosing an account, failover
 
