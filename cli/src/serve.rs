@@ -70,7 +70,7 @@ fn shown_path(home: &Path, pid: u32) -> PathBuf {
     dir(home).join(format!("{pid}.json"))
 }
 
-/// What the sessions screen shows of a running session; its server writes it to `~/.agents/serve/<pid>.json`.
+/// What session lists on other computers show of a running session; its server writes it to `~/.agents/serve/<pid>.json`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
     pub state: State,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::serve::{Shown, State};
 
 impl App {
     pub(super) fn add_client(&mut self, mut client: server::Client) {
@@ -19,10 +20,6 @@ impl App {
             client.send(json!({"open": url}));
         }
         self.clients.push(client);
-        // Read when a terminal first shows the session: one nobody watches lists nothing.
-        if self.sessions.is_none() {
-            self.show_sessions_sidebar();
-        }
         self.invalidate_screens();
     }
 
@@ -231,6 +228,33 @@ impl App {
         for client in self.clients.iter_mut().filter(|client| client.focused != Some(true) && !has_status_record(client)) {
             let sequence = notify::sequence("agent", body, |name| client.env(name));
             client.queue(&sequence);
+        }
+    }
+
+    /// What this session shows in the session lists of other computers, written when it changes.
+    pub(super) fn publish_shown(&mut self) {
+        let (state, detail) = match &self.panel {
+            // Not request.detail: the command can carry a token, and Shown travels to the other computers.
+            Some(Panel::Permission { request, .. }) => (State::Waiting, request.question.to_string()),
+            Some(Panel::Ask(ask)) => (State::Waiting, ask.first_question().to_string()),
+            _ if self.working.is_some() => (State::Working, String::new()),
+            _ => match self.background_task() {
+                Some(task) => (State::Background, task),
+                None => (State::Ready, String::new()),
+            },
+        };
+        let last = &self.shown;
+        let seen = self.clients.iter().any(|client| client.focused != Some(false));
+        let unseen = match (last.state, state) {
+            (State::Working | State::Waiting, State::Ready | State::Background) => !seen,
+            _ => last.unseen && !seen,
+        };
+        let now_ms = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64);
+        let since = if state == last.state && last.since > 0 { last.since } else { now_ms };
+        let shown = Shown { state, detail, unseen, added: self.git.added, removed: self.git.removed, since };
+        if shown != *last {
+            crate::serve::write_shown(&self.home, &shown);
+            self.shown = shown;
         }
     }
 }

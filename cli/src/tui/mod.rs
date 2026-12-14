@@ -23,7 +23,6 @@ mod screens;
 mod selection;
 mod server;
 mod session_panels;
-mod sessions_screen;
 mod settings_panels;
 mod skills;
 mod stream;
@@ -198,10 +197,6 @@ enum Msg {
     WorktreeRemoved(PathBuf, Result<(), String>),
     /// The footer's git state, read off the UI thread in this cwd, and how long the read took.
     Git(PathBuf, Git, Duration),
-    /// The sessions for the sidebar, read off the UI thread: the saved ones and the running ones with what they show.
-    SessionsRead(Vec<SessionInfo>, Vec<(Peer, crate::serve::Shown)>),
-    /// The state of each pull request on the sessions sidebar by URL, None where `gh` could not read it.
-    SessionPrs(Vec<(String, Option<String>)>),
     /// The git sidebar's checkouts, read off the UI thread in this cwd, and how long the read took.
     GitSidebar(PathBuf, Vec<git_sidebar::Checkout>, Duration),
     /// A diff the git sidebar asked for, with its lines drawn off the UI thread.
@@ -516,14 +511,6 @@ struct App {
     started_by: Option<String>,
     /// The running sessions on this computer that this one started, read again each second.
     started_sessions: Vec<Peer>,
-    /// The sessions sidebar, read once a terminal attaches and shown from then on; ← gives it the keys, Esc gives them back.
-    sessions: Option<sessions_screen::SessionsSidebar>,
-    /// Columns the sessions sidebar took left of the session in the last frame, its separator included.
-    sessions_columns: usize,
-    /// A read for the sessions sidebar runs off the UI thread.
-    sessions_reading: bool,
-    /// `gh`'s state of each pull request URL on the sessions sidebar, as of the last time it opened.
-    session_prs: HashMap<String, String>,
     /// This session's `Shown`, as last written.
     shown: crate::serve::Shown,
     session_path: Option<String>,
@@ -696,7 +683,7 @@ pub(crate) fn leave(out: &mut Stdout) {
 fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
     let mut progress_sent: Option<Instant> = None;
     let mut unattended_since: Option<Instant> = None;
-    let mut sessions_read: Option<Instant> = None;
+    let mut started_read: Option<Instant> = None;
     loop {
         let busy = app.working.is_some() && app.settings.progress_bar;
         if let Some(show) = progress_due(busy, progress_sent, Instant::now()) {
@@ -705,12 +692,9 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
         }
         app.report_to_cmux();
         app.report_to_rex();
-        if !app.clients.is_empty() && sessions_read.is_none_or(|read| read.elapsed() >= Duration::from_secs(1)) {
-            sessions_read = Some(Instant::now());
+        if !app.clients.is_empty() && started_read.is_none_or(|read| read.elapsed() >= Duration::from_secs(1)) {
+            started_read = Some(Instant::now());
             app.started_sessions = crate::serve::live(&app.home).into_iter().filter(|peer| peer.started_by == app.first_session).collect();
-            if app.sessions.is_some() {
-                app.request_sessions_read();
-            }
         }
         app.publish_shown();
         if app.stream.waiting.is_some() && !matches!(app.panel, Some(Panel::Permission { .. } | Panel::Ask(_))) {
@@ -865,10 +849,6 @@ impl App {
             first_session: agent.first_session.clone(),
             started_by: agent.started_by.clone(),
             started_sessions: Vec::new(),
-            sessions: None,
-            sessions_columns: 0,
-            sessions_reading: false,
-            session_prs: HashMap::new(),
             shown: crate::serve::Shown::default(),
             session_path: agent.session.display_path(),
             sessions_dir: agent.sessions_dir.clone(),

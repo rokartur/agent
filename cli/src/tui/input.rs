@@ -2,14 +2,11 @@ use super::*;
 
 impl App {
     /// pj's mouse selection over the transcript: release copies, a drag past its top or bottom scrolls.
-    pub(super) fn mouse(&mut self, mut mouse: MouseEvent) {
+    pub(super) fn mouse(&mut self, mouse: MouseEvent) {
         // frame draws no transcript under these, so the layout it left is not on screen.
-        if matches!(self.panel, Some(Panel::Diff { .. } | Panel::Terminal { .. } | Panel::Sessions)) {
+        if matches!(self.panel, Some(Panel::Diff { .. } | Panel::Terminal { .. })) {
             return;
         }
-        // The layout counts columns from the session's left edge, right of the sessions sidebar.
-        let Some(column) = mouse.column.checked_sub(self.sessions_columns as u16) else { return };
-        mouse.column = column;
         let visible = self.layout.transcript_rows;
         let row = mouse.row as usize;
         self.edge_drag = None;
@@ -340,7 +337,6 @@ impl App {
                 self.panel = Some(Panel::Agents { row: 1 });
             }
             KeyCode::Down => self.editor.down(self.layout.width),
-            KeyCode::Left if self.editor.at_start() && self.viewed.is_none() => self.open_sessions_screen(),
             KeyCode::Char('?') if self.editor.is_empty() => self.push(Item::Lines(hotkeys_lines())),
             KeyCode::Char('v') if ctrl => self.ask_terminal(json!({"paste_image": true})),
             _ => _ = self.editor.edit_key(key),

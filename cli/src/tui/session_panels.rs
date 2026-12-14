@@ -959,17 +959,7 @@ mod tests {
     use super::*;
 
     fn session(id: &str, cwd: &str) -> SessionInfo {
-        SessionInfo {
-            id: id.into(),
-            cwd: cwd.into(),
-            name: None,
-            title: String::new(),
-            turns: 1,
-            modified: std::time::SystemTime::UNIX_EPOCH,
-            parent: None,
-            prompt: String::new(),
-            pull_requests: Vec::new(),
-        }
+        SessionInfo { id: id.into(), cwd: cwd.into(), name: None, title: String::new(), turns: 1, modified: std::time::SystemTime::UNIX_EPOCH, parent: None }
     }
 
     #[test]

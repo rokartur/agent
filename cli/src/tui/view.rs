@@ -57,17 +57,8 @@ impl Layout {
 }
 
 impl App {
-    /// The whole screen: the sessions sidebar when it shows, beside `main_frame`.
-    pub(super) fn frame(&mut self, width: usize, height: usize) -> (Vec<Line>, (u16, u16)) {
-        if self.sessions.is_some() {
-            return self.sessions_frame(width, height);
-        }
-        self.sessions_columns = 0;
-        self.main_frame(width, height)
-    }
-
     /// The session: transcript, then status, open panel or slash menu, editor and footer pinned to the last rows.
-    pub(super) fn main_frame(&mut self, width: usize, height: usize) -> (Vec<Line>, (u16, u16)) {
+    pub(super) fn frame(&mut self, width: usize, height: usize) -> (Vec<Line>, (u16, u16)) {
         if matches!(self.panel, Some(Panel::Diff { .. })) {
             return (self.diff_view(width, height), (0, height.saturating_sub(1) as u16));
         }
@@ -158,7 +149,7 @@ impl App {
         let (mut editor_rows, (cursor_x, cursor_row)) = self.editor.render(width);
         let hint = if self.editor.text().is_empty() {
             editor_rows[0].push(span("Ask, /command, @file", DIM));
-            vec![span("←", MUTED), span(" sessions · ", DIM), span("?", MUTED), span(" shortcuts", DIM)]
+            vec![span("?", MUTED), span(" shortcuts", DIM)]
         } else {
             Vec::new()
         };

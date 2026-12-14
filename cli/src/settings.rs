@@ -117,12 +117,6 @@ pub struct Settings {
     pub menu_rows: usize,
     /// Copy a mouse selection on release; when off, Ctrl+C copies it.
     pub copy_on_select: bool,
-    /// Keep the sessions sidebar beside the session; when off it shows only while it has the keys, after ←.
-    pub sessions_sidebar: bool,
-    /// The sessions sidebar lists only top-level sessions: no subagents and no sessions another one started. `h` there toggles it.
-    pub hide_nested_sessions: bool,
-    /// The folder holding every project, `~/Developer`: the sessions sidebar lists its folders too, and `p` there moves the session to one. Empty lists none.
-    pub projects_dir: String,
     /// One of `update::CHANNELS`.
     pub update_channel: String,
     /// One of `PRUNE_SESSIONS`: sessions untouched this long are deleted at start.
@@ -572,9 +566,6 @@ fn from_json(own: &Value) -> Settings {
         scroll_lines: own["scroll_lines"].as_u64().unwrap_or(3).max(1) as usize,
         menu_rows: own["menu_rows"].as_u64().unwrap_or(6).max(1) as usize,
         copy_on_select: own["copy_on_select"].as_bool().unwrap_or(true),
-        sessions_sidebar: own["sessions_sidebar"].as_bool().unwrap_or(true),
-        hide_nested_sessions: own["hide_nested_sessions"].as_bool().unwrap_or(false),
-        projects_dir: own["projects_dir"].as_str().unwrap_or_default().to_string(),
         update_channel: level(&own["update_channel"], &crate::update::CHANNELS, "latest"),
         prune_sessions: own["prune_sessions"].as_str().unwrap_or("never").to_string(),
         unload_idle_sessions_after_minutes: own["unload_idle_sessions_after_minutes"].as_u64().unwrap_or(30),
@@ -722,9 +713,6 @@ fn to_json(settings: &Settings) -> Value {
         "scroll_lines": settings.scroll_lines,
         "menu_rows": settings.menu_rows,
         "copy_on_select": settings.copy_on_select,
-        "sessions_sidebar": settings.sessions_sidebar,
-        "hide_nested_sessions": settings.hide_nested_sessions,
-        "projects_dir": settings.projects_dir,
         "update_channel": settings.update_channel,
         "prune_sessions": settings.prune_sessions,
         "unload_idle_sessions_after_minutes": settings.unload_idle_sessions_after_minutes,
