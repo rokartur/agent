@@ -7,15 +7,35 @@ use std::sync::Mutex;
 use ade_core::document::{is_document, local_file};
 use ade_core::event::{self, Record};
 use ade_core::store::{self, Store};
+use serde::Serialize;
 use tauri::State;
+
+#[derive(Debug, Serialize, specta::Type)]
+pub struct Transcript {
+    pub records: Vec<Record>,
+    /// The `seq` the thread showed when it was last left: the "new since your last visit" line goes after it.
+    pub seen: Option<u64>,
+}
 
 /// The records of session `id`, without those a rewind retired.
 #[tauri::command]
-pub fn session_records(store: State<Mutex<Store>>, id: String) -> Result<Vec<Record>, String> {
+pub fn session_records(store: State<Mutex<Store>>, id: String) -> Result<Transcript, String> {
     let store = store.lock().unwrap();
     // The id names a file under the store, so only an indexed session's log is read.
-    store.session(&id).ok_or_else(|| format!("no session {id}"))?;
-    Ok(event::retire(store::read_records(&store.session_log(&id))))
+    let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+    Ok(Transcript { records: event::retire(store::read_records(&store.session_log(&id))), seen: meta.seen })
+}
+
+/// Remembers `seq` as the last record session `id`'s thread showed, when the thread is left.
+#[tauri::command]
+pub fn mark_seen(store: State<Mutex<Store>>, id: String, seq: u64) -> Result<(), String> {
+    let mut store = store.lock().unwrap();
+    let Some(mut meta) = store.session(&id) else { return Ok(()) };
+    if meta.seen == Some(seq) {
+        return Ok(());
+    }
+    meta.seen = Some(seq);
+    store.save_session(meta)
 }
 
 /// Opens a link from session `id`'s thread: a web or mail link in the browser, a document in its app, any other file

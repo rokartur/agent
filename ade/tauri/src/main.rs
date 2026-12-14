@@ -188,6 +188,7 @@ fn main() {
             sidebar::set_project,
             sidebar::session_card,
             thread::session_records,
+            thread::mark_seen,
             thread::open_link
         ])
         .setup(move |app| {

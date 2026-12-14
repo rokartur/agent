@@ -13,6 +13,30 @@ export function Brand({ name, className }: { name: string; className?: string })
   return <Glyph url={brands[name]} className={className} />;
 }
 
+export function IconButton({
+  label,
+  icon,
+  pressed,
+  onClick,
+}: {
+  label: string;
+  icon: IconName;
+  pressed?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      aria-label={label}
+      title={label}
+      aria-pressed={pressed}
+      onClick={onClick}
+      className="rounded-md p-1.5 text-secondary hover:bg-surface-muted hover:text-foreground aria-pressed:text-foreground"
+    >
+      <Icon name={icon} />
+    </button>
+  );
+}
+
 function Glyph({ url, className }: { url: string; className?: string }) {
   return (
     <span

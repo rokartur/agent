@@ -3,17 +3,37 @@ import { useSmoothText } from "@rokartur/ui/streaming";
 import { TextShimmer } from "@rokartur/ui/text-shimmer";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import type { IconName } from "../icons";
-import { Icon } from "./icon";
+import { Icon, IconButton } from "./icon";
 import type { Tokens } from "./ipc";
-import { diffLines, mentions, promptComments, type Call, type Mention, type Row, type TurnEnd } from "./thread";
+import {
+  diffLines,
+  findMatches,
+  mentions,
+  promptComments,
+  type Call,
+  type Mention,
+  type Row,
+  type TurnEnd,
+} from "./thread";
 
 const FOLD_AFTER = 12;
 const FOLDED_LINES = 8;
 const OUTPUT_TAIL = 40;
 /** From the end, within which the list keeps following new output. */
 const FOLLOW_SLACK = 32;
+const mac = navigator.userAgent.includes("Mac");
 
 type Props = {
   rows: Row[];
@@ -26,7 +46,12 @@ type Props = {
 export function ThreadView({ rows, live, onLink }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
+  const [behind, setBehind] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [find, setFind] = useState<{ query: string; at: number } | null>(null);
+  const findInput = useRef<HTMLInputElement>(null);
+  const matches = useMemo(() => (find ? findMatches(rows, find.query) : []), [rows, find?.query]);
+  const current = find ? matches[find.at] : undefined;
   const list = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroller.current,
@@ -35,15 +60,15 @@ export function ThreadView({ rows, live, onLink }: Props) {
     overscan: 6,
     paddingStart: 16,
   });
-  const toggle = useCallback(
-    (key: string) =>
-      setOpen((open) => {
-        const next = new Set(open);
-        if (!next.delete(key)) next.add(key);
-        return next;
-      }),
-    [],
-  );
+  // Mechanic 10: a row opened or closed keeps its trigger where it was, so the follow stops; it resumes at the end.
+  const toggle = useCallback((key: string) => {
+    following.current = false;
+    setOpen((open) => {
+      const next = new Set(open);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  }, []);
   const streamed = live ? findLastText(rows) : -1;
 
   // At the next frame, not in the commit: a read of scrollHeight after each commit forced a layout per view per
@@ -59,6 +84,49 @@ export function ThreadView({ rows, live, onLink }: Props) {
   });
   useEffect(() => () => cancelAnimationFrame(pinning.current), []);
 
+  // The match shown: its row opens, so the match is drawn, and comes into view.
+  useEffect(() => {
+    if (!current) return;
+    following.current = false;
+    setOpen((open) =>
+      open.has(String(rows[current.row].id)) ? open : new Set(open).add(String(rows[current.row].id)),
+    );
+    list.scrollToIndex(current.row, { align: "center" });
+    // Only a step to another match scrolls, not a streamed row.
+  }, [current?.row, current?.nth]);
+
+  // Painted after every render: the rows on screen change with each scroll and each streamed chunk.
+  useEffect(() => {
+    if (!find) return;
+    paintMatches(scroller.current!, find.query, current);
+  });
+  const finding = find !== null;
+  useEffect(() => {
+    if (!finding) return;
+    return () => {
+      CSS.highlights.delete("find");
+      CSS.highlights.delete("find-current");
+    };
+  }, [finding]);
+
+  const openFind = () => {
+    setFind((find) => find ?? { query: "", at: 0 });
+    requestAnimationFrame(() => findInput.current?.select());
+  };
+  const closeFind = () => {
+    setFind(null);
+    scroller.current!.focus();
+  };
+  const stepFind = (by: number) =>
+    setFind((find) =>
+      find && matches.length > 0 ? { ...find, at: (find.at + by + matches.length) % matches.length } : find,
+    );
+  const toEnd = () => {
+    following.current = true;
+    setBehind(false);
+    scroller.current!.scrollTop = scroller.current!.scrollHeight;
+  };
+
   // Links stay in the app's window: the page hands each one to `onLink`.
   const click = (event: React.MouseEvent) => {
     const link = (event.target as HTMLElement).closest("a[href]");
@@ -69,57 +137,161 @@ export function ThreadView({ rows, live, onLink }: Props) {
 
   return (
     <div
-      ref={scroller}
-      role="log"
-      aria-label="Thread"
-      aria-busy={live}
-      className="h-full overflow-y-auto"
-      // Only the user stops the follow: the list moves its own scrollTop when a row above the view measures other
-      // than its estimate, which on a slow machine left the follow off before the thread reached its end.
-      onWheel={(event) => {
-        if (event.deltaY < 0) following.current = false;
-      }}
-      onTouchMove={() => (following.current = false)}
+      className="relative h-full"
       onKeyDown={(event) => {
-        if (["ArrowUp", "PageUp", "Home"].includes(event.key)) following.current = false;
+        if (event.key.toLowerCase() !== "f" || !(mac ? event.metaKey : event.ctrlKey) || event.shiftKey) return;
+        event.preventDefault();
+        openFind();
       }}
-      onPointerDown={(event) => {
-        // A press on the scrollbar lands on the scroller itself.
-        if (event.target === event.currentTarget) following.current = false;
-      }}
-      onScroll={(event) => {
-        const element = event.currentTarget;
-        if (element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_SLACK) following.current = true;
-      }}
-      onClick={click}
-      onAuxClick={click}
     >
-      <div className="relative w-full" style={{ height: list.getTotalSize() }}>
-        {list.getVirtualItems().map((item) => {
-          const row = rows[item.index];
-          return (
-            <div
-              key={item.key}
-              data-index={item.index}
-              data-row={row.kind}
-              ref={list.measureElement}
-              className="absolute top-0 left-0 flex w-full justify-center"
-              style={{ transform: `translateY(${item.start}px)` }}
-            >
-              <div className="w-full max-w-[760px] px-6 pb-6">
-                <RowView
-                  row={row}
-                  streaming={item.index === streamed}
-                  openKeys={keysOf(open, row.id)}
-                  toggle={toggle}
-                />
+      <div
+        ref={scroller}
+        role="log"
+        aria-label="Thread"
+        aria-busy={live}
+        // Focusable, so a click in the thread gives it the keys: the arrows scroll it and mod+f finds in it.
+        tabIndex={0}
+        className="h-full overflow-y-auto"
+        // Only the user stops the follow: the list moves its own scrollTop when a row above the view measures other
+        // than its estimate, which on a slow machine left the follow off before the thread reached its end.
+        onWheel={(event) => {
+          if (event.deltaY < 0) following.current = false;
+        }}
+        onTouchMove={() => (following.current = false)}
+        onKeyDown={(event) => {
+          if (["ArrowUp", "PageUp", "Home"].includes(event.key)) following.current = false;
+        }}
+        onPointerDown={(event) => {
+          // A press on the scrollbar lands on the scroller itself.
+          if (event.target === event.currentTarget) following.current = false;
+        }}
+        onScroll={(event) => {
+          const element = event.currentTarget;
+          const atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_SLACK;
+          if (atEnd) following.current = true;
+          setBehind(!atEnd);
+        }}
+        onClick={click}
+        onAuxClick={click}
+      >
+        <div className="relative w-full" style={{ height: list.getTotalSize() }}>
+          {list.getVirtualItems().map((item) => {
+            const row = rows[item.index];
+            return (
+              <div
+                key={item.key}
+                data-index={item.index}
+                data-row={row.kind}
+                ref={list.measureElement}
+                className="absolute top-0 left-0 flex w-full justify-center"
+                style={{ transform: `translateY(${item.start}px)` }}
+              >
+                <div className="w-full max-w-[760px] px-6 pb-6">
+                  <RowView
+                    row={row}
+                    streaming={item.index === streamed}
+                    openKeys={keysOf(open, row.id)}
+                    toggle={toggle}
+                  />
+                </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
+      {find && (
+        <FindBar
+          inputRef={findInput}
+          query={find.query}
+          count={find.query === "" ? "" : matches.length === 0 ? "No matches" : `${find.at + 1} of ${matches.length}`}
+          onQuery={(query) => setFind({ query, at: 0 })}
+          onStep={stepFind}
+          onClose={closeFind}
+        />
+      )}
+      {behind && (
+        <button
+          type="button"
+          onClick={toEnd}
+          className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-surface px-3 py-1 text-xs shadow-sm"
+        >
+          <Icon name="arrow-down" />
+          Scroll to bottom
+        </button>
+      )}
     </div>
   );
+}
+
+function FindBar({
+  inputRef,
+  query,
+  count,
+  onQuery,
+  onStep,
+  onClose,
+}: {
+  inputRef: RefObject<HTMLInputElement | null>;
+  query: string;
+  count: string;
+  onQuery: (query: string) => void;
+  onStep: (by: number) => void;
+  onClose: () => void;
+}) {
+  return (
+    <div
+      role="search"
+      className="absolute top-2 right-4 flex items-center gap-1 rounded-lg border border-border bg-surface p-1 shadow-md"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") onClose();
+        else if (event.key === "Enter") onStep(event.shiftKey ? -1 : 1);
+        else return;
+        event.preventDefault();
+      }}
+    >
+      <input
+        ref={inputRef}
+        aria-label="Find in thread"
+        placeholder="Find in thread"
+        value={query}
+        onChange={(event) => onQuery(event.target.value)}
+        className="w-[200px] bg-transparent px-2 text-[13px] outline-none"
+      />
+      <span aria-live="polite" className="w-[72px] text-xs text-secondary">
+        {count}
+      </span>
+      <IconButton label="Previous match" icon="chevron-up" onClick={() => onStep(-1)} />
+      <IconButton label="Next match" icon="chevron-down" onClick={() => onStep(1)} />
+      <IconButton label="Close find" icon="close" onClick={onClose} />
+    </div>
+  );
+}
+
+/** Paints each match of `query` in the rows on screen; `current`, the n-th match of its row, in the stronger color.
+ * shortcut: one registry for the window, so two threads finding at once paint only the last; name per view if lanes
+ * need it. A match split across two text nodes (`**bold**` mid-word) is not painted. */
+function paintMatches(scroller: HTMLElement, query: string, current: { row: number; nth: number } | undefined) {
+  const needle = query.toLowerCase();
+  const others: Range[] = [];
+  const shown: Range[] = [];
+  if (needle)
+    for (const row of scroller.querySelectorAll<HTMLElement>("[data-index]")) {
+      const ix = Number(row.dataset.index);
+      const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      let nth = 0;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const text = node.textContent!.toLowerCase();
+        for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
+          const range = new Range();
+          range.setStart(node, at);
+          range.setEnd(node, at + needle.length);
+          (current?.row === ix && current.nth === nth ? shown : others).push(range);
+          nth++;
+        }
+      }
+    }
+  CSS.highlights.set("find", new Highlight(...others));
+  CSS.highlights.set("find-current", new Highlight(...shown));
 }
 
 function findLastText(rows: Row[]) {

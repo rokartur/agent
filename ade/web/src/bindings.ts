@@ -564,6 +564,20 @@ export type Tokens_Serialize = {
 	total: number,
 };
 
+export type Transcript = Transcript_Serialize | Transcript_Deserialize;
+
+export type Transcript_Deserialize = {
+	records: SessionRecord_Deserialize[],
+	/**  The `seq` the thread showed when it was last left: the "new since your last visit" line goes after it. */
+	seen?: number | null,
+};
+
+export type Transcript_Serialize = {
+	records: SessionRecord_Serialize[],
+	/**  The `seq` the thread showed when it was last left: the "new since your last visit" line goes after it. */
+	seen: number | null,
+};
+
 export type Update = Update_Serialize | Update_Deserialize;
 
 export type Update_Deserialize = {

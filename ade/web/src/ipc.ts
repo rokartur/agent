@@ -19,6 +19,7 @@ import type {
   Node,
   SessionInfo_Serialize,
   Tab,
+  Transcript_Serialize as Transcript,
   Update_Serialize,
 } from "./bindings";
 
@@ -79,8 +80,11 @@ export const answer = (session: number, request: unknown, answer: unknown) =>
 
 export const closeSession = (session: number) => invoke("close_session", { session });
 
-/** A stored session's records, without those a rewind retired. */
-export const sessionRecords = (id: string) => invoke<SessionRecord[]>("session_records", { id });
+/** A stored session's records, without those a rewind retired, and the last one its thread showed. */
+export const sessionRecords = (id: string) => invoke<Transcript>("session_records", { id });
+
+/** Remembers `seq` as the last record session `id`'s thread showed. */
+export const markSeen = (id: string, seq: number) => invoke("mark_seen", { id, seq });
 
 /** Opens a link from session `id`'s thread in the browser, a document's app or its folder. */
 export const openLink = (id: string, url: string) => invoke("open_link", { id, url });

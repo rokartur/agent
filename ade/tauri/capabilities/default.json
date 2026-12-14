@@ -37,6 +37,7 @@
     "allow-set-project",
     "allow-session-card",
     "allow-session-records",
+    "allow-mark-seen",
     "allow-open-link"
   ]
 }

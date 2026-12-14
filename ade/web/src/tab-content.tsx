@@ -1,9 +1,9 @@
 // What a tab shows. The composer, the diff, the files and the terminal come with their own tickets (#505 to #508);
 // until then those tabs name what they hold.
-import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
-import { openLink, sessionRecords, type SessionInfo, type Tab } from "./ipc";
-import { applyRecords, emptyThread } from "./thread";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef } from "react";
+import { markSeen, openLink, sessionRecords, type SessionInfo, type Tab } from "./ipc";
+import { storedThread } from "./thread";
 import { ThreadView } from "./thread-view";
 
 type Props = { tab: Tab; session: SessionInfo | undefined; openSession?: (id: string) => void };
@@ -28,7 +28,20 @@ export function TabContent({ tab, session, openSession }: Props) {
 /** A stored session's thread. */
 function SessionThread({ id, openSession }: { id: string; openSession?: (id: string) => void }) {
   const records = useQuery({ queryKey: ["records", id], queryFn: () => sessionRecords(id) });
-  const thread = useMemo(() => applyRecords(emptyThread, records.data ?? []), [records.data]);
+  const client = useQueryClient();
+  const thread = useMemo(() => storedThread(records.data?.records ?? [], records.data?.seen ?? null), [records.data]);
+  // Leaving the thread marks its last record seen, for the visit line the next time it opens.
+  const last = useRef<number | null>(null);
+  last.current = records.data?.records.at(-1)?.seq ?? null;
+  useEffect(
+    () => () => {
+      const seen = last.current;
+      if (seen === null) return;
+      void markSeen(id, seen);
+      client.setQueryData(["records", id], (data: typeof records.data) => data && { ...data, seen });
+    },
+    [id, client],
+  );
   const onLink = (url: string) => {
     if (url.startsWith("ade://session/")) openSession?.(url.slice("ade://session/".length));
     else void openLink(id, url);

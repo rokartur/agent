@@ -6,7 +6,7 @@ import { cn } from "cn";
 import { ContextMenuPanel, ContextMenuRoot, ContextMenuTrigger } from "@rokartur/ui/context-menu";
 import { HoverCardContent, HoverCardRoot, HoverCardTrigger } from "@rokartur/ui/hover-card";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Icon } from "./icon";
+import { Icon, IconButton } from "./icon";
 import {
   dropSession,
   fileSessions,
@@ -541,30 +541,6 @@ function Monogram({ letter }: { letter: string | null }) {
     <span className="flex size-4 flex-none items-center justify-center rounded-sm bg-surface-muted text-[9px] text-foreground">
       {letter ?? <Icon name="file-text" className="size-3" />}
     </span>
-  );
-}
-
-function IconButton({
-  label,
-  icon,
-  pressed,
-  onClick,
-}: {
-  label: string;
-  icon: Parameters<typeof Icon>[0]["name"];
-  pressed?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      aria-label={label}
-      title={label}
-      aria-pressed={pressed}
-      onClick={onClick}
-      className="rounded-md p-1.5 text-secondary hover:bg-surface-muted hover:text-foreground aria-pressed:text-foreground"
-    >
-      <Icon name={icon} />
-    </button>
   );
 }
 

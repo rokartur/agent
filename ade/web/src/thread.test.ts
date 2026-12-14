@@ -7,9 +7,11 @@ import {
   applyRecords,
   diffLines,
   emptyThread,
+  findMatches,
   mentions,
   promptComments,
   singleChoice,
+  storedThread,
   type Row,
 } from "./thread";
 import { finishedBlocks, splitBlocks } from "./thread-view";
@@ -80,6 +82,39 @@ describe("the recorded agents' events", () => {
     const streamed = events.flatMap((event) => (event.type === "agent_text" ? [event.text] : [])).join("");
     expect(texts.map((row) => (row.kind === "text" ? row.text : "")).join("")).toBe(streamed);
   });
+});
+
+test("the visit line sits before the first shown event after the seen one, and not at all with none", () => {
+  const events: Event[] = [
+    { type: "user", text: "one", attachments: [] },
+    { type: "agent_text", text: "a" },
+    { type: "usage", used: 1, size: 2, cost: null },
+    { type: "user", text: "two", attachments: [] },
+  ];
+  const records = events.map((event, seq) => ({ seq, at: seq, event }));
+  expect(shown(storedThread(records, 1).rows)).toEqual([
+    "user: one",
+    "text: a",
+    "divider: New since your last visit",
+    "user: two",
+  ]);
+  expect(shown(storedThread(records, 3).rows)).not.toContain("divider: New since your last visit");
+  expect(shown(storedThread(records, null).rows)).toHaveLength(3);
+});
+
+test("find lists each match by its row and its place in the row, in either case", () => {
+  const rows = fold([
+    { type: "user", text: "Fix the Build", attachments: [] },
+    call("cargo build"),
+    { type: "agent_text", text: "The build passes; build again later." },
+  ]);
+  expect(findMatches(rows, "BUILD")).toEqual([
+    { row: 0, nth: 0 },
+    { row: 1, nth: 0 },
+    { row: 2, nth: 0 },
+    { row: 2, nth: 1 },
+  ]);
+  expect(findMatches(rows, "")).toEqual([]);
 });
 
 test("rows a record leaves alone stay the same objects, so their view skips the render", () => {

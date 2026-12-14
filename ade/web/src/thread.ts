@@ -66,6 +66,30 @@ export type Thread = { rows: Row[]; config: ConfigOption[]; cost: number | null;
 
 export const emptyThread: Thread = { rows: [], config: [], cost: null, nextId: 0 };
 
+export const VISIT = "New since your last visit";
+
+/** The events that draw a row the user reads, the ones the visit line can sit before. */
+const SHOWN = new Set([
+  "user",
+  "agent_text",
+  "agent_image",
+  "agent_html",
+  "tool_call",
+  "permission",
+  "question",
+  "error",
+]);
+
+/** A stored session's thread, with the visit line before the first shown record after `seen`, the last seq the user
+ * had in view. */
+export function storedThread(records: SessionRecord[], seen: number | null) {
+  const visit = seen === null ? -1 : records.findIndex((record) => record.seq > seen && SHOWN.has(record.event.type));
+  if (visit < 0) return applyRecords(emptyThread, records);
+  const before = applyRecords(emptyThread, records.slice(0, visit));
+  before.rows.splice(tailOf(before.rows), 0, { kind: "divider", text: VISIT, id: before.nextId++ });
+  return applyRecords(before, records.slice(visit));
+}
+
 /** `thread` with `records` applied. Rows a record changes are new objects; the others are the same ones. */
 export function applyRecords(thread: Thread, records: Pick<SessionRecord, "at" | "event">[]): Thread {
   const next = { ...thread, rows: [...thread.rows] };
@@ -272,6 +296,47 @@ function applyOne(thread: Thread, at: number, event: Event) {
     case "title":
     case "wrote":
       return;
+  }
+}
+
+/** Each case-insensitive match of `query` in `rows`, from the top: its row and which match in that row it is. */
+export function findMatches(rows: Row[], query: string) {
+  const matches: { row: number; nth: number }[] = [];
+  const needle = query.toLowerCase();
+  if (!needle) return matches;
+  for (let row = 0; row < rows.length; row++) {
+    const text = rowText(rows[row]).toLowerCase();
+    let nth = 0;
+    for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length))
+      matches.push({ row, nth: nth++ });
+  }
+  return matches;
+}
+
+/** The text of a row that find searches. shortcut: a reply's markdown source, not its rendered text, so a query
+ * across `**` or a link's URL counts a match the page cannot paint; search the DOM once rows render off screen. */
+function rowText(row: Row) {
+  switch (row.kind) {
+    case "user":
+    case "text":
+    case "thought":
+    case "divider":
+    case "note":
+    case "banner":
+    case "trigger":
+    case "report":
+    case "gate":
+      return row.text;
+    case "tools":
+      return row.calls.map((call) => call.title).join("\n");
+    case "subagent":
+      return [row.call, ...row.steps].map((call) => call.title).join("\n");
+    case "plan":
+      return row.entries.map((entry) => entry.content).join("\n");
+    case "permission":
+      return row.title;
+    default:
+      return "";
   }
 }
 
