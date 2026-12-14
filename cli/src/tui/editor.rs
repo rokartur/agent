@@ -1,6 +1,7 @@
 use super::render::{CURSOR, Line, PLAIN, Style, select, span, split_link};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 const PROMPT: Style = Style::rgb(0x58a6ff).bold();
 const SHELL_PROMPT: Style = Style::rgb(0xff5fb4).bold();
@@ -28,6 +29,15 @@ fn paste_tag(number: usize, paste: &str) -> String {
 
 fn is_tag(text: &str) -> bool {
     text.starts_with("[Image #") || text.starts_with("[Pasted text #")
+}
+
+/// Whether `key` types its character rather than being a shortcut.
+pub fn types_text(key: &KeyEvent) -> bool {
+    let KeyCode::Char(ch) = key.code else { return false };
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    // Windows reports AltGr (right alt) as ctrl-alt: AltGr-a types `ą` on the Polish layout, AltGr-q `@` on the German.
+    let alt_gr = ctrl && key.modifiers.contains(KeyModifiers::ALT) && !ch.is_ascii_alphabetic();
+    !key.modifiers.contains(KeyModifiers::SUPER) && (!ctrl || alt_gr)
 }
 
 /// Where a cursor position `(line, col)` lands on screen.
@@ -196,23 +206,26 @@ impl Editor {
         }
     }
 
-    /// Chars from the cursor back over one `[Image #n]` or paste tag ending there, else 1.
+    /// Chars from the cursor back over one `[Image #n]` or paste tag ending there, else over one grapheme.
     fn step_back(&self) -> usize {
         let before = &self.lines[self.row][..self.byte_at(self.col)];
         let tag = before.strip_suffix(']').and_then(|rest| rest.rfind('[')).map(|at| &before[at..]);
         match tag {
             Some(tag) if is_tag(tag) => tag.chars().count(),
-            _ => 1,
+            _ => before.graphemes(true).next_back().map_or(1, |grapheme| grapheme.chars().count()),
         }
     }
 
-    /// Chars from the cursor forward over one `[Image #n]` or paste tag starting there, else 1.
+    /// Chars from the cursor forward over one `[Image #n]` or paste tag starting there, else over one grapheme.
     fn step_forward(&self) -> usize {
+        self.tag_ahead().unwrap_or_else(|| self.lines[self.row][self.byte_at(self.col)..].graphemes(true).next().map_or(1, |grapheme| grapheme.chars().count()))
+    }
+
+    /// Chars of the `[Image #n]` or paste tag starting at the cursor.
+    fn tag_ahead(&self) -> Option<usize> {
         let after = &self.lines[self.row][self.byte_at(self.col)..];
-        match after.find(']') {
-            Some(end) if is_tag(after) => after[..=end].chars().count(),
-            _ => 1,
-        }
+        let end = after.find(']')?;
+        is_tag(after).then(|| after[..=end].chars().count())
     }
 
     /// Moves up a screen row, or to the previous history entry from the first row.
@@ -340,7 +353,7 @@ impl Editor {
             KeyCode::Char('k') if ctrl => self.kill_to_end(),
             KeyCode::Char('b') if alt => self.word_left(),
             KeyCode::Char('f') if alt => self.word_right(),
-            KeyCode::Char(ch) if !ctrl && !cmd => self.insert(&ch.to_string()),
+            KeyCode::Char(ch) if types_text(&key) => self.insert(&ch.to_string()),
             _ => return false,
         }
         true
@@ -387,8 +400,8 @@ impl Editor {
             line.extend(spans);
             lines.push(line);
         }
-        let tag_end = self.col + self.step_forward();
-        if tag_end > self.col + 1 {
+        if let Some(tag_length) = self.tag_ahead() {
+            let tag_end = self.col + tag_length;
             let end = spots.iter().find(|spot| spot.line == self.row && spot.col == tag_end).expect("a tag ends inside the text");
             for (row, line) in lines.iter_mut().enumerate().take(end.row + 1).skip(cursor.row) {
                 let from = if row == cursor.row { cursor.x } else { 2 };
@@ -410,11 +423,13 @@ impl Editor {
             let mut used = 0;
             // Byte length, spot count and width of `current` right after its last space.
             let mut after_space: Option<(usize, usize, usize)> = None;
-            for (col, ch) in line.chars().enumerate() {
-                let w = ch.width().unwrap_or(0);
+            let mut col = 0;
+            // By grapheme: an emoji of several code points, like 👨‍👩‍👧, is one glyph two columns wide.
+            for grapheme in line.graphemes(true) {
+                let w = grapheme.width();
                 if used + w > room {
                     match after_space.take() {
-                        Some((bytes, spot_count, width)) if ch != ' ' => {
+                        Some((bytes, spot_count, width)) if grapheme != " " => {
                             let word = current.split_off(bytes);
                             rows.push((line_index, std::mem::replace(&mut current, word)));
                             used -= width;
@@ -429,14 +444,18 @@ impl Editor {
                         }
                     }
                 }
-                spots.push(Spot { line: line_index, col, x: 2 + used, row: rows.len() });
+                let first = col;
+                for _ in grapheme.chars() {
+                    spots.push(Spot { line: line_index, col, x: 2 + used, row: rows.len() });
+                    col += 1;
+                }
                 // The "$ " prompt stands in for the leading `!`.
-                if shell && line_index == 0 && col == 0 {
+                if shell && line_index == 0 && first == 0 {
                     continue;
                 }
-                current.push(ch);
+                current.push_str(grapheme);
                 used += w;
-                if ch == ' ' {
+                if grapheme == " " {
                     after_space = Some((current.len(), spots.len(), used));
                 }
             }
@@ -592,6 +611,31 @@ mod tests {
         let mut field = Editor::from_text("one two three");
         field.edit_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL));
         assert_eq!(field.text(), "one two ");
+    }
+
+    #[test]
+    fn alt_gr_types_polish_letters_on_windows() {
+        let mut field = Editor::new();
+        let ctrl_alt = |ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL | KeyModifiers::ALT);
+        field.edit_key(ctrl_alt('ą'));
+        field.edit_key(ctrl_alt('@'));
+        assert_eq!(field.text(), "ą@");
+        assert!(!field.edit_key(ctrl_alt('x')), "ctrl-alt-x on Linux and macOS is a shortcut, not a typed x");
+        assert_eq!(field.text(), "ą@");
+    }
+
+    #[test]
+    fn the_cursor_steps_over_a_whole_grapheme() {
+        // `ą` from a macOS file name: `a` and a combining ogonek. Then a family emoji, five code points two columns wide.
+        let mut editor = Editor::from_text("a\u{328}👨‍👩‍👧x");
+        assert_eq!(editor.render(40).1, (2 + 1 + 2 + 1, 0));
+        editor.left();
+        editor.left();
+        assert_eq!(editor.render(40).1, (3, 0));
+        editor.backspace();
+        assert_eq!(editor.text(), "👨‍👩‍👧x");
+        editor.delete();
+        assert_eq!(editor.text(), "x");
     }
 
     #[test]

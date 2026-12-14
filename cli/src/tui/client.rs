@@ -118,20 +118,32 @@ fn read_burst() -> std::io::Result<Vec<event::Event>> {
     Ok(burst)
 }
 
-/// VS Code's terminal types a dropped file's path as keys instead of pasting it (`sendPath` sends no bracketed paste),
-/// so typed characters that name an image file become the paste they stand for; any other burst passes unchanged.
+/// Typed keys that are a paste become that paste; any other burst passes unchanged. VS Code's terminal types a
+/// dropped file's path as keys (`sendPath` sends no bracketed paste), and a Windows console types every paste as keys,
+/// Enter for each line break, so keys queued behind a line break are a paste and must not send its first line.
 fn typed_paste(mut burst: Vec<event::Event>) -> Vec<event::Event> {
     let text: String = burst.iter().map_while(typed_char).collect();
-    if image::pasted_path(&text).is_none() {
+    let line = text.trim_end_matches('\n');
+    let paste = if line.contains('\n') {
+        text
+    } else if image::pasted_path(line).is_some() {
+        line.to_string()
+    } else {
         return burst;
-    }
-    burst.splice(..text.chars().count(), [event::Event::Paste(text)]);
+    };
+    burst.splice(..paste.chars().count(), [event::Event::Paste(paste)]);
     burst
 }
 
 fn typed_char(input: &event::Event) -> Option<char> {
-    match input {
-        event::Event::Key(event::KeyEvent { code: event::KeyCode::Char(ch), modifiers: event::KeyModifiers::NONE | event::KeyModifiers::SHIFT, kind: event::KeyEventKind::Press, .. }) => Some(*ch),
+    let event::Event::Key(key) = input else { return None };
+    if key.kind != event::KeyEventKind::Press {
+        return None;
+    }
+    match key.code {
+        event::KeyCode::Char(ch) if super::editor::types_text(key) => Some(ch),
+        event::KeyCode::Enter if key.modifiers.is_empty() => Some('\n'),
+        event::KeyCode::Tab if key.modifiers.is_empty() => Some('\t'),
         _ => None,
     }
 }
@@ -360,6 +372,22 @@ mod tests {
         assert_eq!(typed_paste(keys(&missing)), keys(&missing));
         assert_eq!(typed_paste(keys("hello")), keys("hello"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keys_queued_behind_a_line_break_are_a_paste_not_a_send() {
+        let enter = || event::Event::Key(event::KeyCode::Enter.into());
+        let key = |ch, modifiers| event::Event::Key(event::KeyEvent::new(event::KeyCode::Char(ch), modifiers));
+        let typed = |text: &str| text.chars().map(|ch| if ch == '\n' { enter() } else { key(ch, event::KeyModifiers::NONE) }).collect::<Vec<_>>();
+        assert_eq!(typed_paste(typed("a\nb\n")), [event::Event::Paste("a\nb\n".into())]);
+        // A Windows console types `ą` from a paste as the AltGr key that makes it.
+        let mut alt_gr = typed("x\n");
+        alt_gr.push(key('ą', event::KeyModifiers::CONTROL | event::KeyModifiers::ALT));
+        assert_eq!(typed_paste(alt_gr), [event::Event::Paste("x\ną".into())]);
+        assert_eq!(typed_paste(typed("hi\n")), typed("hi\n"), "a typed line and its Enter still send it");
+        let mut shortcut = typed("a\n");
+        shortcut.push(key('c', event::KeyModifiers::CONTROL));
+        assert_eq!(typed_paste(shortcut.clone()), shortcut);
     }
 
     /// One test for both: the clipboard is shared and tests run in parallel.
