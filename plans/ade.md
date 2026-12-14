@@ -388,10 +388,12 @@ The spike's numbers (#491, #495) on the Studio, 120 Hz, plus 10% headroom, as M0
 | Process start to first paint | 510 ms | 440 to 463 ms |
 | CPU with every session idle, per 60 s | 2.4 s | 1.6 to 2.2 s |
 | Frame interval while 8 sessions stream, p95 | 10.2 ms | 9.1 to 9.3 ms |
-| Peak RSS while 8 sessions stream | 860 MB | 777 to 780 MB |
+| Peak RSS while 8 sessions stream | 1,000 MB (860 MB until #503) | 777 to 780 MB; 903 to 908 MB with the thread view (#503) |
 | Frame interval while a terminal prints 10 MB/s, p95 | 10.2 ms | 9.0 to 9.3 ms |
 | Key to painted echo, p95 | 11.1 ms | 7.3 to 10.1 ms |
 | RSS with 16 terminals of 6,000 lines | 1,150 MB | 852 to 1,048 MB |
+
+The stream RSS limit moved with the thread view (#503), 2026-12-14, the idle Studio, every start at load 2.19 to 2.48, `ADE_FAKE_CHUNKS=2000`, 4 rounds A B then B A: the build before it, which drew each paragraph as plain text, peaks at 822 to 829 MB; the thread view at 903 to 908 MB, plus 10% gives 1,000 MB. Its stream CPU is 9.6 s against 4.4 to 4.6 s. Frame p95 was 18.3 ms for both builds in 7 of 8 runs: the display ran at 60 Hz after a reboot.
 
 ## Feature inventory: everything the five apps do
 
