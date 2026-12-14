@@ -223,8 +223,8 @@ impl App {
             "context" => _ = self.commands.send(Command::Context),
             "history" => self.open_history(),
             "usage" => {
-                let (totals, days) = usage::totals(&self.sessions_dir, &self.session_id, crate::process::now_ms());
-                self.panel = Some(Panel::Usage { tab: 0, totals, days });
+                self.panel = Some(Panel::Usage { tab: 0, totals: None });
+                self.read_usage_totals_in_background();
                 self.refresh_usage_in_background();
             }
             "skill-usage" => self.skill_usage(),

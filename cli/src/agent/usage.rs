@@ -121,9 +121,11 @@ impl ModelTotal {
 /// Tokens per local day, cache reads and writes included, keyed by `local_day`.
 pub type Days = HashMap<u32, u64>;
 
+pub type Totals = ([Vec<ModelTotal>; SCOPES.len()], Days);
+
 /// Sums the `usage` records of every session in `dir` for each of `SCOPES`, sorted by model, and their tokens per local day.
 /// One pass, since the sessions directory can hold a gigabyte.
-pub fn totals(dir: &Path, session_id: &str, now_ms: u64) -> ([Vec<ModelTotal>; SCOPES.len()], Days) {
+pub fn totals(dir: &Path, session_id: &str, now_ms: u64) -> Totals {
     let mut by_model: [BTreeMap<String, ModelTotal>; SCOPES.len()] = Default::default();
     let mut days = Days::new();
     let Ok(files) = std::fs::read_dir(dir) else { return Default::default() };

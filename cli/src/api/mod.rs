@@ -471,7 +471,7 @@ impl Client {
     }
 
     /// Fetches windows older than a minute for OAuth accounts; a failed fetch counts as unknown, which does not block.
-    fn refresh_usage(&self, accounts: &[Account]) {
+    fn refresh_usage(&self, accounts: &[Account]) -> Vec<std::thread::JoinHandle<()>> {
         // Each stale account is claimed (stamped) under the lock, so concurrent sends do not fetch it too.
         let stale: Vec<&Account> = accounts
             .iter()
@@ -495,9 +495,10 @@ impl Client {
             .collect();
         // In the background: this pick uses the windows already known (unknown does not block), the next one the fresh ones.
         // Waiting cost every run's first request 0.2-0.6 s; an account over its limit still answers 429 and is switched.
+        let mut fetches = Vec::new();
         for account in stale {
             let (client, account) = (self.clone(), account.clone());
-            std::thread::spawn(move || {
+            fetches.push(std::thread::spawn(move || {
                 let fetched = client.fresh(account.clone()).and_then(|fresh| accounts::fetch_usage(&fresh, client.usage_base(&account.provider)));
                 let mut state = client.state.lock().unwrap();
                 match &fetched {
@@ -507,8 +508,9 @@ impl Client {
                 // A failed fetch, like the usage endpoint's 429, keeps the windows a reply or an earlier fetch gave.
                 let kept = state.usage.get(&key(&account)).and_then(|(_, usage)| usage.clone());
                 state.usage.insert(key(&account), (Instant::now(), fetched.ok().or(kept)));
-            });
+            }));
         }
+        fetches
     }
 
     /// The API root `accounts::fetch_usage` asks for the provider's windows.
@@ -842,7 +844,9 @@ impl Client {
     /// Fetches every OAuth account's windows that are older than a minute, for /account.
     pub fn refresh_all_usage(&self) {
         let accounts = self.state.lock().unwrap().accounts.clone();
-        self.refresh_usage(&accounts);
+        for fetch in self.refresh_usage(&accounts) {
+            let _ = fetch.join();
+        }
     }
 
     /// Saves an account, replacing one with the same provider and name and dropping that one's cached usage.

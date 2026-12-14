@@ -348,11 +348,22 @@ fn enter_on_an_uninstalled_plugin_keeps_the_pending_confirm() {
 }
 
 #[test]
+fn usage_opens_before_its_session_logs_are_read_and_fills_in_when_they_are() {
+    let home = std::env::temp_dir().join(format!("agent-tui-usage-open-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    app.submit("/usage".into(), false);
+    assert!(matches!(app.panel, Some(Panel::Usage { totals: None, .. })));
+    app.handle(Msg::UsageTotals(Box::default()));
+    assert!(matches!(app.panel, Some(Panel::Usage { totals: Some(_), .. })));
+}
+
+#[test]
 fn usage_tab_cycles_its_tabs_and_other_keys_do_nothing() {
     let home = std::env::temp_dir().join(format!("agent-tui-usage-{}", std::process::id()));
     let mut app = test_app(&home);
     std::fs::remove_dir_all(&home).ok();
-    app.panel = Some(Panel::Usage { tab: USAGE_TABS.len() - 1, totals: Default::default(), days: Default::default() });
+    app.panel = Some(Panel::Usage { tab: USAGE_TABS.len() - 1, totals: None });
     app.key(KeyEvent::from(KeyCode::Tab));
     app.key(KeyEvent::from(KeyCode::Char('x')));
     assert!(matches!(app.panel, Some(Panel::Usage { tab: 0, .. })));

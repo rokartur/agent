@@ -223,9 +223,11 @@ fn limits_draw_claude_codes_bars_and_reset_times() {
     assert_eq!(narrow[3..6], ["Current session", &format!("{}▎{}", "█".repeat(8), " ".repeat(19)), "29% used"]);
     let loading = AccountView { usage: None, status: AccountStatus::Unchecked, ..claude.clone() };
     let failed = AccountView { usage: None, status: AccountStatus::Failed("Usage request failed (401).".into()), ..claude };
-    let lines: Vec<String> = limits_panel(&[loading, failed], 100, 0).iter().map(text).collect();
+    let pool = AccountView { provider: crate::api::accounts::POOL.into(), ..loading.clone() };
+    let lines: Vec<String> = limits_panel(&[loading, failed, pool], 100, 0).iter().map(text).collect();
     assert_eq!(lines[2..8], ["", "a (anthropic)", "", "Loading usage data…", "", "a (anthropic)"]);
     assert_eq!(lines[9], "Error: Usage request failed (401).");
+    assert_eq!(lines[10..14], ["", "a (usagefleet)", "", "Shown after the first reply on this account."]);
     assert_eq!(text(&limits_panel(&[], 100, 0)[3]), "/usage is only available for subscription plans.");
 }
 

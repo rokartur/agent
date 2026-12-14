@@ -380,18 +380,17 @@ impl App {
         *tab = if code == KeyCode::Tab { (*tab + 1) % tabs } else { (*tab + tabs - 1) % tabs };
     }
 
-    pub(super) fn usage_panel(&self, tab: &usize, totals: &[Vec<ModelTotal>; 4], days: &usage::Days, width: usize) -> Vec<Line> {
+    pub(super) fn usage_panel(&self, tab: &usize, totals: &Option<usage::Totals>, width: usize) -> Vec<Line> {
         if *tab == 0 {
             let accounts: Vec<AccountView> = self.client.accounts().into_iter().filter(|a| a.oauth && crate::api::accounts::reports_usage(&a.provider)).collect();
             return limits_panel(&accounts, width, crate::process::now_ms());
         }
-        match tab {
-            1 => return overview_panel(days, width, crate::process::now_ms()),
-            2 => return daily_panel(days, width, crate::process::now_ms()),
-            _ => {}
-        }
-        let totals = &totals[tab - 3];
-        let rows = usage_rows(totals, &self.client.catalog());
+        let rows = match totals {
+            None => Vec::new(),
+            Some((_, days)) if *tab == 1 => return overview_panel(days, width, crate::process::now_ms()),
+            Some((_, days)) if *tab == 2 => return daily_panel(days, width, crate::process::now_ms()),
+            Some((totals, _)) => usage_rows(&totals[tab - 3], &self.client.catalog()),
+        };
         let view = list::List {
             title: "Usage".to_string(),
             tabs: &USAGE_TABS,
@@ -399,7 +398,7 @@ impl App {
             search: None,
             rows: &rows,
             selected: rows.len().saturating_sub(1),
-            empty: "No usage recorded yet.",
+            empty: if totals.is_some() { "No usage recorded yet." } else { "Reading the session logs…" },
             hint: "tab scope     $ billed by OpenRouter, else at list prices; subscriptions do not bill     esc close",
         };
         view.render(width, PANEL_ROWS)
@@ -506,6 +505,8 @@ pub(super) fn limits_panel(accounts: &[AccountView], width: usize, now_ms: u64) 
         let Some(usage) = &account.usage else {
             let status = match &account.status {
                 AccountStatus::Failed(error) => span(format!("Error: {}", error.lines().next().unwrap_or_default()), ERROR),
+                // A pool has no usage endpoint: its windows come with its replies.
+                _ if account.provider == crate::api::accounts::POOL => span("Shown after the first reply on this account.", DIM),
                 _ => span("Loading usage data…", DIM),
             };
             lines.extend([Vec::new(), vec![status]]);

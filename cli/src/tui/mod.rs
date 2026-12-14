@@ -194,6 +194,8 @@ enum Msg {
     },
     /// Account usage arrived for /account.
     UsageFetched,
+    /// /usage's session log totals, read off the UI thread: the sessions directory can hold a gigabyte.
+    UsageTotals(Box<usage::Totals>),
     WorktreeRemoved(PathBuf, Result<(), String>),
     /// The footer's git state, read off the UI thread in this cwd, and how long the read took.
     Git(PathBuf, Git, Duration),
@@ -1027,6 +1029,13 @@ impl App {
             Ok(output) => self.push(Item::Error(format!("rtk gain failed: {}", String::from_utf8_lossy(&output.stderr).trim_end()))),
             Err(error) => self.push(Item::Error(format!("Cannot run rtk: {error}"))),
         }
+    }
+
+    fn read_usage_totals_in_background(&self) {
+        let (dir, session_id, events) = (self.sessions_dir.clone(), self.session_id.clone(), self.events.clone());
+        std::thread::spawn(move || {
+            let _ = events.send(Msg::UsageTotals(Box::new(usage::totals(&dir, &session_id, crate::process::now_ms()))));
+        });
     }
 
     fn refresh_usage_in_background(&self) {
