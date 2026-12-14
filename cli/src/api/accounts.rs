@@ -235,12 +235,13 @@ fn parse_codex_usage(data: &Value) -> Option<Usage> {
 }
 
 /// Whether `fetch_usage` knows the account's provider; Copilot subscriptions have no usage endpoint.
+/// A pool is no OAuth account: its windows come only from its replies' headers.
 pub fn has_usage(account: &Account) -> bool {
     account.is_oauth() && reports_usage(&account.provider)
 }
 
 pub fn reports_usage(provider: &str) -> bool {
-    matches!(provider, "anthropic" | "openai-codex" | super::xai::PROVIDER)
+    matches!(provider, "anthropic" | "openai-codex" | POOL | super::xai::PROVIDER)
 }
 
 /// Fetches an OAuth account's windows; `base` is the provider's API root.
@@ -361,6 +362,13 @@ pub(crate) fn iso_ms(text: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pool_reports_usage_but_has_none_to_fetch() {
+        let pool = Account { provider: POOL.into(), name: "fleet".into(), secret: Secret::Pool { url: "https://fleet.example".into(), token: "t".into() } };
+        assert!(reports_usage(POOL));
+        assert!(!has_usage(&pool));
+    }
 
     fn usage(five_hour: f64, seven_day: f64) -> Option<Usage> {
         Some(Usage { five_hour: Some(five_hour), seven_day, resets_at: Some(five_hour as u64), windows: Vec::new(), accounts: 1 })
