@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ade_core::agents::{self, Agent, Launch};
-use ade_core::event::{self, Event, Record};
+use ade_core::event::{self, ConfigOption, Event, Record};
 use ade_core::sidebar::Status;
 use ade_core::store::{self, Log, SessionMeta, Store};
 use ade_core::turn::{Effect, Turn};
@@ -39,6 +39,8 @@ pub struct Sessions {
 struct Live {
     events: async_channel::Sender<Event>,
     agent: Mutex<Option<Arc<Agent>>>,
+    /// Closed once the agent being started is up or failed: a second caller waits on it rather than starting another.
+    starting: Mutex<Option<async_channel::Receiver<()>>>,
     turn: Arc<Mutex<Turn>>,
 }
 
@@ -89,7 +91,7 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String) -> Result<Str
         }
         let live = live(&app, &store, &id)?;
         store.set_running(&id, true);
-        let (command, launch) = agents::launch(&store.settings(Some(meta.project())), &command_of(&meta), Some(&meta.account), &store.accounts());
+        let (command, launch) = launch_of(&store, &meta);
         // Mechanic 16: after a rewind or a switch the next prompt carries the history the new agent session lacks.
         let history = if meta.handoff {
             let records = event::retire(store::read_records(&store.session_log(&id)));
@@ -127,6 +129,42 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String) -> Result<Str
     // At once, not when the intake reaches the end: a prompt queued in the page goes as soon as this answers.
     app.state::<Mutex<Store>>().lock().unwrap().set_running(&id, false);
     Ok(stop_reason)
+}
+
+/// Starts session `id`'s agent before its first prompt, so the composer shows its pickers (mechanic 22).
+#[tauri::command]
+pub async fn warm_session(app: AppHandle, id: String) -> Result<(), String> {
+    let (meta, launch, live) = prepare(&app, &id)?;
+    if let Err(error) = agent(&live, &meta, &launch).await {
+        let _ = live.events.send(Event::Error { text: error }).await;
+    }
+    Ok(())
+}
+
+/// Sets the agent's picker `option` to `value`, starting the agent when it is not running.
+#[tauri::command]
+pub async fn set_option(app: AppHandle, id: String, option: ConfigOption, value: String) -> Result<(), String> {
+    let (meta, launch, live) = prepare(&app, &id)?;
+    let options = agent(&live, &meta, &launch).await?.set_option(&option, &value).await?;
+    // A mode set through session/set_mode answers with nothing, so the picker shows the choice from here.
+    let options = if options.is_empty() && option.via_mode { vec![ConfigOption { current: value, ..option }] } else { options };
+    if !options.is_empty() {
+        let _ = live.events.send(Event::Config { options }).await;
+    }
+    Ok(())
+}
+
+/// The session, its agent's command line under the settings in effect, and its live state.
+fn prepare(app: &AppHandle, id: &str) -> Result<(SessionMeta, Launch, Arc<Live>), String> {
+    let store = app.state::<Mutex<Store>>().inner().lock().unwrap();
+    let meta = store.session(id).ok_or_else(|| format!("no session {id}"))?;
+    let live = live(app, &store, id)?;
+    let (command, launch) = launch_of(&store, &meta);
+    Ok((SessionMeta { command, ..meta }, launch, live))
+}
+
+fn launch_of(store: &Store, meta: &SessionMeta) -> (Vec<String>, Launch) {
+    agents::launch(&store.settings(Some(meta.project())), &command_of(meta), Some(&meta.account), &store.accounts())
 }
 
 /// Cancels session `id`'s turn; its open requests are answered as cancelled first, as ACP asks.
@@ -206,16 +244,39 @@ fn live(app: &AppHandle, store: &Store, id: &str) -> Result<Arc<Live>, String> {
     let next = records.last().map_or(0, |record| record.seq + 1);
     let (app, session, folded) = (app.clone(), id.to_string(), turn.clone());
     std::thread::spawn(move || record_events(&app, &session, &log, next, &folded, &received));
-    let live = Arc::new(Live { events, agent: Mutex::new(None), turn });
+    let live = Arc::new(Live { events, agent: Mutex::new(None), starting: Mutex::new(None), turn });
     all.insert(id.to_string(), live.clone());
     Ok(live)
 }
 
 /// The session's agent, started on first use: the stored agent session resumed, or a new one when that fails.
 async fn agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result<Arc<Agent>, String> {
-    if let Some(agent) = live.agent.lock().unwrap().clone() {
-        return Ok(agent);
+    let (done, waiting) = async_channel::bounded::<()>(1);
+    loop {
+        let other = {
+            let mut starting = live.starting.lock().unwrap();
+            if let Some(agent) = live.agent.lock().unwrap().clone() {
+                return Ok(agent);
+            }
+            let other = starting.clone();
+            if other.is_none() {
+                *starting = Some(waiting.clone());
+            }
+            other
+        };
+        match other {
+            Some(other) => drop(other.recv().await),
+            None => break,
+        }
     }
+    let started = start_agent(live, meta, launch).await.map(Arc::new);
+    *live.agent.lock().unwrap() = started.as_ref().ok().cloned();
+    *live.starting.lock().unwrap() = None;
+    drop(done);
+    started
+}
+
+async fn start_agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result<Agent, String> {
     let mut started = agents::start(&meta.command, launch, &meta.cwd, &meta.agent_session, live.events.clone()).await;
     if let Err(error) = &started
         && !meta.agent_session.is_empty()
@@ -223,9 +284,7 @@ async fn agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result<Arc<A
         let _ = live.events.send(Event::Notice { text: format!("Could not resume the agent's session ({error}); started a new one without its history.") }).await;
         started = agents::start(&meta.command, launch, &meta.cwd, "", live.events.clone()).await;
     }
-    let agent = Arc::new(started?);
-    *live.agent.lock().unwrap() = Some(agent.clone());
-    Ok(agent)
+    started
 }
 
 /// Stores each batch of the session's events as records, moves its index record along, and sends the records to every

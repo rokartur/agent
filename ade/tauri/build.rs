@@ -13,6 +13,9 @@ fn main() {
         "cancel_turn",
         "answer",
         "close_session",
+        "show_thread",
+        "warm_session",
+        "set_option",
         "term_open",
         "term_write",
         "term_close",
@@ -36,6 +39,7 @@ fn main() {
         "mark_seen",
         "rename_session",
         "rewind_session",
+        "save_draft",
         "open_link",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest)).expect("tauri-build");

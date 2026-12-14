@@ -273,10 +273,14 @@ test("a prompt from the composer resumes the agent, streams its reply into the t
   await expect(composer).toHaveValue("");
   await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
   await expect(thread.locator('[data-row="user"]').last()).toHaveText(/hello/);
-  // session/resume keeps the id it was given, so the stored one was resumed rather than replaced.
+  // session/resume keeps the id it was given, so the stored one was resumed rather than replaced. The turn ended while
+  // shown, so it is not unread.
   await expect
-    .poll(() => readIndex(home).findLast((record) => record.id === "t"))
-    .toMatchObject({ agent_session: "fake-old", working: false });
+    .poll(() => {
+      const stored = readIndex(home).findLast((record) => record.id === "t")!;
+      return [stored.agent_session, stored.working, stored.unread ?? false];
+    })
+    .toEqual(["fake-old", false, false]);
   await app.quit();
 
   app = await launch(home);
@@ -306,6 +310,42 @@ test("a prompt sent while the agent works waits in the queue, and Stop ends the 
   await expect(thread.locator('[data-row="user"]')).toHaveText([/hold/, /next/]);
   await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
   await expect(thread.getByRole("button", { name: "Send message" })).toBeVisible();
+  await app.quit();
+});
+
+test("a new session's agent starts before its first prompt, and its model picker sets the model and keeps it", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [{ ...session("t", 1), command: fakeAgent() }]);
+  const models = { ADE_FAKE_MODELS: "fast-1,deep-2" };
+  let app = await launch(home, models);
+  let thread = app.page.getByTestId("chat");
+  await thread.getByRole("button", { name: "Model: fast-1" }).click();
+  await app.page.getByRole("menuitemradio", { name: "deep-2" }).click();
+  await expect(thread.getByRole("button", { name: "Model: deep-2" })).toBeVisible();
+  await expect(thread.getByRole("separator")).toHaveText("Model: deep-2");
+  await app.page.keyboard.press("ControlOrMeta+Shift+M");
+  await expect(thread.getByRole("button", { name: "Model: fast-1" })).toBeVisible();
+  await app.quit();
+
+  app = await launch(home, models);
+  thread = app.page.getByTestId("chat");
+  await expect(thread.getByRole("button", { name: "Model: fast-1" })).toBeVisible();
+  await app.quit();
+});
+
+test("text left in the composer is the session's draft when the thread opens again", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("t", 2), session("u", 1)]);
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  await thread.getByRole("textbox", { name: "Message" }).fill("half a thought");
+  await app.page.locator('[data-session="u"]').click();
+  await expect(thread).toHaveAttribute("data-thread", "u");
+  await expect.poll(() => readIndex(home).findLast((record) => record.id === "t")?.draft).toBe("half a thought");
+  await app.page.locator('[data-session="t"]').click();
+  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveValue("half a thought");
   await app.quit();
 });
 

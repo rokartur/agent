@@ -3,7 +3,16 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Composer } from "./composer";
-import { markSeen, openLink, rewindSession, sessionRecords, showThread, type SessionInfo, type Tab } from "./ipc";
+import {
+  markSeen,
+  openLink,
+  rewindSession,
+  sessionRecords,
+  showThread,
+  warmSession,
+  type SessionInfo,
+  type Tab,
+} from "./ipc";
 import { onRecords } from "./live";
 import { foldLive, openRequest, storedThread, type LiveThread } from "./thread";
 import { ThreadView } from "./thread-view";
@@ -62,6 +71,11 @@ function SessionThread({ id, openSession }: { id: string; openSession?: (id: str
       void showThread(id, false);
     };
   }, [id, client]);
+  // A new session's agent starts now, so its pickers show before the first prompt.
+  const empty = records.data?.records.length === 0;
+  useEffect(() => {
+    if (empty) void warmSession(id);
+  }, [id, empty]);
   // Leaving the thread marks its last record seen, for the visit line the next time it opens.
   const last = useRef(-1);
   last.current = current.seq;
@@ -98,6 +112,7 @@ function SessionThread({ id, openSession }: { id: string; openSession?: (id: str
           draft={records.data.draft}
           working={current.working}
           enterSends={records.data.enter_sends}
+          config={current.thread.config}
           request={current.working ? openRequest(current.thread.rows) : undefined}
         />
       )}

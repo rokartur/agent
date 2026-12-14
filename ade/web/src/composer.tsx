@@ -5,11 +5,13 @@ import {
   PromptInputBody,
   PromptInputFooter,
   PromptInputQueue,
+  PromptInputSelect,
   PromptInputSubmit,
   PromptInputTextarea,
+  PromptInputTools,
 } from "@rokartur/ui/prompt-input";
 import { useEffect, useRef, useState } from "react";
-import { answer, cancelTurn, saveDraft, sendPrompt } from "./ipc";
+import { answer, cancelTurn, saveDraft, sendPrompt, setOption, type ConfigOption } from "./ipc";
 import type { openRequest } from "./thread";
 
 type Props = {
@@ -18,12 +20,17 @@ type Props = {
   draft: string;
   working: boolean;
   enterSends: boolean;
+  /** The agent's pickers: model, effort, permission mode and its own. */
+  config: ConfigOption[];
   /** The permission request or question the agent waits on. */
   request: ReturnType<typeof openRequest>;
 };
 
+/** The keys that step a picker to its next choice, as in the gpui ADE. */
+const SHORTCUTS: Record<string, string> = { model: "mod+shift+m", thought_level: "mod+shift+e", mode: "mod+shift+a" };
+
 /** The prompt box under a thread: Enter sends, a prompt sent while the agent works waits in the queue. */
-export function Composer({ id, draft, working, enterSends, request }: Props) {
+export function Composer({ id, draft, working, enterSends, config, request }: Props) {
   const [text, setText] = useState(draft);
   const [shownDraft, setShownDraft] = useState(draft);
   if (draft !== shownDraft) {
@@ -67,6 +74,23 @@ export function Composer({ id, draft, working, enterSends, request }: Props) {
           <PromptInputTextarea placeholder="Ask anything" />
         </PromptInputBody>
         <PromptInputFooter>
+          <PromptInputTools>
+            {config.map((option) => (
+              <PromptInputSelect
+                key={option.id}
+                label={option.name}
+                heading={option.name}
+                shortcut={SHORTCUTS[option.category]}
+                options={option.choices.map((choice) => ({
+                  value: choice.value,
+                  label: choice.name || choice.value,
+                  description: choice.description || undefined,
+                }))}
+                value={option.current}
+                onValueChange={(value) => void setOption(id, option, value)}
+              />
+            ))}
+          </PromptInputTools>
           <PromptInputActions>
             <PromptInputSubmit />
           </PromptInputActions>

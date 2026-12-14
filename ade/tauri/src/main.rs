@@ -169,6 +169,8 @@ fn main() {
             ipc::answer,
             ipc::close_session,
             ipc::show_thread,
+            ipc::warm_session,
+            ipc::set_option,
             term::term_open,
             term::term_write,
             term::term_close,

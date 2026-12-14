@@ -17,6 +17,9 @@
     "allow-cancel-turn",
     "allow-answer",
     "allow-close-session",
+    "allow-show-thread",
+    "allow-warm-session",
+    "allow-set-option",
     "allow-term-open",
     "allow-term-write",
     "allow-term-close",
@@ -40,6 +43,7 @@
     "allow-mark-seen",
     "allow-rename-session",
     "allow-rewind-session",
+    "allow-save-draft",
     "allow-open-link"
   ]
 }

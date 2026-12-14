@@ -83,6 +83,12 @@ export const showThread = (id: string, shown: boolean) => invoke("show_thread", 
 
 export const closeSession = (id: string) => invoke("close_session", { id });
 
+/** Starts session `id`'s agent before its first prompt, so its pickers show (mechanic 22). */
+export const warmSession = (id: string) => invoke("warm_session", { id });
+
+export const setOption = (id: string, option: ConfigOption, value: string) =>
+  invoke("set_option", { id, option, value });
+
 export const saveDraft = (id: string, draft: string) => invoke("save_draft", { id, draft });
 
 /** A stored session's records, without those a rewind retired, and the last one its thread showed. */
