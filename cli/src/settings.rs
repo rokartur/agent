@@ -38,6 +38,8 @@ pub struct Settings {
     /// The whisper.cpp model /voice and the Video tool use, `models/ggml-<voice_model>.bin` in ~/.agents.
     pub voice_model: String,
     pub auto_compact: bool,
+    /// The compaction summary starts in the background before the limit, so compaction does not wait for it.
+    pub precompute_compaction: bool,
     pub reserve_tokens: u64,
     pub keep_recent_tokens: u64,
     pub expand_tools: bool,
@@ -522,6 +524,7 @@ fn from_json(own: &Value) -> Settings {
         voice_language: own["voice_language"].as_str().unwrap_or("auto").to_string(),
         voice_model: own["voice_model"].as_str().unwrap_or(DEFAULT_VOICE_MODEL).to_string(),
         auto_compact: own["auto_compact"].as_bool().unwrap_or(true),
+        precompute_compaction: own["precompute_compaction"].as_bool().unwrap_or(true),
         // Compaction asks for 4/5 of it as max_tokens; 0 is an API error and a few hundred cut the summary off.
         reserve_tokens: own["reserve_tokens"].as_u64().unwrap_or(16_384).max(4_096),
         keep_recent_tokens: own["keep_recent_tokens"].as_u64().unwrap_or(20_000),
@@ -680,6 +683,7 @@ fn to_json(settings: &Settings) -> Value {
         "voice_language": settings.voice_language,
         "voice_model": settings.voice_model,
         "auto_compact": settings.auto_compact,
+        "precompute_compaction": settings.precompute_compaction,
         "reserve_tokens": settings.reserve_tokens,
         "keep_recent_tokens": settings.keep_recent_tokens,
         "expand_tools": settings.expand_tools,

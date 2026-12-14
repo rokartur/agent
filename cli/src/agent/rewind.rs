@@ -30,6 +30,7 @@ impl Agent {
     pub fn forget_from(&mut self, index: usize) -> Result<(), String> {
         // Saved first: a rewind only in memory would come back on resume.
         self.record(json!({"type": "rewind", "index": index}))?;
+        self.stop_precompute();
         self.estimate_context_tokens();
         Ok(())
     }

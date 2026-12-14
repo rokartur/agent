@@ -7,6 +7,7 @@ pub(super) enum Setting {
     Thinking,
     PermissionMode,
     AutoCompact,
+    PrecomputeCompaction,
     CompactionReserve,
     KeepRecent,
     ExpandTools,
@@ -58,6 +59,7 @@ impl Setting {
             Setting::Thinking => "Thinking level",
             Setting::PermissionMode => "Permission mode",
             Setting::AutoCompact => "Auto-compact",
+            Setting::PrecomputeCompaction => "Compact in background",
             Setting::CompactionReserve => "Compaction reserve",
             Setting::KeepRecent => "Keep recent context",
             Setting::ExpandTools => "Expand tool output",
@@ -109,7 +111,7 @@ pub(super) const SETTING_SECTIONS: [(&str, &[Setting]); 6] = {
     use Setting::*;
     [
         ("Model", &[Model, Thinking, Speed, ContextWindow, PermissionMode, SubagentEffort, SubagentModel, MaxSubagents, MaxSessions, ReviewerModel, SmallModel]),
-        ("Context", &[AutoCompact, CompactionReserve, KeepRecent, Condense, CacheTtl, MessageThreads]),
+        ("Context", &[AutoCompact, PrecomputeCompaction, CompactionReserve, KeepRecent, Condense, CacheTtl, MessageThreads]),
         ("Accounts", &[SwitchAt, WhenAllOverLimit, FallbackModel, ProviderOrder]),
         ("Modes", &[OutputStyle, Ponytail, Caveman, Rtk, CodeMode, HeadroomProxy, HeadroomUrl, HeadroomToken, ConflictPriority]),
         (
@@ -214,6 +216,7 @@ impl App {
             Thinking => s.thinking = step(&THINKING_LEVELS, &s.thinking.as_str(), forward).to_string(),
             PermissionMode => s.permission_mode = step(&MODES, &s.permission_mode, forward),
             AutoCompact => s.auto_compact = !s.auto_compact,
+            PrecomputeCompaction => s.precompute_compaction = !s.precompute_compaction,
             CompactionReserve => s.reserve_tokens = step(&RESERVE_TOKENS, &s.reserve_tokens, forward),
             KeepRecent => s.keep_recent_tokens = step(&KEEP_RECENT_TOKENS, &s.keep_recent_tokens, forward),
             ExpandTools => s.expand_tools = !s.expand_tools,
@@ -262,6 +265,7 @@ impl App {
             Setting::Thinking => choices(THINKING_LEVELS.map(String::from), &s.thinking),
             Setting::PermissionMode => choices(MODES.map(|m| m.label().to_string()), s.permission_mode.label()),
             Setting::AutoCompact => on_off_choices(s.auto_compact),
+            Setting::PrecomputeCompaction => on_off_choices(s.precompute_compaction),
             Setting::CompactionReserve => choices(RESERVE_TOKENS.map(tokens), &tokens(s.reserve_tokens)),
             Setting::KeepRecent => choices(KEEP_RECENT_TOKENS.map(tokens), &tokens(s.keep_recent_tokens)),
             Setting::ExpandTools => on_off_choices(s.expand_tools),

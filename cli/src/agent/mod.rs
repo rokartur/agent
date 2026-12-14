@@ -210,6 +210,9 @@ pub struct Agent {
     last_reply_at: Option<Instant>,
     /// The `last_reply_at` that idle compaction already took (or a resume skipped), so it runs once per reply.
     idle_compacted_for: Option<Instant>,
+    /// The `precompute_compaction` setting: the summary starts in the background before compaction is due.
+    precompute_compaction: bool,
+    precompute: Option<compaction::Precompute>,
     pub pending_title: Option<JoinHandle<Result<String, String>>>,
     pub usage: Usage,
     pub turns: u64,
@@ -478,6 +481,8 @@ impl Agent {
             cleared_through: None,
             last_reply_at: None,
             idle_compacted_for: None,
+            precompute_compaction: settings.precompute_compaction,
+            precompute: None,
             pending_title: None,
             usage: Usage::default(),
             turns: 0,
@@ -777,6 +782,10 @@ impl Agent {
             if reply.message["content"].as_array().is_some_and(|c| !c.is_empty()) {
                 self.push(reply.message)?;
             }
+            // After a final reply only the TUI starts it: a one-shot run would exit before the summary is used.
+            if !calls.is_empty() || self.interactive {
+                self.start_precompute();
+            }
             if aborted {
                 emit(Event::Notice(ABORTED.into()));
                 return Ok(answer);
@@ -935,6 +944,7 @@ impl Agent {
         self.reviewer_model = if settings.reviewer_model.is_empty() { cheap_model.to_string() } else { settings.reviewer_model.clone() };
         self.image_model = settings.image_model.clone();
         self.auto_compact = settings.auto_compact;
+        self.precompute_compaction = settings.precompute_compaction;
         self.reserve_tokens = settings.reserve_tokens;
         self.keep_recent_tokens = settings.keep_recent_tokens;
         self.condense = settings.condense;

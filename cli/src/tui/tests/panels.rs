@@ -51,11 +51,12 @@ fn all_settings() -> Vec<Setting> {
 fn settings_rows_keep_their_labels() {
     let home = std::env::temp_dir().join(format!("agent-settings-labels-{}", std::process::id()));
     type Field = fn(&Settings) -> String;
-    let fields: [(&str, Field); 17] = [
+    let fields: [(&str, Field); 18] = [
         ("Voice language", |s| s.voice_language.clone()),
         ("Working animation", |s| s.working_animation.to_string()),
         ("Thinking level", |s| s.thinking.to_string()),
         ("Auto-compact", |s| s.auto_compact.to_string()),
+        ("Compact in background", |s| s.precompute_compaction.to_string()),
         ("Compaction reserve", |s| s.reserve_tokens.to_string()),
         ("Keep recent context", |s| s.keep_recent_tokens.to_string()),
         ("Clear old tool output", |s| s.condense.to_string()),

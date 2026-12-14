@@ -41,7 +41,7 @@ The split rule: the worker thread mutates conversation state, the UI thread read
 
 1. `Agent::prompt` (`agent/mod.rs`) builds the user message: `!cmd` shell output captured earlier, pending todo notes, pasted images, then the text. It is appended to `messages` and to the session journal.
 2. `run_turns` loops:
-   - Auto-compact when `last_context_tokens` passed `context_window - reserve_tokens`.
+   - Auto-compact when `last_context_tokens` passed `context_window - reserve_tokens`. A reply that ends shortly before that starts the summary in the background (`start_precompute`, [sessions.md](sessions.md)).
    - `provider_view` is what the model sees: compaction summaries in place of the originals.
    - `advance_clearing` moves the cut of cleared tool results and adds its clearing edit to the request; `Client::send` applies it.
    - `api::request` builds the Anthropic-shaped request with cache breakpoints; `Client::send` picks an account, translates for the provider and streams deltas back as `Event::Text`, `Event::Thinking`, `Event::Notice`.

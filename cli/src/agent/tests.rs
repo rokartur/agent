@@ -354,6 +354,130 @@ fn idle_compaction_takes_a_large_session_an_hour_after_its_reply_and_never_a_res
     assert_eq!(warm, None);
 }
 
+/// Waits until the session file holds `count` usage entries. A background summary saves its entry as it ends, and
+/// ending one mid-reply would break the fake server's write.
+fn wait_for_usage_entries(agent: &Agent, count: usize) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let path = agent.session.path.clone().unwrap();
+    while std::fs::read_to_string(&path).unwrap().matches(r#""type":"usage""#).count() < count {
+        assert!(Instant::now() < deadline, "usage entry {count} was never written");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_reply_near_the_limit_starts_the_summary_unless_a_one_shot_run_ends_with_it() {
+    let home = std::env::temp_dir().join(format!("agent-precompute-turns-{}", std::process::id()));
+    let cwd = home.join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(cwd.join("a.txt"), "a").unwrap();
+    // 170 000 is within the head start of the limit and below it, so no reply here compacts.
+    let near_limit = |reply: String| reply.replace(r#""input_tokens":1,"#, r#""input_tokens":170000,"#);
+    let read = near_limit(anthropic_reply(Some(("toolu_read", "Read", json!({"file_path": "a.txt"})))));
+    let text = near_limit(anthropic_reply(None));
+    let (client, _requests) = crate::api::images::tests::fake_anthropic_client(&home, &[(200, &text), (200, &read), (200, &text)]);
+    let listed = Model { provider: "anthropic".into(), id: "claude-x".into(), context_window: 200_000, max_tokens: 8192, ..Default::default() };
+    std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+    std::fs::write(home.join(".agents/cache/models.json"), crate::api::models::to_cache(&[listed])).unwrap();
+    assert!(client.load_cached_catalog("claude-x"));
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(client, &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    (agent.model, agent.context_window) = ("claude-x".into(), 200_000);
+    agent.tools = agent.tool_schemas();
+    *agent.permission_mode.lock().unwrap() = Mode::FullAccess;
+
+    agent.prompt("one", &mut |_| {}).unwrap();
+    let after_a_final_reply = agent.precompute.is_some();
+    agent.prompt("two", &mut |_| {}).unwrap();
+    let after_a_tool_call = agent.precompute.is_some();
+    // One reply for "one", two for "two", and the summary.
+    wait_for_usage_entries(&agent, 4);
+    let input_before_stop = agent.usage.input;
+    agent.stop_precompute();
+    let input_after_stop = agent.usage.input;
+    agent.interactive = true;
+    agent.prompt("three", &mut |_| {}).unwrap();
+    let after_a_final_reply_in_the_tui = agent.precompute.is_some();
+    wait_for_usage_entries(&agent, 6);
+    std::fs::remove_dir_all(&home).ok();
+
+    assert_eq!([after_a_final_reply, after_a_tool_call, after_a_final_reply_in_the_tui], [false, true, true]);
+    assert_eq!([input_before_stop, input_after_stop], [3 * 170_000, 4 * 170_000], "a written summary that is dropped still counts");
+}
+
+#[test]
+fn a_summary_written_before_the_limit_is_the_one_compaction_swaps_in() {
+    let home = std::env::temp_dir().join(format!("agent-precompute-{}", std::process::id()));
+    let cwd = home.join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let (client, requests) = crate::api::images::tests::fake_anthropic_client(&home, &[(200, &anthropic_reply(None))]);
+    let listed = Model { provider: "anthropic".into(), id: "claude-x".into(), context_window: 200_000, max_tokens: 8192, ..Default::default() };
+    std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+    std::fs::write(home.join(".agents/cache/models.json"), crate::api::models::to_cache(&[listed])).unwrap();
+    assert!(client.load_cached_catalog("claude-x"));
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(client, &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    (agent.model, agent.context_window, agent.keep_recent_tokens) = ("claude-x".into(), 200_000, 0);
+    agent.tools = agent.tool_schemas();
+    let turn = |agent: &mut Agent, prompt: &str, answer: &str| {
+        agent.push(user(prompt)).unwrap();
+        agent.push(assistant(answer)).unwrap();
+    };
+    // The limit is 200 000 less the 16 384 reserve, and the summary starts an eighth of it (22 952) earlier: past 160 664.
+    let starts = |agent: &mut Agent, tokens, enabled| {
+        (agent.last_context_tokens, agent.precompute_compaction) = (tokens, enabled);
+        agent.start_precompute();
+        agent.precompute.is_some()
+    };
+    let next = |requests: &std::sync::mpsc::Receiver<(String, Value, Value)>| requests.recv_timeout(Duration::from_secs(10)).unwrap().2.to_string();
+
+    turn(&mut agent, "one", "first");
+    turn(&mut agent, "two", "second");
+    let before_start = starts(&mut agent, 160_664, true);
+    let switched_off = starts(&mut agent, 170_000, false);
+    let in_reach = starts(&mut agent, 170_000, true);
+    let background = next(&requests);
+    agent.push(user("three")).unwrap();
+    agent.last_context_tokens = 190_000;
+    let swapped = agent.compact(None);
+    let asked_again = requests.try_recv().is_ok();
+    let view = agent.compacted();
+
+    agent.push(assistant("third")).unwrap();
+    let outgrown = starts(&mut agent, 170_000, true);
+    next(&requests);
+    wait_for_usage_entries(&agent, 2);
+    agent.last_context_tokens = 170_000 + 2 * 22_952 + 1;
+    agent.compact(None).unwrap();
+    let after_outgrown = next(&requests);
+
+    turn(&mut agent, "four", "fourth");
+    let unfocused = starts(&mut agent, 170_000, true);
+    next(&requests);
+    wait_for_usage_entries(&agent, 4);
+    agent.compact(Some("the API")).unwrap();
+    let focused = next(&requests);
+
+    turn(&mut agent, "five", "fifth");
+    let before_rewind = starts(&mut agent, 170_000, true);
+    wait_for_usage_entries(&agent, 6);
+    agent.forget_from(agent.history.messages.len() - 1).unwrap();
+    let after_rewind = agent.precompute.is_some();
+    std::fs::remove_dir_all(&home).ok();
+
+    assert_eq!([before_start, switched_off, in_reach], [false, false, true]);
+    assert!(background.contains("[Assistant]: first") && !background.contains("[Assistant]: second"), "{background}");
+    assert_eq!(swapped, Ok(Some("ok".into())));
+    assert!(!asked_again, "the compaction asked for a summary it already had");
+    assert_eq!(agent.history.compactions[0].cut, 3);
+    assert_eq!(view[1..], [assistant("second"), user("three")], "what came after the summary started stays verbatim");
+    assert!(outgrown && after_outgrown.contains("[Assistant]: second"), "a context grown far past the summary gets a new one: {after_outgrown}");
+    assert!(unfocused && focused.contains("<focus>"), "{focused}");
+    assert_eq!([before_rewind, after_rewind], [true, false]);
+}
+
 #[test]
 fn a_live_session_and_its_resume_hold_the_same_history() {
     let home = std::env::temp_dir().join(format!("agent-live-resume-{}", std::process::id()));
@@ -1282,6 +1406,7 @@ fn steering_typed_before_an_abort_stays_queued_for_the_next_turn() {
     let session = Session::start(&home.join("sessions"), false, &cwd, "m").unwrap();
     let mut agent = Agent::new(client, &settings, home.clone(), cwd, session, home.join("sessions"), None);
     agent.model = "openai-codex/gpt-5.5".into();
+    agent.auto_compact = false;
     agent.tools = agent.tool_schemas();
 
     let (abort, steering) = (agent.abort.clone(), agent.steering.clone());
@@ -1327,6 +1452,7 @@ fn a_managed_session_reports_its_answers_and_waits_to_its_orchestrator_and_start
     let session = Session::start(&home.join("sessions"), false, &cwd, "m").unwrap();
     let mut agent = Agent::new(client, &settings, home.clone(), cwd, session, home.join("sessions"), None);
     agent.model = "openai-codex/gpt-5.5".into();
+    agent.auto_compact = false;
     agent.tools = agent.tool_schemas();
     agent.interactive = true;
     agent.title = "count".into();

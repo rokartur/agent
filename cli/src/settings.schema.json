@@ -31,6 +31,7 @@
     "voice_language": { "type": "string", "default": "auto", "description": "Language code /voice transcribes, such as pl or en. auto detects it, about 0.2 s slower, and can misread a clip of a second or two." },
     "voice_model": { "type": "string", "default": "large-v3-turbo-q5_0", "description": "whisper.cpp model for /voice and the Video tool, read from ~/.agents/models/ggml-<name>.bin. /voice settings downloads others." },
     "auto_compact": { "type": "boolean", "default": true, "description": "Compact near the context limit, and a session over 100k tokens left idle for an hour." },
+    "precompute_compaction": { "type": "boolean", "default": true, "description": "Start the compaction summary in the background shortly before the context limit, so it is ready when compaction is due. Uses a little more of the plan: a summary the session never needs is still paid for. Needs auto_compact." },
     "reserve_tokens": { "type": "integer", "minimum": 4096, "default": 16384, "description": "Context tokens kept free for the answer; compaction starts before they run out." },
     "keep_recent_tokens": { "type": "integer", "minimum": 0, "default": 20000, "description": "Recent tokens compaction keeps verbatim." },
     "expand_tools": { "type": "boolean", "default": false },
