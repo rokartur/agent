@@ -15,6 +15,8 @@ import {
   setProject,
   setUnread,
   sidebar,
+  setupToAsk,
+  startInWorktree,
   startSession,
   type Filed,
   type Row,
@@ -50,6 +52,14 @@ export function Sidebar({ current, open, openInLane }: Props) {
   const newSession = async (cwd: string) => {
     // An empty command starts the default agent, `agent acp`, with the first prompt.
     const id = await startSession([], cwd);
+    await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: ["sessions"] })]);
+    open(id);
+  };
+  const newWorktreeSession = async (project: string) => {
+    const ask = await setupToAsk(project);
+    // shortcut: the browser's confirm stands in for the gpui ADE's Run and Skip dialog until the dialogs land with #510.
+    const run = ask && confirm(`Run this setup script from ${ask.file} in each new worktree?\n\n${ask.script}`);
+    const id = await startInWorktree(project, run ? ask.script : null);
     await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: ["sessions"] })]);
     open(id);
   };
@@ -145,6 +155,7 @@ export function Sidebar({ current, open, openInLane }: Props) {
             file={file}
             refresh={refresh}
             newSession={newSession}
+            newWorktreeSession={newWorktreeSession}
           />
         ))}
       </div>
@@ -189,6 +200,7 @@ type GroupProps = {
   file: (ids: string[], section: Section | null, archived: boolean, label: string) => Promise<void>;
   refresh: () => Promise<void>;
   newSession: (cwd: string) => Promise<void>;
+  newWorktreeSession: (project: string) => Promise<void>;
 };
 
 function GroupView({ group, view, ...props }: GroupProps) {
@@ -218,6 +230,11 @@ function GroupView({ group, view, ...props }: GroupProps) {
           label={`${kind.label} project`}
           items={[
             { id: "new", label: "New session", onSelect: () => void props.newSession(group.title) },
+            {
+              id: "new-worktree",
+              label: "New session in a worktree",
+              onSelect: () => void props.newWorktreeSession(group.title),
+            },
             {
               id: "pin",
               label: kind.pinned ? "Unpin project" : "Pin project",

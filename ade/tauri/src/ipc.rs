@@ -2,6 +2,7 @@
 //! frame to every window. The TypeScript side of every type here is generated into `ade/web/src/bindings.ts`.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use ade_core::event::{self, ConfigOption, Event, Record};
 use ade_core::sidebar::Status;
 use ade_core::store::{self, Log, SessionMeta, Store};
 use ade_core::turn::{Effect, Turn};
+use ade_core::workspace::{self, Creation, Progress, Script};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::ipc::Channel;
@@ -41,7 +43,16 @@ struct Live {
     agent: Mutex<Option<Arc<Agent>>>,
     /// Closed once the agent being started is up or failed: a second caller waits on it rather than starting another.
     starting: Mutex<Option<async_channel::Receiver<()>>>,
+    /// Why the agent must not start: its worktree was not made.
+    refused: Mutex<Option<String>>,
     turn: Arc<Mutex<Turn>>,
+}
+
+/// A setup script the user approves before a new worktree runs it, and the file that asks for it.
+#[derive(Debug, Serialize, specta::Type)]
+pub struct SetupAsk {
+    pub script: String,
+    pub file: String,
 }
 
 impl Sessions {
@@ -71,11 +82,63 @@ pub fn subscribe(window: Window, sessions: State<Sessions>, channel: Channel<Vec
 /// Makes a new session for `command` in `cwd`; its agent starts with the first prompt.
 #[tauri::command]
 pub fn start_session(store: State<Mutex<Store>>, command: Vec<String>, cwd: String) -> Result<String, String> {
+    let id = new_id();
+    store.lock().unwrap().save_session(SessionMeta { id: id.clone(), cwd, command, updated: store::now_ms(), ..SessionMeta::default() })?;
+    Ok(id)
+}
+
+fn new_id() -> String {
     static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     // The count keeps two sessions made in one millisecond apart.
     let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let id = format!("{:x}{:x}{made:x}", store::now_ms(), std::process::id());
-    store.lock().unwrap().save_session(SessionMeta { id: id.clone(), cwd, command, updated: store::now_ms(), ..SessionMeta::default() })?;
+    format!("{:x}{:x}{made:x}", store::now_ms(), std::process::id())
+}
+
+/// The setup script of `project`'s repository when the user has not approved it in this text.
+#[tauri::command]
+pub fn setup_to_ask(store: State<Mutex<Store>>, project: String) -> Result<Option<SetupAsk>, String> {
+    let store = store.lock().unwrap();
+    let repo = workspace::repo_of(Path::new(&project))?;
+    let ask = workspace::to_ask(&store.root, &repo, &store.layers(&project), Script::Setup)?;
+    Ok(ask.map(|ask| SetupAsk { script: ask.script, file: ask.file.into() }))
+}
+
+/// A new session in a new worktree of `project`, on a branch from its current one (mechanic 21). The worktree's steps
+/// show in the thread, and its agent starts once the worktree is made. `consent` is the setup script the user approved.
+#[tauri::command]
+pub fn start_in_worktree(app: AppHandle, project: String, consent: Option<String>) -> Result<String, String> {
+    let store = app.state::<Mutex<Store>>().inner();
+    let mut store = store.lock().unwrap();
+    let repo = workspace::repo_of(Path::new(&project))?;
+    let start_from = workspace::git(Path::new(&project), &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    let id = new_id();
+    let path = workspace::worktree_path(&store.root, &repo, &id);
+    let meta = SessionMeta { id: id.clone(), cwd: path.to_string_lossy().into_owned(), project: project.clone(), updated: store::now_ms(), ..SessionMeta::default() };
+    store.save_session(meta)?;
+    let live = live(&app, &store, &id)?;
+    // The agent waits on this gate, as on another caller's start, until the worktree is made.
+    let (done, gate) = async_channel::bounded::<()>(1);
+    *live.starting.lock().unwrap() = Some(gate);
+    let creation = Creation { repo, path, name: id.clone(), start_from: start_from.trim().to_string() };
+    let steps = workspace::create_in_background(creation, store.root.clone(), store.layers(&project), consent);
+    std::thread::spawn(move || {
+        while let Ok(progress) = steps.recv_blocking() {
+            let event = match progress {
+                // shortcut: the setup script's output is dropped; it shows in a terminal row with #506.
+                Progress::Output(_) => continue,
+                Progress::Step(text) => Event::Notice { text },
+                Progress::SetupFailed(text) => Event::Error { text },
+                Progress::Done(Ok(worktree)) => Event::Notice { text: format!("Worktree ready on {}", worktree.branch) },
+                Progress::Done(Err(text)) => {
+                    *live.refused.lock().unwrap() = Some("The worktree was not created, so the agent does not start.".into());
+                    Event::Error { text }
+                }
+            };
+            let _ = live.events.send_blocking(event);
+        }
+        *live.starting.lock().unwrap() = None;
+        drop(done);
+    });
     Ok(id)
 }
 
@@ -244,7 +307,7 @@ fn live(app: &AppHandle, store: &Store, id: &str) -> Result<Arc<Live>, String> {
     let next = records.last().map_or(0, |record| record.seq + 1);
     let (app, session, folded) = (app.clone(), id.to_string(), turn.clone());
     std::thread::spawn(move || record_events(&app, &session, &log, next, &folded, &received));
-    let live = Arc::new(Live { events, agent: Mutex::new(None), starting: Mutex::new(None), turn });
+    let live = Arc::new(Live { events, agent: Mutex::new(None), starting: Mutex::new(None), refused: Mutex::new(None), turn });
     all.insert(id.to_string(), live.clone());
     Ok(live)
 }
@@ -255,6 +318,9 @@ async fn agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result<Arc<A
     loop {
         let other = {
             let mut starting = live.starting.lock().unwrap();
+            if let Some(reason) = live.refused.lock().unwrap().clone() {
+                return Err(reason);
+            }
             if let Some(agent) = live.agent.lock().unwrap().clone() {
                 return Ok(agent);
             }
@@ -383,6 +449,7 @@ mod tests {
         let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(
             specta::Types::default()
                 .register::<Update>()
+                .register::<SetupAsk>()
                 .register::<crate::LaunchInfo>()
                 .register::<crate::os::Opened>()
                 .register::<ade_core::layout::Layout>()

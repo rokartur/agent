@@ -536,6 +536,12 @@ export type SessionRecord_Serialize = {
 	event: Event_Serialize,
 };
 
+/**  A setup script the user approves before a new worktree runs it, and the file that asks for it. */
+export type SetupAsk = {
+	script: string,
+	file: string,
+};
+
 /**  One glyph each in the sidebar. The order is the attention order: what needs the user sorts first. */
 export type Status = "needs_you" | "failed" | "done" | "working" | 
 /**  Sleeping on its pull request: a watch wakes it. */

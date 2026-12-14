@@ -18,6 +18,7 @@ import type {
   Layout_Serialize,
   Node,
   SessionInfo_Serialize,
+  SetupAsk,
   Tab,
   Transcript_Serialize as Transcript,
   Update_Serialize,
@@ -82,6 +83,13 @@ export const answer = (id: string, request: unknown, answer: unknown) => invoke(
 export const showThread = (id: string, shown: boolean) => invoke("show_thread", { id, shown });
 
 export const closeSession = (id: string) => invoke("close_session", { id });
+
+/** The setup script of `project`'s repository when the user has not approved it in this text. */
+export const setupToAsk = (project: string) => invoke<SetupAsk | null>("setup_to_ask", { project });
+
+/** A new session in a new worktree of `project`; `consent` is the setup script the user approved, null to skip it. */
+export const startInWorktree = (project: string, consent: string | null) =>
+  invoke<string>("start_in_worktree", { project, consent });
 
 /** Starts session `id`'s agent before its first prompt, so its pickers show (mechanic 22). */
 export const warmSession = (id: string) => invoke("warm_session", { id });

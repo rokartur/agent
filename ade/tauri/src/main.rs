@@ -171,6 +171,8 @@ fn main() {
             ipc::show_thread,
             ipc::warm_session,
             ipc::set_option,
+            ipc::setup_to_ask,
+            ipc::start_in_worktree,
             term::term_open,
             term::term_write,
             term::term_close,

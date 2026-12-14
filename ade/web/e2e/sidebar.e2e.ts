@@ -1,4 +1,6 @@
-import { basename } from "node:path";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { expect, newHome, readIndex, seedIndex, test } from "./app";
 
 const session = (id: string, updated: number, more: Record<string, unknown> = {}) => ({
@@ -87,7 +89,7 @@ test("New session in a project's menu makes a session in its folder and shows it
   const app = await launch(home);
   await app.page.getByRole("button", { name: "Group by project" }).click();
   await app.page.getByLabel(`${basename(process.cwd())} project`).click({ button: "right" });
-  await app.page.getByRole("menuitem", { name: "New session" }).click();
+  await app.page.getByRole("menuitem", { name: "New session", exact: true }).click();
   const chat = app.page.getByTestId("chat");
   await expect(chat).not.toHaveAttribute("data-thread", "a");
   await expect.poll(() => readIndex(home).length).toBeGreaterThan(1);
@@ -95,5 +97,35 @@ test("New session in a project's menu makes a session in its folder and shows it
   expect(made).toMatchObject({ cwd: process.cwd(), command: [] });
   await expect(chat).toHaveAttribute("data-thread", made!.id as string);
   await expect(chat.getByRole("textbox", { name: "Message" })).toHaveValue("");
+  await app.quit();
+});
+
+test("New session in a worktree runs the approved setup script in a worktree of its own", async ({ launch }) => {
+  const home = newHome();
+  const repo = join(home, "repo");
+  mkdirSync(repo);
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(repo, "agent.json"), JSON.stringify({ scripts: { setup: "echo made > made.txt" } }));
+  git("add", ".");
+  git("commit", "-q", "-m", "init");
+  seedIndex(home, [session("a", 1, { cwd: repo })]);
+  const app = await launch(home);
+  await app.page.getByRole("button", { name: "Group by project" }).click();
+  await app.page.getByLabel("repo project").click({ button: "right" });
+  let asked = "";
+  app.page.once("dialog", (dialog) => {
+    asked = dialog.message();
+    void dialog.accept();
+  });
+  await app.page.getByRole("menuitem", { name: "New session in a worktree" }).click();
+  const chat = app.page.getByTestId("chat");
+  await expect(chat).not.toHaveAttribute("data-thread", "a");
+  expect(asked).toContain("echo made > made.txt");
+  await expect(chat.getByText(/Worktree ready on /)).toBeVisible({ timeout: 30_000 });
+  const made = readIndex(home).find((record) => record.kind === undefined && record.id !== "a")!;
+  expect(made.project).toBe(repo);
+  expect(existsSync(join(made.cwd as string, "made.txt"))).toBe(true);
   await app.quit();
 });

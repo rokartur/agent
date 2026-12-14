@@ -16,6 +16,8 @@ fn main() {
         "show_thread",
         "warm_session",
         "set_option",
+        "setup_to_ask",
+        "start_in_worktree",
         "term_open",
         "term_write",
         "term_close",
