@@ -15,7 +15,7 @@ pub struct Account {
 pub enum Secret {
     ApiKey(String),
     OAuth(Tokens),
-    /// A usagefleet server and a device token: its pool of Claude subscriptions answers as one Anthropic account.
+    /// A usagefleet server and a device token: its pool of Claude subscriptions, the `usagefleet` provider.
     Pool {
         url: String,
         token: String,
@@ -50,6 +50,9 @@ impl Account {
     }
 }
 
+/// The provider of every `Secret::Pool` account; its model ids are `usagefleet/<Anthropic id>`.
+pub const POOL: &str = "usagefleet";
+
 pub fn path(home: &Path) -> PathBuf {
     home.join(".agents/accounts.json")
 }
@@ -82,7 +85,9 @@ pub fn load(home: &Path) -> Result<Vec<Account>, String> {
                 }),
                 _ => return Err(broken(&format!("a {provider} entry has an unknown type"))),
             };
-            accounts.push(Account { provider: provider.clone(), name: text("name")?, secret });
+            // Pools saved before the usagefleet provider sit under anthropic; the next save moves them.
+            let provider = if matches!(secret, Secret::Pool { .. }) { POOL.into() } else { provider.clone() };
+            accounts.push(Account { provider, name: text("name")?, secret });
         }
     }
     Ok(accounts)
@@ -430,7 +435,7 @@ mod tests {
         let accounts = [
             Account { provider: "openai-codex".into(), name: "work".into(), secret: Secret::OAuth(tokens) },
             Account { provider: "anthropic".into(), name: "key".into(), secret: Secret::ApiKey("sk".into()) },
-            Account { provider: "anthropic".into(), name: "usagefleet".into(), secret: Secret::Pool { url: "https://fleet.example".into(), token: "t".into() } },
+            Account { provider: POOL.into(), name: "usagefleet".into(), secret: Secret::Pool { url: "https://fleet.example".into(), token: "t".into() } },
         ];
         update(&home, |list| {
             list.extend(accounts.iter().cloned());
@@ -439,7 +444,7 @@ mod tests {
         .unwrap();
         let mut loaded = load(&home).unwrap();
         loaded.sort_by(|a, b| a.provider.cmp(&b.provider));
-        assert_eq!(loaded, [accounts[1].clone(), accounts[2].clone(), accounts[0].clone()]);
+        assert_eq!(loaded, [accounts[1].clone(), accounts[0].clone(), accounts[2].clone()]);
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(path(&home)).unwrap().permissions()) & 0o777, 0o600);
         std::fs::remove_dir_all(&home).unwrap();
@@ -465,6 +470,16 @@ mod tests {
         let saved = load(&home).unwrap().len();
         std::fs::remove_dir_all(&home).unwrap();
         assert_eq!(saved, 8);
+    }
+
+    #[test]
+    fn a_pool_saved_under_anthropic_loads_as_a_usagefleet_account() {
+        let home = std::env::temp_dir().join(format!("agent-accounts-pool-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
+        std::fs::write(path(&home), r#"{"anthropic": [{"name": "fleet", "type": "usagefleet", "url": "https://fleet.example", "token": "t"}]}"#).unwrap();
+        let loaded = load(&home);
+        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(loaded.unwrap()[0].provider, POOL);
     }
 
     #[test]

@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 const CODEX_MAX_TOKENS: u64 = 128_000;
 
 /// The providers this agent can talk to.
-pub const PROVIDERS: [&str; 5] = ["anthropic", "openai-codex", "openrouter", "github-copilot", "xai-grok"];
+pub const PROVIDERS: [&str; 6] = ["anthropic", "openai-codex", "openrouter", "github-copilot", "xai-grok", super::accounts::POOL];
 pub struct Preset {
     pub name: &'static str,
     pub base_url: &'static str,
@@ -122,6 +122,12 @@ pub fn parse_anthropic(body: &Value) -> Vec<Model> {
     models
 }
 
+/// A usagefleet pool's Anthropic list, as `usagefleet/<id>` so its models stay apart from an Anthropic account's.
+pub fn parse_pool(body: &Value) -> Vec<Model> {
+    let pool = super::accounts::POOL;
+    parse_anthropic(body).into_iter().map(|m| Model { provider: pool.into(), id: format!("{pool}/{}", m.id), ..m }).collect()
+}
+
 /// Codex's `GET /codex/models`, in picker order; hidden models are internal.
 pub fn parse_codex(body: &Value) -> Vec<Model> {
     let mut models = Vec::new();
@@ -202,7 +208,7 @@ fn openrouter_rates(pricing: &Value) -> Option<Rates> {
 /// The price of a model id from usage records. Native Anthropic and Codex models take their OpenRouter twin's,
 /// `claude-opus-5-5` from `anthropic/claude-opus-5.5`, since their own model lists have no prices.
 pub fn price<'a>(catalog: &'a [Model], id: &str) -> Option<&'a Price> {
-    let dashed = id.replace('.', "-");
+    let dashed = id.strip_prefix("usagefleet/").unwrap_or(id).replace('.', "-");
     let twin = |listed: &str| ["anthropic/", "openai/"].iter().any(|vendor| listed.strip_prefix(vendor).is_some_and(|name| name.replace('.', "-") == dashed));
     catalog.iter().find(|m| m.provider == "openrouter" && (m.id == id || twin(&m.id)))?.price.as_ref()
 }

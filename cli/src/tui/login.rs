@@ -273,7 +273,7 @@ impl Login {
             }
             Login::PoolUrl { input } => {
                 let pool_url = Some(input.text().trim().trim_end_matches('/').to_string());
-                *self = Login::ApiKey { provider: "anthropic", title: "UsageFleet device token".into(), input: Editor::new(), pool_url };
+                *self = Login::ApiKey { provider: crate::api::accounts::POOL, title: "UsageFleet device token".into(), input: Editor::new(), pool_url };
                 Action::None
             }
             Login::ApiKey { provider, input, pool_url, .. } => {
@@ -378,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn a_plugins_usagefleet_server_is_saved_as_an_anthropic_account_with_its_url_and_token() {
+    fn a_plugins_usagefleet_server_is_saved_as_a_usagefleet_account_with_its_url_and_token() {
         let providers = vec![Provider { name: "UsageFleet (Proxy)".into(), url: "https://usagefleet.com".into() }];
         let mut login = Login::Kind { index: 0, providers };
         login.key(KeyCode::Enter.into());
@@ -394,7 +394,7 @@ mod tests {
         assert!(!shown.contains("uf_123"), "{shown}");
         login.key(KeyCode::Enter.into());
         let Action::Save(account) = login.key(KeyCode::Enter.into()) else { panic!("expected a save") };
-        assert_eq!((account.provider.as_str(), account.name.as_str()), ("anthropic", "usagefleet"));
+        assert_eq!((account.provider.as_str(), account.name.as_str()), ("usagefleet", "usagefleet"));
         assert_eq!(account.secret, Secret::Pool { url: "https://fleet.example".into(), token: "uf_123".into() });
     }
 

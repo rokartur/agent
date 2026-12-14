@@ -240,7 +240,7 @@ impl Client {
 
     /// Whether a call to `model` can run async: answered `status: "running"` now and with its result later.
     pub fn async_tools(&self, model: &str) -> bool {
-        let listed = self.catalog().iter().any(|m| m.id == model && m.provider == "anthropic" && m.async_tools);
+        let listed = self.catalog().iter().any(|m| m.id == model && matches!(m.provider.as_str(), "anthropic" | accounts::POOL) && m.async_tools);
         listed && !self.state.lock().unwrap().async_tools_refused
     }
 
@@ -309,7 +309,8 @@ impl Client {
             let (threaded, async_tools) = {
                 let state = self.state.lock().unwrap();
                 // A thread lives on one Claude subscription, and a pool moves a session between its own.
-                (account.provider == "anthropic" && state.message_threads && !account.is_pool(), account.provider == "anthropic" && model.async_tools && !state.async_tools_refused)
+                let messages = matches!(account.provider.as_str(), "anthropic" | accounts::POOL);
+                (account.provider == "anthropic" && state.message_threads, messages && model.async_tools && !state.async_tools_refused)
             };
             let downgraded;
             let sending = if async_tools {
@@ -661,7 +662,7 @@ impl Client {
                     (call, openai_chat::request(request, id), Parser::OpenAiChat)
                 }
             }
-            ("anthropic", secret) => {
+            ("anthropic" | accounts::POOL, secret) => {
                 // Headroom and ANTHROPIC_BASE_URL stand in for Anthropic; a pool is another server.
                 let call = match secret {
                     Secret::Pool { url, .. } => self.http.post(format!("{url}/api/v1/pool/v1/messages")),
@@ -680,6 +681,8 @@ impl Client {
                     Secret::ApiKey(key) => (call.header("x-api-key", key).header("anthropic-beta", format!("{THINKING_BETA}{betas}")), body, Parser::Messages),
                     // The session id keeps this agent on the subscription that holds its prompt cache.
                     Secret::Pool { token, .. } => {
+                        let id = request["model"].as_str().unwrap_or_default();
+                        body["model"] = json!(id.strip_prefix("usagefleet/").unwrap_or(id));
                         (call.header("x-api-key", token).header("anthropic-beta", format!("{THINKING_BETA}{betas}")).header("x-session-id", &self.cache_key), body, Parser::Messages)
                     }
                     Secret::OAuth(tokens) => {
@@ -759,7 +762,7 @@ impl Client {
             (provider, Secret::OAuth(_)) => return Err(ApiError::fatal(format!("{provider} accounts need an API key, not /login."))),
         };
         // Other Messages servers and the headroom proxy may not read a compressed body.
-        let gzip = account.provider == "anthropic" && !account.is_pool() && custom.is_none() && headroom.is_none() && self.anthropic_base == ANTHROPIC_API;
+        let gzip = account.provider == "anthropic" && custom.is_none() && headroom.is_none() && self.anthropic_base == ANTHROPIC_API;
         let hint = headroom.map(|url| format!(" Is `headroom proxy` running on {url}?")).unwrap_or_default();
         Ok(Outgoing { call, body, parser, hint, gzip })
     }
@@ -773,8 +776,7 @@ impl Client {
         let sent = if gzip { call.header("content-encoding", "gzip").send(gzipped(body.to_string().as_bytes())) } else { call.send(body.to_string()) };
         let response = sent.map_err(|e| ApiError::retryable(format!("Request failed: {e}.{hint}")))?;
         let status = response.status().as_u16();
-        if account.provider == "anthropic"
-            && (account.is_oauth() || account.is_pool())
+        if ((account.provider == "anthropic" && account.is_oauth()) || account.is_pool())
             && let Some(usage) = accounts::parse_claude_headers(response.headers())
         {
             let mut state = self.state.lock().unwrap();
@@ -965,7 +967,7 @@ impl Client {
         if !account.is_oauth() && !account.is_pool() {
             return Ok(pinged);
         }
-        let from_ping = if account.provider == "anthropic" { self.account_usage(&account.provider, &account.name) } else { None };
+        let from_ping = if account.provider == "anthropic" || account.is_pool() { self.account_usage(&account.provider, &account.name) } else { None };
         let fetched = match from_ping {
             Some(usage) => Ok(usage),
             None => accounts::fetch_usage(&account, self.usage_base(&account.provider)),

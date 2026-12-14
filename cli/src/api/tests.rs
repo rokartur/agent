@@ -526,10 +526,12 @@ fn a_usagefleet_pool_gets_plain_messages_at_its_own_server_and_reports_stacked_w
     // Anthropic's own endpoint takes gzip; the pool's must not get it.
     client.anthropic_base = ANTHROPIC_API.into();
     client.state.lock().unwrap().message_threads = true;
-    client.reload(vec![Account { provider: "anthropic".into(), name: "fleet".into(), secret: Secret::Pool { url, token: "uf_1".into() } }]);
-    *client.catalog.write().unwrap() = vec![Model { provider: "anthropic".into(), id: "claude".into(), ..Model::default() }].into();
+    client.reload(vec![Account { provider: accounts::POOL.into(), name: "fleet".into(), secret: Secret::Pool { url, token: "uf_1".into() } }]);
+    *client.catalog.write().unwrap() = vec![Model { provider: accounts::POOL.into(), id: "usagefleet/claude".into(), ..Model::default() }].into();
 
-    client.send_in_thread(&turn(&[user("ls")]), &mut MessageThread::default(), &AtomicBool::new(false), true, &mut |_| {}).unwrap();
+    let mut request = turn(&[user("ls")]);
+    request["model"] = json!("usagefleet/claude");
+    client.send_in_thread(&request, &mut MessageThread::default(), &AtomicBool::new(false), true, &mut |_| {}).unwrap();
     std::fs::remove_dir_all(&home).ok();
 
     let (head, body) = requests.recv().unwrap();
@@ -538,7 +540,7 @@ fn a_usagefleet_pool_gets_plain_messages_at_its_own_server_and_reports_stacked_w
     let body: Value = serde_json::from_str(&body).unwrap();
     // A thread would not survive the pool moving the session to another subscription.
     assert!(body["model"] == "claude" && body.get("thread").is_none(), "{body}");
-    let usage = client.account_usage("anthropic", "fleet").unwrap();
+    let usage = client.account_usage(accounts::POOL, "fleet").unwrap();
     assert_eq!((usage.seven_day, usage.percent(usage.seven_day)), (40.0, "80% of 200%".into()));
     assert!(client.accounts()[0].oauth);
 }
