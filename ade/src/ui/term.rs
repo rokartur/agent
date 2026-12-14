@@ -315,8 +315,10 @@ impl TerminalView {
             return;
         }
         let Some((key, unshifted)) = key_of(&keystroke.key) else { return };
-        let mods = mods_of(modifiers);
-        let text = keystroke.key_char.clone().filter(|_| !modifiers.control);
+        // Windows reports AltGr (right alt) as ctrl-alt: AltGr-a types `ą` on the Polish layout.
+        let alt_gr = modifiers.control && modifiers.alt;
+        let text = keystroke.key_char.clone().filter(|text| !modifiers.control || (alt_gr && *text != keystroke.key));
+        let mods = if alt_gr && text.is_some() { mods_of(Modifiers { control: false, alt: false, ..modifiers }) } else { mods_of(modifiers) };
         // A dead key (option-e) types nothing yet: the input method composes it with the next key.
         if text.as_deref() == Some("") {
             return;
@@ -1920,6 +1922,10 @@ mod tests {
         })
         .unwrap();
         shows("żąęé");
+        let mut alt_gr = gpui_kit::Keystroke::parse("ctrl-alt-n").unwrap();
+        alt_gr.key_char = Some("ń".into());
+        cx.update_window(window.into(), |_, window, cx| window.dispatch_keystroke(alt_gr, cx)).unwrap();
+        shows("żąęéń");
         assert!(!terminal.text().contains('´'), "marked text is not sent to the program");
         terminal.remove(false);
     }
