@@ -570,24 +570,34 @@ export type Transcript_Deserialize = {
 	records: SessionRecord_Deserialize[],
 	/**  The `seq` the thread showed when it was last left: the "new since your last visit" line goes after it. */
 	seen?: number | null,
+	/**  The composer's text when the session was last left, or the prompt a rewind took back. */
+	draft: string,
+	working: boolean,
+	/**  Enter sends the prompt; otherwise mod+Enter does. */
+	enter_sends: boolean,
 };
 
 export type Transcript_Serialize = {
 	records: SessionRecord_Serialize[],
 	/**  The `seq` the thread showed when it was last left: the "new since your last visit" line goes after it. */
 	seen: number | null,
+	/**  The composer's text when the session was last left, or the prompt a rewind took back. */
+	draft: string,
+	working: boolean,
+	/**  Enter sends the prompt; otherwise mod+Enter does. */
+	enter_sends: boolean,
 };
 
 export type Update = Update_Serialize | Update_Deserialize;
 
 export type Update_Deserialize = {
-	session: number,
-	event: Event_Deserialize,
+	session: string,
+	record: SessionRecord_Deserialize,
 };
 
 export type Update_Serialize = {
-	session: number,
-	event: Event_Serialize,
+	session: string,
+	record: SessionRecord_Serialize,
 };
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };

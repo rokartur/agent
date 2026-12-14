@@ -26,10 +26,9 @@ pub struct Notice {
 }
 
 #[tauri::command]
-pub fn sidebar(store: State<Mutex<Store>>, missing: State<Missing>, view: View) -> Listing {
+pub fn sidebar(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, missing: State<Missing>, view: View) -> Listing {
     let store = store.lock().unwrap();
-    // shortcut: every row shows its index record's status until sessions run here with their own state (#503).
-    let live = HashMap::new();
+    let live = sessions.statuses(store.running());
     let notices = sidebar::notices(&store, &HashMap::new(), &missing.0, &HashSet::new());
     Listing { groups: sidebar::groups(&store, &live, &view), notices: notices.into_iter().map(|(id, text)| Notice { id, text }).collect() }
 }

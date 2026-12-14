@@ -4,6 +4,8 @@
 @import "@rokartur/ui/sources/context-menu.css";
 @import "@rokartur/ui/sources/hover-card.css";
 @import "@rokartur/ui/sources/markdown.css";
+@import "@rokartur/ui/sources/prompt-input.css";
+@import "@rokartur/ui/sources/button.css";
 @import "@rokartur/ui/sources/text-shimmer.css";
 @source "./";
 

@@ -8,6 +8,7 @@ import {
   diffLines,
   emptyThread,
   findMatches,
+  foldLive,
   mentions,
   promptComments,
   singleChoice,
@@ -283,6 +284,21 @@ test("a prompt from diff comments reads back as its comments, a typed one as non
     ["b.rs:3", "name it\n- and\ntest it"],
   ]);
   expect(promptComments("fix the build")).toBeNull();
+});
+
+test("live records fold once: those a refetch already holds are skipped, and a turn's bounds set working", () => {
+  const record = (seq: number, event: Event) => ({ seq, at: seq, event });
+  const stored = storedThread([record(0, { type: "user", text: "go", attachments: [] })], null);
+  let live = { thread: stored, seq: 0, working: false };
+  live = foldLive(live, [record(0, { type: "user", text: "go", attachments: [] }), record(1, { type: "turn_start" })]);
+  expect(live.working).toBe(true);
+  live = foldLive(live, [record(2, { type: "agent_text", text: "done" })]);
+  live = foldLive(live, [
+    record(2, { type: "agent_text", text: "done" }),
+    record(3, { type: "turn_end", stop_reason: "end_turn", tokens: null }),
+  ]);
+  expect(live.working).toBe(false);
+  expect(shown(live.thread.rows).filter((row) => !row.startsWith("footer"))).toEqual(["user: go", "text: done"]);
 });
 
 describe("markdown blocks", () => {

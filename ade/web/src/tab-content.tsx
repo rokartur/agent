@@ -1,10 +1,14 @@
-// What a tab shows. The composer, the diff, the files and the terminal come with their own tickets (#505 to #508);
-// until then those tabs name what they hold.
+// What a tab shows. The diff, the files and the terminal come with their own tickets (#506 to #508); until then those
+// tabs name what they hold.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef } from "react";
-import { markSeen, openLink, rewindSession, sessionRecords, type SessionInfo, type Tab } from "./ipc";
-import { storedThread } from "./thread";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Composer } from "./composer";
+import { markSeen, openLink, rewindSession, sessionRecords, showThread, type SessionInfo, type Tab } from "./ipc";
+import { onRecords } from "./live";
+import { foldLive, openRequest, storedThread, type LiveThread } from "./thread";
 import { ThreadView } from "./thread-view";
+
+const STATUS_EVENTS = new Set(["turn_start", "turn_end", "permission", "question", "answered"]);
 
 type Props = { tab: Tab; session: SessionInfo | undefined; openSession?: (id: string) => void };
 
@@ -25,20 +29,48 @@ export function TabContent({ tab, session, openSession }: Props) {
   );
 }
 
-/** A stored session's thread. */
+/** A stored session's thread, with the records its agent adds while it shows, over its composer. */
 function SessionThread({ id, openSession }: { id: string; openSession?: (id: string) => void }) {
   const records = useQuery({ queryKey: ["records", id], queryFn: () => sessionRecords(id) });
   const client = useQueryClient();
-  const thread = useMemo(() => storedThread(records.data?.records ?? [], records.data?.seen ?? null), [records.data]);
+  const stored = useMemo<LiveThread>(
+    () => ({
+      thread: storedThread(records.data?.records ?? [], records.data?.seen ?? null),
+      seq: records.data?.records.at(-1)?.seq ?? -1,
+      working: records.data?.working ?? false,
+    }),
+    [records.data],
+  );
+  // The live state folds onto the stored records it was made from; a refetch starts it over from the new ones.
+  const [live, setLive] = useState({ from: stored, live: stored });
+  const current = live.from === stored ? live.live : stored;
+  const storedRef = useRef(stored);
+  storedRef.current = stored;
+  useEffect(() => {
+    void showThread(id, true);
+    const stop = onRecords(id, (batch) => {
+      setLive((old) => {
+        const from = storedRef.current;
+        return { from, live: foldLive(old.from === from ? old.live : from, batch) };
+      });
+      // The row's status and title in the sidebar follow the turn and its open requests.
+      if (batch.some(({ event }) => STATUS_EVENTS.has(event.type)))
+        void client.invalidateQueries({ queryKey: ["sidebar"] });
+    });
+    return () => {
+      stop();
+      void showThread(id, false);
+    };
+  }, [id, client]);
   // Leaving the thread marks its last record seen, for the visit line the next time it opens.
-  const last = useRef<number | null>(null);
-  last.current = records.data?.records.at(-1)?.seq ?? null;
+  const last = useRef(-1);
+  last.current = current.seq;
   useEffect(
     () => () => {
       const seen = last.current;
-      if (seen === null) return;
-      void markSeen(id, seen);
-      client.setQueryData(["records", id], (data: typeof records.data) => data && { ...data, seen });
+      if (seen < 0) return;
+      // The cached records lack what the agent added meanwhile, so the next visit reads them again.
+      void markSeen(id, seen).then(() => client.invalidateQueries({ queryKey: ["records", id] }));
     },
     [id, client],
   );
@@ -50,14 +82,34 @@ function SessionThread({ id, openSession }: { id: string; openSession?: (id: str
     await rewindSession(id, nth);
     await client.invalidateQueries({ queryKey: ["records", id] });
   };
-  return <ThreadView rows={thread.rows} live={false} onLink={onLink} onRewind={(nth) => void onRewind(nth)} />;
+  return (
+    <div className="flex h-full flex-col">
+      <div className="min-h-0 flex-1">
+        <ThreadView
+          rows={current.thread.rows}
+          live={current.working}
+          onLink={onLink}
+          onRewind={(nth) => void onRewind(nth)}
+        />
+      </div>
+      {records.data && (
+        <Composer
+          id={id}
+          draft={records.data.draft}
+          working={current.working}
+          enterSends={records.data.enter_sends}
+          request={current.working ? openRequest(current.thread.rows) : undefined}
+        />
+      )}
+    </div>
+  );
 }
 
 function placeholder(tab: Tab) {
   switch (tab.kind) {
     case "chat":
     case "lane":
-      return "The transcript and composer arrive with the thread view.";
+      return "No session to show.";
     case "diff":
       return "The diff arrives with the review view.";
     case "files":

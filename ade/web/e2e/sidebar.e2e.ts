@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { expect, newHome, readIndex, seedIndex, test } from "./app";
 
 const session = (id: string, updated: number, more: Record<string, unknown> = {}) => ({
@@ -75,5 +76,24 @@ test("a click on a row shows its session in the chat, and the chips filter the l
   await app.page.getByRole("combobox", { name: "Status" }).selectOption("Done");
   await expect(app.page.locator("[data-session]")).toHaveCount(1);
   await expect(row("a")).toBeVisible();
+  await app.quit();
+});
+
+test("New session in a project's menu makes a session in its folder and shows it with an empty composer", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [session("a", 1)]);
+  const app = await launch(home);
+  await app.page.getByRole("button", { name: "Group by project" }).click();
+  await app.page.getByLabel(`${basename(process.cwd())} project`).click({ button: "right" });
+  await app.page.getByRole("menuitem", { name: "New session" }).click();
+  const chat = app.page.getByTestId("chat");
+  await expect(chat).not.toHaveAttribute("data-thread", "a");
+  await expect.poll(() => readIndex(home).length).toBeGreaterThan(1);
+  const made = readIndex(home).find((record) => record.kind === undefined && record.id !== "a");
+  expect(made).toMatchObject({ cwd: process.cwd(), command: [] });
+  await expect(chat).toHaveAttribute("data-thread", made!.id as string);
+  await expect(chat.getByRole("textbox", { name: "Message" })).toHaveValue("");
   await app.quit();
 });

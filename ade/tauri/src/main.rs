@@ -168,6 +168,7 @@ fn main() {
             ipc::cancel_turn,
             ipc::answer,
             ipc::close_session,
+            ipc::show_thread,
             term::term_open,
             term::term_write,
             term::term_close,
@@ -191,6 +192,7 @@ fn main() {
             thread::mark_seen,
             thread::rename_session,
             thread::rewind_session,
+            thread::save_draft,
             thread::open_link
         ])
         .setup(move |app| {
@@ -207,7 +209,7 @@ fn main() {
         Ok(app) => app.run(|app, event| match event {
             tauri::RunEvent::Opened { urls } => os::deliver(app, os::from_args(&urls.iter().map(ToString::to_string).collect::<Vec<_>>(), Path::new("/"))),
             // A quit from the menu or the OS while a turn runs waits for the page's held key, as cmd-q in the page does.
-            tauri::RunEvent::ExitRequested { code: None, api, .. } if app.state::<ipc::Sessions>().working() => {
+            tauri::RunEvent::ExitRequested { code: None, api, .. } if !app.state::<std::sync::Mutex<ade_core::store::Store>>().lock().unwrap().running().is_empty() => {
                 api.prevent_exit();
                 let _ = app.emit_to("main", "quit", ());
             }

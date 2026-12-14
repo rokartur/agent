@@ -1,0 +1,116 @@
+import { Button } from "@rokartur/ui/button";
+import {
+  PromptInput,
+  PromptInputActions,
+  PromptInputBody,
+  PromptInputFooter,
+  PromptInputQueue,
+  PromptInputSubmit,
+  PromptInputTextarea,
+} from "@rokartur/ui/prompt-input";
+import { useEffect, useRef, useState } from "react";
+import { answer, cancelTurn, saveDraft, sendPrompt } from "./ipc";
+import type { openRequest } from "./thread";
+
+type Props = {
+  id: string;
+  /** The stored draft: the text left in the composer, or the prompt a rewind took back. */
+  draft: string;
+  working: boolean;
+  enterSends: boolean;
+  /** The permission request or question the agent waits on. */
+  request: ReturnType<typeof openRequest>;
+};
+
+/** The prompt box under a thread: Enter sends, a prompt sent while the agent works waits in the queue. */
+export function Composer({ id, draft, working, enterSends, request }: Props) {
+  const [text, setText] = useState(draft);
+  const [shownDraft, setShownDraft] = useState(draft);
+  if (draft !== shownDraft) {
+    setShownDraft(draft);
+    setText(draft);
+  }
+  const [sending, setSending] = useState(false);
+  // The text is saved as the session's draft when the thread is left.
+  const latest = useRef({ text, draft });
+  latest.current = { text, draft };
+  useEffect(
+    () => () => {
+      if (latest.current.text !== latest.current.draft) void saveDraft(id, latest.current.text);
+    },
+    [id],
+  );
+
+  const submit = async ({ text: prompt }: { text: string }) => {
+    setSending(true);
+    try {
+      await sendPrompt(id, prompt);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-none flex-col gap-2 px-4 pb-4">
+      {request && <Request id={id} request={request} />}
+      <PromptInput
+        aria-label="Composer"
+        value={text}
+        onValueChange={setText}
+        onSubmit={submit}
+        status={working || sending ? "streaming" : "ready"}
+        onStop={() => void cancelTurn(id)}
+        submitOn={enterSends ? "enter" : "mod+enter"}
+      >
+        <PromptInputQueue />
+        <PromptInputBody>
+          <PromptInputTextarea placeholder="Ask anything" />
+        </PromptInputBody>
+        <PromptInputFooter>
+          <PromptInputActions>
+            <PromptInputSubmit />
+          </PromptInputActions>
+        </PromptInputFooter>
+      </PromptInput>
+    </div>
+  );
+}
+
+/** The agent's open permission request or question, answered with one of its options. */
+function Request({ id, request }: { id: string; request: NonNullable<Props["request"]> }) {
+  const reply = (value: unknown) => void answer(id, request.request, value);
+  if (request.kind === "permission")
+    return (
+      <div role="group" aria-label={request.title} className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="min-w-0 flex-1 truncate">{request.title}</span>
+        {request.options.map((option) => (
+          <Button
+            key={option.id}
+            size="sm"
+            variant={option.kind.startsWith("allow") ? "primary" : "secondary"}
+            onClick={() => reply({ outcome: { outcome: "selected", optionId: option.id } })}
+          >
+            {option.name || option.id}
+          </Button>
+        ))}
+      </div>
+    );
+  return (
+    <div role="group" aria-label={request.message} className="flex flex-wrap items-center gap-2 text-sm">
+      <span className="min-w-0 flex-1 truncate">{request.message}</span>
+      {request.choices.map(([value, label]) => (
+        <Button
+          key={value}
+          size="sm"
+          variant="secondary"
+          onClick={() => reply({ action: "accept", content: { [request.field]: value } })}
+        >
+          {label}
+        </Button>
+      ))}
+      <Button size="sm" variant="ghost" onClick={() => reply({ action: "decline" })}>
+        Decline
+      </Button>
+    </div>
+  );
+}

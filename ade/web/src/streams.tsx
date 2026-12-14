@@ -11,23 +11,20 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export type Session = { thread: Thread; chunks: number; live: boolean };
 
 /** Each session's thread after `updates`, and how many text chunks it took in. */
-export function applyUpdates(sessions: Record<number, Session>, updates: Update[], at = Date.now()) {
-  const bySession = new Map<number, Update["event"][]>();
-  for (const { session, event } of updates) {
-    const events = bySession.get(session) ?? [];
-    events.push(event);
-    bySession.set(session, events);
+export function applyUpdates(sessions: Record<string, Session>, updates: Update[]) {
+  const bySession = new Map<string, Update["record"][]>();
+  for (const { session, record } of updates) {
+    const records = bySession.get(session) ?? [];
+    records.push(record);
+    bySession.set(session, records);
   }
   const next = { ...sessions };
-  for (const [session, events] of bySession) {
+  for (const [session, records] of bySession) {
     const current = next[session] ?? { thread: emptyThread, chunks: 0, live: true };
     next[session] = {
       ...current,
-      thread: applyRecords(
-        current.thread,
-        events.map((event) => ({ at, event })),
-      ),
-      chunks: current.chunks + events.filter((event) => event.type === "agent_text").length,
+      thread: applyRecords(current.thread, records),
+      chunks: current.chunks + records.filter((record) => record.event.type === "agent_text").length,
     };
   }
   return next;
@@ -40,16 +37,16 @@ export function percentile(values: number[], p: number) {
 
 /** One prompt in each of 8 fake agent sessions at once. `--bench-streams` adds the idle phase and prints the report. */
 export function Streams() {
-  const [sessions, setSessions] = useState<Record<number, Session>>({});
+  const [sessions, setSessions] = useState<Record<string, Session>>({});
   const run = useQuery({ queryKey: ["streams"], queryFn: () => runStreams(setSessions), staleTime: Infinity });
   return (
     <main className="flex h-screen flex-col gap-2 p-2 text-xs">
       <p role="status">{run.isSuccess ? `done in ${run.data.ms} ms` : run.isError ? String(run.error) : "streaming"}</p>
       <div className="grid min-h-0 flex-1 grid-cols-4 gap-2">
-        {Object.entries(sessions).map(([id, session]) => (
-          <section key={id} aria-label={`session ${id}`} className="flex min-h-0 flex-col overflow-hidden">
+        {Object.entries(sessions).map(([id, session], n) => (
+          <section key={id} aria-label={`session ${n}`} className="flex min-h-0 flex-col overflow-hidden">
             <h2 className="font-medium">
-              session {id}: {session.chunks} chunks
+              session {n}: {session.chunks} chunks
             </h2>
             <div className="min-h-0 flex-1">
               <ThreadView rows={session.thread.rows} live={session.live} onLink={() => {}} />
@@ -62,7 +59,7 @@ export function Streams() {
 }
 
 async function runStreams(
-  setSessions: (update: (sessions: Record<number, Session>) => Record<number, Session>) => void,
+  setSessions: (update: (sessions: Record<string, Session>) => Record<string, Session>) => void,
 ) {
   const info = await launchInfo();
   const bench = info.bench === "streams";
@@ -80,7 +77,7 @@ async function runStreams(
 async function streamSessions(
   fakeAgent: string[],
   bench: boolean,
-  setSessions: (update: (sessions: Record<number, Session>) => Record<number, Session>) => void,
+  setSessions: (update: (sessions: Record<string, Session>) => Record<string, Session>) => void,
 ) {
   const pending: Update[] = [];
   let messages = 0;

@@ -61,24 +61,29 @@ export const finishBench = (report: unknown) => invoke("finish_bench", { report 
 /** A bench phase boundary, where `bench/run.ts` samples the app's CPU time and RSS. */
 export const mark = (name: string) => invoke("mark", { name });
 
-/** Delivers the window's agent events, at most one batch per frame. A second call replaces the first. */
+/** Delivers every session's new records to this window, at most one batch per frame. A second call replaces the first. */
 export function subscribe(onUpdates: (updates: Update[]) => void) {
   const channel = new Channel<Update[]>();
   channel.onmessage = onUpdates;
   return invoke("subscribe", { channel });
 }
 
-export const startSession = (command: string[], cwd: string) => invoke<number>("start_session", { command, cwd });
+/** Makes a new session; its agent starts with the first prompt. */
+export const startSession = (command: string[], cwd: string) => invoke<string>("start_session", { command, cwd });
 
-/** Resolves with ACP's stop reason when the turn ends. */
-export const sendPrompt = (session: number, text: string) => invoke<string>("send_prompt", { session, text });
+/** Starts or resumes session `id`'s agent and resolves with ACP's stop reason when the turn ends. */
+export const sendPrompt = (id: string, text: string) => invoke<string>("send_prompt", { id, text });
 
-export const cancelTurn = (session: number) => invoke("cancel_turn", { session });
+export const cancelTurn = (id: string) => invoke("cancel_turn", { id });
 
-export const answer = (session: number, request: unknown, answer: unknown) =>
-  invoke("answer", { session, request, answer });
+export const answer = (id: string, request: unknown, answer: unknown) => invoke("answer", { id, request, answer });
 
-export const closeSession = (session: number) => invoke("close_session", { session });
+/** Tells whether a window shows session `id`: a turn that ends there is seen rather than unread. */
+export const showThread = (id: string, shown: boolean) => invoke("show_thread", { id, shown });
+
+export const closeSession = (id: string) => invoke("close_session", { id });
+
+export const saveDraft = (id: string, draft: string) => invoke("save_draft", { id, draft });
 
 /** A stored session's records, without those a rewind retired, and the last one its thread showed. */
 export const sessionRecords = (id: string) => invoke<Transcript>("session_records", { id });

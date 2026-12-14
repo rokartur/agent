@@ -1,58 +1,61 @@
-//! The one seam between ade-core and the web: plain commands, and each window's agent events as one Channel
-//! message per frame. The TypeScript side of every type here is generated into `ade/web/src/bindings.ts`.
+//! The one seam between ade-core and the web: plain commands, and each session's records as one Channel message per
+//! frame to every window. The TypeScript side of every type here is generated into `ade/web/src/bindings.ts`.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ade_core::agents::{self, Agent, Launch};
-use ade_core::event::Event;
+use ade_core::event::{self, Event, Record};
+use ade_core::sidebar::Status;
+use ade_core::store::{self, Log, SessionMeta, Store};
+use ade_core::turn::{Effect, Turn};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State, Window};
 
-/// One frame at 120 Hz: a burst of events reaches the page at most this often (mechanic 1 in `plans/ade.md`).
+/// One frame at 120 Hz: a burst of records reaches the page at most this often (mechanic 1 in `plans/ade.md`).
 const FRAME: Duration = Duration::from_millis(8);
 
 #[derive(Clone, Debug, Serialize, specta::Type)]
 pub struct Update {
-    pub session: u32,
-    pub event: Event,
+    pub session: String,
+    pub record: Record,
 }
 
 #[derive(Default)]
 pub struct Sessions {
-    next: AtomicU32,
-    agents: Mutex<HashMap<u32, Arc<Agent>>>,
+    /// The sessions whose agent ran in this app, by store id.
+    live: Mutex<HashMap<String, Arc<Live>>>,
     /// Each window's coalescer, by window label. A page that reloads subscribes again and replaces its own.
     windows: Mutex<HashMap<String, async_channel::Sender<Update>>>,
-    /// The sessions whose turn runs, and the wake hold they keep while any does.
-    // shortcut: always held, the `keep_awake` setting reaches this app with the settings in #511.
-    running: Mutex<(HashSet<u32>, Option<ade_core::awake::Hold>)>,
+    /// The sessions a window shows: a turn that ends there is seen, elsewhere it is unread.
+    shown: Mutex<HashSet<String>>,
+}
+
+/// A session's agent and its intake: everything the agent and the app say goes through `events`, and one thread
+/// stores it as records, so each record's seq follows the last.
+struct Live {
+    events: async_channel::Sender<Event>,
+    agent: Mutex<Option<Arc<Agent>>>,
+    turn: Arc<Mutex<Turn>>,
 }
 
 impl Sessions {
-    /// Whether any session's turn runs.
-    pub fn working(&self) -> bool {
-        !self.running.lock().unwrap().0.is_empty()
+    /// The status of each session whose turn runs here: Needs you while its agent waits on an answer.
+    pub fn statuses(&self, running: &HashSet<String>) -> HashMap<String, Status> {
+        let live = self.live.lock().unwrap();
+        let status = |id: &String| {
+            let waits = live.get(id).is_some_and(|live| !live.turn.lock().unwrap().requests().is_empty());
+            if waits { Status::NeedsYou } else { Status::Working }
+        };
+        running.iter().map(|id| (id.clone(), status(id))).collect()
     }
 
-    /// Marks `session`'s turn running or ended, and keeps the computer awake while any runs.
-    fn set_running(&self, session: u32, running: bool) {
-        let mut guard = self.running.lock().unwrap();
-        let (sessions, hold) = &mut *guard;
-        if running {
-            sessions.insert(session);
-        } else {
-            sessions.remove(&session);
-        }
-        if sessions.is_empty() {
-            *hold = None;
-        } else if hold.is_none() {
-            *hold = ade_core::awake::hold().map_err(|error| eprintln!("ade: {error}")).ok();
-        }
+    /// Drops the session's agent, which closes its process: a rewind or a close.
+    pub fn forget(&self, id: &str) {
+        self.live.lock().unwrap().remove(id);
     }
 }
 
@@ -63,56 +66,234 @@ pub fn subscribe(window: Window, sessions: State<Sessions>, channel: Channel<Vec
     std::thread::spawn(move || coalesce(&received, &channel));
 }
 
-/// Starts `command` in `cwd` as a new session whose events go to the calling window.
+/// Makes a new session for `command` in `cwd`; its agent starts with the first prompt.
 #[tauri::command]
-pub async fn start_session(app: AppHandle, window: Window, command: Vec<String>, cwd: String) -> Result<u32, String> {
-    let sessions = app.state::<Sessions>();
-    let session = sessions.next.fetch_add(1, Ordering::Relaxed);
-    let (events, received) = async_channel::unbounded();
-    let label = window.label().to_string();
-    let forwarder = app.clone();
-    std::thread::spawn(move || {
-        while let Ok(event) = received.recv_blocking() {
-            let windows = forwarder.state::<Sessions>().windows.lock().unwrap().get(&label).cloned();
-            if let Some(updates) = windows {
-                let _ = updates.send_blocking(Update { session, event });
-            }
+pub fn start_session(store: State<Mutex<Store>>, command: Vec<String>, cwd: String) -> Result<String, String> {
+    static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // The count keeps two sessions made in one millisecond apart.
+    let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let id = format!("{:x}{:x}{made:x}", store::now_ms(), std::process::id());
+    store.lock().unwrap().save_session(SessionMeta { id: id.clone(), cwd, command, updated: store::now_ms(), ..SessionMeta::default() })?;
+    Ok(id)
+}
+
+/// Sends a text prompt to session `id`, starting or resuming its agent, and resolves with the stop reason when the turn
+/// ends. Refused while a turn runs.
+#[tauri::command]
+pub async fn send_prompt(app: AppHandle, id: String, text: String) -> Result<String, String> {
+    let (meta, launch, live, history) = {
+        let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
+        let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+        if store.running().contains(&id) {
+            return Err("A turn is running".into());
         }
-    });
-    let agent = agents::start(&command, &Launch::default(), &cwd, "", events).await?;
-    sessions.agents.lock().unwrap().insert(session, Arc::new(agent));
-    Ok(session)
+        let live = live(&app, &store, &id)?;
+        store.set_running(&id, true);
+        let (command, launch) = agents::launch(&store.settings(Some(meta.project())), &command_of(&meta), Some(&meta.account), &store.accounts());
+        // Mechanic 16: after a rewind or a switch the next prompt carries the history the new agent session lacks.
+        let history = if meta.handoff {
+            let records = event::retire(store::read_records(&store.session_log(&id)));
+            event::history(records.iter().map(|record| &record.event), store.settings(Some(meta.project())).handoff_budget())
+        } else {
+            String::new()
+        };
+        if meta.handoff || meta.archived {
+            (meta.handoff, meta.archived) = (false, false);
+            store.save_session(meta.clone())?;
+        }
+        (SessionMeta { command, ..meta }, launch, live, history)
+    };
+    let mut blocks = vec![json!({"type": "text", "text": text})];
+    if !history.is_empty() {
+        blocks.insert(0, json!({"type": "text", "text": history}));
+    }
+    let events = live.events.clone();
+    let _ = events.send(Event::User { text, attachments: Vec::new() }).await;
+    let _ = events.send(Event::TurnStart).await;
+    let ended = match agent(&live, &meta, &launch).await {
+        Ok(agent) => agent.prompt(blocks).await,
+        Err(error) => Err(error),
+    };
+    let (stop_reason, tokens) = match ended {
+        Ok(ended) => ended,
+        Err(error) => {
+            live.agent.lock().unwrap().take();
+            let _ = events.send(Event::Error { text: error }).await;
+            ("error".into(), None)
+        }
+    };
+    // Through the intake, so the turn ends after every event the agent sent before its answer.
+    let _ = events.send(Event::TurnEnd { stop_reason: stop_reason.clone(), tokens }).await;
+    // At once, not when the intake reaches the end: a prompt queued in the page goes as soon as this answers.
+    app.state::<Mutex<Store>>().lock().unwrap().set_running(&id, false);
+    Ok(stop_reason)
 }
 
-/// Sends a text prompt and resolves with ACP's stop reason when the turn ends.
+/// Cancels session `id`'s turn; its open requests are answered as cancelled first, as ACP asks.
 #[tauri::command]
-pub async fn send_prompt(sessions: State<'_, Sessions>, session: u32, text: String) -> Result<String, String> {
-    let agent = agent(&sessions, session)?;
-    sessions.set_running(session, true);
-    let answer = agent.prompt(vec![json!({"type": "text", "text": text})]).await;
-    sessions.set_running(session, false);
-    Ok(answer?.0)
-}
-
-#[tauri::command]
-pub fn cancel_turn(sessions: State<Sessions>, session: u32) -> Result<(), String> {
-    agent(&sessions, session)?.cancel()
+pub fn cancel_turn(sessions: State<Sessions>, id: String) -> Result<(), String> {
+    let Some(live) = sessions.live.lock().unwrap().get(&id).cloned() else { return Ok(()) };
+    let open = live.turn.lock().unwrap().requests().to_vec();
+    for request in open {
+        let (request, answer) = match request {
+            Event::Permission { request, .. } => (request, json!({"outcome": {"outcome": "cancelled"}})),
+            Event::Question { request, .. } => (request, json!({"action": "cancel"})),
+            _ => continue,
+        };
+        answer_with(&live, None, request, answer)?;
+    }
+    let agent = live.agent.lock().unwrap().clone();
+    agent.map_or(Ok(()), |agent| agent.cancel())
 }
 
 /// Answers the permission request or question `request` of an `Event::Permission` or `Event::Question`.
 #[tauri::command]
-pub fn answer(sessions: State<Sessions>, session: u32, request: Value, answer: Value) -> Result<(), String> {
-    agent(&sessions, session)?.answer(&request, answer)
+pub fn answer(sessions: State<Sessions>, id: String, request: Value, answer: Value) -> Result<(), String> {
+    let live = sessions.live.lock().unwrap().get(&id).cloned().ok_or("The agent that asked has ended.")?;
+    let schema = live.turn.lock().unwrap().requests().iter().find_map(|open| match open {
+        Event::Question { request: asked, schema, .. } if *asked == request => Some(schema.clone()),
+        _ => None,
+    });
+    answer_with(&live, schema.as_ref(), request, answer)
+}
+
+/// Shows or hides session `id` in a window: a turn that ends while shown is seen, not unread.
+#[tauri::command]
+pub fn show_thread(sessions: State<Sessions>, id: String, shown: bool) {
+    let mut showing = sessions.shown.lock().unwrap();
+    if shown {
+        showing.insert(id);
+    } else {
+        showing.remove(&id);
+    }
 }
 
 /// Dropping the agent closes its process.
 #[tauri::command]
-pub fn close_session(sessions: State<Sessions>, session: u32) {
-    sessions.agents.lock().unwrap().remove(&session);
+pub fn close_session(sessions: State<Sessions>, id: String) {
+    sessions.forget(&id);
 }
 
-fn agent(sessions: &Sessions, session: u32) -> Result<Arc<Agent>, String> {
-    sessions.agents.lock().unwrap().get(&session).cloned().ok_or_else(|| format!("No session {session}."))
+/// The command that starts the session's agent as the session stores it: its own, or `agent acp`.
+fn command_of(meta: &SessionMeta) -> Vec<String> {
+    if meta.command.is_empty() { vec!["agent".into(), "acp".into()] } else { meta.command.clone() }
+}
+
+fn answer_with(live: &Live, schema: Option<&Value>, request: Value, answer: Value) -> Result<(), String> {
+    let agent = live.agent.lock().unwrap().clone().ok_or("The agent that asked has ended.")?;
+    agent.answer(&request, answer.clone())?;
+    // A secret typed into a question never reaches the log.
+    let answer = schema.map_or(answer.clone(), |schema| event::without_secrets(schema, answer));
+    let _ = live.events.send_blocking(Event::Answered { request, answer });
+    Ok(())
+}
+
+/// Session `id`'s live state, made on first use with an intake thread that stores its records.
+fn live(app: &AppHandle, store: &Store, id: &str) -> Result<Arc<Live>, String> {
+    let sessions = app.state::<Sessions>();
+    let mut all = sessions.live.lock().unwrap();
+    if let Some(live) = all.get(id) {
+        return Ok(live.clone());
+    }
+    let (log, records) = store.open_session(id)?;
+    let records = event::retire(records);
+    let turn = Arc::new(Mutex::new(Turn::of(&records)));
+    let (events, received) = async_channel::unbounded();
+    // Mechanic 6: a turn a crash or a quit left open ends as aborted.
+    if turn.lock().unwrap().open {
+        let _ = events.send_blocking(Event::TurnEnd { stop_reason: "aborted".into(), tokens: None });
+    }
+    let next = records.last().map_or(0, |record| record.seq + 1);
+    let (app, session, folded) = (app.clone(), id.to_string(), turn.clone());
+    std::thread::spawn(move || record_events(&app, &session, &log, next, &folded, &received));
+    let live = Arc::new(Live { events, agent: Mutex::new(None), turn });
+    all.insert(id.to_string(), live.clone());
+    Ok(live)
+}
+
+/// The session's agent, started on first use: the stored agent session resumed, or a new one when that fails.
+async fn agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result<Arc<Agent>, String> {
+    if let Some(agent) = live.agent.lock().unwrap().clone() {
+        return Ok(agent);
+    }
+    let mut started = agents::start(&meta.command, launch, &meta.cwd, &meta.agent_session, live.events.clone()).await;
+    if let Err(error) = &started
+        && !meta.agent_session.is_empty()
+    {
+        let _ = live.events.send(Event::Notice { text: format!("Could not resume the agent's session ({error}); started a new one without its history.") }).await;
+        started = agents::start(&meta.command, launch, &meta.cwd, "", live.events.clone()).await;
+    }
+    let agent = Arc::new(started?);
+    *live.agent.lock().unwrap() = Some(agent.clone());
+    Ok(agent)
+}
+
+/// Stores each batch of the session's events as records, moves its index record along, and sends the records to every
+/// window. Ends when the session is forgotten and its agent closed.
+fn record_events(app: &AppHandle, id: &str, log: &Log, mut next: u64, turn: &Mutex<Turn>, received: &async_channel::Receiver<Event>) {
+    while let Ok(first) = received.recv_blocking() {
+        let mut events = vec![first];
+        events.extend(std::iter::from_fn(|| received.try_recv().ok()));
+        // shortcut: a remote session's link state is dropped, not shown; it comes with remote threads.
+        events.retain(|event| !matches!(event, Event::Link { .. }));
+        let records: Vec<Record> = events
+            .into_iter()
+            .map(|event| {
+                next += 1;
+                Record { seq: next - 1, at: store::now_ms(), event: event::bound(event) }
+            })
+            .collect();
+        if records.is_empty() {
+            continue;
+        }
+        let shown = app.state::<Sessions>().shown.lock().unwrap().contains(id);
+        let effects = turn.lock().unwrap().apply(&records, shown);
+        if let Err(error) = log.append_queued(&records) {
+            eprintln!("ade: {error}");
+        }
+        if effects.contains(&Effect::Running(false)) {
+            log.sync_queued();
+        }
+        if let Err(error) = update_meta(&mut app.state::<Mutex<Store>>().lock().unwrap(), id, &records, &effects) {
+            eprintln!("ade: {error}");
+        }
+        let windows: Vec<_> = app.state::<Sessions>().windows.lock().unwrap().values().cloned().collect();
+        for window in windows {
+            for record in &records {
+                let _ = window.send_blocking(Update { session: id.to_string(), record: record.clone() });
+            }
+        }
+    }
+}
+
+/// The index record after `records`: the agent's session id, the title, and the turn's state.
+fn update_meta(store: &mut Store, id: &str, records: &[Record], effects: &[Effect]) -> Result<(), String> {
+    let Some(mut meta) = store.session(id) else { return Ok(()) };
+    let before = meta.clone();
+    for effect in effects {
+        match effect {
+            Effect::Running(running) => {
+                meta.working = *running;
+                store.set_running(id, *running);
+            }
+            Effect::Failed(failed) => meta.failed = *failed,
+            Effect::Unread => meta.unread = true,
+            Effect::Seen(seq) => meta.seen = Some(*seq),
+        }
+    }
+    for record in records {
+        match &record.event {
+            Event::Started { agent_session, .. } => meta.agent_session = agent_session.clone(),
+            Event::Title { title } => meta.title = title.clone(),
+            Event::User { text, .. } if meta.title.is_empty() => meta.title = text.lines().next().unwrap_or_default().to_string(),
+            _ => {}
+        }
+    }
+    if meta == before {
+        return Ok(());
+    }
+    meta.updated = store::now_ms();
+    store.save_session(meta)
 }
 
 /// The first update after idle goes at once; a burst goes as one message per frame.

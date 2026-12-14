@@ -132,7 +132,7 @@ test("cmd-q while an agent works holds under an overlay, and a release keeps the
   const info = (await invoke(app.page, "launch")) as { fake_agent: string[] };
   const id = await invoke(app.page, "start_session", { command: info.fake_agent, cwd: process.cwd() });
   // The fake agent holds a prompt of "hold" until it is cancelled.
-  const turn = invoke(app.page, "send_prompt", { session: id, text: "hold" }).catch((error: Error) => error.message);
+  const turn = invoke(app.page, "send_prompt", { id, text: "hold" }).catch((error: Error) => error.message);
   await expect.poll(() => invoke(app.page, "working")).toBe(true);
 
   const mod = process.platform === "darwin" ? "Meta" : "Control";

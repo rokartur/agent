@@ -90,6 +90,30 @@ export function storedThread(records: SessionRecord[], seen: number | null) {
   return applyRecords(before, records.slice(visit));
 }
 
+/** The last permission request or question the agent has no answer to. */
+export function openRequest(rows: Row[]) {
+  return rows.findLast(
+    (row): row is Extract<Row, { kind: "permission" | "question" }> =>
+      (row.kind === "permission" || row.kind === "question") && row.answer === null,
+  );
+}
+
+/** A shown session: its thread, the last record's seq in it, and whether its turn runs. */
+export type LiveThread = { thread: Thread; seq: number; working: boolean };
+
+/** `live` with the records it has not seen yet: a refetch of the stored records may already hold some of them. */
+export function foldLive(live: LiveThread, records: SessionRecord[]): LiveThread {
+  const fresh = records.filter((record) => record.seq > live.seq);
+  if (fresh.length === 0) return live;
+  let { seq, working } = live;
+  for (const record of fresh) {
+    seq = record.seq;
+    if (record.event.type === "turn_start") working = true;
+    if (record.event.type === "turn_end") working = false;
+  }
+  return { thread: applyRecords(live.thread, fresh), seq, working };
+}
+
 /** `thread` with `records` applied. Rows a record changes are new objects; the others are the same ones. */
 export function applyRecords(thread: Thread, records: Pick<SessionRecord, "at" | "event">[]): Thread {
   const next = { ...thread, rows: [...thread.rows] };

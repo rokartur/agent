@@ -185,6 +185,7 @@ test("rewind to here retires that prompt and all after it and drafts it; copy ta
   await expect(thread.getByRole("separator")).toHaveText("Rewound the conversation");
   const stored = readIndex(home).findLast((record) => record.id === "t")!;
   expect([stored.draft, stored.handoff]).toEqual(["prompt 1", true]);
+  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveValue("prompt 1");
   await app.quit();
 });
 
@@ -257,3 +258,56 @@ test("a thread marks where the events since the last visit start, and leaving it
   await expect.poll(kinds).toEqual(["user", "text", "user", "text"]);
   await app.quit();
 });
+
+test("a prompt from the composer resumes the agent, streams its reply into the thread, and stays after a restart", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [{ ...session("t", 1), command: fakeAgent(), agent_session: "fake-old" }]);
+  seedSession(home, "t", records(pairs(1)));
+  let app = await launch(home);
+  let thread = app.page.getByTestId("chat");
+  const composer = thread.getByRole("textbox", { name: "Message" });
+  await composer.fill("hello");
+  await composer.press("Enter");
+  await expect(composer).toHaveValue("");
+  await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
+  await expect(thread.locator('[data-row="user"]').last()).toHaveText(/hello/);
+  // session/resume keeps the id it was given, so the stored one was resumed rather than replaced.
+  await expect
+    .poll(() => readIndex(home).findLast((record) => record.id === "t"))
+    .toMatchObject({ agent_session: "fake-old", working: false });
+  await app.quit();
+
+  app = await launch(home);
+  thread = app.page.getByTestId("chat");
+  await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
+  await expect(thread.locator('[data-row="user"]')).toHaveText([/prompt 0/, /hello/]);
+  await app.quit();
+});
+
+test("a prompt sent while the agent works waits in the queue, and Stop ends the turn so it goes next", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [{ ...session("t", 1), command: fakeAgent() }]);
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  const composer = thread.getByRole("textbox", { name: "Message" });
+  // The fake agent holds a prompt of "hold" until it is cancelled.
+  await composer.fill("hold");
+  await composer.press("Enter");
+  await expect(thread.getByRole("button", { name: "Stop" })).toBeVisible();
+  await expect(app.page.locator('[data-session="t"]')).toContainText("Working");
+  await composer.fill("next");
+  await composer.press("Enter");
+  await expect(thread.getByRole("list", { name: "Queued messages" })).toHaveText(/next/);
+  await thread.getByRole("button", { name: "Stop" }).click();
+  await expect(thread.locator('[data-row="user"]')).toHaveText([/hold/, /next/]);
+  await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
+  await expect(thread.getByRole("button", { name: "Send message" })).toBeVisible();
+  await app.quit();
+});
+
+/** The built app as a fake ACP agent: 3 chunks per prompt, and a prompt of "hold" held until cancelled. */
+const fakeAgent = () => [process.env.ADE_APP!, "--fake-agent"];

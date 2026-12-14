@@ -58,8 +58,8 @@ pub async fn sessions(app: AppHandle) -> Vec<SessionInfo> {
 
 /// Whether a turn runs: quitting then waits for a held key.
 #[tauri::command]
-pub fn working(sessions: State<crate::ipc::Sessions>) -> bool {
-    sessions.working()
+pub fn working(store: State<Mutex<Store>>) -> bool {
+    !store.lock().unwrap().running().is_empty()
 }
 
 #[tauri::command]

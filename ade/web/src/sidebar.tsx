@@ -15,6 +15,7 @@ import {
   setProject,
   setUnread,
   sidebar,
+  startSession,
   type Filed,
   type Row,
   type Section,
@@ -46,6 +47,12 @@ export function Sidebar({ current, open, openInLane }: Props) {
   const queryClient = useQueryClient();
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["sidebar"] });
   const dismissUndo = useCallback(() => setUndo(null), []);
+  const newSession = async (cwd: string) => {
+    // An empty command starts the default agent, `agent acp`, with the first prompt.
+    const id = await startSession([], cwd);
+    await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: ["sessions"] })]);
+    open(id);
+  };
 
   const groups = listing.data?.groups ?? [];
   const rows = groups.flatMap((group) => (isFolded(view, group.title) ? [] : group.rows));
@@ -137,6 +144,7 @@ export function Sidebar({ current, open, openInLane }: Props) {
             openInLane={openInLane}
             file={file}
             refresh={refresh}
+            newSession={newSession}
           />
         ))}
       </div>
@@ -180,6 +188,7 @@ type GroupProps = {
   openInLane: (id: string) => void;
   file: (ids: string[], section: Section | null, archived: boolean, label: string) => Promise<void>;
   refresh: () => Promise<void>;
+  newSession: (cwd: string) => Promise<void>;
 };
 
 function GroupView({ group, view, ...props }: GroupProps) {
@@ -208,6 +217,7 @@ function GroupView({ group, view, ...props }: GroupProps) {
         <ContextMenuRoot
           label={`${kind.label} project`}
           items={[
+            { id: "new", label: "New session", onSelect: () => void props.newSession(group.title) },
             {
               id: "pin",
               label: kind.pinned ? "Unpin project" : "Pin project",

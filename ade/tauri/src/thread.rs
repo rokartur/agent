@@ -15,6 +15,11 @@ pub struct Transcript {
     pub records: Vec<Record>,
     /// The `seq` the thread showed when it was last left: the "new since your last visit" line goes after it.
     pub seen: Option<u64>,
+    /// The composer's text when the session was last left, or the prompt a rewind took back.
+    pub draft: String,
+    pub working: bool,
+    /// Enter sends the prompt; otherwise mod+Enter does.
+    pub enter_sends: bool,
 }
 
 /// The records of session `id`, without those a rewind retired.
@@ -23,7 +28,8 @@ pub fn session_records(store: State<Mutex<Store>>, id: String) -> Result<Transcr
     let store = store.lock().unwrap();
     // The id names a file under the store, so only an indexed session's log is read.
     let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
-    Ok(Transcript { records: event::retire(store::read_records(&store.session_log(&id))), seen: meta.seen })
+    let (working, enter_sends) = (store.running().contains(&id), store.settings(Some(meta.project())).enter_sends);
+    Ok(Transcript { records: event::retire(store::read_records(&store.session_log(&id))), seen: meta.seen, draft: meta.draft, working, enter_sends })
 }
 
 /// Remembers `seq` as the last record session `id`'s thread showed, when the thread is left.
@@ -46,15 +52,28 @@ pub fn rename_session(store: State<Mutex<Store>>, id: String, title: String) -> 
     store.save_session(meta)
 }
 
+#[tauri::command]
+pub fn save_draft(store: State<Mutex<Store>>, id: String, draft: String) -> Result<(), String> {
+    let mut store = store.lock().unwrap();
+    let Some(mut meta) = store.session(&id) else { return Ok(()) };
+    if meta.draft == draft {
+        return Ok(());
+    }
+    meta.draft = draft;
+    store.save_session(meta)
+}
+
 /// "Rewind to here" on the `nth` prompt the thread shows: it and all after it are retired (mechanic 5), the next prompt
 /// starts a new agent session with the history that is left (mechanic 16), and the prompt goes back into the draft.
 #[tauri::command]
-pub fn rewind_session(store: State<Mutex<Store>>, id: String, nth: usize) -> Result<(), String> {
+pub fn rewind_session(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, id: String, nth: usize) -> Result<(), String> {
     let mut store = store.lock().unwrap();
     let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
-    if meta.working {
+    if store.running().contains(&id) {
         return Err("A turn is running".into());
     }
+    // The agent remembers the rewound turns, so the next prompt starts a new one.
+    sessions.forget(&id);
     let (mut log, records) = store.open_session(&id)?;
     let next = records.last().map_or(0, |record| record.seq + 1);
     let (from, text) = event::retire(records)

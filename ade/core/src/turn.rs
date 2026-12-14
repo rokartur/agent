@@ -90,6 +90,11 @@ impl Turn {
         self.requests.first().filter(|_| self.open)
     }
 
+    /// Every permission request and question the open Turn waits on.
+    pub fn requests(&self) -> &[Event] {
+        if self.open { &self.requests } else { &[] }
+    }
+
     /// The tool call the open Turn runs last.
     pub fn tool(&self) -> Option<&str> {
         self.tool.as_deref().filter(|_| self.open)
