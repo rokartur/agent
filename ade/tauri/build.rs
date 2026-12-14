@@ -43,6 +43,7 @@ fn main() {
         "rename_session",
         "rewind_session",
         "save_draft",
+        "session_files",
         "open_link",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest)).expect("tauri-build");

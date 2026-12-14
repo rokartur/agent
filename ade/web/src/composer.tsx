@@ -7,6 +7,7 @@ import {
   PromptInputBody,
   PromptInputContextUsage,
   PromptInputFooter,
+  PromptInputMenu,
   PromptInputQueue,
   PromptInputSelect,
   PromptInputSubmit,
@@ -14,8 +15,19 @@ import {
   PromptInputTools,
   type PromptMessage,
 } from "@rokartur/ui/prompt-input";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { answer, cancelTurn, saveAttachment, saveDraft, sendPrompt, setOption, type ConfigOption } from "./ipc";
+import {
+  answer,
+  cancelTurn,
+  saveAttachment,
+  saveDraft,
+  sendPrompt,
+  sessionFiles,
+  setOption,
+  type Command,
+  type ConfigOption,
+} from "./ipc";
 import type { openRequest } from "./thread";
 
 type Props = {
@@ -26,6 +38,7 @@ type Props = {
   enterSends: boolean;
   /** The agent's pickers: model, effort, permission mode and its own. */
   config: ConfigOption[];
+  commands: Command[];
   /** The agent's context window, once it reported one. */
   usage: { used: number; size: number } | null;
   cost: number | null;
@@ -33,11 +46,28 @@ type Props = {
   request: ReturnType<typeof openRequest>;
 };
 
+/** The agent's commands for the `/` menu, or its skills (`skill:` commands) for the `$` menu; both insert the command. */
+function commandItems(commands: Command[], trigger: "/" | "$") {
+  const items = [];
+  for (const command of commands) {
+    const skill = command.name.startsWith("skill:") ? command.name.slice("skill:".length) : null;
+    if (trigger === "$" && skill === null) continue;
+    items.push({
+      value: command.name,
+      label: `${trigger}${skill ?? command.name}`,
+      description: command.description || undefined,
+      hint: command.hint || undefined,
+      insert: `/${command.name} `,
+    });
+  }
+  return items;
+}
+
 /** The keys that step a picker to its next choice, as in the gpui ADE. */
 const SHORTCUTS: Record<string, string> = { model: "mod+shift+m", thought_level: "mod+shift+e", mode: "mod+shift+a" };
 
 /** The prompt box under a thread: Enter sends, a prompt sent while the agent works waits in the queue. */
-export function Composer({ id, draft, working, enterSends, config, usage, cost, request }: Props) {
+export function Composer({ id, draft, working, enterSends, config, commands, usage, cost, request }: Props) {
   const [text, setText] = useState(draft);
   const [shownDraft, setShownDraft] = useState(draft);
   if (draft !== shownDraft) {
@@ -45,6 +75,13 @@ export function Composer({ id, draft, working, enterSends, config, usage, cost, 
     setText(draft);
   }
   const [sending, setSending] = useState(false);
+  // Listed once the prompt has an `@`, and again after a minute.
+  const files = useQuery({
+    queryKey: ["files", id],
+    queryFn: () => sessionFiles(id),
+    enabled: text.includes("@"),
+    staleTime: 60_000,
+  });
   // The text is saved as the session's draft when the thread is left.
   const latest = useRef({ text, draft });
   latest.current = { text, draft };
@@ -86,7 +123,15 @@ export function Composer({ id, draft, working, enterSends, config, usage, cost, 
         <PromptInputQueue />
         <PromptInputAttachments />
         <PromptInputBody>
-          <PromptInputTextarea placeholder="Ask anything" />
+          <PromptInputTextarea placeholder="Ask anything. @ files, $ skills, / commands" />
+          <PromptInputMenu trigger="/" label="Commands" items={commandItems(commands, "/")} />
+          <PromptInputMenu trigger="$" label="Skills" items={commandItems(commands, "$")} />
+          <PromptInputMenu
+            trigger="@"
+            mode="text"
+            label="Files"
+            items={(files.data ?? []).map((path) => ({ value: path, label: path, insert: `@${path} ` }))}
+          />
         </PromptInputBody>
         <PromptInputFooter>
           <PromptInputTools>

@@ -113,6 +113,7 @@ function SessionThread({ id, openSession }: { id: string; openSession?: (id: str
           working={current.working}
           enterSends={records.data.enter_sends}
           config={current.thread.config}
+          commands={current.thread.commands}
           usage={current.thread.usage}
           cost={current.thread.cost}
           request={current.working ? openRequest(current.thread.rows) : undefined}

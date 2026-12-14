@@ -3,6 +3,7 @@
 //! until it is cancelled. `session/resume` keeps the session id it was given; `session/load` replays one prompt, `hello`.
 //! Each prompt is echoed back as a `user_message_chunk`, as some agents do. `ADE_FAKE_MODELS`, a comma list, gives it a
 //! model picker on the first of them. `ADE_FAKE_SWITCHES=1` adds Claude Code's fast mode and ultracode switches, both off.
+//! `ADE_FAKE_COMMANDS`, a comma list, is sent as its slash commands once a session starts, each described as "Runs <name>".
 //! `ADE_FAKE_DUMP`, a directory, gets `<pid>.json` with the agent's environment and the method and params of its
 //! `session/new`, `session/resume` or `session/load`.
 
@@ -60,7 +61,18 @@ pub fn run() {
                 "agentInfo": {"name": "fake", "version": "0.0.0"},
             }),
             "session/new" => {
-                json!({"sessionId": format!("fake-{}", std::process::id()), "configOptions": pickers(&current)})
+                let session = format!("fake-{}", std::process::id());
+                let commands: Vec<Value> = std::env::var("ADE_FAKE_COMMANDS")
+                    .unwrap_or_default()
+                    .split(',')
+                    .filter(|name| !name.is_empty())
+                    .map(|name| json!({"name": name, "description": format!("Runs {name}")}))
+                    .collect();
+                if !commands.is_empty() {
+                    let update = json!({"sessionUpdate": "available_commands_update", "availableCommands": commands});
+                    write(&out, &json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": update}}));
+                }
+                json!({"sessionId": session, "configOptions": pickers(&current)})
             }
             "session/set_config_option" => {
                 if let Some((_, value)) = current.iter_mut().find(|(id, _)| params["configId"] == id.as_str()) {

@@ -1,6 +1,6 @@
 // The transcript's rows, folded from a session's records the way the gpui ADE's `ThreadView::apply_one` folds them
 // (ade/src/ui/thread.rs). Which rows are open, and how far streamed text is revealed, live in the view.
-import type { ConfigOption, Event, PermissionOption, PlanEntry, SessionRecord, Tokens } from "./ipc";
+import type { Command, ConfigOption, Event, PermissionOption, PlanEntry, SessionRecord, Tokens } from "./ipc";
 
 type Value = unknown;
 
@@ -68,10 +68,12 @@ export type Thread = {
   config: ConfigOption[];
   cost: number | null;
   usage: { used: number; size: number } | null;
+  /** The agent's slash commands; a skill's name starts with `skill:`. */
+  commands: Command[];
   nextId: number;
 };
 
-export const emptyThread: Thread = { rows: [], config: [], cost: null, usage: null, nextId: 0 };
+export const emptyThread: Thread = { rows: [], config: [], cost: null, usage: null, commands: [], nextId: 0 };
 
 export const VISIT = "New since your last visit";
 
@@ -321,9 +323,11 @@ function applyOne(thread: Thread, at: number, event: Event) {
       if (row?.kind === "link_request") replace(ix, { ...row, answer: event.linked });
       return;
     }
+    case "commands":
+      thread.commands = event.commands;
+      return;
     case "decided":
     case "link":
-    case "commands":
     case "limits":
     case "title":
     case "wrote":

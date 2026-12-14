@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
 import type { Page } from "@playwright/test";
@@ -371,6 +372,35 @@ test("a file added to the composer goes with the prompt, kept in the store", asy
   const [path] = prompt.attachments!;
   expect(path).toContain(join(home, ".agents", "app", "blobs"));
   expect(readFileSync(path, "utf8")).toBe("# notes");
+  await app.quit();
+});
+
+test("the composer's / and $ menus insert the agent's commands and skills, and @ its folder's files", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const repo = join(home, "repo");
+  mkdirSync(join(repo, "docs"), { recursive: true });
+  writeFileSync(join(repo, "docs", "notes.md"), "# notes");
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  seedIndex(home, [{ ...session("t", 1), command: fakeAgent(), cwd: repo }]);
+  const app = await launch(home, { ADE_FAKE_COMMANDS: "review,skill:ponytail" });
+  const thread = app.page.getByTestId("chat");
+  const composer = thread.getByRole("textbox", { name: "Message" });
+  // The warm start sends the commands before any prompt.
+  await composer.click();
+  await composer.pressSequentially("/rev");
+  await app.page.getByRole("option", { name: /\/review/ }).click();
+  await expect(composer).toHaveValue("/review ");
+  await composer.fill("");
+  await composer.pressSequentially("$pony");
+  await expect(app.page.getByRole("option")).toHaveCount(1);
+  await app.page.keyboard.press("Enter");
+  await expect(composer).toHaveValue("/skill:ponytail ");
+  await composer.fill("");
+  await composer.pressSequentially("see @note");
+  await app.page.getByRole("option", { name: "docs/notes.md" }).click();
+  await expect(composer).toHaveValue("see @docs/notes.md ");
   await app.quit();
 });
 

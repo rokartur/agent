@@ -198,6 +198,7 @@ fn main() {
             thread::rename_session,
             thread::rewind_session,
             thread::save_draft,
+            thread::session_files,
             thread::open_link
         ])
         .setup(move |app| {

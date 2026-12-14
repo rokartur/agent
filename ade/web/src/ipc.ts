@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   Card_Serialize as Card,
+  Command_Serialize as Command,
   ConfigOption_Serialize as ConfigOption,
   Event_Serialize as Event,
   PermissionOption_Serialize as PermissionOption,
@@ -31,6 +32,7 @@ export type SidebarGroup = Group_Serialize;
 export type Row = Row_Serialize;
 export type {
   Card,
+  Command,
   ConfigOption,
   Event,
   Filed,
@@ -75,6 +77,9 @@ export const startSession = (command: string[], cwd: string) => invoke<string>("
 /** Starts or resumes session `id`'s agent and resolves with ACP's stop reason when the turn ends. */
 export const sendPrompt = (id: string, text: string, attachments: string[] = []) =>
   invoke<string>("send_prompt", { id, text, attachments });
+
+/** The files of session `id`'s folder, for the composer's `@` menu. */
+export const sessionFiles = (id: string) => invoke<string[]>("session_files", { id });
 
 /** Keeps a file for a prompt in the store and resolves with its path. */
 export async function saveAttachment(file: File) {

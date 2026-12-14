@@ -47,6 +47,7 @@
     "allow-rename-session",
     "allow-rewind-session",
     "allow-save-draft",
+    "allow-session-files",
     "allow-open-link"
   ]
 }
