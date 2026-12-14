@@ -93,11 +93,7 @@ impl App {
         let plugin = self.plugins.commands().iter().any(|(name, _)| command_args(&text, &format!("/{name}")).is_some());
         if self.working.is_some() && !local && !plugin {
             // Steering reaches the model as plain text and images, so commands wait for the turn to end and run then.
-            let command = text.starts_with('!')
-                || text.trim().starts_with("/skill:")
-                || text.trim().starts_with("/prompt:")
-                || text.trim().starts_with("/profile:")
-                || self.slash_commands.iter().any(|(name, _)| command_args(&text, &format!("/{name}")).is_some());
+            let command = text.starts_with('!') || text.trim().strip_prefix('/').and_then(|rest| rest.split(' ').next()).is_some_and(is_command_name);
             // Text typed after a waiting prompt waits behind it, or steering would reach the model first.
             let queued = (self.settings.mid_turn == "queued") != flip;
             if command || queued || !self.queued_commands.is_empty() {
@@ -340,6 +336,7 @@ impl App {
                 self.push(Item::User(text.clone()));
                 self.start(Command::Prompt(workflow::command_prompt(name, args), Vec::new()));
             }
+            name if is_command_name(name) => self.push(Item::Error(format!("Unknown command /{name}. /help lists them."))),
             _ => {
                 self.push(Item::User(text.clone()));
                 let images = self.take_images(&text);
@@ -522,4 +519,9 @@ impl App {
         self.start(Command::Worktree(path));
         Ok(())
     }
+}
+
+/// A path such as `/Users/me/a.rs why` goes to the model, so a name with a `/` is not a command.
+fn is_command_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains('/')
 }

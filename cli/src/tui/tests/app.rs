@@ -46,6 +46,23 @@ fn export_and_import_expand_a_leading_tilde_to_home() {
 }
 
 #[test]
+fn an_unknown_command_shows_an_error_and_a_path_still_reaches_the_model() {
+    let home = std::env::temp_dir().join(format!("agent-tui-unknown-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let (commands, sent) = mpsc::channel();
+    app.commands = commands;
+
+    for unknown in ["/dupa", "/skill:missing do it"] {
+        app.submit(unknown.into(), false);
+        assert!(sent.try_recv().is_err(), "{unknown} reached the agent");
+        assert!(matches!(&app.entries.last().unwrap().item, Item::Error(error) if error.starts_with("Unknown command /")), "{unknown} showed no error");
+    }
+    app.submit("/tmp/a.rs explain".into(), false);
+    assert!(matches!(sent.try_recv(), Ok(Command::Prompt(prompt, _)) if prompt == "/tmp/a.rs explain"));
+}
+
+#[test]
 fn an_allowed_review_shows_only_when_expanded_and_a_denied_one_always() {
     let home = std::env::temp_dir().join(format!("agent-tui-review-{}", std::process::id()));
     let mut app = test_app(&home);
