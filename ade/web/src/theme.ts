@@ -44,10 +44,13 @@ export function themeOf(appearance: Appearance, systemDark: boolean, accent: str
 // libadwaita's blue, for a Linux desktop whose portal names no accent.
 let accent = "#3584e4";
 
-/** ADE's own theme in the system's appearance, at once with the last accent, then with the OS's: macOS changes the
- * accent with the appearance. */
-export function followSystem() {
-  const paint = () => writeTheme(themeOf("system", matchMedia("(prefers-color-scheme: dark)").matches, accent));
+let appearance: Appearance = "system";
+
+/** ADE's own theme in `next`, at once with the last accent, then with the OS's: macOS changes the accent with the
+ * appearance. The late paint uses the appearance shown by then, so it never undoes a newer call. */
+export function showTheme(next = appearance) {
+  appearance = next;
+  const paint = () => writeTheme(themeOf(appearance, matchMedia("(prefers-color-scheme: dark)").matches, accent));
   paint();
   void systemAccent().then((system) => {
     accent = system ?? accent;
@@ -55,7 +58,7 @@ export function followSystem() {
   });
 }
 
-export function writeTheme(theme: ReturnType<typeof themeOf>) {
+function writeTheme(theme: ReturnType<typeof themeOf>) {
   const root = document.documentElement;
   root.dataset.theme = theme.mode;
   for (const [, name] of VARIABLES) root.style.removeProperty(name);

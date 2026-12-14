@@ -6,7 +6,7 @@ import "./components-page.css";
 import { Brand, Icon } from "./icon";
 import { iconSet, icons } from "virtual:icons";
 import type { IconName } from "../icons";
-import { followSystem, themeOf, writeTheme } from "./theme";
+import { showTheme } from "./theme";
 
 // All at once before the page renders: with a Suspense boundary per demo, React 19.3 left the first three on their
 // fallback for good.
@@ -26,8 +26,8 @@ export function ComponentsPage() {
   const { theme } = useSearch({ from: "/components" });
   const loaded = useLoaderData({ from: "/components" });
   useLayoutEffect(() => {
-    writeTheme(themeOf(theme, false, getComputedStyle(document.documentElement).getPropertyValue("--system-accent")));
-    return followSystem;
+    showTheme(theme);
+    return () => showTheme("system");
   }, [theme]);
   const other = theme === "light" ? "dark" : "light";
   return (
