@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use ade_core::agents::{self, Agent, Launch};
 use ade_core::event::{self, ConfigOption, Event, Record};
+use ade_core::prompt::prompt_blocks;
 use ade_core::sidebar::Status;
 use ade_core::store::{self, Log, SessionMeta, Store};
 use ade_core::turn::{Effect, Turn};
@@ -87,6 +88,21 @@ pub fn start_session(store: State<Mutex<Store>>, command: Vec<String>, cwd: Stri
     Ok(id)
 }
 
+/// Keeps a file pasted or dropped into the composer in the store's blobs, under the name in the `name` header, and
+/// returns its path for `send_prompt`.
+#[tauri::command]
+pub fn save_attachment(store: State<Mutex<Store>>, request: tauri::ipc::Request) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("The file comes as raw bytes.".into()) };
+    let name = request.headers().get("name").and_then(|name| name.to_str().ok()).unwrap_or("file");
+    // Only the last part of the name: a page's "../x" must not leave the blobs folder.
+    let name = Path::new(name).file_name().and_then(|name| name.to_str()).unwrap_or("file");
+    let dir = store.lock().unwrap().blobs().join(new_id());
+    std::fs::create_dir_all(&dir).map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).map_err(|error| format!("Cannot write {}: {error}", path.display()))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 fn new_id() -> String {
     static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     // The count keeps two sessions made in one millisecond apart.
@@ -145,7 +161,7 @@ pub fn start_in_worktree(app: AppHandle, project: String, consent: Option<String
 /// Sends a text prompt to session `id`, starting or resuming its agent, and resolves with the stop reason when the turn
 /// ends. Refused while a turn runs.
 #[tauri::command]
-pub async fn send_prompt(app: AppHandle, id: String, text: String) -> Result<String, String> {
+pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: Vec<String>) -> Result<String, String> {
     let (meta, launch, live, history) = {
         let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
         let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
@@ -168,12 +184,12 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String) -> Result<Str
         }
         (SessionMeta { command, ..meta }, launch, live, history)
     };
-    let mut blocks = vec![json!({"type": "text", "text": text})];
+    let mut blocks = prompt_blocks(&text, &attachments);
     if !history.is_empty() {
         blocks.insert(0, json!({"type": "text", "text": history}));
     }
     let events = live.events.clone();
-    let _ = events.send(Event::User { text, attachments: Vec::new() }).await;
+    let _ = events.send(Event::User { text, attachments }).await;
     let _ = events.send(Event::TurnStart).await;
     let ended = match agent(&live, &meta, &launch).await {
         Ok(agent) => agent.prompt(blocks).await,

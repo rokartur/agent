@@ -2,6 +2,8 @@ import { Button } from "@rokartur/ui/button";
 import {
   PromptInput,
   PromptInputActions,
+  PromptInputAddMenu,
+  PromptInputAttachments,
   PromptInputBody,
   PromptInputContextUsage,
   PromptInputFooter,
@@ -10,9 +12,10 @@ import {
   PromptInputSubmit,
   PromptInputTextarea,
   PromptInputTools,
+  type PromptMessage,
 } from "@rokartur/ui/prompt-input";
 import { useEffect, useRef, useState } from "react";
-import { answer, cancelTurn, saveDraft, sendPrompt, setOption, type ConfigOption } from "./ipc";
+import { answer, cancelTurn, saveAttachment, saveDraft, sendPrompt, setOption, type ConfigOption } from "./ipc";
 import type { openRequest } from "./thread";
 
 type Props = {
@@ -52,10 +55,15 @@ export function Composer({ id, draft, working, enterSends, config, usage, cost, 
     [id],
   );
 
-  const submit = async ({ text: prompt }: { text: string }) => {
+  const submit = async ({ text: prompt, files }: PromptMessage) => {
     setSending(true);
     try {
-      await sendPrompt(id, prompt);
+      // Each file's upload saved it in the store; its result is the path.
+      await sendPrompt(
+        id,
+        prompt,
+        files.map((file) => file.result as string),
+      );
     } finally {
       setSending(false);
     }
@@ -72,13 +80,17 @@ export function Composer({ id, draft, working, enterSends, config, usage, cost, 
         status={working || sending ? "streaming" : "ready"}
         onStop={() => void cancelTurn(id)}
         submitOn={enterSends ? "enter" : "mod+enter"}
+        upload={(file) => saveAttachment(file)}
+        globalDrop
       >
         <PromptInputQueue />
+        <PromptInputAttachments />
         <PromptInputBody>
           <PromptInputTextarea placeholder="Ask anything" />
         </PromptInputBody>
         <PromptInputFooter>
           <PromptInputTools>
+            <PromptInputAddMenu />
             {config.map((option) => (
               <PromptInputSelect
                 key={option.id}

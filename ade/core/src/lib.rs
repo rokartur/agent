@@ -15,6 +15,7 @@ pub mod log;
 pub mod placement;
 pub mod policy;
 pub mod ports;
+pub mod prompt;
 pub mod review;
 pub mod sidebar;
 pub mod snap;

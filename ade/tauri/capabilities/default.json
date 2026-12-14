@@ -22,6 +22,7 @@
     "allow-set-option",
     "allow-setup-to-ask",
     "allow-start-in-worktree",
+    "allow-save-attachment",
     "allow-term-open",
     "allow-term-write",
     "allow-term-close",

@@ -18,6 +18,7 @@ fn main() {
         "set_option",
         "setup_to_ask",
         "start_in_worktree",
+        "save_attachment",
         "term_open",
         "term_write",
         "term_close",

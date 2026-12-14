@@ -173,6 +173,7 @@ fn main() {
             ipc::set_option,
             ipc::setup_to_ask,
             ipc::start_in_worktree,
+            ipc::save_attachment,
             term::term_open,
             term::term_write,
             term::term_close,

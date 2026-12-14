@@ -1,4 +1,6 @@
-import { expect, newHome, readIndex, seedIndex, seedSession, test } from "./app";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
 import type { Page } from "@playwright/test";
 
 const session = (id: string, updated: number) => ({
@@ -346,6 +348,29 @@ test("text left in the composer is the session's draft when the thread opens aga
   await expect.poll(() => readIndex(home).findLast((record) => record.id === "t")?.draft).toBe("half a thought");
   await app.page.locator('[data-session="t"]').click();
   await expect(thread.getByRole("textbox", { name: "Message" })).toHaveValue("half a thought");
+  await app.quit();
+});
+
+test("a file added to the composer goes with the prompt, kept in the store", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [{ ...session("t", 1), command: fakeAgent() }]);
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  await thread
+    .locator('input[type="file"]')
+    .setInputFiles({ name: "../notes.md", mimeType: "text/markdown", buffer: Buffer.from("# notes") });
+  await expect(thread.getByText("notes.md")).toBeVisible();
+  const composer = thread.getByRole("textbox", { name: "Message" });
+  await composer.fill("read this");
+  await composer.press("Enter");
+  await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
+  const prompt = readSession(home, "t")
+    .map((record) => record.event as { type: string; attachments?: string[] })
+    .find((event) => event.type === "user")!;
+  expect(prompt.attachments).toHaveLength(1);
+  const [path] = prompt.attachments!;
+  expect(path).toContain(join(home, ".agents", "app", "blobs"));
+  expect(readFileSync(path, "utf8")).toBe("# notes");
   await app.quit();
 });
 

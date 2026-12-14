@@ -73,7 +73,15 @@ export function subscribe(onUpdates: (updates: Update[]) => void) {
 export const startSession = (command: string[], cwd: string) => invoke<string>("start_session", { command, cwd });
 
 /** Starts or resumes session `id`'s agent and resolves with ACP's stop reason when the turn ends. */
-export const sendPrompt = (id: string, text: string) => invoke<string>("send_prompt", { id, text });
+export const sendPrompt = (id: string, text: string, attachments: string[] = []) =>
+  invoke<string>("send_prompt", { id, text, attachments });
+
+/** Keeps a file for a prompt in the store and resolves with its path. */
+export async function saveAttachment(file: File) {
+  // A header holds ASCII only.
+  const name = file.name.replace(/[^\w.-]/g, "_");
+  return invoke<string>("save_attachment", new Uint8Array(await file.arrayBuffer()), { headers: { name } });
+}
 
 export const cancelTurn = (id: string) => invoke("cancel_turn", { id });
 

@@ -127,8 +127,17 @@ function writeLog(dir: string, name: string, records: unknown[]) {
 }
 
 /** The records of the index under `home`. */
-export function readIndex(home: string): Record<string, unknown>[] {
-  const bytes = readFileSync(join(home, ".agents", "app", "index.log"));
+export function readIndex(home: string) {
+  return readLog(join(home, ".agents", "app", "index.log"));
+}
+
+/** The records of session `id`'s log under `home`. */
+export function readSession(home: string, id: string) {
+  return readLog(join(home, ".agents", "app", "sessions", `${id}.log`));
+}
+
+function readLog(path: string): Record<string, unknown>[] {
+  const bytes = readFileSync(path);
   const records = [];
   for (let at = 0; at + 8 <= bytes.length;) {
     const length = bytes.readUInt32LE(at);
