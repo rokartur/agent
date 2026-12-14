@@ -301,6 +301,14 @@ test("live records fold once: those a refetch already holds are skipped, and a t
   expect(shown(live.thread.rows).filter((row) => !row.startsWith("footer"))).toEqual(["user: go", "text: done"]);
 });
 
+test("the last usage report is the context window the composer's meter shows", () => {
+  const thread = applyRecords(emptyThread, [
+    { at: 0, event: { type: "usage", used: 1_000, size: 200_000, cost: 0.5 } },
+    { at: 1, event: { type: "usage", used: 9_000, size: 200_000, cost: null } },
+  ]);
+  expect([thread.usage, thread.cost]).toEqual([{ used: 9_000, size: 200_000 }, 0.5]);
+});
+
 describe("markdown blocks", () => {
   test("a blank line ends a block, except inside a fence, a list or before an indented line", () => {
     const text = "One\n\n```\na\n\nb\n```\n\n- x\n\n- y\n\n  more\n\nTwo";

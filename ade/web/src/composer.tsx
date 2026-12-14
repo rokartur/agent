@@ -3,6 +3,7 @@ import {
   PromptInput,
   PromptInputActions,
   PromptInputBody,
+  PromptInputContextUsage,
   PromptInputFooter,
   PromptInputQueue,
   PromptInputSelect,
@@ -22,6 +23,9 @@ type Props = {
   enterSends: boolean;
   /** The agent's pickers: model, effort, permission mode and its own. */
   config: ConfigOption[];
+  /** The agent's context window, once it reported one. */
+  usage: { used: number; size: number } | null;
+  cost: number | null;
   /** The permission request or question the agent waits on. */
   request: ReturnType<typeof openRequest>;
 };
@@ -30,7 +34,7 @@ type Props = {
 const SHORTCUTS: Record<string, string> = { model: "mod+shift+m", thought_level: "mod+shift+e", mode: "mod+shift+a" };
 
 /** The prompt box under a thread: Enter sends, a prompt sent while the agent works waits in the queue. */
-export function Composer({ id, draft, working, enterSends, config, request }: Props) {
+export function Composer({ id, draft, working, enterSends, config, usage, cost, request }: Props) {
   const [text, setText] = useState(draft);
   const [shownDraft, setShownDraft] = useState(draft);
   if (draft !== shownDraft) {
@@ -92,6 +96,9 @@ export function Composer({ id, draft, working, enterSends, config, request }: Pr
             ))}
           </PromptInputTools>
           <PromptInputActions>
+            {usage && usage.size > 0 && (
+              <PromptInputContextUsage used={usage.used} limit={usage.size} cost={cost ?? undefined} />
+            )}
             <PromptInputSubmit />
           </PromptInputActions>
         </PromptInputFooter>

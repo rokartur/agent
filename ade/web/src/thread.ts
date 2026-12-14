@@ -62,9 +62,16 @@ type RowBody =
 /** `id` stays with a row while rows move, so the view keys and keeps its open state by it. */
 export type Row = RowBody & { id: number };
 
-export type Thread = { rows: Row[]; config: ConfigOption[]; cost: number | null; nextId: number };
+/** `usage`: the tokens in the agent's context window and its size, as the agent last reported them. */
+export type Thread = {
+  rows: Row[];
+  config: ConfigOption[];
+  cost: number | null;
+  usage: { used: number; size: number } | null;
+  nextId: number;
+};
 
-export const emptyThread: Thread = { rows: [], config: [], cost: null, nextId: 0 };
+export const emptyThread: Thread = { rows: [], config: [], cost: null, usage: null, nextId: 0 };
 
 export const VISIT = "New since your last visit";
 
@@ -268,6 +275,7 @@ function applyOne(thread: Thread, at: number, event: Event) {
       return;
     case "usage":
       thread.cost = event.cost ?? thread.cost;
+      thread.usage = { used: event.used, size: event.size };
       return;
     case "turn_start":
       return push({ kind: "footer", started: at, start: tail, costBefore: thread.cost, compacted: false, ended: null });
