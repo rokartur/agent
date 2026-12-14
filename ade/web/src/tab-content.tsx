@@ -2,7 +2,7 @@
 // until then those tabs name what they hold.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
-import { markSeen, openLink, sessionRecords, type SessionInfo, type Tab } from "./ipc";
+import { markSeen, openLink, rewindSession, sessionRecords, type SessionInfo, type Tab } from "./ipc";
 import { storedThread } from "./thread";
 import { ThreadView } from "./thread-view";
 
@@ -46,7 +46,11 @@ function SessionThread({ id, openSession }: { id: string; openSession?: (id: str
     if (url.startsWith("ade://session/")) openSession?.(url.slice("ade://session/".length));
     else void openLink(id, url);
   };
-  return <ThreadView rows={thread.rows} live={false} onLink={onLink} />;
+  const onRewind = async (nth: number) => {
+    await rewindSession(id, nth);
+    await client.invalidateQueries({ queryKey: ["records", id] });
+  };
+  return <ThreadView rows={thread.rows} live={false} onLink={onLink} onRewind={(nth) => void onRewind(nth)} />;
 }
 
 function placeholder(tab: Tab) {

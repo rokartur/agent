@@ -86,6 +86,11 @@ export const sessionRecords = (id: string) => invoke<Transcript>("session_record
 /** Remembers `seq` as the last record session `id`'s thread showed. */
 export const markSeen = (id: string, seq: number) => invoke("mark_seen", { id, seq });
 
+export const renameSession = (id: string, title: string) => invoke("rename_session", { id, title });
+
+/** Retires the `nth` prompt the thread shows and all after it, and puts that prompt back in the session's draft. */
+export const rewindSession = (id: string, nth: number) => invoke("rewind_session", { id, nth });
+
 /** Opens a link from session `id`'s thread in the browser, a document's app or its folder. */
 export const openLink = (id: string, url: string) => invoke("open_link", { id, url });
 

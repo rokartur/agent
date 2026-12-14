@@ -5,7 +5,7 @@ use std::process::Command;
 use std::sync::Mutex;
 
 use ade_core::document::{is_document, local_file};
-use ade_core::event::{self, Record};
+use ade_core::event::{self, Event, Record};
 use ade_core::store::{self, Store};
 use serde::Serialize;
 use tauri::State;
@@ -35,6 +35,40 @@ pub fn mark_seen(store: State<Mutex<Store>>, id: String, seq: u64) -> Result<(),
         return Ok(());
     }
     meta.seen = Some(seq);
+    store.save_session(meta)
+}
+
+#[tauri::command]
+pub fn rename_session(store: State<Mutex<Store>>, id: String, title: String) -> Result<(), String> {
+    let mut store = store.lock().unwrap();
+    let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+    meta.title = title;
+    store.save_session(meta)
+}
+
+/// "Rewind to here" on the `nth` prompt the thread shows: it and all after it are retired (mechanic 5), the next prompt
+/// starts a new agent session with the history that is left (mechanic 16), and the prompt goes back into the draft.
+#[tauri::command]
+pub fn rewind_session(store: State<Mutex<Store>>, id: String, nth: usize) -> Result<(), String> {
+    let mut store = store.lock().unwrap();
+    let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+    if meta.working {
+        return Err("A turn is running".into());
+    }
+    let (mut log, records) = store.open_session(&id)?;
+    let next = records.last().map_or(0, |record| record.seq + 1);
+    let (from, text) = event::retire(records)
+        .into_iter()
+        .filter_map(|record| match record.event {
+            Event::User { text, .. } => Some((record.seq, text)),
+            _ => None,
+        })
+        .nth(nth)
+        .ok_or_else(|| format!("no prompt {nth}"))?;
+    log.append(&[Record { seq: next, at: store::now_ms(), event: Event::Rewind { from } }])?;
+    meta.agent_session.clear();
+    meta.handoff = true;
+    meta.draft = text;
     store.save_session(meta)
 }
 

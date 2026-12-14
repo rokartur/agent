@@ -189,6 +189,8 @@ fn main() {
             sidebar::session_card,
             thread::session_records,
             thread::mark_seen,
+            thread::rename_session,
+            thread::rewind_session,
             thread::open_link
         ])
         .setup(move |app| {

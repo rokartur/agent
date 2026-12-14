@@ -38,6 +38,8 @@
     "allow-session-card",
     "allow-session-records",
     "allow-mark-seen",
+    "allow-rename-session",
+    "allow-rewind-session",
     "allow-open-link"
   ]
 }

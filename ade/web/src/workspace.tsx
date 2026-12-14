@@ -1,11 +1,21 @@
 // The main window: the title bar over the panes, the layout saved as it changes, tabs popped out to windows of their
 // own, and cmd-q held while agents work.
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { DockView, title } from "./dock";
 import { Icon } from "./icon";
-import { loadLayout, popOut, quit, saveLayout, sessions, working, type SessionInfo, type Tab } from "./ipc";
+import {
+  loadLayout,
+  popOut,
+  quit,
+  renameSession,
+  saveLayout,
+  sessions,
+  working,
+  type SessionInfo,
+  type Tab,
+} from "./ipc";
 import { fromSaved, openLane, removeTab, restoreTab, setDock, tabKey, toSaved, type Workspace } from "./layout";
 import { Sidebar } from "./sidebar";
 import { TabContent } from "./tab-content";
@@ -96,7 +106,7 @@ function TitleBar({
           </span>
         ))}
       </nav>
-      {session && <h1 className="ml-2 truncate text-sm font-medium">{session.title}</h1>}
+      {session && <SessionTitle key={session.id} session={session} />}
       <div data-tauri-drag-region className="flex-1 self-stretch" />
       <ToggleButton
         label="Bottom panel"
@@ -111,6 +121,55 @@ function TitleBar({
         onClick={() => toggle("right")}
       />
     </header>
+  );
+}
+
+/** The shown session's title; a click edits it in place, Enter or leaving the field saves, Escape keeps the old one. */
+function SessionTitle({ session }: { session: SessionInfo }) {
+  const client = useQueryClient();
+  const [draft, setDraft] = useState<string | null>(null);
+  // Escape unmounts the field, and a blur may still follow; it must not save.
+  const cancelled = useRef(false);
+  const save = async () => {
+    const title = draft?.trim();
+    setDraft(null);
+    if (cancelled.current || !title || title === session.title) return;
+    await renameSession(session.id, title);
+    await client.invalidateQueries({ queryKey: ["sessions"] });
+    await client.invalidateQueries({ queryKey: ["sidebar"] });
+  };
+  if (draft === null)
+    return (
+      <h1 className="ml-2 min-w-0 truncate text-sm font-medium">
+        <button
+          type="button"
+          title="Rename"
+          onClick={() => {
+            cancelled.current = false;
+            setDraft(session.title);
+          }}
+          className="max-w-full truncate"
+        >
+          {session.title}
+        </button>
+      </h1>
+    );
+  return (
+    <input
+      aria-label="Session title"
+      autoFocus
+      value={draft}
+      onFocus={(event) => event.currentTarget.select()}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={() => void save()}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+        if (event.key !== "Escape") return;
+        cancelled.current = true;
+        setDraft(null);
+      }}
+      className="ml-2 w-64 rounded-md border border-border bg-transparent px-1.5 text-sm font-medium outline-none"
+    />
   );
 }
 

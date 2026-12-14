@@ -22,6 +22,7 @@ import {
   findMatches,
   mentions,
   promptComments,
+  rowText,
   type Call,
   type Mention,
   type Row,
@@ -40,10 +41,12 @@ type Props = {
   /** The session is streaming: its last text row reveals at a steady pace. */
   live: boolean;
   onLink: (url: string) => void;
+  /** "Rewind to here" on the `nth` prompt shown; without it prompts offer no rewind. */
+  onRewind?: (nth: number) => void;
 };
 
 /** A session's transcript: a virtualized list that follows new output while it is scrolled to the end. */
-export function ThreadView({ rows, live, onLink }: Props) {
+export function ThreadView({ rows, live, onLink, onRewind }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [behind, setBehind] = useState(false);
@@ -121,6 +124,10 @@ export function ThreadView({ rows, live, onLink }: Props) {
     setFind((find) =>
       find && matches.length > 0 ? { ...find, at: (find.at + by + matches.length) % matches.length } : find,
     );
+  const showRow = (ix: number) => {
+    following.current = false;
+    list.scrollToIndex(ix, { align: "start" });
+  };
   const toEnd = () => {
     following.current = true;
     setBehind(false);
@@ -186,19 +193,29 @@ export function ThreadView({ rows, live, onLink }: Props) {
                 className="absolute top-0 left-0 flex w-full justify-center"
                 style={{ transform: `translateY(${item.start}px)` }}
               >
-                <div className="w-full max-w-[760px] px-6 pb-6">
+                <div className="group relative w-full max-w-[760px] px-6 pb-6">
                   <RowView
                     row={row}
                     streaming={item.index === streamed}
                     openKeys={keysOf(open, row.id)}
                     toggle={toggle}
                   />
+                  {(row.kind === "user" || row.kind === "text") && (
+                    <RowActions
+                      side={row.kind === "user" ? "end" : "start"}
+                      text={rowText(row)}
+                      onRewind={
+                        row.kind === "user" && onRewind ? () => onRewind(promptsBefore(rows, item.index)) : undefined
+                      }
+                    />
+                  )}
                 </div>
               </div>
             );
           })}
         </div>
       </div>
+      <Minimap rows={rows} onPick={showRow} />
       {find && (
         <FindBar
           inputRef={findInput}
@@ -220,6 +237,75 @@ export function ThreadView({ rows, live, onLink }: Props) {
         </button>
       )}
     </div>
+  );
+}
+
+function promptsBefore(rows: Row[], ix: number) {
+  let count = 0;
+  for (let at = 0; at < ix; at++) if (rows[at].kind === "user") count++;
+  return count;
+}
+
+/** Under a prompt or a reply on hover or focus: copy, and on a prompt, rewind to it. */
+function RowActions({ side, text, onRewind }: { side: "start" | "end"; text: string; onRewind?: () => void }) {
+  return (
+    <div
+      className={cn(
+        "absolute bottom-0 flex opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+        side === "end" ? "right-6" : "left-6",
+      )}
+    >
+      <IconButton label="Copy" icon="copy" onClick={() => void navigator.clipboard.writeText(text)} />
+      {onRewind && <IconButton label="Rewind to here" icon="undo-2" onClick={onRewind} />}
+    </div>
+  );
+}
+
+/** A rail with one tick per prompt, placed by row index; a click on a tick shows that turn, a drag along the rail
+ * scrolls through the rows. shortcut: ticks sit at row index, not pixel offset, since only shown rows are measured. */
+function Minimap({ rows, onPick }: { rows: Row[]; onPick: (ix: number) => void }) {
+  const turns = useMemo(() => {
+    const turns: [number, string][] = [];
+    for (let ix = 0; ix < rows.length; ix++) {
+      const row = rows[ix];
+      if (row.kind === "user") turns.push([ix, row.text.split("\n")[0].slice(0, 80)]);
+    }
+    return turns;
+  }, [rows]);
+  if (turns.length < 3) return null;
+  const pick = (event: React.PointerEvent<HTMLElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    const fraction = Math.min(1, Math.max(0, (event.clientY - box.top) / box.height));
+    onPick(Math.min(rows.length - 1, Math.floor(fraction * rows.length)));
+  };
+  return (
+    <nav
+      aria-label="Turns"
+      className="absolute top-4 right-4 bottom-4 w-3 cursor-pointer"
+      // A press on a tick is its click; a press between ticks or a drag picks the row under the pointer.
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) pick(event);
+      }}
+      onPointerMove={(event) => {
+        if (event.buttons !== 1) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        pick(event);
+      }}
+    >
+      {turns.map(([ix, text]) => (
+        <button
+          key={ix}
+          type="button"
+          title={text}
+          aria-label={text}
+          onClick={() => onPick(ix)}
+          className="group/tick absolute left-0 flex h-1 w-full items-center"
+          style={{ top: `${(ix / rows.length) * 100}%` }}
+        >
+          <span className="h-px w-full bg-secondary/50 group-hover/tick:bg-foreground" />
+        </button>
+      ))}
+    </nav>
   );
 }
 

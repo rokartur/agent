@@ -315,7 +315,7 @@ export function findMatches(rows: Row[], query: string) {
 
 /** The text of a row that find searches. shortcut: a reply's markdown source, not its rendered text, so a query
  * across `**` or a link's URL counts a match the page cannot paint; search the DOM once rows render off screen. */
-function rowText(row: Row) {
+export function rowText(row: Row) {
   switch (row.kind) {
     case "user":
     case "text":

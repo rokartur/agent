@@ -162,6 +162,79 @@ test("opening a row at the end keeps its trigger at the same y, and the pill scr
   await app.quit();
 });
 
+test("rewind to here retires that prompt and all after it and drafts it; copy takes the reply", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("t", 1)]);
+  seedSession(home, "t", records(pairs(3)));
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  const kinds = () =>
+    thread.locator("[data-row]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-row")));
+  await expect.poll(kinds).toEqual(["user", "text", "user", "text", "user", "text"]);
+
+  await app.browser.contexts()[0]!.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const reply = thread.locator('[data-index="1"]');
+  await reply.hover();
+  await reply.getByRole("button", { name: "Copy" }).click();
+  await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe("reply 0");
+
+  const prompt = thread.locator('[data-index="2"]');
+  await prompt.hover();
+  await prompt.getByRole("button", { name: "Rewind to here" }).click();
+  await expect.poll(kinds).toEqual(["user", "text", "divider"]);
+  await expect(thread.getByRole("separator")).toHaveText("Rewound the conversation");
+  const stored = readIndex(home).findLast((record) => record.id === "t")!;
+  expect([stored.draft, stored.handoff]).toEqual(["prompt 1", true]);
+  await app.quit();
+});
+
+test("the minimap shows a turn on a click and scrolls through the rows on a drag", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("long", 1)]);
+  // Ten lines a reply, so 100 ticks lie apart on the rail.
+  seedSession(home, "long", records(pairs(100, (n) => Array.from({ length: 10 }, () => `reply ${n}`).join("\n\n"))));
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  const minimap = thread.getByRole("navigation", { name: "Turns" });
+  await expect(minimap.getByRole("button")).toHaveCount(100);
+  await minimap.getByRole("button", { name: "prompt 0", exact: true }).click();
+  await expect(thread.getByText("prompt 0", { exact: true })).toBeInViewport();
+
+  const rail = (await minimap.boundingBox())!;
+  await app.page.mouse.move(rail.x + rail.width / 2 + 3, rail.y + rail.height / 2);
+  await app.page.mouse.down();
+  await app.page.mouse.move(rail.x + rail.width / 2 + 3, rail.y + rail.height * 0.75, { steps: 4 });
+  await app.page.mouse.up();
+  // Three quarters down the rail is row 150 of 200, the prompt of turn 75.
+  await expect(thread.locator('[data-index="150"]')).toBeInViewport();
+  await expect(thread.getByText("prompt 0", { exact: true })).not.toBeInViewport();
+  await app.quit();
+});
+
+test("a click on the title renames the session; Escape keeps the old name", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("t", 1)]);
+  seedSession(home, "t", records(pairs(1)));
+  const app = await launch(home);
+  // Inside <main>, a <header> has no banner role.
+  const header = app.page.locator("header");
+  await header.getByRole("button", { name: "T", exact: true }).click();
+  const field = header.getByRole("textbox", { name: "Session title" });
+  await field.fill("Discarded");
+  await field.press("Escape");
+  await expect(header.getByRole("button", { name: "T", exact: true })).toBeVisible();
+
+  await header.getByRole("button", { name: "T", exact: true }).click();
+  await field.fill("Renamed");
+  await field.press("Enter");
+  await expect(header.getByRole("button", { name: "Renamed" })).toBeVisible();
+  await expect(app.page.locator('[data-session="t"]')).toContainText("Renamed");
+  const titles = readIndex(home).flatMap((record) => (record.id === "t" ? [record.title] : []));
+  expect(titles.at(-1)).toBe("Renamed");
+  expect(titles).not.toContain("Discarded");
+  await app.quit();
+});
+
 test("a thread marks where the events since the last visit start, and leaving it moves the mark", async ({
   launch,
 }) => {

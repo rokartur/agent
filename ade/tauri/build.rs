@@ -34,6 +34,8 @@ fn main() {
         "session_card",
         "session_records",
         "mark_seen",
+        "rename_session",
+        "rewind_session",
         "open_link",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest)).expect("tauri-build");
