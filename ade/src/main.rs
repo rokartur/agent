@@ -832,6 +832,10 @@ impl Ade {
                 }
             }
             ComposerEvent::SendToModel { option, value, prompt } => self.send_to_model(session, option.clone(), value.clone(), prompt.clone(), window, cx),
+            ComposerEvent::SideChat { prompt } => {
+                let side = self.fork(session, usize::MAX, true, None, window, cx);
+                side.update(cx, |side, cx| side.send(prompt.text.clone(), prompt.attachments.clone(), cx));
+            }
         }
     }
 
@@ -3229,6 +3233,29 @@ mod tests {
             let lane = ade.lane_of(&side.id, cx).expect("the side chat's lane");
             assert_eq!(crate::ui::dock::placement_of(ade.dock.read(cx), PanelId::from(lane.entity_id())), Some(DockPlacement::Right));
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_btw_prompt_goes_to_a_side_chat_and_not_to_the_thread(cx: &mut TestAppContext) {
+        let (store, ade, window) = ade_with_two_sessions("btw", cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let composer = ade.read(cx).composer(cx);
+            composer.update(cx, |composer, cx| {
+                composer.set_draft("/btw why two slices?".into(), window, cx);
+                assert!(!composer.send(window, cx), "the thread's composer sent the prompt");
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let prompts = |id: &str| {
+            let (_, records) = store.borrow().open_session(id).unwrap();
+            records.into_iter().filter_map(|record| if let Event::User { text, .. } = record.event { Some(text) } else { None }).collect::<Vec<_>>()
+        };
+        let side = store.borrow().sessions().into_iter().find(|meta| meta.side).expect("a side chat");
+        assert_eq!(side.forked_from, "first");
+        assert_eq!(prompts(&side.id), ["why two slices?"]);
+        assert!(prompts("first").is_empty());
     }
 
     #[gpui_kit::test]

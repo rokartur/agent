@@ -182,6 +182,8 @@ pub enum ComposerEvent {
     SentNew,
     /// Shift-click on a model: the draft also goes to a new session with `option` set to `value`; it stays here.
     SendToModel { option: ConfigOption, value: String, prompt: Queued },
+    /// A prompt that starts with `/btw` or `/side`: its question goes to a side chat and the thread keeps working.
+    SideChat { prompt: Queued },
 }
 
 impl EventEmitter<ComposerEvent> for Composer {}
@@ -518,7 +520,8 @@ impl Composer {
         true
     }
 
-    /// The prompt in the editor with its attachments, which leave the editor empty.
+    /// The prompt in the editor with its attachments, which leave the editor empty. A `/btw` prompt leaves for a side
+    /// chat, so there is none for this session.
     fn take_prompt(&mut self, window: &mut Window, cx: &mut Context<Composer>) -> Option<Queued> {
         let input = self.input.read(cx);
         let text = without_model_chips(&input.value(), input.tokens()).trim().to_string();
@@ -529,6 +532,10 @@ impl Composer {
         self.input.update(cx, |input, cx| input.set_value("", window, cx));
         self.menu = None;
         cx.notify();
+        if let Some(question) = side_question(&text) {
+            cx.emit(ComposerEvent::SideChat { prompt: Queued { text: question.to_string(), attachments } });
+            return None;
+        }
         Some(Queued { text, attachments })
     }
 
@@ -1390,6 +1397,12 @@ fn without_model_chips(text: &str, chips: &[InlineTokenSpan]) -> String {
     kept
 }
 
+/// The question of a `/btw` or `/side` prompt, empty when the prompt is the command alone.
+fn side_question(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix("/btw").or_else(|| text.strip_prefix("/side"))?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim_start())
+}
+
 /// A command's name, the input it takes and what it does.
 fn menu_label(name: &str, command: &crate::event::Command) -> String {
     if command.hint.is_empty() {
@@ -1597,6 +1610,15 @@ mod tests {
     #[::core::prelude::v1::test]
     fn a_prompt_counts_four_bytes_a_token_and_a_fixed_cost_per_image() {
         assert_eq!(prompt_tokens(&"x".repeat(4000), &["/nowhere/shot.png".to_string(), "/nowhere/missing.txt".to_string()]), 1000 + IMAGE_TOKENS);
+    }
+
+    #[::core::prelude::v1::test]
+    fn only_btw_and_side_as_whole_words_name_a_side_question() {
+        assert_eq!(side_question("/btw why?"), Some("why?"));
+        assert_eq!(side_question("/side\nwhy?"), Some("why?"));
+        assert_eq!(side_question("/btw"), Some(""));
+        assert_eq!(side_question("/sidebar off"), None);
+        assert_eq!(side_question("see /btw"), None);
     }
 }
 
