@@ -27,6 +27,7 @@ At startup, the agent updates each installed plugin from this directory when the
 	"author": "octocat",
 	"command": ["bun", "index.ts"],
 	"commands": [{ "name": "hello", "description": "Shown in the slash menu" }],
+	"providers": [{ "name": "UsageFleet (Proxy)", "type": "usagefleet", "url": "https://usagefleet.com" }],
 	"tools": [{ "name": "lookup", "description": "Shown to the model", "input_schema": { "type": "object", "properties": { "q": { "type": "string" } } } }],
 	"settings": [{ "key": "verbose", "description": "Shown in the plugin's settings", "default": false }]
 }
@@ -37,6 +38,8 @@ The agent runs `command` in the plugin directory. The directory name is the plug
 `author` is optional. It is the author's GitHub login. `/plugins` shows it as `@octocat`.
 
 `commands` is optional. While the plugin runs, the TUI shows each command in the `/` menu.
+
+`providers` is optional. While the plugin runs, `/login` shows each provider by `name` under "Account (subscription)". The only `type` is `usagefleet`: `/login` asks for the server URL, starting from `url`, so a self-hosted server works too, and then for the device token. The account is an `anthropic` account whose requests go to that server. It keeps working when the plugin stops.
 
 `tools` is optional. While the plugin runs, the model gets each tool as `<plugin>__<name>`, for example `my-plugin__lookup`. A tool name has letters, digits, `_` and `-`, and no `__`. Without `input_schema`, the tool takes no input. The user approves plugin tools like other tools that change state. Plan mode blocks them.
 

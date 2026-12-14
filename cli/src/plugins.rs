@@ -22,6 +22,15 @@ const BUNDLED: &[(&str, &[(&str, &str)])] =
 /// In an installed plugin's directory: the source directory `agent plugin update` copies it from again.
 const SOURCE_FILE: &str = ".installed-from";
 
+/// A /login method a plugin offers: a usagefleet server, saved as `Secret::Pool` with the device token the user pastes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Provider {
+    /// The label in /login.
+    pub name: String,
+    /// The server URL /login starts with; the user can type a self-hosted one.
+    pub url: String,
+}
+
 /// A plugin's refusal of a prompt. `account_until` (unix ms) when only the session's account is refused, until then.
 #[derive(Debug, PartialEq)]
 pub struct Block {
@@ -53,6 +62,8 @@ struct Plugin {
     process: Option<Process>,
     /// Slash commands from the manifest the process was started with.
     commands: Vec<(String, String)>,
+    /// /login methods from the manifest the process was started with.
+    providers: Vec<Provider>,
     /// Footer text set with `ui.setStatus`, as (text, tone) parts.
     status: Option<Vec<(String, Option<String>)>>,
     /// Text for the `/account` panel by provider account id, set with `ui.setAccountLabels`.
@@ -128,6 +139,7 @@ impl Plugins {
                         name: name.clone(),
                         process: None,
                         commands: Vec::new(),
+                        providers: Vec::new(),
                         status: None,
                         account_labels: HashMap::new(),
                         error: None,
@@ -152,7 +164,9 @@ impl Plugins {
                 None => Ok(manifest),
             });
             match manifest.and_then(|manifest| Ok((self.spawn(&name, &dir, &manifest.command, run)?, manifest))) {
-                Ok((process, manifest)) => (plugin.process, plugin.commands, plugin.tools, plugin.error) = (Some(process), manifest.commands, manifest.tools, None),
+                Ok((process, manifest)) => {
+                    (plugin.process, plugin.commands, plugin.providers, plugin.tools, plugin.error) = (Some(process), manifest.commands, manifest.providers, manifest.tools, None)
+                }
                 Err(error) => plugin.error = Some(error),
             }
         }
@@ -256,6 +270,12 @@ impl Plugins {
     pub fn commands(&self) -> Vec<(String, String)> {
         let state = self.state.lock().unwrap();
         state.plugins.iter().filter(|plugin| plugin.process.is_some()).flat_map(|plugin| plugin.commands.clone()).collect()
+    }
+
+    /// /login methods of running plugins, in plugin name order.
+    pub fn providers(&self) -> Vec<Provider> {
+        let state = self.state.lock().unwrap();
+        state.plugins.iter().filter(|plugin| plugin.process.is_some()).flat_map(|plugin| plugin.providers.clone()).collect()
     }
 
     /// Runs `/name args` on the running plugin that offers it: None when none does,
@@ -657,6 +677,7 @@ fn installed(dir: &Path) -> Vec<String> {
     names
 }
 
+#[derive(Default)]
 struct Manifest {
     version: String,
     description: String,
@@ -664,6 +685,8 @@ struct Manifest {
     command: Vec<String>,
     /// Slash commands as (name, description), offered while the plugin runs.
     commands: Vec<(String, String)>,
+    /// /login methods, offered while the plugin runs.
+    providers: Vec<Provider>,
     /// Tool schemas (`name`, `description`, `input_schema`), offered to the model while the plugin runs.
     tools: Vec<Value>,
     /// Setting declarations: `key`, `description`, `default` (a boolean or a string).
@@ -687,6 +710,13 @@ fn parse_manifest(text: &str) -> Result<Manifest, String> {
         let name = entry["name"].as_str().ok_or("every entry in `commands` needs a `name`.")?;
         commands.push((name.to_string(), entry["description"].as_str().unwrap_or_default().to_string()));
     }
+    let mut providers = Vec::new();
+    for entry in json["providers"].as_array().into_iter().flatten() {
+        let (Some(name), Some("usagefleet")) = (entry["name"].as_str(), entry["type"].as_str()) else {
+            return Err("every entry in `providers` needs a `name` and the `type` \"usagefleet\".".into());
+        };
+        providers.push(Provider { name: name.to_string(), url: entry["url"].as_str().unwrap_or_default().to_string() });
+    }
     let mut tools = Vec::new();
     for entry in json["tools"].as_array().into_iter().flatten() {
         // The API takes 64 characters of [a-zA-Z0-9_-] per name, and `__` separates the plugin.
@@ -701,7 +731,7 @@ fn parse_manifest(text: &str) -> Result<Manifest, String> {
     }
     let text = |key: &str| json[key].as_str().unwrap_or_default().to_string();
     let author = json["author"].as_str().filter(|author| !author.is_empty()).map(String::from);
-    Ok(Manifest { version: text("version"), description: text("description"), author, command, commands, tools, settings })
+    Ok(Manifest { version: text("version"), description: text("description"), author, command, commands, providers, tools, settings })
 }
 
 /// The values a plugin sees: each declared default, replaced by the user's value of the same type.
@@ -730,8 +760,7 @@ fn message(plugin: &Plugin, id: Option<u64>, method: &str, params: &Value) -> St
 }
 
 fn view(name: String, manifest: Option<Manifest>, installed: bool, running: bool, error: Option<String>) -> View {
-    let manifest =
-        manifest.unwrap_or(Manifest { version: String::new(), description: String::new(), author: None, command: Vec::new(), commands: Vec::new(), tools: Vec::new(), settings: Vec::new() });
+    let manifest = manifest.unwrap_or_default();
     View { name, version: manifest.version, description: manifest.description, author: manifest.author, settings: manifest.settings, installed, running, error, update: None }
 }
 
@@ -881,15 +910,18 @@ done"#
   esac
 done"#;
         let home = home_with("command", &[("fleet", script)]);
-        let manifest = r#"{"command": ["sh", "plugin.sh"], "commands": [{"name": "fleet", "description": "Set the token"}]}"#;
+        let manifest = r#"{"command": ["sh", "plugin.sh"], "commands": [{"name": "fleet", "description": "Set the token"}],
+            "providers": [{"name": "Fleet (Proxy)", "type": "usagefleet", "url": "https://fleet.example"}]}"#;
         std::fs::write(home.join(".agents/plugins/fleet/plugin.json"), manifest).unwrap();
         let plugins = Plugins::new(&home);
         plugins.sync(&[], &json!({}));
         assert_eq!(plugins.commands(), [("fleet".to_string(), "Set the token".to_string())]);
+        assert_eq!(plugins.providers(), [Provider { name: "Fleet (Proxy)".into(), url: "https://fleet.example".into() }]);
         assert_eq!(plugins.command("fleet", "uf_x", &json!({})), Some(Ok("Saved.".into())));
         assert_eq!(plugins.command("other", "", &json!({})), None);
         plugins.sync(&["fleet".into()], &json!({}));
-        assert!(plugins.commands().is_empty());
+        assert!(plugins.commands().is_empty() && plugins.providers().is_empty());
+        assert!(parse_manifest(r#"{"command": ["x"], "providers": [{"name": "a", "type": "openai"}]}"#).is_err());
     }
 
     #[test]

@@ -10,11 +10,12 @@ use crate::api::accounts::{Account, Secret};
 use crate::api::device::Device;
 use crate::api::oauth::{self, Pending, Tokens};
 use crate::api::{copilot, xai};
+use crate::plugins::Provider;
 
 const KINDS: [&str; 2] = ["Account (subscription)", "API key"];
-const METHODS: [Method; 7] = [Method::ClaudeMax, Method::AnthropicKey, Method::OpenRouterKey, Method::Codex, Method::Copilot, Method::Grok, Method::UsageFleet];
+const METHODS: [Method; 6] = [Method::ClaudeMax, Method::AnthropicKey, Method::OpenRouterKey, Method::Codex, Method::Copilot, Method::Grok];
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 enum Method {
     ClaudeMax,
     AnthropicKey,
@@ -22,11 +23,12 @@ enum Method {
     Codex,
     Copilot,
     Grok,
-    UsageFleet,
+    /// A usagefleet server a plugin offers.
+    Pool(Provider),
 }
 
 impl Method {
-    fn label(self) -> &'static str {
+    fn label(&self) -> &str {
         match self {
             Method::ClaudeMax => "Claude Pro/Max",
             Method::AnthropicKey => "Anthropic API key",
@@ -34,24 +36,27 @@ impl Method {
             Method::Codex => "ChatGPT Plus/Pro (Codex)",
             Method::Copilot => "GitHub Copilot",
             Method::Grok => "Grok (SuperGrok or X Premium+)",
-            Method::UsageFleet => "UsageFleet pool (several Claude accounts as one)",
+            Method::Pool(provider) => &provider.name,
         }
     }
 
-    fn is_api_key(self) -> bool {
+    fn is_api_key(&self) -> bool {
         matches!(self, Method::AnthropicKey | Method::OpenRouterKey)
     }
 }
 
 /// The /login panel: pick account or API key, search and pick a method, sign in or paste a key, then name the account.
+/// `providers` are the methods plugins offer, besides the built-in ones.
 pub enum Login {
     Kind {
         index: usize,
+        providers: Vec<Provider>,
     },
     Choose {
         api: bool,
         query: Editor,
         index: usize,
+        providers: Vec<Provider>,
     },
     /// The user pastes the `code#state` Anthropic's sign-in ends on.
     PasteCode {
@@ -67,7 +72,7 @@ pub enum Login {
     /// `pool_url` is set when the key is a usagefleet device token.
     ApiKey {
         provider: &'static str,
-        title: &'static str,
+        title: String,
         input: Editor,
         pool_url: Option<String>,
     },
@@ -123,23 +128,23 @@ impl Login {
             return self.url().map_or(Action::None, |url| Action::Copy(url.to_string()));
         }
         if code == KeyCode::Esc {
-            if let Login::Choose { api, .. } = self {
-                *self = Login::Kind { index: *api as usize };
+            if let Login::Choose { api, providers, .. } = self {
+                *self = Login::Kind { index: *api as usize, providers: std::mem::take(providers) };
                 return Action::None;
             }
             self.cancel();
             return Action::Close;
         }
         match self {
-            Login::Kind { index } => match code {
+            Login::Kind { index, providers } => match code {
                 KeyCode::Up => *index = index.saturating_sub(1),
                 KeyCode::Down => *index = (*index + 1).min(KINDS.len() - 1),
-                KeyCode::Enter => *self = Login::Choose { api: *index == 1, query: Editor::new(), index: 0 },
+                KeyCode::Enter => *self = Login::Choose { api: *index == 1, query: Editor::new(), index: 0, providers: std::mem::take(providers) },
                 _ => {}
             },
-            Login::Choose { api, query, index } => match code {
+            Login::Choose { api, query, index, providers } => match code {
                 KeyCode::Up => *index = index.saturating_sub(1),
-                KeyCode::Down => *index = (*index + 1).min(methods(*api, query).len().saturating_sub(1)),
+                KeyCode::Down => *index = (*index + 1).min(methods(*api, query, providers).len().saturating_sub(1)),
                 KeyCode::Enter => return self.choose(),
                 _ => {
                     if query.edit_key(key) {
@@ -219,8 +224,8 @@ impl Login {
     }
 
     fn choose(&mut self) -> Action {
-        let Login::Choose { api, query, index } = self else { return Action::None };
-        let Some(&method) = methods(*api, query).get(*index) else { return Action::None };
+        let Login::Choose { api, query, index, providers } = self else { return Action::None };
+        let Some(method) = methods(*api, query, providers).into_iter().nth(*index) else { return Action::None };
         match method {
             Method::ClaudeMax => {
                 let pending = oauth::start_claude();
@@ -230,15 +235,15 @@ impl Login {
                 Action::None
             }
             Method::AnthropicKey => {
-                *self = Login::ApiKey { provider: "anthropic", title: method.label(), input: Editor::new(), pool_url: None };
+                *self = Login::ApiKey { provider: "anthropic", title: method.label().into(), input: Editor::new(), pool_url: None };
                 Action::None
             }
             Method::OpenRouterKey => {
-                *self = Login::ApiKey { provider: "openrouter", title: method.label(), input: Editor::new(), pool_url: None };
+                *self = Login::ApiKey { provider: "openrouter", title: method.label().into(), input: Editor::new(), pool_url: None };
                 Action::None
             }
-            Method::UsageFleet => {
-                *self = Login::PoolUrl { input: Editor::from_text("https://usagefleet.com") };
+            Method::Pool(provider) => {
+                *self = Login::PoolUrl { input: Editor::from_text(&provider.url) };
                 Action::None
             }
             Method::Codex => {
@@ -268,7 +273,7 @@ impl Login {
             }
             Login::PoolUrl { input } => {
                 let pool_url = Some(input.text().trim().trim_end_matches('/').to_string());
-                *self = Login::ApiKey { provider: "anthropic", title: "UsageFleet device token", input: Editor::new(), pool_url };
+                *self = Login::ApiKey { provider: "anthropic", title: "UsageFleet device token".into(), input: Editor::new(), pool_url };
                 Action::None
             }
             Login::ApiKey { provider, input, pool_url, .. } => {
@@ -294,15 +299,15 @@ impl Login {
                 let rows = KINDS.iter().map(|c| list::Row { left: c.to_string(), right: Vec::new() }).collect();
                 ("Login: add an account or an API key?".into(), rows, "↑↓ navigate     enter choose     esc close")
             }
-            Login::Choose { api, query, .. } => {
-                let rows = methods(*api, query).iter().map(|method| list::Row { left: method.label().to_string(), right: Vec::new() }).collect();
+            Login::Choose { api, query, providers, .. } => {
+                let rows = methods(*api, query, providers).iter().map(|method| list::Row { left: method.label().to_string(), right: Vec::new() }).collect();
                 (KINDS[*api as usize].into(), rows, "type to search     ↑↓ navigate     enter choose     esc back")
             }
             Login::PasteCode { input, .. } => {
                 ("Claude login".into(), vec![field("Code", input.field(Some('•')))], "paste the code#state shown after sign-in     enter continue     ctrl+y copy link     esc cancel")
             }
             Login::PoolUrl { input } => ("UsageFleet server".into(), vec![field("URL", input.field(None))], "the server that holds the pool     enter continue     esc cancel"),
-            Login::ApiKey { title, input, .. } => ((*title).into(), vec![field("Key", input.field(Some('•')))], "paste the key     enter continue     esc cancel"),
+            Login::ApiKey { title, input, .. } => (title.as_str().into(), vec![field("Key", input.field(Some('•')))], "paste the key     enter continue     esc cancel"),
             Login::Waiting { url, code, .. } => (
                 "Login".into(),
                 match code {
@@ -316,7 +321,7 @@ impl Login {
                 (format!("An account named {} already exists", input.text().trim()).into(), vec![field("Name", input.field(None))], "enter overwrite     edit the name to keep both     esc cancel")
             }
         };
-        let selected = if let Login::Kind { index } | Login::Choose { index, .. } = self { *index } else { 0 };
+        let selected = if let Login::Kind { index, .. } | Login::Choose { index, .. } = self { *index } else { 0 };
         let search = if let Login::Choose { query, .. } = self { Some(query.field(None)) } else { None };
         let view = list::List { title: title.into(), tabs: &[], tab: 0, search, rows: &rows, selected, empty: "No matching login methods.", hint };
         let mut lines = view.render(width, max_rows);
@@ -340,8 +345,9 @@ impl Login {
 }
 
 /// Methods of the chosen kind whose label matches the search query, see `list::search`.
-fn methods(api: bool, query: &Editor) -> Vec<Method> {
-    let kind = METHODS.into_iter().filter(|method| method.is_api_key() == api);
+fn methods(api: bool, query: &Editor, providers: &[Provider]) -> Vec<Method> {
+    let all = METHODS.into_iter().chain(providers.iter().cloned().map(Method::Pool));
+    let kind = all.filter(|method| method.is_api_key() == api);
     list::search(kind, query.text().trim(), |method| method.label().to_string())
 }
 
@@ -355,7 +361,7 @@ mod tests {
 
     #[test]
     fn api_key_is_masked_then_named_and_saved() {
-        let mut login = Login::Kind { index: 0 };
+        let mut login = Login::Kind { index: 0, providers: Vec::new() };
         login.key(KeyCode::Down.into());
         login.key(KeyCode::Enter.into());
         login.paste("ANTH");
@@ -372,10 +378,11 @@ mod tests {
     }
 
     #[test]
-    fn a_usagefleet_pool_is_saved_as_an_anthropic_account_with_its_server_and_token() {
-        let mut login = Login::Kind { index: 0 };
+    fn a_plugins_usagefleet_server_is_saved_as_an_anthropic_account_with_its_url_and_token() {
+        let providers = vec![Provider { name: "UsageFleet (Proxy)".into(), url: "https://usagefleet.com".into() }];
+        let mut login = Login::Kind { index: 0, providers };
         login.key(KeyCode::Enter.into());
-        login.paste("usagefleet");
+        login.paste("proxy");
         login.key(KeyCode::Enter.into());
         for _ in "https://usagefleet.com".chars() {
             login.key(KeyCode::Backspace.into());
@@ -393,7 +400,7 @@ mod tests {
 
     #[test]
     fn openrouter_key_is_saved_as_an_openrouter_account() {
-        let mut login = Login::Kind { index: 1 };
+        let mut login = Login::Kind { index: 1, providers: Vec::new() };
         login.key(KeyCode::Enter.into());
         login.paste("openrouter");
         login.key(KeyCode::Enter.into());
@@ -438,15 +445,15 @@ mod tests {
 
     #[test]
     fn account_search_filters_and_esc_goes_back() {
-        let mut login = Login::Kind { index: 0 };
+        let mut login = Login::Kind { index: 0, providers: Vec::new() };
         login.key(KeyCode::Enter.into());
-        let Login::Choose { api, query, .. } = &login else { panic!("expected the method list") };
-        assert_eq!(methods(*api, query), [Method::ClaudeMax, Method::Codex, Method::Copilot, Method::Grok, Method::UsageFleet]);
+        let Login::Choose { api, query, providers, .. } = &login else { panic!("expected the method list") };
+        assert_eq!(methods(*api, query, providers), [Method::ClaudeMax, Method::Codex, Method::Copilot, Method::Grok]);
         login.paste("codex");
-        let Login::Choose { api, query, .. } = &login else { panic!("expected the method list") };
-        assert_eq!(methods(*api, query), [Method::Codex]);
+        let Login::Choose { api, query, providers, .. } = &login else { panic!("expected the method list") };
+        assert_eq!(methods(*api, query, providers), [Method::Codex]);
         login.key(KeyCode::Esc.into());
-        assert!(matches!(login, Login::Kind { index: 0 }));
+        assert!(matches!(login, Login::Kind { index: 0, .. }));
     }
 
     #[test]

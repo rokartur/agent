@@ -246,7 +246,7 @@ impl App {
                 self.open_tasks(tab);
             }
             "workflows" => self.open_workflows(),
-            "login" => self.panel = Some(Panel::Login(login::Login::Kind { index: 0 })),
+            "login" => self.panel = Some(Panel::Login(login::Login::Kind { index: 0, providers: self.plugins.providers() })),
             "voice" if args == "settings" => self.panel = Some(Panel::Settings { row: Setting::VoiceModel, query: Editor::new() }),
             "voice" => match voice::start(&self.home, &self.settings.voice_model, &self.settings.voice_language) {
                 Ok(recording) => self.recording = Some(recording),

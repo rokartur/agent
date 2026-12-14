@@ -1,8 +1,9 @@
 {
-	"version": "0.5.2",
+	"version": "0.6.0",
 	"description": "usagefleet limits in the footer; refuses prompts while the group budget is blocked",
 	"author": "rokartur",
 	"command": ["bun", "index.ts"],
+	"providers": [{ "name": "UsageFleet (Proxy)", "type": "usagefleet", "url": "https://usagefleet.com" }],
 	"commands": [{ "name": "usagefleet", "description": "Show or set the usagefleet token of this Claude account: /usagefleet [token]" }],
 	"settings": [{ "key": "showGroupName", "description": "Show the group name before the group budget in the footer", "default": false }]
 }
