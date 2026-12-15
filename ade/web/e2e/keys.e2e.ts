@@ -58,9 +58,9 @@ test("the tab keys step and close the focused group's tabs, and F6 moves between
   await expect(tab("files")).toHaveAttribute("aria-selected", "true");
   await app.page.keyboard.press("ControlOrMeta+Shift+BracketRight");
   await expect(tab("overview")).toHaveAttribute("aria-selected", "true");
-  await app.page.keyboard.press("F6");
   // Until its agent is up the composer takes no focus, and F6 lands on the chat's tab instead.
   await expect(app.page.getByTestId("chat").locator("textarea")).toBeEnabled();
+  await app.page.keyboard.press("F6");
   // The focused element's tab, else the element itself, so a miss says where the keys went.
   const focused = () =>
     app.page.evaluate(() => {

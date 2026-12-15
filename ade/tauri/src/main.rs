@@ -233,6 +233,7 @@ fn main() {
                 api.prevent_exit();
                 let _ = app.emit_to("main", "quit", ());
             }
+            tauri::RunEvent::ExitRequested { .. } => window::exiting(),
             _ => {}
         }),
         // CEF fails to start when another ADE holds its profile; Chromium has already handed this launch to it.

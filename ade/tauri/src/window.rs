@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use ade_core::layout::{Layout, Tab};
 use ade_core::store::Store;
@@ -89,8 +89,16 @@ pub fn working(store: State<Mutex<Store>>) -> bool {
     !store.lock().unwrap().running().is_empty()
 }
 
+/// Set once the app exits: its pop-out windows close then, and give no tab back to a main window going away too.
+static EXITING: AtomicBool = AtomicBool::new(false);
+
+pub fn exiting() {
+    EXITING.store(true, Ordering::Relaxed);
+}
+
 #[tauri::command]
 pub fn quit(app: AppHandle) {
+    exiting();
     app.exit(0);
 }
 
@@ -105,7 +113,10 @@ pub fn pop_out(app: AppHandle, tab: Tab, title: String) -> Result<(), String> {
     let window = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into())).title(title).inner_size(720., 560.).build().map_err(|error| error.to_string())?;
     let main = app.clone();
     window.on_window_event(move |event| {
-        if let tauri::WindowEvent::Destroyed = event {
+        // Emitting to the main window while CEF shuts down crashed the quit on Windows (0xC0000005) and Linux in CI.
+        if let tauri::WindowEvent::Destroyed = event
+            && !EXITING.load(Ordering::Relaxed)
+        {
             let _ = main.emit_to("main", "popped_in", &tab);
         }
     });
