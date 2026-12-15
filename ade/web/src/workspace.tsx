@@ -28,6 +28,8 @@ import {
   showTab,
   shownGroups,
   stepTab,
+  touchRecent,
+  groupOf,
   tabKey,
   toSaved,
   type Workspace,
@@ -68,6 +70,11 @@ export function WorkspacePage() {
     const unlisten = listen<Tab>("popped_in", (event) => setWorkspace((old) => old && restoreTab(old, event.payload)));
     return () => void unlisten.then((stop) => stop());
   }, []);
+  // The tabs last shown in front, newest first, for ctrl-tab.
+  const recent = useRef<string[]>([]);
+  useEffect(() => {
+    if (workspace) recent.current = touchRecent(recent.current, workspace);
+  }, [workspace]);
   const holding = useQuitHold(keys.get("ade::Quit") ?? null);
   const chat = list.data?.find((session) => session.id === current) ?? list.data?.[0];
 
@@ -100,6 +107,14 @@ export function WorkspacePage() {
     if (id === "ade::FocusNextPane" || id === "ade::FocusPreviousPane") {
       const by = id === "ade::FocusNextPane" ? 1 : -1;
       focus = shown[(shown.indexOf(group) + by + shown.length) % shown.length]!;
+    }
+    if (id === "ade::PreviousRecentTab") {
+      const front = group.tabs[group.active];
+      const key = recent.current.find((key) => !front || key !== tabKey(front));
+      const tab = allTabs(workspace).find((tab) => tabKey(tab) === key);
+      if (!tab) return;
+      next = showTab(workspace, tab);
+      focus = groupOf(next, tabKey(tab))!.group;
     }
     if (id === "ade::CloseTab") {
       const tab = group.tabs[group.active];

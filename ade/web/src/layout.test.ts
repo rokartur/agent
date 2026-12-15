@@ -13,6 +13,7 @@ import {
   shownGroups,
   splitTab,
   stepTab,
+  touchRecent,
   toSaved,
   type Workspace,
 } from "./layout";
@@ -102,4 +103,16 @@ test("next tab wraps around its group, and F6's order skips a closed dock", () =
   const back = stepTab(workspace, right.id, -1);
   expect(groups(back.right!.node)[0]!.active).toBe(2);
   expect(groups(stepTab(back, right.id, 1).right!.node)[0]!.active).toBe(0);
+});
+
+test("the recent tabs put a newly shown tab first and drop a closed one", () => {
+  let workspace = fromSaved(saved);
+  let recent = touchRecent([], workspace);
+  expect(recent).toEqual(["chat", "diff"]);
+  const right = groups(workspace.right!.node)[0]!;
+  workspace = stepTab(workspace, right.id, 1);
+  recent = touchRecent(recent, workspace);
+  expect(recent).toEqual(["files", "chat", "diff"]);
+  workspace = removeTab(workspace, "diff");
+  expect(touchRecent(recent, workspace)).toEqual(["files", "chat"]);
 });

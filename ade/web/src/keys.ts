@@ -18,6 +18,7 @@ export const COMMANDS = [
   { id: "ade::NextTab", title: "Next tab", key: "secondary-shift-]" },
   { id: "ade::PreviousTab", title: "Previous tab", key: "secondary-shift-[" },
   { id: "ade::CloseTab", title: "Close tab", key: "secondary-w" },
+  { id: "ade::PreviousRecentTab", title: "Previous recent tab", key: "ctrl-tab" },
   // F6 walks the panes as in VS Code and Windows; Tab stays with the controls inside a pane.
   { id: "ade::FocusNextPane", title: "Focus next pane", key: "f6" },
   { id: "ade::FocusPreviousPane", title: "Focus previous pane", key: "shift-f6" },

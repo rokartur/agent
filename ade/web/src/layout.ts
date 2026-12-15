@@ -213,6 +213,17 @@ export function stepTab(workspace: Workspace, id: string, by: number): Workspace
   return activate(workspace, id, (group.active + by + group.tabs.length) % group.tabs.length);
 }
 
+/** `recent` with the tabs shown in front in `workspace` moved to its head, newest first, and gone tabs dropped. */
+export function touchRecent(recent: string[], workspace: Workspace) {
+  const shown = shownGroups(workspace).flatMap((group) => {
+    const tab = group.tabs[group.active];
+    return tab ? [tabKey(tab)] : [];
+  });
+  const fresh = shown.filter((key) => !recent.includes(key));
+  const kept = recent.filter((key) => contains(workspace, key));
+  return [...fresh, ...kept];
+}
+
 /** Brings `tab` to the front, opening its dock; a tab not in the window comes in as `restoreTab` puts it. */
 export function showTab(workspace: Workspace, tab: Tab): Workspace {
   const key = tabKey(tab);

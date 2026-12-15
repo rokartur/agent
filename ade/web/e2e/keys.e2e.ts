@@ -79,6 +79,24 @@ test("the tab keys step and close the focused group's tabs, and F6 moves between
   await app.quit();
 });
 
+test("ctrl-tab goes back to the tab shown before and, pressed again, returns", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("a")]);
+  const app = await launch(home);
+  const where = () =>
+    app.page.evaluate(() => {
+      const at = document.activeElement;
+      return at?.closest("[data-tab-content]")?.getAttribute("data-tab-content") ?? at?.getAttribute("data-tab");
+    });
+  await app.page.locator('[data-tab="files"]').click();
+  await expect.poll(where).toBe("files");
+  await app.page.keyboard.press("Control+Tab");
+  await expect.poll(where).toBe("chat");
+  await app.page.keyboard.press("Control+Tab");
+  await expect.poll(where).toBe("files");
+  await app.quit();
+});
+
 test("the command palette runs a command, and the jump palette opens a session", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, [
