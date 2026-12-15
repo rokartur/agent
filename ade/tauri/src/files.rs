@@ -31,6 +31,28 @@ pub async fn session_listing(store: State<'_, Mutex<Store>>, id: String) -> Resu
     .map_err(|error| error.to_string())?
 }
 
+/// The lines of session `id`'s files that hold `query`, case aside, through `git grep`.
+#[tauri::command]
+pub async fn search_files(store: State<'_, Mutex<Store>>, id: String, query: String) -> Result<Vec<ade_core::files::Found>, String> {
+    let cwd = cwd_of(&store, &id)?;
+    tauri::async_runtime::spawn_blocking(move || ade_core::files::grep(&cwd, &query)).await.map_err(|error| error.to_string())?
+}
+
+/// A session whose prompts or replies hold the searched words, with the first line that does.
+#[derive(Debug, Serialize, specta::Type)]
+pub struct SessionHit {
+    pub id: String,
+    pub line: String,
+}
+
+/// The sessions whose prompts or replies hold `query`, case aside; a scan of every session log.
+#[tauri::command]
+pub async fn search_sessions(store: State<'_, Mutex<Store>>, query: String) -> Result<Vec<SessionHit>, String> {
+    let root = store.lock().unwrap().root.clone();
+    let hits = tauri::async_runtime::spawn_blocking(move || ade_core::store::search_sessions(&root, &query)).await.map_err(|error| error.to_string())?;
+    Ok(hits.into_iter().map(|(id, line)| SessionHit { id, line }).collect())
+}
+
 /// The text of `path` in session `id`'s folder.
 #[tauri::command]
 pub async fn read_text_file(store: State<'_, Mutex<Store>>, id: String, path: String) -> Result<String, String> {

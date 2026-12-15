@@ -1,6 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, newHome, seedIndex, test } from "./app";
+import { expect, newHome, seedIndex, seedSession, test } from "./app";
 
 const session = (id: string) => ({ id, title: id.toUpperCase(), cwd: process.cwd(), updated: 1, command: [] });
 
@@ -110,6 +111,34 @@ test("quick open finds a file of the chat's folder and opens it in the files tab
   await expect(app.page.getByRole("option", { name: /deep\.txt/ })).toBeVisible();
   await app.page.keyboard.press("Enter");
   await expect(app.page.getByTestId("files").locator(".cm-content")).toHaveText("found");
+  await app.quit();
+});
+
+test("the file search opens the file holding the words, and the session search the session that said them", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const folder = join(home, "repo");
+  mkdirSync(folder);
+  execFileSync("git", ["init", "-q"], { cwd: folder });
+  writeFileSync(join(folder, "notes.txt"), "alpha\nthe Needle here\n");
+  seedIndex(home, [
+    { ...session("a"), title: "Alpha", cwd: folder },
+    { ...session("b"), title: "Beta", cwd: folder, updated: 2 },
+  ]);
+  seedSession(home, "a", [{ seq: 0, at: 0, event: { type: "user", text: "where is the haystack", attachments: [] } }]);
+  const app = await launch(home);
+  const chat = app.page.getByTestId("chat");
+  await expect(chat).toHaveAttribute("data-thread", "b");
+  await app.page.keyboard.press("ControlOrMeta+Shift+KeyF");
+  await app.page.keyboard.type("needle");
+  await app.page.getByRole("option", { name: /notes\.txt:2/ }).click();
+  await expect(app.page.getByTestId("files").locator(".cm-content")).toContainText("the Needle here");
+
+  await app.page.keyboard.press("ControlOrMeta+Shift+KeyJ");
+  await app.page.keyboard.type("haystack");
+  await app.page.getByRole("option", { name: /Alpha/ }).click();
+  await expect(chat).toHaveAttribute("data-thread", "a");
   await app.quit();
 });
 

@@ -30,6 +30,8 @@
     "allow-session-listing",
     "allow-read-text-file",
     "allow-write-text-file",
+    "allow-search-files",
+    "allow-search-sessions",
     "allow-review-prompt",
     "allow-term-open",
     "allow-term-write",

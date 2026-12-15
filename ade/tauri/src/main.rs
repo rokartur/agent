@@ -183,6 +183,8 @@ fn main() {
             files::session_listing,
             files::read_text_file,
             files::write_text_file,
+            files::search_files,
+            files::search_sessions,
             review::review_prompt,
             term::term_open,
             term::term_write,

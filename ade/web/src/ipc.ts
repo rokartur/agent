@@ -3,6 +3,8 @@ import type {
   Card_Serialize as Card,
   Changes,
   FileListing,
+  Found,
+  SessionHit,
   ReviewComment,
   Command_Serialize as Command,
   ConfigOption_Serialize as ConfigOption,
@@ -162,6 +164,12 @@ export const sessionChanges = (id: string) => invoke<Changes | null>("session_ch
 
 /** Session `id`'s files with the git status of each changed one. */
 export const sessionListing = (id: string) => invoke<FileListing>("session_listing", { id });
+
+/** The lines of session `id`'s files that hold `query`, case aside. */
+export const searchFiles = (id: string, query: string) => invoke<Found[]>("search_files", { id, query });
+
+/** The sessions whose prompts or replies hold `query`, with the first line that does. */
+export const searchSessions = (query: string) => invoke<SessionHit[]>("search_sessions", { query });
 
 export const readTextFile = (id: string, path: string) => invoke<string>("read_text_file", { id, path });
 

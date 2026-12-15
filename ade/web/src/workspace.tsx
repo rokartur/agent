@@ -97,6 +97,8 @@ export function WorkspacePage() {
     if (id === "ade::JumpPalette") return setPalette("sessions");
     if (id === "ade::ShowShortcuts") return setSheet(true);
     if (id === "ade::QuickOpen") return setPalette("files");
+    if (id === "ade::SearchFiles") return setPalette("search");
+    if (id === "ade::SearchSessions") return setPalette("found");
     if (id === "ade::ToggleSidebar") return setSidebarShown((shown) => !shown);
     if (id === "ade::TogglePanel") return toggleDock("right");
     if (id === "ade::ShowFiles") return setWorkspace((old) => old && showTab(old, { kind: "files" }));
@@ -199,6 +201,7 @@ export function WorkspacePage() {
         run={run}
         sessions={list.data ?? []}
         openSession={setCurrent}
+        chat={chat?.id}
         files={listing.data?.paths ?? []}
         openFile={(path) => {
           setOpenFile({ path });

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use ade_core::files::{Found, grep};
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_kit::component::dialog::Dialog;
@@ -68,14 +69,6 @@ pub enum Kind {
     Search,
     /// The sessions whose prompts or replies hold the query, closed ones too.
     Sessions,
-}
-
-/// A line `git grep` found: its file, 1-based line number and text. A session search's `path` is the session id.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Found {
-    pub path: String,
-    pub line: u32,
-    pub text: String,
 }
 
 /// A pick, an Escape on an empty query or a click outside: the palette is done.
@@ -441,23 +434,6 @@ fn matches(text: &str, query: &str) -> Vec<Range<usize>> {
     lower.match_indices(&query).map(|(start, found)| start..start + found.len()).collect()
 }
 
-/// The lines of the folder's tracked and untracked files that hold `query`, case aside, `FOUND_LIMIT` at most.
-pub fn grep(cwd: &Path, query: &str) -> Result<Vec<Found>, String> {
-    let output = crate::workspace::git_raw(cwd, &["grep", "-n", "-z", "-I", "-i", "--untracked", "--fixed-strings", "--max-count=20", "-e", query.trim(), "--"])?;
-    // 1: nothing found.
-    if !output.status.success() && output.status.code() != Some(1) {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
-    }
-    let mut found = Vec::new();
-    for line in String::from_utf8_lossy(&output.stdout).lines().take(FOUND_LIMIT) {
-        let mut fields = line.splitn(3, '\0');
-        let (Some(path), Some(number), Some(text)) = (fields.next(), fields.next(), fields.next()) else { continue };
-        let Ok(number) = number.parse() else { continue };
-        found.push(Found { path: path.to_string(), line: number, text: text.to_string() });
-    }
-    Ok(found)
-}
-
 fn chip(id: String, label: &str, chosen: bool) -> gpui_kit::component::button::Button {
     ui::button(SharedString::from(id), Variant::Ghost, label.to_string()).xsmall().selected(chosen)
 }
@@ -507,7 +483,7 @@ pub fn open_shortcuts(overrides: keys::Overrides, window: &mut Window, cx: &mut 
 
 #[cfg(test)]
 mod tests {
-    use super::{Found, fuzzy, grep, matches};
+    use super::{fuzzy, matches};
 
     #[test]
     fn quick_open_ranks_the_file_name_and_runs_first() {
@@ -521,13 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn a_search_lists_each_line_with_its_file_and_number() {
-        let repo = crate::workspace::test_support::repo("m11-grep");
-        std::fs::write(repo.join("notes.txt"), "alpha\nthe Needle here\n").unwrap();
-        let found = grep(&repo, "needle").unwrap();
-        assert_eq!(found, [Found { path: "notes.txt".into(), line: 2, text: "the Needle here".into() }]);
-        assert_eq!(grep(&repo, "absent").unwrap(), []);
+    fn a_match_is_found_case_aside_at_each_place() {
         assert_eq!(matches("the Needle and needle", "needle"), [4..10, 15..21]);
-        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
     }
 }

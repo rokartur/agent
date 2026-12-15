@@ -26,6 +26,8 @@ fn main() {
         "session_listing",
         "read_text_file",
         "write_text_file",
+        "search_files",
+        "search_sessions",
         "review_prompt",
         "term_open",
         "term_write",

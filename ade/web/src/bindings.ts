@@ -300,6 +300,13 @@ export type Filed = {
 	archived: boolean,
 };
 
+/**  A line `git grep` found: its file, 1-based line number and text. A session search's `path` is the session id. */
+export type Found = {
+	path: string,
+	line: number,
+	text: string,
+};
+
 /**  A titled run of rows and what its heading does. */
 export type Group = Group_Serialize | Group_Deserialize;
 
@@ -525,6 +532,12 @@ export type Row_Serialize = {
 
 /**  The sidebar section a session was put in; Working is not stored, it follows the status. */
 export type Section = "active" | "pinned" | "settled" | "snoozed";
+
+/**  A session whose prompts or replies hold the searched words, with the first line that does. */
+export type SessionHit = {
+	id: string,
+	line: string,
+};
 
 /**  What a tab shows of a session: its title in the tab, its folder and branch in the pane's subtitle. */
 export type SessionInfo = SessionInfo_Serialize | SessionInfo_Deserialize;

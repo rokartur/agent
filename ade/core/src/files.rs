@@ -6,6 +6,35 @@ use std::path::Path;
 
 use crate::workspace;
 
+/// Past this many lines a content search stops listing.
+pub const FOUND_LIMIT: usize = 200;
+
+/// A line `git grep` found: its file, 1-based line number and text. A session search's `path` is the session id.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct Found {
+    pub path: String,
+    pub line: u32,
+    pub text: String,
+}
+
+/// The lines of the folder's tracked and untracked files that hold `query`, case aside, `FOUND_LIMIT` at most.
+pub fn grep(cwd: &Path, query: &str) -> Result<Vec<Found>, String> {
+    let output = workspace::git_raw(cwd, &["grep", "-n", "-z", "-I", "-i", "--untracked", "--fixed-strings", "--max-count=20", "-e", query.trim(), "--"])?;
+    // 1: nothing found.
+    if !output.status.success() && output.status.code() != Some(1) {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    let mut found = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines().take(FOUND_LIMIT) {
+        let mut fields = line.splitn(3, '\0');
+        let (Some(path), Some(number), Some(text)) = (fields.next(), fields.next(), fields.next()) else { continue };
+        let Ok(number) = number.parse() else { continue };
+        found.push(Found { path: path.to_string(), line: number, text: text.to_string() });
+    }
+    Ok(found)
+}
+
 /// Written into the folder once the watcher starts, to prove it delivers, and removed when its event comes.
 pub const CANARY: &str = ".ade-watch-canary";
 
@@ -104,4 +133,19 @@ fn walk(root: &Path) -> Result<Vec<String>, String> {
     }
     paths.sort();
     Ok(paths)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Found, grep};
+
+    #[test]
+    fn a_search_lists_each_line_with_its_file_and_number() {
+        let repo = crate::workspace::test_support::repo("m11-grep");
+        std::fs::write(repo.join("notes.txt"), "alpha\nthe Needle here\n").unwrap();
+        let found = grep(&repo, "needle").unwrap();
+        assert_eq!(found, [Found { path: "notes.txt".into(), line: 2, text: "the Needle here".into() }]);
+        assert_eq!(grep(&repo, "absent").unwrap(), []);
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+    }
 }

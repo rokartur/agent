@@ -14,6 +14,8 @@ export const COMMANDS = [
   { id: "ade::CommandPalette", title: "Command palette", key: "secondary-k" },
   { id: "ade::ShowShortcuts", title: "Keyboard shortcuts", key: "secondary-/" },
   { id: "ade::QuickOpen", title: "Open a file", key: "secondary-p" },
+  { id: "ade::SearchFiles", title: "Search the files", key: "secondary-shift-f" },
+  { id: "ade::SearchSessions", title: "Search the sessions", key: "secondary-shift-j" },
   { id: "ade::ToggleSidebar", title: "Toggle sidebar", key: "secondary-b" },
   { id: "ade::TogglePanel", title: "Toggle panel", key: "secondary-alt-b" },
   { id: "ade::NextTab", title: "Next tab", key: "secondary-shift-]" },
