@@ -345,7 +345,19 @@ fn mock_provider(replies: &[(u16, &str)]) -> (String, std::sync::mpsc::Receiver<
             }
             let mut request = vec![0; length];
             std::io::Read::read_exact(&mut reader, &mut request).unwrap();
-            let (status, body) = if request_line.contains("/v1/models") {
+            let (status, body) = if request_line.contains("/codex/models?") {
+                let models = if request_line.starts_with("GET /codex/models?client_version=0.177.4 ") {
+                    json!([
+                        {"slug": "gpt-6.3-astra", "context_window": 272000, "visibility": "list", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "max"}, {"effort": "ultra"}, {"effort": "persistent"}]},
+                        {"slug": "gpt-6.2-sol", "context_window": 500000, "visibility": "list", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "max"}]},
+                        {"slug": "gpt-6.2-astra", "context_window": 272000, "visibility": "list", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "max"}]},
+                        {"slug": "codex-auto-review", "context_window": 272000, "visibility": "hide"}
+                    ])
+                } else {
+                    json!([])
+                };
+                (200, json!({"models": models}).to_string())
+            } else if request_line.contains("/v1/models") {
                 (
                         200,
                         r#"{"data":[{"id":"claude-haiku-9","max_input_tokens":200000,"max_tokens":8192},{"id":"a/one:free","context_length":1000,"supported_parameters":["tools"]},{"id":"b/two:free","context_length":1000,"supported_parameters":["tools"]}]}"#.to_string(),
@@ -905,6 +917,34 @@ fn codex_client(home: &Path, replies: &[(u16, &str)], efforts: &[&str]) -> (Clie
     let efforts = efforts.iter().map(|e| e.to_string()).collect();
     *client.catalog.write().unwrap() = vec![Model { provider: "openai-codex".into(), id: "gpt".into(), efforts, ..Model::default() }].into();
     (client, requests)
+}
+
+#[test]
+fn the_chatgpt_catalog_lists_and_sends_the_latest_models() {
+    let home = std::env::temp_dir().join(format!("agent-latest-chatgpt-{}", std::process::id()));
+    let mut client = Client::new(&home).unwrap();
+    let (base, requests) = mock_provider(&[(200, RESPONSE_DONE)]);
+    (client.chatgpt_base, client.openrouter_base, client.ollama_base) = (base.clone(), base, "http://127.0.0.1:1/v1".into());
+    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: Some("account".into()) };
+    client.reload(vec![Account { provider: "openai-codex".into(), name: "pro".into(), secret: Secret::OAuth(tokens) }]);
+
+    let errors = client.load_catalog();
+    assert!(errors.is_empty(), "{errors:?}");
+    let catalog = client.catalog();
+    let listed: Vec<_> = catalog.iter().filter(|m| m.provider == "openai-codex").map(|m| (m.id.as_str(), m.context_window)).collect();
+    assert_eq!(listed, [("gpt-6.3-astra", 272000), ("gpt-6.2-sol", 500000), ("gpt-6.2-astra", 272000)]);
+
+    for (id, _) in listed {
+        assert!(client.load_cached_catalog(id));
+        let mut request = turn(&[user("ping")]);
+        request["model"] = json!(id);
+        request["output_config"]["effort"] = json!("max");
+        let reply = client.send(&request, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        assert_eq!((reply.provider.as_str(), reply.model.as_str()), ("openai-codex", id));
+        let body = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((&body["model"], &body["reasoning"]["effort"], &body["tools"][0]["name"]), (&json!(id), &json!("max"), &json!("Read")));
+    }
+    std::fs::remove_dir_all(&home).unwrap();
 }
 
 #[test]

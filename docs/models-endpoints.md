@@ -4,7 +4,7 @@ Question: can the built-in model list be replaced by asking each provider which 
 
 Answer: yes. Since 344267f the agent has no built-in list. At each start it asks every account for its models, and saves the result to `~/.agents/cache/models.json` so a one-shot run (`-p`) does not wait for the lists. See [What the agent does](#what-the-agent-does).
 
-Checked 2026-10 with live requests. Credentials came from `~/.agents/accounts.json` (Anthropic) and `~/.codex/auth.json` (Codex). They were never printed.
+Checked with live requests in October 2026, with the Codex list checked again on 2026-12-15. Credentials came from `~/.agents/accounts.json` (Anthropic) and `~/.codex/auth.json` (Codex). They were never printed.
 
 ## Anthropic: `GET https://api.anthropic.com/v1/models`
 
@@ -20,13 +20,13 @@ Checked 2026-10 with live requests. Credentials came from `~/.agents/accounts.js
 
 - This is the endpoint Codex CLI uses. It caches the response in `~/.codex/models_cache.json` with `fetched_at`, `etag` and `client_version`.
 - Auth is the agent's own `openai-codex` account: `authorization: Bearer <access>` and `chatgpt-account-id`. The answer is 200 with a weak `etag`.
-- `client_version` is required. Without it the answer is 400. With `0.1.0` the list is empty. With `0.160.0`, `0.200.0` and `9.0.0` the list is the same.
+- `client_version` is required. Without it the answer is 400. The server uses this version to control model availability. On 2026-12-15, `0.177.4` listed GPT-6.3 Astra and GPT-6.2 Sol/Astra, but `0.160.0` omitted them. The agent sends `0.177.4`, the current [Codex CLI release](https://github.com/openai/codex/releases/tag/rust-v0.177.4). This value needs an update when a newer model requires a newer client.
 - Fields per model: `slug, display_name, context_window, max_context_window, visibility, priority, supported_in_api, supported_reasoning_levels, input_modalities, ...`.
-- `context_window` is 272000. `max_context_window` is 872000.
-- `supported_reasoning_levels` lists each model's efforts, on 2026-12 `low` to `max` (`ultra` for `gpt-5.6-terra`), without `none`. A request sends the highest listed effort up to the thinking level, or the lowest one when none is that low, so thinking `off` sends `low`. A model with no list gets the level as asked, with `max` as `xhigh`.
-- `visibility` is `list` or `hide`. The live answer had 5 models and 3 of them listed: `gpt-6-luna`, `gpt-5.6-terra`, `gpt-5.6-luna`. `gpt-reserve` and `codex-auto-review` are hidden.
+- On 2026-12-15, `context_window` was 272000 for GPT-6.3 Astra and GPT-6.2 Astra, and 500000 for GPT-6.2 Sol. The agent uses `context_window`, not `max_context_window`.
+- `supported_reasoning_levels` lists each model's efforts. GPT-6.3 Astra lists `low` through `max`, plus `ultra` and `persistent`. The agent's thinking settings stop at `max`. Requests use the highest known effort that the model lists at or below the selected level, or its lowest known effort. Thus, thinking `off` sends `low` for these models. Without a known effort, the agent sends the selected level, with `max` as `xhigh`.
+- `visibility` is `list` or `hide`. On 2026-12-15, the visible models included `gpt-6.3-astra`, `gpt-6.2-sol` and `gpt-6.2-astra`. The agent omits hidden models.
 - No price. `priority` looks like picker order.
-- The list is authoritative. A one-word request to `/codex/responses` gives `response.completed` for `gpt-6-luna`. For `gpt-6-sol`, `gpt-5.5` and `gpt-5.3-codex-spark` it gives 400 `The '<model>' model is not supported when using Codex with a ChatGPT account.` The old built-in list had 6 Codex models that are not on the live list.
+- The list determines which models an account can use. Model availability depends on the plan, workspace and client version. A model missing from the list can return 400 `The '<model>' model is not supported when using Codex with a ChatGPT account.` The agent does not add model IDs from a fixed list.
 
 ## What the agent does
 

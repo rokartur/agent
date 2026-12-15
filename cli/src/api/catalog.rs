@@ -134,8 +134,8 @@ impl Client {
                 return fetch_models(http.get(format!("{}/models", self.xai_base)).header("authorization", format!("Bearer {}", tokens.access)), xai::parse_models);
             }
             (Secret::OAuth(tokens), "openai-codex") => http
-                // An old client_version gets an empty list, a missing one a 400.
-                .get(format!("{}/codex/models?client_version=0.160.0", self.chatgpt_base))
+                // Codex gates new models by client_version; 0.177.4 exposes GPT-6.3 Astra.
+                .get(format!("{}/codex/models?client_version=0.177.4", self.chatgpt_base))
                 .header("authorization", format!("Bearer {}", tokens.access))
                 .header("chatgpt-account-id", tokens.account_id.as_deref().unwrap_or_default()),
             (Secret::ApiKey(_), provider) => return Err(format!("{provider} accounts need /login, not an API key.")),
