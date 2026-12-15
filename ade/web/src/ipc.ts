@@ -85,6 +85,9 @@ export const agentsOnPath = () => invoke<AgentChoice[]>("agents_on_path");
 /** Runs session `id` on `command` from its next start; after a prompt the next one carries the history. */
 export const switchAgent = (id: string, command: string[]) => invoke("switch_agent", { id, command });
 
+/** An image attachment of the store as a data URL; null for any other file. */
+export const attachmentPreview = (path: string) => invoke<string | null>("attachment_preview", { path });
+
 /** The files of session `id`'s folder, for the composer's `@` menu. */
 export const sessionFiles = (id: string) => invoke<string[]>("session_files", { id });
 

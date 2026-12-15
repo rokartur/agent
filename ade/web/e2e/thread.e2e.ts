@@ -372,6 +372,12 @@ test("a file added to the composer goes with the prompt, kept in the store", asy
   const [path] = prompt.attachments!;
   expect(path).toContain(join(home, ".agents", "app", "blobs"));
   expect(readFileSync(path, "utf8")).toBe("# notes");
+
+  // An image in the prompt shows as its thumbnail in the prompt's row.
+  await thread.locator('input[type="file"]').setInputFiles({ name: "dot.png", mimeType: "image/png", buffer: PNG });
+  await composer.fill("and this");
+  await composer.press("Enter");
+  await expect(thread.getByRole("img", { name: "dot.png" })).toHaveAttribute("src", /^data:image\/png;base64,/);
   await app.quit();
 });
 
@@ -430,6 +436,12 @@ test("the agent picker moves a prompted session to another agent, whose next pro
   await expect.poll(() => readIndex(home).findLast((record) => record.id === "t")?.handoff ?? false).toBe(false);
   await app.quit();
 });
+
+/** A 1 by 1 transparent PNG. */
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "base64",
+);
 
 /** The built app as a fake ACP agent: 3 chunks per prompt, and a prompt of "hold" held until cancelled. */
 const fakeAgent = () => [process.env.ADE_APP!, "--fake-agent"];

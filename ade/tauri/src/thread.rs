@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use ade_core::document::{is_document, local_file};
 use ade_core::event::{self, Event, Record};
 use ade_core::store::{self, Store};
+use base64::Engine as _;
 use serde::Serialize;
 use tauri::State;
 
@@ -62,6 +63,20 @@ pub async fn session_files(store: State<'_, Mutex<Store>>, id: String) -> Result
     // shortcut: a folder outside a git repository lists no files; the walk the gpui ADE does comes with #508.
     let listed = ade_core::workspace::git(Path::new(&cwd), &["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).unwrap_or_default();
     Ok(listed.split('\0').filter(|path| !path.is_empty()).map(String::from).collect())
+}
+
+/// An image attachment as a data URL, for its preview in a prompt's row; None for any other file.
+#[tauri::command]
+pub async fn attachment_preview(store: State<'_, Mutex<Store>>, path: String) -> Result<Option<String>, String> {
+    let blobs = store.lock().unwrap().blobs();
+    // Only the store's own attachments: a stored prompt must not read any file the page names.
+    let path = Path::new(&path).canonicalize().map_err(|error| error.to_string())?;
+    if !path.starts_with(blobs.canonicalize().map_err(|error| error.to_string())?) {
+        return Ok(None);
+    }
+    let Some(mime) = ade_core::prompt::image_mime(&path.to_string_lossy()) else { return Ok(None) };
+    let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+    Ok(Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))))
 }
 
 #[tauri::command]

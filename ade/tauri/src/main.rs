@@ -201,6 +201,7 @@ fn main() {
             thread::rewind_session,
             thread::save_draft,
             thread::session_files,
+            thread::attachment_preview,
             thread::open_link
         ])
         .setup(move |app| {

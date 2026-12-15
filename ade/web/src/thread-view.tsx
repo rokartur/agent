@@ -1,6 +1,7 @@
 import { completeMarkdown, Markdown } from "@rokartur/ui/markdown";
 import { useSmoothText } from "@rokartur/ui/streaming";
 import { TextShimmer } from "@rokartur/ui/text-shimmer";
+import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
 import {
@@ -16,7 +17,7 @@ import {
 } from "react";
 import type { IconName } from "../icons";
 import { Icon, IconButton } from "./icon";
-import type { Tokens } from "./ipc";
+import { attachmentPreview, type Tokens } from "./ipc";
 import {
   diffLines,
   findMatches,
@@ -594,12 +595,24 @@ function UserRow({
             <MentionChip key={`${mention.kind}:${mention.value}`} mention={mention} />
           ))}
           {attachments.map((path) => (
-            <Chip key={path} icon="file" label={path.split(/[\\/]/).pop()!} />
+            <Attachment key={path} path={path} />
           ))}
         </div>
       )}
     </div>
   );
+}
+
+/** An image attachment as a thumbnail, any other file as a chip with its name. */
+function Attachment({ path }: { path: string }) {
+  const preview = useQuery({
+    queryKey: ["preview", path],
+    queryFn: () => attachmentPreview(path),
+    staleTime: Infinity,
+  });
+  const name = path.split(/[\\/]/).pop()!;
+  if (preview.data) return <img src={preview.data} alt={name} className="size-16 rounded-lg object-cover" />;
+  return <Chip icon="file" label={name} />;
 }
 
 function MentionChip({ mention }: { mention: Mention }) {

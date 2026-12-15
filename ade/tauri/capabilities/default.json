@@ -50,6 +50,7 @@
     "allow-rewind-session",
     "allow-save-draft",
     "allow-session-files",
+    "allow-attachment-preview",
     "allow-open-link"
   ]
 }
