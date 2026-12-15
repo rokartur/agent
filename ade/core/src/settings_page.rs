@@ -1,7 +1,7 @@
 //! The settings page as both ADE apps generate it from `Settings`: a page per group of keys, each key's field kind and
 //! choices read from the serialized defaults, and where its value comes from across the layers.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::store::Settings;
 
@@ -126,4 +126,18 @@ pub fn parse(typed: &str, default: &Value) -> Option<Value> {
         Value::Object(_) => Some(Value::Object(items.filter_map(|item| item.split_once('=')).map(|(key, value)| (key.trim().to_string(), Value::String(value.trim().to_string()))).collect())),
         _ => Some(Value::String(typed.to_string())),
     }
+}
+
+/// ACP's `McpServer` for `name` and what was typed for it: an http server for a URL, else a command line split on
+/// whitespace.
+pub fn mcp_server(name: &str, target: &str) -> Result<Value, String> {
+    if name.is_empty() || target.is_empty() {
+        return Err("An MCP server needs a name and a command or URL.".into());
+    }
+    if target.starts_with("http://") || target.starts_with("https://") {
+        return Ok(json!({"type": "http", "name": name, "url": target, "headers": []}));
+    }
+    let mut words = target.split_whitespace();
+    let command = words.next().expect("target is not empty");
+    Ok(json!({"name": name, "command": command, "args": words.collect::<Vec<_>>(), "env": []}))
 }

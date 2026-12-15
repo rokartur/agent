@@ -21,6 +21,8 @@ pub struct SessionInfo {
     /// `cwd` with the home folder as `~`.
     pub folder: String,
     pub branch: Option<String>,
+    /// The agent's command line; empty for the default agent.
+    pub command: Vec<String>,
 }
 
 /// The saved layout made fit to show, or the default one.
@@ -78,7 +80,7 @@ pub async fn sessions(app: AppHandle) -> Vec<SessionInfo> {
             Some(rest) if !home.is_empty() => format!("~{rest}"),
             _ => meta.cwd.clone(),
         };
-        sessions.push(SessionInfo { id: meta.id.clone(), title: meta.title.clone(), project: meta.project().to_string(), cwd: meta.cwd, folder, branch });
+        sessions.push(SessionInfo { id: meta.id.clone(), title: meta.title.clone(), project: meta.project().to_string(), cwd: meta.cwd, folder, branch, command: meta.command.clone() });
     }
     sessions
 }

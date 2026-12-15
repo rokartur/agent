@@ -2,6 +2,38 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, seedIndex, test } from "./app";
 
+const fakeAgent = () => [process.env.ADE_APP!, "--fake-agent"];
+
+test("an MCP server added on its page lands in settings.json, and Triage starts a session on ADE's log", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: fakeAgent() }]);
+  const app = await launch(home);
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+  await app.page.keyboard.press("ControlOrMeta+Comma");
+  const page = app.page.getByRole("region", { name: "Settings" });
+  await page.getByRole("tab", { name: "This device" }).click();
+  await page.getByRole("button", { name: "MCP servers", exact: true }).click();
+  await page.getByLabel("Name").fill("files");
+  await page.getByLabel("Command and arguments, or an http URL").fill("npx server-files /tmp");
+  await page.getByRole("button", { name: "Add server" }).click();
+  await expect(page.getByRole("listitem", { name: "files" })).toContainText("npx server-files /tmp");
+  const settings = () => JSON.parse(readFileSync(join(home, ".agents", "app", "settings.json"), "utf8"));
+  expect(settings().mcp_servers).toEqual([{ name: "files", command: "npx", args: ["server-files", "/tmp"], env: [] }]);
+  await page.getByRole("listitem", { name: "files" }).getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByRole("listitem", { name: "files" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Diagnostics", exact: true }).click();
+  await page.getByRole("button", { name: "Triage" }).click();
+  await expect(page).toHaveCount(0);
+  await expect(app.page.getByTitle("Rename")).toHaveText("Triage ADE");
+  await expect(app.page.getByTestId("chat").locator('[data-row="user"]').first()).toContainText(
+    "Read the end of the log",
+  );
+  await app.quit();
+});
+
 test("a key set at project scope is marked as overriding settings.json, which keeps its value", async ({ launch }) => {
   const home = newHome();
   const repo = join(home, "repo");

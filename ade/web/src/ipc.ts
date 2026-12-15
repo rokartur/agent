@@ -51,6 +51,7 @@ export type {
   Section,
   SessionRecord,
   SettingField,
+  SettingsView,
   Status,
   Tab,
   Tokens,
@@ -207,6 +208,15 @@ export const setSetting = (project: string | null, path: string[], value: unknow
 /** Sets a text key from what was typed: a comma list or `KEY=value` pairs when its default is one. */
 export const setSettingText = (project: string | null, path: string[], typed: string) =>
   invoke("set_setting_text", { project, path, typed });
+
+/** Adds an MCP server, or replaces the one of the same name: an http URL or a command line. */
+export const addMcpServer = (project: string | null, name: string, target: string) =>
+  invoke("add_mcp_server", { project, name, target });
+
+export const removeMcpServer = (project: string | null, at: number) => invoke("remove_mcp_server", { project, at });
+
+/** A scratch session on `command`'s agent, titled "Triage ADE", and the prompt that asks it to read ADE's log. */
+export const startTriage = (command: string[]) => invoke<{ id: string; prompt: string }>("start_triage", { command });
 
 /** `keybindings.json`: a command id to its key, or to null for no key. */
 export const keybindings = () => invoke<Record<string, string | null>>("keybindings");

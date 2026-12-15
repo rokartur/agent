@@ -17,7 +17,7 @@ use crate::keys;
 use crate::store::{Layers, Settings, Store};
 use crate::ui::projects::name_of;
 use crate::ui::{self, TEXT, Variant};
-use ade_core::settings_page::{Key, Layer, choices, label, marker, parse, schema, set, text};
+use ade_core::settings_page::{Key, Layer, choices, label, marker, mcp_server, parse, schema, set, text};
 
 pub enum SettingsEvent {
     /// A setting was written.
@@ -552,20 +552,6 @@ impl SettingsPage {
         }
         self.write(&["mcp_servers".to_string()], if servers.is_empty() { None } else { Some(Value::Array(servers)) }, cx);
     }
-}
-
-/// ACP's \`McpServer\` for \`name\` and what was typed for it: an http server for a URL, else a command line split on
-/// whitespace.
-fn mcp_server(name: &str, target: &str) -> Result<Value, String> {
-    if name.is_empty() || target.is_empty() {
-        return Err("An MCP server needs a name and a command or URL.".into());
-    }
-    if target.starts_with("http://") || target.starts_with("https://") {
-        return Ok(json!({"type": "http", "name": name, "url": target, "headers": []}));
-    }
-    let mut words = target.split_whitespace();
-    let command = words.next().expect("target is not empty");
-    Ok(json!({"name": name, "command": command, "args": words.collect::<Vec<_>>(), "env": []}))
 }
 
 impl Render for SettingsPage {

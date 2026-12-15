@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use ade_core::settings_page::{Key, Layer, marker, parse, schema, set, text};
+use ade_core::settings_page::{Key, Layer, choices, marker, mcp_server, parse, schema, set, text};
 use ade_core::store::{Layers, Settings, Store};
 use serde::Serialize;
 use serde_json::Value;
@@ -12,7 +12,11 @@ use tauri::State;
 
 #[derive(Debug, Serialize, specta::Type)]
 pub struct SettingsView {
+    /// The generated pages, then Environment, and Appearance at device scope.
     pub pages: Vec<SettingsGroup>,
+    /// The MCP servers every session gets, as the scope sees them.
+    pub mcp_servers: Vec<McpEntry>,
+    pub diagnostics: Diagnostics,
     /// Where a change goes, in words.
     pub notice: String,
 }
@@ -20,7 +24,33 @@ pub struct SettingsView {
 #[derive(Debug, Serialize, specta::Type)]
 pub struct SettingsGroup {
     pub title: String,
+    pub note: Option<String>,
     pub fields: Vec<SettingField>,
+}
+
+#[derive(Debug, Serialize, specta::Type)]
+pub struct McpEntry {
+    pub name: String,
+    /// Its http URL, or its command line.
+    pub target: String,
+}
+
+#[derive(Debug, Serialize, specta::Type)]
+pub struct Diagnostics {
+    /// The app's version, OS and architecture.
+    pub version: String,
+    /// The mode cap `policy.json` sets, in words.
+    pub policy: String,
+    pub log: String,
+    /// The log's last lines.
+    pub tail: String,
+}
+
+/// A triage session made and the prompt that starts it.
+#[derive(Debug, Serialize, specta::Type)]
+pub struct Triage {
+    pub id: String,
+    pub prompt: String,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -58,12 +88,29 @@ pub fn settings_view(store: State<Mutex<Store>>, project: Option<String>) -> Set
     let store = store.lock().unwrap();
     let defaults = serde_json::to_value(Settings::default()).expect("Settings serialize");
     let layers = layers(&store, project.as_deref(), &defaults);
-    let pages = schema(&defaults).into_iter().map(|(title, keys)| SettingsGroup { title, fields: keys.iter().map(|key| field(&store, key, &layers)).collect() }).collect();
+    let group = |title: String, note: Option<&str>, keys: &[Key]| SettingsGroup { title, note: note.map(str::to_string), fields: keys.iter().map(|key| field(&store, key, &layers)).collect() };
+    let mut pages: Vec<SettingsGroup> = schema(&defaults).into_iter().map(|(title, keys)| group(title, None, &keys)).collect();
+    let env = Key { path: vec!["env".to_string()], default: serde_json::json!({}), choices: Vec::new() };
+    pages.push(group("Environment".to_string(), Some(ENV_NOTE), &[env]));
+    // The window reads its appearance from settings.json, so the page shows only at device scope.
+    if project.is_none() {
+        let path = vec!["appearance".to_string()];
+        let appearance = Key { choices: choices(&path, &defaults), path, default: serde_json::json!("system") };
+        pages.push(group("Appearance".to_string(), None, &[appearance]));
+    }
+    let mcp_servers = mcp_servers_of(&layers).iter().map(entry).collect();
+    let max_mode = &store.policy.max_mode;
+    let diagnostics = Diagnostics {
+        version: format!("{} on {} {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH),
+        policy: if max_mode.is_empty() { "No mode limit".to_string() } else { format!("Sessions run in {max_mode} at most") },
+        log: ade_core::log::log_path(&store.root).display().to_string(),
+        tail: ade_core::log::tail(&ade_core::log::log_path(&store.root), 40),
+    };
     let notice = match project.as_deref() {
         Some(project) => format!("Saved for {} only. These win over settings.json and the repo's agent.json.", name_of(project)),
         None => "Saved in settings.json on this device. A project's own settings win over these.".to_string(),
     };
-    SettingsView { pages, notice }
+    SettingsView { pages, mcp_servers, diagnostics, notice }
 }
 
 /// Sets the key at `path` in `project`'s override, or in `settings.json` when None; null goes back to the layers under.
@@ -80,6 +127,65 @@ pub fn set_setting_text(store: State<Mutex<Store>>, project: Option<String>, pat
     let key = schema(&defaults).into_iter().flat_map(|(_, keys)| keys).find(|key| key.path == path).ok_or_else(|| format!("No setting {}", path.join(".")))?;
     let path: Vec<&str> = path.iter().map(String::as_str).collect();
     store.lock().unwrap().set_key(project.as_deref(), &path, parse(&typed, &key.default))
+}
+
+/// Adds an MCP server, or replaces the one of the same name: an http server for a URL, else a command line.
+#[tauri::command]
+pub fn add_mcp_server(store: State<Mutex<Store>>, project: Option<String>, name: String, target: String) -> Result<(), String> {
+    let server = mcp_server(name.trim(), target.trim())?;
+    let mut store = store.lock().unwrap();
+    let defaults = serde_json::to_value(Settings::default()).expect("Settings serialize");
+    let mut servers = mcp_servers_of(&layers(&store, project.as_deref(), &defaults));
+    servers.retain(|known| known["name"] != server["name"]);
+    servers.push(server);
+    store.set_key(project.as_deref(), &["mcp_servers"], Some(Value::Array(servers)))
+}
+
+/// Removes the MCP server at `at` in the list the scope sees.
+#[tauri::command]
+pub fn remove_mcp_server(store: State<Mutex<Store>>, project: Option<String>, at: usize) -> Result<(), String> {
+    let mut store = store.lock().unwrap();
+    let defaults = serde_json::to_value(Settings::default()).expect("Settings serialize");
+    let mut servers = mcp_servers_of(&layers(&store, project.as_deref(), &defaults));
+    if at < servers.len() {
+        servers.remove(at);
+    }
+    store.set_key(project.as_deref(), &["mcp_servers"], if servers.is_empty() { None } else { Some(Value::Array(servers)) })
+}
+
+/// A scratch session on `command`'s agent, in a folder of its own, that the page then asks to read ADE's log.
+#[tauri::command]
+pub fn start_triage(store: State<Mutex<Store>>, command: Vec<String>) -> Result<Triage, String> {
+    let mut store = store.lock().unwrap();
+    let id = crate::ipc::new_id();
+    let scratch = ade_core::workspace::scratch_root(&store.root);
+    let cwd = scratch.join(&id);
+    std::fs::create_dir_all(&cwd).map_err(|error| format!("Cannot make {}: {error}", cwd.display()))?;
+    let meta = ade_core::store::SessionMeta {
+        id: id.clone(),
+        cwd: cwd.to_string_lossy().into_owned(),
+        project: scratch.to_string_lossy().into_owned(),
+        title: "Triage ADE".to_string(),
+        command,
+        updated: ade_core::store::now_ms(),
+        ..ade_core::store::SessionMeta::default()
+    };
+    store.save_session(meta)?;
+    Ok(Triage { prompt: ade_core::log::triage_prompt(&ade_core::log::log_path(&store.root)), id })
+}
+
+const ENV_NOTE: &str = "KEY=value pairs, comma separated. A value keychain:<service> is read from the login Keychain and op://vault/item/field from 1Password when the agent starts; neither is written to the session log.";
+
+fn mcp_servers_of(layers: &[Layer]) -> Vec<Value> {
+    layers.iter().find_map(|(_, layer)| set(layer, "/mcp_servers")).and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+fn entry(server: &Value) -> McpEntry {
+    let target = server["url"].as_str().map(str::to_string).unwrap_or_else(|| {
+        let args = server["args"].as_array().into_iter().flatten().map(text);
+        std::iter::once(text(&server["command"])).chain(args).collect::<Vec<_>>().join(" ")
+    });
+    McpEntry { name: text(&server["name"]), target }
 }
 
 /// The lookup's layers as the gpui ADE's page reads them; the first is the scope the page writes to.

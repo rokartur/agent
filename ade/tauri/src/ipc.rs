@@ -146,7 +146,7 @@ pub fn switch_agent(app: AppHandle, id: String, command: Vec<String>) -> Result<
     Ok(())
 }
 
-fn new_id() -> String {
+pub fn new_id() -> String {
     static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     // The count keeps two sessions made in one millisecond apart.
     let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -524,6 +524,7 @@ mod tests {
                 .register::<ade_core::files::Found>()
                 .register::<crate::files::SessionHit>()
                 .register::<crate::settings::SettingsView>()
+                .register::<crate::settings::Triage>()
                 .register::<crate::review::ReviewComment>(),
         );
         // The `_Serialize` shapes are what Rust sends; serde defaults make the `_Deserialize` ones looser.

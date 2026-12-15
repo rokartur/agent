@@ -210,7 +210,12 @@ export function WorkspacePage() {
       {settingsShown && (
         // Over the panes rather than in their place: the tabs' content, a terminal's program included, stays alive.
         <div className="fixed inset-x-0 top-10 bottom-0 z-20 flex bg-background">
-          <SettingsPage project={chat?.project} close={() => setSettingsShown(false)} />
+          <SettingsPage
+            project={chat?.project}
+            agent={chat?.command ?? []}
+            close={() => setSettingsShown(false)}
+            openSession={setCurrent}
+          />
         </div>
       )}
       {holding !== null && <QuitOverlay started={holding} />}

@@ -107,6 +107,16 @@ export type ConfigOption_Serialize = {
 	via_mode: boolean,
 };
 
+export type Diagnostics = {
+	/**  The app's version, OS and architecture. */
+	version: string,
+	/**  The mode cap `policy.json` sets, in words. */
+	policy: string,
+	log: string,
+	/**  The log's last lines. */
+	tail: string,
+};
+
 export type Dock = {
 	node: Node,
 	/**  Pixels: the width of a side dock, the height of the bottom one. */
@@ -430,6 +440,12 @@ export type Listing_Serialize = {
 	notices: Notice[],
 };
 
+export type McpEntry = {
+	name: string,
+	/**  Its http URL, or its command line. */
+	target: string,
+};
+
 export type Node = 
 /**
  *  Children side by side (`row`) or stacked (`column`); `sizes` are their shares, in any unit. Integers: a float
@@ -557,6 +573,8 @@ export type SessionInfo_Deserialize = {
 	/**  `cwd` with the home folder as `~`. */
 	folder: string,
 	branch?: string | null,
+	/**  The agent's command line; empty for the default agent. */
+	command: string[],
 };
 
 /**  What a tab shows of a session: its title in the tab, its folder and branch in the pane's subtitle. */
@@ -568,6 +586,8 @@ export type SessionInfo_Serialize = {
 	/**  `cwd` with the home folder as `~`. */
 	folder: string,
 	branch: string | null,
+	/**  The agent's command line; empty for the default agent. */
+	command: string[],
 };
 
 /**  One line of a session log. */
@@ -605,13 +625,38 @@ export type SettingField = {
 	locked: boolean,
 };
 
-export type SettingsGroup = {
+export type SettingsGroup = SettingsGroup_Serialize | SettingsGroup_Deserialize;
+
+export type SettingsGroup_Deserialize = {
 	title: string,
+	note?: string | null,
 	fields: SettingField[],
 };
 
-export type SettingsView = {
-	pages: SettingsGroup[],
+export type SettingsGroup_Serialize = {
+	title: string,
+	note: string | null,
+	fields: SettingField[],
+};
+
+export type SettingsView = SettingsView_Serialize | SettingsView_Deserialize;
+
+export type SettingsView_Deserialize = {
+	/**  The generated pages, then Environment, and Appearance at device scope. */
+	pages: SettingsGroup_Deserialize[],
+	/**  The MCP servers every session gets, as the scope sees them. */
+	mcp_servers: McpEntry[],
+	diagnostics: Diagnostics,
+	/**  Where a change goes, in words. */
+	notice: string,
+};
+
+export type SettingsView_Serialize = {
+	/**  The generated pages, then Environment, and Appearance at device scope. */
+	pages: SettingsGroup_Serialize[],
+	/**  The MCP servers every session gets, as the scope sees them. */
+	mcp_servers: McpEntry[],
+	diagnostics: Diagnostics,
 	/**  Where a change goes, in words. */
 	notice: string,
 };
@@ -676,6 +721,12 @@ export type Transcript_Serialize = {
 	enter_sends: boolean,
 	/**  The command line of the session's agent, `agent acp` when it stores none. */
 	command: string[],
+};
+
+/**  A triage session made and the prompt that starts it. */
+export type Triage = {
+	id: string,
+	prompt: string,
 };
 
 export type Update = Update_Serialize | Update_Deserialize;

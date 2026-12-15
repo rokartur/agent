@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, expect, test as base, type Page } from "@playwright/test";
 
-const PORT = 9333;
-// Past the worker's app on 9333 and the bench's on 9334.
-let nextPort = 9335;
+// ADE_E2E_PORT moves every port, so two worktrees' suites can run side by side on one machine.
+const PORT = Number(process.env.ADE_E2E_PORT ?? 9333);
+// Past the worker's app on PORT and the bench's on PORT + 1.
+let nextPort = PORT + 2;
 // Every fake agent session streams this many chunks.
 export const FAKE_CHUNKS = 200;
 
