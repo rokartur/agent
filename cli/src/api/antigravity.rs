@@ -66,6 +66,7 @@ fn parse_models(created: &Value) -> Vec<Model> {
             accounts: Vec::new(),
             price: None,
             async_tools: false,
+            efforts: Vec::new(),
         })
     };
     options.iter().filter_map(model).collect()

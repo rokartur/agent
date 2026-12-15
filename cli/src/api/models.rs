@@ -13,7 +13,8 @@ pub struct Preset {
 }
 
 /// OpenAI-compatible providers `custom_providers` can name without a `base_url`; URLs and variables as jcode and pi use them.
-pub const PRESETS: [Preset; 40] = [
+pub const PRESETS: [Preset; 41] = [
+    Preset { name: "openai", base_url: "https://api.openai.com/v1", api_key_env: "OPENAI_API_KEY" },
     Preset { name: "groq", base_url: "https://api.groq.com/openai/v1", api_key_env: "GROQ_API_KEY" },
     Preset { name: "cerebras", base_url: "https://api.cerebras.ai/v1", api_key_env: "CEREBRAS_API_KEY" },
     Preset { name: "mistral", base_url: "https://api.mistral.ai/v1", api_key_env: "MISTRAL_API_KEY" },
@@ -75,6 +76,8 @@ pub struct Model {
     pub price: Option<Price>,
     /// Anthropic's `capabilities.async_tools.supported`: a call can answer `status: "running"` and send its result later.
     pub async_tools: bool,
+    /// Codex's `supported_reasoning_levels`; empty where the list gives none.
+    pub efforts: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -117,7 +120,7 @@ pub fn parse_anthropic(body: &Value) -> Vec<Model> {
         let (Some(id), Some(context_window), Some(max_tokens)) = (m["id"].as_str(), m["max_input_tokens"].as_u64(), m["max_tokens"].as_u64()) else { continue };
         let name = m["display_name"].as_str().unwrap_or(id);
         let async_tools = m["capabilities"]["async_tools"]["supported"] == true;
-        models.push(Model { provider: "anthropic".into(), id: id.into(), name: name.into(), context_window, max_tokens, accounts: Vec::new(), price: None, async_tools });
+        models.push(Model { provider: "anthropic".into(), id: id.into(), name: name.into(), context_window, max_tokens, accounts: Vec::new(), price: None, async_tools, efforts: Vec::new() });
     }
     models
 }
@@ -142,7 +145,17 @@ pub fn parse_pool_openai(body: &Value) -> Vec<Model> {
             Some("grok") if !super::xai::NOT_CHAT.iter().any(|prefix| id.starts_with(prefix)) => (listed.unwrap_or(super::xai::CONTEXT_WINDOW), super::xai::MAX_TOKENS),
             _ => continue,
         };
-        models.push(Model { provider: pool.into(), id: format!("{pool}/{id}"), name: id.into(), context_window, max_tokens, accounts: Vec::new(), price: None, async_tools: false });
+        models.push(Model {
+            provider: pool.into(),
+            id: format!("{pool}/{id}"),
+            name: id.into(),
+            context_window,
+            max_tokens,
+            accounts: Vec::new(),
+            price: None,
+            async_tools: false,
+            efforts: Vec::new(),
+        });
     }
     models
 }
@@ -161,7 +174,18 @@ pub fn parse_codex(body: &Value) -> Vec<Model> {
             continue;
         }
         let name = m["display_name"].as_str().unwrap_or(id);
-        models.push(Model { provider: "openai-codex".into(), id: id.into(), name: name.into(), context_window, max_tokens: CODEX_MAX_TOKENS, accounts: Vec::new(), price: None, async_tools: false });
+        let efforts = m["supported_reasoning_levels"].as_array().into_iter().flatten().filter_map(|level| Some(level["effort"].as_str()?.to_string())).collect();
+        models.push(Model {
+            provider: "openai-codex".into(),
+            id: id.into(),
+            name: name.into(),
+            context_window,
+            max_tokens: CODEX_MAX_TOKENS,
+            accounts: Vec::new(),
+            price: None,
+            async_tools: false,
+            efforts,
+        });
     }
     models
 }
@@ -185,6 +209,7 @@ pub fn parse_openrouter(body: &Value) -> Vec<Model> {
             accounts: Vec::new(),
             price: openrouter_price(&m["pricing"]),
             async_tools: false,
+            efforts: Vec::new(),
         });
     }
     models
@@ -205,6 +230,7 @@ pub fn parse_openai(provider: &str, body: &Value) -> Vec<Model> {
             accounts: Vec::new(),
             price: None,
             async_tools: false,
+            efforts: Vec::new(),
         });
     }
     models
@@ -248,7 +274,7 @@ pub fn free_routers(catalog: &[Model]) -> Vec<Model> {
     for (id, name) in FREE_ROUTERS {
         let route = free_route(catalog, id);
         let (Some(context_window), Some(max_tokens)) = (route.iter().map(|m| m.context_window).min(), route.iter().map(|m| m.max_tokens).min()) else { continue };
-        routers.push(Model { provider: "openrouter".into(), id: id.into(), name: name.into(), context_window, max_tokens, accounts: Vec::new(), price: None, async_tools: false });
+        routers.push(Model { provider: "openrouter".into(), id: id.into(), name: name.into(), context_window, max_tokens, accounts: Vec::new(), price: None, async_tools: false, efforts: Vec::new() });
     }
     routers
 }
@@ -278,7 +304,7 @@ pub fn to_cache(catalog: &[Model]) -> String {
         .iter()
         .map(|m| {
             let price = m.price.as_ref().map(|p| json!({"base": rates(&p.base), "long_prompt": p.long_prompt.iter().map(|(from, r)| json!([from, rates(r)])).collect::<Vec<_>>()}));
-            json!({"provider": m.provider, "id": m.id, "name": m.name, "context_window": m.context_window, "max_tokens": m.max_tokens, "accounts": m.accounts, "price": price, "async_tools": m.async_tools})
+            json!({"provider": m.provider, "id": m.id, "name": m.name, "context_window": m.context_window, "max_tokens": m.max_tokens, "accounts": m.accounts, "price": price, "async_tools": m.async_tools, "efforts": m.efforts})
         })
         .collect();
     Value::Array(models).to_string()
@@ -302,6 +328,7 @@ pub fn from_cache(text: &str) -> Option<Vec<Model>> {
             accounts: m["accounts"].as_array()?.iter().map(|a| a.as_str().map(String::from)).collect::<Option<_>>()?,
             price,
             async_tools: m["async_tools"] == true,
+            efforts: m["efforts"].as_array().into_iter().flatten().filter_map(|e| Some(e.as_str()?.to_string())).collect(),
         });
     }
     Some(catalog)
@@ -336,18 +363,19 @@ mod tests {
     use super::*;
 
     fn model(provider: &str, id: &str) -> Model {
-        Model { provider: provider.into(), id: id.into(), name: id.into(), context_window: 1, max_tokens: 1, accounts: Vec::new(), price: None, async_tools: false }
+        Model { provider: provider.into(), id: id.into(), name: id.into(), context_window: 1, max_tokens: 1, accounts: Vec::new(), price: None, async_tools: false, efforts: Vec::new() }
     }
 
     #[test]
     fn the_cached_catalog_reads_back_as_it_was_saved() {
         let rates = Rates { input: 1e-7, output: 5e-7, cache_read: 1e-8, cache_write: 1.25e-7 };
         let priced = Model { accounts: vec!["work".into()], price: Some(Price { base: rates, long_prompt: vec![(100_000, rates)] }), ..model("openrouter", "a/b") };
-        let catalog = vec![priced, model("anthropic", "claude-haiku-5-5")];
+        let codex = Model { efforts: vec!["low".into(), "max".into()], ..model("openai-codex", "gpt-6-luna") };
+        let catalog = vec![priced, codex];
         let back = from_cache(&to_cache(&catalog)).unwrap();
         assert_eq!(back.len(), 2);
         assert_eq!((back[0].id.as_str(), back[0].accounts.as_slice(), back[0].price.as_ref()), ("a/b", &["work".to_string()][..], catalog[0].price.as_ref()));
-        assert!(back[1].price.is_none());
+        assert_eq!((back[1].price.as_ref(), &back[1].efforts), (None, &catalog[1].efforts));
         assert!(from_cache("{\"not\": \"a list\"}").is_none());
     }
 
@@ -427,10 +455,10 @@ mod tests {
     #[test]
     fn codex_list_skips_hidden_models() {
         let body = json!({"models": [
-            {"slug": "gpt-6-luna", "display_name": "GPT-6-Luna", "context_window": 272000, "visibility": "list"},
+            {"slug": "gpt-6-luna", "display_name": "GPT-6-Luna", "context_window": 272000, "visibility": "list", "supported_reasoning_levels": [{"effort": "low", "description": "Fast"}, {"effort": "max"}]},
             {"slug": "codex-auto-review", "context_window": 272000, "visibility": "hide"},
         ]});
-        let ids: Vec<String> = parse_codex(&body).into_iter().map(|m| m.id).collect();
-        assert_eq!(ids, ["gpt-6-luna"]);
+        let listed: Vec<(String, Vec<String>)> = parse_codex(&body).into_iter().map(|m| (m.id, m.efforts)).collect();
+        assert_eq!(listed, [("gpt-6-luna".to_string(), vec!["low".to_string(), "max".to_string()])]);
     }
 }

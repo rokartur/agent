@@ -50,8 +50,15 @@ impl Client {
         }
         for (provider, list) in custom_providers.iter().zip(custom_listed) {
             match list {
-                Ok(models) => {
-                    // A provider named like an OpenRouter vendor (deepseek) lists the same ids; the direct one wins.
+                Ok(mut models) => {
+                    // A provider named like an OpenRouter vendor (deepseek, openai) lists the same ids; the direct one wins,
+                    // with the twin's sizes where its list gave none (OpenAI's `GET /models` lists no sizes).
+                    for model in &mut models {
+                        let Some(twin) = catalog.iter().find(|known| known.id == model.id) else { continue };
+                        if model.context_window == models::DEFAULT_CONTEXT_WINDOW && model.max_tokens == models::DEFAULT_MAX_TOKENS {
+                            (model.context_window, model.max_tokens) = (twin.context_window, twin.max_tokens);
+                        }
+                    }
                     catalog.retain(|known| !models.iter().any(|model| model.id == known.id));
                     catalog.extend(models);
                 }
@@ -144,8 +151,8 @@ fn custom_models(provider: &CustomProvider) -> Result<Vec<Model>, String> {
     if provider.models.is_empty() {
         let key = custom_key(&provider.api_key_env)?;
         let request = match provider.api {
-            CustomApi::OpenAi if key.is_empty() => models_agent().get(format!("{}/models", provider.base_url)),
-            CustomApi::OpenAi => models_agent().get(format!("{}/models", provider.base_url)).header("authorization", format!("Bearer {key}")),
+            CustomApi::OpenAi | CustomApi::Responses if key.is_empty() => models_agent().get(format!("{}/models", provider.base_url)),
+            CustomApi::OpenAi | CustomApi::Responses => models_agent().get(format!("{}/models", provider.base_url)).header("authorization", format!("Bearer {key}")),
             CustomApi::Anthropic => models_agent().get(format!("{}/v1/models", provider.base_url)).header("anthropic-version", "2023-06-01").header("x-api-key", &key),
         };
         return fetch_models(request, |body| models::parse_openai(&provider.name, body));
@@ -159,6 +166,7 @@ fn custom_models(provider: &CustomProvider) -> Result<Vec<Model>, String> {
         accounts: Vec::new(),
         price: None,
         async_tools: false,
+        efforts: Vec::new(),
     });
     Ok(listed.collect())
 }

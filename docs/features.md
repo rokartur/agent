@@ -65,7 +65,7 @@ Any OpenAI- or Anthropic-compatible server works, local ones included:
 "custom_providers": [{"name": "ollama"}, {"name": "groq"}]
 ```
 
-Their models show in `/model` as `<name>/<model id>`. A local Ollama at `127.0.0.1:11434` needs no entry: its pulled models show as `ollama/<model>` while it runs. For an unknown server, set `base_url` and, if it needs a key, `api_key_env`. For an Anthropic Messages endpoint, add `"api": "anthropic"`.
+Their models show in `/model` as `<name>/<model id>`. A local Ollama at `127.0.0.1:11434` needs no entry: its pulled models show as `ollama/<model>` while it runs. For an unknown server, set `base_url` and, if it needs a key, `api_key_env`. For an Anthropic Messages endpoint, add `"api": "anthropic"`; for an OpenAI Responses one, `"api": "responses"`. `{"name": "openai"}` uses an OpenAI API key from `OPENAI_API_KEY`.
 
 <details>
 <summary>Known names fill in the URL and the key variable</summary>

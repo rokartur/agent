@@ -884,6 +884,123 @@ fn a_grok_model_that_rejects_the_effort_retries_once_without_it() {
     assert!(notices.iter().any(|n| n.contains("Retrying without a reasoning effort")), "{notices:?}");
 }
 
+const RESPONSE_DONE: &str = "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"usage\":{}}}\n\n";
+
+/// A ChatGPT turn whose reasoning the history keeps.
+fn reasoned_history() -> Vec<Value> {
+    let reasoning = r#"openai-reasoning:{"type":"reasoning","summary":[],"encrypted_content":"gAAA"}"#;
+    vec![
+        json!({"role": "user", "content": "go"}),
+        json!({"role": "assistant", "content": [{"type": "thinking", "thinking": "", "signature": reasoning}, {"type": "text", "text": "ok"}]}),
+        json!({"role": "user", "content": "next"}),
+    ]
+}
+
+fn codex_client(home: &Path, replies: &[(u16, &str)], efforts: &[&str]) -> (Client, std::sync::mpsc::Receiver<Value>) {
+    let mut client = Client::new(home).unwrap();
+    let (base, requests) = mock_provider(replies);
+    client.chatgpt_base = base;
+    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None };
+    client.reload(vec![Account { provider: "openai-codex".into(), name: "pro".into(), secret: Secret::OAuth(tokens) }]);
+    let efforts = efforts.iter().map(|e| e.to_string()).collect();
+    *client.catalog.write().unwrap() = vec![Model { provider: "openai-codex".into(), id: "gpt".into(), efforts, ..Model::default() }].into();
+    (client, requests)
+}
+
+#[test]
+fn a_codex_request_replays_reasoning_at_an_effort_the_model_lists() {
+    let home = std::env::temp_dir().join(format!("agent-codex-effort-{}", std::process::id()));
+    let (client, requests) = codex_client(&home, &[(200, RESPONSE_DONE)], &["low", "high"]);
+    let mut request = plain_request("gpt", "Be brief.", "ping", 10);
+    request["messages"] = json!(reasoned_history());
+    request["output_config"] = json!({"effort": "xhigh"});
+
+    let sent = client.send(&request, &AtomicBool::new(false), &mut |_| {});
+    std::fs::remove_dir_all(&home).ok();
+
+    assert_eq!(sent.err(), None);
+    let body = requests.recv().unwrap();
+    assert_eq!(body["reasoning"]["effort"], "high");
+    assert_eq!(body["input"][1], json!({"type": "reasoning", "summary": [], "encrypted_content": "gAAA"}));
+}
+
+#[test]
+fn reasoning_that_does_not_decrypt_retries_once_without_it() {
+    let home = std::env::temp_dir().join(format!("agent-codex-encrypted-{}", std::process::id()));
+    let rejected = r#"{"error":{"message":"The encrypted content for item rs_1 could not be verified.","code":"invalid_encrypted_content"}}"#;
+    let (client, requests) = codex_client(&home, &[(400, rejected), (200, RESPONSE_DONE)], &[]);
+    let mut request = plain_request("gpt", "Be brief.", "ping", 10);
+    request["messages"] = json!(reasoned_history());
+
+    let mut notices = Vec::new();
+    let sent = client.send(&request, &AtomicBool::new(false), &mut |delta| {
+        if let Delta::Notice(text) = delta {
+            notices.push(text.to_string());
+        }
+    });
+    std::fs::remove_dir_all(&home).ok();
+
+    assert_eq!(sent.err(), None);
+    let reasoning_items = |body: Value| body["input"].as_array().unwrap().iter().filter(|item| item["type"] == "reasoning").count();
+    assert_eq!(reasoning_items(requests.recv().unwrap()), 1);
+    assert_eq!(reasoning_items(requests.recv_timeout(Duration::from_secs(5)).unwrap()), 0);
+    assert!(notices.iter().any(|n| n.contains("Retrying without earlier reasoning")), "{notices:?}");
+}
+
+#[test]
+fn a_messages_request_leaves_out_chatgpt_reasoning() {
+    let home = std::env::temp_dir().join(format!("agent-messages-reasoning-{}", std::process::id()));
+    let mut client = Client::new(&home).unwrap();
+    let (base, requests) = mock_provider(&[(200, PONG)]);
+    client.anthropic_base = base;
+    client.reload(vec![Account { provider: "anthropic".into(), name: "work".into(), secret: Secret::ApiKey("sk".into()) }]);
+    *client.catalog.write().unwrap() = vec![Model { provider: "anthropic".into(), id: "claude".into(), ..Model::default() }].into();
+    let mut request = plain_request("claude", "Be brief.", "ping", 10);
+    request["messages"] = json!(reasoned_history());
+
+    let sent = client.send(&request, &AtomicBool::new(false), &mut |_| {});
+    std::fs::remove_dir_all(&home).ok();
+
+    assert_eq!(sent.err(), None);
+    assert_eq!(requests.recv().unwrap()["messages"][1]["content"], json!([{"type": "text", "text": "ok"}]));
+}
+
+#[test]
+fn a_responses_provider_gets_a_responses_request_with_its_key() {
+    let home = std::env::temp_dir().join(format!("agent-custom-responses-{}", std::process::id()));
+    let client = Client::new(&home).unwrap();
+    let (base, requests) = mock_provider(&[(200, RESPONSE_DONE)]);
+    let openai = CustomProvider { name: "openai".into(), base_url: base, api_key_env: String::new(), api: CustomApi::Responses, models: Vec::new() };
+    *client.catalog.write().unwrap() = vec![Model { provider: "openai".into(), id: "openai/gpt-x".into(), ..Model::default() }].into();
+    client.state.lock().unwrap().custom_providers = vec![openai];
+
+    let reply = client.send(&plain_request("openai/gpt-x", "Be brief.", "ping", 10), &AtomicBool::new(false), &mut |_| {});
+    std::fs::remove_dir_all(&home).ok();
+
+    assert_eq!(reply.unwrap().provider, "openai");
+    let sent = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!((&sent["model"], &sent["instructions"], &sent["include"]), (&json!("gpt-x"), &json!("Be brief."), &json!(["reasoning.encrypted_content"])));
+}
+
+#[test]
+fn a_custom_model_without_sizes_takes_its_openrouter_twins() {
+    let home = std::env::temp_dir().join(format!("agent-custom-twin-{}", std::process::id()));
+    let mut client = Client::new(&home).unwrap();
+    let (base, _requests) = mock_provider(&[]);
+    (client.openrouter_base, client.ollama_base) = (base, "http://127.0.0.1:1/v1".into());
+    let model = |id: &str| crate::settings::CustomModel { id: id.into(), context_window: models::DEFAULT_CONTEXT_WINDOW, max_tokens: models::DEFAULT_MAX_TOKENS };
+    let direct = CustomProvider { name: "a".into(), base_url: "http://127.0.0.1:1".into(), api_key_env: String::new(), api: CustomApi::Responses, models: vec![model("one:free"), model("solo")] };
+    client.state.lock().unwrap().custom_providers = vec![direct];
+
+    let errors = client.load_catalog();
+    std::fs::remove_dir_all(&home).ok();
+
+    assert!(errors.is_empty(), "{errors:?}");
+    let sizes = |id: &str| client.catalog().iter().find(|m| m.id == id).map(|m| (m.provider.clone(), m.context_window));
+    assert_eq!(sizes("a/one:free"), Some(("a".into(), 1000)));
+    assert_eq!(sizes("a/solo"), Some(("a".into(), models::DEFAULT_CONTEXT_WINDOW)));
+}
+
 /// An SSE reply `id` that ends its turn, which a thread keeps.
 fn ended_turn(id: &str) -> String {
     let events =

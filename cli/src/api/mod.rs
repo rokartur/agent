@@ -343,8 +343,18 @@ impl Client {
             // Which plans and models take a Codex tier changes often, so a rejected one retries once at standard speed.
             let pool_id = request["model"].as_str().unwrap_or_default().strip_prefix("usagefleet/");
             let (codex, grok) = (pool_id.is_some_and(|id| !id.starts_with("claude") && !id.starts_with("grok")), pool_id.is_some_and(|id| id.starts_with("grok")));
-            if (account.provider == "openai-codex" || codex) && error.message.contains("service_tier") && request.as_object_mut().expect("a request is an object").remove("speed").is_some() {
+            let responses = self.custom_provider(&account.provider).is_some_and(|custom| custom.api == CustomApi::Responses);
+            if (account.provider == "openai-codex" || codex || responses)
+                && error.message.contains("service_tier")
+                && request.as_object_mut().expect("a request is an object").remove("speed").is_some()
+            {
                 on_delta(Delta::Notice(&format!("{} Retrying at standard speed.", error.message)));
+                continue;
+            }
+            // Reasoning another account or model encrypted may not decrypt here (400 invalid_encrypted_content).
+            // shortcut: the history keeps it, so each later request on this account fails once more; drop it there if that shows.
+            if error.message.contains("encrypted") && drop_blocks(&mut request, codex::is_reasoning) {
+                on_delta(Delta::Notice(&format!("{} Retrying without earlier reasoning.", error.message)));
                 continue;
             }
             // Only some Grok models take a reasoning effort, and xAI's list does not say which.
@@ -649,7 +659,7 @@ impl Client {
             cleared_here = request::clear_tool_uses(request);
             &cleared_here
         };
-        let (call, body, parser) = match (account.provider.as_str(), &account.secret) {
+        let (call, mut body, parser) = match (account.provider.as_str(), &account.secret) {
             (_, Secret::ApiKey(key)) if let Some(custom) = &custom => {
                 let id = request["model"].as_str().unwrap_or_default();
                 let id = id.split_once('/').map_or(id, |(_, id)| id);
@@ -662,6 +672,12 @@ impl Client {
                         body.as_object_mut().expect("a request is an object").remove(field);
                     }
                     (call, body, Parser::Messages)
+                } else if custom.api == CustomApi::Responses {
+                    let mut body = codex::request(request, &self.cache_key, &[]);
+                    body["model"] = json!(id);
+                    let call = self.http.post(format!("{}/responses", custom.base_url)).header("accept", "text/event-stream");
+                    let call = if key.is_empty() { call } else { call.header("authorization", format!("Bearer {key}")) };
+                    (call, body, Parser::Codex)
                 } else {
                     let call = self.http.post(format!("{}/chat/completions", custom.base_url)).header("accept", "text/event-stream");
                     let call = if key.is_empty() { call } else { call.header("authorization", format!("Bearer {key}")) };
@@ -671,7 +687,7 @@ impl Client {
             (accounts::POOL, Secret::Pool { url, token }) if !models::pool_claude(request["model"].as_str().unwrap_or_default()) => {
                 let id = request["model"].as_str().unwrap_or_default();
                 let id = id.strip_prefix("usagefleet/").unwrap_or(id);
-                let mut body = if id.starts_with("grok") { xai::request(request, &self.cache_key) } else { codex::request(request, &self.cache_key) };
+                let mut body = if id.starts_with("grok") { xai::request(request, &self.cache_key) } else { codex::request(request, &self.cache_key, &[]) };
                 body["model"] = json!(id);
                 let call = self.http.post(format!("{url}/api/v1/pool/v1/responses")).header("x-api-key", token).header("accept", "text/event-stream").header("x-session-id", &self.cache_key);
                 (call, body, Parser::Codex)
@@ -766,7 +782,9 @@ impl Client {
                     .header("originator", "pi")
                     .header("accept", "text/event-stream")
                     .header("session-id", &self.cache_key);
-                (call, codex::request(request, &self.cache_key), Parser::Codex)
+                let catalog = self.catalog();
+                let listed = catalog.iter().find(|m| m.provider == "openai-codex" && m.id == request["model"]);
+                (call, codex::request(request, &self.cache_key, listed.map_or(&[], |m| &m.efforts)), Parser::Codex)
             }
             (xai::PROVIDER, Secret::OAuth(tokens)) => {
                 let call = self
@@ -780,6 +798,10 @@ impl Client {
             (provider, Secret::ApiKey(_) | Secret::Pool { .. }) => return Err(ApiError::fatal(format!("{provider} accounts need /login, not an API key."))),
             (provider, Secret::OAuth(_)) => return Err(ApiError::fatal(format!("{provider} accounts need an API key, not /login."))),
         };
+        if parser == Parser::Messages {
+            // Reasoning a ChatGPT turn encrypted is OpenAI's to read; Messages servers reject its signature.
+            drop_blocks(&mut body, codex::is_reasoning);
+        }
         // Other Messages servers and the headroom proxy may not read a compressed body.
         let gzip = account.provider == "anthropic" && custom.is_none() && headroom.is_none() && self.anthropic_base == ANTHROPIC_API;
         let hint = headroom.map(|url| format!(" Is `headroom proxy` running on {url}?")).unwrap_or_default();
@@ -1110,12 +1132,21 @@ fn gzipped(bytes: &[u8]) -> Vec<u8> {
 /// The request without Google's signed thoughts, which other providers reject or cannot use.
 fn drop_google_thoughts(request: &Value) -> Value {
     let mut request = request.clone();
+    drop_blocks(&mut request, is_google_thought);
+    request
+}
+
+/// Removes the history's blocks that `drop` picks; true when it removed any.
+fn drop_blocks(request: &mut Value, drop: fn(&Value) -> bool) -> bool {
+    let mut dropped = false;
     for message in request["messages"].as_array_mut().into_iter().flatten() {
         if let Some(content) = message["content"].as_array_mut() {
-            content.retain(|block| !is_google_thought(block));
+            let before = content.len();
+            content.retain(|block| !drop(block));
+            dropped |= content.len() < before;
         }
     }
-    request
+    dropped
 }
 
 /// A thought signed by a Google login this agent no longer has; sessions saved before its removal still hold them, and

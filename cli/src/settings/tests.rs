@@ -94,7 +94,7 @@ fn a_broken_file_is_an_error_and_unknown_levels_load_as_defaults() {
 #[test]
 fn old_fast_flag_loads_as_fast_speed_and_a_preset_name_fills_its_endpoint() {
     let settings = from_json(
-        &json!({"fast": true, "custom_providers": [{"name": "ollama"}, {"name": "anthropic", "base_url": "http://x"}, {"name": "nourl"}, {"name": "proxy", "base_url": "https://proxy.example/anthropic/", "api": "anthropic"}]}),
+        &json!({"fast": true, "custom_providers": [{"name": "ollama"}, {"name": "anthropic", "base_url": "http://x"}, {"name": "nourl"}, {"name": "proxy", "base_url": "https://proxy.example/anthropic/", "api": "anthropic"}, {"name": "openai"}, {"name": "lab", "base_url": "http://lab", "api": "responses"}]}),
     );
     assert_eq!(settings.speed, "fast");
     assert_eq!(
@@ -102,6 +102,8 @@ fn old_fast_flag_loads_as_fast_speed_and_a_preset_name_fills_its_endpoint() {
         [
             CustomProvider { name: "ollama".into(), base_url: "http://127.0.0.1:11434/v1".into(), api_key_env: String::new(), api: CustomApi::OpenAi, models: Vec::new() },
             CustomProvider { name: "proxy".into(), base_url: "https://proxy.example/anthropic".into(), api_key_env: String::new(), api: CustomApi::Anthropic, models: Vec::new() },
+            CustomProvider { name: "openai".into(), base_url: "https://api.openai.com/v1".into(), api_key_env: "OPENAI_API_KEY".into(), api: CustomApi::Responses, models: Vec::new() },
+            CustomProvider { name: "lab".into(), base_url: "http://lab".into(), api_key_env: String::new(), api: CustomApi::Responses, models: Vec::new() },
         ]
     );
     assert_eq!(from_json(&json!({"fast": true, "speed": "ultrafast"})).speed, "ultrafast");

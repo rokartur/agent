@@ -4,9 +4,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::api::{ApiError, Delta, Reply, Usage};
 
+/// A thinking block whose signature starts with this holds a Responses reasoning item, encrypted content included.
+const REASONING: &str = "openai-reasoning:";
+
+/// Responses efforts, lowest first; `none` is the agent's "off".
+const EFFORTS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
 /// Turns an Anthropic Messages request into a Codex Responses body, like pi-ai's openai-codex-responses.
-/// shortcut: reasoning items are not kept in history, so they are never replayed; keep them if answers lose the thread.
-pub fn request(anthropic: &Value, cache_key: &str) -> Value {
+/// `efforts` is the model's `supported_reasoning_levels`, empty when unknown.
+pub fn request(anthropic: &Value, cache_key: &str, efforts: &[String]) -> Value {
     let system: Vec<&str> = anthropic["system"].as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect();
     let mut input = Vec::new();
     for (index, message) in anthropic["messages"].as_array().into_iter().flatten().enumerate() {
@@ -19,6 +25,7 @@ pub fn request(anthropic: &Value, cache_key: &str) -> Value {
                         "content": [{"type": "output_text", "text": block["text"], "annotations": []}],
                     })),
                     Some("tool_use") => input.push(json!({"type": "function_call", "call_id": block["id"], "name": block["name"], "arguments": block["input"].to_string()})),
+                    Some("thinking") if let Some(item) = reasoning_item(block) => input.push(item),
                     _ => {}
                 }
             }
@@ -44,11 +51,7 @@ pub fn request(anthropic: &Value, cache_key: &str) -> Value {
         // Codex CLI sends strict false too; without it every Read call filled each optional field (`paths: []`, `pages: ""`).
         .map(|tool| json!({"type": "function", "name": tool["name"], "description": tool["description"], "parameters": tool["input_schema"], "strict": false}))
         .collect();
-    let effort = match anthropic["output_config"]["effort"].as_str() {
-        None => "none",
-        Some("max") => "xhigh",
-        Some(effort) => effort,
-    };
+    let effort = effort(anthropic["output_config"]["effort"].as_str().unwrap_or("none"), efforts);
     let reasoning = if effort == "none" { json!({"effort": "none"}) } else { json!({"effort": effort, "summary": "auto"}) };
     let mut body = json!({
         "model": anthropic["model"],
@@ -61,6 +64,8 @@ pub fn request(anthropic: &Value, cache_key: &str) -> Value {
         "tool_choice": "auto",
         "parallel_tool_calls": true,
         "reasoning": reasoning,
+        // With store false, the encrypted reasoning is the only way the next request sees this one's.
+        "include": ["reasoning.encrypted_content"],
     });
     if !tools.is_empty() {
         body["tools"] = json!(tools);
@@ -71,6 +76,27 @@ pub fn request(anthropic: &Value, cache_key: &str) -> Value {
         _ => {}
     }
     body
+}
+
+/// The highest effort the model lists up to `asked`, else its lowest; `asked` with `max` as `xhigh` when the list is unknown.
+fn effort<'a>(asked: &'a str, listed: &'a [String]) -> &'a str {
+    let rank = |effort: &str| EFFORTS.iter().position(|e| *e == effort);
+    let known: Vec<(usize, &str)> = listed.iter().filter_map(|e| Some((rank(e)?, e.as_str()))).collect();
+    if known.is_empty() {
+        return if asked == "max" { "xhigh" } else { asked };
+    }
+    let Some(wanted) = rank(asked) else { return asked };
+    let below = known.iter().filter(|(rank, _)| *rank <= wanted).max();
+    below.or(known.iter().min()).expect("known is not empty").1
+}
+
+/// The reasoning item a Codex turn stored in a thinking block; None for a thinking block of another provider.
+fn reasoning_item(block: &Value) -> Option<Value> {
+    serde_json::from_str(block["signature"].as_str()?.strip_prefix(REASONING)?).ok()
+}
+
+pub fn is_reasoning(block: &Value) -> bool {
+    block["type"] == "thinking" && block["signature"].as_str().is_some_and(|s| s.starts_with(REASONING))
 }
 
 /// Plain text unless the result carries an image, which Responses takes as an `input_image` part, like pi-ai.
@@ -157,6 +183,10 @@ pub fn parse_stream(reader: &mut dyn BufRead, abort: &AtomicBool, on_delta: &mut
                     let input = super::parse_tool_input(item["call_id"].as_str().unwrap_or_default(), if raw.is_empty() { "{}" } else { raw }, &mut bad_tool_inputs);
                     slots[index] = Some(json!({"type": "tool_use", "id": item["call_id"], "name": item["name"], "input": input}));
                 }
+                Some("reasoning") if item["encrypted_content"].is_string() => {
+                    let summary: Vec<&str> = item["summary"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()).collect();
+                    slots[index] = Some(json!({"type": "thinking", "thinking": summary.join("\n\n"), "signature": format!("{REASONING}{item}")}));
+                }
                 Some("message") => {
                     let parts = item["content"].as_array().into_iter().flatten();
                     let text: String = parts.filter_map(|p| p["text"].as_str().or(p["refusal"].as_str())).collect();
@@ -216,7 +246,7 @@ mod tests {
             ],
             "output_config": {"effort": "max"},
         });
-        let body = request(&anthropic, "key");
+        let body = request(&anthropic, "key", &[]);
         assert_eq!(body["instructions"], "Be brief.");
         assert_eq!(body["reasoning"], json!({"effort": "xhigh", "summary": "auto"}));
         assert_eq!(body["tools"], json!([{"type": "function", "name": "bash", "description": "Run", "parameters": {"type": "object"}, "strict": false}]));
@@ -230,12 +260,44 @@ mod tests {
                 {"role": "user", "content": [{"type": "input_text", "text": "[summary]"}]},
             ])
         );
-        assert_eq!(request(&json!({"model": "m", "messages": []}), "k")["reasoning"], json!({"effort": "none"}));
+        assert_eq!(request(&json!({"model": "m", "messages": []}), "k", &[])["reasoning"], json!({"effort": "none"}));
+    }
+
+    #[test]
+    fn the_effort_is_the_highest_the_model_lists_up_to_the_asked_one() {
+        let listed: Vec<String> = ["low", "medium", "high", "xhigh", "max", "ultra"].map(String::from).into();
+        let sent = |asked: Option<&str>, listed: &[String]| {
+            let anthropic = json!({"model": "m", "messages": [], "output_config": {"effort": asked}});
+            request(&anthropic, "k", listed)["reasoning"]["effort"].clone()
+        };
+        assert_eq!(sent(Some("max"), &listed), "max");
+        assert_eq!(sent(None, &listed), "low");
+        assert_eq!(sent(Some("xhigh"), &listed[..3]), "high");
+        assert_eq!(sent(Some("max"), &[]), "xhigh");
+        assert_eq!(sent(None, &[]), "none");
+    }
+
+    #[test]
+    fn reasoning_comes_back_in_the_next_request() {
+        let item = r#"{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"plan"}],"encrypted_content":"gAAA"}"#;
+        let events = [
+            format!(r#"{{"type":"response.output_item.done","output_index":0,"item":{item}}}"#),
+            r#"{"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","call_id":"call_1","name":"bash","arguments":"{}"}}"#.into(),
+            r#"{"type":"response.completed","response":{"usage":{}}}"#.into(),
+        ];
+        let body: String = events.iter().map(|e| format!("data: {e}\n\n")).collect();
+        let reply = parse_stream(&mut body.as_bytes(), &AtomicBool::new(false), &mut |_| {}).ok().unwrap();
+        let thinking = &reply.message["content"][0];
+        assert_eq!((&thinking["thinking"], is_reasoning(thinking)), (&json!("plan"), true));
+        let next = request(&json!({"model": "m", "messages": [reply.message]}), "k", &[]);
+        assert_eq!(next["input"][0], serde_json::from_str::<Value>(item).unwrap());
+        assert_eq!(next["input"][1]["type"], "function_call");
+        assert_eq!(next["include"], json!(["reasoning.encrypted_content"]));
     }
 
     #[test]
     fn speed_becomes_the_service_tier() {
-        let tier = |speed: Value| request(&json!({"model": "m", "messages": [], "speed": speed}), "k")["service_tier"].clone();
+        let tier = |speed: Value| request(&json!({"model": "m", "messages": [], "speed": speed}), "k", &[])["service_tier"].clone();
         assert_eq!(tier(json!("fast")), "priority");
         assert_eq!(tier(json!("ultrafast")), "ultrafast");
         assert_eq!(tier(Value::Null), Value::Null);

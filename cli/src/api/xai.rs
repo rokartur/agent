@@ -49,13 +49,14 @@ fn tokens(data: Value, previous: &str) -> Result<Tokens, String> {
 }
 
 /// The Codex Responses body without its OpenAI-only fields: xAI rejects a reasoning summary, and takes the cache key
-/// as the `x-grok-conv-id` header.
+/// as the `x-grok-conv-id` header. Reasoning a ChatGPT turn encrypted is OpenAI's to read.
 pub fn request(anthropic: &Value, cache_key: &str) -> Value {
-    let mut body = super::codex::request(anthropic, cache_key);
+    let mut body = super::codex::request(anthropic, cache_key, &[]);
+    body["input"].as_array_mut().expect("input is an array").retain(|item| item["type"] != "reasoning");
     let id = body["model"].as_str().unwrap_or_default();
     body["model"] = json!(id.strip_prefix("xai-grok/").unwrap_or(id));
     let fields = body.as_object_mut().expect("a request is an object");
-    for field in ["text", "service_tier", "prompt_cache_key", "reasoning"] {
+    for field in ["text", "service_tier", "prompt_cache_key", "reasoning", "include"] {
         fields.remove(field);
     }
     // Grok reasons on its own; the effort dial goes only to models that take it, see the retry in `send`.
@@ -87,6 +88,7 @@ pub fn parse_models(body: &Value) -> Vec<Model> {
             accounts: Vec::new(),
             price: None,
             async_tools: false,
+            efforts: Vec::new(),
         });
     }
     models
@@ -134,9 +136,11 @@ mod tests {
         assert_eq!(body["model"], "grok-4.6");
         assert_eq!(body["instructions"], "Be brief.");
         assert_eq!(body["input"], json!([{"role": "user", "content": [{"type": "input_text", "text": "hi"}]}]));
-        for field in ["reasoning", "text", "service_tier", "prompt_cache_key"] {
+        for field in ["reasoning", "text", "service_tier", "prompt_cache_key", "include"] {
             assert!(body.get(field).is_none(), "{field} in {body}");
         }
+        let chatgpt_turn = json!({"role": "assistant", "content": [{"type": "thinking", "thinking": "", "signature": r#"openai-reasoning:{"type":"reasoning"}"#}]});
+        assert_eq!(request(&json!({"model": "m", "messages": [chatgpt_turn]}), "k")["input"], json!([]));
         let effort = |effort: &str| request(&json!({"model": "m", "messages": [], "output_config": {"effort": effort}}), "k")["reasoning"].clone();
         assert_eq!(effort("low"), json!({"effort": "low"}));
         assert_eq!(effort("max"), json!({"effort": "high"}));

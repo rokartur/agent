@@ -163,11 +163,13 @@ pub struct CustomProvider {
     pub models: Vec<CustomModel>,
 }
 
-/// The wire format: Chat Completions at `{base_url}/chat/completions`, or Anthropic Messages at `{base_url}/v1/messages`.
+/// The wire format: Chat Completions at `{base_url}/chat/completions`, Anthropic Messages at `{base_url}/v1/messages`,
+/// or OpenAI Responses at `{base_url}/responses`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum CustomApi {
     OpenAi,
     Anthropic,
+    Responses,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -609,7 +611,13 @@ fn custom_providers(own: &Value) -> Vec<CustomProvider> {
         let preset = models::PRESETS.iter().find(|preset| preset.name == name);
         let Some(base_url) = entry["base_url"].as_str().or(preset.map(|p| p.base_url)).filter(|url| !url.is_empty()) else { continue };
         let api_key_env = entry["api_key_env"].as_str().or(preset.map(|p| p.api_key_env)).unwrap_or_default();
-        let api = if entry["api"] == "anthropic" { CustomApi::Anthropic } else { CustomApi::OpenAi };
+        let api = match entry["api"].as_str() {
+            Some("anthropic") => CustomApi::Anthropic,
+            Some("responses") => CustomApi::Responses,
+            // OpenAI's own API: Responses carries reasoning across tool calls, Chat Completions does not.
+            None if name == "openai" => CustomApi::Responses,
+            _ => CustomApi::OpenAi,
+        };
         let mut listed = Vec::new();
         for model in entry["models"].as_array().into_iter().flatten() {
             let Some(id) = model["id"].as_str() else { continue };
@@ -733,7 +741,11 @@ fn to_json(settings: &Settings) -> Value {
             "name": p.name,
             "base_url": p.base_url,
             "api_key_env": p.api_key_env,
-            "api": if p.api == CustomApi::Anthropic { "anthropic" } else { "openai" },
+            "api": match p.api {
+                CustomApi::OpenAi => "openai",
+                CustomApi::Anthropic => "anthropic",
+                CustomApi::Responses => "responses",
+            },
             "models": p.models.iter().map(|m| json!({"id": m.id, "context_window": m.context_window, "max_tokens": m.max_tokens})).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "lsp": settings.lsp.iter().map(|(language, server)| (language.clone(), json!({"command": server.command, "extensions": server.extensions, "roots": server.roots}))).collect::<serde_json::Map<_, _>>(),
