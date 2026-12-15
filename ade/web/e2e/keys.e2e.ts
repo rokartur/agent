@@ -159,6 +159,10 @@ test("the command palette runs a command, and the jump palette opens a session",
   await expect(bottom).toHaveAttribute("aria-pressed", was === "true" ? "false" : "true");
   await app.page.keyboard.press("ControlOrMeta+j");
   await app.page.keyboard.type("Alpha");
+  // Each session with its status, as the sidebar shows it.
+  await expect(app.page.getByRole("option", { name: /Alpha/ })).toContainText(
+    /(Needs you|Failed|Done|Working|Waiting|Starting|Idle|Asleep) · /,
+  );
   await app.page.keyboard.press("Enter");
   await expect(chat).toHaveAttribute("data-thread", "a");
   await app.quit();

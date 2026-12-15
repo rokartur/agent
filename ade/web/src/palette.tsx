@@ -8,7 +8,8 @@ import {
 } from "@rokartur/ui/command-palette";
 import { Dialog, DialogPopup, DialogTitle } from "@rokartur/ui/dialog";
 import { useEffect, useRef, useState } from "react";
-import { searchFiles, searchSessions, type SessionInfo } from "./ipc";
+import { searchFiles, searchSessions, type SessionInfo, type Status } from "./ipc";
+import { STATUS_LABELS } from "./sidebar";
 import { COMMANDS, label, type CommandId, type Stroke } from "./keys";
 
 export type PaletteKind = "commands" | "sessions" | "files" | "search" | "found";
@@ -37,6 +38,7 @@ export function Palette({
   run,
   sessions,
   openSession,
+  statuses,
   chat,
   files,
   openFile,
@@ -47,6 +49,8 @@ export function Palette({
   run: (id: CommandId) => void;
   sessions: SessionInfo[];
   openSession: (id: string) => void;
+  /** Each session's status as the sidebar shows it; typing a status filters by it. */
+  statuses: Map<string, Status>;
   /** The chat's session, whose folder quick open and the file search read. */
   chat: string | undefined;
   /** The chat session's files, `/`-separated. */
@@ -66,7 +70,11 @@ export function Palette({
     const key = keys.get(command.id);
     return { id: command.id, label: command.title, shortcut: key ? label(key) : undefined };
   });
-  const jumps = sessions.map((session) => ({ id: session.id, label: session.title, description: session.folder }));
+  const jumps = sessions.map((session) => {
+    const status = statuses.get(session.id);
+    const description = status ? `${STATUS_LABELS[status]} · ${session.folder}` : session.folder;
+    return { id: session.id, label: session.title, description };
+  });
   const paths = files.map((path) => {
     const cut = path.lastIndexOf("/");
     return { id: path, label: path.slice(cut + 1), description: cut < 0 ? undefined : path.slice(0, cut) };

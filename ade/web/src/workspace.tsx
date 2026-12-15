@@ -13,9 +13,11 @@ import {
   saveLayout,
   sessionListing,
   sessions,
+  sidebar,
   startSession,
   working,
   type SessionInfo,
+  type Status,
   type Tab,
 } from "./ipc";
 import {
@@ -46,6 +48,8 @@ import { closeTerminalsBut } from "./terminal-view";
 /** How long cmd-q is held to quit while a turn runs, as in the gpui ADE. */
 const QUIT_HOLD_MS = 1200;
 const SAVE_DELAY_MS = 300;
+/** The sidebar's listing the jump palette reads each session's status from: every session, none folded. */
+const JUMP_VIEW = { by_project: false, folded: [], query: "" };
 const mac = navigator.userAgent.includes("Mac");
 
 export function WorkspacePage() {
@@ -78,6 +82,13 @@ export function WorkspacePage() {
   useEffect(() => {
     if (workspace) recent.current = touchRecent(recent.current, workspace);
   }, [workspace]);
+  const listed = useQuery({
+    queryKey: ["sidebar", JUMP_VIEW],
+    queryFn: () => sidebar(JUMP_VIEW),
+    enabled: palette === "sessions",
+  });
+  const statuses = new Map<string, Status>();
+  for (const group of listed.data?.groups ?? []) for (const row of group.rows) statuses.set(row.id, row.status);
   const holding = useQuitHold(keys.get("ade::Quit") ?? null);
   const chat = list.data?.find((session) => session.id === current) ?? list.data?.[0];
   const listing = useQuery({
@@ -201,6 +212,7 @@ export function WorkspacePage() {
         run={run}
         sessions={list.data ?? []}
         openSession={setCurrent}
+        statuses={statuses}
         chat={chat?.id}
         files={listing.data?.paths ?? []}
         openFile={(path) => {

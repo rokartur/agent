@@ -532,7 +532,7 @@ function Glyph({ status }: { status: Status }) {
   );
 }
 
-const STATUS_LABELS: Record<Status, string> = {
+export const STATUS_LABELS: Record<Status, string> = {
   needs_you: "Needs you",
   failed: "Failed",
   done: "Done",
