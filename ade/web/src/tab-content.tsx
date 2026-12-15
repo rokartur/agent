@@ -115,8 +115,14 @@ function SessionThread({ id, openSession }: { id: string; openSession?: (id: str
     await rewindSession(id, nth);
     await client.invalidateQueries({ queryKey: ["records", id] });
   };
+  const request = current.working ? openRequest(current.thread.rows) : undefined;
+  const said = useAnnouncement(request ? "needs_you" : current.working ? "working" : "idle");
   return (
     <div className="flex h-full flex-col">
+      {/* Read by VoiceOver, NVDA and Orca as the turn's status changes, without moving focus. */}
+      <p role="status" className="sr-only">
+        {said}
+      </p>
       <div className="min-h-0 flex-1">
         <ThreadView
           rows={current.thread.rows}
@@ -137,11 +143,28 @@ function SessionThread({ id, openSession }: { id: string; openSession?: (id: str
           onAgentSwitched={() => client.invalidateQueries({ queryKey: ["records", id] })}
           usage={current.thread.usage}
           cost={current.thread.cost}
-          request={current.working ? openRequest(current.thread.rows) : undefined}
+          request={request}
         />
       )}
     </div>
   );
+}
+
+type TurnStatus = "working" | "needs_you" | "idle";
+
+/** What a screen reader says when the shown session's status turns from `before` to `after`, as the gpui ADE does. */
+export function announcement(before: TurnStatus, after: TurnStatus) {
+  if (after === before) return null;
+  if (after === "working") return "Agent working";
+  if (after === "needs_you") return "Agent needs you";
+  return before === "working" ? "Agent done" : null;
+}
+
+/** The last announcement; it changes only on a change of status worth saying, so the live region speaks once. */
+function useAnnouncement(status: TurnStatus) {
+  const [said, setSaid] = useState({ status, text: "" });
+  if (said.status !== status) setSaid({ status, text: announcement(said.status, status) ?? said.text });
+  return said.text;
 }
 
 function placeholder(tab: Tab) {

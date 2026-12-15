@@ -293,6 +293,32 @@ test("a prompt from the composer resumes the agent, streams its reply into the t
   await app.quit();
 });
 
+test("a turn's start and end are announced through the chat's live region", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [{ ...session("t", 1), command: fakeAgent() }]);
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  const region = thread.getByRole("status").first();
+  await expect(region).toHaveText("");
+  // Every text the region takes, since a fast turn passes "working" before a poll would see it.
+  await region.evaluate((element) => {
+    const said: string[] = [];
+    (window as unknown as { said: string[] }).said = said;
+    new MutationObserver(() => said.push(element.textContent ?? "")).observe(element, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+  });
+  const composer = thread.getByRole("textbox", { name: "Message" });
+  await composer.fill("hello");
+  await composer.press("Enter");
+  await expect
+    .poll(() => app.page.evaluate(() => (window as unknown as { said: string[] }).said))
+    .toEqual(["Agent working", "Agent done"]);
+  await app.quit();
+});
+
 test("a prompt sent while the agent works waits in the queue, and Stop ends the turn so it goes next", async ({
   launch,
 }) => {
