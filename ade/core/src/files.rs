@@ -91,7 +91,10 @@ fn walk(root: &Path) -> Result<Vec<String>, String> {
                     dirs.push(entry.path());
                 }
             } else {
-                paths.push(entry.path().strip_prefix(root).expect("a path under the root").to_string_lossy().into_owned());
+                // `/` between parts on Windows too, as git writes them: the tree and the reads split on it.
+                let path = entry.path();
+                let relative = path.strip_prefix(root).expect("a path under the root");
+                paths.push(relative.components().map(|part| part.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"));
                 if paths.len() == WALK_LIMIT {
                     dirs.clear();
                     break;
