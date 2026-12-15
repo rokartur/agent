@@ -2553,7 +2553,7 @@ fn main() {
     let from_finder = dir.is_none() && cwd == "/" && bench.is_none();
     if from_finder {
         cwd = home.to_string_lossy().into_owned();
-        for (key, value) in login_env(&std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())).unwrap_or_default() {
+        for (key, value) in agents::login_env(&std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())).unwrap_or_default() {
             // Safe: no other thread reads the environment; the shell's has sent its output and only exits.
             unsafe { std::env::set_var(key, value) };
         }
@@ -2690,21 +2690,6 @@ fn main() {
         })
         .detach_and_log_err(cx);
     });
-}
-
-/// The variables an interactive login `shell` sets up, read once: the PATH where installers put agent CLIs, and what
-/// the user's profile exports. `None` when it fails or takes over 5 s.
-fn login_env(shell: &str) -> Option<Vec<(String, String)>> {
-    let mut command = std::process::Command::new(shell);
-    command.args(["-l", "-i", "-c", "printf '\nADE_ENV='; env -0"]).stdin(std::process::Stdio::null());
-    let (sent, received) = std::sync::mpsc::channel();
-    std::thread::spawn(move || sent.send(command.output()));
-    let output = received.recv_timeout(Duration::from_secs(5)).ok()?.ok()?;
-    // An interactive shell's startup files may print first; the variables are what follows the last marker.
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let (_, env) = stdout.rsplit_once("\nADE_ENV=")?;
-    let shell_own = ["PWD", "OLDPWD", "SHLVL", "_"];
-    Some(env.split('\0').filter_map(|entry| entry.split_once('=')).filter(|(key, _)| !key.is_empty() && !shell_own.contains(key)).map(|(key, value)| (key.to_string(), value.to_string())).collect())
 }
 
 /// A fresh store; the frame bench's holds one session of `BENCH_ROWS` messages, the stream bench's `BENCH_STREAMS`
@@ -3963,20 +3948,6 @@ mod tests {
         let hint = super::welcome_hint(false, true);
         assert!(hint.contains("npm i -g @agentclientprotocol/claude-agent-acp"), "{hint}");
         assert!(!super::welcome_hint(false, false).contains("claude-agent-acp"));
-    }
-
-    #[test]
-    fn the_login_shell_environment_is_what_follows_the_marker() {
-        let shell = std::env::temp_dir().join(format!("ade-m12-login-shell-{}", std::process::id()));
-        // A shell whose startup files print noise and export a variable, as a user's .zprofile may.
-        std::fs::write(&shell, "#!/bin/sh\necho 'Welcome back'\nexport ADE_LOGIN_ONLY=from-profile\nshift 3\nexec /bin/sh -c \"$@\"\n").unwrap();
-        std::process::Command::new("chmod").args(["+x"]).arg(&shell).status().unwrap();
-        let env = super::login_env(&shell.to_string_lossy()).unwrap();
-        let _ = std::fs::remove_file(&shell);
-        let var = |name: &str| env.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
-        assert_eq!(var("ADE_LOGIN_ONLY"), Some("from-profile"));
-        assert!(var("PATH").is_some_and(|path| path.split(':').any(|dir| dir == "/usr/bin")), "{env:?}");
-        assert_eq!(var("SHLVL"), None);
     }
 
     #[cfg(target_os = "macos")]

@@ -134,6 +134,17 @@ fn main() {
     if bench.is_none() && ade_core::instance::hand_off(&socket, &instance) {
         return;
     }
+    // Finder, the Dock and `open` start an app in / with launchd's environment, which lacks the login shell's: the PATH
+    // where agent CLIs, git and gh install, and the variables they read. Children inherit what is set here.
+    if bench.is_none() && instance.cwd == Path::new("/") {
+        for (key, value) in ade_core::agents::login_env(&std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())).unwrap_or_default() {
+            // Safe: no other thread reads the environment yet; the log's reader below is the second thread.
+            unsafe { std::env::set_var(key, value) };
+        }
+    }
+    // A scratch folder is in no repository, even when the store sits inside one, such as a dotfiles checkout of ~/.agents.
+    // Safe: as for PATH above. Children inherit it: the agent and the terminal see no repo either.
+    unsafe { std::env::set_var("GIT_CEILING_DIRECTORIES", ade_core::workspace::git_ceiling(&root)) };
     if let Err(error) = std::fs::create_dir_all(&root) {
         eprintln!("ade: {}: {error}", root.display());
     }
