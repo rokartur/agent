@@ -38,13 +38,9 @@ agent attach                       # return to a running session from any termin
 agent acp                          # Agent Client Protocol for Zed and other editors
 ```
 
-<<<<<<< HEAD
 With a ChatGPT login, `/model` lists the models available to your account, including GPT-6.3 Astra and GPT-6.2 Sol/Astra.
 
-Prefer pay as you go? Paste an Anthropic or OpenRouter API key in `/login`, and every OpenRouter model is in `/model`. With Google's Antigravity CLI (`agy`) installed and signed in, its models are in `/model` as `antigravity/...` and run on your Google AI plan the way Google allows.
-=======
 Prefer pay as you go? Paste an Anthropic or OpenRouter API key in `/login`, and every OpenRouter model is in `/model`. With Google's Antigravity CLI (`agy`) installed and signed in, its models are in `/model` as `antigravity/...` and run on your Google AI plan the way Google allows. The same goes for Meta's Muse Code CLI (`muse`), as `muse-code/...` on a Muse Code subscription; a Model API key in `MODEL_API_KEY` with `{"name": "meta"}` in `custom_providers` runs the same models pay as you go.
->>>>>>> d8e38b2 (feat(api): run Muse Code through muse serve, add the meta Model API preset)
 
 Several Claude subscriptions? Connect them to a [usagefleet](https://usagefleet.com) server, hosted or your own. With the usagefleet plugin (`agent plugin install usagefleet`), add its pool in `/login` as "UsageFleet (Proxy)" with the server URL and a device token: `/account` shows one account whose limits are all of them stacked.
 
