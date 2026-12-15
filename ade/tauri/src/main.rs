@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod files;
+mod forge;
 mod ipc;
 mod os;
 mod review;
@@ -203,6 +204,11 @@ fn main() {
             settings::add_mcp_server,
             settings::remove_mcp_server,
             settings::start_triage,
+            forge::forge_list,
+            forge::forge_item,
+            forge::forge_act,
+            forge::forge_guide,
+            forge::link_session,
             window::set_keybinding,
             window::sessions,
             window::pop_out,

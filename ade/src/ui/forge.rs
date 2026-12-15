@@ -17,7 +17,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
 
-use crate::forge::{self, Outcome};
+use crate::forge::{self, Outcome, Stop, stops};
 use crate::session::{self, Session};
 use crate::ui::icons::AppIcon;
 use crate::ui::{self, Badge, TEXT, Tone, Variant};
@@ -43,14 +43,6 @@ pub enum Tab {
 
 /// The groups the list sorts pull requests into, in this order.
 const GROUPS: [&str; 4] = ["Changes requested", "Waiting for review", "Approved", "Draft"];
-
-/// One stop of the guide: a line of a file in the new version, and what to look at there.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Stop {
-    pub path: String,
-    pub line: usize,
-    pub note: String,
-}
 
 pub struct ForgePage {
     /// The session whose repository this is: the guide's side turn runs its agent, a link goes into its record.
@@ -663,26 +655,6 @@ fn group_of(pr: &Value) -> &'static str {
         "APPROVED" => "Approved",
         _ => "Waiting for review",
     }
-}
-
-/// The guide's stops from the side turn's reply: each line `path:line: note`, maybe in a list or backticks; other
-/// lines are left out.
-pub fn stops(reply: &str) -> Vec<Stop> {
-    let mut stops = Vec::new();
-    for line in reply.lines() {
-        let mut line = line.trim().trim_start_matches(['-', '*']).trim();
-        if let Some((marker, rest)) = line.split_once(". ")
-            && marker.chars().all(|c| c.is_ascii_digit())
-        {
-            line = rest;
-        }
-        let line = line.replace('`', "");
-        let mut parts = line.splitn(3, ':');
-        let (Some(path), Some(number), note) = (parts.next(), parts.next(), parts.next()) else { continue };
-        let Ok(number) = number.trim().parse::<usize>() else { continue };
-        stops.push(Stop { path: path.trim().to_string(), line: number, note: note.unwrap_or("").trim().to_string() });
-    }
-    stops
 }
 
 impl Render for ForgePage {

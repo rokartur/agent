@@ -16,6 +16,7 @@ import {
   sidebar,
   startSession,
   working,
+  type ForgeKind,
   type SessionInfo,
   type Status,
   type Tab,
@@ -41,6 +42,7 @@ import { matches, useKeys, type CommandId, type Stroke } from "./keys";
 import { Palette, type PaletteKind } from "./palette";
 import type { OpenFile } from "./files-tab";
 import { SettingsPage } from "./settings-page";
+import { ForgePage } from "./forge-page";
 import { ShortcutSheet } from "./shortcuts";
 import { Sidebar } from "./sidebar";
 import { TabContent } from "./tab-content";
@@ -62,6 +64,7 @@ export function WorkspacePage() {
   const [palette, setPalette] = useState<PaletteKind | null>(null);
   const [sheet, setSheet] = useState(false);
   const [settingsShown, setSettingsShown] = useState(false);
+  const [forgeShown, setForgeShown] = useState<ForgeKind | null>(null);
   const [openFile, setOpenFile] = useState<OpenFile>();
   const client = useQueryClient();
   const keys = useKeys();
@@ -110,6 +113,8 @@ export function WorkspacePage() {
     if (id === "ade::JumpPalette") return setPalette("sessions");
     if (id === "ade::ShowShortcuts") return setSheet(true);
     if (id === "ade::OpenSettings") return setSettingsShown(true);
+    if (id === "ade::ShowPullRequests") return setForgeShown("pull_requests");
+    if (id === "ade::ShowIssues") return setForgeShown("issues");
     if (id === "ade::QuickOpen") return setPalette("files");
     if (id === "ade::SearchFiles") return setPalette("search");
     if (id === "ade::SearchSessions") return setPalette("found");
@@ -216,6 +221,11 @@ export function WorkspacePage() {
             close={() => setSettingsShown(false)}
             openSession={setCurrent}
           />
+        </div>
+      )}
+      {forgeShown && chat && (
+        <div className="fixed inset-x-0 top-10 bottom-0 z-20 flex bg-background">
+          <ForgePage session={chat.id} kind={forgeShown} close={() => setForgeShown(null)} />
         </div>
       )}
       {holding !== null && <QuitOverlay started={holding} />}

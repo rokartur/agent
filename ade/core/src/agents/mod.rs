@@ -8,8 +8,9 @@ pub mod terminal;
 
 use std::ffi::OsStr;
 use std::path::Path;
+use std::task::Poll;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::event::{Choice, ConfigOption, Event, Tokens};
 use crate::store::Settings;
@@ -315,6 +316,65 @@ pub fn attaches(command: &[String]) -> bool {
 /// `codex app-server` however it is launched: directly, through `npx` or `env`.
 pub fn speaks_codex(command: &[String]) -> bool {
     command.iter().any(|arg| arg == "app-server")
+}
+
+/// A side turn (a title, a branch name, a commit message, a pull request, a guide) that runs past this is stopped.
+pub const SIDE_TURN_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// A side turn: `ask` goes to a second process of `command` in `cwd`, so the session's thread gets no extra turn; the
+/// reply's text comes back. Nobody answers its requests, so each is turned down; once `deadline` ends, it is stopped.
+pub async fn side_turn((command, launch): &(Vec<String>, Launch), cwd: &str, ask: String, deadline: impl Future<Output = ()>) -> Result<String, String> {
+    // A TUI agent's prompt ends at once with no text, and a second one would share the session TUI's scrollback.
+    if !abilities(command).side_turns {
+        return Err("A terminal agent answers only in its terminal.".into());
+    }
+    let mut deadline = std::pin::pin!(deadline);
+    let timed_out = || format!("The side turn ran past {} s and was stopped.", SIDE_TURN_LIMIT.as_secs());
+    let (events, replies) = async_channel::unbounded();
+    let agent = before(start(command, launch, cwd, "", events), deadline.as_mut()).await.ok_or_else(timed_out)??;
+    let mut answered = std::pin::pin!(agent.prompt(vec![json!({"type": "text", "text": ask})]));
+    let mut reply = String::new();
+    let ended = loop {
+        let mut next = std::pin::pin!(replies.recv());
+        let next_step = std::future::poll_fn(|cx| {
+            if let Poll::Ready(ended) = answered.as_mut().poll(cx) {
+                return Poll::Ready(Err(ended));
+            }
+            match next.as_mut().poll(cx) {
+                Poll::Ready(Ok(event)) => Poll::Ready(Ok(event)),
+                // The reader is gone, so the prompt's answer is on its way too.
+                Poll::Ready(Err(_)) | Poll::Pending => Poll::Pending,
+            }
+        });
+        let step = before(next_step, deadline.as_mut()).await;
+        match step {
+            Some(Ok(Event::AgentText { text })) => reply.push_str(&text),
+            Some(Ok(Event::Permission { request, .. })) => drop(agent.answer(&request, json!({"outcome": {"outcome": "cancelled"}}))),
+            Some(Ok(Event::Question { request, .. })) => drop(agent.answer(&request, json!({"action": "decline"}))),
+            Some(Ok(_)) => {}
+            Some(Err(ended)) => break ended.map(drop),
+            None => break Err(timed_out()),
+        }
+    };
+    agent.close();
+    ended?;
+    // The reader sends every update before it routes the prompt's answer, so the rest of the reply is queued here.
+    while let Ok(event) = replies.try_recv() {
+        if let Event::AgentText { text } = event {
+            reply.push_str(&text);
+        }
+    }
+    Ok(reply)
+}
+
+/// `future`'s output, or None when `deadline` ends first.
+async fn before<T>(future: impl Future<Output = T>, mut deadline: std::pin::Pin<&mut impl Future<Output = ()>>) -> Option<T> {
+    let mut future = std::pin::pin!(future);
+    std::future::poll_fn(|cx| match future.as_mut().poll(cx) {
+        Poll::Ready(output) => Poll::Ready(Some(output)),
+        Poll::Pending => deadline.as_mut().poll(cx).map(|()| None),
+    })
+    .await
 }
 
 #[cfg(test)]

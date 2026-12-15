@@ -316,6 +316,79 @@ export type Filed = {
 	archived: boolean,
 };
 
+/**  A write the page asks `gh` for, on the pull request or issue shown. */
+export type ForgeAction = 
+/**  `method` is `squash`, `merge` or `rebase`; with `auto`, once the requirements pass. */
+{ type: "merge"; method: string; auto: boolean } | { type: "update_branch" } | { type: "comment"; body: string } | 
+/**  `verdict` is `approve` or `request-changes`. */
+{ type: "review"; verdict: string; body: string } | { type: "rename"; title: string } | { type: "add_reviewer"; login: string } | { type: "add_label"; name: string } | { type: "react"; comment: string } | { type: "resolve"; thread: string };
+
+export type ForgeCheck = {
+	name: string,
+	/**  `passed`, `failed` or `running`. */
+	outcome: string,
+	/**  Empty unless a web page. */
+	url: string,
+};
+
+/**  A pull request or issue as `gh` gave it, and what the page works out from it. */
+export type ForgeItem = ForgeItem_Serialize | ForgeItem_Deserialize;
+
+/**  A pull request or issue as `gh` gave it, and what the page works out from it. */
+export type ForgeItem_Deserialize = {
+	item: Value,
+	/**  A pull request's unified diff. */
+	patch: string,
+	/**  Why the merge menu cannot merge it. */
+	blocked?: string | null,
+	checks: ForgeCheck[],
+	breakdown: ForgePart[],
+	/**  Whether the chat session links to it. */
+	linked: boolean,
+};
+
+/**  A pull request or issue as `gh` gave it, and what the page works out from it. */
+export type ForgeItem_Serialize = {
+	item: Value,
+	/**  A pull request's unified diff. */
+	patch: string,
+	/**  Why the merge menu cannot merge it. */
+	blocked: string | null,
+	checks: ForgeCheck[],
+	breakdown: ForgePart[],
+	/**  Whether the chat session links to it. */
+	linked: boolean,
+};
+
+export type ForgeKind = "pull_requests" | "issues";
+
+export type ForgePart = {
+	kind: string,
+	files: number,
+	added: number,
+	removed: number,
+};
+
+/**  A row of the list, with what the gpui ADE's row shows worked out here. */
+export type ForgeRow = {
+	number: number,
+	title: string,
+	author: string,
+	/**  The pull request's list group; empty for an issue. */
+	group: string,
+	/**  The checks in words: "2 failed", "1 running", "Passed" or "No checks". */
+	checks: string,
+	review: string,
+	/**  Whether the merge menu would merge now. */
+	ready: boolean,
+	additions: number,
+	deletions: number,
+	/**  The stack it sits in, bottom first; one number when alone. */
+	stack: number[],
+	base: string,
+	labels: string[],
+};
+
 /**  A line `git grep` found: its file, 1-based line number and text. A session search's `path` is the session id. */
 export type Found = {
 	path: string,
@@ -671,6 +744,13 @@ export type SetupAsk = {
 export type Status = "needs_you" | "failed" | "done" | "working" | 
 /**  Sleeping on its pull request: a watch wakes it. */
 "waiting" | "starting" | "idle" | "asleep";
+
+/**  One stop of the guide: a line of a file in the new version, and what to look at there. */
+export type Stop = {
+	path: string,
+	line: number,
+	note: string,
+};
 
 export type Tab = { kind: "chat" } | { kind: "diff" } | { kind: "files" } | { kind: "overview" } | { kind: "terminal"; terminal: string } | 
 /**  Another session beside the chat, with its own transcript and composer. */

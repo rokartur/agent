@@ -3,6 +3,11 @@ import type {
   Card_Serialize as Card,
   Changes,
   FileListing,
+  ForgeAction,
+  ForgeItem_Serialize as ForgeItem,
+  ForgeKind,
+  ForgeRow,
+  Stop,
   Found,
   SessionHit,
   SettingField,
@@ -44,6 +49,10 @@ export type {
   ConfigOption,
   Event,
   Filed,
+  ForgeAction,
+  ForgeItem,
+  ForgeKind,
+  ForgeRow,
   Listing,
   Node,
   PermissionOption,
@@ -53,6 +62,7 @@ export type {
   SettingField,
   SettingsView,
   Status,
+  Stop,
   Tab,
   Tokens,
   View,
@@ -217,6 +227,22 @@ export const removeMcpServer = (project: string | null, at: number) => invoke("r
 
 /** A scratch session on `command`'s agent, titled "Triage ADE", and the prompt that asks it to read ADE's log. */
 export const startTriage = (command: string[]) => invoke<{ id: string; prompt: string }>("start_triage", { command });
+
+/** The open pull requests or issues of session `id`'s repository, through `gh`. */
+export const forgeList = (id: string, kind: ForgeKind) => invoke<ForgeRow[]>("forge_list", { id, kind });
+
+/** Pull request or issue `number`, with a pull request's diff. */
+export const forgeItem = (id: string, kind: ForgeKind, number: number) =>
+  invoke<ForgeItem>("forge_item", { id, kind, number });
+
+export const forgeAct = (id: string, kind: ForgeKind, number: number, action: ForgeAction) =>
+  invoke("forge_act", { id, kind, number, action });
+
+/** A side turn of session `id`'s agent writes the stops of a tour of pull request `number`. */
+export const forgeGuide = (id: string, number: number) => invoke<Stop[]>("forge_guide", { id, number });
+
+export const linkSession = (id: string, kind: ForgeKind, number: number) =>
+  invoke("link_session", { id, kind, number });
 
 /** `keybindings.json`: a command id to its key, or to null for no key. */
 export const keybindings = () => invoke<Record<string, string | null>>("keybindings");

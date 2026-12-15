@@ -4,6 +4,7 @@
 //! Each prompt is echoed back as a `user_message_chunk`, as some agents do. `ADE_FAKE_MODELS`, a comma list, gives it a
 //! model picker on the first of them. `ADE_FAKE_SWITCHES=1` adds Claude Code's fast mode and ultracode switches, both off.
 //! `ADE_FAKE_COMMANDS`, a comma list, is sent as its slash commands once a session starts, each described as "Runs <name>".
+//! `ADE_FAKE_REPLY` is the whole reply to each prompt, as one chunk.
 //! `ADE_FAKE_DUMP`, a directory, gets `<pid>.json` with the agent's environment and the method and params of its
 //! `session/new`, `session/resume` or `session/load`.
 
@@ -17,7 +18,8 @@ use serde_json::{Value, json};
 pub fn run() {
     let out = Arc::new(Mutex::new(std::io::stdout()));
     let cancelled = Arc::new(AtomicBool::new(false));
-    let chunks = env_number("ADE_FAKE_CHUNKS", 3);
+    let reply = std::env::var("ADE_FAKE_REPLY").ok();
+    let chunks = if reply.is_some() { 1 } else { env_number("ADE_FAKE_CHUNKS", 3) };
     let pause = Duration::from_secs_f64(1. / env_number("ADE_FAKE_RATE", 200) as f64);
     let models = std::env::var("ADE_FAKE_MODELS").unwrap_or_default();
     let switches = std::env::var_os("ADE_FAKE_SWITCHES").is_some();
@@ -92,7 +94,7 @@ pub fn run() {
             }
             "session/prompt" => {
                 let hold = params["prompt"][0]["text"] == "hold";
-                let (out, cancelled, session) = (out.clone(), cancelled.clone(), params["sessionId"].clone());
+                let (out, cancelled, session, reply) = (out.clone(), cancelled.clone(), params["sessionId"].clone(), reply.clone());
                 cancelled.store(false, Ordering::Relaxed);
                 let echo = json!({"sessionUpdate": "user_message_chunk", "content": params["prompt"][0]});
                 write(&out, &json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": echo}}));
@@ -102,7 +104,8 @@ pub fn run() {
                         if !hold {
                             // A paragraph every 20 chunks, as a real reply has; one 2000-chunk paragraph relays out whole each frame.
                             let end = if sent % 20 == 19 { "\n\n" } else { " " };
-                            let update = json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": format!("chunk {sent}{end}")}});
+                            let text = reply.clone().unwrap_or_else(|| format!("chunk {sent}{end}"));
+                            let update = json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}});
                             write(&out, &json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": update}}));
                             sent += 1;
                         }

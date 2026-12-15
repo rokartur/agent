@@ -254,6 +254,35 @@ pub fn stack(prs: &[Value], number: u64) -> Vec<u64> {
     layers
 }
 
+/// One stop of the guide: a line of a file in the new version, and what to look at there.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct Stop {
+    pub path: String,
+    pub line: usize,
+    pub note: String,
+}
+
+/// The guide's stops from the side turn's reply: each line `path:line: note`, maybe in a list or backticks; other
+/// lines are left out.
+pub fn stops(reply: &str) -> Vec<Stop> {
+    let mut stops = Vec::new();
+    for line in reply.lines() {
+        let mut line = line.trim().trim_start_matches(['-', '*']).trim();
+        if let Some((marker, rest)) = line.split_once(". ")
+            && marker.chars().all(|c| c.is_ascii_digit())
+        {
+            line = rest;
+        }
+        let line = line.replace('`', "");
+        let mut parts = line.splitn(3, ':');
+        let (Some(path), Some(number), note) = (parts.next(), parts.next(), parts.next()) else { continue };
+        let Ok(number) = number.trim().parse::<usize>() else { continue };
+        stops.push(Stop { path: path.trim().to_string(), line: number, note: note.unwrap_or("").trim().to_string() });
+    }
+    stops
+}
+
 /// A fake `gh` the window's tests use too.
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {

@@ -285,7 +285,7 @@ fn prepare(app: &AppHandle, id: &str) -> Result<(SessionMeta, Launch, Arc<Live>)
     Ok((SessionMeta { command, ..meta }, launch, live))
 }
 
-fn launch_of(store: &Store, meta: &SessionMeta) -> (Vec<String>, Launch) {
+pub fn launch_of(store: &Store, meta: &SessionMeta) -> (Vec<String>, Launch) {
     agents::launch(&store.settings(Some(meta.project())), &command_of(meta), Some(&meta.account), &store.accounts())
 }
 
@@ -525,6 +525,11 @@ mod tests {
                 .register::<crate::files::SessionHit>()
                 .register::<crate::settings::SettingsView>()
                 .register::<crate::settings::Triage>()
+                .register::<crate::forge::ForgeKind>()
+                .register::<crate::forge::ForgeRow>()
+                .register::<crate::forge::ForgeItem>()
+                .register::<crate::forge::ForgeAction>()
+                .register::<ade_core::forge::Stop>()
                 .register::<crate::review::ReviewComment>(),
         );
         // The `_Serialize` shapes are what Rust sends; serde defaults make the `_Deserialize` ones looser.
