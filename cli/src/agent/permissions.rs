@@ -240,8 +240,7 @@ pub fn decide(call: Call) -> Step {
     if call.mode == Mode::Auto && call.script_reviewed {
         return Step::Allow;
     }
-    // ImageGenerate counts as an edit but also uploads its prompt and images, so it stays reviewed.
-    if call.tool != "ImageGenerate" && request.kind == Kind::Edit && edits_inside_workspace(call.files, call.cwd, call.extra_dirs) {
+    if is_workspace_edit(call.tool, &request, call.files, call.cwd, call.extra_dirs) {
         return Step::Allow;
     }
     if call.mode == Mode::AcceptEdits {
@@ -249,6 +248,12 @@ pub fn decide(call: Call) -> Step {
     }
     let prompt = review_prompt(call.user_requests, call.follow_up, call.cwd, call.extra_dirs, &request, call.input);
     Step::Review(request, prompt)
+}
+
+/// The edits auto and accept-edits mode run without a review or a question.
+pub fn is_workspace_edit(tool: &str, request: &Request, files: &[PathBuf], cwd: &Path, extra_dirs: &[PathBuf]) -> bool {
+    // ImageGenerate counts as an edit but also uploads its prompt and images, so it stays reviewed.
+    tool != "ImageGenerate" && request.kind == Kind::Edit && edits_inside_workspace(files, cwd, extra_dirs)
 }
 
 /// Auto mode runs these edits unreviewed, as Claude Code does: every file is inside the workspace and none is a protected path.
@@ -497,6 +502,16 @@ const REVIEW_FIELD_CHARS: usize = 4000;
 pub const REVIEW_DETAIL_CHARS: usize = 16_000;
 /// The user's latest requests the reviewer sees: a bare "do it" names nothing without the one before it.
 pub const REVIEW_REQUESTS: usize = 3;
+
+/// The reviewer's reason for a call `review_prompt` gives no prompt for.
+pub fn too_long_reason() -> String {
+    format!("the call is over {REVIEW_DETAIL_CHARS} characters, too long to review")
+}
+
+pub fn review_request(model: &str, prompt: &str) -> Value {
+    // Adaptive thinking counts against max_tokens; at 200 a long think left no verdict text.
+    crate::api::plain_request(model, REVIEW_SYSTEM, prompt, 2000)
+}
 
 /// None when the call is over `REVIEW_DETAIL_CHARS`. `user_requests` are oldest first, the last one is the request being worked on.
 pub fn review_prompt(user_requests: &[String], follow_up: Option<&str>, cwd: &Path, extra_dirs: &[PathBuf], request: &Request, input: &Value) -> Option<String> {

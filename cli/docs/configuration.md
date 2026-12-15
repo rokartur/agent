@@ -12,7 +12,7 @@ Everything lives under `~/.agents` (the agent dir) and, per project, under `.age
 | `sessions/<id>/` | the session's folder: `pages/` (`tools/page.rs`) and `workflows/` (`agent/workflow.rs`) |
 | `snapshots/` | `agent/snapshots.rs`: a private git repo for rewind |
 | `skills/<name>/SKILL.md` | `agent/prompt.rs` |
-| `prompts/<name>.md` | prompt templates, `/prompt:name args`; `plan.md` overrides the `/plan` prompt |
+| `prompts/<name>.md` | prompt templates, `/prompt:name args`; `plan.md`, `code-review.md`, `eval-builder.md` and `eval-reviewer.md` override the built-in prompt of that name |
 | `SYSTEM.md`, `APPEND_SYSTEM.md` | replace or extend the built-in preamble |
 | `swarm-prompt.md` | the subagent prompt, `agent/subagent.rs` |
 | `modes/` | cached ponytail and caveman rule files, `agent/modes.rs` |

@@ -333,7 +333,7 @@ impl Agent {
     pub(super) fn review(&mut self, request: &Request, prompt: Option<String>, emit: &mut dyn FnMut(Event)) -> Option<String> {
         let (allowed, reason) = match prompt {
             Some(prompt) => self.ask_reviewer(&prompt),
-            None => (false, format!("the call is over {} characters, too long to review", permissions::REVIEW_DETAIL_CHARS)),
+            None => (false, permissions::too_long_reason()),
         };
         emit(Event::Reviewed { allowed, reason: reason.clone() });
         let entry = json!({"type": "review", "kind": request.kind.label(), "detail": request.detail, "allowed": allowed, "reason": reason});
@@ -344,8 +344,7 @@ impl Agent {
     }
 
     fn ask_reviewer(&mut self, prompt: &str) -> (bool, String) {
-        // Adaptive thinking counts against max_tokens; at 200 a long think left no verdict text.
-        match self.client.send_quiet(&api::plain_request(&self.reviewer_model, permissions::REVIEW_SYSTEM, prompt, 2000), &self.abort) {
+        match self.client.send_quiet(&permissions::review_request(&self.reviewer_model, prompt), &self.abort) {
             Ok(reply) => {
                 self.usage.add(reply.usage);
                 if let Err(error) = self.session.append(&usage::reply_entry(&reply, now_ms())) {

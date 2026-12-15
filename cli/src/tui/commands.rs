@@ -39,6 +39,12 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("compact", MidTurn::Waits, "[note]: Summarize older messages"),
     ("handoff", MidTurn::Waits, "[next task]: Summarize this conversation and continue in a fresh session"),
     ("plan", MidTurn::Waits, "[task | export [file] | implement | exit]: Plan mode, read-only until you pick what to do with the plan; ~/.agents/prompts/plan.md overrides the prompt"),
+    ("code-review", MidTurn::Waits, "[ref | a..b | PR number]: Review a change for the bugs it introduces, by the rules in REVIEW.md; ~/.agents/prompts/code-review.md overrides the prompt"),
+    (
+        "eval-builder",
+        MidTurn::Waits,
+        "[reviewer]: Test /code-review on past changes that introduced a bug, then tune REVIEW.md; reviewer tests the auto-mode reviewer on saved tool calls; ~/.agents/prompts/eval-builder.md and eval-reviewer.md override the prompts",
+    ),
     ("todos", MidTurn::Runs, "Show and edit the todo list"),
     ("plugins", MidTurn::Runs, "Install, enable and disable plugins"),
     ("skills", MidTurn::Runs, "Enable and disable skills"),
@@ -304,6 +310,8 @@ impl App {
                 self.system("help", format!("{} commands\n{}", lines.len(), lines.join("\n")));
             }
             "resume" => self.open_resume(),
+            "code-review" => self.send_expanded(&text, crate::agent::prompt::expand_builtin(&self.templates, crate::agent::prompt::CODE_REVIEW, args)),
+            "eval-builder" => self.send_expanded(&text, crate::agent::prompt::expand_eval_builder(&self.templates, args)),
             skill
                 if let Some(skill) = skill.strip_prefix("skill:")
                     && self.enabled_skills().any(|s| s.name == skill) =>
@@ -343,6 +351,18 @@ impl App {
                 let prompt = if mentions_ultracode(&text) { format!("{text}\n\n{ULTRACODE_NOTE}") } else { text };
                 self.start(Command::Prompt(prompt, images));
             }
+        }
+    }
+
+    /// Shows `typed` as the user's message and sends the prompt it expanded to.
+    fn send_expanded(&mut self, typed: &str, expanded: Result<String, String>) {
+        match expanded {
+            Ok(prompt) => {
+                self.push(Item::User(typed.to_string()));
+                let images = self.take_images(typed);
+                self.start(Command::Prompt(prompt, images));
+            }
+            Err(error) => self.push(Item::Error(error)),
         }
     }
 
@@ -450,7 +470,7 @@ impl App {
             }
             return;
         }
-        let prompt = match crate::agent::prompt::expand_plan(&self.templates, args) {
+        let prompt = match crate::agent::prompt::expand_builtin(&self.templates, crate::agent::prompt::PLAN, args) {
             Ok(prompt) => prompt,
             Err(error) => return self.push(Item::Error(error)),
         };

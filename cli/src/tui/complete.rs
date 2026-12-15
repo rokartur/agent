@@ -220,6 +220,7 @@ pub(super) fn matching_args(name: &str, arg: &str) -> Vec<(String, String)> {
             ("implement", "Pick model and effort, then implement the ready plan in a new session"),
             ("exit", "Leave plan mode, dropping a ready plan"),
         ],
+        "eval-builder" => vec![("reviewer", "Test the auto-mode reviewer on saved tool calls")],
         "context-window" => vec![("auto", "Drop this model's override")],
         "workspace" => vec![("add", "Add a directory"), ("remove", "Remove an added directory"), ("list", "List the added directories")],
         _ => return Vec::new(),

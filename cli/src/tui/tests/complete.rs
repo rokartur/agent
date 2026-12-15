@@ -46,6 +46,7 @@ fn slash_menu_lists_known_arguments_after_the_name() {
     assert_eq!(names("/thinking m"), ["thinking minimal", "thinking medium", "thinking max"]);
     assert_eq!(names("/permissions "), ["permissions ask", "permissions accept edits", "permissions auto", "permissions full access"]);
     assert_eq!(names("/plan e"), ["plan export", "plan exit"]);
+    assert_eq!(names("/eval-builder r"), ["eval-builder reviewer"]);
     assert_eq!(names("/workspace r"), ["workspace remove"]);
     assert!(names("/thinking medium ").is_empty());
 }

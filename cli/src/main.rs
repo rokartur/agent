@@ -5,6 +5,7 @@ mod acp;
 mod agent;
 mod api;
 mod crew;
+mod eval_reviewer;
 #[cfg(unix)]
 mod handover;
 mod headroom;
@@ -61,6 +62,9 @@ Commands:
   plugin list                 List bundled and installed plugins
   update                      Check for a newer release now and install it
   doctor [--provider <p>]     Ping every saved account and show its limits; exits 1 if one fails
+  eval-reviewer <cases.jsonl> Ask the auto-mode reviewer about saved tool calls and count the answers that match;
+                              --runs <n> reviews per case (3), --model <id> another model; /eval-builder reviewer
+                              writes the cases
   acp                         Serve the Agent Client Protocol on stdin and stdout, for editors like Zed
   acp --login                 Open /login, for an editor's terminal login
   hook <agent> <event>        Tell the ADE terminal this agent runs in whether it works or waits; for agent hooks
@@ -336,6 +340,7 @@ fn main() {
         Some("status") => Some(status::command(&args[1..])),
         Some("message") => Some(message::command(&args[1..])),
         Some("crew") => Some(crew::command(&args[1..])),
+        Some("eval-reviewer") => Some(eval_reviewer::command(&args[1..])),
         Some("connect") => Some(tailnet::connect_command(&args[1..])),
         Some("serve") if args.get(1).is_some_and(|arg| arg == "--tailnet") => Some(tailnet::serve_command(&args[2..])),
         _ => None,

@@ -433,12 +433,32 @@ pub fn expand_template(template: &Template, args: &str) -> Result<String, String
     Ok(substitute_args(without_frontmatter(&content), &split_args(args)))
 }
 
-/// `/plan args`: a loaded `plan` template overrides the built-in prompt.
-pub fn expand_plan(templates: &[Template], args: &str) -> Result<String, String> {
-    match templates.iter().find(|t| t.name == "plan") {
+/// A built-in prompt: the name of the template that overrides it, and its text.
+type Builtin = (&'static str, &'static str);
+pub const PLAN: Builtin = ("plan", include_str!("plan-prompt.md"));
+pub const CODE_REVIEW: Builtin = ("code-review", include_str!("code-review-prompt.md"));
+const EVAL_BUILDER: Builtin = ("eval-builder", include_str!("eval-builder-prompt.md"));
+const EVAL_REVIEWER: Builtin = ("eval-reviewer", include_str!("eval-reviewer-prompt.md"));
+
+/// `/plan`, `/code-review` and `/eval-builder`: a loaded template named like the prompt overrides the built-in one.
+pub fn expand_builtin(templates: &[Template], (name, builtin): Builtin, args: &str) -> Result<String, String> {
+    match templates.iter().find(|t| t.name == name) {
         Some(template) => expand_template(template, args),
-        None => Ok(substitute_args(include_str!("plan-prompt.md"), &split_args(args))),
+        // One argument, not a shell line: a built-in takes prose, and splitting would eat its quotes and apostrophes.
+        None => Ok(substitute_args(builtin, &[args.to_string()])),
     }
+}
+
+/// `/eval-builder reviewer`, or `classifier` as Claude Code names it, tests the auto-mode reviewer. Anything else tests
+/// `/code-review`, whose prompt goes along so the eval runs the review this user has, an overriding template included.
+pub fn expand_eval_builder(templates: &[Template], args: &str) -> Result<String, String> {
+    let (word, rest) = args.split_once(' ').unwrap_or((args, ""));
+    if matches!(word, "reviewer" | "classifier") {
+        return expand_builtin(templates, EVAL_REVIEWER, rest);
+    }
+    let eval = expand_builtin(templates, EVAL_BUILDER, args)?;
+    let review = expand_builtin(templates, CODE_REVIEW, "<range>")?;
+    Ok(format!("{eval}\n<code_review_prompt>\n{}\n</code_review_prompt>", review.trim_end()))
 }
 
 /// Splits on whitespace; `"..."` and `'...'` keep their spaces and lose the quotes, like pi.
@@ -701,12 +721,30 @@ mod tests {
     fn plan_uses_the_plan_template_when_one_is_loaded() {
         let root = std::env::temp_dir().join(format!("agent-plan-template-{}", std::process::id()));
         std::fs::create_dir_all(root.join("home/prompts")).unwrap();
-        let builtin = expand_plan(&load_templates(&root.join("home"), &root, true, false), "add login");
+        let builtin = expand_builtin(&load_templates(&root.join("home"), &root, true, false), PLAN, "add login");
         std::fs::write(root.join("home/prompts/plan.md"), "My plan for $ARGUMENTS").unwrap();
-        let custom = expand_plan(&load_templates(&root.join("home"), &root, true, false), "add login");
+        let custom = expand_builtin(&load_templates(&root.join("home"), &root, true, false), PLAN, "add login");
         std::fs::remove_dir_all(&root).unwrap();
         assert!(builtin.unwrap().contains("Task: add login"));
         assert_eq!(custom.unwrap(), "My plan for add login");
+    }
+
+    #[test]
+    fn eval_builder_carries_the_review_it_tests_and_reviewer_picks_the_other_eval() {
+        let root = std::env::temp_dir().join(format!("agent-eval-builder-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("home/prompts")).unwrap();
+        let templates = || load_templates(&root.join("home"), &root, true, false);
+        let review = expand_builtin(&templates(), CODE_REVIEW, "main").unwrap();
+        let eval = expand_eval_builder(&templates(), "don't count the \"flaky\" #412").unwrap();
+        let reviewer = expand_eval_builder(&templates(), "reviewer").unwrap();
+        assert_eq!(expand_eval_builder(&templates(), "classifier").unwrap(), reviewer);
+        std::fs::write(root.join("home/prompts/code-review.md"), "Our review of $ARGUMENTS").unwrap();
+        let custom = expand_eval_builder(&templates(), "").unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(review.contains("Target: main") && review.contains("REVIEW.md"));
+        assert!(eval.contains("My note: don't count the \"flaky\" #412\n") && eval.contains("<code_review_prompt>\nReview a change") && eval.contains("Target: <range>"));
+        assert!(reviewer.contains("agent eval-reviewer") && !reviewer.contains("<code_review_prompt>"));
+        assert!(custom.ends_with("<code_review_prompt>\nOur review of <range>\n</code_review_prompt>"));
     }
 
     #[test]

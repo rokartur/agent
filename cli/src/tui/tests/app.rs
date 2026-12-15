@@ -63,6 +63,29 @@ fn an_unknown_command_shows_an_error_and_a_path_still_reaches_the_model() {
 }
 
 #[test]
+fn slash_code_review_and_eval_builder_send_their_built_in_prompts() {
+    let home = std::env::temp_dir().join(format!("agent-tui-code-review-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let (commands, sent) = mpsc::channel();
+    app.commands = commands;
+    let mut prompt_of = |typed: &str| {
+        // A prompt starts a turn, and the next command would wait for its end.
+        app.working = None;
+        app.submit(typed.into(), false);
+        assert!(matches!(&app.entries.last().unwrap().item, Item::User(shown) if shown == typed), "{typed} was not shown as typed");
+        match sent.try_recv() {
+            Ok(Command::Prompt(prompt, _)) => prompt,
+            _ => panic!("{typed} sent no prompt"),
+        }
+    };
+
+    assert!(prompt_of("/code-review main").contains("Target: main"));
+    assert!(prompt_of("/eval-builder").contains("Target: <range>"));
+    assert!(prompt_of("/eval-builder reviewer").contains("agent eval-reviewer"));
+}
+
+#[test]
 fn an_allowed_review_shows_only_when_expanded_and_a_denied_one_always() {
     let home = std::env::temp_dir().join(format!("agent-tui-review-{}", std::process::id()));
     let mut app = test_app(&home);

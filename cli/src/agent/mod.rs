@@ -941,7 +941,7 @@ impl Agent {
         self.provider_window = model.context_window;
         self.max_tokens = model.max_tokens;
         self.cheap_model = cheap_model.to_string();
-        self.reviewer_model = if settings.reviewer_model.is_empty() { cheap_model.to_string() } else { settings.reviewer_model.clone() };
+        self.reviewer_model = reviewer_model(settings, cheap_model);
         self.image_model = settings.image_model.clone();
         self.auto_compact = settings.auto_compact;
         self.precompute_compaction = settings.precompute_compaction;
@@ -963,14 +963,11 @@ impl Agent {
     /// Applies `settings`, swapping a model no account lists for one an account lists, then for OpenRouter's public list.
     /// Returns the notice for a swapped model.
     pub fn settle_model(&mut self, settings: &mut Settings) -> Result<Option<String>, String> {
-        let catalog = self.client.catalog();
-        let model = catalog.iter().find(|m| m.id == settings.model).or_else(|| catalog.iter().find(|m| !m.accounts.is_empty())).or_else(|| catalog.first());
-        let Some(model) = model.cloned() else {
+        let Some((model, cheap_model)) = settled_models(settings, &self.client.catalog()) else {
             return Err("No provider listed any model.".into());
         };
         let notice = (model.id != settings.model).then(|| format!("{} is not on any account's model list; using {}.", settings.model, model.id));
         settings.model = model.id.clone();
-        let cheap_model = if settings.small_model.is_empty() { api::models::small_model(&catalog, &model).id.clone() } else { settings.small_model.clone() };
         self.apply(settings, &model, &cheap_model);
         Ok(notice)
     }
@@ -1244,7 +1241,20 @@ fn drop_reminders(message: &mut Value) {
     content.retain(|block| block["type"] != "text" || block["text"] != "");
 }
 
-fn text_of(message: &Value) -> String {
+/// The session model, `settings.model` or the listed model that stands in for it, and the model for small jobs:
+/// `small_model`, else the cheapest of the session model's provider. None when the catalog is empty.
+pub(crate) fn settled_models(settings: &Settings, catalog: &[Model]) -> Option<(Model, String)> {
+    let model = catalog.iter().find(|m| m.id == settings.model).or_else(|| catalog.iter().find(|m| !m.accounts.is_empty())).or_else(|| catalog.first())?;
+    let cheap_model = if settings.small_model.is_empty() { api::models::small_model(catalog, model).id.clone() } else { settings.small_model.clone() };
+    Some((model.clone(), cheap_model))
+}
+
+/// The model auto mode asks: `reviewer_model`, else the model for small jobs.
+pub(crate) fn reviewer_model(settings: &Settings, cheap_model: &str) -> String {
+    if settings.reviewer_model.is_empty() { cheap_model.to_string() } else { settings.reviewer_model.clone() }
+}
+
+pub(crate) fn text_of(message: &Value) -> String {
     let blocks = message["content"].as_array().into_iter().flatten();
     blocks.filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n")
 }
