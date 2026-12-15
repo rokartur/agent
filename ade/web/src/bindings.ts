@@ -460,6 +460,15 @@ export type PlanEntry_Serialize = {
 	status: string,
 };
 
+/**  A diff comment on lines `start..=end` of `path`: of the current file, or of the base when `removed`. */
+export type ReviewComment = {
+	path: string,
+	start: number,
+	end: number,
+	removed: boolean,
+	text: string,
+};
+
 /**  A row: its project and age, its title, then what the agent does or its status. */
 export type Row = Row_Serialize | Row_Deserialize;
 

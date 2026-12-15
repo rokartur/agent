@@ -23,6 +23,7 @@ fn main() {
         "switch_agent",
         "open_terminal_link",
         "session_changes",
+        "review_prompt",
         "term_open",
         "term_write",
         "term_close",

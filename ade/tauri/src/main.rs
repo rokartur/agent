@@ -179,6 +179,7 @@ fn main() {
             ipc::switch_agent,
             thread::open_terminal_link,
             review::session_changes,
+            review::review_prompt,
             term::term_open,
             term::term_write,
             term::term_close,

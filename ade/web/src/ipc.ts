@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   Card_Serialize as Card,
   Changes,
+  ReviewComment,
   Command_Serialize as Command,
   ConfigOption_Serialize as ConfigOption,
   Event_Serialize as Event,
@@ -157,6 +158,9 @@ export function openTerminal(
 
 /** Session `id`'s worktree changes against the commit it started from; null outside a git repository. */
 export const sessionChanges = (id: string) => invoke<Changes | null>("session_changes", { id });
+
+/** The diff comments as one prompt, anchored by path and line. */
+export const reviewPrompt = (comments: ReviewComment[]) => invoke<string>("review_prompt", { comments });
 
 /** Opens a link terminal output showed: a web link in the browser, a path under `cwd` as `openLink` does. */
 export const openTerminalLink = (cwd: string, url: string) => invoke("open_terminal_link", { cwd, url });

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { closeTarget, expect, invoke, newHome, pageTargets, readIndex, seedIndex, test } from "./app";
+import { closeTarget, expect, invoke, newHome, pageTargets, readIndex, readSession, seedIndex, test } from "./app";
 import type { Page } from "@playwright/test";
 
 const session = (id: string, title: string, updated: number) => ({
@@ -248,14 +248,27 @@ test("The diff tab shows every changed and untracked file of the session's repos
   git("commit", "-q", "-m", "init");
   writeFileSync(join(repo, "a.txt"), "one\nTWO\n");
   writeFileSync(join(repo, "new.txt"), "fresh\n");
-  seedIndex(home, [{ id: "t", title: "T", cwd: repo, updated: 1, command: [] }]);
+  seedIndex(home, [{ id: "t", title: "T", cwd: repo, updated: 1, command: [process.env.ADE_APP!, "--fake-agent"] }]);
   const app = await launch(home);
   const diff = app.page.getByTestId("diff");
   await expect(diff.getByText("main", { exact: true })).toBeVisible();
   // The right dock is narrower than the file tree's 768px, so the files show as their headers.
   await expect(diff.locator("[data-slot=diff-review-file]")).toHaveText([/a\.txt/, /new\.txt/]);
-  await expect(diff.getByText("TWO", { exact: true })).toBeVisible();
+  const changed = diff.getByText("TWO", { exact: true });
+  await expect(changed).toBeVisible();
   await expect(diff.getByRole("button", { name: /^(Accept|Reject)/ })).toHaveCount(0);
+
+  // A comment on the changed line goes to the agent as one anchored prompt.
+  await changed.click();
+  await app.page.keyboard.press("c");
+  await app.page.keyboard.type("say why");
+  await diff.getByRole("button", { name: "Send comment" }).click();
+  await diff.getByRole("button", { name: "Send 1 comment" }).click();
+  await expect(diff.getByRole("button", { name: "Send 1 comment" })).toHaveCount(0);
+  const prompt = readSession(home, "t")
+    .map((record) => record.event as { type: string; text?: string })
+    .find((event) => event.type === "user");
+  expect(prompt?.text).toContain("- a.txt:2: say why");
   await app.quit();
 });
 

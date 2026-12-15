@@ -27,6 +27,7 @@
     "allow-switch-agent",
     "allow-open-terminal-link",
     "allow-session-changes",
+    "allow-review-prompt",
     "allow-term-open",
     "allow-term-write",
     "allow-term-close",

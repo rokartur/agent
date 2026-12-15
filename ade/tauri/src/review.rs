@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use ade_core::review;
 use ade_core::store::Store;
 use ade_core::workspace::{self, Worktree};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::State;
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -20,6 +20,24 @@ pub struct Changes {
     pub branch: String,
     /// The ref the branch started from, empty when ADE did not make the branch.
     pub start_from: String,
+}
+
+/// A diff comment on lines `start..=end` of `path`: of the current file, or of the base when `removed`.
+#[derive(Debug, Deserialize, specta::Type)]
+pub struct ReviewComment {
+    pub path: String,
+    pub start: u32,
+    pub end: u32,
+    pub removed: bool,
+    pub text: String,
+}
+
+/// The comments as one prompt for the agent, anchored by path and line.
+#[tauri::command]
+pub fn review_prompt(comments: Vec<ReviewComment>) -> String {
+    let comments: Vec<review::Comment> =
+        comments.into_iter().map(|comment| review::Comment { path: comment.path, start: comment.start as usize, end: comment.end as usize, removed: comment.removed, text: comment.text }).collect();
+    review::comments_prompt(&comments)
 }
 
 /// Session `id`'s changes, or none when its folder is gone or not in a git repository.
