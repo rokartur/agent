@@ -8,6 +8,7 @@
 @import "@rokartur/ui/sources/button.css";
 @import "@rokartur/ui/sources/text-shimmer.css";
 @import "@rokartur/ui/sources/diff-review.css";
+@import "@rokartur/ui/sources/tree-view.css";
 @source "./";
 
 @font-face {

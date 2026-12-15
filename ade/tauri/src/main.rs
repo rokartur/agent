@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod files;
 mod ipc;
 mod os;
 mod review;
@@ -179,6 +180,9 @@ fn main() {
             ipc::switch_agent,
             thread::open_terminal_link,
             review::session_changes,
+            files::session_listing,
+            files::read_text_file,
+            files::write_text_file,
             review::review_prompt,
             term::term_open,
             term::term_write,

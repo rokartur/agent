@@ -1,8 +1,8 @@
-// What a tab shows. The files come with their own ticket (#508); until then that tab names what it holds.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Composer } from "./composer";
 import { DiffTab } from "./diff-tab";
+import { FilesTab } from "./files-tab";
 import {
   markSeen,
   openLink,
@@ -35,6 +35,12 @@ export function TabContent({ tab, session, openSession }: Props) {
     return (
       <div data-testid={label} className="h-full">
         <DiffTab key={session.id} session={session} />
+      </div>
+    );
+  if (tab.kind === "files" && session)
+    return (
+      <div data-testid={label} className="h-full">
+        <FilesTab key={session.id} session={session} />
       </div>
     );
   if (tab.kind === "terminal")
@@ -146,7 +152,7 @@ function placeholder(tab: Tab) {
     case "diff":
       return "No session to show.";
     case "files":
-      return "The files arrive with the editor.";
+      return "No session to show.";
     case "overview":
       return "The overview arrives with the thread actions.";
   }

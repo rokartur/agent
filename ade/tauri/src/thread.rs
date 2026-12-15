@@ -60,9 +60,7 @@ pub fn rename_session(store: State<Mutex<Store>>, id: String, title: String) -> 
 #[tauri::command]
 pub async fn session_files(store: State<'_, Mutex<Store>>, id: String) -> Result<Vec<String>, String> {
     let cwd = store.lock().unwrap().session(&id).ok_or_else(|| format!("no session {id}"))?.cwd;
-    // shortcut: a folder outside a git repository lists no files; the walk the gpui ADE does comes with #508.
-    let listed = ade_core::workspace::git(Path::new(&cwd), &["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).unwrap_or_default();
-    Ok(listed.split('\0').filter(|path| !path.is_empty()).map(String::from).collect())
+    ade_core::files::list(Path::new(&cwd))
 }
 
 /// An image attachment as a data URL, for its preview in a prompt's row; None for any other file.

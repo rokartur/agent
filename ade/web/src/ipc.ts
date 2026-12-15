@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   Card_Serialize as Card,
   Changes,
+  FileListing,
   ReviewComment,
   Command_Serialize as Command,
   ConfigOption_Serialize as ConfigOption,
@@ -158,6 +159,15 @@ export function openTerminal(
 
 /** Session `id`'s worktree changes against the commit it started from; null outside a git repository. */
 export const sessionChanges = (id: string) => invoke<Changes | null>("session_changes", { id });
+
+/** Session `id`'s files with the git status of each changed one. */
+export const sessionListing = (id: string) => invoke<FileListing>("session_listing", { id });
+
+export const readTextFile = (id: string, path: string) => invoke<string>("read_text_file", { id, path });
+
+/** Saves `text` to `path` unless the disk no longer holds `expected`; then it fails with "<path> changed on disk.". */
+export const writeTextFile = (id: string, path: string, expected: string, text: string) =>
+  invoke("write_text_file", { id, path, expected, text });
 
 /** The diff comments as one prompt, anchored by path and line. */
 export const reviewPrompt = (comments: ReviewComment[]) => invoke<string>("review_prompt", { comments });

@@ -272,6 +272,45 @@ test("The diff tab shows every changed and untracked file of the session's repos
   await app.quit();
 });
 
+test("The files tab opens a file in the editor, saves an edit, and takes an outside write unless it holds unsaved text", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const folder = join(home, "work");
+  mkdirSync(join(folder, "src"), { recursive: true });
+  writeFileSync(join(folder, "src", "a.txt"), "first\n");
+  seedIndex(home, [{ id: "t", title: "T", cwd: folder, updated: 1, command: [] }]);
+  const app = await launch(home);
+  await app.page.locator('[data-tab="files"]').click();
+  const files = app.page.getByTestId("files");
+  await files.getByRole("treeitem", { name: /src/ }).click();
+  await files.getByRole("treeitem", { name: /a\.txt/ }).click();
+  const editor = files.locator(".cm-content");
+  await expect(editor).toHaveText("first");
+
+  await editor.click();
+  await app.page.keyboard.press("ControlOrMeta+End");
+  await app.page.keyboard.type("mine");
+  await expect.poll(() => readFileSync(join(folder, "src", "a.txt"), "utf8")).toBe("first\nmine");
+  await expect(files.getByText("Saved", { exact: true })).toBeVisible();
+
+  // Saved, so an agent's write replaces the text when the window comes back.
+  writeFileSync(join(folder, "src", "a.txt"), "agent\n");
+  await app.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(editor).toHaveText("agent");
+
+  // Unsaved text stays, and the conflict asks which one wins.
+  await app.page.keyboard.press("ControlOrMeta+End");
+  await app.page.keyboard.type("draft");
+  writeFileSync(join(folder, "src", "a.txt"), "agent again\n");
+  await app.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(files.getByRole("alert")).toBeVisible();
+  await expect(editor).toHaveText("agentdraft");
+  await files.getByRole("button", { name: "Keep mine" }).click();
+  await expect.poll(() => readFileSync(join(folder, "src", "a.txt"), "utf8")).toBe("agent\ndraft");
+  await app.quit();
+});
+
 test("cmd-q while an agent works holds under an overlay, and a release keeps the app", async ({ launch }) => {
   const home = newHome();
   const app = await launch(home);

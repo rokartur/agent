@@ -286,6 +286,13 @@ hashes?: number[] } |
 /**  The turn's tokens, when the agent reports them in its prompt answer. */
 tokens: Tokens_Serialize | null };
 
+export type FileListing = {
+	/**  Relative to the session's folder, `/`-separated. */
+	paths: string[],
+	/**  Each changed path's `git status` letter: A, M, D, U (untracked) or ! (conflicted). */
+	changes: { [key in string]: string },
+};
+
 /**  A filed session's section and archive flag, as it was before a change, so one undo puts it back. */
 export type Filed = {
 	id: string,
