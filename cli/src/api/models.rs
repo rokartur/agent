@@ -13,12 +13,13 @@ pub struct Preset {
 }
 
 /// OpenAI-compatible providers `custom_providers` can name without a `base_url`; URLs and variables as jcode and pi use them.
-pub const PRESETS: [Preset; 41] = [
+pub const PRESETS: [Preset; 42] = [
     Preset { name: "openai", base_url: "https://api.openai.com/v1", api_key_env: "OPENAI_API_KEY" },
     Preset { name: "groq", base_url: "https://api.groq.com/openai/v1", api_key_env: "GROQ_API_KEY" },
     Preset { name: "cerebras", base_url: "https://api.cerebras.ai/v1", api_key_env: "CEREBRAS_API_KEY" },
     Preset { name: "mistral", base_url: "https://api.mistral.ai/v1", api_key_env: "MISTRAL_API_KEY" },
     Preset { name: "xai", base_url: "https://api.x.ai/v1", api_key_env: "XAI_API_KEY" },
+    Preset { name: "meta", base_url: "https://api.meta.ai/v1", api_key_env: "MODEL_API_KEY" },
     Preset { name: "deepseek", base_url: "https://api.deepseek.com", api_key_env: "DEEPSEEK_API_KEY" },
     Preset { name: "together", base_url: "https://api.together.xyz/v1", api_key_env: "TOGETHER_API_KEY" },
     Preset { name: "fireworks", base_url: "https://api.fireworks.ai/inference/v1", api_key_env: "FIREWORKS_API_KEY" },

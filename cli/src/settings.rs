@@ -614,8 +614,8 @@ fn custom_providers(own: &Value) -> Vec<CustomProvider> {
         let api = match entry["api"].as_str() {
             Some("anthropic") => CustomApi::Anthropic,
             Some("responses") => CustomApi::Responses,
-            // OpenAI's own API: Responses carries reasoning across tool calls, Chat Completions does not.
-            None if name == "openai" => CustomApi::Responses,
+            // OpenAI's and Meta's own APIs: Responses carries reasoning across tool calls, Chat Completions does not.
+            None if name == "openai" || name == "meta" => CustomApi::Responses,
             _ => CustomApi::OpenAi,
         };
         let mut listed = Vec::new();

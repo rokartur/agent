@@ -12,7 +12,9 @@ pub mod codex;
 pub mod copilot;
 pub mod device;
 pub mod images;
+pub mod meta;
 pub mod models;
+pub mod muse;
 pub mod oauth;
 pub mod openai_chat;
 pub mod xai;
@@ -71,6 +73,8 @@ pub struct Client {
     state: Arc<Mutex<State>>,
     /// The `agy acp` process Antigravity turns run in, started by the first one.
     agy: Arc<Mutex<Option<antigravity::Agy>>>,
+    /// The `muse serve` process Muse Code turns run in, started by the first one.
+    muse: Arc<Mutex<Option<muse::Muse>>>,
 }
 
 #[derive(Default)]
@@ -135,7 +139,7 @@ pub enum Delta<'a> {
     Thinking(&'a str),
     /// A retry or an account switch, shown as a system line.
     Notice(&'a str),
-    /// A provider that runs tools itself (agy) asks before one; dropping the sender denies.
+    /// A provider that runs tools itself (agy, muse) asks before one; dropping the sender denies.
     Permission(crate::agent::permissions::Request, std::sync::mpsc::Sender<crate::agent::permissions::Decision>),
 }
 
@@ -207,6 +211,7 @@ impl Client {
             cache_key: format!("agent-{}-{}", std::process::id(), crate::process::now_ms()),
             state: Arc::new(Mutex::new(State { threshold: 90.0, ..State::default() })),
             agy: Arc::default(),
+            muse: Arc::default(),
         };
         client.reload(accounts::load(home)?);
         Ok(client)
@@ -421,9 +426,14 @@ impl Client {
     /// Picks the account for this request and reports a change of account as "Switched to <name>: <reason>".
     fn choose(&self, model: &Model, fell_back: bool, on_delta: &mut dyn FnMut(Delta)) -> Result<Choice, String> {
         let provider = model.provider.as_str();
-        // agy signs in and keeps its own quota, so there is no account to pick.
-        if provider == antigravity::PROVIDER {
-            return Ok(Choice::Use(Account { provider: provider.into(), name: antigravity::PROGRAM.into(), secret: Secret::ApiKey(String::new()) }));
+        // agy and muse sign in and keep their own quota, so there is no account to pick.
+        let program = match provider {
+            antigravity::PROVIDER => Some(antigravity::PROGRAM),
+            muse::PROVIDER => Some(muse::PROGRAM),
+            _ => None,
+        };
+        if let Some(program) = program {
+            return Ok(Choice::Use(Account { provider: provider.into(), name: program.into(), secret: Secret::ApiKey(String::new()) }));
         }
         if let Some(custom) = self.custom_provider(provider) {
             return Ok(Choice::Use(Account { provider: custom.name.clone(), name: custom.name, secret: Secret::ApiKey(custom_key(&custom.api_key_env)?) }));
@@ -634,6 +644,22 @@ impl Client {
         reply
     }
 
+    /// A turn in the `muse serve` process; after an error the next turn starts a new one, since Muse's state is then unknown.
+    fn send_to_muse(&self, request: &Value, abort: &AtomicBool, on_delta: &mut dyn FnMut(Delta)) -> Result<Reply, ApiError> {
+        let catalog = self.catalog();
+        let efforts = catalog.iter().find(|m| m.id == request["model"]).map_or(&[][..], |m| &m.efforts);
+        let mut running = self.muse.lock().unwrap();
+        let muse = match &mut *running {
+            Some(muse) => muse,
+            None => running.insert(muse::Muse::spawn(&[]).map_err(ApiError::fatal)?),
+        };
+        let reply = muse.send(request, efforts, abort, on_delta);
+        if reply.is_err() {
+            *running = None;
+        }
+        reply
+    }
+
     /// The request `account` sends for `request`, and the parser its reply stream needs.
     fn outgoing(&self, account: &Account, request: &Value) -> Result<Outgoing, ApiError> {
         let (headroom, headroom_token) = {
@@ -673,8 +699,13 @@ impl Client {
                     }
                     (call, body, Parser::Messages)
                 } else if custom.api == CustomApi::Responses {
-                    let mut body = codex::request(request, &self.cache_key, &[]);
+                    let catalog = self.catalog();
+                    let efforts = catalog.iter().find(|m| m.id == request["model"]).map_or(&[][..], |m| &m.efforts);
+                    let mut body = codex::request(request, &self.cache_key, efforts);
                     body["model"] = json!(id);
+                    if custom.name == meta::PRESET {
+                        meta::conform(&mut body);
+                    }
                     let call = self.http.post(format!("{}/responses", custom.base_url)).header("accept", "text/event-stream");
                     let call = if key.is_empty() { call } else { call.header("authorization", format!("Bearer {key}")) };
                     (call, body, Parser::Codex)
@@ -811,6 +842,9 @@ impl Client {
     fn try_send(&self, account: &Account, request: &Value, abort: &AtomicBool, on_delta: &mut dyn FnMut(Delta)) -> Result<Reply, ApiError> {
         if account.provider == antigravity::PROVIDER {
             return self.send_to_agy(request, abort, on_delta);
+        }
+        if account.provider == muse::PROVIDER {
+            return self.send_to_muse(request, abort, on_delta);
         }
         let Outgoing { call, body, parser, hint, gzip } = self.outgoing(account, request)?;
         let call = call.header("content-type", "application/json");

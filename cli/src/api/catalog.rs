@@ -17,16 +17,18 @@ impl Client {
             custom_providers.push(self.detected_ollama());
         }
         // One request per account, about 0.3-0.7 s each; in parallel the load waits only for the slowest.
-        let (openrouter, agy, listed, custom_listed) = std::thread::scope(|scope| {
+        let (openrouter, agy, muse, listed, custom_listed) = std::thread::scope(|scope| {
             // Public list, so OpenRouter models show in the picker before /login.
             let openrouter = scope.spawn(|| fetch_models(models_agent().get(format!("{}/v1/models", self.openrouter_base)), models::parse_openrouter));
             // Installed agy lists its models without /login: it signs in itself. Unit tests must not reach the developer's agy.
             let agy = scope.spawn(|| (crate::process::installed(antigravity::PROGRAM) && !cfg!(test)).then(antigravity::models));
+            let muse = scope.spawn(|| (crate::process::installed(muse::PROGRAM) && !cfg!(test)).then(muse::models));
             let lists: Vec<_> = accounts.iter().map(|account| scope.spawn(|| self.list_models(account))).collect();
             let custom_lists: Vec<_> = custom_providers.iter().map(|provider| scope.spawn(|| custom_models(provider))).collect();
             (
                 openrouter.join().expect("model list thread"),
                 agy.join().expect("model list thread"),
+                muse.join().expect("model list thread"),
                 lists.into_iter().map(|l| l.join().expect("model list thread")).collect::<Vec<_>>(),
                 custom_lists.into_iter().map(|l| l.join().expect("model list thread")).collect::<Vec<_>>(),
             )
@@ -40,6 +42,11 @@ impl Client {
         match agy {
             Some(Ok(models)) => catalog.extend(models),
             Some(Err(error)) => errors.push(format!("{}: {error}", antigravity::PROVIDER)),
+            None => {}
+        }
+        match muse {
+            Some(Ok(models)) => catalog.extend(models),
+            Some(Err(error)) => errors.push(format!("{}: {error}", muse::PROVIDER)),
             None => {}
         }
         for (account, list) in accounts.iter().zip(listed) {
@@ -155,6 +162,9 @@ fn custom_models(provider: &CustomProvider) -> Result<Vec<Model>, String> {
             CustomApi::OpenAi | CustomApi::Responses => models_agent().get(format!("{}/models", provider.base_url)).header("authorization", format!("Bearer {key}")),
             CustomApi::Anthropic => models_agent().get(format!("{}/v1/models", provider.base_url)).header("anthropic-version", "2023-06-01").header("x-api-key", &key),
         };
+        if provider.name == meta::PRESET {
+            return fetch_models(request, meta::parse_models);
+        }
         return fetch_models(request, |body| models::parse_openai(&provider.name, body));
     }
     let listed = provider.models.iter().map(|m| Model {

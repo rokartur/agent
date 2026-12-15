@@ -202,12 +202,12 @@ impl Agy {
 }
 
 /// The session whose messages start `messages`, followed only by user messages.
-fn continued(sessions: &[(String, Vec<Value>)], messages: &[Value]) -> Option<usize> {
+pub(super) fn continued(sessions: &[(String, Vec<Value>)], messages: &[Value]) -> Option<usize> {
     sessions.iter().position(|(_, held)| messages.len() > held.len() && messages[..held.len()] == held[..] && messages[held.len()..].iter().all(|m| m["role"] == "user"))
 }
 
 /// A message as the session compares it: the cache breakpoint `request` puts on the last block moves every turn.
-fn held_form(message: &Value) -> Value {
+pub(super) fn held_form(message: &Value) -> Value {
     let mut message = message.clone();
     for block in message["content"].as_array_mut().into_iter().flatten() {
         if let Some(block) = block.as_object_mut() {
@@ -228,7 +228,7 @@ fn effort(request: &Value) -> &str {
 }
 
 /// The trailing user messages as ACP content blocks.
-fn prompt_blocks(messages: &[Value]) -> Vec<Value> {
+pub(super) fn prompt_blocks(messages: &[Value]) -> Vec<Value> {
     let mut blocks = Vec::new();
     for message in messages {
         match &message["content"] {
@@ -249,7 +249,7 @@ fn prompt_blocks(messages: &[Value]) -> Vec<Value> {
 
 /// A new session's prompt: a transcript of the conversation before the trailing user messages (another model's
 /// turns, or a history agy lost), then those messages.
-fn first_prompt(messages: &[Value]) -> Vec<Value> {
+pub(super) fn first_prompt(messages: &[Value]) -> Vec<Value> {
     let start = messages.iter().rposition(|m| m["role"] != "user").map_or(0, |i| i + 1);
     let mut blocks = Vec::new();
     if start > 0 {

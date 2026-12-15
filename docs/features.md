@@ -65,12 +65,12 @@ Any OpenAI- or Anthropic-compatible server works, local ones included:
 "custom_providers": [{"name": "ollama"}, {"name": "groq"}]
 ```
 
-Their models show in `/model` as `<name>/<model id>`. A local Ollama at `127.0.0.1:11434` needs no entry: its pulled models show as `ollama/<model>` while it runs. For an unknown server, set `base_url` and, if it needs a key, `api_key_env`. For an Anthropic Messages endpoint, add `"api": "anthropic"`; for an OpenAI Responses one, `"api": "responses"`. `{"name": "openai"}` uses an OpenAI API key from `OPENAI_API_KEY`.
+Their models show in `/model` as `<name>/<model id>`. A local Ollama at `127.0.0.1:11434` needs no entry: its pulled models show as `ollama/<model>` while it runs. For an unknown server, set `base_url` and, if it needs a key, `api_key_env`. For an Anthropic Messages endpoint, add `"api": "anthropic"`; for an OpenAI Responses one, `"api": "responses"`. `{"name": "openai"}` uses an OpenAI API key from `OPENAI_API_KEY`, `{"name": "meta"}` a Meta Model API key from `MODEL_API_KEY`.
 
 <details>
 <summary>Known names fill in the URL and the key variable</summary>
 
-`ollama`, `lmstudio`, `groq`, `cerebras`, `mistral`, `xai`, `deepseek`, `together`, `fireworks`, `deepinfra`, `novita`, `perplexity`, `huggingface`, `nvidia`, `baseten`, `nebius`, `scaleway`, `stackit`, `chutes`, `cortecs`, `fpt`, `firmware`, `302ai`, `conifer`, `celeris`, `orcarouter`, `vercel-ai-gateway`, `opencode`, `opencode-go`, `moonshotai`, `moonshotai-cn`, `kimi-coding`, `zai`, `zai-coding-cn`, `minimax`, `minimax-cn`, `alibaba-coding-plan`, `qwen-token-plan`, `xiaomi`, `ant-ling`.
+`ollama`, `lmstudio`, `groq`, `cerebras`, `mistral`, `xai`, `meta`, `deepseek`, `together`, `fireworks`, `deepinfra`, `novita`, `perplexity`, `huggingface`, `nvidia`, `baseten`, `nebius`, `scaleway`, `stackit`, `chutes`, `cortecs`, `fpt`, `firmware`, `302ai`, `conifer`, `celeris`, `orcarouter`, `vercel-ai-gateway`, `opencode`, `opencode-go`, `moonshotai`, `moonshotai-cn`, `kimi-coding`, `zai`, `zai-coding-cn`, `minimax`, `minimax-cn`, `alibaba-coding-plan`, `qwen-token-plan`, `xiaomi`, `ant-ling`.
 
 </details>
 

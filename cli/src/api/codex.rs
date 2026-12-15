@@ -79,7 +79,7 @@ pub fn request(anthropic: &Value, cache_key: &str, efforts: &[String]) -> Value 
 }
 
 /// The highest effort the model lists up to `asked`, else its lowest; `asked` with `max` as `xhigh` when the list is unknown.
-fn effort<'a>(asked: &'a str, listed: &'a [String]) -> &'a str {
+pub(super) fn effort<'a>(asked: &'a str, listed: &'a [String]) -> &'a str {
     let rank = |effort: &str| EFFORTS.iter().position(|e| *e == effort);
     let known: Vec<(usize, &str)> = listed.iter().filter_map(|e| Some((rank(e)?, e.as_str()))).collect();
     if known.is_empty() {
