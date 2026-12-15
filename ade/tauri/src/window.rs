@@ -37,6 +37,19 @@ pub fn save_layout(store: State<Mutex<Store>>, layout: Layout) -> Result<(), Str
     store.lock().unwrap().save_layout(layout.record())
 }
 
+/// `~/.agents/app/keybindings.json` as the gpui ADE writes it: a command id to its key, or to null for no key. A broken
+/// file is reported and leaves every default in place.
+#[tauri::command]
+pub fn keybindings(store: State<Mutex<Store>>) -> std::collections::BTreeMap<String, Option<String>> {
+    let path = store.lock().unwrap().root.join("keybindings.json");
+    ade_core::store::read_json(&path)
+        .unwrap_or_else(|error| {
+            eprintln!("ade: {error}");
+            None
+        })
+        .unwrap_or_default()
+}
+
 /// The sessions not archived, the most recently updated first.
 #[tauri::command]
 pub async fn sessions(app: AppHandle) -> Vec<SessionInfo> {

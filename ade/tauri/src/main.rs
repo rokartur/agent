@@ -193,6 +193,7 @@ fn main() {
             os::set_badge,
             window::layout,
             window::save_layout,
+            window::keybindings,
             window::sessions,
             window::pop_out,
             window::working,

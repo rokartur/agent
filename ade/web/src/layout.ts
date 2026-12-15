@@ -193,6 +193,19 @@ export function restoreTab(workspace: Workspace, tab: Tab): Workspace {
   );
 }
 
+/** Brings `tab` to the front, opening its dock; a tab not in the window comes in as `restoreTab` puts it. */
+export function showTab(workspace: Workspace, tab: Tab): Workspace {
+  const key = tabKey(tab);
+  const shown = groupOf(workspace, key);
+  if (!shown) return restoreTab(workspace, tab);
+  const front = activate(
+    workspace,
+    shown.group.id,
+    shown.group.tabs.findIndex((other) => tabKey(other) === key),
+  );
+  return shown.region === "center" ? front : setDock(front, shown.region, { open: true });
+}
+
 export function resize(workspace: Workspace, id: string, sizes: number[]): Workspace {
   const walk = (node: Node): Node =>
     node.kind === "group"

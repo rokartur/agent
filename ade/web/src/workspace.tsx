@@ -12,6 +12,7 @@ import {
   renameSession,
   saveLayout,
   sessions,
+  startSession,
   working,
   type SessionInfo,
   type Tab,
@@ -24,10 +25,13 @@ import {
   removeTab,
   restoreTab,
   setDock,
+  showTab,
   tabKey,
   toSaved,
   type Workspace,
 } from "./layout";
+import { matches, useKeys, type CommandId, type Stroke } from "./keys";
+import { Palette, type PaletteKind } from "./palette";
 import { Sidebar } from "./sidebar";
 import { TabContent } from "./tab-content";
 import { closeTerminalsBut } from "./terminal-view";
@@ -42,6 +46,10 @@ export function WorkspacePage() {
   const list = useQuery({ queryKey: ["sessions"], queryFn: sessions });
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [current, setCurrent] = useState<string>();
+  const [sidebarShown, setSidebarShown] = useState(true);
+  const [palette, setPalette] = useState<PaletteKind | null>(null);
+  const client = useQueryClient();
+  const keys = useKeys();
   if (saved.data && !workspace) setWorkspace(fromSaved(saved.data));
 
   useSave(workspace);
@@ -56,27 +64,66 @@ export function WorkspacePage() {
     const unlisten = listen<Tab>("popped_in", (event) => setWorkspace((old) => old && restoreTab(old, event.payload)));
     return () => void unlisten.then((stop) => stop());
   }, []);
-  const holding = useQuitHold();
+  const holding = useQuitHold(keys.get("ade::Quit") ?? null);
+  const chat = list.data?.find((session) => session.id === current) ?? list.data?.[0];
+
+  const newTerminal = () =>
+    setWorkspace((old) => old && addTerminal(old, `${chat?.id ?? "shell"}-${Date.now().toString(36)}`));
+  const toggleDock = (region: "right" | "bottom") =>
+    setWorkspace((old) => old && setDock(old, region, { open: !old[region]?.open }));
+  const run = (id: CommandId) => {
+    if (id === "ade::Quit") return void saveAndQuit();
+    if (id === "ade::NewSession") return void newSession();
+    if (id === "ade::CommandPalette") return setPalette("commands");
+    if (id === "ade::JumpPalette") return setPalette("sessions");
+    if (id === "ade::ToggleSidebar") return setSidebarShown((shown) => !shown);
+    if (id === "ade::TogglePanel") return toggleDock("right");
+    if (id === "ade::ShowFiles") return setWorkspace((old) => old && showTab(old, { kind: "files" }));
+    if (id === "ade::ReviewChanges") return setWorkspace((old) => old && showTab(old, { kind: "diff" }));
+    if (id === "terminal::ToggleTerminal") return toggleDock("bottom");
+    newTerminal();
+  };
+  const newSession = async () => {
+    if (!chat) return;
+    // An empty command starts the default agent, `agent acp`, with the first prompt.
+    const id = await startSession([], chat.project);
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ["sidebar"] }),
+      client.invalidateQueries({ queryKey: ["sessions"] }),
+    ]);
+    setCurrent(id);
+  };
+  // Capture: the terminal's xterm stops the keys it takes before they bubble.
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => {
+      for (const [id, stroke] of keys) {
+        // Quit is held while agents work, so useQuitHold takes its key.
+        if (id === "ade::Quit" || !stroke || !matches(event, stroke)) continue;
+        event.preventDefault();
+        event.stopPropagation();
+        run(id);
+        return;
+      }
+    };
+    addEventListener("keydown", down, true);
+    return () => removeEventListener("keydown", down, true);
+  });
 
   if (!workspace) return null;
-  const chat = list.data?.find((session) => session.id === current) ?? list.data?.[0];
   const place = (tab: Tab): SessionInfo | undefined =>
     tab.kind === "lane" ? list.data?.find((session) => session.id === tab.session) : chat;
 
   return (
     <main className="flex h-screen flex-col bg-background text-foreground">
-      <TitleBar
-        session={chat}
-        workspace={workspace}
-        newTerminal={() => setWorkspace(addTerminal(workspace, `${chat?.id ?? "shell"}-${Date.now().toString(36)}`))}
-        toggle={(region) => setWorkspace(setDock(workspace, region, { open: !workspace[region]?.open }))}
-      />
+      <TitleBar session={chat} workspace={workspace} newTerminal={newTerminal} toggle={toggleDock} />
       <div className="flex min-h-0 flex-1">
-        <Sidebar
-          current={chat?.id}
-          open={setCurrent}
-          openInLane={(session) => setWorkspace(openLane(workspace, session))}
-        />
+        {sidebarShown && (
+          <Sidebar
+            current={chat?.id}
+            open={setCurrent}
+            openInLane={(session) => setWorkspace(openLane(workspace, session))}
+          />
+        )}
         <DockView
           workspace={workspace}
           change={setWorkspace}
@@ -89,6 +136,14 @@ export function WorkspacePage() {
         />
       </div>
       {holding !== null && <QuitOverlay started={holding} />}
+      <Palette
+        kind={palette}
+        close={() => setPalette(null)}
+        keys={keys}
+        run={run}
+        sessions={list.data ?? []}
+        openSession={setCurrent}
+      />
     </main>
   );
 }
@@ -256,7 +311,7 @@ async function saveAndQuit() {
  * Cmd-q (ctrl-q off macOS) quits at once while no turn runs; otherwise it is held for QUIT_HOLD_MS under an overlay,
  * and a release lets go. A quit from the menu or the OS arrives as the `quit` event and holds the same way.
  */
-function useQuitHold() {
+function useQuitHold(key: Stroke | null) {
   const [started, setStarted] = useState<number | null>(null);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -271,13 +326,14 @@ function useQuitHold() {
       setStarted(null);
     };
     const down = async (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== "q" || !(mac ? event.metaKey : event.ctrlKey) || event.repeat) return;
+      if (!key || !matches(event, key) || event.repeat) return;
       event.preventDefault();
       if (await working()) hold();
       else void saveAndQuit();
     };
     const up = (event: KeyboardEvent) => {
-      if (timer && ["q", "Q", "Meta", "Control"].includes(event.key)) release();
+      if (timer && (event.key.toLowerCase() === key?.key || ["Meta", "Control", "Alt", "Shift"].includes(event.key)))
+        release();
     };
     addEventListener("keydown", down);
     addEventListener("keyup", up);
@@ -288,7 +344,7 @@ function useQuitHold() {
       void unlisten.then((stop) => stop());
       clearTimeout(timer);
     };
-  }, []);
+  }, [key]);
   return started;
 }
 

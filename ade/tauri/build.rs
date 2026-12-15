@@ -36,6 +36,7 @@ fn main() {
         "set_badge",
         "layout",
         "save_layout",
+        "keybindings",
         "sessions",
         "pop_out",
         "working",
