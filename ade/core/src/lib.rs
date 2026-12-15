@@ -16,6 +16,7 @@ pub mod log;
 pub mod placement;
 pub mod policy;
 pub mod ports;
+pub mod projects;
 pub mod prompt;
 pub mod review;
 pub mod settings_page;

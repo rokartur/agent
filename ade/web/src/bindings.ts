@@ -389,6 +389,38 @@ export type ForgeRow = {
 	labels: string[],
 };
 
+/**  What the page shows of `project`: its name, and each field's override with the value it inherits as placeholder. */
+export type Form = Form_Serialize | Form_Deserialize;
+
+export type FormField = {
+	label: string,
+	value: string,
+	/**  "repo/, from agent.json": the value an empty field inherits, and from where. */
+	placeholder: string,
+};
+
+/**  What the page shows of `project`: its name, and each field's override with the value it inherits as placeholder. */
+export type Form_Deserialize = {
+	name: string,
+	/**  The folder's name, which the project goes by while `name` is empty. */
+	name_placeholder: string,
+	/**  One per entry of `FIELDS`, in order. */
+	fields: FormField[],
+	/**  The project's `agent.json` when it does not parse. */
+	error?: string | null,
+};
+
+/**  What the page shows of `project`: its name, and each field's override with the value it inherits as placeholder. */
+export type Form_Serialize = {
+	name: string,
+	/**  The folder's name, which the project goes by while `name` is empty. */
+	name_placeholder: string,
+	/**  One per entry of `FIELDS`, in order. */
+	fields: FormField[],
+	/**  The project's `agent.json` when it does not parse. */
+	error: string | null,
+};
+
 /**  A line `git grep` found: its file, 1-based line number and text. A session search's `path` is the session id. */
 export type Found = {
 	path: string,
@@ -567,6 +599,11 @@ export type PlanEntry_Deserialize = {
 export type PlanEntry_Serialize = {
 	content: string,
 	status: string,
+};
+
+export type ProjectEntry = {
+	name: string,
+	path: string,
 };
 
 /**  A diff comment on lines `start..=end` of `path`: of the current file, or of the base when `removed`. */

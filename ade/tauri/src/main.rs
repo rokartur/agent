@@ -4,6 +4,7 @@ mod files;
 mod forge;
 mod ipc;
 mod os;
+mod projects;
 mod review;
 mod settings;
 mod sidebar;
@@ -222,6 +223,10 @@ fn main() {
             forge::forge_act,
             forge::forge_guide,
             forge::link_session,
+            projects::projects,
+            projects::project_form,
+            projects::add_project,
+            projects::save_project_field,
             window::set_keybinding,
             window::sessions,
             window::pop_out,

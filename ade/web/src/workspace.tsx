@@ -43,6 +43,7 @@ import { Palette, type PaletteKind } from "./palette";
 import type { OpenFile } from "./files-tab";
 import { SettingsPage } from "./settings-page";
 import { ForgePage } from "./forge-page";
+import { ProjectsPage } from "./projects-page";
 import { ShortcutSheet } from "./shortcuts";
 import { Sidebar } from "./sidebar";
 import { TabContent } from "./tab-content";
@@ -63,8 +64,8 @@ export function WorkspacePage() {
   const [sidebarShown, setSidebarShown] = useState(true);
   const [palette, setPalette] = useState<PaletteKind | null>(null);
   const [sheet, setSheet] = useState(false);
-  const [settingsShown, setSettingsShown] = useState(false);
-  const [forgeShown, setForgeShown] = useState<ForgeKind | null>(null);
+  // One page at a time, over the panes.
+  const [page, setPage] = useState<"settings" | "projects" | ForgeKind | null>(null);
   const [openFile, setOpenFile] = useState<OpenFile>();
   const client = useQueryClient();
   const keys = useKeys();
@@ -112,9 +113,9 @@ export function WorkspacePage() {
     if (id === "ade::CommandPalette") return setPalette("commands");
     if (id === "ade::JumpPalette") return setPalette("sessions");
     if (id === "ade::ShowShortcuts") return setSheet(true);
-    if (id === "ade::OpenSettings") return setSettingsShown(true);
-    if (id === "ade::ShowPullRequests") return setForgeShown("pull_requests");
-    if (id === "ade::ShowIssues") return setForgeShown("issues");
+    if (id === "ade::OpenSettings") return setPage("settings");
+    if (id === "ade::ShowPullRequests") return setPage("pull_requests");
+    if (id === "ade::ShowIssues") return setPage("issues");
     if (id === "ade::QuickOpen") return setPalette("files");
     if (id === "ade::SearchFiles") return setPalette("search");
     if (id === "ade::SearchSessions") return setPalette("found");
@@ -199,6 +200,7 @@ export function WorkspacePage() {
             current={chat?.id}
             open={setCurrent}
             openInLane={(session) => setWorkspace(openLane(workspace, session))}
+            openPage={setPage}
           />
         )}
         <DockView
@@ -212,20 +214,21 @@ export function WorkspacePage() {
           content={(tab) => <TabContent tab={tab} session={place(tab)} openSession={setCurrent} openFile={openFile} />}
         />
       </div>
-      {settingsShown && (
+      {page && (
         // Over the panes rather than in their place: the tabs' content, a terminal's program included, stays alive.
         <div className="fixed inset-x-0 top-10 bottom-0 z-20 flex bg-background">
-          <SettingsPage
-            project={chat?.project}
-            agent={chat?.command ?? []}
-            close={() => setSettingsShown(false)}
-            openSession={setCurrent}
-          />
-        </div>
-      )}
-      {forgeShown && chat && (
-        <div className="fixed inset-x-0 top-10 bottom-0 z-20 flex bg-background">
-          <ForgePage session={chat.id} kind={forgeShown} close={() => setForgeShown(null)} />
+          {page === "settings" && (
+            <SettingsPage
+              project={chat?.project}
+              agent={chat?.command ?? []}
+              close={() => setPage(null)}
+              openSession={setCurrent}
+            />
+          )}
+          {page === "projects" && <ProjectsPage selected={chat?.project} close={() => setPage(null)} />}
+          {(page === "pull_requests" || page === "issues") && chat && (
+            <ForgePage session={chat.id} kind={page} close={() => setPage(null)} />
+          )}
         </div>
       )}
       {holding !== null && <QuitOverlay started={holding} />}

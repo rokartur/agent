@@ -3,6 +3,7 @@ import type {
   Card_Serialize as Card,
   Changes,
   FileListing,
+  Form,
   ForgeAction,
   ForgeItem_Serialize as ForgeItem,
   ForgeKind,
@@ -243,6 +244,18 @@ export const forgeGuide = (id: string, number: number) => invoke<Stop[]>("forge_
 
 export const linkSession = (id: string, kind: ForgeKind, number: number) =>
   invoke("link_session", { id, kind, number });
+
+/** Every project as the sidebar lists them, by name. */
+export const projects = () => invoke<{ name: string; path: string }[]>("projects");
+
+export const projectForm = (path: string) => invoke<Form>("project_form", { path });
+
+/** Adds a folder, by its full path, as a project with no session; its path as stored. */
+export const addProject = (path: string) => invoke<string>("add_project", { path });
+
+/** Writes the project's name (`field` null) or field override; empty text removes it. Whether anything was written. */
+export const saveProjectField = (path: string, field: number | null, text: string) =>
+  invoke<boolean>("save_project_field", { path, field, text });
 
 /** `keybindings.json`: a command id to its key, or to null for no key. */
 export const keybindings = () => invoke<Record<string, string | null>>("keybindings");

@@ -530,6 +530,8 @@ mod tests {
                 .register::<crate::forge::ForgeItem>()
                 .register::<crate::forge::ForgeAction>()
                 .register::<ade_core::forge::Stop>()
+                .register::<crate::projects::ProjectEntry>()
+                .register::<ade_core::projects::Form>()
                 .register::<crate::review::ReviewComment>(),
         );
         // The `_Serialize` shapes are what Rust sends; serde defaults make the `_Deserialize` ones looser.

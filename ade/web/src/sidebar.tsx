@@ -37,9 +37,10 @@ type Props = {
   current: string | undefined;
   open: (id: string) => void;
   openInLane: (id: string) => void;
+  openPage: (page: "projects" | "settings") => void;
 };
 
-export function Sidebar({ current, open, openInLane }: Props) {
+export function Sidebar({ current, open, openInLane, openPage }: Props) {
   // As T3 Code's list: what is put away waits folded at the bottom.
   const [view, setView] = useState<View>({ by_project: false, folded: ["Settled", "Snoozed"], query: "" });
   const [picked, setPicked] = useState<string[]>([]);
@@ -172,6 +173,9 @@ export function Sidebar({ current, open, openInLane }: Props) {
           pressed={!!view.show_hidden}
           onClick={() => setView({ ...view, show_hidden: !view.show_hidden })}
         />
+        <span className="flex-1" />
+        <IconButton label="Projects" icon="folder-open" onClick={() => openPage("projects")} />
+        <IconButton label="Settings" icon="settings" onClick={() => openPage("settings")} />
       </div>
       {undo && (
         <UndoToast
