@@ -2,6 +2,7 @@
 
 mod ipc;
 mod os;
+mod review;
 mod sidebar;
 mod term;
 mod thread;
@@ -177,6 +178,7 @@ fn main() {
             ipc::agents_on_path,
             ipc::switch_agent,
             thread::open_terminal_link,
+            review::session_changes,
             term::term_open,
             term::term_write,
             term::term_close,

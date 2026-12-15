@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeTarget, expect, invoke, newHome, pageTargets, readIndex, seedIndex, test } from "./app";
 import type { Page } from "@playwright/test";
@@ -230,6 +231,31 @@ test("A terminal program names its tab and copies with OSC 52, and a paste reach
   await app.page.keyboard.press("ControlOrMeta+v");
   await app.page.keyboard.press("Enter");
   await expect.poll(() => existsSync(join(home, "pasted.txt"))).toBe(true);
+  await app.quit();
+});
+
+test("The diff tab shows every changed and untracked file of the session's repository, read only", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const repo = join(home, "repo");
+  mkdirSync(repo);
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(repo, "a.txt"), "one\ntwo\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "init");
+  writeFileSync(join(repo, "a.txt"), "one\nTWO\n");
+  writeFileSync(join(repo, "new.txt"), "fresh\n");
+  seedIndex(home, [{ id: "t", title: "T", cwd: repo, updated: 1, command: [] }]);
+  const app = await launch(home);
+  const diff = app.page.getByTestId("diff");
+  await expect(diff.getByText("main", { exact: true })).toBeVisible();
+  // The right dock is narrower than the file tree's 768px, so the files show as their headers.
+  await expect(diff.locator("[data-slot=diff-review-file]")).toHaveText([/a\.txt/, /new\.txt/]);
+  await expect(diff.getByText("TWO", { exact: true })).toBeVisible();
+  await expect(diff.getByRole("button", { name: /^(Accept|Reject)/ })).toHaveCount(0);
   await app.quit();
 });
 

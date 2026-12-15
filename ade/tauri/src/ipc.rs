@@ -518,7 +518,8 @@ mod tests {
                 .register::<ade_core::sidebar::View>()
                 .register::<ade_core::sidebar::Filed>()
                 .register::<ade_core::sidebar::Card>()
-                .register::<crate::thread::Transcript>(),
+                .register::<crate::thread::Transcript>()
+                .register::<crate::review::Changes>(),
         );
         // The `_Serialize` shapes are what Rust sends; serde defaults make the `_Deserialize` ones looser.
         let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-tauri` regenerates this file from the Rust types.";

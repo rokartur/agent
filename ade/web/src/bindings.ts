@@ -41,6 +41,18 @@ export type Card_Serialize = {
 	checks: string | null,
 };
 
+export type Changes = {
+	/**  Unified diff of every changed and untracked file; `truncated` when its last hunk was cut at 3 MiB. */
+	patch: string,
+	truncated: boolean,
+	/**  Untracked files left out of `patch`. */
+	omitted: number,
+	/**  Empty on a detached HEAD. */
+	branch: string,
+	/**  The ref the branch started from, empty when ADE did not make the branch. */
+	start_from: string,
+};
+
 export type Choice = Choice_Serialize | Choice_Deserialize;
 
 export type Choice_Deserialize = {

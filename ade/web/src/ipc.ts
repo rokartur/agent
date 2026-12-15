@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   Card_Serialize as Card,
+  Changes,
   Command_Serialize as Command,
   ConfigOption_Serialize as ConfigOption,
   Event_Serialize as Event,
@@ -153,6 +154,9 @@ export function openTerminal(
   exited.onmessage = onExit;
   return invoke("term_open", { id, command, cwd, cols, rows, output, exited });
 }
+
+/** Session `id`'s worktree changes against the commit it started from; null outside a git repository. */
+export const sessionChanges = (id: string) => invoke<Changes | null>("session_changes", { id });
 
 /** Opens a link terminal output showed: a web link in the browser, a path under `cwd` as `openLink` does. */
 export const openTerminalLink = (cwd: string, url: string) => invoke("open_terminal_link", { cwd, url });

@@ -22,6 +22,7 @@ fn main() {
         "agents_on_path",
         "switch_agent",
         "open_terminal_link",
+        "session_changes",
         "term_open",
         "term_write",
         "term_close",

@@ -1,8 +1,8 @@
-// What a tab shows. The diff and the files come with their own tickets (#507, #508); until then those tabs name what
-// they hold.
+// What a tab shows. The files come with their own ticket (#508); until then that tab names what it holds.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Composer } from "./composer";
+import { DiffTab } from "./diff-tab";
 import {
   markSeen,
   openLink,
@@ -29,6 +29,12 @@ export function TabContent({ tab, session, openSession }: Props) {
     return (
       <div data-testid={label} data-thread={session.id} className="h-full">
         <SessionThread key={session.id} id={session.id} openSession={openSession} />
+      </div>
+    );
+  if (tab.kind === "diff" && session)
+    return (
+      <div data-testid={label} className="h-full">
+        <DiffTab key={session.id} session={session} />
       </div>
     );
   if (tab.kind === "terminal")
@@ -138,7 +144,7 @@ function placeholder(tab: Tab) {
     case "lane":
       return "No session to show.";
     case "diff":
-      return "The diff arrives with the review view.";
+      return "No session to show.";
     case "files":
       return "The files arrive with the editor.";
     case "overview":
