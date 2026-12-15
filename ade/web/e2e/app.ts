@@ -60,10 +60,18 @@ async function launch(home: string, port: number, env: Record<string, string> = 
   });
   const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
   // Playwright never sees a CEF page made after it connected, so it connects once the window's page is there.
-  await expect.poll(() => pageTargets(port).catch(() => []), { timeout: 30_000 }).not.toHaveLength(0);
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
-  const page = browser.contexts()[0]!.pages()[0]!;
-  await page.locator("#root > *").first().waitFor();
+  // A start that fails takes its process along: left running, it holds CEF and every later launch fails too.
+  const started = async () => {
+    await expect.poll(() => pageTargets(port).catch(() => []), { timeout: 30_000 }).not.toHaveLength(0);
+    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+    const page = browser.contexts()[0]!.pages()[0]!;
+    await page.locator("#root > *").first().waitFor();
+    return { browser, page };
+  };
+  const { browser, page } = await started().catch((error: unknown) => {
+    child.kill("SIGKILL");
+    throw error;
+  });
   return {
     page,
     browser,

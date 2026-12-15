@@ -8,6 +8,14 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Window};
 use tauri_plugin_notification::NotificationExt;
 
+/// Turns off AppKit's window restoration: ADE restores its own layout, and after a crash or a kill AppKit holds the
+/// next launch on a modal "reopen windows?" alert, before any window, which no test and no user expects.
+#[cfg(target_os = "macos")]
+pub fn skip_window_restoration() {
+    let defaults = objc2_foundation::NSUserDefaults::standardUserDefaults();
+    defaults.setBool_forKey(true, &objc2_foundation::NSString::from_str("ApplePersistenceIgnoreState"));
+}
+
 /// Something the OS asked the window to show. The page takes them with `take_opened` at start and on each `opened`
 /// event, so one that arrives before the page loads waits here.
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
