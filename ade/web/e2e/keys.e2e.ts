@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, seedIndex, test } from "./app";
 
@@ -19,6 +19,36 @@ test("a command rebound in keybindings.json runs on the new key and not the old"
   await app.quit();
 });
 
+test("the shortcut sheet records a new key into keybindings.json, and Reset goes back to the default", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [session("a")]);
+  const app = await launch(home);
+  const file = join(home, ".agents", "app", "keybindings.json");
+  const sidebar = app.page.getByRole("complementary", { name: "Sessions" });
+  await app.page.keyboard.press("ControlOrMeta+Slash");
+  const row = app.page.getByRole("listitem", { name: "Toggle sidebar" });
+  await row.getByTitle("Change").click();
+  await app.page.keyboard.press("ControlOrMeta+Shift+KeyU");
+  await expect
+    .poll(() => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}))
+    .toEqual({
+      "ade::ToggleSidebar": process.platform === "darwin" ? "cmd-shift-u" : "ctrl-shift-u",
+    });
+  await app.page.keyboard.press("Escape");
+  await expect(app.page.getByRole("dialog")).toHaveCount(0);
+  await expect(sidebar).toBeVisible();
+  await app.page.keyboard.press("ControlOrMeta+b");
+  await expect(sidebar, "the old key still toggles the sidebar").toBeVisible();
+  await app.page.keyboard.press("ControlOrMeta+Shift+KeyU");
+  await expect(sidebar).toBeHidden();
+  await app.page.keyboard.press("ControlOrMeta+Slash");
+  await row.getByRole("button", { name: "Reset" }).click();
+  await expect.poll(() => JSON.parse(readFileSync(file, "utf8"))).toEqual({});
+  await app.quit();
+});
+
 test("the tab keys step and close the focused group's tabs, and F6 moves between panes", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, [session("a")]);
@@ -29,9 +59,15 @@ test("the tab keys step and close the focused group's tabs, and F6 moves between
   await app.page.keyboard.press("ControlOrMeta+Shift+BracketRight");
   await expect(tab("overview")).toHaveAttribute("aria-selected", "true");
   await app.page.keyboard.press("F6");
-  await expect
-    .poll(() => app.page.evaluate(() => !!document.activeElement?.closest('[data-tab-content="chat"]')))
-    .toBe(true);
+  // Until its agent is up the composer takes no focus, and F6 lands on the chat's tab instead.
+  await expect(app.page.getByTestId("chat").locator("textarea")).toBeEnabled();
+  // The focused element's tab, else the element itself, so a miss says where the keys went.
+  const focused = () =>
+    app.page.evaluate(() => {
+      const at = document.activeElement;
+      return at?.closest("[data-tab-content]")?.getAttribute("data-tab-content") ?? at?.outerHTML.slice(0, 120);
+    });
+  await expect.poll(focused).toBe("chat");
 
   await app.page.getByRole("button", { name: "New terminal" }).click();
   await expect(app.page.locator("[data-terminal] .xterm")).toBeVisible();

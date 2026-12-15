@@ -189,6 +189,10 @@ export const saveLayout = (layout: Layout) => invoke("save_layout", { layout });
 /** `keybindings.json`: a command id to its key, or to null for no key. */
 export const keybindings = () => invoke<Record<string, string | null>>("keybindings");
 
+/** Sets command `id`'s key, none when null; `isDefault` goes back to the default key. */
+export const setKeybinding = (id: string, key: string | null, isDefault: boolean) =>
+  invoke("set_keybinding", { id, key, default: isDefault });
+
 /** The sessions not archived, the most recently updated first. */
 export const sessions = () => invoke<SessionInfo[]>("sessions");
 

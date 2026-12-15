@@ -37,6 +37,7 @@ fn main() {
         "layout",
         "save_layout",
         "keybindings",
+        "set_keybinding",
         "sessions",
         "pop_out",
         "working",

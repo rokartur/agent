@@ -34,6 +34,7 @@ import {
 } from "./layout";
 import { matches, useKeys, type CommandId, type Stroke } from "./keys";
 import { Palette, type PaletteKind } from "./palette";
+import { ShortcutSheet } from "./shortcuts";
 import { Sidebar } from "./sidebar";
 import { TabContent } from "./tab-content";
 import { closeTerminalsBut } from "./terminal-view";
@@ -50,6 +51,7 @@ export function WorkspacePage() {
   const [current, setCurrent] = useState<string>();
   const [sidebarShown, setSidebarShown] = useState(true);
   const [palette, setPalette] = useState<PaletteKind | null>(null);
+  const [sheet, setSheet] = useState(false);
   const client = useQueryClient();
   const keys = useKeys();
   if (saved.data && !workspace) setWorkspace(fromSaved(saved.data));
@@ -78,6 +80,7 @@ export function WorkspacePage() {
     if (id === "ade::NewSession") return void newSession();
     if (id === "ade::CommandPalette") return setPalette("commands");
     if (id === "ade::JumpPalette") return setPalette("sessions");
+    if (id === "ade::ShowShortcuts") return setSheet(true);
     if (id === "ade::ToggleSidebar") return setSidebarShown((shown) => !shown);
     if (id === "ade::TogglePanel") return toggleDock("right");
     if (id === "ade::ShowFiles") return setWorkspace((old) => old && showTab(old, { kind: "files" }));
@@ -123,7 +126,8 @@ export function WorkspacePage() {
   // Capture: the terminal's xterm stops the keys it takes before they bubble.
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
-      if (toTerminal(event)) return;
+      // The shortcut recorder takes every key.
+      if (toTerminal(event) || document.activeElement?.closest("[data-recording]")) return;
       for (const [id, stroke] of keys) {
         // Quit is held while agents work, so useQuitHold takes its key.
         if (id === "ade::Quit" || !stroke || !matches(event, stroke)) continue;
@@ -172,6 +176,7 @@ export function WorkspacePage() {
         sessions={list.data ?? []}
         openSession={setCurrent}
       />
+      <ShortcutSheet open={sheet} close={() => setSheet(false)} keys={keys} />
     </main>
   );
 }
@@ -360,7 +365,7 @@ function useQuitHold(key: Stroke | null) {
       setStarted(null);
     };
     const down = async (event: KeyboardEvent) => {
-      if (!key || !matches(event, key) || event.repeat) return;
+      if (!key || !matches(event, key) || event.repeat || document.activeElement?.closest("[data-recording]")) return;
       event.preventDefault();
       if (await working()) hold();
       else void saveAndQuit();

@@ -12,6 +12,7 @@ export const COMMANDS = [
   { id: "ade::NewSession", title: "New session", key: "secondary-n" },
   { id: "ade::JumpPalette", title: "Jump to session", key: "secondary-j" },
   { id: "ade::CommandPalette", title: "Command palette", key: "secondary-k" },
+  { id: "ade::ShowShortcuts", title: "Keyboard shortcuts", key: "secondary-/" },
   { id: "ade::ToggleSidebar", title: "Toggle sidebar", key: "secondary-b" },
   { id: "ade::TogglePanel", title: "Toggle panel", key: "secondary-alt-b" },
   { id: "ade::NextTab", title: "Next tab", key: "secondary-shift-]" },
@@ -83,6 +84,24 @@ export function matches(event: KeyEvent, stroke: Stroke) {
   if (event.shiftKey === stroke.shift && keyOf(event) === stroke.key) return true;
   // A shifted symbol such as `~` names its own shift.
   return stroke.key.length === 1 && !stroke.shift && event.key === stroke.key && event.key !== keyOf(event);
+}
+
+/** A key pressed in the shortcut recorder as `keybindings.json` writes it, such as `cmd-shift-u`; null for a lone modifier. */
+export function recorded(event: KeyEvent) {
+  if (["Meta", "Control", "Alt", "Shift"].includes(event.key)) return null;
+  // gpui's own order and names (Keystroke::unparse), so a recorded key reads as one the gpui ADE wrote.
+  const platform = mac ? "cmd" : navigator.userAgent.includes("Windows") ? "win" : "super";
+  const modifiers = [
+    event.ctrlKey && "ctrl",
+    event.altKey && "alt",
+    event.metaKey && platform,
+    event.shiftKey && "shift",
+  ];
+  return [...modifiers.filter(Boolean), keyOf(event)].join("-");
+}
+
+export function sameStroke(a: Stroke | null, b: Stroke | null) {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /** The stroke as a hint writes it: `⌘⇧K` on macOS, `Ctrl+Shift+K` elsewhere. */

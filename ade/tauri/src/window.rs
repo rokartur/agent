@@ -50,6 +50,20 @@ pub fn keybindings(store: State<Mutex<Store>>) -> std::collections::BTreeMap<Str
         .unwrap_or_default()
 }
 
+/// Sets command `id`'s key in `keybindings.json`: `key`, or none when null; `default` drops the line, back to the
+/// default key. A broken file stays as it is and the error says why.
+#[tauri::command]
+pub fn set_keybinding(store: State<Mutex<Store>>, id: String, key: Option<String>, default: bool) -> Result<(), String> {
+    let path = store.lock().unwrap().root.join("keybindings.json");
+    let mut overrides: std::collections::BTreeMap<String, Option<String>> = ade_core::store::read_json(&path)?.unwrap_or_default();
+    if default {
+        overrides.remove(&id);
+    } else {
+        overrides.insert(id, key);
+    }
+    ade_core::store::write_json(&path, &serde_json::to_value(&overrides).expect("a map of strings serializes"))
+}
+
 /// The sessions not archived, the most recently updated first.
 #[tauri::command]
 pub async fn sessions(app: AppHandle) -> Vec<SessionInfo> {

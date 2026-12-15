@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { matches, parse, resolve } from "./keys";
+import { matches, parse, recorded, resolve } from "./keys";
 
 const press = (
   code: string,
@@ -32,6 +32,13 @@ test("a stroke matches the key under the finger with exactly its modifiers", () 
   expect(matches(press("Backquote", "`", { ctrl: true }), parse("ctrl-`")!)).toBe(true);
   expect(matches(press("Backquote", "~", { ctrl: true, shift: true }), parse("ctrl-~")!)).toBe(true);
   expect(matches(press("F6", "F6"), parse("f6")!)).toBe(true);
+});
+
+test("the recorder writes a key as keybindings.json does, and waits past a lone modifier", () => {
+  expect(recorded(press("KeyU", "U", { ctrl: true, shift: true }))).toBe("ctrl-shift-u");
+  expect(recorded(press("BracketRight", "]", { meta: true }))).toBe("super-]");
+  expect(recorded(press("ShiftLeft", "Shift", { shift: true }))).toBeNull();
+  expect(parse(recorded(press("F6", "F6"))!)).toEqual(parse("f6"));
 });
 
 test("the minus key and a bad modifier parse as gpui reads them", () => {

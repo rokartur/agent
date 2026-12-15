@@ -41,6 +41,7 @@
     "allow-layout",
     "allow-save-layout",
     "allow-keybindings",
+    "allow-set-keybinding",
     "allow-sessions",
     "allow-pop-out",
     "allow-working",

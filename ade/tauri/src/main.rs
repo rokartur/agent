@@ -194,6 +194,7 @@ fn main() {
             window::layout,
             window::save_layout,
             window::keybindings,
+            window::set_keybinding,
             window::sessions,
             window::pop_out,
             window::working,
