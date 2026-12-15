@@ -54,6 +54,7 @@ pub(super) fn render_item(item: &Item, width: usize, expanded: bool, thinking_sh
         Item::EditHooks(runs) => edit_hooks_lines(runs, width, expanded),
         Item::Subagent(run) => subagent_done_lines(run, width),
         Item::Error(text) => system_lines("✗", "error", text, ERROR, width),
+        Item::Peer { source, text } => peer_lines(source, text, width, expanded),
         Item::User(text) => prompt_rows(text, BRIGHT, width).into_iter().map(|row| band(row, width)).collect(),
         Item::Images(tags) => tags.iter().map(|tag| image_row(tag)).collect(),
         Item::Assistant { text, thinking } => {
@@ -103,6 +104,17 @@ pub(super) fn thinking_lines(thinking: &str, width: usize, full: bool) -> Vec<Li
         rows.push(more_lines(hidden));
     }
     rows
+}
+
+fn peer_lines(source: &str, text: &str, width: usize, expanded: bool) -> Vec<Line> {
+    let body = markdown::render(text, width.saturating_sub(2));
+    let head = vec![span("ℹ ", SYSTEM), span(format!("{source}:"), SYSTEM)];
+    if !expanded {
+        return vec![truncate(&[head, vec![span(format!(" {} lines · ctrl+o", body.len()), MUTED)]].concat(), width)];
+    }
+    let mut lines = vec![head];
+    lines.extend(body.into_iter().map(|row| [vec![span("  ", PLAIN)], row].concat()));
+    lines
 }
 
 fn more_lines(hidden: usize) -> Line {
@@ -512,7 +524,7 @@ pub(super) fn blank_between(item: &Item, below: &Item) -> bool {
 pub(super) fn transcript_run(item: &Item) -> Option<&'static str> {
     match item {
         Item::Tool { .. } | Item::Todos(_) => Some("tool"),
-        Item::System { .. } | Item::EditHooks(_) | Item::Subagent(_) | Item::Error(_) => Some("log"),
+        Item::System { .. } | Item::Peer { .. } | Item::EditHooks(_) | Item::Subagent(_) | Item::Error(_) => Some("log"),
         _ => None,
     }
 }
@@ -531,7 +543,7 @@ pub(super) fn history_items(messages: &[Value]) -> Vec<Item> {
                             let (source, text) = notice_source(text);
                             Item::System { source: source.into(), text: text.into(), tone: notice_tone(text) }
                         }
-                        Some("peer") if let Some((source, text)) = peer_notice(text) => Item::System { source, text, tone: Tone::Info },
+                        Some("peer") if let Some(item) = peer_notice(text) => item,
                         Some(source) => Item::System { source: source.into(), text: text.lines().next().unwrap_or_default().into(), tone: Tone::Info },
                         None => Item::User(skill_command(text).unwrap_or_else(|| text.to_string())),
                     });

@@ -358,6 +358,11 @@ enum Item {
     /// A foreground subagent's end: status, label, tool calls, time, tokens.
     Subagent(Arc<Run>),
     Error(String),
+    /// A message from another session: folded to its sender, ctrl+o shows the body as markdown.
+    Peer {
+        source: String,
+        text: String,
+    },
     User(String),
     /// The `[Image #n]` tags of the prompt above, drawn right under it without a blank line.
     Images(Vec<String>),
@@ -1200,7 +1205,7 @@ fn image_slots(text: &str, images: Vec<Value>) -> Vec<Value> {
 /// Whether anything but notices came after the last prompt on screen.
 fn answered(entries: &[Entry]) -> bool {
     let mut since_prompt = entries.iter().rev().take_while(|entry| !matches!(entry.item, Item::User(_)));
-    !since_prompt.all(|entry| matches!(entry.item, Item::System { .. } | Item::Images(_)))
+    !since_prompt.all(|entry| matches!(entry.item, Item::System { .. } | Item::Peer { .. } | Item::Images(_)))
 }
 
 fn rewind_entry(entries: &[Entry], points: &[RewindPoint], chosen: usize) -> Option<usize> {
@@ -1230,19 +1235,19 @@ fn follow_up_head<'a>(source: &str, text: &'a str) -> &'a str {
     head.split_once(&format!(" {source} ")).map_or(head, |(_, rest)| rest)
 }
 
-/// A peer message as `(source, text)`: the sender and where it works instead of the delivery boilerplate,
-/// then the first lines of what it said. None for text from another producer.
-fn peer_notice(text: &str) -> Option<(String, String)> {
+/// A peer message or state change under the sender and where it works instead of the delivery boilerplate.
+/// None for text from another producer.
+fn peer_notice(text: &str) -> Option<Item> {
     if let Some(rest) = text.strip_prefix("Message from another agent session ") {
         let (from, rest) = rest.split_once(" in ")?;
         let (cwd, _) = rest.split_once(", not from the user.")?;
         let body = rest.split_once("\n\n").map_or("", |(_, body)| body);
-        return Some((peer_source(from, cwd), body.lines().take(3).collect::<Vec<_>>().join("\n")));
+        return Some(Item::Peer { source: peer_source(from, cwd), text: body.trim().to_string() });
     }
     let rest = text.strip_prefix("Session ")?;
     let (from, rest) = rest.split_once(" (")?;
     let (cwd, state) = rest.split_once(") ")?;
-    Some((peer_source(from, cwd), state.trim_end_matches('.').to_string()))
+    Some(Item::System { source: peer_source(from, cwd), text: state.trim_end_matches('.').to_string(), tone: Tone::Info })
 }
 
 /// "/x/vscode-gpui/.agents/worktrees/m11-layout" reads "vscode-gpui/m11-layout": many sessions share a repo.

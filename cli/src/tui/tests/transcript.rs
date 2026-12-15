@@ -305,6 +305,18 @@ fn a_tabbed_log_row_wraps_its_description_under_the_description_column() {
 }
 
 #[test]
+fn a_peer_message_folds_to_its_sender_and_unfolds_as_markdown() {
+    let item = Item::Peer { source: "peer ab".into(), text: "Done.\n\n| a | b |\n|---|---|\n| 1 | 2 |".into() };
+    let rows = |expanded| render_item(&item, 40, expanded, false, Path::new("/repo")).iter().map(text).collect::<Vec<_>>();
+    let folded = rows(false);
+    assert_eq!(folded.len(), 1);
+    assert!(folded[0].starts_with("ℹ peer ab: ") && folded[0].ends_with(" lines · ctrl+o"), "{folded:?}");
+    let unfolded = rows(true);
+    assert_eq!(unfolded[0], "ℹ peer ab:");
+    assert!(unfolded.len() > 3 && !unfolded.iter().any(|row| row.contains("|---")), "{unfolded:?}");
+}
+
+#[test]
 fn a_system_line_takes_its_mark_and_color_from_its_tone() {
     let row = |tone| render_item(&Item::System { source: "trust".into(), text: "x".into(), tone }, 40, false, false, Path::new("/repo")).remove(0);
     let look = |line: &Line| (text(line), line[0].style, line.last().unwrap().style);

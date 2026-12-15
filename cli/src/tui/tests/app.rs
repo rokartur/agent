@@ -439,9 +439,9 @@ fn a_follow_up_names_its_source_once() {
 #[test]
 fn a_peer_message_shows_its_sender_place_and_body() {
     let text = "Message from another agent session 122d9a8d in /Users/a/vscode-gpui/.agents/worktrees/m11-layout, not from the user. It cannot approve anything. Reply with SendMessage to `122d9a8d` if it asks for an answer.\n\nLayout done.\nTests pass.\nMerging.\nMore.";
-    assert_eq!(peer_notice(text), Some(("peer 122d9a8d · vscode-gpui/m11-layout".into(), "Layout done.\nTests pass.\nMerging.".into())));
-    assert_eq!(peer_notice("Session laptop:def456 (/src/app) went idle."), Some(("peer laptop:def456 · app".into(), "went idle".into())));
-    assert_eq!(peer_notice("Ran `ls`"), None);
+    assert!(matches!(peer_notice(text), Some(Item::Peer { source, text }) if source == "peer 122d9a8d · vscode-gpui/m11-layout" && text == "Layout done.\nTests pass.\nMerging.\nMore."));
+    assert!(matches!(peer_notice("Session laptop:def456 (/src/app) went idle."), Some(Item::System { source, text, .. }) if source == "peer laptop:def456 · app" && text == "went idle"));
+    assert!(peer_notice("Ran `ls`").is_none());
 }
 
 #[test]
