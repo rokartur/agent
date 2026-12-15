@@ -140,10 +140,11 @@ test("New terminal runs the user's shell in the session's folder and types into 
   const terminal = app.page.locator("[data-terminal]");
   await expect(terminal.locator(".xterm")).toBeVisible();
   await terminal.click();
-  await app.page.keyboard.type("echo hi-$((1+1)) > out.txt\n");
+  // sh on macOS and Linux, cmd.exe on Windows: both read this line alike.
+  await app.page.keyboard.type("echo hi> out.txt\n");
   await expect
-    .poll(() => (existsSync(join(folder, "out.txt")) ? readFileSync(join(folder, "out.txt"), "utf8") : ""))
-    .toBe("hi-2\n");
+    .poll(() => (existsSync(join(folder, "out.txt")) ? readFileSync(join(folder, "out.txt"), "utf8").trim() : ""))
+    .toBe("hi");
   await app.quit();
 });
 
@@ -188,6 +189,7 @@ test("An ended shell says how and restarts; closing a running terminal's tab ask
 });
 
 test("mod+f in a terminal finds in its output and Escape gives the keys back", async ({ launch }) => {
+  test.skip(process.platform === "win32", "cmd.exe has no printf");
   const home = newHome();
   seedIndex(home, [{ id: "t", title: "T", cwd: home, updated: 1, command: [] }]);
   const app = await launch(home, { SHELL: "/bin/sh" });
@@ -208,6 +210,7 @@ test("mod+f in a terminal finds in its output and Escape gives the keys back", a
 });
 
 test("A terminal program names its tab and copies with OSC 52, and a paste reaches it", async ({ launch }) => {
+  test.skip(process.platform === "win32", "cmd.exe has no printf and sets its own title");
   const home = newHome();
   seedIndex(home, [{ id: "t", title: "T", cwd: home, updated: 1, command: [] }]);
   const app = await launch(home, { SHELL: "/bin/sh" });

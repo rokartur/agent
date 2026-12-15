@@ -23,6 +23,12 @@ struct Pty {
 /// go out together.
 const FRAME: Duration = Duration::from_millis(8);
 
+/// What a terminal's reader hands its sender: output, or how the program ended.
+enum Chunk {
+    Output(Vec<u8>),
+    Ended(String),
+}
+
 /// Starts `command` in a PTY as terminal `id`, in `cwd` when given; its output goes to `output`. An empty command is
 /// the user's login shell. When the program ends, after its last output, `exited` gets how: "Exited with code 0.".
 #[tauri::command]
@@ -55,43 +61,65 @@ pub fn term_open(
     let mut reader = pair.master.try_clone_reader().map_err(|error| error.to_string())?;
     let writer = pair.master.take_writer().map_err(|error| error.to_string())?;
     terminals.0.lock().unwrap().insert(id, Pty { master: pair.master, writer });
-    let (reads, batches) = mpsc::channel::<Vec<u8>>();
-    let (ended, end) = mpsc::channel::<String>();
+    let (reads, batches) = mpsc::channel::<Chunk>();
+    // ConPTY keeps the output open until the pseudoconsole closes, so on Windows the read never ends at the exit.
+    #[cfg(windows)]
+    {
+        let reads = reads.clone();
+        std::thread::spawn(move || reads.send(Chunk::Ended(how_it_ended(child.wait()))));
+    }
     std::thread::spawn(move || {
         let mut buffer = vec![0; 64 * 1024];
         while let Ok(read) = reader.read(&mut buffer) {
-            if read == 0 || reads.send(buffer[..read].to_vec()).is_err() {
+            if read == 0 || reads.send(Chunk::Output(buffer[..read].to_vec())).is_err() {
                 break;
             }
         }
-        let how = match child.wait() {
-            Ok(status) => match status.signal() {
-                Some(signal) => format!("Ended by {signal}."),
-                None => format!("Exited with code {}.", status.exit_code()),
-            },
-            Err(error) => error.to_string(),
-        };
-        let _ = ended.send(how);
+        #[cfg(unix)]
+        let _ = reads.send(Chunk::Ended(how_it_ended(child.wait())));
     });
     std::thread::spawn(move || {
         let mut last = Instant::now() - FRAME;
-        while let Ok(mut batch) = batches.recv() {
+        while let Ok(first) = batches.recv() {
+            let mut batch = match first {
+                Chunk::Output(bytes) => bytes,
+                Chunk::Ended(how) => {
+                    let _ = exited.send(how);
+                    return;
+                }
+            };
+            let mut ended = None;
             let due = last + FRAME;
-            while let Some(wait) = due.checked_duration_since(Instant::now())
+            while ended.is_none()
+                && let Some(wait) = due.checked_duration_since(Instant::now())
                 && let Ok(more) = batches.recv_timeout(wait)
             {
-                batch.extend(more);
+                match more {
+                    Chunk::Output(bytes) => batch.extend(bytes),
+                    Chunk::Ended(how) => ended = Some(how),
+                }
             }
             last = Instant::now();
             if output.send(InvokeResponseBody::Raw(batch)).is_err() {
                 return;
             }
-        }
-        if let Ok(how) = end.recv() {
-            let _ = exited.send(how);
+            if let Some(how) = ended {
+                let _ = exited.send(how);
+                return;
+            }
         }
     });
     Ok(())
+}
+
+fn how_it_ended(status: std::io::Result<portable_pty::ExitStatus>) -> String {
+    match status {
+        Ok(status) => match status.signal() {
+            Some(signal) => format!("Ended by {signal}."),
+            None => format!("Exited with code {}.", status.exit_code()),
+        },
+        Err(error) => error.to_string(),
+    }
 }
 
 #[tauri::command]

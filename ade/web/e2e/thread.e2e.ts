@@ -413,6 +413,7 @@ test("the composer's / and $ menus insert the agent's commands and skills, and @
 test("the agent picker moves a prompted session to another agent, whose next prompt carries the history", async ({
   launch,
 }) => {
+  test.skip(process.platform === "win32", "the fake OpenCode is a sh script");
   const home = newHome();
   // OpenCode on PATH is the fake agent under its name.
   const bin = join(home, "bin");

@@ -122,7 +122,7 @@ fn main() {
     // end tests give the app a home of their own.
     let root = match bench {
         Some(_) => std::env::temp_dir().join(format!("ade-bench-{}", std::process::id())),
-        None => std::env::home_dir().expect("a home directory").join(".agents/app"),
+        None => std::env::home_dir().expect("a home directory").join(".agents").join("app"),
     };
     let instance = ade_core::instance::Launch { args: args[1..].to_vec(), cwd: std::env::current_dir().unwrap_or_default() };
     let socket = root.join("instance.sock");

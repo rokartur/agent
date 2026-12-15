@@ -148,7 +148,11 @@ function start(terminal: string, cwd: string | null) {
   term.loadAddon(fit);
   term.loadAddon(search);
   term.open(element);
-  term.loadAddon(new WebglAddon());
+  try {
+    term.loadAddon(new WebglAddon());
+  } catch {
+    // No WebGL (Linux under Xvfb, a blocklisted GPU): xterm keeps its DOM renderer.
+  }
   const shown: Open = { element, term, fit, search, cwd, pty: 0, exited: null, title: "" };
   term.onTitleChange((title) => {
     shown.title = title;
