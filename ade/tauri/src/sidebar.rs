@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use ade_core::activity::{self, Attention, Entry};
 use ade_core::sidebar::{self, Card, Filed, Group, View};
 use ade_core::store::{Section, Store};
 use serde::Serialize;
@@ -31,6 +32,22 @@ pub fn sidebar(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>
     let live = sessions.statuses(store.running());
     let notices = sidebar::notices(&store, &HashMap::new(), &missing.0, &HashSet::new());
     Listing { groups: sidebar::groups(&store, &live, &view), notices: notices.into_iter().map(|(id, text)| Notice { id, text }).collect() }
+}
+
+/// The activity feed, and through its unread entries the bell.
+#[tauri::command]
+pub fn activity(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>) -> Vec<Entry> {
+    let store = store.lock().unwrap();
+    let live = sessions.statuses(store.running());
+    let mut waiting = Vec::new();
+    for meta in store.sessions().into_iter().filter(|meta| !meta.archived) {
+        if live.get(&meta.id) == Some(&sidebar::Status::NeedsYou) {
+            waiting.push((meta.id, Attention::NeedsYou));
+        } else if meta.unread {
+            waiting.push((meta.id, Attention::Finished));
+        }
+    }
+    activity::feed(&store, &waiting)
 }
 
 /// Files sessions into `section`, or each keeps its own on none, and in or out of the archive; returns how they were.

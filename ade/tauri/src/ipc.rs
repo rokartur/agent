@@ -317,14 +317,18 @@ pub fn answer(sessions: State<Sessions>, id: String, request: Value, answer: Val
     answer_with(&live, schema.as_ref(), request, answer)
 }
 
-/// Shows or hides session `id` in a window: a turn that ends while shown is seen, not unread.
+/// Shows or hides session `id` in a window: showing it reads it, and a turn that ends while shown is seen, not unread.
 #[tauri::command]
-pub fn show_thread(sessions: State<Sessions>, id: String, shown: bool) {
-    let mut showing = sessions.shown.lock().unwrap();
-    if shown {
-        showing.insert(id);
-    } else {
-        showing.remove(&id);
+pub fn show_thread(store: State<Mutex<Store>>, sessions: State<Sessions>, id: String, shown: bool) -> Result<(), String> {
+    if !shown {
+        sessions.shown.lock().unwrap().remove(&id);
+        return Ok(());
+    }
+    sessions.shown.lock().unwrap().insert(id.clone());
+    let mut store = store.lock().unwrap();
+    match store.session(&id) {
+        Some(meta) if meta.unread => store.save_session(SessionMeta { unread: false, ..meta }),
+        _ => Ok(()),
     }
 }
 
@@ -532,6 +536,7 @@ mod tests {
                 .register::<ade_core::forge::Stop>()
                 .register::<crate::projects::ProjectEntry>()
                 .register::<ade_core::projects::Form>()
+                .register::<ade_core::activity::Entry>()
                 .register::<crate::review::ReviewComment>(),
         );
         // The `_Serialize` shapes are what Rust sends; serde defaults make the `_Deserialize` ones looser.

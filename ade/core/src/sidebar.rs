@@ -436,6 +436,11 @@ pub fn agent_of(meta: &SessionMeta) -> &str {
 
 pub const NO_PROJECT: &str = "No project";
 
+/// A session in a worktree, not in its project's own folder; a scratch session's folder is no worktree.
+pub fn in_worktree(meta: &SessionMeta, root: &Path) -> bool {
+    meta.cwd != meta.project() && meta.project() != crate::workspace::scratch_root(root).to_string_lossy()
+}
+
 /// What the title bar and the sidebar call a project: scratch sessions belong to none.
 pub fn label_of(path: &str, root: &Path) -> String {
     if Path::new(path) == crate::workspace::scratch_root(root) { NO_PROJECT.to_string() } else { path.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or("/").to_string() }

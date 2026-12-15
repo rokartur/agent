@@ -236,6 +236,7 @@ fn main() {
             sidebar::file_sessions,
             sidebar::restore_sessions,
             sidebar::set_unread,
+            sidebar::activity,
             sidebar::drop_session,
             sidebar::set_project,
             sidebar::session_card,

@@ -1,4 +1,5 @@
 pub mod accent;
+pub mod activity;
 pub mod agents;
 pub mod awake;
 #[cfg(target_os = "macos")]

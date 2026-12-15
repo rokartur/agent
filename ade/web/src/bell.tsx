@@ -1,0 +1,79 @@
+// The bell in the sidebar footer: how many sessions wait on the user, and a list of them, each one click from its
+// session, with Mark all read and the way to the activity page. Needs you comes first.
+import { Button } from "@rokartur/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { Icon } from "./icon";
+import { activity, setUnread } from "./ipc";
+
+export function Bell({ open, showActivity }: { open: (id: string) => void; showActivity: () => void }) {
+  const [shown, setShown] = useState(false);
+  const feed = useQuery({ queryKey: ["activity"], queryFn: activity });
+  const client = useQueryClient();
+  const unread = feed.data?.filter((entry) => entry.unread) ?? [];
+  const waiting = [
+    ...unread.filter((entry) => entry.kind === "needs_you"),
+    ...unread.filter((entry) => entry.kind !== "needs_you"),
+  ];
+  const finished = unread.filter((entry) => entry.kind !== "needs_you").map((entry) => entry.id);
+  const count = waiting.length;
+  const markAllRead = async () => {
+    setShown(false);
+    await setUnread(finished, false);
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ["activity"] }),
+      client.invalidateQueries({ queryKey: ["sidebar"] }),
+    ]);
+  };
+  return (
+    <Popover open={shown} onOpenChange={setShown}>
+      <PopoverTrigger
+        aria-label={count === 0 ? "Notifications" : `Notifications, ${count} waiting`}
+        title="Notifications"
+        className="flex items-center gap-0.5 rounded-md p-1.5 text-xs text-secondary hover:bg-surface-muted hover:text-foreground"
+      >
+        <Icon name="bell" />
+        {count > 0 && <span>{count > 9 ? "9+" : count}</span>}
+      </PopoverTrigger>
+      <PopoverContent>
+        <div className="flex w-70 flex-col gap-1">
+          {count === 0 && <p className="p-2 text-sm text-secondary">Nothing waits on you.</p>}
+          <ul aria-label="Waiting sessions" className="flex max-h-90 flex-col gap-0.5 overflow-y-auto">
+            {waiting.map((entry) => (
+              <li key={entry.id}>
+                <button
+                  onClick={() => {
+                    setShown(false);
+                    open(entry.id);
+                  }}
+                  className="flex w-full flex-col rounded-md px-2 py-1 text-left hover:bg-surface-muted"
+                >
+                  <span className="truncate text-sm">{entry.title}</span>
+                  <span className={`text-xs ${entry.kind === "needs_you" ? "text-warning" : "text-secondary"}`}>
+                    {entry.kind === "needs_you" ? "Needs you" : "Finished"}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="flex gap-1 pt-1">
+            <Button variant="ghost" disabled={finished.length === 0} onClick={() => void markAllRead()}>
+              Mark all read
+            </Button>
+            <span className="flex-1" />
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setShown(false);
+                showActivity();
+              }}
+            >
+              Show activity
+            </Button>
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}

@@ -67,6 +67,7 @@
     "allow-file-sessions",
     "allow-restore-sessions",
     "allow-set-unread",
+    "allow-activity",
     "allow-drop-session",
     "allow-set-project",
     "allow-session-card",

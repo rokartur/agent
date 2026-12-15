@@ -5,12 +5,15 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { closable, confirmClose, DockView, focusedGroup, focusTab, title } from "./dock";
 import { Icon, IconButton } from "./icon";
+import { ActivityPage } from "./activity-page";
 import {
+  activity,
   loadLayout,
   popOut,
   quit,
   renameSession,
   saveLayout,
+  setBadge,
   sessionListing,
   sessions,
   sidebar,
@@ -38,6 +41,7 @@ import {
   toSaved,
   type Workspace,
 } from "./layout";
+import { onEveryRecord } from "./live";
 import { matches, useKeys, type CommandId, type Stroke } from "./keys";
 import { Palette, type PaletteKind } from "./palette";
 import type { OpenFile } from "./files-tab";
@@ -55,6 +59,7 @@ const SAVE_DELAY_MS = 300;
 /** The sidebar's listing the jump palette reads each session's status from: every session, none folded. */
 const JUMP_VIEW = { by_project: false, folded: [], query: "" };
 const mac = navigator.userAgent.includes("Mac");
+const STATUS_EVENTS = new Set(["turn_start", "turn_end", "permission", "question", "answered"]);
 
 export function WorkspacePage() {
   const saved = useQuery({ queryKey: ["layout"], queryFn: loadLayout, staleTime: Infinity });
@@ -65,9 +70,22 @@ export function WorkspacePage() {
   const [palette, setPalette] = useState<PaletteKind | null>(null);
   const [sheet, setSheet] = useState(false);
   // One page at a time, over the panes.
-  const [page, setPage] = useState<"settings" | "projects" | ForgeKind | null>(null);
+  const [page, setPage] = useState<"settings" | "projects" | "activity" | ForgeKind | null>(null);
   const [openFile, setOpenFile] = useState<OpenFile>();
   const client = useQueryClient();
+  // Every session's turn, not only a shown one's: a turn that ends in the background moves its row and rings the bell.
+  useEffect(
+    () =>
+      onEveryRecord((batch) => {
+        if (!batch.some(({ event }) => STATUS_EVENTS.has(event.type))) return;
+        void client.invalidateQueries({ queryKey: ["sidebar"] });
+        void client.invalidateQueries({ queryKey: ["activity"] });
+      }),
+    [client],
+  );
+  const feed = useQuery({ queryKey: ["activity"], queryFn: activity });
+  const unread = feed.data?.filter((entry) => entry.unread).length ?? 0;
+  useEffect(() => void setBadge(unread), [unread]);
   const keys = useKeys();
   if (saved.data && !workspace) setWorkspace(fromSaved(saved.data));
 
@@ -116,6 +134,7 @@ export function WorkspacePage() {
     if (id === "ade::OpenSettings") return setPage("settings");
     if (id === "ade::ShowPullRequests") return setPage("pull_requests");
     if (id === "ade::ShowIssues") return setPage("issues");
+    if (id === "ade::ShowActivity") return setPage("activity");
     if (id === "ade::QuickOpen") return setPalette("files");
     if (id === "ade::SearchFiles") return setPalette("search");
     if (id === "ade::SearchSessions") return setPalette("found");
@@ -226,6 +245,15 @@ export function WorkspacePage() {
             />
           )}
           {page === "projects" && <ProjectsPage selected={chat?.project} close={() => setPage(null)} />}
+          {page === "activity" && (
+            <ActivityPage
+              open={(id) => {
+                setPage(null);
+                setCurrent(id);
+              }}
+              close={() => setPage(null)}
+            />
+          )}
           {(page === "pull_requests" || page === "issues") && chat && (
             <ForgePage session={chat.id} kind={page} close={() => setPage(null)} />
           )}

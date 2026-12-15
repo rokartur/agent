@@ -6,6 +6,7 @@ import { cn } from "cn";
 import { ContextMenuPanel, ContextMenuRoot, ContextMenuTrigger } from "@rokartur/ui/context-menu";
 import { HoverCardContent, HoverCardRoot, HoverCardTrigger } from "@rokartur/ui/hover-card";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Bell } from "./bell";
 import { Icon, IconButton } from "./icon";
 import {
   dropSession,
@@ -37,7 +38,7 @@ type Props = {
   current: string | undefined;
   open: (id: string) => void;
   openInLane: (id: string) => void;
-  openPage: (page: "projects" | "settings") => void;
+  openPage: (page: "projects" | "settings" | "activity") => void;
 };
 
 export function Sidebar({ current, open, openInLane, openPage }: Props) {
@@ -174,6 +175,7 @@ export function Sidebar({ current, open, openInLane, openPage }: Props) {
           onClick={() => setView({ ...view, show_hidden: !view.show_hidden })}
         />
         <span className="flex-1" />
+        <Bell open={open} showActivity={() => openPage("activity")} />
         <IconButton label="Projects" icon="folder-open" onClick={() => openPage("projects")} />
         <IconButton label="Settings" icon="settings" onClick={() => openPage("settings")} />
       </div>

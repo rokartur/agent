@@ -30,6 +30,7 @@ export const COMMANDS = [
   { id: "ade::ReviewChanges", title: "Review the changes", key: null },
   { id: "ade::ShowPullRequests", title: "Show pull requests", key: null },
   { id: "ade::ShowIssues", title: "Show issues", key: null },
+  { id: "ade::ShowActivity", title: "Show activity", key: null },
   { id: "terminal::ToggleTerminal", title: "Toggle terminal", key: "ctrl-`" },
   { id: "terminal::NewTerminal", title: "New terminal", key: null },
 ] as const;

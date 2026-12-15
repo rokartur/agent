@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  ActivityEntry,
   Card_Serialize as Card,
   Changes,
   FileListing,
@@ -45,6 +46,7 @@ export type SessionInfo = SessionInfo_Serialize;
 export type SidebarGroup = Group_Serialize;
 export type Row = Row_Serialize;
 export type {
+  ActivityEntry,
   Card,
   Command,
   ConfigOption,
@@ -284,6 +286,12 @@ export const fileSessions = (ids: string[], section: Section | null, archived: b
 export const restoreSessions = (filed: Filed[]) => invoke("restore_sessions", { filed });
 
 export const setUnread = (ids: string[], unread: boolean) => invoke("set_unread", { ids, unread });
+
+/** The activity feed, newest first; its unread entries are the bell's. */
+export const activity = () => invoke<ActivityEntry[]>("activity");
+
+/** The unread count on the app's icon. */
+export const setBadge = (count: number) => invoke("set_badge", { count });
 
 /** Puts `dragged` just above `target`, filed into `section` when the drop names one. */
 export const dropSession = (dragged: string, target: string, section: Section | null, byProject: boolean) =>

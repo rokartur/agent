@@ -18,8 +18,6 @@ import { foldLive, openRequest, storedThread, type LiveThread } from "./thread";
 import { TerminalView } from "./terminal-view";
 import { ThreadView } from "./thread-view";
 
-const STATUS_EVENTS = new Set(["turn_start", "turn_end", "permission", "question", "answered"]);
-
 type Props = {
   tab: Tab;
   session: SessionInfo | undefined;
@@ -80,15 +78,17 @@ function SessionThread({ id, openSession }: { id: string; openSession?: (id: str
   const storedRef = useRef(stored);
   storedRef.current = stored;
   useEffect(() => {
-    void showThread(id, true);
+    void showThread(id, true).then(() =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ["sidebar"] }),
+        client.invalidateQueries({ queryKey: ["activity"] }),
+      ]),
+    );
     const stop = onRecords(id, (batch) => {
       setLive((old) => {
         const from = storedRef.current;
         return { from, live: foldLive(old.from === from ? old.live : from, batch) };
       });
-      // The row's status and title in the sidebar follow the turn and its open requests.
-      if (batch.some(({ event }) => STATUS_EVENTS.has(event.type)))
-        void client.invalidateQueries({ queryKey: ["sidebar"] });
     });
     return () => {
       stop();

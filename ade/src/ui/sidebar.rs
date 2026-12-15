@@ -1297,10 +1297,7 @@ fn monogram(cwd: &str, root: &Path) -> Option<String> {
     Some(cwd.rsplit('/').find(|part| !part.is_empty()).and_then(|name| name.chars().next()).unwrap_or('/').to_uppercase().to_string())
 }
 
-/// A session in a worktree, not in its project's own folder; a scratch session's folder is no worktree.
-pub fn in_worktree(meta: &SessionMeta, root: &Path) -> bool {
-    meta.cwd != meta.project() && meta.project() != crate::workspace::scratch_root(root).to_string_lossy()
-}
+pub use ade_core::sidebar::in_worktree;
 
 /// A session's hover card around `trigger`: a sidebar row's, and the chat tab title's.
 pub fn session_card(sidebar: Entity<Sidebar>, id: impl Into<ElementId>, meta: SessionMeta, trigger: impl IntoElement + 'static) -> HoverCard {

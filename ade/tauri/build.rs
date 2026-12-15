@@ -63,6 +63,7 @@ fn main() {
         "file_sessions",
         "restore_sessions",
         "set_unread",
+        "activity",
         "drop_session",
         "set_project",
         "session_card",

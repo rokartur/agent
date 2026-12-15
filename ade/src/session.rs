@@ -86,14 +86,8 @@ pub use crate::turn::Queued;
 
 pub use ade_core::sidebar::Status;
 
-/// Why a session waits on the user. System notifications, the Dock badge, the bell and the attention pill all read it
-/// through `waiting`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Attention {
-    NeedsYou,
-    /// A turn ended while the session was not shown, and it has not been shown since.
-    Finished,
-}
+/// System notifications, the Dock badge, the bell and the attention pill all read it through `waiting`.
+pub use ade_core::activity::Attention;
 
 /// Each session that waits on the user, with why, in the index's order. An open session answers from its records, any
 /// other from its index record: only a running agent can wait on a request.

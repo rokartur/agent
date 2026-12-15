@@ -58,9 +58,10 @@ test("a click on a row shows its session in the chat, and the chips filter the l
   const home = newHome();
   const codex = ["/opt/bin/codex", "app-server"];
   seedIndex(home, [
-    session("a", 1, { command: codex, unread: true }),
+    session("a", 1, { command: codex }),
     session("b", 2),
     session("c", 3, { command: codex }),
+    session("d", 0, { command: codex, unread: true }),
   ]);
   const app = await launch(home);
   const row = (id: string) => app.page.locator(`[data-session="${id}"]`);
@@ -74,10 +75,10 @@ test("a click on a row shows its session in the chat, and the chips filter the l
 
   await app.page.getByRole("button", { name: "Filters" }).click();
   await app.page.getByRole("combobox", { name: "Agent" }).selectOption("codex");
-  await expect(app.page.locator("[data-session]")).toHaveCount(2);
+  await expect(app.page.locator("[data-session]")).toHaveCount(3);
   await app.page.getByRole("combobox", { name: "Status" }).selectOption("Done");
   await expect(app.page.locator("[data-session]")).toHaveCount(1);
-  await expect(row("a")).toBeVisible();
+  await expect(row("d")).toBeVisible();
   await app.quit();
 });
 
