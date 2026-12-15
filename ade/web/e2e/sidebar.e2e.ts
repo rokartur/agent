@@ -112,6 +112,9 @@ test("New session in a worktree runs the approved setup script in a worktree of 
   git("commit", "-q", "-m", "init");
   seedIndex(home, [session("a", 1, { cwd: repo })]);
   const app = await launch(home);
+  // A failed start rejects in the page with no UI yet; its message tells why the chat stayed.
+  const errors: string[] = [];
+  app.page.on("pageerror", (error) => errors.push(error.message));
   await app.page.getByRole("button", { name: "Group by project" }).click();
   await app.page.getByLabel("repo project").click({ button: "right" });
   let asked = "";
@@ -121,7 +124,11 @@ test("New session in a worktree runs the approved setup script in a worktree of 
   });
   await app.page.getByRole("menuitem", { name: "New session in a worktree" }).click();
   const chat = app.page.getByTestId("chat");
-  await expect(chat).not.toHaveAttribute("data-thread", "a");
+  await expect(chat)
+    .not.toHaveAttribute("data-thread", "a")
+    .catch((error: unknown) => {
+      throw new Error(`Page errors: ${errors.join("\n") || "none"}\n${String(error)}`);
+    });
   expect(asked).toContain("echo made > made.txt");
   await expect(chat.getByText(/Worktree ready on /)).toBeVisible({ timeout: 30_000 });
   const made = readIndex(home).find((record) => record.kind === undefined && record.id !== "a")!;
