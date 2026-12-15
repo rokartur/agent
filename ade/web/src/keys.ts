@@ -14,6 +14,12 @@ export const COMMANDS = [
   { id: "ade::CommandPalette", title: "Command palette", key: "secondary-k" },
   { id: "ade::ToggleSidebar", title: "Toggle sidebar", key: "secondary-b" },
   { id: "ade::TogglePanel", title: "Toggle panel", key: "secondary-alt-b" },
+  { id: "ade::NextTab", title: "Next tab", key: "secondary-shift-]" },
+  { id: "ade::PreviousTab", title: "Previous tab", key: "secondary-shift-[" },
+  { id: "ade::CloseTab", title: "Close tab", key: "secondary-w" },
+  // F6 walks the panes as in VS Code and Windows; Tab stays with the controls inside a pane.
+  { id: "ade::FocusNextPane", title: "Focus next pane", key: "f6" },
+  { id: "ade::FocusPreviousPane", title: "Focus previous pane", key: "shift-f6" },
   { id: "ade::ShowFiles", title: "Show files", key: null },
   { id: "ade::ReviewChanges", title: "Review the changes", key: null },
   { id: "terminal::ToggleTerminal", title: "Toggle terminal", key: "ctrl-`" },

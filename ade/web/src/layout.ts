@@ -193,6 +193,26 @@ export function restoreTab(workspace: Workspace, tab: Tab): Workspace {
   );
 }
 
+/** The groups on screen in F6's order: the left dock, the center, the bottom dock, the right dock. */
+export function shownGroups(workspace: Workspace) {
+  const docked = (dock: Dock | null) => (dock?.open ? groups(dock.node) : []);
+  return [
+    ...docked(workspace.left),
+    ...groups(workspace.center),
+    ...docked(workspace.bottom),
+    ...docked(workspace.right),
+  ];
+}
+
+/** Shows the tab `by` places from group `id`'s active one, wrapping around. */
+export function stepTab(workspace: Workspace, id: string, by: number): Workspace {
+  const group = roots(workspace)
+    .flatMap((root) => groups(root.node))
+    .find((group) => group.id === id);
+  if (!group?.tabs.length) return workspace;
+  return activate(workspace, id, (group.active + by + group.tabs.length) % group.tabs.length);
+}
+
 /** Brings `tab` to the front, opening its dock; a tab not in the window comes in as `restoreTab` puts it. */
 export function showTab(workspace: Workspace, tab: Tab): Workspace {
   const key = tabKey(tab);

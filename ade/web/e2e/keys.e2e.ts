@@ -19,6 +19,30 @@ test("a command rebound in keybindings.json runs on the new key and not the old"
   await app.quit();
 });
 
+test("the tab keys step and close the focused group's tabs, and F6 moves between panes", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("a")]);
+  const app = await launch(home, { SHELL: "/bin/sh" });
+  const tab = (key: string) => app.page.locator(`[data-tab="${key}"]`);
+  await tab("files").click();
+  await expect(tab("files")).toHaveAttribute("aria-selected", "true");
+  await app.page.keyboard.press("ControlOrMeta+Shift+BracketRight");
+  await expect(tab("overview")).toHaveAttribute("aria-selected", "true");
+  await app.page.keyboard.press("F6");
+  await expect
+    .poll(() => app.page.evaluate(() => !!document.activeElement?.closest('[data-tab-content="chat"]')))
+    .toBe(true);
+
+  await app.page.getByRole("button", { name: "New terminal" }).click();
+  await expect(app.page.locator("[data-terminal] .xterm")).toBeVisible();
+  // On its tab, not in the shell: off macOS ctrl-w in the shell deletes a word.
+  await app.page.locator('[data-tab^="terminal:"]').click();
+  app.page.once("dialog", (dialog) => void dialog.accept());
+  await app.page.keyboard.press("ControlOrMeta+w");
+  await expect(app.page.locator('[data-tab^="terminal:"]')).toHaveCount(0);
+  await app.quit();
+});
+
 test("the command palette runs a command, and the jump palette opens a session", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, [

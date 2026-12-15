@@ -10,7 +10,9 @@ import {
   openLane,
   removeTab,
   restoreTab,
+  shownGroups,
   splitTab,
+  stepTab,
   toSaved,
   type Workspace,
 } from "./layout";
@@ -91,4 +93,13 @@ test("a new terminal opens the bottom dock and shows there, and every tab of the
   const [group] = groups(workspace.bottom!.node);
   expect(group!.tabs[group!.active]).toEqual({ kind: "terminal", terminal: "t1" });
   expect(allTabs(workspace).map((tab) => tab.kind)).toEqual(["chat", "diff", "files", "overview", "terminal"]);
+});
+
+test("next tab wraps around its group, and F6's order skips a closed dock", () => {
+  const workspace = fromSaved(saved);
+  expect(shownGroups(workspace).map((group) => group.tabs.length)).toEqual([1, 3]);
+  const right = groups(workspace.right!.node)[0]!;
+  const back = stepTab(workspace, right.id, -1);
+  expect(groups(back.right!.node)[0]!.active).toBe(2);
+  expect(groups(stepTab(back, right.id, 1).right!.node)[0]!.active).toBe(0);
 });

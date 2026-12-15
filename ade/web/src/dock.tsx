@@ -6,6 +6,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode,
 import type { SessionInfo, Tab } from "./ipc";
 import {
   activate,
+  groupOf,
   groups,
   moveTab,
   removeTab,
@@ -144,10 +145,7 @@ function NodeView(props: NodeProps) {
 function GroupView({ group, workspace, change, place, popOut, startDrag }: NodeProps & { group: Group }) {
   const shown = group.tabs[group.active];
   const close = (tab: Tab) => {
-    // shortcut: browser confirm until the dialog of #510.
-    if (tab.kind === "terminal" && terminalRunning(tab.terminal) && !confirm("Close this terminal? Its program ends."))
-      return;
-    change(removeTab(workspace, tabKey(tab)));
+    if (confirmClose(tab)) change(removeTab(workspace, tabKey(tab)));
   };
   const session = shown && place(shown);
   return (
@@ -174,8 +172,7 @@ function GroupView({ group, workspace, change, place, popOut, startDrag }: NodeP
             },
             { id: "pop-out", label: "Pop out", onSelect: () => popOut(tab) },
           ];
-          if (tab.kind === "terminal" || tab.kind === "lane")
-            items.push({ id: "close", label: "Close", onSelect: () => close(tab) });
+          if (closable(tab)) items.push({ id: "close", label: "Close", onSelect: () => close(tab) });
           return (
             <ContextMenuRoot key={key} label={`${title(tab)} tab`} items={items}>
               <ContextMenuTrigger>
@@ -215,6 +212,42 @@ function GroupView({ group, workspace, change, place, popOut, startDrag }: NodeP
       </div>
     </section>
   );
+}
+
+/** Terminals and lanes close; the chat, diff, files and overview tabs only move. */
+export function closable(tab: Tab) {
+  return tab.kind === "terminal" || tab.kind === "lane";
+}
+
+/** Whether `tab` may close: a terminal whose program runs asks first. */
+export function confirmClose(tab: Tab) {
+  // shortcut: browser confirm until the dialog of #510.
+  return !(
+    tab.kind === "terminal" &&
+    terminalRunning(tab.terminal) &&
+    !confirm("Close this terminal? Its program ends.")
+  );
+}
+
+/** The group the keyboard is in: the one holding the focused tab or its content, else the chat's. */
+export function focusedGroup(workspace: Workspace) {
+  const at = document.activeElement;
+  const key = at?.closest<HTMLElement>("[data-tab-content]")?.dataset.tabContent;
+  const id = key ? groupOf(workspace, key)?.group.id : at?.closest<HTMLElement>("[data-group]")?.dataset.group;
+  return id ?? groupOf(workspace, "chat")?.group.id;
+}
+
+/** Moves the keyboard into tab `key`'s content, or onto the tab itself when its content takes no focus. */
+export function focusTab(key: string) {
+  const content = document.querySelector(`[data-tab-content="${CSS.escape(key)}"]`);
+  // A text field first (the composer, the shell, the editor), then a button; a hidden file input refuses focus.
+  for (const selector of ["textarea, [contenteditable=true], input", "button"]) {
+    for (const inner of content?.querySelectorAll<HTMLElement>(selector) ?? []) {
+      inner.focus();
+      if (document.activeElement === inner) return;
+    }
+  }
+  document.querySelector<HTMLElement>(`[data-tab="${CSS.escape(key)}"]`)?.focus();
 }
 
 /** A side or bottom dock, sized in pixels by the handle on its inner edge. */

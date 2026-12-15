@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
-import { DockView, title } from "./dock";
+import { closable, confirmClose, DockView, focusedGroup, focusTab, title } from "./dock";
 import { Icon, IconButton } from "./icon";
 import {
   loadLayout,
@@ -26,6 +26,8 @@ import {
   restoreTab,
   setDock,
   showTab,
+  shownGroups,
+  stepTab,
   tabKey,
   toSaved,
   type Workspace,
@@ -81,7 +83,32 @@ export function WorkspacePage() {
     if (id === "ade::ShowFiles") return setWorkspace((old) => old && showTab(old, { kind: "files" }));
     if (id === "ade::ReviewChanges") return setWorkspace((old) => old && showTab(old, { kind: "diff" }));
     if (id === "terminal::ToggleTerminal") return toggleDock("bottom");
-    newTerminal();
+    if (id === "terminal::NewTerminal") return newTerminal();
+    if (workspace) tabCommand(id, workspace);
+  };
+  const tabCommand = (id: CommandId, workspace: Workspace) => {
+    const shown = shownGroups(workspace);
+    const at = focusedGroup(workspace) ?? shown[0]!.id;
+    const group = shown.find((group) => group.id === at) ?? shown[0]!;
+    let next = workspace;
+    let focus = group;
+    if (id === "ade::NextTab") next = stepTab(workspace, group.id, 1);
+    if (id === "ade::PreviousTab") next = stepTab(workspace, group.id, -1);
+    if (id === "ade::FocusNextPane" || id === "ade::FocusPreviousPane") {
+      const by = id === "ade::FocusNextPane" ? 1 : -1;
+      focus = shown[(shown.indexOf(group) + by + shown.length) % shown.length]!;
+    }
+    if (id === "ade::CloseTab") {
+      const tab = group.tabs[group.active];
+      if (!tab || !closable(tab) || !confirmClose(tab)) return;
+      next = removeTab(workspace, tabKey(tab));
+      focus = shownGroups(next).find((other) => other.id === group.id) ?? shownGroups(next)[0]!;
+    }
+    setWorkspace(next);
+    const landed = shownGroups(next).find((other) => other.id === focus.id)!;
+    const tab = landed.tabs[landed.active];
+    // After the commit: the tab's content shows only then, and a hidden element takes no focus.
+    if (tab) requestAnimationFrame(() => focusTab(tabKey(tab)));
   };
   const newSession = async () => {
     if (!chat) return;
@@ -96,6 +123,7 @@ export function WorkspacePage() {
   // Capture: the terminal's xterm stops the keys it takes before they bubble.
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
+      if (toTerminal(event)) return;
       for (const [id, stroke] of keys) {
         // Quit is held while agents work, so useQuitHold takes its key.
         if (id === "ade::Quit" || !stroke || !matches(event, stroke)) continue;
@@ -300,6 +328,12 @@ function useSave(workspace: Workspace | null) {
     const timer = setTimeout(() => void save(), SAVE_DELAY_MS);
     return () => clearTimeout(timer);
   }, [workspace]);
+}
+
+/** Off macOS ctrl and a letter is a control character for the program in a focused terminal (ctrl-w deletes a word). */
+function toTerminal(event: KeyboardEvent) {
+  const plainCtrl = event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey;
+  return !mac && plainCtrl && event.code.startsWith("Key") && !!document.activeElement?.closest(".xterm");
 }
 
 async function saveAndQuit() {
