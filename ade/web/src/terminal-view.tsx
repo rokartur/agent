@@ -10,7 +10,7 @@ import { closeTerminal, openTerminal, openTerminalLink, resizeTerminal, writeTer
 import { linksIn } from "./terminal-links";
 
 /** A terminal tab's xterm and its PTY. A tab moved to another pane keeps both: its element moves along. `exited` says
- * how its program ended, null while it runs. */
+ * how its program ended, null while it runs; `title` is the last one the program set (OSC 0 or 2). */
 type Open = {
   element: HTMLDivElement;
   term: Terminal;
@@ -19,11 +19,12 @@ type Open = {
   cwd: string | null;
   pty: number;
   exited: string | null;
-  changed: Set<() => void>;
+  title: string;
 };
 
 const open = new Map<string, Open>();
 let nextPty = 1;
+const listeners = new Set<() => void>();
 const mac = navigator.userAgent.includes("Mac");
 const MATCH = {
   matchBackground: "#f5c54266",
@@ -55,13 +56,7 @@ export function TerminalView({ terminal, cwd }: { terminal: string; cwd: string 
     shown.search.clearDecorations();
     shown.term.focus();
   };
-  const exited = useSyncExternalStore(
-    (changed) => {
-      shown.changed.add(changed);
-      return () => shown.changed.delete(changed);
-    },
-    () => shown.exited,
-  );
+  const exited = useSyncExternalStore(subscribe, () => shown.exited);
   useEffect(() => {
     host.current!.appendChild(shown.element);
     const refit = () => {
@@ -117,6 +112,11 @@ export function TerminalView({ terminal, cwd }: { terminal: string; cwd: string 
   );
 }
 
+/** The title terminal `terminal`'s program set, empty before it sets one. */
+export function useTerminalTitle(terminal: string) {
+  return useSyncExternalStore(subscribe, () => open.get(terminal)?.title ?? "");
+}
+
 /** Whether terminal `terminal`'s program still runs, so closing its tab would end it. */
 export function terminalRunning(terminal: string) {
   const shown = open.get(terminal);
@@ -149,7 +149,12 @@ function start(terminal: string, cwd: string | null) {
   term.loadAddon(search);
   term.open(element);
   term.loadAddon(new WebglAddon());
-  const shown: Open = { element, term, fit, search, cwd, pty: 0, exited: null, changed: new Set() };
+  const shown: Open = { element, term, fit, search, cwd, pty: 0, exited: null, title: "" };
+  term.onTitleChange((title) => {
+    shown.title = title;
+    notify();
+  });
+  term.parser.registerOscHandler(52, (data) => copyFromProgram(data));
   // shortcut: links resolve against the folder the terminal started in, not a later cd (no OSC 7 yet).
   term.registerLinkProvider({
     provideLinks(y, show) {
@@ -176,7 +181,7 @@ function spawn(shown: Open) {
   if (shown.pty) void closeTerminal(shown.pty);
   const pty = nextPty++;
   shown.pty = pty;
-  setExited(shown, null);
+  if (shown.exited !== null) setExited(shown, null);
   shown.term.write("\x1b[H\x1b[2J");
   const { term } = shown;
   void openTerminal(
@@ -194,5 +199,28 @@ function spawn(shown: Open) {
 
 function setExited(shown: Open, exited: string | null) {
   shown.exited = exited;
-  for (const changed of shown.changed) changed();
+  notify();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+function notify() {
+  for (const listener of listeners) listener();
+}
+
+/** OSC 52 `c;<base64>`: the program copies text. A read (`?`) gets no answer, so no program reads the clipboard. */
+function copyFromProgram(data: string) {
+  const encoded = data.slice(data.indexOf(";") + 1);
+  if (encoded === "?") return true;
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+  } catch {
+    return true; // Not base64: nothing to copy.
+  }
+  void navigator.clipboard.writeText(new TextDecoder().decode(bytes));
+  return true;
 }

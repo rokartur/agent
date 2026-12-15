@@ -207,6 +207,24 @@ test("mod+f in a terminal finds in its output and Escape gives the keys back", a
   await app.quit();
 });
 
+test("A terminal program names its tab and copies with OSC 52, and a paste reaches it", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [{ id: "t", title: "T", cwd: home, updated: 1, command: [] }]);
+  const app = await launch(home, { SHELL: "/bin/sh" });
+  await expect(app.page.getByTitle("Rename")).toHaveText("T");
+  await app.page.getByRole("button", { name: "New terminal" }).click();
+  await app.page.locator("[data-terminal]").click();
+  await app.page.keyboard.type("printf '\\033]2;build log\\a\\033]52;c;%s\\a' $(printf 'copied ż' | base64)\n");
+  await expect(app.page.locator('[data-tab^="terminal:"]')).toHaveText("build log");
+  await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe("copied ż");
+
+  await app.page.evaluate(() => navigator.clipboard.writeText("echo pasted > pasted.txt"));
+  await app.page.keyboard.press("ControlOrMeta+v");
+  await app.page.keyboard.press("Enter");
+  await expect.poll(() => existsSync(join(home, "pasted.txt"))).toBe(true);
+  await app.quit();
+});
+
 test("cmd-q while an agent works holds under an overlay, and a release keeps the app", async ({ launch }) => {
   const home = newHome();
   const app = await launch(home);

@@ -19,7 +19,7 @@ import {
   type Workspace,
   type Zone,
 } from "./layout";
-import { terminalRunning } from "./terminal-view";
+import { terminalRunning, useTerminalTitle } from "./terminal-view";
 
 type Props = {
   workspace: Workspace;
@@ -197,7 +197,7 @@ function GroupView({ group, workspace, change, place, popOut, startDrag }: NodeP
                       : "text-secondary hover:text-foreground",
                   )}
                 >
-                  {tab.kind === "lane" ? (place(tab)?.title ?? "Session") : title(tab)}
+                  <TabLabel tab={tab} place={place} />
                 </button>
               </ContextMenuTrigger>
               <ContextMenuPanel />
@@ -280,6 +280,16 @@ function Handle({ axis, resized }: { axis: "row" | "column"; resized: (delta: nu
       }}
     />
   );
+}
+
+function TabLabel({ tab, place }: { tab: Tab; place: (tab: Tab) => SessionInfo | undefined }) {
+  if (tab.kind === "lane") return place(tab)?.title ?? "Session";
+  if (tab.kind === "terminal") return <TerminalTitle terminal={tab.terminal} />;
+  return title(tab);
+}
+
+function TerminalTitle({ terminal }: { terminal: string }) {
+  return useTerminalTitle(terminal) || "Terminal";
 }
 
 export function title(tab: Tab) {
