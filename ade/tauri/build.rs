@@ -24,6 +24,7 @@ fn main() {
         "term_open",
         "term_write",
         "term_close",
+        "term_resize",
         "take_opened",
         "notify",
         "set_badge",

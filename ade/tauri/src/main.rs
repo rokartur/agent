@@ -179,6 +179,7 @@ fn main() {
             term::term_open,
             term::term_write,
             term::term_close,
+            term::term_resize,
             os::take_opened,
             os::notify,
             os::set_badge,

@@ -54,6 +54,12 @@ export function toSaved(workspace: Workspace): Layout {
   };
 }
 
+/** Every tab of the window, in the center and in each dock. */
+export function allTabs(workspace: Workspace) {
+  const roots = [workspace.center, workspace.left?.node, workspace.right?.node, workspace.bottom?.node];
+  return roots.flatMap((root) => (root ? groups(root).flatMap((group) => group.tabs) : []));
+}
+
 /** The groups of `node`, left to right and top to bottom. */
 export function groups(node: Node): Group[] {
   return node.kind === "group" ? [node] : node.children.flatMap(groups);
@@ -148,6 +154,22 @@ export function openLane(workspace: Workspace, session: string): Workspace {
     return { ...workspace, center };
   }
   return splitBeside(workspace, chat.group.id, "right", lane);
+}
+
+/** Shows a new terminal tab `terminal` in the bottom dock, opened. */
+export function addTerminal(workspace: Workspace, terminal: string): Workspace {
+  const bottom = workspace.bottom ?? {
+    node: { kind: "group", id: nextId(), tabs: [], active: 0 },
+    size: 240,
+    open: true,
+  };
+  const first = groups(bottom.node)[0]!;
+  const placed = { ...workspace, bottom: { ...bottom, open: true } };
+  return edit(placed, (group) =>
+    group.id === first.id
+      ? { ...group, tabs: [...group.tabs, { kind: "terminal", terminal }], active: group.tabs.length }
+      : group,
+  );
 }
 
 /** Puts back a tab that comes home from a window of its own: the chat in the center, the rest in the right dock. */

@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { closeTarget, expect, invoke, newHome, pageTargets, readIndex, seedIndex, test } from "./app";
 import type { Page } from "@playwright/test";
 
@@ -123,6 +125,25 @@ test("a layout saved while the chat is popped out has the chat in the center aft
   expect(await inDock(app.page, "diff")).toBe("right");
   await popOut("overview");
   await expect.poll(async () => (await pageTargets(app.port)).length).toBe(3);
+  await app.quit();
+});
+
+test("New terminal runs the user's shell in the session's folder and types into it", async ({ launch }) => {
+  const home = newHome();
+  const folder = join(home, "work");
+  mkdirSync(folder);
+  seedIndex(home, [{ id: "t", title: "T", cwd: folder, updated: 1, command: [] }]);
+  const app = await launch(home, { SHELL: "/bin/sh" });
+  // Before the session list loads, a new terminal has no session and opens in HOME.
+  await expect(app.page.getByTitle("Rename")).toHaveText("T");
+  await app.page.getByRole("button", { name: "New terminal" }).click();
+  const terminal = app.page.locator("[data-terminal]");
+  await expect(terminal.locator(".xterm")).toBeVisible();
+  await terminal.click();
+  await app.page.keyboard.type("echo hi-$((1+1)) > out.txt\n");
+  await expect
+    .poll(() => (existsSync(join(folder, "out.txt")) ? readFileSync(join(folder, "out.txt"), "utf8") : ""))
+    .toBe("hi-2\n");
   await app.quit();
 });
 

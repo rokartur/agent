@@ -28,6 +28,7 @@
     "allow-term-open",
     "allow-term-write",
     "allow-term-close",
+    "allow-term-resize",
     "allow-take-opened",
     "allow-notify",
     "allow-set-badge",

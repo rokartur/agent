@@ -62,7 +62,7 @@ async function attach(term: Terminal, command: string[], painted?: () => void) {
   const id = nextId++;
   const received: number[] = [];
   let bytes = 0;
-  await openTerminal(id, command, OPTIONS.cols, OPTIONS.rows, (output) => {
+  await openTerminal(id, command, null, OPTIONS.cols, OPTIONS.rows, (output) => {
     received.push(performance.now());
     bytes += output.byteLength;
     term.write(new Uint8Array(output));

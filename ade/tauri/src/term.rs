@@ -15,7 +15,7 @@ pub struct Terminals(Mutex<HashMap<u32, Pty>>);
 
 /// An open terminal's PTY master, which hangs up its program when dropped, and its input end.
 struct Pty {
-    _master: Box<dyn MasterPty + Send>,
+    master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
 }
 
@@ -23,19 +23,28 @@ struct Pty {
 /// go out together.
 const FRAME: Duration = Duration::from_millis(8);
 
-/// Starts `command` in a PTY as terminal `id`; its output goes to `output`.
+/// Starts `command` in a PTY as terminal `id`, in `cwd` when given; its output goes to `output`. An empty command is
+/// the user's login shell.
 #[tauri::command]
-pub fn term_open(terminals: State<Terminals>, id: u32, command: Vec<String>, cols: u16, rows: u16, output: Channel<InvokeResponseBody>) -> Result<(), String> {
-    let (program, args) = command.split_first().ok_or("an empty command")?;
+pub fn term_open(terminals: State<Terminals>, id: u32, command: Vec<String>, cwd: Option<String>, cols: u16, rows: u16, output: Channel<InvokeResponseBody>) -> Result<(), String> {
     let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }).map_err(|error| error.to_string())?;
-    let mut builder = CommandBuilder::new(program);
-    builder.args(args);
+    let mut builder = match command.split_first() {
+        Some((program, args)) => {
+            let mut builder = CommandBuilder::new(program);
+            builder.args(args);
+            builder
+        }
+        None => CommandBuilder::new_default_prog(),
+    };
+    if let Some(cwd) = cwd {
+        builder.cwd(cwd);
+    }
     builder.env("TERM", "xterm-256color");
     let mut child = pair.slave.spawn_command(builder).map_err(|error| error.to_string())?;
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().map_err(|error| error.to_string())?;
     let writer = pair.master.take_writer().map_err(|error| error.to_string())?;
-    terminals.0.lock().unwrap().insert(id, Pty { _master: pair.master, writer });
+    terminals.0.lock().unwrap().insert(id, Pty { master: pair.master, writer });
     let (reads, batches) = mpsc::channel::<Vec<u8>>();
     std::thread::spawn(move || {
         let mut buffer = vec![0; 64 * 1024];
@@ -69,6 +78,13 @@ pub fn term_write(terminals: State<Terminals>, id: u32, data: String) -> Result<
     let mut open = terminals.0.lock().unwrap();
     let pty = open.get_mut(&id).ok_or_else(|| format!("No terminal {id}."))?;
     pty.writer.write_all(data.as_bytes()).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn term_resize(terminals: State<Terminals>, id: u32, cols: u16, rows: u16) -> Result<(), String> {
+    let open = terminals.0.lock().unwrap();
+    let pty = open.get(&id).ok_or_else(|| format!("No terminal {id}."))?;
+    pty.master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }).map_err(|error| error.to_string())
 }
 
 /// Dropping the PTY master hangs up its program.

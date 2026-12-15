@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { DockView, title } from "./dock";
-import { Icon } from "./icon";
+import { Icon, IconButton } from "./icon";
 import {
   loadLayout,
   popOut,
@@ -16,9 +16,21 @@ import {
   type SessionInfo,
   type Tab,
 } from "./ipc";
-import { fromSaved, openLane, removeTab, restoreTab, setDock, tabKey, toSaved, type Workspace } from "./layout";
+import {
+  addTerminal,
+  allTabs,
+  fromSaved,
+  openLane,
+  removeTab,
+  restoreTab,
+  setDock,
+  tabKey,
+  toSaved,
+  type Workspace,
+} from "./layout";
 import { Sidebar } from "./sidebar";
 import { TabContent } from "./tab-content";
+import { closeTerminalsBut } from "./terminal-view";
 
 /** How long cmd-q is held to quit while a turn runs, as in the gpui ADE. */
 const QUIT_HOLD_MS = 1200;
@@ -33,6 +45,13 @@ export function WorkspacePage() {
   if (saved.data && !workspace) setWorkspace(fromSaved(saved.data));
 
   useSave(workspace);
+  // A terminal whose tab is gone, closed or popped out, ends with its program.
+  useEffect(() => {
+    if (!workspace) return;
+    const shown = new Set<string>();
+    for (const tab of allTabs(workspace)) if (tab.kind === "terminal") shown.add(tab.terminal);
+    closeTerminalsBut(shown);
+  }, [workspace]);
   useEffect(() => {
     const unlisten = listen<Tab>("popped_in", (event) => setWorkspace((old) => old && restoreTab(old, event.payload)));
     return () => void unlisten.then((stop) => stop());
@@ -42,17 +61,14 @@ export function WorkspacePage() {
   if (!workspace) return null;
   const chat = list.data?.find((session) => session.id === current) ?? list.data?.[0];
   const place = (tab: Tab): SessionInfo | undefined =>
-    tab.kind === "lane"
-      ? list.data?.find((session) => session.id === tab.session)
-      : tab.kind === "terminal"
-        ? undefined
-        : chat;
+    tab.kind === "lane" ? list.data?.find((session) => session.id === tab.session) : chat;
 
   return (
     <main className="flex h-screen flex-col bg-background text-foreground">
       <TitleBar
         session={chat}
         workspace={workspace}
+        newTerminal={() => setWorkspace(addTerminal(workspace, `${chat?.id ?? "shell"}-${Date.now().toString(36)}`))}
         toggle={(region) => setWorkspace(setDock(workspace, region, { open: !workspace[region]?.open }))}
       />
       <div className="flex min-h-0 flex-1">
@@ -80,10 +96,12 @@ export function WorkspacePage() {
 function TitleBar({
   session,
   workspace,
+  newTerminal,
   toggle,
 }: {
   session: SessionInfo | undefined;
   workspace: Workspace;
+  newTerminal: () => void;
   toggle: (region: "right" | "bottom") => void;
 }) {
   const crumbs = session ? breadcrumb(session) : [];
@@ -108,6 +126,7 @@ function TitleBar({
       </nav>
       {session && <SessionTitle key={session.id} session={session} />}
       <div data-tauri-drag-region className="flex-1 self-stretch" />
+      <IconButton label="New terminal" icon="square-terminal" onClick={newTerminal} />
       <ToggleButton
         label="Bottom panel"
         icon="panel-bottom"

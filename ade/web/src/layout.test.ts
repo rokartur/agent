@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
+  addTerminal,
+  allTabs,
   contains,
   fromSaved,
   groupOf,
@@ -81,4 +83,12 @@ describe("layout", () => {
     });
     expect(openLane(workspace, "second").center).toEqual(workspace.center);
   });
+});
+
+test("a new terminal opens the bottom dock and shows there, and every tab of the window lists it", () => {
+  const workspace = addTerminal(fromSaved(saved), "t1");
+  expect(workspace.bottom!.open).toBe(true);
+  const [group] = groups(workspace.bottom!.node);
+  expect(group!.tabs[group!.active]).toEqual({ kind: "terminal", terminal: "t1" });
+  expect(allTabs(workspace).map((tab) => tab.kind)).toEqual(["chat", "diff", "files", "overview", "terminal"]);
 });

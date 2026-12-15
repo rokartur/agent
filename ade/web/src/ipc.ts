@@ -136,22 +136,26 @@ export const rewindSession = (id: string, nth: number) => invoke("rewind_session
 /** Opens a link from session `id`'s thread in the browser, a document's app or its folder. */
 export const openLink = (id: string, url: string) => invoke("open_link", { id, url });
 
-/** Starts `command` in a PTY as terminal `id`; its output arrives as raw bytes, at most one message per frame. */
+/** Starts `command` in a PTY as terminal `id`, in `cwd` when given; an empty command is the login shell. Its output
+ * arrives as raw bytes, at most one message per frame. */
 export function openTerminal(
   id: number,
   command: string[],
+  cwd: string | null,
   cols: number,
   rows: number,
   onOutput: (bytes: ArrayBuffer) => void,
 ) {
   const output = new Channel<ArrayBuffer>();
   output.onmessage = onOutput;
-  return invoke("term_open", { id, command, cols, rows, output });
+  return invoke("term_open", { id, command, cwd, cols, rows, output });
 }
 
 export const writeTerminal = (id: number, data: string) => invoke("term_write", { id, data });
 
 export const closeTerminal = (id: number) => invoke("term_close", { id });
+
+export const resizeTerminal = (id: number, cols: number, rows: number) => invoke("term_resize", { id, cols, rows });
 
 /** The saved layout made fit to show, or the default one. */
 export const loadLayout = () => invoke<Layout>("layout");

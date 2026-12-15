@@ -1,5 +1,5 @@
-// What a tab shows. The diff, the files and the terminal come with their own tickets (#506 to #508); until then those
-// tabs name what they hold.
+// What a tab shows. The diff and the files come with their own tickets (#507, #508); until then those tabs name what
+// they hold.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Composer } from "./composer";
@@ -15,6 +15,7 @@ import {
 } from "./ipc";
 import { onRecords } from "./live";
 import { foldLive, openRequest, storedThread, type LiveThread } from "./thread";
+import { TerminalView } from "./terminal-view";
 import { ThreadView } from "./thread-view";
 
 const STATUS_EVENTS = new Set(["turn_start", "turn_end", "permission", "question", "answered"]);
@@ -28,6 +29,12 @@ export function TabContent({ tab, session, openSession }: Props) {
     return (
       <div data-testid={label} data-thread={session.id} className="h-full">
         <SessionThread key={session.id} id={session.id} openSession={openSession} />
+      </div>
+    );
+  if (tab.kind === "terminal")
+    return (
+      <div data-testid={label} className="h-full">
+        <TerminalView terminal={tab.terminal} cwd={session?.cwd ?? null} />
       </div>
     );
   return (
@@ -136,7 +143,5 @@ function placeholder(tab: Tab) {
       return "The files arrive with the editor.";
     case "overview":
       return "The overview arrives with the thread actions.";
-    case "terminal":
-      return "The terminal arrives with the terminal view.";
   }
 }
