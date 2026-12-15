@@ -20,6 +20,7 @@ import type {
   Node,
   SessionInfo_Serialize,
   SetupAsk,
+  AgentChoice,
   Tab,
   Transcript_Serialize as Transcript,
   Update_Serialize,
@@ -77,6 +78,12 @@ export const startSession = (command: string[], cwd: string) => invoke<string>("
 /** Starts or resumes session `id`'s agent and resolves with ACP's stop reason when the turn ends. */
 export const sendPrompt = (id: string, text: string, attachments: string[] = []) =>
   invoke<string>("send_prompt", { id, text, attachments });
+
+/** The known agents on `PATH`, for the agent picker. */
+export const agentsOnPath = () => invoke<AgentChoice[]>("agents_on_path");
+
+/** Runs session `id` on `command` from its next start; after a prompt the next one carries the history. */
+export const switchAgent = (id: string, command: string[]) => invoke("switch_agent", { id, command });
 
 /** The files of session `id`'s folder, for the composer's `@` menu. */
 export const sessionFiles = (id: string) => invoke<string[]>("session_files", { id });

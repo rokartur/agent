@@ -20,6 +20,8 @@ pub struct Transcript {
     pub working: bool,
     /// Enter sends the prompt; otherwise mod+Enter does.
     pub enter_sends: bool,
+    /// The command line of the session's agent, `agent acp` when it stores none.
+    pub command: Vec<String>,
 }
 
 /// The records of session `id`, without those a rewind retired.
@@ -29,7 +31,8 @@ pub fn session_records(store: State<Mutex<Store>>, id: String) -> Result<Transcr
     // The id names a file under the store, so only an indexed session's log is read.
     let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
     let (working, enter_sends) = (store.running().contains(&id), store.settings(Some(meta.project())).enter_sends);
-    Ok(Transcript { records: event::retire(store::read_records(&store.session_log(&id))), seen: meta.seen, draft: meta.draft, working, enter_sends })
+    let command = crate::ipc::command_of(&meta);
+    Ok(Transcript { records: event::retire(store::read_records(&store.session_log(&id))), seen: meta.seen, draft: meta.draft, working, enter_sends, command })
 }
 
 /// Remembers `seq` as the last record session `id`'s thread showed, when the thread is left.

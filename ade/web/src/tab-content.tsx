@@ -114,6 +114,8 @@ function SessionThread({ id, openSession }: { id: string; openSession?: (id: str
           enterSends={records.data.enter_sends}
           config={current.thread.config}
           commands={current.thread.commands}
+          agent={records.data.command}
+          onAgentSwitched={() => client.invalidateQueries({ queryKey: ["records", id] })}
           usage={current.thread.usage}
           cost={current.thread.cost}
           request={current.working ? openRequest(current.thread.rows) : undefined}

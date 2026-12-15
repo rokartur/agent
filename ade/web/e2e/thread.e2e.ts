@@ -404,5 +404,32 @@ test("the composer's / and $ menus insert the agent's commands and skills, and @
   await app.quit();
 });
 
+test("the agent picker moves a prompted session to another agent, whose next prompt carries the history", async ({
+  launch,
+}) => {
+  const home = newHome();
+  // OpenCode on PATH is the fake agent under its name.
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "opencode"), `#!/bin/sh\nexec "${process.env.ADE_APP}" --fake-agent\n`, { mode: 0o755 });
+  seedIndex(home, [{ ...session("t", 1), command: fakeAgent(), agent_session: "fake-old" }]);
+  seedSession(home, "t", records(pairs(1)));
+  const app = await launch(home, { PATH: `${bin}:${process.env.PATH}` });
+  const thread = app.page.getByTestId("chat");
+  await thread.getByRole("button", { name: /^Agent: / }).click();
+  await app.page.getByRole("menuitemradio", { name: "OpenCode" }).click();
+  await expect(thread.getByRole("button", { name: "Agent: OpenCode" })).toBeVisible();
+  await expect(thread.getByText(/^Handed off from /)).toBeVisible();
+  await expect
+    .poll(() => readIndex(home).findLast((record) => record.id === "t"))
+    .toMatchObject({ command: ["opencode", "acp"], handoff: true });
+  const composer = thread.getByRole("textbox", { name: "Message" });
+  await composer.fill("go on");
+  await composer.press("Enter");
+  await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
+  await expect.poll(() => readIndex(home).findLast((record) => record.id === "t")?.handoff ?? false).toBe(false);
+  await app.quit();
+});
+
 /** The built app as a fake ACP agent: 3 chunks per prompt, and a prompt of "hold" held until cancelled. */
 const fakeAgent = () => [process.env.ADE_APP!, "--fake-agent"];

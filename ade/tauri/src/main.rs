@@ -174,6 +174,8 @@ fn main() {
             ipc::setup_to_ask,
             ipc::start_in_worktree,
             ipc::save_attachment,
+            ipc::agents_on_path,
+            ipc::switch_agent,
             term::term_open,
             term::term_write,
             term::term_close,

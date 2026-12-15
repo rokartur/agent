@@ -49,6 +49,13 @@ struct Live {
     turn: Arc<Mutex<Turn>>,
 }
 
+/// A known agent whose program is on `PATH`, as the agent picker offers it.
+#[derive(Debug, Serialize, specta::Type)]
+pub struct AgentChoice {
+    pub name: String,
+    pub command: Vec<String>,
+}
+
 /// A setup script the user approves before a new worktree runs it, and the file that asks for it.
 #[derive(Debug, Serialize, specta::Type)]
 pub struct SetupAsk {
@@ -101,6 +108,42 @@ pub fn save_attachment(store: State<Mutex<Store>>, request: tauri::ipc::Request)
     let path = dir.join(name);
     std::fs::write(&path, bytes).map_err(|error| format!("Cannot write {}: {error}", path.display()))?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// The known agents on `PATH`, for the composer's agent picker.
+#[tauri::command]
+pub async fn agents_on_path() -> Vec<AgentChoice> {
+    agents::on_path().into_iter().map(|known| AgentChoice { name: known.name.into(), command: known.command_line() }).collect()
+}
+
+/// Runs session `id` on `command` from its next start, under that agent's account. After a prompt no agent session
+/// carries over, so the next prompt carries the history (mechanic 16).
+#[tauri::command]
+pub fn switch_agent(app: AppHandle, id: String, command: Vec<String>) -> Result<(), String> {
+    let store = app.state::<Mutex<Store>>().inner();
+    let mut store = store.lock().unwrap();
+    let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+    let old = command_of(&meta);
+    if store.running().contains(&id) {
+        return Err("A turn is running".into());
+    }
+    if old == command {
+        return Ok(());
+    }
+    let prompted = event::retire(store::read_records(&store.session_log(&id))).iter().any(|record| matches!(record.event, Event::User { .. }));
+    // shortcut: what the replaced agent sends while it closes can still reach the log, as on a rewind.
+    app.state::<Sessions>().forget(&id);
+    let known = agents::known(&command).map(|known| known.name);
+    meta.account = known.and_then(|name| store.settings(Some(meta.project())).agents.remove(name)).map(|own| own.account).unwrap_or_default();
+    meta.command = command.clone();
+    meta.agent_session.clear();
+    meta.handoff |= prompted;
+    store.save_session(meta)?;
+    if prompted {
+        let (from, to) = (agents::name(&old).to_string(), agents::name(&command).to_string());
+        let _ = live(&app, &store, &id)?.events.send_blocking(Event::Handoff { from, to });
+    }
+    Ok(())
 }
 
 fn new_id() -> String {
@@ -292,7 +335,7 @@ pub fn close_session(sessions: State<Sessions>, id: String) {
 }
 
 /// The command that starts the session's agent as the session stores it: its own, or `agent acp`.
-fn command_of(meta: &SessionMeta) -> Vec<String> {
+pub fn command_of(meta: &SessionMeta) -> Vec<String> {
     if meta.command.is_empty() { vec!["agent".into(), "acp".into()] } else { meta.command.clone() }
 }
 
@@ -466,6 +509,7 @@ mod tests {
             specta::Types::default()
                 .register::<Update>()
                 .register::<SetupAsk>()
+                .register::<AgentChoice>()
                 .register::<crate::LaunchInfo>()
                 .register::<crate::os::Opened>()
                 .register::<ade_core::layout::Layout>()

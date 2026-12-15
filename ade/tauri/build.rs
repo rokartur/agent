@@ -19,6 +19,8 @@ fn main() {
         "setup_to_ask",
         "start_in_worktree",
         "save_attachment",
+        "agents_on_path",
+        "switch_agent",
         "term_open",
         "term_write",
         "term_close",

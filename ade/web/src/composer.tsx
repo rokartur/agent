@@ -18,6 +18,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
+  agentsOnPath,
   answer,
   cancelTurn,
   saveAttachment,
@@ -25,6 +26,8 @@ import {
   sendPrompt,
   sessionFiles,
   setOption,
+  switchAgent,
+  warmSession,
   type Command,
   type ConfigOption,
 } from "./ipc";
@@ -39,6 +42,10 @@ type Props = {
   /** The agent's pickers: model, effort, permission mode and its own. */
   config: ConfigOption[];
   commands: Command[];
+  /** The command line of the session's agent. */
+  agent: string[];
+  /** After the agent changed: the thread reads the session again. */
+  onAgentSwitched: () => Promise<unknown>;
   /** The agent's context window, once it reported one. */
   usage: { used: number; size: number } | null;
   cost: number | null;
@@ -67,7 +74,28 @@ function commandItems(commands: Command[], trigger: "/" | "$") {
 const SHORTCUTS: Record<string, string> = { model: "mod+shift+m", thought_level: "mod+shift+e", mode: "mod+shift+a" };
 
 /** The prompt box under a thread: Enter sends, a prompt sent while the agent works waits in the queue. */
-export function Composer({ id, draft, working, enterSends, config, commands, usage, cost, request }: Props) {
+export function Composer({
+  id,
+  draft,
+  working,
+  enterSends,
+  config,
+  commands,
+  agent,
+  onAgentSwitched,
+  usage,
+  cost,
+  request,
+}: Props) {
+  const agents = useQuery({ queryKey: ["agents"], queryFn: agentsOnPath, staleTime: Infinity });
+  const pickAgent = async (value: string) => {
+    const picked = agents.data?.find((choice) => choice.command.join(" ") === value);
+    if (!picked) return;
+    await switchAgent(id, picked.command);
+    await onAgentSwitched();
+    // The new agent starts now, so its pickers show before the next prompt.
+    await warmSession(id);
+  };
   const [text, setText] = useState(draft);
   const [shownDraft, setShownDraft] = useState(draft);
   if (draft !== shownDraft) {
@@ -136,6 +164,15 @@ export function Composer({ id, draft, working, enterSends, config, commands, usa
         <PromptInputFooter>
           <PromptInputTools>
             <PromptInputAddMenu />
+            {(agents.data?.length ?? 0) > 0 && (
+              <PromptInputSelect
+                label="Agent"
+                heading="Agent"
+                options={(agents.data ?? []).map((choice) => ({ value: choice.command.join(" "), label: choice.name }))}
+                value={agent.join(" ")}
+                onValueChange={(value) => void pickAgent(value)}
+              />
+            )}
             {config.map((option) => (
               <PromptInputSelect
                 key={option.id}
