@@ -13,6 +13,7 @@ export const COMMANDS = [
   { id: "ade::JumpPalette", title: "Jump to session", key: "secondary-j" },
   { id: "ade::CommandPalette", title: "Command palette", key: "secondary-k" },
   { id: "ade::ShowShortcuts", title: "Keyboard shortcuts", key: "secondary-/" },
+  { id: "ade::QuickOpen", title: "Open a file", key: "secondary-p" },
   { id: "ade::ToggleSidebar", title: "Toggle sidebar", key: "secondary-b" },
   { id: "ade::TogglePanel", title: "Toggle panel", key: "secondary-alt-b" },
   { id: "ade::NextTab", title: "Next tab", key: "secondary-shift-]" },

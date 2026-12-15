@@ -11,6 +11,7 @@ import {
   quit,
   renameSession,
   saveLayout,
+  sessionListing,
   sessions,
   startSession,
   working,
@@ -36,6 +37,7 @@ import {
 } from "./layout";
 import { matches, useKeys, type CommandId, type Stroke } from "./keys";
 import { Palette, type PaletteKind } from "./palette";
+import type { OpenFile } from "./files-tab";
 import { ShortcutSheet } from "./shortcuts";
 import { Sidebar } from "./sidebar";
 import { TabContent } from "./tab-content";
@@ -54,6 +56,7 @@ export function WorkspacePage() {
   const [sidebarShown, setSidebarShown] = useState(true);
   const [palette, setPalette] = useState<PaletteKind | null>(null);
   const [sheet, setSheet] = useState(false);
+  const [openFile, setOpenFile] = useState<OpenFile>();
   const client = useQueryClient();
   const keys = useKeys();
   if (saved.data && !workspace) setWorkspace(fromSaved(saved.data));
@@ -77,6 +80,11 @@ export function WorkspacePage() {
   }, [workspace]);
   const holding = useQuitHold(keys.get("ade::Quit") ?? null);
   const chat = list.data?.find((session) => session.id === current) ?? list.data?.[0];
+  const listing = useQuery({
+    queryKey: ["listing", chat?.id],
+    queryFn: () => sessionListing(chat!.id),
+    enabled: palette === "files" && !!chat,
+  });
 
   const newTerminal = () =>
     setWorkspace((old) => old && addTerminal(old, `${chat?.id ?? "shell"}-${Date.now().toString(36)}`));
@@ -88,6 +96,7 @@ export function WorkspacePage() {
     if (id === "ade::CommandPalette") return setPalette("commands");
     if (id === "ade::JumpPalette") return setPalette("sessions");
     if (id === "ade::ShowShortcuts") return setSheet(true);
+    if (id === "ade::QuickOpen") return setPalette("files");
     if (id === "ade::ToggleSidebar") return setSidebarShown((shown) => !shown);
     if (id === "ade::TogglePanel") return toggleDock("right");
     if (id === "ade::ShowFiles") return setWorkspace((old) => old && showTab(old, { kind: "files" }));
@@ -179,7 +188,7 @@ export function WorkspacePage() {
             setWorkspace(removeTab(workspace, tabKey(tab)));
             void popOut(tab, tab.kind === "lane" ? (place(tab)?.title ?? "Lane") : title(tab));
           }}
-          content={(tab) => <TabContent tab={tab} session={place(tab)} openSession={setCurrent} />}
+          content={(tab) => <TabContent tab={tab} session={place(tab)} openSession={setCurrent} openFile={openFile} />}
         />
       </div>
       {holding !== null && <QuitOverlay started={holding} />}
@@ -190,6 +199,12 @@ export function WorkspacePage() {
         run={run}
         sessions={list.data ?? []}
         openSession={setCurrent}
+        files={listing.data?.paths ?? []}
+        openFile={(path) => {
+          setOpenFile({ path });
+          setWorkspace((old) => old && showTab(old, { kind: "files" }));
+          requestAnimationFrame(() => focusTab("files"));
+        }}
       />
       <ShortcutSheet open={sheet} close={() => setSheet(false)} keys={keys} />
     </main>

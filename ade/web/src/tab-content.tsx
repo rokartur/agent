@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Composer } from "./composer";
 import { DiffTab } from "./diff-tab";
-import { FilesTab } from "./files-tab";
+import { FilesTab, type OpenFile } from "./files-tab";
 import {
   markSeen,
   openLink,
@@ -20,9 +20,14 @@ import { ThreadView } from "./thread-view";
 
 const STATUS_EVENTS = new Set(["turn_start", "turn_end", "permission", "question", "answered"]);
 
-type Props = { tab: Tab; session: SessionInfo | undefined; openSession?: (id: string) => void };
+type Props = {
+  tab: Tab;
+  session: SessionInfo | undefined;
+  openSession?: (id: string) => void;
+  openFile?: OpenFile;
+};
 
-export function TabContent({ tab, session, openSession }: Props) {
+export function TabContent({ tab, session, openSession, openFile }: Props) {
   const label =
     tab.kind === "lane" ? `lane-${tab.session}` : tab.kind === "terminal" ? `terminal-${tab.terminal}` : tab.kind;
   if ((tab.kind === "chat" || tab.kind === "lane") && session)
@@ -40,7 +45,7 @@ export function TabContent({ tab, session, openSession }: Props) {
   if (tab.kind === "files" && session)
     return (
       <div data-testid={label} className="h-full">
-        <FilesTab key={session.id} session={session} />
+        <FilesTab key={session.id} session={session} request={openFile} />
       </div>
     );
   if (tab.kind === "terminal")

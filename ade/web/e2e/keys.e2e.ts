@@ -97,6 +97,22 @@ test("ctrl-tab goes back to the tab shown before and, pressed again, returns", a
   await app.quit();
 });
 
+test("quick open finds a file of the chat's folder and opens it in the files tab's editor", async ({ launch }) => {
+  const home = newHome();
+  const folder = join(home, "work");
+  mkdirSync(join(folder, "src"), { recursive: true });
+  writeFileSync(join(folder, "src", "deep.txt"), "found\n");
+  seedIndex(home, [{ ...session("a"), cwd: folder }]);
+  const app = await launch(home);
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+  await app.page.keyboard.press("ControlOrMeta+p");
+  await app.page.keyboard.type("deep");
+  await expect(app.page.getByRole("option", { name: /deep\.txt/ })).toBeVisible();
+  await app.page.keyboard.press("Enter");
+  await expect(app.page.getByTestId("files").locator(".cm-content")).toHaveText("found");
+  await app.quit();
+});
+
 test("the command palette runs a command, and the jump palette opens a session", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, [

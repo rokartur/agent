@@ -7,10 +7,18 @@ import { sessionListing, type SessionInfo } from "./ipc";
 import { onRecords } from "./live";
 
 /** The files tab: the session folder's files as a tree with their git status; a picked file opens in the editor. */
-export function FilesTab({ session }: { session: SessionInfo }) {
+/** A file quick open asks this tab to show; a new request object opens it again. */
+export type OpenFile = { path: string };
+
+export function FilesTab({ session, request }: { session: SessionInfo; request?: OpenFile }) {
   const listing = useQuery({ queryKey: ["listing", session.id], queryFn: () => sessionListing(session.id) });
   const client = useQueryClient();
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(request?.path ?? null);
+  const [taken, setTaken] = useState(request);
+  if (request !== taken) {
+    setTaken(request);
+    if (request) setOpen(request.path);
+  }
   // shortcut: the listing reads again when a turn ends or the window gets focus, not on each write (mechanic 14's
   // watcher); a shell's writes show on the next focus.
   useEffect(
