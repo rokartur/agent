@@ -5,6 +5,8 @@ import type {
   FileListing,
   Found,
   SessionHit,
+  SettingField,
+  SettingsView,
   ReviewComment,
   Command_Serialize as Command,
   ConfigOption_Serialize as ConfigOption,
@@ -48,6 +50,7 @@ export type {
   PlanEntry,
   Section,
   SessionRecord,
+  SettingField,
   Status,
   Tab,
   Tokens,
@@ -193,6 +196,17 @@ export const resizeTerminal = (id: number, cols: number, rows: number) => invoke
 export const loadLayout = () => invoke<Layout>("layout");
 
 export const saveLayout = (layout: Layout) => invoke("save_layout", { layout });
+
+/** The settings pages for `project`'s override, or for this device's settings.json when null. */
+export const settingsView = (project: string | null) => invoke<SettingsView>("settings_view", { project });
+
+/** Sets a key; null goes back to the layers under the scope. */
+export const setSetting = (project: string | null, path: string[], value: unknown) =>
+  invoke("set_setting", { project, path, value });
+
+/** Sets a text key from what was typed: a comma list or `KEY=value` pairs when its default is one. */
+export const setSettingText = (project: string | null, path: string[], typed: string) =>
+  invoke("set_setting_text", { project, path, typed });
 
 /** `keybindings.json`: a command id to its key, or to null for no key. */
 export const keybindings = () => invoke<Record<string, string | null>>("keybindings");

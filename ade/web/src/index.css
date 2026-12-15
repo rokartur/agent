@@ -6,6 +6,9 @@
 @import "@rokartur/ui/sources/markdown.css";
 @import "@rokartur/ui/sources/prompt-input.css";
 @import "@rokartur/ui/sources/button.css";
+@import "@rokartur/ui/sources/input.css";
+@import "@rokartur/ui/sources/select.css";
+@import "@rokartur/ui/sources/switch.css";
 @import "@rokartur/ui/sources/text-shimmer.css";
 @import "@rokartur/ui/sources/diff-review.css";
 @import "@rokartur/ui/sources/tree-view.css";

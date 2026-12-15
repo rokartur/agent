@@ -4,6 +4,7 @@ mod files;
 mod ipc;
 mod os;
 mod review;
+mod settings;
 mod sidebar;
 mod term;
 mod thread;
@@ -196,6 +197,9 @@ fn main() {
             window::layout,
             window::save_layout,
             window::keybindings,
+            settings::settings_view,
+            settings::set_setting,
+            settings::set_setting_text,
             window::set_keybinding,
             window::sessions,
             window::pop_out,

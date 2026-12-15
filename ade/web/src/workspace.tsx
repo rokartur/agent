@@ -40,6 +40,7 @@ import {
 import { matches, useKeys, type CommandId, type Stroke } from "./keys";
 import { Palette, type PaletteKind } from "./palette";
 import type { OpenFile } from "./files-tab";
+import { SettingsPage } from "./settings-page";
 import { ShortcutSheet } from "./shortcuts";
 import { Sidebar } from "./sidebar";
 import { TabContent } from "./tab-content";
@@ -60,6 +61,7 @@ export function WorkspacePage() {
   const [sidebarShown, setSidebarShown] = useState(true);
   const [palette, setPalette] = useState<PaletteKind | null>(null);
   const [sheet, setSheet] = useState(false);
+  const [settingsShown, setSettingsShown] = useState(false);
   const [openFile, setOpenFile] = useState<OpenFile>();
   const client = useQueryClient();
   const keys = useKeys();
@@ -107,6 +109,7 @@ export function WorkspacePage() {
     if (id === "ade::CommandPalette") return setPalette("commands");
     if (id === "ade::JumpPalette") return setPalette("sessions");
     if (id === "ade::ShowShortcuts") return setSheet(true);
+    if (id === "ade::OpenSettings") return setSettingsShown(true);
     if (id === "ade::QuickOpen") return setPalette("files");
     if (id === "ade::SearchFiles") return setPalette("search");
     if (id === "ade::SearchSessions") return setPalette("found");
@@ -204,6 +207,12 @@ export function WorkspacePage() {
           content={(tab) => <TabContent tab={tab} session={place(tab)} openSession={setCurrent} openFile={openFile} />}
         />
       </div>
+      {settingsShown && (
+        // Over the panes rather than in their place: the tabs' content, a terminal's program included, stays alive.
+        <div className="fixed inset-x-0 top-10 bottom-0 z-20 flex bg-background">
+          <SettingsPage project={chat?.project} close={() => setSettingsShown(false)} />
+        </div>
+      )}
       {holding !== null && <QuitOverlay started={holding} />}
       <Palette
         kind={palette}

@@ -18,6 +18,7 @@ pub mod policy;
 pub mod ports;
 pub mod prompt;
 pub mod review;
+pub mod settings_page;
 pub mod sidebar;
 pub mod snap;
 pub mod sound;

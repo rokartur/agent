@@ -523,6 +523,7 @@ mod tests {
                 .register::<crate::files::FileListing>()
                 .register::<ade_core::files::Found>()
                 .register::<crate::files::SessionHit>()
+                .register::<crate::settings::SettingsView>()
                 .register::<crate::review::ReviewComment>(),
         );
         // The `_Serialize` shapes are what Rust sends; serde defaults make the `_Deserialize` ones looser.

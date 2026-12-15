@@ -10,6 +10,7 @@ const mac = navigator.userAgent.includes("Mac");
 export const COMMANDS = [
   { id: "ade::Quit", title: "Quit", key: "secondary-q" },
   { id: "ade::NewSession", title: "New session", key: "secondary-n" },
+  { id: "ade::OpenSettings", title: "Open settings", key: "secondary-," },
   { id: "ade::JumpPalette", title: "Jump to session", key: "secondary-j" },
   { id: "ade::CommandPalette", title: "Command palette", key: "secondary-k" },
   { id: "ade::ShowShortcuts", title: "Keyboard shortcuts", key: "secondary-/" },

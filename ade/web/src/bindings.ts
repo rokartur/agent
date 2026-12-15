@@ -286,6 +286,12 @@ hashes?: number[] } |
 /**  The turn's tokens, when the agent reports them in its prompt answer. */
 tokens: Tokens_Serialize | null };
 
+export type FieldKind = "switch" | "number" | 
+/**  A number without a fraction. */
+"whole" | "choice" | 
+/**  A string, a comma list or `KEY=value` pairs, typed as text. */
+"text";
+
 export type FileListing = {
 	/**  Relative to the session's folder, `/`-separated. */
 	paths: string[],
@@ -581,6 +587,33 @@ export type SessionRecord_Serialize = {
 	/**  Milliseconds since the Unix epoch. */
 	at: number,
 	event: Event_Serialize,
+};
+
+export type SettingField = {
+	path: string[],
+	label: string,
+	kind: FieldKind,
+	choices: string[],
+	/**  The value in effect: the first layer that sets it, else the default. */
+	value: Value,
+	/**  The scope's own value as text, for a text field; empty when the scope does not set it. */
+	own: string,
+	/**  Whether the scope itself sets the key, so it can go back to the layers under it. */
+	set_here: boolean,
+	/**  Where the value comes from: "Overrides settings.json", "120, from settings.json". */
+	marker: string,
+	locked: boolean,
+};
+
+export type SettingsGroup = {
+	title: string,
+	fields: SettingField[],
+};
+
+export type SettingsView = {
+	pages: SettingsGroup[],
+	/**  Where a change goes, in words. */
+	notice: string,
 };
 
 /**  A setup script the user approves before a new worktree runs it, and the file that asks for it. */
