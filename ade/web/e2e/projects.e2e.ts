@@ -42,6 +42,8 @@ test("an unset field shows what it inherits and from where, and a blur on it wri
   mkdirSync(repo);
   seedIndex(home, [{ id: "a", title: "A", cwd: repo, updated: 1, command: [] }]);
   const app = await launch(home);
+  // The page selects the shown session's project: a click before the session list loads selects none.
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
   await app.page.getByRole("button", { name: "Projects", exact: true }).click();
   const page = app.page.getByRole("region", { name: "Projects" });
   const prefix = page.getByLabel("Branch prefix");
