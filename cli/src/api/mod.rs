@@ -732,11 +732,16 @@ impl Client {
                 }
                 // Speed is an Anthropic API field, unknown to OpenRouter.
                 body.as_object_mut().expect("a request is an object").remove("speed");
+                let anthropic_model = body["model"].as_str().unwrap_or_default().starts_with("anthropic/");
                 // OpenRouter rejects the whole request when a non-Anthropic model gets block_binding.
-                if !body["model"].as_str().unwrap_or_default().starts_with("anthropic/")
-                    && let Some(thinking) = body.get_mut("thinking").and_then(Value::as_object_mut)
-                {
+                if !anthropic_model && let Some(thinking) = body.get_mut("thinking").and_then(Value::as_object_mut) {
                     thinking.remove("block_binding");
+                }
+                // A strict tool routes deepseek-v4.1-flash to Particle AI, which answers 400 unsupported_strict_tool_schema once ~290 tools are listed.
+                if !anthropic_model && let Some(tools) = body.get_mut("tools").and_then(Value::as_array_mut) {
+                    for tool in tools {
+                        tool.as_object_mut().expect("a tool is an object").remove("strict");
+                    }
                 }
                 (call, body, Parser::Messages)
             }

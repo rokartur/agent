@@ -497,6 +497,24 @@ fn each_provider_gets_its_endpoint_and_parser() {
 }
 
 #[test]
+fn openrouter_drops_strict_from_the_tools_of_a_non_anthropic_model() {
+    // main() installs it; run alone (nextest, a filtered cargo test) the test panics in ureq without it.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let home = std::env::temp_dir().join(format!("agent-openrouter-strict-{}", std::process::id()));
+    let client = Client::new(&home).unwrap();
+    let account = Account { provider: "openrouter".into(), name: "n".into(), secret: Secret::ApiKey("k".into()) };
+    let tools_sent = |model: &str| {
+        let request = json!({"model": model, "max_tokens": 10, "messages": [], "tools": [{"name": "Write", "strict": true, "input_schema": {"type": "object"}}]});
+        client.outgoing(&account, &request).map_err(|e| e.message).unwrap().body["tools"].clone()
+    };
+
+    assert_eq!(tools_sent("deepseek/deepseek-v4.1-flash-1214"), json!([{"name": "Write", "input_schema": {"type": "object"}}]));
+    assert_eq!(tools_sent("anthropic/claude-haiku-5-5")[0]["strict"], true);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
 fn a_usagefleet_pool_gets_plain_messages_at_its_own_server_and_reports_stacked_windows() {
     use std::io::{BufRead, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
