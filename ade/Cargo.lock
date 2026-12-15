@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "ade"
-version = "0.1.130"
+version = "0.1.131"
 dependencies = [
  "ade-core",
  "async-channel",
@@ -202,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "ade-core"
-version = "0.1.130"
+version = "0.1.131"
 dependencies = [
  "ashpd",
  "async-channel",
@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "ade-tauri"
-version = "0.1.130"
+version = "0.1.131"
 dependencies = [
  "ade-core",
  "async-channel",
