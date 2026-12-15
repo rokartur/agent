@@ -4,18 +4,9 @@ import { TextShimmer } from "@rokartur/ui/text-shimmer";
 import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IconName } from "../icons";
+import { FindBar } from "./find-bar";
 import { Icon, IconButton } from "./icon";
 import { attachmentPreview, type Tokens } from "./ipc";
 import {
@@ -219,6 +210,7 @@ export function ThreadView({ rows, live, onLink, onRewind }: Props) {
       <Minimap rows={rows} onPick={showRow} />
       {find && (
         <FindBar
+          label="Find in thread"
           inputRef={findInput}
           query={find.query}
           count={find.query === "" ? "" : matches.length === 0 ? "No matches" : `${find.at + 1} of ${matches.length}`}
@@ -307,50 +299,6 @@ function Minimap({ rows, onPick }: { rows: Row[]; onPick: (ix: number) => void }
         </button>
       ))}
     </nav>
-  );
-}
-
-function FindBar({
-  inputRef,
-  query,
-  count,
-  onQuery,
-  onStep,
-  onClose,
-}: {
-  inputRef: RefObject<HTMLInputElement | null>;
-  query: string;
-  count: string;
-  onQuery: (query: string) => void;
-  onStep: (by: number) => void;
-  onClose: () => void;
-}) {
-  return (
-    <div
-      role="search"
-      className="absolute top-2 right-4 flex items-center gap-1 rounded-lg border border-border bg-surface p-1 shadow-md"
-      onKeyDown={(event) => {
-        if (event.key === "Escape") onClose();
-        else if (event.key === "Enter") onStep(event.shiftKey ? -1 : 1);
-        else return;
-        event.preventDefault();
-      }}
-    >
-      <input
-        ref={inputRef}
-        aria-label="Find in thread"
-        placeholder="Find in thread"
-        value={query}
-        onChange={(event) => onQuery(event.target.value)}
-        className="w-[200px] bg-transparent px-2 text-[13px] outline-none"
-      />
-      <span aria-live="polite" className="w-[72px] text-xs text-secondary">
-        {count}
-      </span>
-      <IconButton label="Previous match" icon="chevron-up" onClick={() => onStep(-1)} />
-      <IconButton label="Next match" icon="chevron-down" onClick={() => onStep(1)} />
-      <IconButton label="Close find" icon="close" onClick={onClose} />
-    </div>
   );
 }
 

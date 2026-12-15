@@ -21,6 +21,7 @@ fn main() {
         "save_attachment",
         "agents_on_path",
         "switch_agent",
+        "open_terminal_link",
         "term_open",
         "term_write",
         "term_close",

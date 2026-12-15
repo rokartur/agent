@@ -176,6 +176,7 @@ fn main() {
             ipc::save_attachment,
             ipc::agents_on_path,
             ipc::switch_agent,
+            thread::open_terminal_link,
             term::term_open,
             term::term_write,
             term::term_close,

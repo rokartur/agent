@@ -126,7 +126,20 @@ pub async fn open_link(store: State<'_, Mutex<Store>>, id: String, url: String) 
         return open::that_detached(&url).map_err(|error| error.to_string());
     }
     let cwd = store.lock().unwrap().session(&id).ok_or_else(|| format!("no session {id}"))?.cwd;
-    let Some(path) = local_file(&url, &cwd) else { return Ok(()) };
+    open_local(&url, &cwd)
+}
+
+/// Opens a link a terminal in `cwd` printed, as `open_link` opens one from a thread.
+#[tauri::command]
+pub async fn open_terminal_link(cwd: String, url: String) -> Result<(), String> {
+    if url.starts_with("https://") || url.starts_with("http://") {
+        return open::that_detached(&url).map_err(|error| error.to_string());
+    }
+    open_local(&url, &cwd)
+}
+
+fn open_local(url: &str, cwd: &str) -> Result<(), String> {
+    let Some(path) = local_file(url, cwd) else { return Ok(()) };
     let opened = if is_document(&path) { open::that_detached(&path) } else { reveal(&path) };
     opened.map_err(|error| error.to_string())
 }

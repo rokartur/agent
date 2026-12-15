@@ -187,6 +187,26 @@ test("An ended shell says how and restarts; closing a running terminal's tab ask
   await app.quit();
 });
 
+test("mod+f in a terminal finds in its output and Escape gives the keys back", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [{ id: "t", title: "T", cwd: home, updated: 1, command: [] }]);
+  const app = await launch(home, { SHELL: "/bin/sh" });
+  await expect(app.page.getByTitle("Rename")).toHaveText("T");
+  await app.page.getByRole("button", { name: "New terminal" }).click();
+  await app.page.locator("[data-terminal]").click();
+  // The typed command holds no "needle", so only the output matches.
+  await app.page.keyboard.type("printf 'n%sle\\nn%sle\\n' eed eed\n");
+  await app.page.keyboard.press("ControlOrMeta+f");
+  const field = app.page.getByRole("textbox", { name: "Find in terminal" });
+  await field.fill("needle");
+  await expect(app.page.getByRole("search")).toContainText(/\d of 2/);
+  await field.press("Escape");
+  await expect(field).toHaveCount(0);
+  await app.page.keyboard.type("echo back > back.txt\n");
+  await expect.poll(() => existsSync(join(home, "back.txt"))).toBe(true);
+  await app.quit();
+});
+
 test("cmd-q while an agent works holds under an overlay, and a release keeps the app", async ({ launch }) => {
   const home = newHome();
   const app = await launch(home);

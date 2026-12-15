@@ -25,6 +25,7 @@
     "allow-save-attachment",
     "allow-agents-on-path",
     "allow-switch-agent",
+    "allow-open-terminal-link",
     "allow-term-open",
     "allow-term-write",
     "allow-term-close",

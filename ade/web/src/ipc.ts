@@ -154,6 +154,9 @@ export function openTerminal(
   return invoke("term_open", { id, command, cwd, cols, rows, output, exited });
 }
 
+/** Opens a link terminal output showed: a web link in the browser, a path under `cwd` as `openLink` does. */
+export const openTerminalLink = (cwd: string, url: string) => invoke("open_terminal_link", { cwd, url });
+
 export const writeTerminal = (id: number, data: string) => invoke("term_write", { id, data });
 
 export const closeTerminal = (id: number) => invoke("term_close", { id });

@@ -1,10 +1,13 @@
 import "@xterm/xterm/css/xterm.css";
 import { Button } from "@rokartur/ui/button";
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
-import { useEffect, useRef, useSyncExternalStore } from "react";
-import { closeTerminal, openTerminal, resizeTerminal, writeTerminal } from "./ipc";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { FindBar } from "./find-bar";
+import { closeTerminal, openTerminal, openTerminalLink, resizeTerminal, writeTerminal } from "./ipc";
+import { linksIn } from "./terminal-links";
 
 /** A terminal tab's xterm and its PTY. A tab moved to another pane keeps both: its element moves along. `exited` says
  * how its program ended, null while it runs. */
@@ -12,6 +15,7 @@ type Open = {
   element: HTMLDivElement;
   term: Terminal;
   fit: FitAddon;
+  search: SearchAddon;
   cwd: string | null;
   pty: number;
   exited: string | null;
@@ -20,11 +24,37 @@ type Open = {
 
 const open = new Map<string, Open>();
 let nextPty = 1;
+const mac = navigator.userAgent.includes("Mac");
+const MATCH = {
+  matchBackground: "#f5c54266",
+  activeMatchBackground: "#f5a524",
+  matchOverviewRuler: "#f5c542",
+  activeMatchColorOverviewRuler: "#f5a524",
+};
 
 /** Terminal tab `terminal`: the login shell in `cwd`, started the first time the tab shows. */
 export function TerminalView({ terminal, cwd }: { terminal: string; cwd: string | null }) {
   const host = useRef<HTMLDivElement>(null);
   const shown = open.get(terminal) ?? start(terminal, cwd);
+  const [find, setFind] = useState<{ query: string; count: string } | null>(null);
+  const findInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const results = shown.search.onDidChangeResults(({ resultIndex, resultCount }) =>
+      setFind(
+        (find) => find && { ...find, count: resultCount === 0 ? "No matches" : `${resultIndex + 1} of ${resultCount}` },
+      ),
+    );
+    return () => results.dispose();
+  }, [shown]);
+  const search = (query: string, by: number) => {
+    if (by < 0) shown.search.findPrevious(query, { decorations: MATCH });
+    else shown.search.findNext(query, { decorations: MATCH, incremental: by === 0 });
+  };
+  const closeFind = () => {
+    setFind(null);
+    shown.search.clearDecorations();
+    shown.term.focus();
+  };
   const exited = useSyncExternalStore(
     (changed) => {
       shown.changed.add(changed);
@@ -45,7 +75,17 @@ export function TerminalView({ terminal, cwd }: { terminal: string; cwd: string 
     return () => observer.disconnect();
   }, [shown]);
   return (
-    <div className="flex h-full w-full flex-col bg-background">
+    <div
+      className="relative flex h-full w-full flex-col bg-background"
+      // Capture, so xterm's own key handler on its textarea never sees mod+f.
+      onKeyDownCapture={(event) => {
+        if (event.key.toLowerCase() !== "f" || !(mac ? event.metaKey : event.ctrlKey) || event.shiftKey) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setFind((find) => find ?? { query: "", count: "" });
+        requestAnimationFrame(() => findInput.current?.select());
+      }}
+    >
       {exited && (
         <div
           role="status"
@@ -58,6 +98,21 @@ export function TerminalView({ terminal, cwd }: { terminal: string; cwd: string 
         </div>
       )}
       <div ref={host} data-terminal={terminal} className="min-h-0 w-full flex-1 overflow-hidden p-1" />
+      {find && (
+        <FindBar
+          label="Find in terminal"
+          inputRef={findInput}
+          query={find.query}
+          count={find.query === "" ? "" : find.count}
+          onQuery={(query) => {
+            setFind({ query, count: "" });
+            if (query) search(query, 0);
+            else shown.search.clearDecorations();
+          }}
+          onStep={(by) => find.query && search(find.query, by)}
+          onClose={closeFind}
+        />
+      )}
     </div>
   );
 }
@@ -81,12 +136,35 @@ export function closeTerminalsBut(kept: Set<string>) {
 function start(terminal: string, cwd: string | null) {
   const element = document.createElement("div");
   element.className = "h-full w-full";
-  const term = new Terminal({ fontSize: 13, fontFamily: "JetBrains Mono, monospace", scrollback: 5_000 });
+  // The search addon's match count and highlights are proposed API in xterm 6.
+  const term = new Terminal({
+    fontSize: 13,
+    fontFamily: "JetBrains Mono, monospace",
+    scrollback: 5_000,
+    allowProposedApi: true,
+  });
   const fit = new FitAddon();
+  const search = new SearchAddon();
   term.loadAddon(fit);
+  term.loadAddon(search);
   term.open(element);
   term.loadAddon(new WebglAddon());
-  const shown: Open = { element, term, fit, cwd, pty: 0, exited: null, changed: new Set() };
+  const shown: Open = { element, term, fit, search, cwd, pty: 0, exited: null, changed: new Set() };
+  // shortcut: links resolve against the folder the terminal started in, not a later cd (no OSC 7 yet).
+  term.registerLinkProvider({
+    provideLinks(y, show) {
+      const line = term.buffer.active.getLine(y - 1)?.translateToString(true) ?? "";
+      show(
+        linksIn(line).map(({ start, end, url }) => ({
+          range: { start: { x: start + 1, y }, end: { x: end, y } },
+          text: url,
+          activate: (event) => {
+            if (mac ? event.metaKey : event.ctrlKey) void openTerminalLink(shown.cwd ?? "", url);
+          },
+        })),
+      );
+    },
+  });
   open.set(terminal, shown);
   term.onData((data) => void writeTerminal(shown.pty, data));
   spawn(shown);
