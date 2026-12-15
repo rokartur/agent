@@ -137,7 +137,7 @@ export const rewindSession = (id: string, nth: number) => invoke("rewind_session
 export const openLink = (id: string, url: string) => invoke("open_link", { id, url });
 
 /** Starts `command` in a PTY as terminal `id`, in `cwd` when given; an empty command is the login shell. Its output
- * arrives as raw bytes, at most one message per frame. */
+ * arrives as raw bytes, at most one message per frame; after the last, `onExit` gets how it ended. */
 export function openTerminal(
   id: number,
   command: string[],
@@ -145,10 +145,13 @@ export function openTerminal(
   cols: number,
   rows: number,
   onOutput: (bytes: ArrayBuffer) => void,
+  onExit: (how: string) => void = () => {},
 ) {
   const output = new Channel<ArrayBuffer>();
   output.onmessage = onOutput;
-  return invoke("term_open", { id, command, cwd, cols, rows, output });
+  const exited = new Channel<string>();
+  exited.onmessage = onExit;
+  return invoke("term_open", { id, command, cwd, cols, rows, output, exited });
 }
 
 export const writeTerminal = (id: number, data: string) => invoke("term_write", { id, data });

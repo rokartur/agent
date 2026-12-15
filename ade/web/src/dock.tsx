@@ -8,6 +8,7 @@ import {
   activate,
   groups,
   moveTab,
+  removeTab,
   resize,
   setDock,
   splitTab,
@@ -18,6 +19,7 @@ import {
   type Workspace,
   type Zone,
 } from "./layout";
+import { terminalRunning } from "./terminal-view";
 
 type Props = {
   workspace: Workspace;
@@ -141,6 +143,12 @@ function NodeView(props: NodeProps) {
 
 function GroupView({ group, workspace, change, place, popOut, startDrag }: NodeProps & { group: Group }) {
   const shown = group.tabs[group.active];
+  const close = (tab: Tab) => {
+    // shortcut: browser confirm until the dialog of #510.
+    if (tab.kind === "terminal" && terminalRunning(tab.terminal) && !confirm("Close this terminal? Its program ends."))
+      return;
+    change(removeTab(workspace, tabKey(tab)));
+  };
   const session = shown && place(shown);
   return (
     <section
@@ -166,6 +174,8 @@ function GroupView({ group, workspace, change, place, popOut, startDrag }: NodeP
             },
             { id: "pop-out", label: "Pop out", onSelect: () => popOut(tab) },
           ];
+          if (tab.kind === "terminal" || tab.kind === "lane")
+            items.push({ id: "close", label: "Close", onSelect: () => close(tab) });
           return (
             <ContextMenuRoot key={key} label={`${title(tab)} tab`} items={items}>
               <ContextMenuTrigger>

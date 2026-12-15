@@ -147,6 +147,46 @@ test("New terminal runs the user's shell in the session's folder and types into 
   await app.quit();
 });
 
+test("An ended shell says how and restarts; closing a running terminal's tab asks first", async ({ launch }) => {
+  const home = newHome();
+  const folder = join(home, "work");
+  mkdirSync(folder);
+  seedIndex(home, [{ id: "t", title: "T", cwd: folder, updated: 1, command: [] }]);
+  const app = await launch(home, { SHELL: "/bin/sh" });
+  await expect(app.page.getByTitle("Rename")).toHaveText("T");
+  await app.page.getByRole("button", { name: "New terminal" }).click();
+  const terminal = app.page.locator("[data-terminal]");
+  const ended = app.page.locator('[data-testid^="terminal-"]').getByRole("status");
+  await terminal.click();
+  await app.page.keyboard.type("exit 3\n");
+  await expect(ended).toHaveText(/Exited with code 3\./);
+
+  await app.page.getByRole("button", { name: "Restart" }).click();
+  await expect(ended).toHaveCount(0);
+  await terminal.click();
+  await app.page.keyboard.type("echo again > again.txt\n");
+  await expect.poll(() => existsSync(join(folder, "again.txt"))).toBe(true);
+
+  const tab = app.page.locator('[data-tab^="terminal:"]');
+  const close = async (answer: boolean) => {
+    const asked = new Promise<string>((resolve) =>
+      app.page.once("dialog", (dialog) => {
+        resolve(dialog.message());
+        void (answer ? dialog.accept() : dialog.dismiss());
+      }),
+    );
+    await tab.click({ button: "right" });
+    await app.page.getByRole("menuitem", { name: "Close" }).click();
+    await expect(app.page.getByRole("menuitem")).toHaveCount(0);
+    return asked;
+  };
+  expect(await close(false)).toContain("Close this terminal?");
+  await expect(tab).toHaveCount(1);
+  await close(true);
+  await expect(tab).toHaveCount(0);
+  await app.quit();
+});
+
 test("cmd-q while an agent works holds under an overlay, and a release keeps the app", async ({ launch }) => {
   const home = newHome();
   const app = await launch(home);

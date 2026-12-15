@@ -24,9 +24,19 @@ struct Pty {
 const FRAME: Duration = Duration::from_millis(8);
 
 /// Starts `command` in a PTY as terminal `id`, in `cwd` when given; its output goes to `output`. An empty command is
-/// the user's login shell.
+/// the user's login shell. When the program ends, after its last output, `exited` gets how: "Exited with code 0.".
 #[tauri::command]
-pub fn term_open(terminals: State<Terminals>, id: u32, command: Vec<String>, cwd: Option<String>, cols: u16, rows: u16, output: Channel<InvokeResponseBody>) -> Result<(), String> {
+#[allow(clippy::too_many_arguments)]
+pub fn term_open(
+    terminals: State<Terminals>,
+    id: u32,
+    command: Vec<String>,
+    cwd: Option<String>,
+    cols: u16,
+    rows: u16,
+    output: Channel<InvokeResponseBody>,
+    exited: Channel<String>,
+) -> Result<(), String> {
     let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }).map_err(|error| error.to_string())?;
     let mut builder = match command.split_first() {
         Some((program, args)) => {
@@ -46,6 +56,7 @@ pub fn term_open(terminals: State<Terminals>, id: u32, command: Vec<String>, cwd
     let writer = pair.master.take_writer().map_err(|error| error.to_string())?;
     terminals.0.lock().unwrap().insert(id, Pty { master: pair.master, writer });
     let (reads, batches) = mpsc::channel::<Vec<u8>>();
+    let (ended, end) = mpsc::channel::<String>();
     std::thread::spawn(move || {
         let mut buffer = vec![0; 64 * 1024];
         while let Ok(read) = reader.read(&mut buffer) {
@@ -53,7 +64,14 @@ pub fn term_open(terminals: State<Terminals>, id: u32, command: Vec<String>, cwd
                 break;
             }
         }
-        let _ = child.wait();
+        let how = match child.wait() {
+            Ok(status) => match status.signal() {
+                Some(signal) => format!("Ended by {signal}."),
+                None => format!("Exited with code {}.", status.exit_code()),
+            },
+            Err(error) => error.to_string(),
+        };
+        let _ = ended.send(how);
     });
     std::thread::spawn(move || {
         let mut last = Instant::now() - FRAME;
@@ -66,8 +84,11 @@ pub fn term_open(terminals: State<Terminals>, id: u32, command: Vec<String>, cwd
             }
             last = Instant::now();
             if output.send(InvokeResponseBody::Raw(batch)).is_err() {
-                break;
+                return;
             }
+        }
+        if let Ok(how) = end.recv() {
+            let _ = exited.send(how);
         }
     });
     Ok(())
