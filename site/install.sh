@@ -2,6 +2,132 @@
 # Installs the latest agent release: curl -fsSL https://agent.rokartur.com/install.sh | sh
 set -eu
 
+has() {
+  command -v "$1" >/dev/null 2>&1 || return 1
+  # A fresh macOS installation ships a git launcher without the developer tools.
+  if [ "$1" = git ] && [ "$os" = macos ] && [ "$(command -v git)" = /usr/bin/git ]; then
+    xcode-select -p >/dev/null 2>&1
+  fi
+}
+
+checksum() {
+  if has sha256sum; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
+}
+
+# Install a single executable without requiring Homebrew or root.
+portable() (
+  tool=$1
+  if has "$tool" || [ -x "$dir/$tool" ]; then return 0; fi
+  echo "Installing $tool in $dir"
+  archive="$scratch/${2##*/}"
+  curl -fsSL "https://github.com/$2" -o "$archive" || return 1
+  [ "$(checksum "$archive")" = "$3" ] || { echo "agent: invalid checksum for $tool" >&2; return 1; }
+  case "$archive" in
+    *.zip) unzip -p "$archive" "*/$tool" ;;
+    *) tar -xOzf "$archive" "$(basename "$archive" .tar.gz)/$tool" ;;
+  esac > "$scratch/$tool" || return 1
+  chmod 755 "$scratch/$tool" && "$scratch/$tool" --version >/dev/null && mv "$scratch/$tool" "$dir/$tool"
+)
+
+package() {
+  if has "$1"; then return; fi
+  pkg=${2:-$1}
+  case "$manager:$1" in
+    brew:pdftotext | pacman:pdftotext) pkg=poppler ;;
+    dnf:magick) pkg=ImageMagick ;;
+    apt-get:ssh | apk:ssh) pkg=openssh-client ;;
+    dnf:ssh) pkg=openssh-clients ;;
+    :*) return 1 ;;
+  esac
+  echo "Installing $pkg"
+  case "$manager" in
+    brew) brew install "$pkg" ;;
+    apt-get) $sudo apt-get install -y --no-install-recommends "$pkg" ;;
+    dnf) $sudo dnf install -y "$pkg" ;;
+    pacman) $sudo pacman -S --needed --noconfirm "$pkg" ;;
+    apk) $sudo apk add "$pkg" ;;
+    *) return 1 ;;
+  esac
+}
+
+dependencies() {
+  manager=
+  sudo=
+  if [ "$os" = macos ]; then
+    if has brew; then manager=brew; fi
+  else
+    for pm in apt-get dnf pacman apk; do
+      if has "$pm"; then manager=$pm; break; fi
+    done
+    if [ "$(id -u)" != 0 ]; then sudo=sudo; fi
+  fi
+  if ! package git; then
+    if [ "$os" = macos ] && has xcode-select; then
+      xcode-select --install || warn git
+    else
+      warn git
+    fi
+  fi
+  package bash || warn bash
+  package grep || warn grep
+  package tar || warn tar
+  if ! has bun && [ ! -x "$dir/bun" ]; then package unzip || warn unzip; fi
+  if ! has fd && [ ! -e "$dir/fd" ] && has fdfind; then
+    ln -s "$(command -v fdfind)" "$dir/fd" || warn fd
+  fi
+
+  case "$os-$arch" in
+    macos-aarch64)
+      target=aarch64-apple-darwin
+      bun_target=darwin-aarch64
+      bun_sha=b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10
+      rg_sha=5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1
+      fd_sha=81bf98a16d3d7230e4a9123fcede243d71ea31a577113476ed43f1cdf4773162 ;;
+    macos-x86_64)
+      target=x86_64-apple-darwin
+      bun_target=darwin-x64-baseline
+      bun_sha=fb0121739a7e80e7511b6bfe4d2116422b48ba18a013acadef0c425348e95891
+      rg_sha=aa9183b0e0bfac03c5818895ad18b75001c402d230063898abfe5a58cd413caa
+      fd_sha=0f02e6000a8c896cd254cf4dccc7da1e604e77a32c6783609eed5e4cb07785e3 ;;
+    linux-aarch64)
+      target=aarch64-unknown-linux-musl
+      bun_target=linux-aarch64
+      bun_sha=18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84
+      if ls /lib/ld-musl-*.so.1 >/dev/null 2>&1; then
+        bun_target=linux-aarch64-musl
+        bun_sha=d655765d3a0c0fdf707e27c7aa1a4f2c84f1bbc1f759db7e6e3d3c5be414396c
+      fi
+      rg_sha=374f1886be881e8e8683d7107278f7af1b6017fda75eb97de71f5783f42b0110
+      fd_sha=63ea52cb31586e6d98efa2f06d73d542f16c7d0c4af0f07b579aaf9714cf907a ;;
+    linux-x86_64)
+      target=x86_64-unknown-linux-musl
+      bun_target=linux-x64-baseline
+      bun_sha=dcb23a18a1c2fff12d57bcef696dbbb42eb67fde29f43816ecb595459a24c463
+      if ls /lib/ld-musl-*.so.1 >/dev/null 2>&1; then
+        bun_target=linux-x64-musl-baseline
+        bun_sha=96fb94108eed872ff623ed39007d6b5699a83a5d0086fcfba84921c18145e3e6
+      fi
+      rg_sha=54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0
+      fd_sha=7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694 ;;
+  esac
+  portable bun "oven-sh/bun/releases/download/bun-v1.4.5/bun-$bun_target.zip" "$bun_sha" || warn bun
+  portable rg "BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-$target.tar.gz" "$rg_sha" || warn rg
+  portable fd "sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-$target.tar.gz" "$fd_sha" || warn fd
+
+  [ "${AGENT_INSTALL_DEPS:-all}" = all ] || return 0
+  if [ "$os" = linux ] && ! has convert; then
+    package magick imagemagick || warn ImageMagick
+  fi
+  package pdftotext poppler-utils || warn pdftotext
+  if has ffmpeg; then package ffprobe ffmpeg || warn ffprobe; else package ffmpeg || warn ffmpeg; fi
+  package yt-dlp || warn yt-dlp
+  package ssh openssh || warn ssh
+  package rsync || warn rsync
+  if [ "$manager" = brew ]; then package whisper-cli whisper-cpp || warn whisper-cli; fi
+}
+
+warn() { echo "agent: could not install $1 automatically. Install it manually and check PATH." >&2; }
+
 main() {
   case "$(uname -s)" in
     Darwin) os=macos ;;
@@ -16,15 +142,17 @@ main() {
 
   dir="${AGENT_INSTALL_DIR:-$HOME/.local/bin}"
   mkdir -p "$dir"
-  staged="$dir/.agent-install-$$"
-  trap 'rm -f "$staged"' EXIT
+  scratch="$(mktemp -d "$dir/.agent-install.XXXXXX")"
+  trap 'rm -rf "$scratch"' EXIT
+  staged="$scratch/agent"
   curl -fsSL "https://github.com/rokartur/agent/releases/latest/download/agent-$os-$arch" -o "$staged"
   want="$(curl -fsSL "https://github.com/rokartur/agent/releases/latest/download/SHA256SUMS" | awk -v name="agent-$os-$arch" '$2 == name { print $1 }')"
-  if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum "$staged" | cut -d' ' -f1)"; else got="$(shasum -a 256 "$staged" | cut -d' ' -f1)"; fi
+  got="$(checksum "$staged")"
   if [ -z "$want" ] || [ "$want" != "$got" ]; then
     echo "agent: the download does not match its published SHA-256." >&2
     exit 1
   fi
+  if [ "${AGENT_INSTALL_DEPS:-all}" != none ]; then dependencies; fi
   chmod 755 "$staged"
   mv "$staged" "$dir/agent"
   echo "Installed $("$dir/agent" --version) to $dir/agent"

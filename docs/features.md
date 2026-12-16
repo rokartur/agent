@@ -74,6 +74,16 @@ Their models show in `/model` as `<name>/<model id>`. A local Ollama at `127.0.0
 
 </details>
 
+## Installation options
+
+Rerun the install command to fill in missing tools. Set `AGENT_INSTALL_DEPS` in the environment of the installer to choose what it installs.
+
+- `all` (default) includes the core tools plus Poppler (`pdftotext`), FFmpeg (`ffmpeg` and `ffprobe`), yt-dlp and ImageMagick (macOS uses its built-in `sips`). On macOS and Linux it also checks for SSH and rsync. With Homebrew it installs whisper-cpp for transcription.
+- `core` checks for Bun, Git, Bash, grep, ripgrep and fd.
+- `none` installs only the agent.
+
+On macOS and Linux the installer verifies the SHA-256 of Bun, ripgrep and fd before installing them alongside the agent. Add that directory to your PATH. Other packages use Homebrew, apt-get, dnf, pacman or apk and may require sudo on Linux. On Windows the installer uses winget or Chocolatey. Open a new terminal after installation. If a package fails, the installer warns and continues. Features that need that package remain unavailable until you install it.
+
 ## Windows
 
-Windows 10 1803 or later: `install.ps1` puts `agent.exe` in `%LOCALAPPDATA%\Programs\agent` and adds that folder to your user `PATH`. Windows runs a tool such as `git.exe` from the agent's folder before `PATH`. Install [Git for Windows](https://git-scm.com/download/win), whose bash runs the shell tools. `agent service` is macOS and Linux only; run `agent serve --tailnet` instead, or `agent service install --on <host>` to set it up on a Mac or Linux host. `/voice` does not work on Windows yet. The Windows console reports a paste as typed keys, so each line of pasted text sends on its own; paste one line at a time. A sign-in link opens in your browser. If no browser is running yet and the terminal runs the agent in a job object its children cannot leave, the browser the agent starts closes when the agent exits; open your browser first.
+Windows 10 1803 or later: `install.ps1` puts `agent.exe` in `%LOCALAPPDATA%\Programs\agent` and adds that folder to your user `PATH`. Windows runs a tool such as `git.exe` from the agent's folder before `PATH`. The installer checks for [Git for Windows](https://git-scm.com/download/win), which provides Bash, sh and grep for shell tools. `agent service` is macOS and Linux only; run `agent serve --tailnet` instead, or `agent service install --on <host>` to set it up on a Mac or Linux host. `/voice` does not work on Windows yet. The Windows console reports a paste as typed keys, so each line of pasted text sends on its own; paste one line at a time. A sign-in link opens in your browser. If no browser is running yet and the terminal runs the agent in a job object its children cannot leave, the browser the agent starts closes when the agent exits; open your browser first.
