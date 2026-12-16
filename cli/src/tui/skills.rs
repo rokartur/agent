@@ -61,7 +61,7 @@ impl App {
         self.system("skills", format!("Reloaded: {} skills, {} prompts", self.enabled_skills().count(), self.templates.len()));
     }
 
-    /// Asks whether to trust a project with `.agents` files to load; another open panel gets a notice instead.
+    /// Asks whether to trust a project with extensions to load; another open panel gets a notice instead.
     pub(super) fn offer_trust(&mut self) {
         let files = crate::agent::prompt::untrusted_files(&self.home.join(".agents"), &self.cwd);
         if self.settings.trusts(&self.cwd) {
@@ -75,7 +75,7 @@ impl App {
         }
         let root = crate::agent::prompt::trust_root(&self.cwd);
         if self.panel.is_some() {
-            self.warn("trust", format!("{} is not trusted, so its .agents files stay unloaded and its edit hooks do not run. /trust loads them.", root.display()));
+            self.warn("trust", format!("{} is not trusted, so its settings, skills and prompts stay unloaded and its edit hooks do not run. /trust loads them.", root.display()));
             return;
         }
         self.panel = Some(Panel::Trust { root, files, opened: Instant::now() });
@@ -91,7 +91,8 @@ impl App {
         } else {
             self.update_settings(|s| s.trusted_projects.retain(|project| *project != root));
         }
-        let text = if trusted { "trusted: its .agents files load and its edit hooks run" } else { "not trusted: its .agents files stay unloaded and its edit hooks do not run" };
+        let text =
+            if trusted { "trusted: its settings, skills and prompts load and its edit hooks run" } else { "not trusted: its settings, skills and prompts stay unloaded and its edit hooks do not run" };
         self.system("trust", format!("{root} {text}"));
     }
 

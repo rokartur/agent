@@ -26,7 +26,7 @@ const CONTEXT_FILES: [&str; 3] = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD"
 
 /// Preamble, addendum, project context, skills, cwd. ponytail and caveman come from `modes`.
 /// The project's `.agents/` SYSTEM.md wins over the agent dir's (`~/.agents`); skills follow `prefer_global`.
-/// An untrusted project gives only its AGENTS.md files.
+/// An untrusted project gives only its instruction files.
 pub fn system_prompt(agent_dir: &Path, cwd: &Path, trusted: bool, skill_enabled: impl Fn(&Skill) -> bool, prefer_global: bool) -> String {
     let mut sections = vec![override_file(agent_dir, cwd, trusted, "SYSTEM.md").unwrap_or_else(|| DEFAULT_PREAMBLE.into())];
     if let Some(addendum) = override_file(agent_dir, cwd, trusted, "APPEND_SYSTEM.md") {
@@ -124,11 +124,20 @@ pub fn is_trusted(trusted_projects: &[String], dir: &Path) -> bool {
     trusted_projects.contains(&trust_root(dir).display().to_string())
 }
 
-/// What an untrusted project would add from its `.agents` dirs, listed in the trust question.
+fn claude_dir(agent_dir: &Path) -> PathBuf {
+    agent_dir.with_file_name(".claude")
+}
+
+/// What an untrusted project would add, listed in the trust question.
 pub fn untrusted_files(agent_dir: &Path, cwd: &Path) -> Vec<PathBuf> {
     let names = ["SYSTEM.md", "APPEND_SYSTEM.md", "skills", "prompts", "swarm-prompt.md", "edit-hooks.json", "workflows", "settings.json", "settings.local.json"];
     let dirs = project_agents_dirs(cwd, true).into_iter().filter(|dir| dir != agent_dir);
-    dirs.flat_map(|dir| names.map(|name| dir.join(name))).filter(|path| path.exists()).collect()
+    dirs.flat_map(|dir| {
+        let claude = claude_dir(&dir);
+        names.map(|name| dir.join(name)).into_iter().chain(["skills", "commands"].map(|name| claude.join(name)))
+    })
+    .filter(|path| path.exists())
+    .collect()
 }
 
 fn override_file(agent_dir: &Path, cwd: &Path, trusted: bool, name: &str) -> Option<String> {
@@ -139,11 +148,16 @@ fn context_file(dir: &Path) -> Option<(PathBuf, String)> {
     CONTEXT_FILES.iter().map(|name| dir.join(name)).find_map(|path| read_text(&path).map(|text| (path, text)))
 }
 
+fn context_files(dir: &Path) -> impl Iterator<Item = (PathBuf, String)> {
+    let claude = [dir.join("CLAUDE.md"), dir.join(".claude/CLAUDE.md")];
+    context_file(dir).into_iter().chain(claude.into_iter().filter_map(|path| read_text(&path).map(|text| (path, text))))
+}
+
 fn instructions_block(path: &Path, content: &str) -> String {
     format!("<project_instructions path=\"{}\">\n{content}\n</project_instructions>", path.display())
 }
 
-/// AGENTS.md files on the way to `file`: below `cwd`, or from an extra dir down, skipping those in `loaded`.
+/// Instruction files on the way to `file`: below `cwd`, or from an extra dir down, skipping those in `loaded`.
 /// The agents.md convention: the file closest to the code being touched applies to it.
 pub fn nested_context(cwd: &Path, extra_dirs: &[PathBuf], file: &Path, loaded: &mut HashSet<PathBuf>) -> String {
     let Some(parent) = file.parent() else { return String::new() };
@@ -159,30 +173,30 @@ pub fn nested_context(cwd: &Path, extra_dirs: &[PathBuf], file: &Path, loaded: &
         // Extra dirs are canonical, so `../api/x.rs` and symlinks must resolve before they match.
         let Ok(parent) = crate::process::canonicalize(parent) else { return String::new() };
         let Some(extra) = extra_dirs.iter().find(|extra| parent.starts_with(extra)) else { return String::new() };
-        // cwd's own AGENTS.md is in the system prompt, an extra dir's is not.
+        // The context for cwd is in the system prompt, an extra dir's is not.
         dirs.extend(parent.ancestors().take_while(|ancestor| ancestor.starts_with(extra)).map(Path::to_path_buf));
         dirs.reverse();
     }
     let mut blocks = Vec::new();
-    for dir in dirs {
-        if let Some((path, content)) = context_file(&dir)
-            && loaded.insert(path.clone())
-        {
+    for (path, content) in dirs.iter().flat_map(|dir| context_files(dir)) {
+        if loaded.insert(instruction_key(&path)) {
             blocks.push(instructions_block(&path, &content));
         }
     }
     blocks.join("\n\n")
 }
 
+// AGENTS.md and CLAUDE.md often point to the same file.
+fn instruction_key(path: &Path) -> PathBuf {
+    crate::process::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 fn project_context(agent_dir: &Path, cwd: &Path) -> String {
-    let mut files: Vec<(PathBuf, String)> = context_file(agent_dir).into_iter().collect();
-    let mut ancestors: Vec<(PathBuf, String)> = cwd.ancestors().filter_map(context_file).collect();
-    ancestors.reverse();
-    for file in ancestors {
-        if !files.iter().any(|(path, _)| *path == file.0) {
-            files.push(file);
-        }
-    }
+    let global_claude = claude_dir(agent_dir).join("CLAUDE.md");
+    let global = context_file(agent_dir).into_iter().chain(read_text(&global_claude).map(|text| (global_claude, text)));
+    let ancestors: Vec<_> = cwd.ancestors().collect();
+    let mut seen = HashSet::new();
+    let files: Vec<_> = global.chain(ancestors.into_iter().rev().flat_map(context_files)).filter(|(path, _)| seen.insert(instruction_key(path))).collect();
     if files.is_empty() {
         return String::new();
     }
@@ -216,15 +230,15 @@ impl Skill {
     }
 }
 
-/// `.agents` dirs in the order they win a name conflict, each flagged global: the preferred side first, project ones nearest first.
+/// Skill and prompt directories in the order they win a name conflict, each flagged global: the preferred side first, project ones nearest first.
 fn agents_dirs(agent_dir: &Path, cwd: &Path, trusted: bool, prefer_global: bool) -> Vec<(PathBuf, bool)> {
-    let global = std::iter::once((agent_dir.to_path_buf(), true));
+    let global = [(agent_dir.to_path_buf(), true), (claude_dir(agent_dir), true)].into_iter();
     // Outside a git repo the walk up reaches ~/.agents itself.
-    let project = project_agents_dirs(cwd, trusted).into_iter().filter(|dir| dir != agent_dir).map(|dir| (dir, false));
+    let project = project_agents_dirs(cwd, trusted).into_iter().filter(|dir| dir != agent_dir).flat_map(|dir| [(dir.clone(), false), (claude_dir(&dir), false)]);
     if prefer_global { global.chain(project).collect() } else { project.chain(global).collect() }
 }
 
-/// Skills from `~/.agents/skills` and `.agents/skills` in cwd and its parents up to the git root.
+/// Global and trusted project skills from .agents and .claude.
 /// A skill `enabled` turns down leaves its name to the same-named skill on the other side.
 pub fn load_skills(agent_dir: &Path, cwd: &Path, trusted: bool, enabled: impl Fn(&Skill) -> bool, prefer_global: bool) -> Vec<Skill> {
     let mut found: Vec<(Skill, bool)> = Vec::new();
@@ -401,11 +415,12 @@ pub struct Template {
     pub shadows: Option<PathBuf>,
 }
 
-/// `*.md` in `~/.agents/prompts` and the project's `.agents/prompts` up to the git root, sorted by name.
+/// Markdown templates from .agents/prompts and .claude/commands, sorted by name.
 pub fn load_templates(agent_dir: &Path, cwd: &Path, trusted: bool, prefer_global: bool) -> Vec<Template> {
     let mut found: Vec<(Template, bool)> = Vec::new();
     for (dir, global) in agents_dirs(agent_dir, cwd, trusted, prefer_global) {
-        let Ok(entries) = std::fs::read_dir(dir.join("prompts")) else { continue };
+        let folder = if dir.ends_with(".claude") { "commands" } else { "prompts" };
+        let Ok(entries) = std::fs::read_dir(dir.join(folder)) else { continue };
         let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|ext| ext == "md")).collect();
         paths.sort();
         for path in paths {
@@ -667,6 +682,54 @@ mod tests {
         let section = rex_section(rex);
         assert!(section.starts_with("\n<terminal>\n") && section.contains("REX_SESSION=session:1") && section.contains("REX_BLOCK=block:2"), "{section}");
         assert_eq!(rex_section(|_| None), "");
+    }
+
+    #[test]
+    fn claude_instructions_load_alongside_native_rules_and_once_per_subdirectory() {
+        let root = std::env::temp_dir().join(format!("agent-claude-context-{}", std::process::id()));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(root.join(".claude")).unwrap();
+        std::fs::create_dir_all(repo.join(".claude")).unwrap();
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        std::fs::write(root.join(".claude/CLAUDE.md"), "personal rules").unwrap();
+        std::fs::write(repo.join("AGENTS.md"), "native rules").unwrap();
+        std::fs::write(repo.join("CLAUDE.md"), "repo rules").unwrap();
+        std::fs::write(repo.join(".claude/CLAUDE.md"), "folder rules").unwrap();
+        std::fs::write(repo.join("sub/CLAUDE.md"), "nested rules").unwrap();
+        let system = system_prompt(&root.join(".agents"), &repo, false, |_| true, false);
+        for rule in ["personal rules", "native rules", "repo rules", "folder rules"] {
+            assert_eq!(system.matches(rule).count(), 1);
+        }
+        let mut loaded = HashSet::new();
+        let file = repo.join("sub/file.rs");
+        assert!(nested_context(&repo, &[], &file, &mut loaded).contains("nested rules"));
+        assert!(nested_context(&repo, &[], &file, &mut loaded).is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn claude_extensions_respect_project_trust_and_name_precedence() {
+        let root = std::env::temp_dir().join(format!("agent-claude-extensions-{}", std::process::id()));
+        let home = root.join(".agents");
+        let repo = root.join("repo");
+        for dir in [root.join(".claude/skills/check"), repo.join(".git"), repo.join(".claude/skills/check"), repo.join(".claude/commands"), repo.join(".agents/skills/check")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        for dir in [root.join(".claude"), repo.join(".claude"), repo.join(".agents")] {
+            std::fs::write(dir.join("skills/check/SKILL.md"), "---\ndescription: Check\n---\n").unwrap();
+        }
+        std::fs::write(repo.join(".claude/commands/review.md"), "Review $ARGUMENTS").unwrap();
+        let skills = |trusted, prefer_global| load_skills(&home, &repo, trusted, |_| true, prefer_global);
+        assert!(skills(false, false)[0].path.starts_with(root.join(".claude")));
+        assert!(skills(true, true)[0].path.starts_with(root.join(".claude")));
+        assert!(skills(true, false)[0].path.starts_with(repo.join(".agents")));
+        std::fs::remove_dir_all(repo.join(".agents")).unwrap();
+        assert!(skills(true, false)[0].path.starts_with(repo.join(".claude")));
+        assert_eq!(untrusted_files(&home, &repo), [repo.join(".claude/skills"), repo.join(".claude/commands")]);
+        assert!(load_templates(&home, &repo, false, false).is_empty());
+        let templates = load_templates(&home, &repo, true, false);
+        assert_eq!(expand_template(&templates[0], "src").unwrap(), "Review src");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
