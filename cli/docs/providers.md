@@ -4,7 +4,7 @@
 
 | Provider id | Auth | Code |
 |---|---|---|
-| `anthropic` | OAuth as Claude Code, or `ANTHROPIC_API_KEY` | `api/oauth.rs` |
+| `anthropic` | OAuth as Claude Code, or a saved key | `api/oauth.rs` |
 | `openai-codex` | ChatGPT OAuth | `api/codex.rs`, `api/oauth.rs` |
 | `openrouter` | `OPENROUTER_API_KEY` or a saved key | `api/openai_chat.rs` |
 | `github-copilot` | device flow, short-lived Copilot token | `api/copilot.rs` |
@@ -14,11 +14,11 @@
 
 ## Accounts
 
-`~/.agents/accounts.json` (`api/accounts.rs`): every saved account in priority order per provider, with its secret. `/account` lists them in that order and Shift+↑↓ moves the selected one (`Client::move_account`). Writes go through a 0600 temp file and a rename, under `<path>.lock`, so two agent processes saving at once keep each other's accounts. A key in `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY` becomes an account named `env` when no saved account exists for that provider (`Client::reload`). This is why the tests run with `env -u ANTHROPIC_API_KEY`.
+`~/.agents/accounts.json` (`api/accounts.rs`): every saved account in priority order per provider, with its secret. `/account` lists them in that order and Shift+↑↓ moves the selected one (`Client::move_account`). Writes go through a 0600 temp file and a rename, under `<path>.lock`, so two agent processes saving at once keep each other's accounts. Only OpenRouter falls back to an environment key (`OPENROUTER_API_KEY`) when no key is saved. Its models appear only with a key. Anthropic uses accounts saved through `/login`.
 
 OAuth accounts report subscription windows (5h, 7d) in percent; `/usage` and `/account` show them. API keys have none.
 
-A usagefleet pool (`Secret::Pool`, `"type": "usagefleet"` with `url` and `token`) is a `usagefleet` account, its models `usagefleet/<id>`. Its catalog is the server's OpenAI model list, which names only the providers with an account in the pool; Claude models then take their context window from the Anthropic list (`anthropic-version`). Claude requests go to `{url}/api/v1/pool/v1/messages`, GPT and Grok ones to `{url}/api/v1/pool/v1/responses` as Codex or xAI Responses bodies, all with the device token as `x-api-key`. The server spreads them over the subscriptions connected to it and answers with the windows of all of them together plus `x-usagefleet-pool-accounts`, so two subscriptions at 40% read "80% of 200%". `x-session-id` keeps one agent process on the subscription that holds its prompt cache. Such an account sends no gzip and no message threads, and skips headroom and `ANTHROPIC_BASE_URL`.
+A usagefleet pool (`Secret::Pool`, `"type": "usagefleet"` with `url` and `token`) is a `usagefleet` account, its models `usagefleet/<provider>/<id>`. Its catalog is the server's OpenAI model list, which names only the providers with an account in the pool; Claude models then take their context window from the Anthropic list (`anthropic-version`). Claude requests go to `{url}/api/v1/pool/v1/messages`, GPT and Grok ones to `{url}/api/v1/pool/v1/responses` as Codex or xAI Responses bodies, all with the device token as `x-api-key`. The server spreads them over the subscriptions connected to it and answers with the windows of all of them together plus `x-usagefleet-pool-accounts`, so two subscriptions at 40% read "80% of 200%". `x-session-id` keeps one agent process on the subscription that holds its prompt cache. Such an account sends no gzip and no message threads, and skips headroom and `ANTHROPIC_BASE_URL`.
 
 ## Choosing an account, failover
 

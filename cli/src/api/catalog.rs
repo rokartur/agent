@@ -10,23 +10,27 @@ impl Client {
 
     /// The live catalog and one error per list that failed, saved to the cache when complete; the catalog in use stays as it is.
     pub fn fetch_catalog(&self) -> (Vec<Model>, Vec<String>) {
-        let accounts: Vec<Account> = self.state.lock().unwrap().accounts.iter().filter(|a| a.provider != "openrouter").cloned().collect();
-        let mut custom_providers = self.state.lock().unwrap().custom_providers.clone();
+        let state = self.state.lock().unwrap();
+        let show_router = state.accounts.iter().any(|a| a.provider == "openrouter");
+        let accounts: Vec<Account> = state.accounts.iter().filter(|a| a.provider != "openrouter").cloned().collect();
+        let mut custom_providers = state.custom_providers.clone();
+        drop(state);
+        // Native catalogs lack prices. Keep the public rates without offering unconfigured routes.
+        let need_rates = accounts.iter().any(|a| matches!(a.provider.as_str(), "anthropic" | "openai-codex" | accounts::POOL));
         let detect_ollama = !custom_providers.iter().any(|p| p.name == OLLAMA);
         if detect_ollama {
             custom_providers.push(self.detected_ollama());
         }
         // One request per account, about 0.3-0.7 s each; in parallel the load waits only for the slowest.
         let (openrouter, agy, muse, listed, custom_listed) = std::thread::scope(|scope| {
-            // Public list, so OpenRouter models show in the picker before /login.
-            let openrouter = scope.spawn(|| fetch_models(models_agent().get(format!("{}/v1/models", self.openrouter_base)), models::parse_openrouter));
+            let openrouter = (show_router || need_rates).then(|| scope.spawn(|| fetch_models(models_agent().get(format!("{}/v1/models", self.openrouter_base)), models::parse_openrouter)));
             // Installed agy lists its models without /login: it signs in itself. Unit tests must not reach the developer's agy.
             let agy = scope.spawn(|| (crate::process::installed(antigravity::PROGRAM) && !cfg!(test)).then(antigravity::models));
             let muse = scope.spawn(|| (crate::process::installed(muse::PROGRAM) && !cfg!(test)).then(muse::models));
             let lists: Vec<_> = accounts.iter().map(|account| scope.spawn(|| self.list_models(account))).collect();
             let custom_lists: Vec<_> = custom_providers.iter().map(|provider| scope.spawn(|| custom_models(provider))).collect();
             (
-                openrouter.join().expect("model list thread"),
+                openrouter.map(|task| task.join().expect("model list thread")).unwrap_or_else(|| Ok(Vec::new())),
                 agy.join().expect("model list thread"),
                 muse.join().expect("model list thread"),
                 lists.into_iter().map(|l| l.join().expect("model list thread")).collect::<Vec<_>>(),
@@ -37,7 +41,8 @@ impl Client {
         let mut errors = Vec::new();
         match openrouter {
             Ok(models) => catalog.extend(models),
-            Err(error) => errors.push(format!("openrouter: {error}")),
+            Err(error) if show_router => errors.push(format!("openrouter: {error}")),
+            Err(_) => {}
         }
         match agy {
             Some(Ok(models)) => catalog.extend(models),
@@ -74,7 +79,17 @@ impl Client {
                 Err(error) => errors.push(format!("{}: {error}", provider.name)),
             }
         }
-        catalog.extend(models::free_routers(&catalog));
+        if show_router {
+            catalog.extend(models::free_routers(&catalog));
+        } else {
+            let (rates, mut available): (Vec<_>, Vec<_>) = catalog.into_iter().partition(|m| m.provider == "openrouter");
+            for model in &mut available {
+                if model.price.is_none() {
+                    model.price = models::price(&rates, &model.id).cloned();
+                }
+            }
+            catalog = available;
+        }
         // Only a complete load is saved: a list that failed would drop its account's models from the next start.
         if errors.is_empty() {
             let path = self.catalog_cache();
@@ -87,7 +102,15 @@ impl Client {
     /// Sets the catalog the last complete load saved, so a one-shot run need not wait for the lists.
     /// False, leaving the catalog empty, when there is none or it does not list `model`.
     pub fn load_cached_catalog(&self, model: &str) -> bool {
-        let Some(catalog) = std::fs::read_to_string(self.catalog_cache()).ok().and_then(|text| models::from_cache(&text)) else { return false };
+        let Some(mut catalog) = std::fs::read_to_string(self.catalog_cache()).ok().and_then(|text| models::from_cache(&text)) else { return false };
+        let state = self.state.lock().unwrap();
+        catalog.retain(|m| match m.provider.as_str() {
+            "openrouter" => state.accounts.iter().any(|a| a.provider == "openrouter"),
+            "anthropic" => !m.accounts.iter().any(|name| name == "env") || state.accounts.iter().any(|a| a.provider == "anthropic" && a.name == "env"),
+            accounts::POOL => m.id.matches('/').count() >= 2,
+            _ => true,
+        });
+        drop(state);
         if !catalog.iter().any(|m| m.id == model) {
             return false;
         }

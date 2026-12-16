@@ -50,7 +50,7 @@ impl Account {
     }
 }
 
-/// The provider of every `Secret::Pool` account; its model ids are `usagefleet/<Anthropic id>`.
+/// The provider of every `Secret::Pool` account; its model ids are `usagefleet/<provider>/<id>`.
 pub const POOL: &str = "usagefleet";
 
 pub fn path(home: &Path) -> PathBuf {

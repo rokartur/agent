@@ -126,13 +126,13 @@ pub fn parse_anthropic(body: &Value) -> Vec<Model> {
     models
 }
 
-/// A usagefleet pool's Anthropic list, as `usagefleet/<id>` so its models stay apart from an Anthropic account's.
+/// A usagefleet pool's Anthropic list, as `usagefleet/<provider>/<id>` so its models stay apart from an Anthropic account's.
 pub fn parse_pool(body: &Value) -> Vec<Model> {
     let pool = super::accounts::POOL;
-    parse_anthropic(body).into_iter().map(|m| Model { provider: pool.into(), id: format!("{pool}/{}", m.id), ..m }).collect()
+    parse_anthropic(body).into_iter().map(|m| Model { provider: pool.into(), id: format!("{pool}/claude/{}", m.id), ..m }).collect()
 }
 
-/// A usagefleet pool's OpenAI list, as `usagefleet/<id>`: the server lists only providers with an account in the pool.
+/// A usagefleet pool's OpenAI list, as `usagefleet/<provider>/<id>`: the server lists only providers with an account in the pool.
 /// Claude's entries carry no context window; `list_models` swaps them for Anthropic's list.
 pub fn parse_pool_openai(body: &Value) -> Vec<Model> {
     let pool = super::accounts::POOL;
@@ -140,15 +140,16 @@ pub fn parse_pool_openai(body: &Value) -> Vec<Model> {
     for m in body["data"].as_array().into_iter().flatten() {
         let Some(id) = m["id"].as_str() else { continue };
         let listed = m["context_window"].as_u64();
-        let (context_window, max_tokens) = match m["owned_by"].as_str() {
-            Some("claude") => (DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS),
-            Some("codex") => (listed.unwrap_or(DEFAULT_CONTEXT_WINDOW), CODEX_MAX_TOKENS),
-            Some("grok") if !super::xai::NOT_CHAT.iter().any(|prefix| id.starts_with(prefix)) => (listed.unwrap_or(super::xai::CONTEXT_WINDOW), super::xai::MAX_TOKENS),
+        let Some(owner) = m["owned_by"].as_str() else { continue };
+        let (context_window, max_tokens) = match owner {
+            "claude" => (DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS),
+            "codex" => (listed.unwrap_or(DEFAULT_CONTEXT_WINDOW), CODEX_MAX_TOKENS),
+            "grok" if !super::xai::NOT_CHAT.iter().any(|prefix| id.starts_with(prefix)) => (listed.unwrap_or(super::xai::CONTEXT_WINDOW), super::xai::MAX_TOKENS),
             _ => continue,
         };
         models.push(Model {
             provider: pool.into(),
-            id: format!("{pool}/{id}"),
+            id: format!("{pool}/{owner}/{id}"),
             name: id.into(),
             context_window,
             max_tokens,
@@ -161,9 +162,30 @@ pub fn parse_pool_openai(body: &Value) -> Vec<Model> {
     models
 }
 
+/// The pool API expects the upstream id even when resuming an old session.
+pub fn pool_id(id: &str) -> Option<&str> {
+    let tail = id.strip_prefix("usagefleet/")?;
+    Some(match tail.split_once('/') {
+        Some(("claude" | "codex" | "grok", model)) => model,
+        _ => tail,
+    })
+}
+
+pub fn upgrade_pool_id(id: &str) -> String {
+    let Some(model) = id.strip_prefix("usagefleet/").filter(|m| !m.is_empty() && !m.contains('/')) else { return id.into() };
+    let owner = if model.starts_with("claude") {
+        "claude"
+    } else if model.starts_with("grok") {
+        "grok"
+    } else {
+        "codex"
+    };
+    format!("usagefleet/{owner}/{model}")
+}
+
 /// Whether a pool model goes to the pool's Messages route; the server picks the provider by the same prefix.
 pub fn pool_claude(id: &str) -> bool {
-    id.strip_prefix("usagefleet/").unwrap_or(id).starts_with("claude")
+    pool_id(id).unwrap_or(id).starts_with("claude")
 }
 
 /// Codex's `GET /codex/models`, in picker order; hidden models are internal.
@@ -259,7 +281,10 @@ fn openrouter_rates(pricing: &Value) -> Option<Rates> {
 /// The price of a model id from usage records. Native Anthropic and Codex models take their OpenRouter twin's,
 /// `claude-opus-5-5` from `anthropic/claude-opus-5.5`, since their own model lists have no prices.
 pub fn price<'a>(catalog: &'a [Model], id: &str) -> Option<&'a Price> {
-    let dashed = id.strip_prefix("usagefleet/").unwrap_or(id).replace('.', "-");
+    if let Some(price) = catalog.iter().find(|m| m.id == id).and_then(|m| m.price.as_ref()) {
+        return Some(price);
+    }
+    let dashed = pool_id(id).unwrap_or(id).replace('.', "-");
     let twin = |listed: &str| ["anthropic/", "openai/"].iter().any(|vendor| listed.strip_prefix(vendor).is_some_and(|name| name.replace('.', "-") == dashed));
     catalog.iter().find(|m| m.provider == "openrouter" && (m.id == id || twin(&m.id)))?.price.as_ref()
 }
@@ -429,6 +454,7 @@ mod tests {
             long_prompt: vec![(100_000, Rates { input: 5e-7, output: 2.5e-6, cache_read: 5e-8, cache_write: 6.25e-7 })],
         };
         assert_eq!(price(&models, "claude-haiku-5-5"), Some(&haiku));
+        assert_eq!(price(&models, "usagefleet/claude/claude-haiku-5-5"), Some(&haiku));
         assert_eq!(price(&models, "anthropic/claude-haiku-5.5"), Some(&haiku));
         assert_eq!(price(&models, "openrouter/auto"), None);
         assert_eq!(price(&models, "claude-haiku-5"), None);

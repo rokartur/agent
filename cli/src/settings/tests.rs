@@ -377,3 +377,19 @@ fn lsp_entries_override_single_fields_and_add_languages() {
     assert_eq!(servers["go"].command, "");
     assert_eq!(servers["typescript"].command, "tsc-rs --lsp --stdio");
 }
+
+#[test]
+fn old_pool_selections_and_pins_follow_the_provider_qualified_ids() {
+    let settings = from_json(&serde_json::json!({
+        "model":"usagefleet/claude-fable-5-2",
+        "default_model":"usagefleet/codex/gpt-9",
+        "accounts":{"fallback_model":"usagefleet/gpt-9"},
+        "pinned_models":["usagefleet/usagefleet/grok-9","anthropic/claude-x"],
+        "context_windows":{"usagefleet/usagefleet/claude-x":123}
+    }));
+    assert_eq!(settings.model, "usagefleet/claude/claude-fable-5-2");
+    assert_eq!(settings.default_model, "usagefleet/codex/gpt-9");
+    assert_eq!(settings.fallback_model, "usagefleet/codex/gpt-9");
+    assert_eq!(settings.pinned_models, ["usagefleet/usagefleet/grok/grok-9", "anthropic/claude-x"]);
+    assert_eq!(settings.context_windows["usagefleet/usagefleet/claude/claude-x"], 123);
+}

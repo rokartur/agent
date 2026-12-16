@@ -557,10 +557,10 @@ fn a_usagefleet_pool_gets_plain_messages_at_its_own_server_and_reports_stacked_w
     client.anthropic_base = ANTHROPIC_API.into();
     client.state.lock().unwrap().message_threads = true;
     client.reload(vec![Account { provider: accounts::POOL.into(), name: "fleet".into(), secret: Secret::Pool { url, token: "uf_1".into() } }]);
-    *client.catalog.write().unwrap() = vec![Model { provider: accounts::POOL.into(), id: "usagefleet/claude".into(), ..Model::default() }].into();
+    *client.catalog.write().unwrap() = vec![Model { provider: accounts::POOL.into(), id: "usagefleet/claude/claude".into(), ..Model::default() }].into();
 
     let mut request = turn(&[user("ls")]);
-    request["model"] = json!("usagefleet/claude");
+    request["model"] = json!("usagefleet/claude/claude");
     client.send_in_thread(&request, &mut MessageThread::default(), &AtomicBool::new(false), true, &mut |_| {}).unwrap();
     std::fs::remove_dir_all(&home).ok();
 
@@ -626,9 +626,9 @@ fn a_usagefleet_pool_lists_only_the_models_of_providers_it_has_accounts_for() {
     let gpt_only = ids(r#"{"data":[{"id":"gpt-9","owned_by":"codex","context_window":272000}]}"#);
     std::fs::remove_dir_all(&home).ok();
 
-    assert_eq!(claude_only, [("usagefleet/claude-x".into(), 200_000)]);
-    assert_eq!(all, [("usagefleet/claude-x".into(), 200_000), ("usagefleet/gpt-9".into(), 272_000), ("usagefleet/grok-9".into(), xai::CONTEXT_WINDOW)]);
-    assert_eq!(gpt_only, [("usagefleet/gpt-9".into(), 272_000)]);
+    assert_eq!(claude_only, [("usagefleet/claude/claude-x".into(), 200_000)]);
+    assert_eq!(all, [("usagefleet/claude/claude-x".into(), 200_000), ("usagefleet/codex/gpt-9".into(), 272_000), ("usagefleet/grok/grok-9".into(), xai::CONTEXT_WINDOW)]);
+    assert_eq!(gpt_only, [("usagefleet/codex/gpt-9".into(), 272_000)]);
 }
 
 #[test]
@@ -638,11 +638,11 @@ fn a_usagefleet_pool_sends_gpt_and_grok_to_its_responses_route() {
     let client = Client::new(&home).unwrap();
     client.reload(vec![Account { provider: accounts::POOL.into(), name: "fleet".into(), secret: Secret::Pool { url, token: "uf_1".into() } }]);
     let pool_model = |id: &str| Model { provider: accounts::POOL.into(), id: id.into(), ..Model::default() };
-    *client.catalog.write().unwrap() = vec![pool_model("usagefleet/gpt-9"), pool_model("usagefleet/grok-9")].into();
+    *client.catalog.write().unwrap() = vec![pool_model("usagefleet/codex/gpt-9"), pool_model("usagefleet/grok/grok-9")].into();
 
     for id in ["gpt-9", "grok-9"] {
         let mut request = turn(&[user("ls")]);
-        request["model"] = json!(format!("usagefleet/{id}"));
+        request["model"] = json!(models::upgrade_pool_id(&format!("usagefleet/{id}")));
         client.send(&request, &AtomicBool::new(false), &mut |_| {}).unwrap();
         let (head, body) = requests.recv().unwrap();
         assert!(head.starts_with("post /api/v1/pool/v1/responses "), "{head}");
@@ -667,6 +667,7 @@ fn a_gzipped_body_decodes_to_the_same_json() {
 fn a_custom_provider_model_replaces_the_openrouter_model_with_the_same_id() {
     let home = std::env::temp_dir().join(format!("agent-custom-clash-{}", std::process::id()));
     let mut client = Client::new(&home).unwrap();
+    client.reload(vec![Account { provider: "openrouter".into(), name: "key".into(), secret: Secret::ApiKey("sk".into()) }]);
     let (base, _) = mock_provider(&[(200, PONG)]);
     client.openrouter_base = base;
     let model = crate::settings::CustomModel { id: "one:free".into(), context_window: 1, max_tokens: 1 };
@@ -698,6 +699,7 @@ fn loading_the_catalog_again_lists_the_models_of_an_account_added_since() {
 
     assert!(errors.is_empty(), "{errors:?}");
     assert!(has_claude(&client));
+    assert!(!client.catalog().iter().any(|m| m.provider == "openrouter"));
 }
 
 /// An Anthropic account answering `status` on every attempt, with an OpenRouter account and `a/one:free` as `fallback_model`.
@@ -1026,6 +1028,7 @@ fn a_responses_provider_gets_a_responses_request_with_its_key() {
 fn a_custom_model_without_sizes_takes_its_openrouter_twins() {
     let home = std::env::temp_dir().join(format!("agent-custom-twin-{}", std::process::id()));
     let mut client = Client::new(&home).unwrap();
+    client.reload(vec![Account { provider: "openrouter".into(), name: "key".into(), secret: Secret::ApiKey("sk".into()) }]);
     let (base, _requests) = mock_provider(&[]);
     (client.openrouter_base, client.ollama_base) = (base, "http://127.0.0.1:1/v1".into());
     let model = |id: &str| crate::settings::CustomModel { id: id.into(), context_window: models::DEFAULT_CONTEXT_WINDOW, max_tokens: models::DEFAULT_MAX_TOKENS };
@@ -1329,4 +1332,21 @@ fn the_anthropic_model_list_says_which_models_take_async_tools() {
     assert_eq!(listed, [("claude-new".to_string(), true), ("claude-old".to_string(), false)]);
     let cached = models::from_cache(&models::to_cache(&models::parse_anthropic(&body))).unwrap();
     assert!(cached[0].async_tools && !cached[1].async_tools);
+}
+
+#[test]
+fn no_openrouter_key_skips_the_public_list_and_stale_cached_models() {
+    let home = std::env::temp_dir().join(format!("agent-no-router-{}", std::process::id()));
+    let mut client = Client::new(&home).unwrap();
+    client.openrouter_base = "http://127.0.0.1:1".into();
+    client.ollama_base = "http://127.0.0.1:1/v1".into();
+    client.reload(vec![Account { provider: "openrouter".into(), name: "empty".into(), secret: Secret::ApiKey(" ".into()) }]);
+    assert!(client.load_catalog().is_empty());
+    let path = home.join(".agents/cache/models.json");
+    let stale = Model { provider: "openrouter".into(), id: "vendor/model".into(), ..Model::default() };
+    let env = Model { provider: "anthropic".into(), accounts: vec!["env".into()], id: "claude-x".into(), ..Model::default() };
+    std::fs::write(path, models::to_cache(&[stale, env])).unwrap();
+    assert!(!client.load_cached_catalog("vendor/model"));
+    assert!(!client.load_cached_catalog("claude-x"));
+    std::fs::remove_dir_all(&home).ok();
 }

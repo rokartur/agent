@@ -31,6 +31,12 @@ impl Home {
         Home { dir }
     }
 
+    fn save_key(&self, key: &str) {
+        let dir = self.dir.join(".agents");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("accounts.json"), json!({"anthropic":[{"name":"test","type":"api_key","key":key}]}).to_string()).unwrap();
+    }
+
     fn project(&self) -> PathBuf {
         self.dir.join("project")
     }
@@ -172,12 +178,11 @@ impl Editor {
     /// An empty `api_key` starts it with no account.
     fn start_with(home: &Home, api: &FakeApi, capabilities: Value, api_key: &str) -> Editor {
         let mut command = Command::new(env!("CARGO_BIN_EXE_agent"));
-        if api_key.is_empty() {
-            command.env_remove("ANTHROPIC_API_KEY");
-        } else {
-            command.env("ANTHROPIC_API_KEY", api_key);
+        if !api_key.is_empty() {
+            home.save_key(api_key);
         }
         command
+            .env("ANTHROPIC_API_KEY", "ignored")
             .arg("acp")
             .current_dir(home.project())
             .env("HOME", &home.dir)
@@ -1150,11 +1155,11 @@ fn a_window_that_reconnects_mid_turn_gets_every_event_once() {
     let home = Home { dir: PathBuf::from(format!("/tmp/agent-window-{}", std::process::id())) };
     std::fs::create_dir_all(home.project()).unwrap();
     let api = fake_api(vec![reply(&[tool_use("toolu_touch", "Bash", json!({"command": "touch made"}))], "tool_use"), reply(&[text("Made it.")], "end_turn")]);
+    home.save_key("sk-fake");
     let mut server = Command::new(env!("CARGO_BIN_EXE_agent"))
         .arg("serve")
         .current_dir(home.project())
         .env("HOME", &home.dir)
-        .env("ANTHROPIC_API_KEY", "sk-fake")
         .env("ANTHROPIC_BASE_URL", &api.base)
         .env("OLLAMA_BASE_URL", "http://127.0.0.1:1/v1")
         .env_remove("OPENROUTER_API_KEY")

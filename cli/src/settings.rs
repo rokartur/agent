@@ -509,10 +509,15 @@ fn read_file(path: &Path) -> Result<Value, String> {
 }
 
 fn from_json(own: &Value) -> Settings {
+    // Pins and context overrides use provider/model, so the pool prefix occurs twice.
+    let upgrade_key = |key: &str| match key.strip_prefix("usagefleet/usagefleet/") {
+        Some(id) => format!("usagefleet/{}", models::upgrade_pool_id(&format!("usagefleet/{id}"))),
+        None => key.to_string(),
+    };
     Settings {
-        model: own["model"].as_str().unwrap_or("claude-opus-5-5").to_string(),
+        model: models::upgrade_pool_id(own["model"].as_str().unwrap_or("claude-opus-5-5")),
         thinking: level(&own["thinking"], &THINKING_LEVELS, "high"),
-        default_model: own["default_model"].as_str().unwrap_or_default().to_string(),
+        default_model: models::upgrade_pool_id(own["default_model"].as_str().unwrap_or_default()),
         default_thinking: level(&own["default_thinking"], &THINKING_LEVELS, ""),
         // Before `speed`, fast mode was `"fast": true`.
         speed: if own["speed"].is_null() && own["fast"] == true { "fast".into() } else { level(&own["speed"], &SPEEDS, "standard") },
@@ -520,9 +525,9 @@ fn from_json(own: &Value) -> Settings {
         message_threads: own["message_threads"].as_bool().unwrap_or(true),
         permission_mode: own["permission_mode"].as_str().and_then(Mode::parse).unwrap_or(Mode::Ask),
         permissions: Rules { allow: string_list(&own["permissions"]["allow"]), ask: string_list(&own["permissions"]["ask"]), deny: string_list(&own["permissions"]["deny"]) },
-        reviewer_model: own["reviewer_model"].as_str().unwrap_or_default().to_string(),
+        reviewer_model: models::upgrade_pool_id(own["reviewer_model"].as_str().unwrap_or_default()),
         image_model: own["image_model"].as_str().unwrap_or_default().to_string(),
-        small_model: own["small_model"].as_str().unwrap_or_default().to_string(),
+        small_model: models::upgrade_pool_id(own["small_model"].as_str().unwrap_or_default()),
         voice_language: own["voice_language"].as_str().unwrap_or("auto").to_string(),
         voice_model: own["voice_model"].as_str().unwrap_or(DEFAULT_VOICE_MODEL).to_string(),
         auto_compact: own["auto_compact"].as_bool().unwrap_or(true),
@@ -537,17 +542,17 @@ fn from_json(own: &Value) -> Settings {
         condense: own["condense"]["enabled"].as_bool().unwrap_or(true),
         subagent_concurrency: own["subagents"]["concurrency"].as_u64().unwrap_or(4) as usize,
         subagent_effort: level(&own["subagents"]["implementation_effort"], &THINKING_LEVELS, "medium"),
-        subagent_model: own["subagents"]["model"].as_str().unwrap_or_default().to_string(),
+        subagent_model: models::upgrade_pool_id(own["subagents"]["model"].as_str().unwrap_or_default()),
         max_subagents: own["subagents"]["max_running"].as_u64().map(|n| n.max(1) as usize),
         max_sessions: own["subagents"]["max_sessions"].as_u64().map(|n| n.max(1) as usize),
         switch_at_percent: own["accounts"]["switch_at_percent"].as_u64().unwrap_or(90).min(100),
         when_all_over_limit: own["accounts"]["when_all_over_limit"].as_str().and_then(Policy::parse).unwrap_or(Policy::LeastUsed),
-        fallback_model: own["accounts"]["fallback_model"].as_str().unwrap_or_default().to_string(),
+        fallback_model: models::upgrade_pool_id(own["accounts"]["fallback_model"].as_str().unwrap_or_default()),
         default_accounts: own["accounts"]["default"].as_object().into_iter().flatten().filter_map(|(provider, name)| Some((provider.clone(), name.as_str()?.to_string()))).collect(),
-        context_windows: own["context_windows"].as_object().into_iter().flatten().filter_map(|(key, window)| Some((key.clone(), window.as_u64()?))).collect(),
+        context_windows: own["context_windows"].as_object().into_iter().flatten().filter_map(|(key, window)| Some((upgrade_key(key), window.as_u64()?))).collect(),
         provider_sort: level(&own["provider_sort"], &PROVIDER_SORTS, "default"),
         provider_order: string_list(&own["provider_order"]),
-        pinned_models: string_list(&own["pinned_models"]),
+        pinned_models: string_list(&own["pinned_models"]).iter().map(|key| upgrade_key(key)).collect(),
         disabled_skills: string_list(&own["disabled_skills"]),
         skill_profiles: own["skill_profiles"].as_object().into_iter().flatten().map(|(profile, entries)| (profile.clone(), string_list(entries))).collect(),
         active_profiles: string_list(&own["active_profiles"]),

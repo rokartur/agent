@@ -194,7 +194,7 @@ enum Choice {
 }
 
 impl Client {
-    /// Loads `~/.agents/accounts.json`; a provider without an account uses `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY` as one named `env`.
+    /// Loads `~/.agents/accounts.json`; only OpenRouter falls back to an environment key.
     pub fn new(home: &Path) -> Result<Client, String> {
         let base = |var: &str, default: &str| std::env::var(var).unwrap_or_else(|_| default.into()).trim_end_matches('/').to_string();
         let client = Client {
@@ -250,12 +250,12 @@ impl Client {
     }
 
     fn reload(&self, mut saved: Vec<Account>) {
-        for (provider, var) in [("anthropic", "ANTHROPIC_API_KEY"), ("openrouter", "OPENROUTER_API_KEY")] {
-            // Unit tests share the developer's environment; a key there must not become an account.
-            let env_key = std::env::var(var).ok().filter(|k| !k.is_empty() && !cfg!(test));
-            if let Some(key) = env_key.filter(|_| !saved.iter().any(|a| a.provider == provider)) {
-                saved.push(Account { provider: provider.into(), name: "env".into(), secret: Secret::ApiKey(key) });
-            }
+        saved.retain(|a| a.provider != "openrouter" || matches!(&a.secret, Secret::ApiKey(k) if !k.trim().is_empty()));
+        if !cfg!(test)
+            && !saved.iter().any(|a| a.provider == "openrouter")
+            && let Some(key) = std::env::var("OPENROUTER_API_KEY").ok().filter(|k| !k.trim().is_empty())
+        {
+            saved.push(Account { provider: "openrouter".into(), name: "env".into(), secret: Secret::ApiKey(key) });
         }
         self.state.lock().unwrap().accounts = saved;
     }
@@ -346,7 +346,7 @@ impl Client {
                 continue;
             }
             // Which plans and models take a Codex tier changes often, so a rejected one retries once at standard speed.
-            let pool_id = request["model"].as_str().unwrap_or_default().strip_prefix("usagefleet/");
+            let pool_id = request["model"].as_str().and_then(models::pool_id);
             let (codex, grok) = (pool_id.is_some_and(|id| !id.starts_with("claude") && !id.starts_with("grok")), pool_id.is_some_and(|id| id.starts_with("grok")));
             let responses = self.custom_provider(&account.provider).is_some_and(|custom| custom.api == CustomApi::Responses);
             if (account.provider == "openai-codex" || codex || responses)
@@ -420,7 +420,8 @@ impl Client {
 
     fn model_of(&self, request: &Value) -> Result<Model, String> {
         let id = request["model"].as_str().unwrap_or_default();
-        self.catalog().iter().find(|m| m.id == id).cloned().ok_or(format!("Unknown model {id}."))
+        let canonical = models::upgrade_pool_id(id);
+        self.catalog().iter().find(|m| m.id == canonical).cloned().ok_or(format!("Unknown model {id}."))
     }
 
     /// Picks the account for this request and reports a change of account as "Switched to <name>: <reason>".
@@ -440,11 +441,7 @@ impl Client {
         }
         let saved: Vec<Account> = self.state.lock().unwrap().accounts.iter().filter(|a| a.provider == provider).cloned().collect();
         if saved.is_empty() {
-            let hint = match provider {
-                "anthropic" => " or set ANTHROPIC_API_KEY",
-                "openrouter" => " or set OPENROUTER_API_KEY",
-                _ => "",
-            };
+            let hint = if provider == "openrouter" { " or set OPENROUTER_API_KEY" } else { "" };
             return Err(format!("No {provider} account. Use /login{hint}."));
         }
         let (accounts, without_access): (Vec<Account>, Vec<Account>) = saved.into_iter().partition(|a| models::serves(&self.catalog(), model, &a.name));
@@ -717,7 +714,7 @@ impl Client {
             }
             (accounts::POOL, Secret::Pool { url, token }) if !models::pool_claude(request["model"].as_str().unwrap_or_default()) => {
                 let id = request["model"].as_str().unwrap_or_default();
-                let id = id.strip_prefix("usagefleet/").unwrap_or(id);
+                let id = models::pool_id(id).unwrap_or(id);
                 let mut body = if id.starts_with("grok") { xai::request(request, &self.cache_key) } else { codex::request(request, &self.cache_key, &[]) };
                 body["model"] = json!(id);
                 let call = self.http.post(format!("{url}/api/v1/pool/v1/responses")).header("x-api-key", token).header("accept", "text/event-stream").header("x-session-id", &self.cache_key);
@@ -743,7 +740,7 @@ impl Client {
                     // The session id keeps this agent on the subscription that holds its prompt cache.
                     Secret::Pool { token, .. } => {
                         let id = request["model"].as_str().unwrap_or_default();
-                        body["model"] = json!(id.strip_prefix("usagefleet/").unwrap_or(id));
+                        body["model"] = json!(models::pool_id(id).unwrap_or(id));
                         (call.header("x-api-key", token).header("anthropic-beta", format!("{THINKING_BETA}{betas}")).header("x-session-id", &self.cache_key), body, Parser::Messages)
                     }
                     Secret::OAuth(tokens) => {

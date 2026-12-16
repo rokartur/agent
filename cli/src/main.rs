@@ -391,7 +391,7 @@ fn parse_args(args: Vec<String>) -> Result<Options, String> {
         }
         match arg.as_str() {
             "--login" if acp => options.login = true,
-            "--model" => options.model = Some(value("--model")?),
+            "--model" => options.model = Some(api::models::upgrade_pool_id(&value("--model")?)),
             "--tools" => options.tools = Some(value("--tools")?.split(',').map(|name| name.trim().to_string()).filter(|name| !name.is_empty()).collect()),
             "--thinking" => {
                 let level = value("--thinking")?;
