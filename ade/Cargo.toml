@@ -6,7 +6,7 @@ default-members = [".", "core"]
 
 # One version for both: the update check and the ACP client info read CARGO_PKG_VERSION in either crate.
 [workspace.package]
-version = "0.1.133"
+version = "0.1.134"
 edition = "2024"
 
 [workspace.dependencies]
