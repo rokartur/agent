@@ -55,6 +55,7 @@ Several Claude subscriptions? Connect them to a [usagefleet](https://usagefleet.
 - **Subagents and sessions.** Parallel child agents, and whole sessions in their own git worktrees, here or on your other computers.
 - **Sessions outlive the terminal.** Close it mid-turn and the turn finishes; `agent attach` picks it up again.
 - **Extensible.** Plugins in any language, MCP servers, skills, prompts and saved workflows, all in `~/.agents`.
+- **Claude Code files.** Agent reads `~/.claude/CLAUDE.md`, `CLAUDE.md` and `.claude/CLAUDE.md` alongside `AGENTS.md`. It loads skills from `.claude/skills` and Markdown prompts from `.claude/commands` in your home directory and trusted projects. At the same directory level, `.agents` wins name conflicts. Claude settings and hooks stay separate.
 - **Sees more than code.** Web search and fetch, PDFs, videos, generated images, and pages it opens in your browser.
 
 [Every feature in detail](docs/features.md).

@@ -90,7 +90,7 @@ Flags:
   --explore                   With --parent: only read and rg, no modes prompt
   --web                       With --parent: keep WebSearch, WebFetch and GetSearchContent
   --script                    With --headless --parent: the task is a Code script, run with no model
-  --trust                     Trust this project for this run: load its .agents files and run its edit hooks
+  --trust                     Trust this project for this run: load project settings, skills and prompts and run edit hooks
   --tools <a,b,...>           With acp, -p, --json or --headless: offer only these tools
   --account <p>=<name>        Use that saved account first for provider p, like a pin in /account
   -h, --help                  Display this help and exit
