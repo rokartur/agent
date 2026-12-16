@@ -907,6 +907,23 @@ impl Client {
         }
     }
 
+    /// Update the pool in place so changing its token preserves its URL and priority.
+    pub fn pool_token(&self, name: &str, replacement: Option<&str>) -> Result<String, String> {
+        let missing = || format!("Select a saved UsageFleet account with /account. Could not find {name}.");
+        let target = |a: &Account| a.provider == accounts::POOL && a.name == name;
+        if let Some(new_token) = replacement {
+            let saved = accounts::update(&self.home, |list| {
+                let Some(Account { secret: Secret::Pool { token, .. }, .. }) = list.iter_mut().find(|a| target(a)) else { return Err(missing()) };
+                new_token.clone_into(token);
+                Ok(())
+            })?;
+            self.reload_replaced(saved, format!("{}/{name}", accounts::POOL));
+        }
+        let state = self.state.lock().unwrap();
+        let Some(Account { secret: Secret::Pool { token, .. }, .. }) = state.accounts.iter().find(|a| target(a)) else { return Err(missing()) };
+        Ok(if token.chars().count() <= 7 { "…".into() } else { format!("{}…", token.chars().take(7).collect::<String>()) })
+    }
+
     /// Saves an account, replacing one with the same provider and name and dropping that one's cached usage.
     pub fn add(&self, account: Account) -> Result<(), String> {
         let usage_key = key(&account);
@@ -915,13 +932,18 @@ impl Client {
             list.push(account);
             Ok(())
         })?;
+        self.reload_replaced(saved, usage_key);
+        Ok(())
+    }
+
+    fn reload_replaced(&self, saved: Vec<Account>, usage_key: String) {
         let mut state = self.state.lock().unwrap();
+        state.limited.remove(&usage_key);
         state.usage.remove(&usage_key);
         state.usage_errors.remove(&usage_key);
         state.checks.remove(&usage_key);
         drop(state);
         self.reload(saved);
-        Ok(())
     }
 
     pub fn remove(&self, provider: &str, name: &str) -> Result<(), String> {

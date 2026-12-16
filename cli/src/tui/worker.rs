@@ -5,6 +5,7 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
         let notices = model_lists.join().expect("the model lists thread");
         let _ = events.send(settle_model(&mut agent, &mut settings, notices));
         agent.announce_session();
+        let mut picked = None;
         loop {
             agent.lsp.stop_idle();
             let command = match commands.recv_timeout(Duration::from_secs(60)) {
@@ -19,6 +20,9 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
             };
+            if picked.as_ref().is_some_and(|(session, model, _)| session != &agent.session.id || model != &agent.model) {
+                picked = None;
+            }
             let result = match command {
                 Command::Prompt(text, images) => {
                     agent.images = images;
@@ -146,7 +150,8 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                     let _ = events.send(Msg::Workspace(agent.extra_dirs.clone()));
                     continue;
                 }
-                Command::AccountPicked => {
+                Command::AccountPicked(selection) => {
+                    picked = selection.map(|account| (agent.session.id.clone(), agent.model.clone(), account));
                     agent.plugins.event(json!({"type": "account_change", "context": agent.plugin_context()}));
                     continue;
                 }
@@ -161,10 +166,8 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                     continue;
                 }
                 Command::Plugin(name, args) => {
-                    let notice = match agent.plugins.command(&name, &args, &agent.plugin_context()) {
-                        Some(Ok(text) | Err(text)) => text,
-                        None => format!("No running plugin offers /{name}."),
-                    };
+                    let target = picked.as_ref().map(|(_, _, account)| account);
+                    let notice = plugin_command(&agent, &name, &args, target).unwrap_or_else(|error| error);
                     let _ = events.send(Msg::Agent(Event::Notice(notice)));
                     continue;
                 }
@@ -201,6 +204,32 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
             }
         }
     });
+}
+
+pub(super) fn plugin_command(agent: &Agent, name: &str, args: &str, picked: Option<&(String, String)>) -> Result<String, String> {
+    use crate::api::accounts::POOL;
+    let mut context = agent.plugin_context();
+    // /account pins independently per provider. The model may still use a different provider.
+    if name == "usagefleet" {
+        if let Some((provider, account)) = picked {
+            let selected =
+                agent.client.accounts().into_iter().find(|a| a.provider == *provider && a.name == *account).ok_or("The selected account is no longer saved. Choose another with /account.")?;
+            context["provider"] = json!(provider);
+            context["accountName"] = json!(account);
+            context["accountId"] = json!(selected.account_id);
+            context["accountUsage"] = Value::Null;
+        }
+        if context["provider"] == POOL {
+            let account = context["accountName"].as_str().ok_or("Choose a UsageFleet account with /account.")?;
+            if args.contains(char::is_whitespace) {
+                return Err("Usage: /usagefleet <token>".into());
+            }
+            let token = agent.client.pool_token(account, (!args.is_empty()).then_some(args))?;
+            let verb = if args.is_empty() { "uses" } else { "now uses" };
+            return Ok(format!("UsageFleet account {account} {verb} token {token}."));
+        }
+    }
+    agent.plugins.command(name, args, &context).unwrap_or_else(|| Err(format!("No running plugin offers /{name}.")))
 }
 
 pub(super) fn start_fresh(agent: &mut Agent, events: &Sender<Msg>, prompt: &str) -> Result<String, String> {

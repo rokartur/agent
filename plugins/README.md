@@ -39,7 +39,7 @@ The agent runs `command` in the plugin directory. The directory name is the plug
 
 `commands` is optional. While the plugin runs, the TUI shows each command in the `/` menu.
 
-`providers` is optional. While the plugin runs, `/login` shows each provider by `name` under "Account (subscription)". The only `type` is `usagefleet`: `/login` asks for the server URL, starting from `url`, so a self-hosted server works too, and then for the device token. The account is an `anthropic` account whose requests go to that server. It keeps working when the plugin stops.
+`providers` is optional. While the plugin runs, `/login` shows each provider by `name` under "Account (subscription)". The only `type` is `usagefleet`: `/login` asks for the server URL, starting from `url`, so a self-hosted server works too, and then for the device token. The account uses the `usagefleet` provider. Select it with `/account`, then use `/usagefleet` to check its masked device token or `/usagefleet <token>` to replace it without changing models. It keeps working when the plugin stops.
 
 `tools` is optional. While the plugin runs, the model gets each tool as `<plugin>__<name>`, for example `my-plugin__lookup`. A tool name has letters, digits, `_` and `-`, and no `__`. Without `input_schema`, the tool takes no input. The user approves plugin tools like other tools that change state. Plan mode blocks them.
 

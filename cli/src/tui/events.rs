@@ -82,7 +82,7 @@ impl App {
                     // For this run only, like --account: /settings saves only the keys it changes.
                     self.settings.default_accounts.extend(names);
                     self.client.configure(&self.settings);
-                    let _ = self.commands.send(Command::AccountPicked);
+                    let _ = self.commands.send(Command::AccountPicked(None));
                 }
             }
             Msg::BtwDelta(text) => {

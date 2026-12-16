@@ -433,7 +433,7 @@ impl App {
                     // For this session only, like a resumed session's account: /settings saves only the keys it changes.
                     self.settings.default_accounts.insert(account.provider.clone(), account.name.clone());
                     self.client.configure(&self.settings);
-                    let _ = self.commands.send(Command::AccountPicked);
+                    let _ = self.commands.send(Command::AccountPicked(Some((account.provider.clone(), account.name.clone()))));
                     self.system(
                         "account",
                         format!(

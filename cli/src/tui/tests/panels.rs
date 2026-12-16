@@ -306,3 +306,48 @@ fn reset_times_read_like_claude_codes() {
     assert_eq!(clock_label(&tm(2026, 10, 9, 14, 5), &now, true), "Oct 9, 2:05pm");
     assert_eq!(clock_label(&tm(2027, 1, 2, 12, 0), &now, true), "Jan 2, 2027, 12pm");
 }
+
+#[test]
+fn usagefleet_updates_the_picked_pool_while_the_model_stays_on_anthropic() {
+    use crate::api::accounts::{self, Account, Secret};
+    let home = std::env::temp_dir().join(format!("agent-usagefleet-pick-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let (commands, rx) = mpsc::channel();
+    app.commands = commands;
+    let claude = Account {
+        provider: "anthropic".into(),
+        name: "rokartur".into(),
+        secret: Secret::OAuth(Tokens { access: "access".into(), refresh: "refresh".into(), expires: 0, account_id: Some("uuid".into()) }),
+    };
+    let pool = |name: &str, token: &str| Account { provider: accounts::POOL.into(), name: name.into(), secret: Secret::Pool { url: "https://fleet.example".into(), token: token.into() } };
+    let saved = vec![claude.clone(), pool("adescom", "old"), pool("other", "untouched")];
+    accounts::update(&home, |list| {
+        *list = saved;
+        Ok(())
+    })
+    .unwrap();
+    app.client = Client::new(&home).unwrap();
+    std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+    std::fs::write(home.join(".agents/cache/models.json"), models::to_cache(&[Model { provider: "anthropic".into(), id: "claude".into(), ..Default::default() }])).unwrap();
+    assert!(app.client.load_cached_catalog("claude"));
+    let session = Session::start(&home.join("sessions"), false, &home, "m").unwrap();
+    let mut agent = Agent::new(app.client.clone(), &app.settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    agent.model = "claude".into();
+    let mut pick = |name: &str| {
+        let index = matching_accounts(app.client.accounts(), "").iter().position(|a| a.name == name).unwrap();
+        app.panel = Some(Panel::Accounts { logout: false, query: Editor::new(), index });
+        app.accounts_key(KeyEvent::from(KeyCode::Enter));
+        let Command::AccountPicked(Some(target)) = rx.try_recv().unwrap() else { panic!() };
+        target
+    };
+    pick("rokartur");
+    let target = pick("adescom");
+    assert_eq!(agent.plugin_context()["accountName"], "rokartur");
+    let command = |args| worker::plugin_command(&agent, "usagefleet", args, Some(&target));
+    assert_eq!(command("uf_test_secret").unwrap(), "UsageFleet account adescom now uses token uf_test….");
+    assert_eq!(command("").unwrap(), "UsageFleet account adescom uses token uf_test….");
+    assert_eq!(accounts::load(&home).unwrap(), [claude, pool("adescom", "uf_test_secret"), pool("other", "untouched")]);
+    agent.client.remove(accounts::POOL, "adescom").unwrap();
+    assert!(command("another").is_err());
+    std::fs::remove_dir_all(&home).unwrap();
+}

@@ -272,7 +272,7 @@ enum Command {
     /// A row picked in a plugin's panel: plugin name and the `panel_select` event, context added by the worker.
     PluginEvent(String, Value),
     /// Tells plugins the account picked in /account, so footer usage follows it.
-    AccountPicked,
+    AccountPicked(Option<(String, String)>),
     /// Tells plugins a /login overwrite gave a saved account a new provider account id, so per-id data can follow it.
     AccountReplaced {
         previous_id: String,
