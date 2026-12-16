@@ -1,3 +1,5 @@
+mod imports;
+
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -153,7 +155,8 @@ fn context_files(dir: &Path) -> impl Iterator<Item = (PathBuf, String)> {
     context_file(dir).into_iter().chain(claude.into_iter().filter_map(|path| read_text(&path).map(|text| (path, text))))
 }
 
-fn instructions_block(path: &Path, content: &str) -> String {
+fn instructions_block(path: &Path, content: String, root: &Path) -> String {
+    let content = imports::expand(path, content, root);
     format!("<project_instructions path=\"{}\">\n{content}\n</project_instructions>", path.display())
 }
 
@@ -180,7 +183,8 @@ pub fn nested_context(cwd: &Path, extra_dirs: &[PathBuf], file: &Path, loaded: &
     let mut blocks = Vec::new();
     for (path, content) in dirs.iter().flat_map(|dir| context_files(dir)) {
         if loaded.insert(instruction_key(&path)) {
-            blocks.push(instructions_block(&path, &content));
+            let root = extra_dirs.iter().find(|dir| path.starts_with(dir)).cloned().unwrap_or_else(|| project_root(cwd));
+            blocks.push(instructions_block(&path, content, &root));
         }
     }
     blocks.join("\n\n")
@@ -201,8 +205,12 @@ fn project_context(agent_dir: &Path, cwd: &Path) -> String {
         return String::new();
     }
     let mut parts = vec!["Project-specific instructions and guidelines:".to_string()];
+    let root = project_root(cwd);
+    let claude = claude_dir(agent_dir);
     for (path, content) in files {
-        parts.push(instructions_block(&path, &content));
+        let global = path.parent() == Some(agent_dir) || path.parent() == Some(&claude);
+        let scope = if global { agent_dir.parent().unwrap_or(agent_dir) } else { &root };
+        parts.push(instructions_block(&path, content, scope));
     }
     parts.join("\n\n")
 }
@@ -682,6 +690,37 @@ mod tests {
         let section = rex_section(rex);
         assert!(section.starts_with("\n<terminal>\n") && section.contains("REX_SESSION=session:1") && section.contains("REX_BLOCK=block:2"), "{section}");
         assert_eq!(rex_section(|_| None), "");
+    }
+
+    #[test]
+    fn claude_imports_expand_in_place_relative_to_each_file() {
+        let home = std::env::temp_dir().join(format!("agent-claude-imports-{}", std::process::id()));
+        let repo = home.join("repo");
+        let skill = repo.join(".claude/skills/planowanie-wypraw");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(repo.join("CLAUDE.md"), "start\n@.claude/skills/planowanie-wypraw/SKILL.md\n@profil_riderow.txt\nend").unwrap();
+        let body = "x".repeat(54 * 1024);
+        std::fs::write(skill.join("SKILL.md"), format!("{body}\n@KONTROLA.md")).unwrap();
+        std::fs::write(skill.join("KONTROLA.md"), "check\n@../../../CLAUDE.md").unwrap();
+        std::fs::write(repo.join("profil_riderow.txt"), "profile").unwrap();
+        let system = system_prompt(&home.join(".agents"), &repo, false, |_| true, false);
+        assert!(system.contains(&format!("start\n{body}\ncheck\n\nprofile\nend")));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn nested_imports_skip_code_missing_files_and_paths_outside_project() {
+        let home = std::env::temp_dir().join(format!("agent-nested-imports-{}", std::process::id()));
+        let repo = home.join("repo");
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        std::fs::write(home.join("private"), "private data").unwrap();
+        std::fs::write(repo.join("rules.md"), "rules").unwrap();
+        let literal = "@missing @../../private user@example.org `@../rules.md`\n```\n@../rules.md\n```";
+        std::fs::write(repo.join("sub/CLAUDE.md"), format!("{literal}\nSee @../rules.md.")).unwrap();
+        let context = nested_context(&repo, &[], &repo.join("sub/file.rs"), &mut HashSet::new());
+        assert!(context.contains(&format!("{literal}\nSee rules.")), "{context}");
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
