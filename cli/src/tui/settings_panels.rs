@@ -198,6 +198,10 @@ impl App {
     pub(super) fn change_setting(&mut self, row: Setting, forward: bool) {
         use Setting::*;
         match row {
+            Thinking => {
+                let efforts = self.efforts();
+                return self.pick_effort(step(&efforts.levels, &efforts.current, forward), false, None);
+            }
             Model | FallbackModel | ReviewerModel | SubagentModel | SmallModel => return self.open_models(row, "", ModelsBack::Settings),
             ContextWindow => return self.open_context_windows(),
             VoiceModel => return self.open_voice_models(),
@@ -213,7 +217,7 @@ impl App {
             _ => {}
         }
         self.update_settings(|s| match row {
-            Thinking => s.thinking = step(&THINKING_LEVELS, &s.thinking.as_str(), forward).to_string(),
+            Thinking => unreachable!(),
             PermissionMode => s.permission_mode = step(&MODES, &s.permission_mode, forward),
             AutoCompact => s.auto_compact = !s.auto_compact,
             PrecomputeCompaction => s.precompute_compaction = !s.precompute_compaction,
@@ -262,7 +266,10 @@ impl App {
         let auto = |model: &str| vec![span(if model.is_empty() { "auto" } else { model }, BRIGHT.bold())];
         match row {
             Setting::Model => vec![span(self.model().map_or(LOADING_MODELS.into(), |m| format!("{} · {}", m.provider, m.id)), BRIGHT.bold())],
-            Setting::Thinking => choices(THINKING_LEVELS.map(String::from), &s.thinking),
+            Setting::Thinking => {
+                let efforts = self.efforts();
+                choices(efforts.levels.into_iter().map(String::from), efforts.current)
+            }
             Setting::PermissionMode => choices(MODES.map(|m| m.label().to_string()), s.permission_mode.label()),
             Setting::AutoCompact => on_off_choices(s.auto_compact),
             Setting::PrecomputeCompaction => on_off_choices(s.precompute_compaction),
@@ -339,7 +346,7 @@ impl App {
     }
 
     pub(super) fn models_key(&mut self, key: KeyEvent) {
-        let Some(Panel::Models { row, query, index, back }) = self.panel.as_mut() else { return };
+        let Some(Panel::Models { row, query, index, back, effort }) = self.panel.as_mut() else { return };
         let row = *row;
         let back = match back {
             ModelsBack::Close => None,
@@ -348,14 +355,30 @@ impl App {
         };
         let catalog = self.client.catalog();
         let matches = matching_models(&catalog, &self.settings, row, &query.text());
+        if row == Setting::Model && matches!(key.code, KeyCode::Left | KeyCode::Right) && key.modifiers.is_empty() {
+            if let Some(Some(model)) = matches.get(*index) {
+                let choices = Efforts::new(Some(model), effort.unwrap_or(&self.settings.thinking));
+                *effort = Some(choices.moved(key.code == KeyCode::Right));
+            }
+            return;
+        }
         match key.code {
             KeyCode::Esc => self.panel = back,
-            KeyCode::Up => *index = index.saturating_sub(1),
-            KeyCode::Down => *index = (*index + 1).min(matches.len().saturating_sub(1)),
+            KeyCode::Up | KeyCode::Down => {
+                let next = if key.code == KeyCode::Up { index.saturating_sub(1) } else { (*index + 1).min(matches.len().saturating_sub(1)) };
+                if next != *index {
+                    *effort = None;
+                    *index = next;
+                }
+            }
             KeyCode::Enter => {
                 let Some(model) = matches.get(*index) else { return };
                 let id = model.map_or(String::new(), |m| m.id.clone());
-                self.update_settings(|s| *model_setting(s, row) = id);
+                if let Some(level) = *effort {
+                    self.pick_effort(Efforts::new(*model, level).current, false, Some(id));
+                } else {
+                    self.update_settings(|s| *model_setting(s, row) = id);
+                }
                 self.panel = back;
             }
             KeyCode::Tab => {
@@ -373,19 +396,22 @@ impl App {
             }
             _ => {
                 if query.edit_key(key) {
+                    *effort = None;
                     *index = 0;
                 }
             }
         }
     }
 
-    pub(super) fn models_panel(&self, row: &Setting, query: &Editor, index: &usize, width: usize) -> Vec<Line> {
+    pub(super) fn models_panel(&self, row: &Setting, query: &Editor, index: &usize, effort: Option<&str>, width: usize) -> Vec<Line> {
         let rows: Vec<list::Row> = matching_models(&self.client.catalog(), &self.settings, *row, &query.text())
             .into_iter()
-            .map(|m| match m {
+            .enumerate()
+            .map(|(i, m)| match m {
                 Some(m) => {
                     let pin = if self.settings.pinned_models.contains(&model_key(m)) { "★ " } else { "" };
-                    list::Row { left: format!("{pin}{}", m.id), right: vec![span(model_owners(m), MUTED)] }
+                    let suffix = if *row == Setting::Model && i == *index { format!(" · {}", Efforts::new(Some(m), effort.unwrap_or(&self.settings.thinking)).current) } else { String::new() };
+                    list::Row { left: format!("{pin}{}{suffix}", m.id), right: vec![span(model_owners(m), MUTED)] }
                 }
                 None => list::Row { left: "auto".into(), right: vec![] },
             })
@@ -398,7 +424,11 @@ impl App {
             rows: &rows,
             selected: *index,
             empty: "No matching models.",
-            hint: "type to search     ↑↓ navigate     tab pin     enter select     esc back",
+            hint: if *row == Setting::Model {
+                "type to search     ↑↓ navigate     ←→ effort     tab pin     enter select     esc back"
+            } else {
+                "type to search     ↑↓ navigate     tab pin     enter select     esc back"
+            },
         };
         view.render(width, PANEL_ROWS)
     }
@@ -407,7 +437,7 @@ impl App {
     pub(super) fn open_models(&mut self, row: Setting, query: &str, back: ModelsBack) {
         let current = model_setting(&mut self.settings, row).clone();
         let index = matching_models(&self.client.catalog(), &self.settings, row, query).iter().position(|m| m.map_or("", |m| &m.id) == current).unwrap_or(0);
-        self.panel = Some(Panel::Models { row, query: Editor::from_text(query), index, back });
+        self.panel = Some(Panel::Models { row, query: Editor::from_text(query), index, back, effort: None });
     }
 
     pub(super) fn open_context_windows(&mut self) {

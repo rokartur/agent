@@ -72,7 +72,7 @@ Commands:
 
 Flags:
   --model <id>                Model id, e.g. claude-opus-5-5
-  --thinking <level>          off, minimal, low, medium, high, xhigh, max
+  --thinking, --effort <level> off, minimal, low, medium, high, xhigh, max
   -p, --print                 Run the message, print the answer and exit
   --json                      Like --print, then print one JSON summary
   --headless                  Run the message, print JSONL events (tool, session, usage, done, error)
@@ -393,10 +393,10 @@ fn parse_args(args: Vec<String>) -> Result<Options, String> {
             "--login" if acp => options.login = true,
             "--model" => options.model = Some(api::models::upgrade_pool_id(&value("--model")?)),
             "--tools" => options.tools = Some(value("--tools")?.split(',').map(|name| name.trim().to_string()).filter(|name| !name.is_empty()).collect()),
-            "--thinking" => {
-                let level = value("--thinking")?;
+            "--thinking" | "--effort" => {
+                let level = value(&arg)?;
                 if !settings::THINKING_LEVELS.contains(&level.as_str()) {
-                    return Err(format!("--thinking takes one of: {}.", settings::THINKING_LEVELS.join(", ")));
+                    return Err(format!("{arg} takes one of: {}.", settings::THINKING_LEVELS.join(", ")));
                 }
                 options.thinking = Some(level);
             }
@@ -627,6 +627,7 @@ fn run(options: Options) -> Result<(), String> {
     if let Some(model) = options.model {
         settings.model = model;
     }
+    let thinking_flag = options.thinking.is_some();
     if let Some(thinking) = options.thinking {
         settings.thinking = thinking;
     }
@@ -799,6 +800,7 @@ fn run(options: Options) -> Result<(), String> {
         tui::Setup {
             home: home.clone(),
             settings,
+            thinking_flag,
             prompt,
             pick_session: matches!(options.resume, Some(Resume::Pick)),
             modes_error,
@@ -998,6 +1000,8 @@ mod tests {
 
     #[test]
     fn thinking_flag_takes_only_known_levels() {
+        assert_eq!(super::parse_args(vec!["--effort".into(), "low".into()]).unwrap().thinking.as_deref(), Some("low"));
+        assert!(super::parse_args(vec!["--effort".into(), "huge".into()]).is_err());
         assert_eq!(super::parse_args(vec!["--thinking".into(), "low".into()]).unwrap().thinking.as_deref(), Some("low"));
         assert!(super::parse_args(vec!["--thinking".into(), "huge".into()]).is_err());
     }

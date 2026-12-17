@@ -60,6 +60,7 @@ fn parse_models(listed: &Value) -> Vec<Model> {
             accounts: Vec::new(),
             price: None,
             async_tools: false,
+            default_effort: None,
             // "unknown" when Muse cannot say; a turn then keeps Muse's default effort.
             efforts: entry["variants"].as_array().into_iter().flatten().filter_map(|e| Some(e.as_str()?.to_string())).collect(),
         });

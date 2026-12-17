@@ -51,8 +51,8 @@ impl App {
             rows.push(joined(git, span("  ", PLAIN)));
         }
 
-        let mut model =
-            vec![span(self.model().as_ref().map_or(LOADING_MODELS.into(), models::short_label), MUTED), span(" ", PLAIN), span(&self.settings.thinking, thinking_style(&self.settings.thinking))];
+        let level = self.efforts().current;
+        let mut model = vec![span(self.model().as_ref().map_or(LOADING_MODELS.into(), models::short_label), MUTED), span(" ", PLAIN), span(level, thinking_style(level))];
         // Fast tiers bill up to 6x, so the corner names the one in use.
         if self.settings.speed != "standard" {
             model.push(span(format!(" {}", self.settings.speed), WARN));

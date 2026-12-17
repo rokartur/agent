@@ -106,6 +106,7 @@ fn tasks_list_shells_and_agents_on_separate_tabs() {
         accounts: Vec::new(),
         price: None,
         async_tools: false,
+        default_effort: None,
         efforts: Vec::new(),
     };
     let mut script = scan_run();

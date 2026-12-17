@@ -351,3 +351,81 @@ fn usagefleet_updates_the_picked_pool_while_the_model_stays_on_anthropic() {
     assert!(command("another").is_err());
     std::fs::remove_dir_all(&home).unwrap();
 }
+
+#[test]
+fn effort_picker_cancels_previews_and_can_save_a_session_pick() {
+    let home = std::env::temp_dir().join(format!("agent-579-picker-{}", std::process::id()));
+    let mut app = test_app(&home);
+    app.submit("/effort high".into(), false);
+    let path = settings::path(&home);
+    let before = std::fs::read(&path).unwrap();
+    app.editor.set("/effort");
+    app.key(KeyCode::Enter.into());
+    assert!(matches!(app.panel, Some(Panel::Effort { level: "high" })));
+    let lines = app.render_panel(app.panel.as_ref().unwrap(), 40);
+    assert!(lines.iter().all(|l| line_width(l) <= 40), "{lines:?}");
+    assert!(lines.iter().any(|l| text(l).contains("→ 5. high (current)")));
+    for key in [KeyCode::Left, KeyCode::Down, KeyCode::Up, KeyCode::Right, KeyCode::Char('k'), KeyCode::Char('l'), KeyCode::Char('j'), KeyCode::Char('h')] {
+        app.key(key.into());
+    }
+    app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::ALT));
+    assert!(matches!(app.panel, Some(Panel::Effort { level: "high" })));
+    app.key(KeyCode::Char('1').into());
+    app.key(KeyCode::Esc.into());
+    assert_eq!(app.settings.thinking, "high");
+    app.submit("/thinking".into(), false);
+    app.key(KeyCode::Char('3').into());
+    app.key(KeyCode::Char('s').into());
+    assert_eq!(app.settings.thinking, "low");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    app.submit("/effort status".into(), false);
+    assert!(matches!(&app.entries.last().unwrap().item, Item::System{text,..} if text.contains("low (session only)")));
+    app.submit("/effort".into(), false);
+    app.key(KeyCode::Enter.into());
+    assert_eq!(settings::load(&home).unwrap().thinking, "low");
+    app.settings.default_thinking = "medium".into();
+    app.submit("/effort max".into(), false);
+    assert_eq!(app.settings.thinking, "max");
+    assert_eq!(settings::load(&home).unwrap().thinking, "low");
+    app.submit("/clear".into(), false);
+    assert_eq!(app.settings.thinking, "medium");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn effort_follows_the_model_in_the_picker_completion_and_model_list() {
+    let home = std::env::temp_dir().join(format!("agent-579-model-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let catalog = models::parse_codex(&json!({"models":[
+        {"slug":"test","visibility":"list","context_window":10000,"default_reasoning_level":"max","supported_reasoning_levels":[{"effort":"max"},{"effort":"low"}]},
+        {"slug":"other","visibility":"list","context_window":10000,"supported_reasoning_levels":[{"effort":"none"},{"effort":"high"}]}
+    ]}));
+    let cache = home.join(".agents/cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join("models.json"), models::to_cache(&catalog)).unwrap();
+    assert!(app.client.load_cached_catalog("test"));
+    app.settings.model = "test".into();
+    app.settings.thinking = "xhigh".into();
+    app.editor.set("/effort ");
+    assert_eq!(app.menu_matches().into_iter().map(|m| m.0).collect::<Vec<_>>(), ["effort low", "effort max"]);
+    app.submit("/effort bogus".into(), false);
+    assert!(matches!(&app.entries.last().unwrap().item,Item::Error(msg) if msg.ends_with("Levels: low, max")));
+    app.submit("/effort".into(), false);
+    let lines = app.render_panel(app.panel.as_ref().unwrap(), 40);
+    assert!(lines.iter().any(|l| text(l).contains("→ 1. low (current)")));
+    assert!(lines.iter().any(|l| text(l).contains("2. max (default)")));
+    app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(app.panel.is_none());
+    app.submit("/effort auto".into(), false);
+    assert_eq!(app.settings.thinking, "max");
+    app.submit("/model".into(), false);
+    app.key(KeyCode::Down.into());
+    app.key(KeyCode::Left.into());
+    assert!(app.render_panel(app.panel.as_ref().unwrap(), 80).iter().any(|l| text(l).contains("other · off")));
+    assert_eq!(app.settings.thinking, "max");
+    app.key(KeyCode::Enter.into());
+    assert_eq!(app.settings.model, "other");
+    assert_eq!(app.settings.thinking, "off");
+    assert_eq!(settings::load(&home).unwrap().thinking, "off");
+    std::fs::remove_dir_all(home).unwrap();
+}

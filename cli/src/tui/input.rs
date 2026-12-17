@@ -435,8 +435,8 @@ impl App {
     }
 
     pub(super) fn cycle_thinking(&mut self) {
-        self.update_settings(|s| s.thinking = step(&THINKING_LEVELS, &s.thinking.as_str(), true).to_string());
-        self.hint = Some((format!("Thinking level: {}", self.settings.thinking), Instant::now()));
+        let efforts = self.efforts();
+        self.pick_effort(step(&efforts.levels, &efforts.current, true), false, None);
     }
 
     /// Switches to the next pinned model, skipping pins missing from the catalog.

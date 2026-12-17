@@ -345,9 +345,17 @@ pub fn model_key(model: &Model) -> String {
 /// Writes the change a /settings edit made from `before` to `after` over the file as it is now, under its lock,
 /// so another agent's edits to other keys survive.
 pub fn save_change(home: &Path, before: &Settings, after: &Settings) -> Result<(), String> {
+    save_edit(home, before, after, false)
+}
+
+/// An explicit pick can promote an unchanged session-only value to a saved setting.
+pub fn save_edit(home: &Path, before: &Settings, after: &Settings, explicit_effort: bool) -> Result<(), String> {
     crate::api::accounts::locked(&path(home), || {
         let file = read(home)?;
         let mut next = to_json(&saved_after(before, after, &from_json(&file)));
+        if explicit_effort && after.default_thinking.is_empty() {
+            next["thinking"] = json!(after.thinking);
+        }
         // A key this version does not know was written by a newer agent; it passes through.
         for (key, value) in file.as_object().into_iter().flatten() {
             if next.get(key).is_none() {

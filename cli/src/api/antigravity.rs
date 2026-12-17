@@ -66,6 +66,7 @@ fn parse_models(created: &Value) -> Vec<Model> {
             accounts: Vec::new(),
             price: None,
             async_tools: false,
+            default_effort: None,
             efforts: Vec::new(),
         })
     };

@@ -7,6 +7,7 @@ mod commands;
 mod complete;
 mod diff;
 mod editor;
+mod effort;
 mod events;
 mod extension_panels;
 mod footer;
@@ -81,6 +82,7 @@ use crate::worktree::{self, Worktree};
 use commands::*;
 use complete::*;
 use editor::Editor;
+use effort::Efforts;
 use footer::*;
 use panels::*;
 use render::{ACTIVE_TAB, BRIGHT, DIM, Line, MUTED, PLAIN, Span, Style, line_width, link_at, overlay_center, overlay_right, plain_text, select, span, take_cursor, text_in, truncate, width, wrap};
@@ -327,6 +329,8 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 4] = [
         &[
             ("Ctrl+O", "expand tool output and thinking"),
             ("Shift+Tab", "cycle thinking level"),
+            ("Left, Right", "adjust effort in /model or /effort"),
+            ("s", "apply /effort for this session only"),
             ("Ctrl+P", "cycle the models pinned with Tab in /model"),
             ("PageUp, PageDown", "scroll the transcript"),
             (if cfg!(target_os = "macos") { "Option+Down" } else { "Alt+Down" }, "jump to the latest message"),
@@ -469,6 +473,8 @@ struct App {
     scroll: usize,
     home: PathBuf,
     settings: Settings,
+    effort_source: &'static str,
+    base_effort: (String, &'static str),
     context_tokens: u64,
     /// The last request's usage, for /context's cache line.
     last_usage: Usage,
@@ -555,6 +561,7 @@ pub struct Setup {
     pub home: PathBuf,
     /// With the command-line flags applied; /settings writes only the keys it changes to the file.
     pub settings: Settings,
+    pub thinking_flag: bool,
     pub prompt: Option<String>,
     /// `--resume` without an id: start with the /resume list open.
     pub pick_session: bool,
@@ -798,6 +805,13 @@ impl App {
         let mut recent_prompts: Vec<String> = history::load(&home.join(".agents")).into_iter().map(|entry| entry.prompt).collect();
         recent_prompts.drain(..recent_prompts.len().saturating_sub(100));
         let slash_commands: Vec<(String, String)> = BUILTIN_COMMANDS.iter().map(|(name, _, description)| (name.to_string(), description.to_string())).collect();
+        let source = if setup.thinking_flag {
+            "--thinking"
+        } else if !settings.default_thinking.is_empty() {
+            "default_thinking"
+        } else {
+            "settings"
+        };
         let mut app = App {
             entries: Vec::new(),
             editor: Editor::with_history(recent_prompts),
@@ -820,6 +834,8 @@ impl App {
             streamed_chars: 0,
             shown_output: 0,
             spent: agent.spent,
+            effort_source: source,
+            base_effort: (settings.thinking.clone(), source),
             expanded: settings.expand_tools,
             scroll: 0,
             home,
@@ -964,6 +980,14 @@ impl App {
 
     /// Changes, saves and applies settings; the agent thread picks them up before its next turn.
     fn update_settings(&mut self, change: impl FnOnce(&mut Settings)) {
+        let old = self.apply_settings(change);
+        if let Err(error) = settings::save_change(&self.home, &old, &self.settings) {
+            self.push(Item::Error(error));
+        }
+    }
+
+    /// Apply in memory and on the worker. Return the previous settings for edits that should also be saved.
+    fn apply_settings(&mut self, change: impl FnOnce(&mut Settings)) -> Settings {
         let old = self.settings.clone();
         change(&mut self.settings);
         if self.working.is_some() && (self.settings.model != old.model || self.settings.thinking != old.thinking) {
@@ -987,9 +1011,7 @@ impl App {
             self.report_conflicts();
         }
         let _ = self.commands.send(Command::Apply(Box::new(self.settings.clone())));
-        if let Err(error) = settings::save_change(&self.home, &old, &self.settings) {
-            self.push(Item::Error(error));
-        }
+        old
     }
 
     /// None until the model lists load.

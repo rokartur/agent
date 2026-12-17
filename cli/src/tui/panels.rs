@@ -15,12 +15,16 @@ pub(super) enum Panel {
         row: Setting,
         query: Editor,
     },
+    Effort {
+        level: &'static str,
+    },
     /// Searchable model list for the settings `row` it edits; Enter and Esc return to `back`.
     Models {
         row: Setting,
         query: Editor,
         index: usize,
         back: ModelsBack,
+        effort: Option<&'static str>,
     },
     /// /voice settings' model browser: the whisper.cpp catalog with installed and downloading models; `confirm` arms a delete.
     VoiceModels {
@@ -220,6 +224,7 @@ impl App {
             Panel::Login(_) => self.login_key(key),
             Panel::Trust { .. } => self.trust_key(key.code),
             Panel::Btw => self.btw_key(key, ctrl_c),
+            Panel::Effort { .. } => self.effort_key(key),
             Panel::Models { .. } => self.models_key(key),
             Panel::VoiceModels { .. } => self.voice_models_key(key),
             Panel::ContextWindows { .. } => self.context_windows_key(key),
@@ -369,7 +374,8 @@ impl App {
             Panel::Resume(resume) => self.resume_panel(resume, width),
             Panel::Running { index, sessions, confirm } => self.running_panel(index, sessions, confirm, width),
             Panel::Settings { row, query } => self.settings_panel(row, query, width),
-            Panel::Models { row, query, index, .. } => self.models_panel(row, query, index, width),
+            Panel::Effort { level } => self.effort_panel(level, width),
+            Panel::Models { row, query, index, effort, .. } => self.models_panel(row, query, index, *effort, width),
             Panel::VoiceModels { query, index, confirm } => self.voice_models_panel(query, index, confirm, width),
             Panel::ContextWindows { tab, query, index } => self.context_windows_panel(tab, query, index, width),
             Panel::Headroom { row, input } => self.headroom_panel(row, input, width),

@@ -22,7 +22,14 @@ impl App {
                     return matching_commands(&skills, &format!("/skill:{}", word.strip_prefix("skill:").unwrap_or(word)));
                 }
                 commands.extend(skills);
-                matching_commands(&commands, slash_query(&self.editor.text(), self.editor.before_cursor()))
+                let text = self.editor.text();
+                let query = slash_query(&text, self.editor.before_cursor());
+                let mut matches = matching_commands(&commands, query);
+                if query.starts_with("/effort ") || query.starts_with("/thinking ") {
+                    let efforts = self.efforts();
+                    matches.retain(|(name, _)| name.split_once(' ').is_some_and(|(_, level)| efforts.levels.contains(&level)));
+                }
+                matches
             }
         }
     }
@@ -108,7 +115,8 @@ impl App {
     pub(super) fn accept_slash(&mut self, run: bool) {
         let matches = self.menu_matches();
         let name = matches[self.menu_index.min(matches.len() - 1)].0.clone();
-        let takes_args = matches!(name.as_str(), "thinking" | "effort" | "rename-title" | "btw" | "goal" | "import" | "workspace add" | "workspace remove")
+        let takes_args = (!run && matches!(name.as_str(), "thinking" | "effort"))
+            || matches!(name.as_str(), "rename-title" | "btw" | "goal" | "import" | "workspace add" | "workspace remove")
             || name.starts_with("prompt:")
             || name.starts_with("skill:")
             || self.saved_workflows.iter().any(|saved| saved.meta.name == name);

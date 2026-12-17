@@ -14,7 +14,7 @@ fn test_app(home: &Path) -> App {
     let settings = crate::settings::load(home).unwrap();
     let session = Session::start(&home.join("sessions"), false, &cwd, "m").unwrap();
     let agent = Agent::new(client, &settings, home.to_path_buf(), cwd, session, home.join("sessions"), None);
-    let setup = Setup { home: home.to_path_buf(), settings, prompt: None, pick_session: false, modes_error: None, plugin_updates: Vec::new(), missing_cwd: None, placed: None };
+    let setup = Setup { home: home.to_path_buf(), settings, thinking_flag: false, prompt: None, pick_session: false, modes_error: None, plugin_updates: Vec::new(), missing_cwd: None, placed: None };
     App::new(&agent, setup, mpsc::channel().0, mpsc::channel().0)
 }
 

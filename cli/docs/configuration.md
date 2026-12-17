@@ -31,6 +31,16 @@ A trusted project also layers `settings.json` and `settings.local.json` (yours, 
 
 `.mcp.json` in the project is read in every project but each server runs only once approved in `/mcp` (`approved_mcp`).
 
+## Reasoning effort
+
+Open `/effort` or `/thinking` to see the current level and the model's default when available. Move with the arrow keys or `h j k l`, or press a row number. Enter saves the level in `~/.agents/settings.json`. Press `s` to use it only until `/clear` or exit. Esc and Ctrl+C cancel. In `/model`, use Left and Right to adjust the highlighted model's effort before pressing Enter.
+
+`/effort high` sets a level directly. Tab completion lists the model's supported levels. When the model supplies no list, the choices are `off`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`. Switching models uses the closest supported level at or below your choice, or the lowest available level. Shift+Tab cycles through the available levels.
+
+`/effort status` shows the effective level and its source. `/effort auto` uses the model's default for this session, falling back to the saved or launch level. Neither command changes the file. With `default_thinking` configured, even Enter and direct changes last only until `/clear`. Changes during a turn take effect on the next turn.
+
+Launch with `agent --effort low` or `agent --thinking low` to override the initial level for this run.
+
 ## System prompt
 
 `agent/prompt::system` assembles, in order: the preamble (`SYSTEM.md` or the built-in), `APPEND_SYSTEM.md`, the project context (`AGENTS.override.md`, `AGENTS.md` or `AGENTS.MD` in cwd, wrapped in `<project_instructions path=...>`), the skills list, then the output style (`output_style`: Claude Code's built-in `outputStyle` prompts in `agent/output-styles/`), ponytail and caveman section. The cwd section goes after the cached system block so a `/worktree` move keeps the prompt cache.

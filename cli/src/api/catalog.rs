@@ -199,6 +199,7 @@ fn custom_models(provider: &CustomProvider) -> Result<Vec<Model>, String> {
         accounts: Vec::new(),
         price: None,
         async_tools: false,
+        default_effort: None,
         efforts: Vec::new(),
     });
     Ok(listed.collect())

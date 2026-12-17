@@ -79,6 +79,7 @@ pub struct Model {
     pub async_tools: bool,
     /// Codex's `supported_reasoning_levels`; empty where the list gives none.
     pub efforts: Vec<String>,
+    pub default_effort: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -121,7 +122,18 @@ pub fn parse_anthropic(body: &Value) -> Vec<Model> {
         let (Some(id), Some(context_window), Some(max_tokens)) = (m["id"].as_str(), m["max_input_tokens"].as_u64(), m["max_tokens"].as_u64()) else { continue };
         let name = m["display_name"].as_str().unwrap_or(id);
         let async_tools = m["capabilities"]["async_tools"]["supported"] == true;
-        models.push(Model { provider: "anthropic".into(), id: id.into(), name: name.into(), context_window, max_tokens, accounts: Vec::new(), price: None, async_tools, efforts: Vec::new() });
+        models.push(Model {
+            provider: "anthropic".into(),
+            id: id.into(),
+            name: name.into(),
+            context_window,
+            max_tokens,
+            accounts: Vec::new(),
+            price: None,
+            async_tools,
+            default_effort: None,
+            efforts: Vec::new(),
+        });
     }
     models
 }
@@ -156,6 +168,7 @@ pub fn parse_pool_openai(body: &Value) -> Vec<Model> {
             accounts: Vec::new(),
             price: None,
             async_tools: false,
+            default_effort: None,
             efforts: Vec::new(),
         });
     }
@@ -207,6 +220,7 @@ pub fn parse_codex(body: &Value) -> Vec<Model> {
             accounts: Vec::new(),
             price: None,
             async_tools: false,
+            default_effort: m["default_reasoning_level"].as_str().map(String::from),
             efforts,
         });
     }
@@ -232,6 +246,7 @@ pub fn parse_openrouter(body: &Value) -> Vec<Model> {
             accounts: Vec::new(),
             price: openrouter_price(&m["pricing"]),
             async_tools: false,
+            default_effort: None,
             efforts: Vec::new(),
         });
     }
@@ -253,6 +268,7 @@ pub fn parse_openai(provider: &str, body: &Value) -> Vec<Model> {
             accounts: Vec::new(),
             price: None,
             async_tools: false,
+            default_effort: None,
             efforts: Vec::new(),
         });
     }
@@ -300,7 +316,18 @@ pub fn free_routers(catalog: &[Model]) -> Vec<Model> {
     for (id, name) in FREE_ROUTERS {
         let route = free_route(catalog, id);
         let (Some(context_window), Some(max_tokens)) = (route.iter().map(|m| m.context_window).min(), route.iter().map(|m| m.max_tokens).min()) else { continue };
-        routers.push(Model { provider: "openrouter".into(), id: id.into(), name: name.into(), context_window, max_tokens, accounts: Vec::new(), price: None, async_tools: false, efforts: Vec::new() });
+        routers.push(Model {
+            provider: "openrouter".into(),
+            id: id.into(),
+            name: name.into(),
+            context_window,
+            max_tokens,
+            accounts: Vec::new(),
+            price: None,
+            async_tools: false,
+            default_effort: None,
+            efforts: Vec::new(),
+        });
     }
     routers
 }
@@ -330,7 +357,7 @@ pub fn to_cache(catalog: &[Model]) -> String {
         .iter()
         .map(|m| {
             let price = m.price.as_ref().map(|p| json!({"base": rates(&p.base), "long_prompt": p.long_prompt.iter().map(|(from, r)| json!([from, rates(r)])).collect::<Vec<_>>()}));
-            json!({"provider": m.provider, "id": m.id, "name": m.name, "context_window": m.context_window, "max_tokens": m.max_tokens, "accounts": m.accounts, "price": price, "async_tools": m.async_tools, "efforts": m.efforts})
+            json!({"provider": m.provider, "id": m.id, "name": m.name, "context_window": m.context_window, "max_tokens": m.max_tokens, "accounts": m.accounts, "price": price, "async_tools": m.async_tools, "default_effort": m.default_effort, "efforts": m.efforts})
         })
         .collect();
     Value::Array(models).to_string()
@@ -354,6 +381,7 @@ pub fn from_cache(text: &str) -> Option<Vec<Model>> {
             accounts: m["accounts"].as_array()?.iter().map(|a| a.as_str().map(String::from)).collect::<Option<_>>()?,
             price,
             async_tools: m["async_tools"] == true,
+            default_effort: m["default_effort"].as_str().map(String::from),
             efforts: m["efforts"].as_array().into_iter().flatten().filter_map(|e| Some(e.as_str()?.to_string())).collect(),
         });
     }
@@ -389,7 +417,18 @@ mod tests {
     use super::*;
 
     fn model(provider: &str, id: &str) -> Model {
-        Model { provider: provider.into(), id: id.into(), name: id.into(), context_window: 1, max_tokens: 1, accounts: Vec::new(), price: None, async_tools: false, efforts: Vec::new() }
+        Model {
+            provider: provider.into(),
+            id: id.into(),
+            name: id.into(),
+            context_window: 1,
+            max_tokens: 1,
+            accounts: Vec::new(),
+            price: None,
+            async_tools: false,
+            default_effort: None,
+            efforts: Vec::new(),
+        }
     }
 
     #[test]

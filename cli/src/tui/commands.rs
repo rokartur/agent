@@ -23,8 +23,8 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("model", MidTurn::Runs, "[search]: Select model"),
     ("settings", MidTurn::Runs, "Open settings menu"),
     ("permissions", MidTurn::Runs, "<mode>: ask, accept edits, auto or full access"),
-    ("thinking", MidTurn::Runs, "<level>: Set thinking level"),
-    ("effort", MidTurn::Runs, "<level>: Alias for /thinking"),
+    ("thinking", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
+    ("effort", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
     ("code-mode", MidTurn::Runs, "Turn Code mode on or off: the model writes one script for many tool calls"),
     ("fast", MidTurn::Runs, "Step speed: standard, fast, ultrafast; quicker output, billed higher, on models that offer it"),
     ("ponytail", MidTurn::Runs, "<off | lite | full | ultra>: Set the ponytail level"),
@@ -157,7 +157,7 @@ impl App {
             "clear" => {
                 self.entries.truncate(self.header_len);
                 self.context_tokens = 0;
-                self.update_settings(Settings::reset_to_defaults);
+                self.reset_effort();
                 self.start(Command::Clear);
             }
             "rename-title" if args.is_empty() => self.push(Item::Error("Usage: /rename-title <name>".into())),
@@ -176,12 +176,7 @@ impl App {
             }
             "workspace" => _ = self.commands.send(Command::Workspace(args.to_string())),
             "model" => self.open_models(Setting::Model, args, ModelsBack::Close),
-            "thinking" if args.is_empty() => self.system("thinking", format!("{}. Levels: {}", self.settings.thinking, THINKING_LEVELS.join(", "))),
-            "thinking" if THINKING_LEVELS.contains(&args) => {
-                self.update_settings(|s| s.thinking = args.to_string());
-                self.system("thinking", format!("Level set to {args}"));
-            }
-            "thinking" => self.push(Item::Error(format!("Unknown thinking level {args}. Levels: {}", THINKING_LEVELS.join(", ")))),
+            "thinking" => self.effort_command(args),
             "fast" => {
                 self.update_settings(|s| s.speed = step(&SPEEDS, &s.speed.as_str(), true).to_string());
                 self.system("fast", format!("Speed: {}", self.settings.speed));
