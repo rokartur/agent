@@ -69,15 +69,17 @@ struct ExtendedLimits {
 /// `System32\bash.exe` first, which runs the command inside WSL.
 pub fn shell(name: &str) -> Result<PathBuf, String> {
     static GIT_BIN: OnceLock<Option<PathBuf>> = OnceLock::new();
-    let bin = GIT_BIN.get_or_init(find_git_bin).as_ref().ok_or("Cannot find Git Bash. Set shell to auto in settings.json or install Git for Windows from https://git-scm.com/download/win.")?;
+    let bin = GIT_BIN
+        .get_or_init(|| find_git_bin(&std::env::var_os("PATH").unwrap_or_default(), std::env::var_os("ProgramFiles").as_deref()))
+        .as_ref()
+        .ok_or("Cannot find Git Bash. Set shell to auto in settings.json or install Git for Windows from https://git-scm.com/download/win.")?;
     Ok(bin.join(format!("{name}.exe")))
 }
 
 /// Git's `bin` directory, which holds `bash.exe` and `sh.exe`.
-fn find_git_bin() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
+fn find_git_bin(path: &OsStr, programs: Option<&OsStr>) -> Option<PathBuf> {
     // A relative entry such as `.` would resolve against the project, which could then ship its own shell.
-    let path: Vec<PathBuf> = std::env::split_paths(&path).filter(|dir| dir.is_absolute()).collect();
+    let path: Vec<PathBuf> = std::env::split_paths(path).filter(|dir| dir.is_absolute()).collect();
     let mut candidates = Vec::new();
     // Git's installer puts `Git\cmd` on PATH; the shells sit in `Git\bin`.
     for dir in &path {
@@ -87,7 +89,7 @@ fn find_git_bin() -> Option<PathBuf> {
             candidates.push(root.join("bin"));
         }
     }
-    if let Some(programs) = std::env::var_os("ProgramFiles") {
+    if let Some(programs) = programs {
         candidates.push(PathBuf::from(programs).join("Git").join("bin"));
     }
     // Lowercase: PATH often has `C:\WINDOWS\system32` where SystemRoot says `C:\Windows`.
@@ -291,11 +293,7 @@ pub(super) fn executable(shell_kind: super::Shell) -> Result<PathBuf, String> {
         Shell::Bash => return shell("bash"),
         Shell::Cmd => system.map(|dir| dir.join("cmd.exe")),
         Shell::WindowsPs51 => system.map(|dir| dir.join(r"WindowsPowerShell\v1.0\powershell.exe")),
-        Shell::Pwsh => std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-            .chain(std::env::var_os("ProgramFiles").map(|dir| PathBuf::from(dir).join(r"PowerShell\7")))
-            .filter(|dir| dir.is_absolute())
-            .map(|dir| dir.join("pwsh.exe"))
-            .find(|path| path.is_file()),
+        Shell::Pwsh => find_pwsh(&std::env::var_os("PATH").unwrap_or_default(), std::env::var_os("ProgramFiles").as_deref()),
     };
     path.filter(|p| p.is_file()).ok_or_else(|| format!("Cannot find {shell_kind:?}. Check shell in settings.json."))
 }
@@ -323,4 +321,19 @@ impl CommandJob {
         // SAFETY: the job handle is owned for the duration of this call.
         unsafe { TerminateJobObject(self.0.as_raw_handle(), 1) != 0 }
     }
+}
+
+fn find_pwsh(path: &OsStr, programs: Option<&OsStr>) -> Option<PathBuf> {
+    std::env::split_paths(path).chain(programs.map(|dir| PathBuf::from(dir).join(r"PowerShell\7"))).filter(|dir| dir.is_absolute()).map(|dir| dir.join("pwsh.exe")).find(|path| path.is_file())
+}
+
+#[test]
+fn system32_alone_has_no_git_bash_or_pwsh() {
+    let root = std::env::temp_dir().join(format!("agent-shell-search-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+    let path = system.as_os_str();
+    assert_eq!(find_git_bin(path, Some(root.as_os_str())), None);
+    assert_eq!(find_pwsh(path, Some(root.as_os_str())), None);
+    std::fs::remove_dir(root).unwrap();
 }

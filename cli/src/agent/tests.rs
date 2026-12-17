@@ -1605,19 +1605,17 @@ fn a_call_still_running_in_the_history_without_its_terminal_ends_as_failed() {
 
 #[cfg(windows)]
 #[test]
-fn windows_shell_without_git() {
+fn windows_powershell_commands_and_hooks() {
     use crate::process::{self, Shell};
-    // Shell discovery is cached for the process. Isolate PATH and HOME from the rest of the suite.
-    if std::env::var_os("AGENT_TEST_NO_GIT").is_none() {
+    // The shell setting is cached per process. Exercise the inbox shell even on runners with Git and pwsh.
+    if std::env::var_os("AGENT_TEST_POWERSHELL").is_none() {
         let home = std::env::temp_dir().join(format!("agent-shell-559-{}", std::process::id()));
         std::fs::create_dir_all(home.join(".agents")).unwrap();
-        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        std::fs::write(home.join(".agents/settings.json"), r#"{"shell":"powershell"}"#).unwrap();
         let output = process::command(std::env::current_exe().unwrap())
-            .args(["--exact", "agent::tests::windows_shell_without_git", "--nocapture"])
-            .env("AGENT_TEST_NO_GIT", "1")
-            .env("PATH", system)
+            .args(["--exact", "agent::tests::windows_powershell_commands_and_hooks", "--nocapture"])
+            .env("AGENT_TEST_POWERSHELL", "1")
             .env("HOME", &home)
-            .env("ProgramFiles", &home)
             .current_dir(&home)
             .output()
             .unwrap();
