@@ -759,7 +759,7 @@ pub(super) fn permission_lines(request: &Request, selected: usize, width: usize)
     let mut lines = vec![Vec::new(), spread(title, vec![span(request.kind.label(), MUTED)], width), Vec::new()];
     lines.extend(wrap(&[span(request.question, PLAIN.bold())], width, &vec![span("  ", PLAIN)]));
     lines.push(Vec::new());
-    let prefix = if request.kind == Kind::Command { "$ " } else { "" };
+    let prefix = if request.kind == Kind::Command { crate::process::Shell::active().prompt() } else { "" };
     for (index, line) in request.detail.lines().enumerate() {
         let lead = if index == 0 { prefix } else { "  " };
         lines.extend(wrap(&[span(format!("{lead}{line}"), BRIGHT.bold())], width, &vec![span("  ", PLAIN)]));

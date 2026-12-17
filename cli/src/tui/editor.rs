@@ -381,11 +381,16 @@ impl Editor {
     }
 
     /// Rows for `width` columns behind a "❯ " prompt, plus the cursor as (x, row index).
-    /// A leading `!` (shell command) shows as a "$ " prompt instead.
+    pub(super) fn prefix(&self) -> &'static str {
+        if self.lines[0].starts_with('!') { crate::process::Shell::active().prompt() } else { "❯ " }
+    }
+
     pub fn render(&self, width: usize) -> (Vec<Line>, (usize, usize)) {
         let (rows, spots) = self.wrap(width);
         let cursor = self.cursor_spot(&spots);
-        let (first, style) = if self.lines[0].starts_with('!') { ("$ ", SHELL_PROMPT) } else { ("❯ ", PROMPT) };
+        let first = self.prefix();
+        let indent = " ".repeat(first.width());
+        let style = if self.lines[0].starts_with('!') { SHELL_PROMPT } else { PROMPT };
         let mut lines = Vec::new();
         let mut carry = String::new();
         let mut last_line = usize::MAX;
@@ -396,7 +401,7 @@ impl Editor {
             last_line = line_index;
             let (spans, next_carry) = mark_links(&carry, &row);
             carry = next_carry;
-            let mut line = vec![span(if index == 0 { first } else { "  " }, style)];
+            let mut line = vec![span(if index == 0 { first } else { &indent }, style)];
             line.extend(spans);
             lines.push(line);
         }
@@ -404,7 +409,7 @@ impl Editor {
             let tag_end = self.col + tag_length;
             let end = spots.iter().find(|spot| spot.line == self.row && spot.col == tag_end).expect("a tag ends inside the text");
             for (row, line) in lines.iter_mut().enumerate().take(end.row + 1).skip(cursor.row) {
-                let from = if row == cursor.row { cursor.x } else { 2 };
+                let from = if row == cursor.row { cursor.x } else { first.width() };
                 let to = if row == end.row { end.x } else { usize::MAX };
                 *line = select(line, from, to);
             }
@@ -415,7 +420,8 @@ impl Editor {
     /// Wraps the text to `width` and returns the rows plus the screen spot of every cursor position.
     fn wrap(&self, width: usize) -> (Vec<(usize, String)>, Vec<Spot>) {
         let shell = self.lines[0].starts_with('!');
-        let room = width.saturating_sub(2).max(1);
+        let prefix = self.prefix().width();
+        let room = width.saturating_sub(prefix).max(1);
         let mut rows = Vec::new();
         let mut spots: Vec<Spot> = Vec::new();
         for (line_index, line) in self.lines.iter().enumerate() {
@@ -446,7 +452,7 @@ impl Editor {
                 }
                 let first = col;
                 for _ in grapheme.chars() {
-                    spots.push(Spot { line: line_index, col, x: 2 + used, row: rows.len() });
+                    spots.push(Spot { line: line_index, col, x: prefix + used, row: rows.len() });
                     col += 1;
                 }
                 // The "$ " prompt stands in for the leading `!`.
@@ -463,7 +469,7 @@ impl Editor {
                 rows.push((line_index, std::mem::take(&mut current)));
                 used = 0;
             }
-            spots.push(Spot { line: line_index, col: line.chars().count(), x: 2 + used, row: rows.len() });
+            spots.push(Spot { line: line_index, col: line.chars().count(), x: prefix + used, row: rows.len() });
             rows.push((line_index, current));
         }
         (rows, spots)

@@ -10,6 +10,9 @@ const SCRATCH_DIRS: [&str; 4] = ["/tmp", "/private/tmp", "/var/folders", "/priva
 /// File reads chained with other commands run as written: refusing them cost every benchmark run 1-3 turns,
 /// and Edit by `file_path` needs no anchors.
 pub fn bash(command: &str) -> Option<String> {
+    if crate::process::Shell::active().tool() == "PowerShell" && recursive_removal(command) {
+        return Some("Recursive deletion with Remove-Item is blocked. Inspect the tree and remove only the intended files.".into());
+    }
     if blind_sleep(command) {
         return Some("No blind sleep. Server: curl -sf --retry 30 --retry-all-errors --retry-delay 1 URL. CI: gh run watch --exit-status, gh pr checks --watch (rerun it when it says no checks reported yet). Long job: Bash run_in_background.".into());
     }
@@ -20,6 +23,26 @@ pub fn bash(command: &str) -> Option<String> {
         return Some("Edit one file with Edit (`edits` for several changes), ReplaceLines or InsertLines: they run the edit checks and show new language server errors. sed -i and perl -i stay for many files at once (a glob, xargs, find -exec), a scratch file under /tmp or another machine.".into());
     }
     None
+}
+
+fn recursive_removal(command: &str) -> bool {
+    shell_segments(&command.to_lowercase()).iter().any(|words| {
+        let Some((name, args)) = words.split_first() else { return false };
+        let name = name.trim_matches(['\'', '"', '(', '{']).rsplit('\\').next().unwrap_or_default();
+        matches!(name, "remove-item" | "rm" | "ri" | "del" | "erase" | "rd" | "rmdir")
+            && args.iter().any(|arg| {
+                let flag = arg.split(':').next().unwrap_or_default().trim_end_matches([')', '}']);
+                flag.len() >= 2 && "-recurse".starts_with(flag) && !arg.ends_with(":$false")
+            })
+    })
+}
+
+#[test]
+fn detects_recursive_powershell_removal() {
+    assert!(recursive_removal("pwd; REMOVE-ITEM -Force -Recurse foo"));
+    assert!(recursive_removal("ls | rm -r"));
+    assert!(!recursive_removal("Write-Output 'rm -r'"));
+    assert!(!recursive_removal("Remove-Item file"));
 }
 
 /// `sed -i` or `perl -i` on one named file. A glob, a variable, xargs, find -exec, ssh or offload passes:
@@ -135,6 +158,8 @@ fn split_reads(command: &str) -> (Vec<Value>, bool) {
 /// The `{path, offset, limit}` range a lone `cat FILE`, `head [-N] FILE` or `sed -n 'N,Mp' FILE` prints, with `path` joined onto `dir`.
 fn printed_range(words: &[&str], dir: Option<&str>) -> Option<Value> {
     let (file, offset, limit) = match words {
+        [program, file] if crate::process::Shell::active().tool() == "PowerShell" && matches!(program.to_ascii_lowercase().as_str(), "get-content" | "gc" | "cat" | "type") => (file, None, None),
+        [program, file] if crate::process::Shell::active() == crate::process::Shell::Cmd && program.eq_ignore_ascii_case("type") => (file, None, None),
         ["cat", file] | ["cat", "-n", file] => (file, None, None),
         ["head", file] => (file, None, Some(HEAD_DEFAULT_LINES)),
         ["head", count, file] => (file, None, Some(count.strip_prefix("-n").or(count.strip_prefix('-')).and_then(number)?)),

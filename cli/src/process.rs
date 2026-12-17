@@ -1,3 +1,5 @@
+mod runner;
+pub use runner::Shell;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]

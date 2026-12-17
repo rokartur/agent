@@ -117,6 +117,11 @@ fn commands(config: &Value, files: &[String]) -> Result<Vec<(String, String)>, S
 }
 
 pub fn shell_quote(text: &str) -> String {
+    match crate::process::Shell::active().tool() {
+        "PowerShell" => return format!("'{}'", text.replace('\'', "''")),
+        "Cmd" => return format!("\"{text}\""),
+        _ => {}
+    }
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 

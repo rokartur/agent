@@ -34,6 +34,7 @@ pub fn system_prompt(agent_dir: &Path, cwd: &Path, trusted: bool, skill_enabled:
     if let Some(addendum) = override_file(agent_dir, cwd, trusted, "APPEND_SYSTEM.md") {
         sections.push(tag("addendum", &addendum));
     }
+    sections.push(format!("Operating system: {}. Bash tool: {}", std::env::consts::OS, crate::process::Shell::active().instructions()));
     let context = project_context(agent_dir, cwd);
     if !context.is_empty() {
         sections.push(tag("project_context", &context));

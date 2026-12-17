@@ -131,6 +131,7 @@ impl Agent {
             return (reason, true);
         }
         if name == "Bash"
+            && crate::process::Shell::active() == crate::process::Shell::Bash
             && !self.in_script
             && let Some(read) = guard::file_read(input["command"].as_str().unwrap_or_default())
         {
@@ -286,9 +287,10 @@ impl Agent {
         let files = if tool == "Workflow" { &saved_file } else { edited_files };
         // Above request_for: a deny rule also covers Read, which never asks.
         let subjects = permissions::subjects(tool, input, files, &self.cwd);
-        let verdict = permissions::verdict(&self.permission_rules, tool, &subjects, &self.cwd);
+        let rule_tool = if tool == "Bash" { crate::process::Shell::active().tool() } else { tool };
+        let verdict = permissions::verdict(&self.permission_rules, rule_tool, &subjects, &self.cwd);
         // A deny rule refuses the call without running the user's hooks.
-        let hook_refusal = if matches!(verdict, Some(Verdict::Deny(_))) { None } else { self.before_tool_refusal(tool, input, &subjects) };
+        let hook_refusal = if matches!(verdict, Some(Verdict::Deny(_))) { None } else { self.before_tool_refusal(rule_tool, input, &subjects) };
         let decided = permissions::decide(permissions::Call {
             tool,
             input,

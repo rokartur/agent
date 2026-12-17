@@ -297,6 +297,7 @@ fn install(ctx: &Ctx, inbox: &Rc<RefCell<Inbox>>, code: &str) -> Result<(), Stri
     let finished = inbox.clone();
     let finish = move |ok: bool, text: String| finished.borrow_mut().outcome = Some(if ok { Ok(text) } else { Err(text) });
     globals.set("__finish", Function::new(ctx.clone(), finish).map_err(js)?).map_err(js)?;
+    globals.set("__shell", crate::process::Shell::active().tool()).map_err(js)?;
     ctx.eval::<(), _>(HARNESS).catch(ctx).map_err(|e| format!("Code harness: {e}"))?;
     let main = format!("(async function () {{{code}\n}})().then((value) => __done(true, value), (error) => __done(false, error));");
     ctx.eval::<(), _>(main).catch(ctx).map_err(|e| format!("The script failed: {e}"))
