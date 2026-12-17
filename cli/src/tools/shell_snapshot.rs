@@ -63,6 +63,8 @@ fi
 builtin printf '\0BEGIN\0'
 /usr/bin/env -0 || exit 1
 builtin printf '\0'
+# Bash needs extglob while parsing completion functions, even before they run.
+builtin shopt -p extglob || :
 builtin declare -f
 builtin alias -p
 builtin printf '\0END\0'
@@ -215,6 +217,15 @@ say-hello() { printf '%s' "$1"; }
                 assert_eq!(run(&source, "say \"$SNAP_PROFILE\""), "yes");
             }
         }
+    }
+
+    #[test]
+    fn bash_restores_extended_globs_before_parsing_functions() {
+        let rc = r#"shopt -s extglob
+match_path() { case "$1" in /..?(/*)) printf matched ;; esac; }
+"#;
+        let source = login("bash", rc, Duration::from_secs(5)).unwrap();
+        assert_eq!(run(&source, "match_path /../foo"), "matched");
     }
 
     #[test]
