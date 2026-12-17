@@ -40,7 +40,7 @@ agent attach                       # return to a running session from any termin
 agent acp                          # Agent Client Protocol for Zed and other editors
 ```
 
-Open [`/settings`](cli/docs/configuration.md#settings-panel) to search settings, check usage or switch profiles. Use [`/effort`](cli/docs/configuration.md#reasoning-effort) to adjust reasoning or toggle Ultracode for the session.
+Open [`/settings`](cli/docs/configuration.md#settings-panel) to search settings, check usage or switch profiles. Use ← and → to switch tabs and ↑ and ↓ to select a row. Use [`/effort`](cli/docs/configuration.md#reasoning-effort) to adjust reasoning or toggle Ultracode for the session.
 
 With a ChatGPT login, `/model` lists the models available to your account, including GPT-6.3 Astra and GPT-6.2 Sol/Astra.
 

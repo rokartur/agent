@@ -471,6 +471,36 @@ fn effort_slider_tracks_the_label_and_confirms_ultracode_only_for_the_session() 
 }
 
 #[test]
+fn settings_arrows_navigate_without_changing_values() {
+    let home = std::env::temp_dir().join(format!("agent-settings-arrows-{}", std::process::id()));
+    let mut app = test_app(&home);
+    app.settings.skill_profiles.insert("test".into(), vec![]);
+    let before = app.settings.auto_compact;
+    app.submit("/settings".into(), false);
+    app.key(KeyCode::Down.into());
+    assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::ContextWindow, .. })));
+    app.key(KeyCode::Up.into());
+    app.key(KeyCode::Left.into());
+    assert_eq!(app.settings.auto_compact, before);
+    assert!(matches!(app.panel, Some(Panel::SettingsInfo(ref info)) if info.tab == 0));
+    app.key(KeyCode::Left.into());
+    assert!(matches!(app.panel, Some(Panel::Profiles { .. })));
+    app.key(KeyCode::Char(' ').into());
+    app.key(KeyCode::Right.into());
+    assert_eq!(app.settings.active_profiles, ["test"]);
+    assert!(matches!(app.panel, Some(Panel::SettingsInfo(ref info)) if info.tab == 0));
+    app.key(KeyCode::Right.into());
+    for key in [KeyCode::Char('a'), KeyCode::Left, KeyCode::Char('c')] {
+        app.key(key.into());
+    }
+    assert!(matches!(app.panel, Some(Panel::Settings { query: Some(ref input), .. }) if input.text() == "ca"));
+    app.key(KeyCode::Esc.into());
+    app.key(KeyCode::Right.into());
+    assert!(matches!(app.panel, Some(Panel::SettingsInfo(ref info)) if info.tab == 2));
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
 fn config_scrolls_and_search_owns_spaces_until_escape() {
     let home = std::env::temp_dir().join(format!("agent-579-config-{}", std::process::id()));
     let mut app = test_app(&home);

@@ -214,6 +214,7 @@ impl App {
         match key.code {
             KeyCode::Esc if query.is_some() => *query = None,
             KeyCode::Esc => self.panel = None,
+            KeyCode::Left | KeyCode::Right if query.is_none() => self.settings_tab_key(CONFIG_TAB, key.code),
             KeyCode::Tab | KeyCode::BackTab => self.settings_tab_key(CONFIG_TAB, key.code),
             KeyCode::Char('/') if query.is_none() => *query = Some(Editor::new()),
             KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown if !rows.is_empty() => {
@@ -224,9 +225,9 @@ impl App {
             KeyCode::Home if query.is_none() => *row = CONFIG_ROWS[0],
             KeyCode::End if query.is_none() => *row = *CONFIG_ROWS.last().unwrap(),
             KeyCode::Enter if *row == Setting::ProviderOrder && index.is_some() => self.panel = Some(Panel::ProviderOrder { tab: 0, index: 0 }),
-            KeyCode::Enter | KeyCode::Right | KeyCode::Left | KeyCode::Char(' ') if index.is_some() && (query.is_none() || key.code == KeyCode::Enter) => {
+            KeyCode::Enter | KeyCode::Char(' ') if index.is_some() && (query.is_none() || key.code == KeyCode::Enter) => {
                 let row = *row;
-                self.change_setting(row, key.code != KeyCode::Left);
+                self.change_setting(row, true);
             }
             _ => {
                 if query.is_none() && !matches!(key.code, KeyCode::Char(_)) {
@@ -265,7 +266,10 @@ impl App {
         lines.extend([truncate(&search, width), vec![]]);
         let action = if query.is_some() { "enter change · esc back" } else { "space toggle · / search · esc close" };
         let hint = if width >= 72 {
-            format!("  ↑/↓ navigate · tab switch tabs · {action}")
+            let tabs = if query.is_some() { "tab" } else { "←→" };
+            format!("  ↑↓ navigate · {tabs} tabs · {action}")
+        } else if width >= 40 && query.is_none() {
+            "  ↑↓ rows · ←→ tabs · enter · esc close".into()
         } else if width >= 38 {
             format!("  {action}")
         } else if query.is_some() {
@@ -693,13 +697,12 @@ impl App {
         let deleting = std::mem::take(confirm);
         match (key.code, selected) {
             (KeyCode::Esc, _) => self.panel = None,
-            (KeyCode::Tab, _) => self.open_settings_tab(0),
-            (KeyCode::BackTab, _) => self.open_settings_tab(PROFILES_TAB - 1),
+            (KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right, _) => self.settings_tab_key(PROFILES_TAB, key.code),
             (KeyCode::Up, _) => *index = index.saturating_sub(1),
             (KeyCode::Down, _) => *index = (*index + 1).min(self.settings.skill_profiles.len()),
             (KeyCode::Enter, None) => *naming = Some(Editor::new()),
             (KeyCode::Enter, Some(profile)) => self.panel = Some(Panel::ProfileSkills { profile, query: Editor::new(), index: 0 }),
-            (KeyCode::Left | KeyCode::Right, Some(profile)) => self.update_settings(|s| s.toggle_profile(&profile)),
+            (KeyCode::Char(' '), Some(profile)) => self.update_settings(|s| s.toggle_profile(&profile)),
             (KeyCode::Char('r'), Some(profile)) => {
                 let mut input = Editor::new();
                 input.set(&profile);
@@ -733,8 +736,8 @@ impl App {
         let name_width = longest.max("New profile".len()).min(width.saturating_sub(2 + 4 + 3 + 4 + digits + " skills".len()));
         let hint = match renaming {
             Some(profile) if *confirm => format!("d again deletes {profile}     any other key keeps it"),
-            Some(_) => "↑↓ navigate     ←→ on/off     enter edit skills     r rename     d delete     tab section     esc close".into(),
-            None => "↑↓ navigate     enter new profile     tab section     esc close".into(),
+            Some(_) => "←→ tabs     ↑↓ navigate     space on/off     enter edit skills     r rename     d delete     esc close".into(),
+            None => "←→ tabs     ↑↓ navigate     enter new profile     esc close".into(),
         };
         let mut lines = settings_header(PROFILES_TAB, width);
         let selected = (*index).min(profiles.len());

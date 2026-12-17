@@ -39,9 +39,9 @@ Set `"shell_snapshot": false` in `~/.agents/settings.json` to skip login shell s
 
 ## Settings panel
 
-Open `/settings` or `/config` to see the current values in Config. Move with Up and Down, Page Up and Page Down, Home or End. Space toggles a switch. Enter changes a value or opens its editor. Left and Right cycle choices. Changes apply immediately.
+Open `/settings` or `/config` to see the current values in Config. Move with Up and Down, Page Up and Page Down, Home or End. Space toggles a switch. Enter changes a value or opens its editor. Changes apply immediately.
 
-Press `/` or start typing to search. Enter changes the highlighted result. Esc clears the search and returns to the list. Press Esc again to close settings. Tab and Shift+Tab switch between Status, Config, Usage, Stats and Profiles.
+Press `/` or start typing to search. Enter changes the highlighted result. Esc clears the search and returns to the list. Press Esc again to close settings. Left and Right switch between Status, Config, Usage, Stats and Profiles. When editing text they move the cursor. Tab and Shift+Tab also switch tabs from the list or search. In Profiles, Space enables or disables the selected profile.
 
 Usage shows subscription limits when available and each model’s share of local tokens. Press `d` for 24 hours or `w` for seven days. Stats counts sessions with recorded usage. The session span measures time between the first and last recorded requests in the selected period, including idle time.
 
