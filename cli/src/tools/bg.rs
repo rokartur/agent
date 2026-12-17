@@ -33,6 +33,8 @@ pub struct Terminal {
     pub title: String,
     pub cwd: PathBuf,
     pub pid: u32,
+    #[cfg(windows)]
+    job: Option<crate::process::CommandJob>,
     /// The Bash call that started it, which takes the exit report as a late result; None for a Code script's Bash.
     pub call: Option<String>,
     started: Instant,
@@ -98,18 +100,24 @@ impl Terminals {
         let title: String = label.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_TITLE_CHARS).collect();
         let (stdout_file, stdout) = super::private_file("bg", "stdout")?;
         let (stderr_file, stderr) = super::private_file("bg", "stderr")?;
-        let child = crate::process::command(crate::process::shell("sh")?)
-            .args(["-c", command])
-            .current_dir(cwd)
-            .stdout(stdout_file)
-            .stderr(stderr_file)
-            .spawn()
-            .map_err(|e| format!("Cannot start sh: {e}"))?;
+        let child = crate::process::Shell::active().command(command, true)?.current_dir(cwd).stdout(stdout_file).stderr(stderr_file).spawn().map_err(|e| format!("Cannot start shell: {e}"))?;
         let pid = child.id();
         self.counter += 1;
         let id = format!("bt-{}", self.counter);
         let call = call.map(String::from);
-        let terminal = Arc::new(Terminal { id, title, cwd: cwd.to_path_buf(), pid, call, started: Instant::now(), stdout, stderr, state: Mutex::default() });
+        let terminal = Arc::new(Terminal {
+            #[cfg(windows)]
+            job: crate::process::CommandJob::attach(&child),
+            id,
+            title,
+            cwd: cwd.to_path_buf(),
+            pid,
+            call,
+            started: Instant::now(),
+            stdout,
+            stderr,
+            state: Mutex::default(),
+        });
         self.list.push(terminal.clone());
         let (watched, follow_ups) = (terminal.clone(), follow_ups.clone());
         std::thread::spawn(move || watch(&watched, Some(child), &follow_ups));
@@ -135,6 +143,10 @@ impl Terminals {
     /// Process groups do not end with the agent, so quitting kills them, also the members that outlived their `sh`.
     pub fn kill_all(&self) {
         for terminal in &self.list {
+            #[cfg(windows)]
+            if terminal.job.as_ref().is_some_and(crate::process::CommandJob::terminate) {
+                continue;
+            }
             crate::process::signal_group(terminal.pid, crate::process::SIGKILL);
         }
     }
@@ -282,6 +294,10 @@ impl Terminal {
         let was_running = state.exit.is_none();
         state.killed = true;
         drop(state);
+        #[cfg(windows)]
+        if self.job.as_ref().is_some_and(crate::process::CommandJob::terminate) {
+            return was_running;
+        }
         let group = self.pid;
         crate::process::signal_group(group, crate::process::SIGTERM);
         std::thread::spawn(move || {

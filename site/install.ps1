@@ -5,22 +5,8 @@
     return [bool](Get-Command "$name.exe" -CommandType Application -ErrorAction SilentlyContinue)
   }
 
-  function Has-GitBash {
-    $git = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue
-    if (!$git) { return $false }
-    $roots = @((Split-Path (Split-Path $git.Source)), "$env:ProgramFiles\Git")
-    foreach ($root in $roots) {
-      if ((Test-Path -LiteralPath "$root\bin\bash.exe") -and
-          (Test-Path -LiteralPath "$root\bin\sh.exe") -and
-          (Test-Path -LiteralPath "$root\usr\bin\grep.exe")) { return $true }
-    }
-    return $false
-  }
-
   function Install-PackageIfMissing($commands, $id, $chocoName) {
-    if ($id -eq 'Git.Git') {
-      if (Has-GitBash) { return }
-    } elseif (!($commands | Where-Object { !(Has-Tool $_) })) { return }
+    if (!($commands | Where-Object { !(Has-Tool $_) })) { return }
 
     Write-Host "Installing $id"
     try {
@@ -38,7 +24,6 @@
   }
 
   function Install-Dependencies {
-    Install-PackageIfMissing git Git.Git git
     Install-PackageIfMissing bun Oven-sh.Bun bun
     Install-PackageIfMissing rg BurntSushi.ripgrep.MSVC ripgrep
     Install-PackageIfMissing fd sharkdp.fd fd

@@ -327,7 +327,7 @@ pub(super) fn spawn_on_start(commands: Vec<String>, events: Sender<Msg>) {
     for command in commands {
         let events = events.clone();
         std::thread::spawn(move || {
-            let output = crate::process::shell("sh").and_then(|sh| crate::process::command(sh).args(["-c", &command]).output().map_err(|e| e.to_string()));
+            let output = crate::process::Shell::active().command(&command, true).and_then(|mut sh| sh.output().map_err(|e| e.to_string()));
             let failure = match output {
                 Ok(output) if output.status.success() => return,
                 Ok(output) => tail(&String::from_utf8_lossy(&output.stderr)),

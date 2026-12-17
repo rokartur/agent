@@ -30,6 +30,11 @@ const __quote = (value) => {
   if (Array.isArray(value)) return value.map(__quote).join(" ");
   const got = __notAnArgument(value);
   if (got) throw new TypeError(`$ got ${got} where a command argument goes, so nothing ran. Pass a string, a number or an array of them.`);
+  if (__shell === "PowerShell") return `'${String(value).replaceAll("'", "''")}'`;
+  if (__shell === "Cmd") {
+    if (/["%!\r\n]/.test(String(value))) throw new TypeError("Cannot safely interpolate this argument in cmd.exe.");
+    return `"${value}"`;
+  }
   return `'${String(value).replaceAll("'", `'\\''`)}'`;
 };
 globalThis.$ = (strings, ...values) => tool("Bash", { command: String.raw(strings, ...values.map(__quote)) });

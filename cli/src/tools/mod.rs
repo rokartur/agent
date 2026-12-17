@@ -112,6 +112,12 @@ pub fn schemas(swarm_prompt: &str, image_generate: bool, code: bool) -> Value {
         let base = tool["description"].as_str().expect("tools.json describes Agent");
         tool["description"] = format!("{base}\n\nSwarm prompt (user-tunable via ~/.agents/swarm-prompt.md):\n{swarm_prompt}").into();
     }
+    let shell = process::Shell::active();
+    if shell != process::Shell::Bash
+        && let Some(tool) = tools.iter_mut().find(|t| t["name"] == "Bash")
+    {
+        tool["description"] = format!("Run a command in the cwd. {} No stdin. A lone cd DIR moves the session. run_in_background returns a task id.", shell.instructions()).into();
+    }
     Value::Array(tools)
 }
 
@@ -185,7 +191,12 @@ pub fn cd_target(command: &str) -> Option<&str> {
     let quoted = arg.len() >= 2 && ((arg.starts_with('"') && arg.ends_with('"')) || (arg.starts_with('\'') && arg.ends_with('\'')));
     let dir = if quoted { &arg[1..arg.len() - 1] } else { arg };
     // Anything the shell would expand or chain stays a real command.
-    let plain = !dir.is_empty() && dir != "-" && !dir.contains(['$', '`', '\\', '"', '\'', ';', '&', '|', '<', '>', '\n', '*', '?']) && (quoted || !dir.contains(' '));
+    let native = process::Shell::active() != process::Shell::Bash;
+    let plain = !dir.is_empty()
+        && dir != "-"
+        && !(if native { dir.contains(['%', '(', ')', '^']) } else { dir.contains('\\') })
+        && !dir.contains(['$', '`', '"', '\'', ';', '&', '|', '<', '>', '\n', '*', '?'])
+        && (quoted || !dir.contains(' '));
     plain.then_some(dir)
 }
 
@@ -214,20 +225,27 @@ pub fn bash_in_terminal(terminal: &dyn EditorTerminal, call: &str, input: &Value
 
 /// Runs a foreground Bash call, in the editor's `terminal` when one is given. Touches no session state, so a Code script's calls run it side by side.
 pub fn bash(input: &Value, cwd: &Path, rtk: &Rtk, abort: &AtomicBool, terminal: Option<(&dyn EditorTerminal, &str)>) -> Result<String, String> {
-    let command = rtk.rewrite(str_arg(input, "command")?);
+    let shell = process::Shell::active();
+    let raw = str_arg(input, "command")?;
+    let command = if shell == process::Shell::Bash { rtk.rewrite(raw) } else { raw.to_owned() };
     let timeout = input["timeout"].as_f64().filter(|ms| *ms > 0.0).unwrap_or(DEFAULT_BASH_TIMEOUT_MS);
     // A timeout too large for an Instant is no timeout.
     let deadline = Instant::now().checked_add(Duration::try_from_secs_f64(timeout / 1000.0).unwrap_or(Duration::MAX));
-    let script = format!("exec 2>&1; {command}");
+    let script = if shell == process::Shell::Bash { format!("exec 2>&1; {command}") } else { command };
     let mut capture = Capture { keep: KEEP_BYTES.max(rtk.max_bytes), ..Capture::default() };
-    let (code, killed) = match terminal {
+    // ACP only carries argv. cmd.exe needs a raw command line to preserve its inner quotes.
+    let (code, killed) = match terminal.filter(|_| shell != process::Shell::Cmd) {
         Some((terminal, call)) => {
             let (output, code, killed) = terminal.run(call, &script, cwd, abort, deadline)?;
             capture.push(output.as_bytes());
             (code, killed)
         }
         None => {
-            let child = process::command(process::shell("bash")?).arg("-c").arg(script).current_dir(cwd).stdout(Stdio::piped()).spawn().map_err(|e| format!("Cannot start bash: {e}"))?;
+            let mut runner = shell.command(&script, false)?;
+            if shell != process::Shell::Bash {
+                runner.stderr(Stdio::piped());
+            }
+            let child = runner.current_dir(cwd).stdout(Stdio::piped()).spawn().map_err(|e| format!("Cannot start {shell:?}: {e}"))?;
             let (status, killed) = wait_streaming(child, abort, deadline, |chunk| capture.push(chunk))?;
             (exit_code(status), killed)
         }
@@ -255,7 +273,20 @@ const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(500);
 /// `deadline` passes.
 fn wait_streaming(mut child: Child, abort: &AtomicBool, deadline: Option<Instant>, mut sink: impl FnMut(&[u8])) -> Result<(ExitStatus, Option<Killed>), String> {
     const POLL: Duration = Duration::from_millis(10);
-    let chunks = read_chunks(child.stdout.take().expect("stdout is piped"));
+    #[cfg(windows)]
+    let job = process::CommandJob::attach(&child);
+    let kill = |pid| {
+        #[cfg(windows)]
+        if job.as_ref().is_some_and(process::CommandJob::terminate) {
+            return;
+        }
+        process::signal_group(pid, process::SIGKILL);
+    };
+    let (sender, chunks) = mpsc::channel();
+    if let Some(stderr) = child.stderr.take() {
+        read_chunks(stderr, sender.clone());
+    }
+    read_chunks(child.stdout.take().expect("stdout is piped"), sender);
     let killed = loop {
         match chunks.recv_timeout(POLL) {
             Ok(chunk) => sink(&chunk),
@@ -272,7 +303,7 @@ fn wait_streaming(mut child: Child, abort: &AtomicBool, deadline: Option<Instant
             Ok(Some(_)) => break None,
             Ok(None) => {}
             Err(e) => {
-                process::signal_group(child.id(), process::SIGKILL);
+                kill(child.id());
                 let _ = child.wait();
                 return Err(e.to_string());
             }
@@ -280,7 +311,7 @@ fn wait_streaming(mut child: Child, abort: &AtomicBool, deadline: Option<Instant
     };
     if killed.is_some() {
         // The child is not reaped yet, so its pid cannot have been reused for another group.
-        process::signal_group(child.id(), process::SIGKILL);
+        kill(child.id());
     }
     let status = child.wait().map_err(|e| e.to_string())?;
     let drain_until = Instant::now() + DRAIN_AFTER_EXIT;
@@ -294,8 +325,7 @@ fn wait_streaming(mut child: Child, abort: &AtomicBool, deadline: Option<Instant
 
 /// Reads `pipe` on its own thread until EOF. It keeps reading after the receiver is gone, so a background job that
 /// still writes there does not die of SIGPIPE.
-fn read_chunks(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
-    let (sender, chunks) = mpsc::channel();
+fn read_chunks(mut pipe: impl Read + Send + 'static, sender: mpsc::Sender<Vec<u8>>) {
     std::thread::spawn(move || {
         let mut buffer = vec![0; 64 * 1024];
         loop {
@@ -309,7 +339,6 @@ fn read_chunks(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> 
             }
         }
     });
-    chunks
 }
 
 /// Bash keeps at least this much output in memory; beyond its `keep` the whole stream goes to a spill file.
@@ -783,6 +812,31 @@ mod tests {
         let (out, err) = run_bash(json!({"command": "echo out; echo err >&2; exit 3"}), &Arc::default());
         assert!(err);
         assert_eq!(out, "out\nerr\n\n\nCommand exited with code 3");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn abort_stops_powershell_and_its_child() {
+        let script = "$p = Start-Process powershell.exe -ArgumentList '-NoProfile -Command Start-Sleep 30' -NoNewWindow -PassThru; Write-Output $p.Id; $p.WaitForExit()";
+        let child = process::Shell::WindowsPs51.command(script, false).unwrap().stdout(Stdio::piped()).spawn().unwrap();
+        let abort = AtomicBool::new(false);
+        let mut bytes = Vec::new();
+        let mut pid = None;
+        let (_, killed) = wait_streaming(child, &abort, Some(Instant::now() + Duration::from_secs(15)), |chunk| {
+            bytes.extend_from_slice(chunk);
+            if pid.is_none() && bytes.contains(&b'\n') {
+                pid = String::from_utf8_lossy(&bytes).lines().next().unwrap().trim().parse::<u32>().ok();
+                abort.store(true, Ordering::Relaxed);
+            }
+        })
+        .unwrap();
+        assert!(matches!(killed, Some(Killed::Aborted)));
+        let pid = pid.unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while process::alive(pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!process::alive(pid));
     }
 
     #[test]

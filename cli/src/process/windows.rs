@@ -17,6 +17,7 @@ unsafe extern "system" {
     fn CreateJobObjectW(attributes: *const c_void, name: *const u16) -> Handle;
     fn SetInformationJobObject(job: Handle, class: i32, info: *const c_void, length: u32) -> i32;
     fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+    fn TerminateJobObject(job: Handle, code: u32) -> i32;
     fn SetStdHandle(which: u32, handle: Handle) -> i32;
     fn ReplaceFileW(replaced: *const u16, replacement: *const u16, backup: *const u16, flags: u32, exclude: *const c_void, reserved: *const c_void) -> i32;
     fn GetDiskFreeSpaceExW(directory: *const u16, available: *mut u64, total: *mut u64, free: *mut u64) -> i32;
@@ -68,7 +69,7 @@ struct ExtendedLimits {
 /// `System32\bash.exe` first, which runs the command inside WSL.
 pub fn shell(name: &str) -> Result<PathBuf, String> {
     static GIT_BIN: OnceLock<Option<PathBuf>> = OnceLock::new();
-    let bin = GIT_BIN.get_or_init(find_git_bin).as_ref().ok_or("Cannot find Git Bash. Commands run in Git for Windows' bash.exe: install it from https://git-scm.com/download/win.")?;
+    let bin = GIT_BIN.get_or_init(find_git_bin).as_ref().ok_or("Cannot find Git Bash. Set shell to auto in settings.json or install Git for Windows from https://git-scm.com/download/win.")?;
     Ok(bin.join(format!("{name}.exe")))
 }
 
@@ -281,4 +282,45 @@ pub fn hang_up_children() {}
 pub fn installed(binary: &str) -> bool {
     let Some(path) = std::env::var_os("PATH") else { return false };
     std::env::split_paths(&path).any(|dir| dir.join(format!("{binary}.exe")).is_file())
+}
+
+pub(super) fn executable(shell_kind: super::Shell) -> Result<PathBuf, String> {
+    use super::Shell;
+    let system = std::env::var_os("SystemRoot").map(PathBuf::from).filter(|p| p.is_absolute()).map(|p| p.join("System32"));
+    let path = match shell_kind {
+        Shell::Bash => return shell("bash"),
+        Shell::Cmd => system.map(|dir| dir.join("cmd.exe")),
+        Shell::WindowsPs51 => system.map(|dir| dir.join(r"WindowsPowerShell\v1.0\powershell.exe")),
+        Shell::Pwsh => std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .chain(std::env::var_os("ProgramFiles").map(|dir| PathBuf::from(dir).join(r"PowerShell\7")))
+            .filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join("pwsh.exe"))
+            .find(|path| path.is_file()),
+    };
+    path.filter(|p| p.is_file()).ok_or_else(|| format!("Cannot find {shell_kind:?}. Check shell in settings.json."))
+}
+
+/// A nested job lets Esc stop this command and its descendants without ending other calls.
+/// The outer agent job still owns children that outlive a successful foreground command.
+pub struct CommandJob(std::os::windows::io::OwnedHandle);
+
+impl CommandJob {
+    pub fn attach(child: &std::process::Child) -> Option<Self> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        // SAFETY: null arguments create an anonymous job. Its sole owned handle closes on drop.
+        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if raw.is_null() {
+            return None;
+        }
+        // SAFETY: raw is fresh and both handles stay live during assignment.
+        let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let joined = unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) };
+        (joined != 0).then_some(Self(job))
+    }
+
+    pub fn terminate(&self) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        // SAFETY: the job handle is owned for the duration of this call.
+        unsafe { TerminateJobObject(self.0.as_raw_handle(), 1) != 0 }
+    }
 }

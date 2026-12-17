@@ -357,7 +357,7 @@ pub fn parse_rule(rule: &str) -> Option<(&str, Option<&str>)> {
 }
 
 /// The tools `subjects` has an arm for: a pattern on any other tool has nothing to match.
-pub const SUBJECT_TOOLS: [&str; 10] = ["Bash", "Write", "ReplaceLines", "Edit", "InsertLines", "ImageGenerate", "Read", "Grep", "WebFetch", "Video"];
+pub const SUBJECT_TOOLS: [&str; 12] = ["Bash", "PowerShell", "Cmd", "Write", "ReplaceLines", "Edit", "InsertLines", "ImageGenerate", "Read", "Grep", "WebFetch", "Video"];
 
 /// A rule that does not parse is an error: a deny rule that matched nothing would fail open.
 pub fn check_rules(rules: &Rules) -> Result<(), String> {
@@ -384,7 +384,7 @@ pub fn subjects(tool: &str, input: &Value, files: &[PathBuf], cwd: &Path) -> Vec
     let real = |file: PathBuf| real_path(&file).unwrap_or(file).display().to_string().replace(std::path::MAIN_SEPARATOR, "/").trim_end_matches('/').to_string();
     let strings = |values: &[&Value]| values.iter().filter_map(|value| value.as_str()).map(String::from).collect::<Vec<_>>();
     match tool {
-        "Bash" => strings(&[&input["command"]]),
+        "Bash" | "PowerShell" | "Cmd" => strings(&[&input["command"]]),
         "Write" | "ReplaceLines" | "Edit" | "InsertLines" | "ImageGenerate" => files.iter().cloned().map(real).collect(),
         "Read" => {
             let ranges = input["paths"].as_array().into_iter().flatten().map(|entry| if entry.is_object() { &entry["file_path"] } else { entry });
@@ -420,12 +420,21 @@ pub fn verdict(rules: &Rules, tool: &str, subjects: &[String], cwd: &Path) -> Op
 /// Whether a rule in `Tool(pattern)` form covers this call, matched the way a deny rule is: a before_tool hook's `match`.
 pub fn rule_matches(rule: &str, tool: &str, subjects: &[String], cwd: &Path, allow: bool) -> bool {
     let Some((tool_pattern, pattern)) = parse_rule(rule) else { return false };
-    if !wildcard(tool_pattern, tool) {
+    // Keep existing Bash denials, asks and hooks on the shared tool. Grants belong to one shell.
+    if !wildcard(tool_pattern, tool) && (allow || !matches!(tool, "PowerShell" | "Cmd") || !wildcard(tool_pattern, "Bash")) {
         return false;
     }
     let Some(pattern) = pattern else { return true };
     let matches = |subject: &String| match tool {
         "Bash" => command_matches(pattern, subject, allow),
+        "PowerShell" | "Cmd" => {
+            if allow && subject.contains(['(', ')', '{', '}', '\r', '^', '%']) {
+                return false;
+            }
+            let command = subject.to_lowercase();
+            let pattern = pattern.to_lowercase();
+            command_matches(&pattern, &command, allow) || (!allow && command.split(['(', '{', '\r']).any(|s| command_matches(&pattern, s, false)))
+        }
         "WebFetch" | "Video" => wildcard(pattern, subject),
         _ => file_matches(pattern, subject, cwd),
     };
@@ -761,6 +770,20 @@ mod tests {
         ];
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(outcomes, [true, true, true, false, false]);
+    }
+
+    #[test]
+    fn native_shell_patterns_cover_hooks_and_rules_without_inheriting_bash_grants() {
+        let cwd = Path::new(".");
+        let matches = |rule, command: &str, allow| rule_matches(rule, "PowerShell", &[command.into()], cwd, allow);
+        assert!(matches("PowerShell(Get-ChildItem*)", "get-childitem .", true));
+        assert!(matches("PowerShell(Remove-Item*)", "ls; REMOVE-item x", false));
+        assert!(matches("Bash", "ls", false));
+        assert!(!matches("Bash(*)", "ls", true));
+        for script in ["ls; del x", "ls (del x)", "ls | del", "ls > file"] {
+            assert!(!matches("PowerShell(ls*)", script, true));
+        }
+        assert!(!pattern_never_matches("Cmd(dir*)"));
     }
 
     #[test]

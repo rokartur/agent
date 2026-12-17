@@ -1,0 +1,101 @@
+use std::process::Command;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Shell {
+    Bash,
+    Pwsh,
+    WindowsPs51,
+    Cmd,
+}
+
+impl Shell {
+    pub fn active() -> Self {
+        #[cfg(windows)]
+        {
+            static ACTIVE: std::sync::OnceLock<Shell> = std::sync::OnceLock::new();
+            *ACTIVE.get_or_init(|| {
+                let setting = crate::home().and_then(|home| crate::settings::load(&home)).map(|s| s.shell).unwrap_or_default();
+                Self::select(&setting, |shell| super::executable(shell).is_ok())
+            })
+        }
+        #[cfg(unix)]
+        Self::select("bash", |_| true)
+    }
+
+    fn select(setting: &str, found: impl Fn(Self) -> bool) -> Self {
+        match setting {
+            "bash" => Self::Bash,
+            "pwsh" => Self::Pwsh,
+            "powershell" => Self::WindowsPs51,
+            "cmd" => Self::Cmd,
+            _ if found(Self::Bash) => Self::Bash,
+            _ if found(Self::Pwsh) => Self::Pwsh,
+            _ => Self::WindowsPs51,
+        }
+    }
+
+    pub fn tool(self) -> &'static str {
+        match self {
+            Self::Bash => "Bash",
+            Self::Pwsh | Self::WindowsPs51 => "PowerShell",
+            Self::Cmd => "Cmd",
+        }
+    }
+
+    pub fn prompt(self) -> &'static str {
+        match self {
+            Self::Bash => "$ ",
+            Self::Pwsh | Self::WindowsPs51 => "PS> ",
+            Self::Cmd => "> ",
+        }
+    }
+
+    pub fn instructions(self) -> &'static str {
+        match self {
+            Self::Bash => "Use Bash syntax.",
+            Self::Pwsh => "Use PowerShell 7 (pwsh) syntax, e.g. Get-ChildItem and $env:PATH.",
+            Self::WindowsPs51 => "Use Windows PowerShell 5.1 syntax, e.g. Get-ChildItem and $env:PATH. Use separate calls or if ($?) { ... } instead of && or ||.",
+            Self::Cmd => "Use cmd.exe syntax, e.g. dir and %PATH%.",
+        }
+    }
+
+    pub fn command(self, script: &str, background: bool) -> Result<Command, String> {
+        if self == Self::Bash {
+            let mut command = super::command(super::shell(if background { "sh" } else { "bash" })?);
+            command.args(["-c", script]);
+            return Ok(command);
+        }
+        #[cfg(unix)]
+        {
+            Err("Native Windows shells are available on Windows.".into())
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let mut command = super::command(super::executable(self)?);
+            if self == Self::Cmd {
+                // /s strips the outer pair. Leave inner quotes and operators for cmd itself.
+                command.args(["/d", "/s", "/c"]).raw_arg(format!(r#""chcp 65001 >nul & {script}""#));
+            } else {
+                command
+                    .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"])
+                    .arg(format!("[Console]::OutputEncoding=$OutputEncoding=[Text.UTF8Encoding]::new($false)\n{script}\nif (!$?) {{ if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}; exit 1 }}"));
+            }
+            Ok(command)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn auto_prefers_git_then_pwsh_then_inbox_powershell() {
+        assert_eq!(Shell::select("auto", |_| true), Shell::Bash);
+        assert_eq!(Shell::select("auto", |s| s != Shell::Bash), Shell::Pwsh);
+        assert_eq!(Shell::select("auto", |_| false), Shell::WindowsPs51);
+        for (setting, shell) in [("cmd", Shell::Cmd), ("powershell", Shell::WindowsPs51), ("pwsh", Shell::Pwsh), ("bash", Shell::Bash)] {
+            assert_eq!(Shell::select(setting, |_| false), shell);
+        }
+    }
+}

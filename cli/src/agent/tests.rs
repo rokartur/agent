@@ -1602,3 +1602,49 @@ fn a_call_still_running_in_the_history_without_its_terminal_ends_as_failed() {
     let ended = &agent.history.messages.last().unwrap()["content"][0];
     assert_eq!((&ended["tool_use_id"], &ended["status"]), (&json!("lost"), &json!("failed")));
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_shell_without_git() {
+    use crate::process::{self, Shell};
+    // Shell discovery is cached for the process. Isolate PATH and HOME from the rest of the suite.
+    if std::env::var_os("AGENT_TEST_NO_GIT").is_none() {
+        let home = std::env::temp_dir().join(format!("agent-shell-559-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        let output = process::command(std::env::current_exe().unwrap())
+            .args(["--exact", "agent::tests::windows_shell_without_git", "--nocapture"])
+            .env("AGENT_TEST_NO_GIT", "1")
+            .env("PATH", system)
+            .env("HOME", &home)
+            .env("ProgramFiles", &home)
+            .current_dir(&home)
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{output:?}");
+        return;
+    }
+    let home = crate::home().unwrap();
+    assert_eq!(Shell::active(), Shell::WindowsPs51);
+    assert_eq!(Shell::active().prompt(), "PS> ");
+    let run = |command: &str| tools::bash(&json!({"command":command}), &home, &Rtk::OFF, &AtomicBool::new(false), None);
+    assert!(run("Get-ChildItem -Force -Name").unwrap().contains(".agents"));
+    assert_eq!(run(r#"Write-Output "Zażółć gęślą jaźń""#).unwrap().trim(), "Zażółć gęślą jaźń");
+    assert!(run("cmd.exe /d /c exit 37").unwrap_err().contains("code 37"));
+    assert!(run("Get-Item missing-file").is_err());
+    let output = Shell::Cmd.command(r#"echo "two words" & exit /b 23"#, false).unwrap().output().unwrap();
+    assert_eq!(output.status.code(), Some(23));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("\"two words\""));
+
+    let mut settings = crate::settings::load(&home).unwrap();
+    settings.permission_mode = Mode::FullAccess;
+    settings.before_tool.push(crate::settings::ToolHook {
+        matches: "PowerShell(Get-ChildItem*)".into(),
+        command: "if ((Get-Content -Raw -LiteralPath {call} | ConvertFrom-Json).tool -eq 'PowerShell') { exit 7 }".into(),
+    });
+    let session = Session::start(&home.join("sessions"), true, &home, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    let input = json!({"command":"get-childitem ."});
+    assert!(agent.check_permission(None, "Bash", &input, &[], &mut |_| {}).unwrap().contains("code 7"));
+}

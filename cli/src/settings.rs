@@ -11,6 +11,7 @@ use crate::api::models::{self, Model};
 /// Everything /settings edits, saved to ~/.agents/settings.json.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Settings {
+    pub shell: String,
     pub model: String,
     pub thinking: String,
     /// When set, each start and /clear begin on it, and /model picks stay out of the file.
@@ -523,6 +524,7 @@ fn from_json(own: &Value) -> Settings {
         None => key.to_string(),
     };
     Settings {
+        shell: level(&own["shell"], &["auto", "bash", "pwsh", "powershell", "cmd"], "auto"),
         model: models::upgrade_pool_id(own["model"].as_str().unwrap_or("claude-opus-5-5")),
         thinking: level(&own["thinking"], &THINKING_LEVELS, "high"),
         default_model: models::upgrade_pool_id(own["default_model"].as_str().unwrap_or_default()),
@@ -689,6 +691,7 @@ fn save(home: &Path, settings: &Value) -> Result<(), String> {
 fn to_json(settings: &Settings) -> Value {
     json!({
         "$schema": SCHEMA_URL,
+        "shell": settings.shell,
         "model": settings.model,
         "thinking": settings.thinking,
         "default_model": settings.default_model,

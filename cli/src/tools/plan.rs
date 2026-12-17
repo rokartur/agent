@@ -61,6 +61,10 @@ pub fn blocked(tool: &str, input: &Value) -> Option<String> {
 }
 
 fn read_only(command: &str) -> bool {
+    let shell = crate::process::Shell::active();
+    if shell != crate::process::Shell::Bash && (command.contains(['(', ')', '{', '}', '^', '%', '\r']) || (shell == crate::process::Shell::Cmd && command.contains('\''))) {
+        return false;
+    }
     let Some(segments) = unquoted_segments(command) else { return false };
     let mut segments = segments.iter().map(|segment| segment.trim()).filter(|segment| !segment.is_empty()).peekable();
     segments.peek().is_some() && segments.all(read_only_segment)
@@ -104,7 +108,14 @@ fn read_only_segment(segment: &str) -> bool {
     }
     match words[0] {
         "git" => words.get(1).is_some_and(|sub| READ_ONLY_GIT.contains(sub)),
-        program => READ_ONLY_COMMANDS.contains(&program),
+        program => {
+            READ_ONLY_COMMANDS.contains(&program)
+                || match crate::process::Shell::active().tool() {
+                    "PowerShell" => matches!(program.to_ascii_lowercase().as_str(), "get-childitem" | "get-content" | "get-location" | "get-item" | "dir"),
+                    "Cmd" => matches!(program.to_ascii_lowercase().as_str(), "dir" | "type"),
+                    _ => false,
+                }
+        }
     }
 }
 
