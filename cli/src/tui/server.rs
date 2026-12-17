@@ -11,6 +11,7 @@ use crossterm::event::Event as Input;
 use serde_json::{Value, json};
 
 use super::Msg;
+use super::palette;
 use super::render::{Line, Screen};
 use super::wire;
 
@@ -25,6 +26,8 @@ pub struct Client {
     pub focused: Option<bool>,
     /// Where this terminal's computer sees the session, and where /env can move it.
     pub place: wire::Place,
+    /// Whether the terminal's background is light, as it last said; None when it cannot tell.
+    pub light: Option<bool>,
     env: HashMap<String, String>,
     screen: Screen,
     /// Escape sequences (title, notifications, progress) that go out ahead of the next frame.
@@ -65,9 +68,11 @@ impl Client {
         self.screen.invalidate();
     }
 
-    pub fn draw(&mut self, rows: Vec<Line>, cursor: Option<(u16, u16)>) {
+    /// Draws `rows` in the colors the `theme` setting picks for this terminal.
+    pub fn draw(&mut self, rows: Vec<Line>, cursor: Option<(u16, u16)>, theme: &str) {
+        let palette = palette::palette(theme, self.light, |name| self.env(name));
         let mut out = std::mem::take(&mut self.pending).into_bytes();
-        self.screen.draw(&mut out, rows, cursor).expect("a Vec takes every write");
+        self.screen.draw(&mut out, rows, cursor, palette).expect("a Vec takes every write");
         self.send(json!({"output": String::from_utf8_lossy(&out)}));
     }
 
@@ -112,8 +117,18 @@ impl Client {
     #[cfg(test)]
     pub fn fake(id: u64) -> (Client, Receiver<String>) {
         let (lines, sent) = mpsc::channel();
-        let client =
-            Client { id, size: (80, 24), focused: None, place: wire::place(&json!({})), env: HashMap::new(), screen: Screen::new(), pending: String::new(), lines, writer: std::thread::spawn(|| {}) };
+        let client = Client {
+            id,
+            size: (80, 24),
+            focused: None,
+            place: wire::place(&json!({})),
+            light: None,
+            env: HashMap::new(),
+            screen: Screen::new(),
+            pending: String::new(),
+            lines,
+            writer: std::thread::spawn(|| {}),
+        };
         (client, sent)
     }
 }
@@ -175,7 +190,18 @@ fn serve_client(id: u64, stream: crate::local_socket::Stream, events: &Sender<Ms
         return;
     };
     let _ = lines_out.send(json!({"server": std::process::id()}).to_string());
-    let client = Client { id, size: (size.0 as usize, size.1 as usize), focused: None, place: wire::place(&hello), env, screen: Screen::new(), pending: String::new(), lines: lines_out, writer };
+    let client = Client {
+        id,
+        size: (size.0 as usize, size.1 as usize),
+        focused: None,
+        place: wire::place(&hello),
+        light: hello["light"].as_bool(),
+        env,
+        screen: Screen::new(),
+        pending: String::new(),
+        lines: lines_out,
+        writer,
+    };
     if events.send(Msg::Attached(client)).is_err() {
         return;
     }
@@ -212,6 +238,9 @@ fn from_terminal(id: u64, message: &Value) -> Option<Msg> {
     }
     if message["place"].is_object() {
         return Some(Msg::Place(id, wire::place(&message["place"])));
+    }
+    if let Some(light) = message["light"].as_bool() {
+        return Some(Msg::Background(id, light));
     }
     let input = wire::decode(&message["input"]);
     if message["image"].is_null() {
@@ -288,6 +317,7 @@ mod tests {
         assert!(matches!(from_terminal(7, &json!({"copied": true})), Some(Msg::TerminalCopied)));
         let place = json!({"place": {"environment": "studio", "environments": ["local", "studio"], "saved": []}});
         assert!(matches!(from_terminal(7, &place), Some(Msg::Place(7, place)) if place.environment == "studio" && place.environments.len() == 2 && place.saved.is_empty()));
+        assert!(matches!(from_terminal(7, &json!({"light": true})), Some(Msg::Background(7, true))));
         assert!(from_terminal(7, &json!({"what": 1})).is_none());
     }
 

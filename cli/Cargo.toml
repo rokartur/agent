@@ -16,6 +16,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 serde_json = "1"
 syntect = { version = "5", default-features = false, features = ["parsing", "regex-fancy"] }
+terminal-colorsaurus = "1"
 two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 unicode-segmentation = "1"
 unicode-width = "0.2"

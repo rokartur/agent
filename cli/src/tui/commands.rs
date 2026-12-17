@@ -23,6 +23,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("model", MidTurn::Runs, "[search]: Select model"),
     ("settings", MidTurn::Runs, "Open settings menu"),
     ("config", MidTurn::Runs, "Search and change settings"),
+    ("theme", MidTurn::Runs, "Pick colors for a dark or light terminal, or a color-blind or 16-color one, and the code highlighting theme"),
     ("permissions", MidTurn::Runs, "<mode>: ask, accept edits, auto or full access"),
     ("thinking", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
     ("effort", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
@@ -245,6 +246,7 @@ impl App {
             }
             "workflows" => self.open_workflows(),
             "login" => self.panel = Some(Panel::Login(login::Login::Kind { index: 0, providers: self.plugins.providers() })),
+            "theme" => self.panel = Some(Panel::Settings { row: Setting::Theme, query: None }),
             "voice" if args == "settings" => self.panel = Some(Panel::Settings { row: Setting::VoiceModel, query: None }),
             "voice" => match voice::start(&self.home, &self.settings.voice_model, &self.settings.voice_language) {
                 Ok(recording) => self.recording = Some(recording),

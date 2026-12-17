@@ -1,5 +1,5 @@
-/// Every variable `sequence` and `progress` read: a client sends them, since the session server's own came from whichever terminal started it.
-pub const TERMINAL_VARS: [&str; 12] = [
+/// Every variable `sequence`, `progress` and `palette::palette` read: a client sends them, since the session server's own came from whichever terminal started it.
+pub const TERMINAL_VARS: [&str; 14] = [
     "KITTY_WINDOW_ID",
     "TERM",
     "GHOSTTY_RESOURCES_DIR",
@@ -12,6 +12,8 @@ pub const TERMINAL_VARS: [&str; 12] = [
     "WT_SESSION",
     "ConEmuANSI",
     "TMUX",
+    "COLORTERM",
+    "NO_COLOR",
 ];
 
 /// The escape sequence that shows a desktop notification in the terminal we run in.

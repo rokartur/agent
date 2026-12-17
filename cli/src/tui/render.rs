@@ -1,4 +1,6 @@
 use std::io::Write;
+
+use super::palette::{Palette, Theme, color_code};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
@@ -7,6 +9,8 @@ pub enum Color {
     Default,
     Ansi(u8),
     Rgb(u32),
+    /// A color the theme leaves alone, as a chosen syntax theme's.
+    Exact(u32),
 }
 
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
@@ -42,17 +46,21 @@ impl Style {
         Style { bg: Some(bg), ..self }
     }
 
-    fn sgr(&self) -> String {
+    fn sgr(&self, palette: Palette) -> String {
         let mut codes = vec!["0".to_string()];
-        match self.fg {
-            _ if self.selected => codes.push("38;2;0;0;0;48;2;255;255;255".into()),
-            Color::Default => {}
-            Color::Ansi(n) => codes.push(format!("38;5;{n}")),
-            Color::Rgb(rgb) => codes.push(format!("38;2;{};{};{}", rgb >> 16, (rgb >> 8) & 0xff, rgb & 0xff)),
+        // With 16 colors or none a selection shows reversed.
+        let selection_reversed = self.selected && matches!(palette.theme, Theme::NoColor | Theme::Ansi);
+        let (fg, bg) = match self.selected {
+            _ if selection_reversed => (Color::Default, None),
+            true => (Color::Exact(0), Some(Color::Exact(0xffffff))),
+            false => (self.fg, self.bg.map(Color::Ansi)),
+        };
+        let bg = bg.and_then(|bg| color_code(bg, true, palette));
+        // 16 colors often put green text on a green background: on one, the terminal's own text color.
+        if bg.is_none() || palette.theme != Theme::Ansi {
+            codes.extend(color_code(fg, false, palette));
         }
-        if let (Some(bg), false) = (self.bg, self.selected) {
-            codes.push(format!("48;5;{bg}"));
-        }
+        codes.extend(bg);
         if self.bold {
             codes.push("1".into());
         }
@@ -65,7 +73,7 @@ impl Style {
         if self.strikethrough {
             codes.push("9".into());
         }
-        if self.reverse && !self.selected {
+        if (self.reverse && !self.selected) || selection_reversed {
             codes.push("7".into());
         }
         format!("\x1b[{}m", codes.join(";"))
@@ -330,39 +338,39 @@ pub fn overlay_center(line: &Line, overlay: Line, width: usize) -> Line {
 
 /// ANSI for `line`; http(s) URLs are underlined wherever they appear and carry an OSC 8 hyperlink, so the terminal
 /// opens them on Cmd+click where this computer cannot open a browser, as over ssh.
-fn to_ansi(line: &Line) -> String {
+fn to_ansi(line: &Line, palette: Palette) -> String {
     let mut out = String::new();
     for s in line {
         let text: String = s.text.chars().filter(|c| !c.is_control()).collect();
         if let Some(url) = &s.link {
-            push_link(&mut out, s.style, &text, url);
+            push_link(&mut out, s.style, &text, url, palette);
             continue;
         }
         let mut rest = text.as_str();
         while let Some((before, url, after)) = split_link(rest) {
-            push_styled(&mut out, s.style, before);
-            push_link(&mut out, s.style.underline(), url, url);
+            push_styled(&mut out, s.style, before, palette);
+            push_link(&mut out, s.style.underline(), url, url, palette);
             rest = after;
         }
-        push_styled(&mut out, s.style, rest);
+        push_styled(&mut out, s.style, rest, palette);
     }
     out.push_str("\x1b[0m");
     out
 }
 
-fn push_link(out: &mut String, style: Style, text: &str, url: &str) {
+fn push_link(out: &mut String, style: Style, text: &str, url: &str, palette: Palette) {
     // is_web_link rejects control characters, so the URL cannot end the sequence early.
     if text.is_empty() || !crate::api::oauth::is_web_link(url) {
-        return push_styled(out, style, text);
+        return push_styled(out, style, text, palette);
     }
     out.push_str(&format!("\x1b]8;;{url}\x1b\\"));
-    push_styled(out, style, text);
+    push_styled(out, style, text, palette);
     out.push_str("\x1b]8;;\x1b\\");
 }
 
-fn push_styled(out: &mut String, style: Style, text: &str) {
+fn push_styled(out: &mut String, style: Style, text: &str, palette: Palette) {
     if !text.is_empty() {
-        out.push_str(&style.sgr());
+        out.push_str(&style.sgr(palette));
         out.push_str(text);
     }
 }
@@ -427,8 +435,8 @@ impl Screen {
         self.previous.clear();
     }
 
-    pub fn draw(&mut self, out: &mut impl Write, rows: Vec<Line>, cursor: Option<(u16, u16)>) -> std::io::Result<()> {
-        let rows: Vec<String> = rows.iter().map(to_ansi).collect();
+    pub fn draw(&mut self, out: &mut impl Write, rows: Vec<Line>, cursor: Option<(u16, u16)>, palette: Palette) -> std::io::Result<()> {
+        let rows: Vec<String> = rows.iter().map(|row| to_ansi(row, palette)).collect();
         let mut buffer = String::from("\x1b[?2026h\x1b[?25l");
         // Full redraw (first frame, resize, Ctrl+L): rows below the frame may hold stale or reflowed text.
         if self.previous.is_empty() || rows.len() < self.previous.len() {
@@ -457,12 +465,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ansi_drops_the_text_color_over_a_background() {
+        let ansi = Palette { theme: Theme::Ansi, truecolor: true };
+        assert_eq!(Style::rgb(0x3fdc6a).on(22).sgr(ansi), "\x1b[0;42m");
+        assert_eq!(Style::rgb(0x3fdc6a).sgr(ansi), "\x1b[0;32m");
+    }
+
+    #[test]
     fn redraw_after_invalidate_clears_below_the_frame() {
         let mut screen = Screen::new();
-        screen.draw(&mut Vec::new(), vec![vec![span("a", PLAIN)]], None).unwrap();
+        screen.draw(&mut Vec::new(), vec![vec![span("a", PLAIN)]], None, Palette::default()).unwrap();
         screen.invalidate();
         let mut out = Vec::new();
-        screen.draw(&mut out, vec![vec![span("a", PLAIN)]], None).unwrap();
+        screen.draw(&mut out, vec![vec![span("a", PLAIN)]], None, Palette::default()).unwrap();
         let out = String::from_utf8(out).unwrap();
         let clear = out.find("\x1b[2;1H\x1b[J").unwrap();
         // CUP clamps on a full-height frame, so a clear after the rows would erase the last one.
@@ -495,19 +510,19 @@ mod tests {
     fn urls_are_underlined_without_trailing_punctuation() {
         assert_eq!(split_link("see https://x.dev/a_(b)). ok"), Some(("see ", "https://x.dev/a_(b)", "). ok")));
         assert_eq!(split_link("plain text"), None);
-        let ansi = to_ansi(&vec![span("go http://a.b, now", PLAIN)]);
+        let ansi = to_ansi(&vec![span("go http://a.b, now", PLAIN)], Palette::default());
         assert_eq!(ansi, "\x1b[0mgo \x1b]8;;http://a.b\x1b\\\x1b[0;4mhttp://a.b\x1b]8;;\x1b\\\x1b[0m, now\x1b[0m");
     }
 
     #[test]
     fn control_characters_never_reach_the_terminal() {
-        assert_eq!(to_ansi(&vec![span("a\x1b]52;c;eA==\x07b\r\u{9b}2Jc", PLAIN)]), "\x1b[0ma]52;c;eA==b2Jc\x1b[0m");
+        assert_eq!(to_ansi(&vec![span("a\x1b]52;c;eA==\x07b\r\u{9b}2Jc", PLAIN)], Palette::default()), "\x1b[0ma]52;c;eA==b2Jc\x1b[0m");
     }
 
     #[test]
     fn a_tab_is_measured_as_wide_as_it_is_drawn() {
         let line = vec![span("a\tb", PLAIN)];
-        assert_eq!((line_width(&line), to_ansi(&line).as_str()), (6, "\x1b[0ma    b\x1b[0m"));
+        assert_eq!((line_width(&line), to_ansi(&line, Palette::default()).as_str()), (6, "\x1b[0ma    b\x1b[0m"));
     }
 
     #[test]
@@ -523,7 +538,7 @@ mod tests {
     fn a_wrapped_url_is_underlined_and_opens_whole_on_every_row() {
         let rows = wrap(&[span("go https://a.dev/long", PLAIN)], 10, &vec![]);
         assert_eq!(text(&rows), ["go ", "https://a.", "dev/long"]);
-        assert!(to_ansi(&rows[2]).starts_with("\x1b]8;;https://a.dev/long\x1b\\\x1b[0;4mdev/long\x1b]8;;\x1b\\"));
+        assert!(to_ansi(&rows[2], Palette::default()).starts_with("\x1b]8;;https://a.dev/long\x1b\\\x1b[0;4mdev/long\x1b]8;;\x1b\\"));
         assert_eq!(link_at(&rows[2], 0).as_deref(), Some("https://a.dev/long"));
     }
 

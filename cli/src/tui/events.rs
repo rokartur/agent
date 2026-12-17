@@ -34,6 +34,11 @@ impl App {
             },
             Msg::TerminalFailed(error) => self.push(Item::Error(error)),
             Msg::Place(id, place) => self.replace_place(id, place),
+            Msg::Background(id, light) => {
+                if let Some(client) = self.clients.iter_mut().find(|client| client.id == id) {
+                    client.light = Some(light);
+                }
+            }
             Msg::Agent(event) => self.agent_event(event),
             Msg::Done(result) => self.done(result),
             Msg::Reload(command) => {

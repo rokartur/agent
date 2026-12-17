@@ -50,9 +50,10 @@ const BUTTONS: [(&str, MouseButton); 3] = [("left", MouseButton::Left), ("right"
 
 /// The first line a client sends: its terminal size, the variables that pick its notification sequences, and the
 /// environments it can move to with /env, named as its own settings name them.
-pub fn hello(size: (u16, u16), place: &Place) -> Value {
+/// `light`: whether the terminal's background is light, left out when it cannot tell.
+pub fn hello(size: (u16, u16), place: &Place, light: Option<bool>) -> Value {
     let env: serde_json::Map<String, Value> = super::notify::TERMINAL_VARS.iter().filter_map(|name| Some((name.to_string(), Value::String(std::env::var(name).ok()?)))).collect();
-    json!({"protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION"), "size": [size.0, size.1], "env": env, "environment": place.environment, "environments": place.environments, "saved": place.saved})
+    json!({"protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION"), "size": [size.0, size.1], "env": env, "environment": place.environment, "environments": place.environments, "saved": place.saved, "light": light})
 }
 
 /// The place a hello or a `{"place": ..}` answer carries; a client older than `saved` offers nothing to remove.

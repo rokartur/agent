@@ -18,6 +18,7 @@ mod list;
 mod login;
 mod markdown;
 mod notify;
+mod palette;
 mod panels;
 mod render;
 mod screens;
@@ -145,6 +146,8 @@ enum Msg {
     TerminalFailed(String),
     /// Where the client with this id sees the session after /env removed one of its saved environments.
     Place(u64, wire::Place),
+    /// The client with this id found its terminal's background light (true) or dark after it regained focus.
+    Background(u64, bool),
     Detached(u64),
     /// A window attached for events, with the server pid and seq it saw last when it reconnects.
     Watching(server::Watcher, Option<(u64, u64)>),
@@ -806,6 +809,7 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
 impl App {
     fn new(agent: &Agent, setup: Setup, commands: Sender<Command>, events: Sender<Msg>) -> App {
         let Setup { home, settings, startup_errors, plugin_updates, missing_cwd, placed, .. } = setup;
+        diff::set_syntax_theme(&settings.syntax_theme);
         let mut recent_prompts: Vec<String> = history::load(&home.join(".agents")).into_iter().map(|entry| entry.prompt).collect();
         recent_prompts.drain(..recent_prompts.len().saturating_sub(100));
         let slash_commands: Vec<(String, String)> = BUILTIN_COMMANDS.iter().map(|(name, _, description)| (name.to_string(), description.to_string())).collect();
@@ -999,6 +1003,12 @@ impl App {
             self.system("settings", "Model and thinking changes apply from the next turn.");
         }
         self.expanded = self.settings.expand_tools;
+        if self.settings.syntax_theme != old.syntax_theme {
+            diff::set_syntax_theme(&self.settings.syntax_theme);
+            for entry in &mut self.entries {
+                entry.cache = None;
+            }
+        }
         *self.permission_mode.lock().unwrap() = self.settings.permission_mode;
         self.client.configure(&self.settings);
         // Startup already refreshed the rules; a new level downloads only its missing file, behind the UI: offline that takes 10 s per file.

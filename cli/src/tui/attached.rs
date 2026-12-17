@@ -156,7 +156,7 @@ impl App {
             }
         }
         for client in &mut self.clients {
-            client.draw(rows.clone(), cursor);
+            client.draw(rows.clone(), cursor, &self.settings.theme);
         }
     }
 

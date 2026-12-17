@@ -70,7 +70,7 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
     let size = terminal::size().map_err(|e| format!("Cannot read the terminal size: {e}"))?;
     // The key reader and the answers to the server's requests both write lines.
     let sender = Arc::new(Mutex::new(sender));
-    writeln!(sender.lock().unwrap(), "{}", wire::hello(size, place)).map_err(|e| format!("Cannot reach the session: {e}"))?;
+    writeln!(sender.lock().unwrap(), "{}", wire::hello(size, place, light_background())).map_err(|e| format!("Cannot reach the session: {e}"))?;
     // Stops with the session, so after /env or a reconnect the next reader is the only one taking keys from the terminal.
     let stop = Arc::new(AtomicBool::new(false));
     let keys = std::thread::spawn({
@@ -81,7 +81,12 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
                     continue;
                 }
                 let Ok(burst) = read_burst() else { return };
-                let lines: String = typed_paste(burst).iter().filter_map(input_message).map(|message| format!("{message}\n")).collect();
+                // The system may have switched to light or dark while another window had focus.
+                let refocused = burst.contains(&event::Event::FocusGained);
+                let mut lines: String = typed_paste(burst).iter().filter_map(input_message).map(|message| format!("{message}\n")).collect();
+                if refocused && let Some(light) = light_background() {
+                    lines.push_str(&format!("{}\n", json!({"light": light})));
+                }
                 if sender.lock().unwrap().write_all(lines.as_bytes()).is_err() {
                     return;
                 }
@@ -102,6 +107,21 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
     stop.store(true, Ordering::Relaxed);
     let _ = keys.join();
     ending
+}
+
+/// Whether the terminal's background is light: its answer to OSC 11, else COLORFGBG; None when neither tells.
+/// Runs only between reads of the key reader, so the answer does not reach crossterm as keys.
+fn light_background() -> Option<bool> {
+    match terminal_colorsaurus::theme_mode(terminal_colorsaurus::QueryOptions::default()) {
+        Ok(mode) => Some(mode == terminal_colorsaurus::ThemeMode::Light),
+        Err(_) => colorfgbg_light(&std::env::var("COLORFGBG").ok()?),
+    }
+}
+
+/// rxvt's "fg;bg" or "fg;default;bg": background 7 and 9 to 15 are light.
+fn colorfgbg_light(value: &str) -> Option<bool> {
+    let background: u8 = value.rsplit(';').next()?.parse().ok()?;
+    Some(matches!(background, 7 | 9..=15))
 }
 
 /// The next event and, while the last one is a typed character, the events already queued behind it, through the
@@ -314,6 +334,14 @@ fn open_in_browser(url: &str, over_ssh: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colorfgbg_names_a_light_or_dark_background() {
+        assert_eq!(colorfgbg_light("0;15"), Some(true));
+        assert_eq!(colorfgbg_light("15;default;0"), Some(false));
+        assert_eq!(colorfgbg_light("15;8"), Some(false));
+        assert_eq!(colorfgbg_light("default;default"), None);
+    }
 
     #[test]
     fn frames_go_to_the_terminal_until_exit() {

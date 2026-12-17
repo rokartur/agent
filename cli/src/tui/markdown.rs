@@ -1,5 +1,12 @@
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd, TextMergeStream};
 
+use std::cell::RefCell;
+
+use syntect::easy::HighlightLines;
+use syntect::highlighting::HighlightState;
+use syntect::parsing::ParseState;
+
+use super::diff::{HIGHLIGHTED_LINES, SYNTAXES, highlighted, syntax_theme};
 use super::render::{Line, MUTED, PLAIN, Span, Style, line_width, span, wrap};
 
 const BULLET: Style = Style::fg(245);
@@ -192,14 +199,66 @@ fn code_block(language: &str, source: &str, width: usize, indent: &Line) -> Vec<
         }
     }
     let mut out = vec![code_rule(indent, width, language)];
-    for line in source.trim_end_matches('\n').lines() {
-        out.extend(wrap(&[span(line.replace('\t', "    "), CODE)], width, indent));
+    for line in code_lines(language, source.trim_end_matches('\n')) {
+        out.extend(wrap(&line, width, indent));
     }
     out.push(code_rule(indent, width, ""));
     if let Some(problem) = problem {
         out.extend(wrap(&[span(format!("ui block: {problem}"), super::WARN)], width, indent));
     }
     out
+}
+
+/// A highlighted block: its language and syntax theme, its source up to the last newline, those lines drawn, and the
+/// highlighter's state after them.
+struct Highlighted {
+    language: String,
+    theme: &'static str,
+    complete: String,
+    lines: Vec<Line>,
+    state: (HighlightState, ParseState),
+}
+
+// Every frame of a stream renders the whole reply again: closed blocks come from here, the open one highlights
+// only its new lines (a 500-line Rust block takes 28 ms to highlight from scratch).
+thread_local! {
+    static HIGHLIGHTED: RefCell<Vec<Highlighted>> = const { RefCell::new(Vec::new()) };
+}
+const REMEMBERED_BLOCKS: usize = 64;
+
+/// A block's lines, highlighted when `language` names a syntax (`rust`, `ts`, `sh`) and the block is short enough.
+fn code_lines(language: &str, source: &str) -> Vec<Line> {
+    let tabs = |line: &str| line.replace('\t', "    ");
+    let syntax = SYNTAXES.find_syntax_by_token(language).filter(|_| source.lines().count() <= HIGHLIGHTED_LINES);
+    let Some(syntax) = syntax else { return source.lines().map(|line| vec![span(tabs(line), CODE)]).collect() };
+    let (complete, open) = source.split_at(source.rfind('\n').map_or(0, |newline| newline + 1));
+    let theme = syntax_theme();
+    HIGHLIGHTED.with_borrow_mut(|blocks| {
+        let known = blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, block)| block.language == language && block.theme == theme.name && complete.starts_with(&block.complete))
+            .max_by_key(|(_, block)| block.complete.len())
+            .map(|(index, _)| index);
+        let mut block = match known {
+            Some(index) => blocks.remove(index),
+            None => Highlighted { language: language.into(), theme: theme.name, complete: String::new(), lines: Vec::new(), state: HighlightLines::new(syntax, theme.theme).state() },
+        };
+        let mut highlighter = HighlightLines::from_state(theme.theme, block.state.0, block.state.1);
+        for line in complete[block.complete.len()..].lines() {
+            block.lines.push(highlighted(&mut highlighter, &tabs(line), theme.exact));
+        }
+        block.state = highlighter.state();
+        block.complete = complete.to_string();
+        let mut lines = block.lines.clone();
+        let mut highlighter = HighlightLines::from_state(theme.theme, block.state.0.clone(), block.state.1.clone());
+        lines.extend(open.lines().map(|line| highlighted(&mut highlighter, &tabs(line), theme.exact)));
+        blocks.push(block);
+        if blocks.len() > REMEMBERED_BLOCKS {
+            blocks.remove(0);
+        }
+        lines
+    })
 }
 
 /// A rule across the code block, with the fence's language on the opening one: `── rust ─────`.
@@ -296,6 +355,27 @@ mod tests {
     #[test]
     fn a_fenced_code_block_names_its_language_on_the_opening_rule() {
         assert_eq!(text(&render("```rust ignore\nfn a() {}\n```", 14)), [" ── rust ─────", " fn a() {}", " ─────────────"]);
+    }
+
+    #[test]
+    fn a_fenced_block_is_highlighted_by_its_language_and_keeps_its_text() {
+        let lines = render("```ts\r\nconst a = 1;\r\n\tlet b;\r\n```", 30);
+        assert_eq!(text(&lines), [" ── ts ───────────────────────", " const a = 1;", "     let b;", " ─────────────────────────────"]);
+        let keyword = lines[1].iter().find(|piece| piece.text == "const").expect("`const` is its own piece");
+        assert_ne!(keyword.style.fg, CODE.fg);
+        let plain = render("```nolang\nconst a = 1;\n```", 30);
+        assert!(plain[1].iter().skip(1).all(|piece| piece.style == CODE));
+    }
+
+    #[test]
+    fn a_block_streamed_in_highlights_as_it_would_whole() {
+        let reply = "```rust\nlet a = \"one\ntwo\";\n/* x\n*/ fn b() {}\n```";
+        for end in 1..reply.len() {
+            render(&reply[..end], 40);
+        }
+        let streamed = render(reply, 40);
+        let whole = std::thread::spawn(move || render(reply, 40)).join().unwrap();
+        assert_eq!(format!("{streamed:?}"), format!("{whole:?}"));
     }
 
     #[test]

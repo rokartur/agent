@@ -47,6 +47,10 @@ Usage shows subscription limits when available and each model’s share of local
 
 In Stats press Down, then Left or Right to switch between Overview and Models. Press `r` to cycle all time, seven days and 30 days. The calendar shows the past year. The daily chart covers up to 366 days and the six busiest models. Page Up and Page Down scroll long panels. Ctrl+S copies the report.
 
+
+## Theme
+
+Open `/theme` to pick the TUI's colors. `auto` asks each attached terminal for its background when it attaches and again when it regains focus, falling back to `COLORFGBG`, then dark. `light` and `dark` force one, `dark-daltonized` and `light-daltonized` show added and removed lines, ok and error as blue and orange instead of green and red, and `ansi` uses only the 16 colors of the Linux console and conhost. A set `NO_COLOR` turns colors off. Syntax theme picks the colors of code blocks and diffs: `auto` adapts OneHalfDark to the theme, a named one shows as its author made it.
 ## Reasoning effort
 
 Open `/effort` or `/thinking` to see the current level and the model's default when available. Move with the arrow keys or `h j k l`, or press a row number. Enter saves the level in `~/.agents/settings.json`, except for `max` selected on the slider, which lasts for this session only. Press `s` to use it only until `/clear` or exit. Esc and Ctrl+C cancel. Press Tab in the slider to toggle Ultracode, then confirm with Enter or `s`. This asks the agent to run a dynamic workflow for each new ordinary prompt until you turn it off, clear the session or exit. Workflows can launch multiple subagents and use more tokens.
