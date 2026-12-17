@@ -53,6 +53,9 @@ impl App {
 
         let level = self.efforts().current;
         let mut model = vec![span(self.model().as_ref().map_or(LOADING_MODELS.into(), models::short_label), MUTED), span(" ", PLAIN), span(level, thinking_style(level))];
+        if self.ultracode {
+            model.push(span(" Ultracode", Style::rgb(0x54aaff).bold()));
+        }
         // Fast tiers bill up to 6x, so the corner names the one in use.
         if self.settings.speed != "standard" {
             model.push(span(format!(" {}", self.settings.speed), WARN));

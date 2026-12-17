@@ -266,7 +266,7 @@ fn the_scheduled_pill_lists_jobs_and_x_cancels_one() {
     assert!(matches!(app.panel, Some(Panel::Tasks { tab: TaskTab::Scheduled, index: 0 })));
     let Some(Panel::Tasks { tab, index }) = app.panel else { unreachable!() };
     let rows: Vec<String> = tasks_panel(&[], &[], &[], app.crons.lock().unwrap().jobs(), &[], tab, index, 80).iter().map(text).collect();
-    assert!(rows[4].starts_with("❯ ■ cr-1   in 59"), "{}", rows[4]);
+    assert!(rows[4].starts_with("→ ■ cr-1   in 59"), "{}", rows[4]);
     assert!(rows[4].ends_with("s · check CI"), "{}", rows[4]);
     assert_eq!(rows.last().unwrap(), "↑/↓ to select · Tab to switch · x to cancel · Esc to close");
     app.key(KeyEvent::from(KeyCode::Char('x')));
@@ -318,7 +318,7 @@ fn settings_hide_the_editor_and_the_footer() {
     std::fs::remove_dir_all(&home).ok();
     let screen = |app: &mut App| app.frame(80, 40).0.iter().map(text).collect::<Vec<_>>().join("\n");
     assert!(screen(&mut app).contains("Ask, /command, @file"));
-    app.panel = Some(Panel::Settings { row: Setting::Model, query: Editor::new() });
+    app.panel = Some(Panel::Settings { row: Setting::Model, query: None });
     let shown = screen(&mut app);
     assert!(shown.contains("Settings") && !shown.contains("Ask, /command, @file"), "{shown}");
     assert!(shown.ends_with("esc close"), "{shown}");
@@ -870,4 +870,33 @@ fn turning_a_profile_on_or_off_and_slash_reload_skills_read_skills_from_disk_aga
     app.submit("/reload-skills".into(), false);
     std::fs::remove_dir_all(&home).ok();
     assert!(loaded(&app, "later"));
+}
+
+#[test]
+fn login_and_nested_editors_own_the_cursor_and_leave_the_draft_intact() {
+    let home = std::env::temp_dir().join(format!("agent-579-panel-input-{}", std::process::id()));
+    let mut app = test_app(&home);
+    app.settings.code_mode = true;
+    app.submit("/login".into(), false);
+    let (rows, cursor) = app.frame(80, 24);
+    let screen = rows.iter().map(text).collect::<Vec<_>>().join("\n");
+    assert!(screen.contains("Login:") && !screen.contains("Ask, /command") && !screen.contains("? shortcuts"), "{screen}");
+    assert_eq!(cursor, None);
+    assert_eq!(app.layout.input_rows, 0);
+    app.key(KeyCode::Esc.into());
+    app.editor.set("unfinished draft");
+    app.selecting_input = true;
+    app.panel = Some(Panel::Headroom { row: Setting::HeadroomUrl, input: Editor::from_text("https://example.org") });
+    let (rows, cursor) = app.frame(80, 24);
+    let (x, y) = cursor.unwrap();
+    assert_eq!(text(&rows[y as usize]), "> https://example.org");
+    assert_eq!(x as usize, line_width(&rows[y as usize]));
+    assert!(!app.selecting_input && app.layout.input_rows == 0);
+    assert!(!rows.iter().any(|line| text(line).contains("unfinished draft") || text(line).starts_with("code")));
+    app.key(KeyCode::Esc.into());
+    app.key(KeyCode::Esc.into());
+    let (rows, cursor) = app.frame(80, 24);
+    assert!(text(&rows[cursor.unwrap().1 as usize]).contains("unfinished draft"));
+    assert_eq!(app.editor.text(), "unfinished draft");
+    std::fs::remove_dir_all(home).unwrap();
 }

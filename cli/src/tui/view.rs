@@ -58,12 +58,12 @@ impl Layout {
 
 impl App {
     /// The session: transcript, then status, open panel or slash menu, editor and footer pinned to the last rows.
-    pub(super) fn frame(&mut self, width: usize, height: usize) -> (Vec<Line>, (u16, u16)) {
+    pub(super) fn frame(&mut self, width: usize, height: usize) -> (Vec<Line>, Option<(u16, u16)>) {
         if matches!(self.panel, Some(Panel::Diff { .. })) {
-            return (self.diff_view(width, height), (0, height.saturating_sub(1) as u16));
+            return (self.diff_view(width, height), None);
         }
         if matches!(self.panel, Some(Panel::Terminal { .. })) {
-            return (self.terminal_view(width, height), (0, height.saturating_sub(1) as u16));
+            return (self.terminal_view(width, height), None);
         }
         let mut bottom: Vec<Line> = Vec::new();
         let steering: Vec<String> = self.steering.lock().unwrap().iter().map(|(text, _)| text.clone()).collect();
@@ -107,15 +107,20 @@ impl App {
         if pills == 0 && workflows.is_empty() && matches!(self.panel, Some(Panel::Agents { .. })) {
             self.panel = None;
         }
+        // Agents moves focus among the background rows below the composer. Every other
+        // panel owns the bottom of the screen and supplies its own cursor, if any.
+        let show_composer = matches!(self.panel, None | Some(Panel::Agents { .. }));
         let mut panel_cursor = None;
         let mut panel_view = (0, Vec::new());
         match &self.panel {
             Some(panel) => {
-                let mut lines = self.render_panel(panel, width);
+                if matches!(panel, Panel::Settings { .. } | Panel::SettingsInfo(_)) {
+                    bottom.clear();
+                }
+                let mut lines = self.render_panel(panel, width, height);
                 panel_cursor = take_cursor(&mut lines).map(|(x, y)| (x, bottom.len() + y));
                 panel_view = (bottom.len(), lines.clone());
                 bottom.extend(lines);
-                bottom.push(Vec::new());
             }
             None => {
                 let menu = self.menu(width);
@@ -133,7 +138,7 @@ impl App {
         // shortcut: about 4 chars per token for the request still streaming; tool inputs are not counted until its usage arrives.
         self.shown_output = count_toward(self.shown_output, self.prompt_usage.output + self.streamed_chars as u64 / 4);
         // "turn" draws this status in the transcript, as the row the turn folds to.
-        let live = if self.settings.group_tools == "turn" { None } else { self.live_status(working_label(self.entries.last().map(|e| &e.item))) };
+        let live = if !show_composer || self.settings.group_tools == "turn" { None } else { self.live_status(working_label(self.entries.last().map(|e| &e.item))) };
         if let Some((mut status, stats)) = live {
             if bottom.last().is_some_and(|line| !line.is_empty()) {
                 bottom.push(Vec::new());
@@ -146,43 +151,40 @@ impl App {
             // The selection counts wrapped rows, which a new width renumbers; input_line would index past them.
             self.input_selection = Selection::default();
         }
-        let (mut editor_rows, (cursor_x, cursor_row)) = self.editor.render(width);
-        let hint = if self.editor.text().is_empty() {
-            editor_rows[0].push(span("Ask, /command, @file", DIM));
-            vec![span("?", MUTED), span(" shortcuts", DIM)]
-        } else {
-            Vec::new()
-        };
         let box_top = bottom.len();
-        let shown = editor_rows.len().min(EDITOR_ROWS);
-        let editor_first = self.layout.editor_first.clamp((cursor_row + 1).saturating_sub(shown), cursor_row).min(editor_rows.len() - shown);
-        let below = editor_rows.len() - editor_first - shown;
-        editor_rows.truncate(editor_first + shown);
-        editor_rows.drain(..editor_first);
-        for (row, line) in editor_rows.iter_mut().enumerate() {
-            if let Some((from, to)) = self.input_selection.columns(below + shown - 1 - row) {
-                *line = select(line, from, to);
+        let (input_rows, editor_first, below, cursor) = if show_composer {
+            let (mut editor_rows, (cursor_x, cursor_row)) = self.editor.render(width);
+            let hint = if self.editor.text().is_empty() {
+                editor_rows[0].push(span("Ask, /command, @file", DIM));
+                vec![span("?", MUTED), span(" shortcuts", DIM)]
+            } else {
+                Vec::new()
+            };
+            let shown = editor_rows.len().min(EDITOR_ROWS);
+            let editor_first = self.layout.editor_first.clamp((cursor_row + 1).saturating_sub(shown), cursor_row).min(editor_rows.len() - shown);
+            let below = editor_rows.len() - editor_first - shown;
+            editor_rows.truncate(editor_first + shown);
+            editor_rows.drain(..editor_first);
+            for (row, line) in editor_rows.iter_mut().enumerate() {
+                if let Some((from, to)) = self.input_selection.columns(below + shown - 1 - row) {
+                    *line = select(line, from, to);
+                }
             }
-        }
-        bottom.extend(prompt_box(editor_rows, self.modes(), hint, width));
-        let cursor = panel_cursor.unwrap_or((cursor_x, box_top + cursor_row - editor_first));
-        let focus = match self.panel {
-            Some(Panel::Agents { row }) => Some(row.min(pills + workflows.len())),
-            _ => None,
-        };
-        let pill_focus = focus.filter(|row| (1..=pills).contains(row)).map(|row| row - 1);
-        bottom.extend(background_rows(shells, agents, sessions, scheduled, self.viewed.as_ref().map(|view| view.run.label.as_str()), pill_focus, width));
-        let workflow_focus = focus.and_then(|row| row.checked_sub(1 + pills));
-        bottom.extend(workflow_rows(&workflows, workflow_focus, width));
-        // Settings take the bottom alone: no editor, footer or background rows under them.
-        let input_rows = if matches!(self.panel, Some(Panel::Settings { .. })) {
-            bottom.truncate(box_top);
-            while bottom.last().is_some_and(Vec::is_empty) {
-                bottom.pop();
-            }
-            0
+            bottom.extend(prompt_box(editor_rows, self.modes(), hint, width));
+            let cursor = Some((cursor_x, box_top + cursor_row - editor_first));
+            let focus = match self.panel {
+                Some(Panel::Agents { row }) => Some(row.min(pills + workflows.len())),
+                _ => None,
+            };
+            let pill_focus = focus.filter(|row| (1..=pills).contains(row)).map(|row| row - 1);
+            bottom.extend(background_rows(shells, agents, sessions, scheduled, self.viewed.as_ref().map(|view| view.run.label.as_str()), pill_focus, width));
+            let workflow_focus = focus.and_then(|row| row.checked_sub(1 + pills));
+            bottom.extend(workflow_rows(&workflows, workflow_focus, width));
+            (shown, editor_first, below, cursor)
         } else {
-            shown
+            self.selecting_input = false;
+            self.input_selection = Selection::default();
+            (0, self.layout.editor_first, 0, panel_cursor)
         };
 
         let room = height.saturating_sub(bottom.len());
@@ -222,7 +224,10 @@ impl App {
         // Padded first so a short transcript still puts the pill row right above the editor.
         rows.resize(room, Vec::new());
         // shortcut: clicks and selection under the corner hit the transcript text it covers.
-        let corner = framed(self.corner(), content_width.saturating_sub(1));
+        let mut corner = framed(self.corner(), content_width.saturating_sub(1));
+        if room < corner.len() && matches!(self.panel, Some(Panel::Settings { .. } | Panel::SettingsInfo(_))) {
+            corner.clear();
+        }
         for (row, line) in rows.iter_mut().zip(&corner) {
             *row = overlay_right(row, [vec![span(" ", PLAIN)], line.clone()].concat(), content_width);
         }
@@ -263,11 +268,11 @@ impl App {
             panel_lines,
             jump_row,
         };
-        let cursor_y = rows.len() + cursor.1;
+        let cursor = cursor.map(|(x, y)| (x as u16, (rows.len() + y).min(height.saturating_sub(1)) as u16));
         rows.extend(bottom);
         rows.truncate(height);
         let rows = rows.iter().map(|row| truncate(row, width)).collect();
-        (rows, (cursor.0 as u16, cursor_y.min(height.saturating_sub(1)) as u16))
+        (rows, cursor)
     }
 
     /// The last `needed` transcript lines (or all of them if there are fewer), the transcript's total line count,
@@ -708,7 +713,7 @@ pub(super) fn tasks_panel(
     let shown = PANEL_ROWS + 3;
     let first = (selected + 1).saturating_sub(shown);
     for (index, row) in rows.iter().enumerate().skip(first).take(shown) {
-        let marker = if index == selected { span("❯ ", SYSTEM) } else { span("  ", PLAIN) };
+        let marker = if index == selected { span("→ ", OK) } else { span("  ", PLAIN) };
         let mut line = vec![marker];
         line.extend(row.iter().cloned());
         lines.push(truncate(&line, columns));
@@ -898,7 +903,7 @@ fn working_mark(animation: &str, tick: usize, head: isize) -> Vec<Span> {
 }
 
 /// A light color at `degrees` around the hue wheel, for the rainbow animation.
-fn pastel(degrees: usize) -> u32 {
+pub(super) fn pastel(degrees: usize) -> u32 {
     let sector = (degrees % 360) as f32 / 60.0;
     let rising = 1.0 - (sector % 2.0 - 1.0).abs();
     let (r, g, b) = match sector as u32 {

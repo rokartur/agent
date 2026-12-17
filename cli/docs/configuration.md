@@ -37,9 +37,21 @@ On Unix, Bash and `!` commands use the exported environment from a login shell a
 
 Set `"shell_snapshot": false` in `~/.agents/settings.json` to skip login shell startup.
 
+## Settings panel
+
+Open `/settings` or `/config` to see the current values in Config. Move with Up and Down, Page Up and Page Down, Home or End. Space toggles a switch. Enter changes a value or opens its editor. Left and Right cycle choices. Changes apply immediately.
+
+Press `/` or start typing to search. Enter changes the highlighted result. Esc clears the search and returns to the list. Press Esc again to close settings. Tab and Shift+Tab switch between Status, Config, Usage, Stats and Profiles.
+
+Usage shows subscription limits when available and each model’s share of local tokens. Press `d` for 24 hours or `w` for seven days. Stats counts sessions with recorded usage. The session span measures time between the first and last recorded requests in the selected period, including idle time.
+
+In Stats press Down, then Left or Right to switch between Overview and Models. Press `r` to cycle all time, seven days and 30 days. The calendar shows the past year. The daily chart covers up to 366 days and the six busiest models. Page Up and Page Down scroll long panels. Ctrl+S copies the report.
+
 ## Reasoning effort
 
-Open `/effort` or `/thinking` to see the current level and the model's default when available. Move with the arrow keys or `h j k l`, or press a row number. Enter saves the level in `~/.agents/settings.json`. Press `s` to use it only until `/clear` or exit. Esc and Ctrl+C cancel. In `/model`, use Left and Right to adjust the highlighted model's effort before pressing Enter.
+Open `/effort` or `/thinking` to see the current level and the model's default when available. Move with the arrow keys or `h j k l`, or press a row number. Enter saves the level in `~/.agents/settings.json`, except for `max` selected on the slider, which lasts for this session only. Press `s` to use it only until `/clear` or exit. Esc and Ctrl+C cancel. Press Tab in the slider to toggle Ultracode, then confirm with Enter or `s`. This asks the agent to run a dynamic workflow for each new ordinary prompt until you turn it off, clear the session or exit. Workflows can launch multiple subagents and use more tokens.
+
+In `/model`, use Left and Right to adjust the highlighted model's effort before pressing Enter.
 
 `/effort high` sets a level directly. Tab completion lists the model's supported levels. When the model supplies no list, the choices are `off`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`. Switching models uses the closest supported level at or below your choice, or the lowest available level. Shift+Tab cycles through the available levels.
 

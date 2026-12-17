@@ -5,9 +5,13 @@ impl App {
         self.skills.iter().filter(|skill| self.settings.skill_enabled(skill))
     }
 
+    pub(super) fn profile_skill_count(&self, profile: &str) -> usize {
+        self.skills.iter().filter(|skill| self.settings.profile_holds(profile, skill)).count()
+    }
+
     /// "1 skill" or "N skills" the profile holds among the loaded ones.
     pub(super) fn profile_skills(&self, profile: &str) -> String {
-        let count = self.skills.iter().filter(|skill| self.settings.profile_holds(profile, skill)).count();
+        let count = self.profile_skill_count(profile);
         if count == 1 { "1 skill".into() } else { format!("{count} skills") }
     }
 
