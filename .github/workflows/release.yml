@@ -8,6 +8,18 @@ permissions:
   contents: read
 
 jobs:
+  # A release commit with the trailer "CLI-only: true" leaves desktop versions and packages untouched.
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      cli_only: ${{ steps.scope.outputs.cli_only }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: scope
+        run: |
+          scope=$(git log -1 --format='%(trailers:key=CLI-only,valueonly)')
+          if [[ "$scope" == true ]]; then echo "cli_only=true" >> "$GITHUB_OUTPUT"; fi
+
   build:
     strategy:
       matrix:
@@ -68,7 +80,8 @@ jobs:
   # Agent.app, signed with the Developer ID and notarized, attached to the release publish made; the app's update check
   # takes Agent.zip from the latest release. Without the signing secrets it attaches nothing and stays green.
   app:
-    needs: publish
+    needs: [publish, scope]
+    if: needs.scope.outputs.cli_only != 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     permissions:
@@ -145,7 +158,8 @@ jobs:
   # The Windows app: ade.exe in an Agent folder with the Ed25519 signature update.rs checks (scripts/package-windows.sh).
   # Without the key it attaches nothing and stays green, as the macOS job does.
   windows-app:
-    needs: publish
+    needs: [publish, scope]
+    if: needs.scope.outputs.cli_only != 'true'
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -212,6 +226,8 @@ jobs:
   # The Tauri app (ADR 0008) for the three OSes, packaged and signed by tauri.yml. Until the cutover (#517) it ships
   # beside the gpui app, as ADE-* assets the gpui app's update check does not read.
   tauri:
+    needs: scope
+    if: needs.scope.outputs.cli_only != 'true'
     uses: ./.github/workflows/tauri.yml
     with:
       release: true
