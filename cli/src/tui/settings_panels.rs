@@ -1,6 +1,6 @@
 use super::*;
 
-/// One row of the settings panel. Declaration order is the search tie-break order.
+/// One row of the settings panel.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Setting {
     Model,
@@ -106,38 +106,61 @@ impl Setting {
     }
 }
 
-/// The settings panel's tabs with their rows, in the order it lists them.
-pub(super) const SETTING_SECTIONS: [(&str, &[Setting]); 6] = {
+const SETTINGS_TABS: [&str; 5] = ["Status", "Config", "Usage", "Stats", "Profiles"];
+pub(super) const CONFIG_TAB: usize = 1;
+const PROFILES_TAB: usize = 4;
+pub(super) const CONFIG_ROWS: &[Setting] = {
     use Setting::*;
-    [
-        ("Model", &[Model, Thinking, Speed, ContextWindow, PermissionMode, SubagentEffort, SubagentModel, MaxSubagents, MaxSessions, ReviewerModel, SmallModel]),
-        ("Context", &[AutoCompact, PrecomputeCompaction, CompactionReserve, KeepRecent, Condense, CacheTtl, MessageThreads]),
-        ("Accounts", &[SwitchAt, WhenAllOverLimit, FallbackModel, ProviderOrder]),
-        ("Modes", &[OutputStyle, Ponytail, Caveman, Rtk, CodeMode, HeadroomProxy, HeadroomUrl, HeadroomToken, ConflictPriority]),
-        (
-            "Interface",
-            &[
-                ExpandTools,
-                ExpandThinking,
-                GroupTools,
-                FooterCost,
-                FooterAccount,
-                Notifications,
-                ProgressBar,
-                ScrollLines,
-                MenuRows,
-                CopyOnSelect,
-                UpdateChannel,
-                PruneSessions,
-                MidTurn,
-                WorkingAnimation,
-            ],
-        ),
-        ("Voice", &[VoiceModel, VoiceLanguage]),
+    &[
+        AutoCompact,
+        ContextWindow,
+        PrecomputeCompaction,
+        CompactionReserve,
+        KeepRecent,
+        Condense,
+        CacheTtl,
+        MessageThreads,
+        Model,
+        Thinking,
+        Speed,
+        PermissionMode,
+        SubagentEffort,
+        SubagentModel,
+        MaxSubagents,
+        MaxSessions,
+        ReviewerModel,
+        SmallModel,
+        SwitchAt,
+        WhenAllOverLimit,
+        FallbackModel,
+        ProviderOrder,
+        OutputStyle,
+        Ponytail,
+        Caveman,
+        Rtk,
+        CodeMode,
+        HeadroomProxy,
+        HeadroomUrl,
+        HeadroomToken,
+        ConflictPriority,
+        ExpandTools,
+        ExpandThinking,
+        GroupTools,
+        FooterCost,
+        FooterAccount,
+        Notifications,
+        ProgressBar,
+        ScrollLines,
+        MenuRows,
+        CopyOnSelect,
+        UpdateChannel,
+        PruneSessions,
+        MidTurn,
+        WorkingAnimation,
+        VoiceModel,
+        VoiceLanguage,
     ]
 };
-/// The settings tab after `SETTING_SECTIONS`, drawn by `Panel::Profiles`.
-pub(super) const PROFILES_TAB: usize = SETTING_SECTIONS.len();
 pub(super) const PROVIDER_LISTS: [&[&str]; 2] = [&models::PROVIDERS, &crate::tools::web::SEARCH_PROVIDERS];
 pub(super) const CONTEXT_WINDOWS: [Option<u64>; 5] = [None, Some(200_000), Some(272_000), Some(400_000), Some(1_000_000)];
 pub(super) const RESERVE_TOKENS: [u64; 5] = [16_384, 32_768, 65_536, 100_000, 150_000];
@@ -149,28 +172,69 @@ pub(super) const MAX_SUBAGENTS: [Option<usize>; 5] = [None, Some(8), Some(16), S
 pub(super) const MAX_SESSIONS: [Option<usize>; 5] = [None, Some(2), Some(4), Some(8), Some(16)];
 
 impl App {
+    pub(super) fn open_settings_tab(&mut self, tab: usize) {
+        if matches!(tab, 2 | 3)
+            && let Some(Panel::SettingsInfo(info)) = &mut self.panel
+            && matches!(info.tab, 2 | 3)
+        {
+            *info = settings_info::Info { tab, totals: info.totals.take(), ..Default::default() };
+            if tab == 2 {
+                self.refresh_usage_in_background();
+            }
+            return;
+        }
+        self.panel = Some(match tab {
+            CONFIG_TAB => Panel::Settings { row: CONFIG_ROWS[0], query: None },
+            PROFILES_TAB => Panel::Profiles { index: 0, naming: None, confirm: false },
+            _ => Panel::SettingsInfo(settings_info::Info { tab, ..Default::default() }),
+        });
+        match tab {
+            2 => {
+                self.refresh_usage_in_background();
+                self.read_usage_totals_in_background();
+            }
+            3 => self.read_usage_totals_in_background(),
+            _ => {}
+        }
+    }
+
+    pub(super) fn settings_tab_key(&mut self, tab: usize, code: KeyCode) {
+        let n = SETTINGS_TABS.len();
+        match code {
+            KeyCode::Tab | KeyCode::Right => self.open_settings_tab((tab + 1) % n),
+            KeyCode::BackTab | KeyCode::Left => self.open_settings_tab((tab + n - 1) % n),
+            _ => {}
+        }
+    }
+
     pub(super) fn settings_key(&mut self, key: KeyEvent) {
         let Some(Panel::Settings { row, query }) = self.panel.as_mut() else { return };
-        let code = key.code;
-        let rows = matching_settings(*row, &query.text());
-        let index = rows.iter().position(|r| r == row);
-        match code {
-            KeyCode::Tab | KeyCode::BackTab => {
-                let count = PROFILES_TAB + 1;
-                let section = setting_section(*row);
-                let next = if code == KeyCode::Tab { (section + 1) % count } else { (section + count - 1) % count };
-                self.panel = Some(settings_tab(next));
+        let rows = matching_settings(&query.as_ref().map_or_else(String::new, Editor::text));
+        let index = rows.iter().position(|v| v == row);
+        match key.code {
+            KeyCode::Esc if query.is_some() => *query = None,
+            KeyCode::Esc => self.panel = None,
+            KeyCode::Tab | KeyCode::BackTab => self.settings_tab_key(CONFIG_TAB, key.code),
+            KeyCode::Char('/') if query.is_none() => *query = Some(Editor::new()),
+            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown if !rows.is_empty() => {
+                let step = if matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) { self.size.1.saturating_sub(11).max(1) } else { 1 };
+                let i = index.unwrap_or(0);
+                *row = rows[if matches!(key.code, KeyCode::Up | KeyCode::PageUp) { i.saturating_sub(step) } else { (i + step).min(rows.len() - 1) }];
             }
+            KeyCode::Home if query.is_none() => *row = CONFIG_ROWS[0],
+            KeyCode::End if query.is_none() => *row = *CONFIG_ROWS.last().unwrap(),
             KeyCode::Enter if *row == Setting::ProviderOrder && index.is_some() => self.panel = Some(Panel::ProviderOrder { tab: 0, index: 0 }),
-            KeyCode::Up if !rows.is_empty() => *row = rows[index.map_or(0, |i| i.saturating_sub(1))],
-            KeyCode::Down if !rows.is_empty() => *row = rows[index.map_or(0, |i| (i + 1).min(rows.len() - 1))],
-            KeyCode::Enter | KeyCode::Right | KeyCode::Left if index.is_some() => {
+            KeyCode::Enter | KeyCode::Right | KeyCode::Left | KeyCode::Char(' ') if index.is_some() && (query.is_none() || key.code == KeyCode::Enter) => {
                 let row = *row;
-                self.change_setting(row, code != KeyCode::Left);
+                self.change_setting(row, key.code != KeyCode::Left);
             }
             _ => {
-                if query.edit_key(key)
-                    && let Some(&first) = matching_settings(*row, &query.text()).first()
+                if query.is_none() && !matches!(key.code, KeyCode::Char(_)) {
+                    return;
+                }
+                let input = query.get_or_insert_with(Editor::new);
+                if input.edit_key(key)
+                    && let Some(&first) = matching_settings(&input.text()).first()
                 {
                     *row = first;
                 }
@@ -178,20 +242,60 @@ impl App {
         }
     }
 
-    pub(super) fn settings_panel(&self, row: &Setting, query: &Editor, width: usize) -> Vec<Line> {
-        let matches = matching_settings(*row, &query.text());
-        let rows: Vec<list::Row> = matches.iter().map(|&r| list::Row { left: r.name().to_string(), right: self.setting_value(r) }).collect();
-        let view = list::List {
-            title: "Settings".into(),
-            tabs: &setting_tabs(),
-            tab: setting_section(*row),
-            search: Some(query.field(None)),
-            rows: &rows,
-            selected: matches.iter().position(|r| r == row).unwrap_or(0),
-            empty: "No matching settings.",
-            hint: "↑↓ navigate     ←→ change     tab section     type to search     esc close",
+    pub(super) fn settings_panel(&self, row: Setting, query: Option<&Editor>, width: usize, height: usize) -> Vec<Line> {
+        let rows = matching_settings(&query.map_or_else(String::new, Editor::text));
+        let selected = rows.iter().position(|r| *r == row).unwrap_or(0);
+        let mut lines = settings_header(CONFIG_TAB, width);
+        let accent = Style::rgb(0x9caaff).bold();
+        let search = match query {
+            Some(input) => {
+                let field = input.field(None);
+                let before = input.before_cursor();
+                let mut start = before.len();
+                let mut room = width.saturating_sub(6);
+                for (i, c) in before.char_indices().rev() {
+                    let Some(left) = room.checked_sub(unicode_width::UnicodeWidthChar::width(c).unwrap_or(0)) else { break };
+                    room = left;
+                    start = i;
+                }
+                vec![span("  ⌕ ", accent), span(&field[start..], BRIGHT)]
+            }
+            None => vec![span("  ⌕ Search settings…", MUTED)],
         };
-        view.render(width, PANEL_ROWS)
+        lines.extend([truncate(&search, width), vec![]]);
+        let action = if query.is_some() { "enter change · esc back" } else { "space toggle · / search · esc close" };
+        let hint = if width >= 72 {
+            format!("  ↑/↓ navigate · tab switch tabs · {action}")
+        } else if width >= 38 {
+            format!("  {action}")
+        } else if query.is_some() {
+            "enter change · esc back".into()
+        } else {
+            "/ search · esc close".into()
+        };
+        let capacity = height.saturating_sub(lines.len() + 5).max(1);
+        let first = selected.saturating_sub(capacity / 2).min(rows.len().saturating_sub(capacity));
+        let end = (first + capacity).min(rows.len());
+        if first > 0 {
+            lines.push(vec![span(format!("    ↑ {first} more"), MUTED)]);
+        }
+        if rows.is_empty() {
+            lines.push(vec![span("    No matching settings.", MUTED)]);
+        }
+        let split = (width / 2).min(54);
+        for &setting in &rows[first..end] {
+            let active = setting == row;
+            let mut line = vec![if active { span("  → ", OK) } else { span("    ", PLAIN) }];
+            line.extend(truncate(&vec![span(setting.name(), if active { BRIGHT.bold() } else { PLAIN })], split.saturating_sub(5)));
+            line.push(span(" ".repeat(split.saturating_sub(line_width(&line))), PLAIN));
+            line.extend(self.setting_value(setting));
+            lines.push(truncate(&line, width));
+        }
+        if end < rows.len() {
+            lines.push(vec![span(format!("    ↓ {} more", rows.len() - end), MUTED)]);
+        }
+        lines.extend([vec![], truncate(&vec![span(hint, MUTED)], width)]);
+        lines
     }
 
     /// Moves setting `row` to its next (or previous) value, then saves and applies it.
@@ -263,74 +367,71 @@ impl App {
 
     pub(super) fn setting_value(&self, row: Setting) -> Line {
         let s = &self.settings;
-        let auto = |model: &str| vec![span(if model.is_empty() { "auto" } else { model }, BRIGHT.bold())];
+        let auto = |model: &str| choice(if model.is_empty() { "auto" } else { model });
         match row {
-            Setting::Model => vec![span(self.model().map_or(LOADING_MODELS.into(), |m| format!("{} · {}", m.provider, m.id)), BRIGHT.bold())],
+            Setting::Model => choice(&s.model),
             Setting::Thinking => {
                 let efforts = self.efforts();
-                choices(efforts.levels.into_iter().map(String::from), efforts.current)
+                choice(efforts.current)
             }
-            Setting::PermissionMode => choices(MODES.map(|m| m.label().to_string()), s.permission_mode.label()),
-            Setting::AutoCompact => on_off_choices(s.auto_compact),
-            Setting::PrecomputeCompaction => on_off_choices(s.precompute_compaction),
-            Setting::CompactionReserve => choices(RESERVE_TOKENS.map(tokens), &tokens(s.reserve_tokens)),
-            Setting::KeepRecent => choices(KEEP_RECENT_TOKENS.map(tokens), &tokens(s.keep_recent_tokens)),
-            Setting::ExpandTools => on_off_choices(s.expand_tools),
-            Setting::ExpandThinking => on_off_choices(s.expand_thinking),
-            Setting::Condense => on_off_choices(s.condense),
-            Setting::SwitchAt => choices(SWITCH_AT_PERCENT.map(switch_label), &switch_label(s.switch_at_percent)),
-            Setting::WhenAllOverLimit => choices(Policy::ALL.map(|p| p.label().to_string()), s.when_all_over_limit.label()),
+            Setting::PermissionMode => choice(s.permission_mode.label()),
+            Setting::AutoCompact => on_off(s.auto_compact),
+            Setting::PrecomputeCompaction => on_off(s.precompute_compaction),
+            Setting::CompactionReserve => choice(tokens(s.reserve_tokens)),
+            Setting::KeepRecent => choice(tokens(s.keep_recent_tokens)),
+            Setting::ExpandTools => on_off(s.expand_tools),
+            Setting::ExpandThinking => on_off(s.expand_thinking),
+            Setting::Condense => on_off(s.condense),
+            Setting::SwitchAt => choice(switch_label(s.switch_at_percent)),
+            Setting::WhenAllOverLimit => choice(s.when_all_over_limit.label()),
             Setting::FallbackModel => auto(&s.fallback_model),
             Setting::ContextWindow => match self.model() {
-                Some(model) => vec![span(tokens(s.context_window(&model)), BRIGHT.bold()), span(format!("  {}", window_source(s, &model)), MUTED)],
+                Some(model) => vec![span(tokens(s.context_window(&model)), MUTED), span(format!("  {}", window_source(s, &model)), MUTED)],
                 None => vec![span(LOADING_MODELS, MUTED)],
             },
-            Setting::Ponytail => choices(PONYTAIL_LEVELS.map(String::from), &s.ponytail),
-            Setting::Caveman => choices(CAVEMAN_LEVELS.map(String::from), &s.caveman),
+            Setting::Ponytail => choice(&s.ponytail),
+            Setting::Caveman => choice(&s.caveman),
             Setting::Rtk => optional_tool(s.rtk, "rtk"),
-            Setting::CodeMode => on_off_choices(s.code_mode),
+            Setting::CodeMode => on_off(s.code_mode),
             Setting::HeadroomProxy => {
                 if s.headroom_url.is_empty() {
                     optional_tool(s.headroom, "headroom")
                 } else {
-                    on_off_choices(s.headroom)
+                    on_off(s.headroom)
                 }
             }
-            Setting::SubagentEffort => choices(THINKING_LEVELS.map(String::from), &s.subagent_effort),
-            Setting::Notifications => on_off_choices(s.notifications),
-            Setting::ScrollLines => choices(SCROLL_LINES.map(|n| n.to_string()), &s.scroll_lines.to_string()),
-            Setting::CopyOnSelect => on_off_choices(s.copy_on_select),
-            Setting::UpdateChannel => choices(crate::update::CHANNELS.map(String::from), &s.update_channel),
-            Setting::MenuRows => choices(MENU_ROWS.map(|n| n.to_string()), &s.menu_rows.to_string()),
-            Setting::PruneSessions => choices(PRUNE_SESSIONS.map(String::from), &s.prune_sessions),
-            Setting::ProviderOrder => [choices(PROVIDER_SORTS.map(String::from), &s.provider_sort), vec![span("   enter reorder", MUTED)]].concat(),
-            Setting::ConflictPriority => choices(CONFLICT_PRIORITIES.map(String::from), &s.conflict_priority),
-            Setting::Speed => choices(SPEEDS.map(String::from), &s.speed),
-            Setting::CacheTtl => choices(CACHE_TTLS.map(String::from), &s.cache_ttl),
+            Setting::SubagentEffort => choice(&s.subagent_effort),
+            Setting::Notifications => on_off(s.notifications),
+            Setting::ScrollLines => choice(s.scroll_lines),
+            Setting::CopyOnSelect => on_off(s.copy_on_select),
+            Setting::UpdateChannel => choice(&s.update_channel),
+            Setting::MenuRows => choice(s.menu_rows),
+            Setting::PruneSessions => choice(&s.prune_sessions),
+            Setting::ProviderOrder => choice(&s.provider_sort),
+            Setting::ConflictPriority => choice(&s.conflict_priority),
+            Setting::Speed => choice(&s.speed),
+            Setting::CacheTtl => choice(&s.cache_ttl),
             Setting::ReviewerModel => auto(&s.reviewer_model),
             Setting::SubagentModel => auto(&s.subagent_model),
-            Setting::MaxSubagents => choices(MAX_SUBAGENTS.map(limit_label), &limit_label(s.max_subagents)),
-            Setting::MaxSessions => choices(MAX_SESSIONS.map(limit_label), &limit_label(s.max_sessions)),
-            Setting::FooterCost => on_off_choices(s.footer_cost),
-            Setting::FooterAccount => on_off_choices(s.footer_account),
-            Setting::ProgressBar => on_off_choices(s.progress_bar),
-            Setting::HeadroomUrl => match s.headroom_url.as_str() {
-                "" => vec![span("local", BRIGHT.bold()), span("   enter edit", MUTED)],
-                url => vec![span(url, BRIGHT.bold()), span("   enter edit", MUTED)],
-            },
-            Setting::HeadroomToken => vec![span(if s.headroom_token.is_empty() { "none" } else { "set" }, BRIGHT.bold()), span("   enter edit", MUTED)],
-            Setting::MidTurn => choices(MID_TURN.map(String::from), &s.mid_turn),
-            Setting::WorkingAnimation => choices(WORKING_ANIMATIONS.map(String::from), &s.working_animation),
-            Setting::GroupTools => choices(GROUP_TOOLS.map(String::from), &s.group_tools),
+            Setting::MaxSubagents => choice(limit_label(s.max_subagents)),
+            Setting::MaxSessions => choice(limit_label(s.max_sessions)),
+            Setting::FooterCost => on_off(s.footer_cost),
+            Setting::FooterAccount => on_off(s.footer_account),
+            Setting::ProgressBar => on_off(s.progress_bar),
+            Setting::HeadroomUrl => choice(if s.headroom_url.is_empty() { "local" } else { &s.headroom_url }),
+            Setting::HeadroomToken => choice(if s.headroom_token.is_empty() { "none" } else { "set" }),
+            Setting::MidTurn => choice(&s.mid_turn),
+            Setting::WorkingAnimation => choice(&s.working_animation),
+            Setting::GroupTools => choice(&s.group_tools),
             Setting::MessageThreads => {
                 if s.message_threads && !self.client.message_threads() {
-                    [on_off_choices(true), vec![span("  unused behind headroom or ANTHROPIC_BASE_URL", MUTED)]].concat()
+                    [on_off(true), vec![span("  unused behind headroom or ANTHROPIC_BASE_URL", MUTED)]].concat()
                 } else {
-                    on_off_choices(s.message_threads)
+                    on_off(s.message_threads)
                 }
             }
             Setting::SmallModel => auto(&s.small_model),
-            Setting::OutputStyle => choices(OUTPUT_STYLES.map(String::from), &s.output_style),
+            Setting::OutputStyle => choice(&s.output_style),
             Setting::VoiceModel => {
                 let installed = self.home.join(".agents").join(crate::tools::video::whisper_model_file(&s.voice_model)).exists();
                 let model = voice_models::WHISPER_MODELS.iter().find(|model| model.name == s.voice_model);
@@ -339,9 +440,9 @@ impl App {
                     Some(state) => state,
                     None => span("not downloaded, enter to get it", WARN),
                 };
-                vec![span(&s.voice_model, BRIGHT.bold()), span("   ", PLAIN), state]
+                vec![span(&s.voice_model, MUTED), span("   ", PLAIN), state]
             }
-            Setting::VoiceLanguage => choices(voice_models::VOICE_LANGUAGES.map(String::from), &s.voice_language),
+            Setting::VoiceLanguage => choice(&s.voice_language),
         }
     }
 
@@ -350,7 +451,7 @@ impl App {
         let row = *row;
         let back = match back {
             ModelsBack::Close => None,
-            ModelsBack::Settings => Some(Panel::Settings { row, query: Editor::new() }),
+            ModelsBack::Settings => Some(Panel::Settings { row, query: None }),
             ModelsBack::PlanFresh => Some(Panel::PlanFresh { index: 0 }),
         };
         let catalog = self.client.catalog();
@@ -451,7 +552,7 @@ impl App {
         let catalog = self.client.catalog();
         let targets = context_window_targets(&catalog, &self.settings, *tab, &query.text());
         match key.code {
-            KeyCode::Esc => self.panel = Some(Panel::Settings { row: Setting::ContextWindow, query: Editor::new() }),
+            KeyCode::Esc => self.panel = Some(Panel::Settings { row: Setting::ContextWindow, query: None }),
             KeyCode::Tab | KeyCode::BackTab => {
                 *tab = 1 - *tab;
                 *index = 0;
@@ -517,7 +618,7 @@ impl App {
                 return;
             }
         }
-        self.panel = Some(Panel::Settings { row, query: Editor::new() });
+        self.panel = Some(Panel::Settings { row, query: None });
     }
 
     pub(super) fn headroom_panel(&self, row: &Setting, input: &Editor, width: usize) -> Vec<Line> {
@@ -543,7 +644,7 @@ impl App {
         let providers = PROVIDER_LISTS[*tab];
         let last = providers.len() - 1;
         match key.code {
-            KeyCode::Esc => self.panel = Some(Panel::Settings { row: Setting::ProviderOrder, query: Editor::new() }),
+            KeyCode::Esc => self.panel = Some(Panel::Settings { row: Setting::ProviderOrder, query: None }),
             KeyCode::Tab | KeyCode::BackTab => {
                 *tab = 1 - *tab;
                 *index = 0;
@@ -592,8 +693,8 @@ impl App {
         let deleting = std::mem::take(confirm);
         match (key.code, selected) {
             (KeyCode::Esc, _) => self.panel = None,
-            (KeyCode::Tab, _) => self.panel = Some(settings_tab(0)),
-            (KeyCode::BackTab, _) => self.panel = Some(settings_tab(PROFILES_TAB - 1)),
+            (KeyCode::Tab, _) => self.open_settings_tab(0),
+            (KeyCode::BackTab, _) => self.open_settings_tab(PROFILES_TAB - 1),
             (KeyCode::Up, _) => *index = index.saturating_sub(1),
             (KeyCode::Down, _) => *index = (*index + 1).min(self.settings.skill_profiles.len()),
             (KeyCode::Enter, None) => *naming = Some(Editor::new()),
@@ -625,25 +726,31 @@ impl App {
             };
             return view.render(width, PANEL_ROWS);
         }
-        let mut rows: Vec<list::Row> = self
-            .settings
-            .skill_profiles
-            .keys()
-            .map(|profile| {
-                let state = if self.settings.active_profiles.contains(profile) { "on" } else { "off" };
-                let mut right = choices(["off", "on"].map(String::from), state);
-                right.push(span(format!("     {}", self.profile_skills(profile)), MUTED));
-                list::Row { left: profile.clone(), right }
-            })
-            .collect();
-        rows.push(list::Row { left: "New profile".into(), right: vec![span("enter name", MUTED)] });
+        let profiles: Vec<_> = self.settings.skill_profiles.keys().map(|name| (name, self.profile_skill_count(name))).collect();
+        // Measure the whole list so scrolling and toggling a profile never shift the columns.
+        let digits = profiles.iter().map(|(_, n)| n.to_string().len()).max().unwrap_or(1);
+        let longest = profiles.iter().map(|(name, _)| render::width(name)).max().unwrap_or(0);
+        let name_width = longest.max("New profile".len()).min(width.saturating_sub(2 + 4 + 3 + 4 + digits + " skills".len()));
         let hint = match renaming {
             Some(profile) if *confirm => format!("d again deletes {profile}     any other key keeps it"),
             Some(_) => "↑↓ navigate     ←→ on/off     enter edit skills     r rename     d delete     tab section     esc close".into(),
             None => "↑↓ navigate     enter new profile     tab section     esc close".into(),
         };
-        let view = list::List { title: "Settings".into(), tabs: &setting_tabs(), tab: PROFILES_TAB, search: None, rows: &rows, selected: *index, empty: "", hint: &hint };
-        view.render(width, PANEL_ROWS)
+        let mut lines = settings_header(PROFILES_TAB, width);
+        let selected = (*index).min(profiles.len());
+        lines.extend(list::frame(Vec::new(), profiles.len() + 1, selected, &hint, width, PANEL_ROWS, |i| {
+            let (name, value) = if let Some(&(name, count)) = profiles.get(i) {
+                let state = if self.settings.active_profiles.contains(name) { "on" } else { "off" };
+                let unit = if count == 1 { "skill" } else { "skills" };
+                (name.as_str(), format!("{state:<3}    {count:>digits$} {unit}"))
+            } else {
+                ("New profile", "enter name".into())
+            };
+            let mut left = truncate(&vec![span(name, if selected == i { BRIGHT.bold() } else { PLAIN })], name_width);
+            left.push(span(" ".repeat(name_width - line_width(&left) + 4), PLAIN));
+            (left, vec![span(value, MUTED)])
+        }));
+        lines
     }
 
     /// Creates the profile `name`, or renames `from` to it, and selects it.
@@ -722,28 +829,28 @@ pub(super) fn context_window_label(window: Option<u64>) -> String {
     window.map_or("auto".to_string(), tokens)
 }
 
-/// The rows of `row`'s section, or with a query the rows of every section whose name matches it, see `list::search`.
-pub(super) fn matching_settings(row: Setting, query: &str) -> Vec<Setting> {
+pub(super) fn matching_settings(query: &str) -> Vec<Setting> {
     if query.is_empty() {
-        return SETTING_SECTIONS[setting_section(row)].1.to_vec();
+        return CONFIG_ROWS.to_vec();
     }
-    list::search(SETTING_SECTIONS.iter().flat_map(|(_, rows)| rows.iter().copied()), query, |r| r.name().to_string())
+    list::search(CONFIG_ROWS.iter().copied(), query, |r| r.name().to_string())
 }
 
-pub(super) fn setting_tabs() -> Vec<&'static str> {
-    SETTING_SECTIONS.iter().map(|(name, _)| *name).chain(["Profiles"]).collect()
-}
-
-/// The settings panel opened on tab `tab` of `setting_tabs`.
-pub(super) fn settings_tab(tab: usize) -> Panel {
-    match SETTING_SECTIONS.get(tab) {
-        Some((_, rows)) => Panel::Settings { row: rows[0], query: Editor::new() },
-        None => Panel::Profiles { index: 0, naming: None, confirm: false },
+pub(super) fn settings_header(tab: usize, width: usize) -> Vec<Line> {
+    let mut lines = vec![vec![span("─".repeat(width), BRIGHT)]];
+    let compact = width < 56;
+    let mut line = vec![span("  Settings", BRIGHT.bold())];
+    if compact {
+        lines.push(std::mem::take(&mut line));
     }
-}
-
-pub(super) fn setting_section(row: Setting) -> usize {
-    SETTING_SECTIONS.iter().position(|(_, rows)| rows.contains(&row)).expect("every setting row is in a section")
+    for (i, name) in SETTINGS_TABS.iter().enumerate() {
+        line.push(span(" ", PLAIN));
+        let style = if tab == i { Style { reverse: true, ..Style::rgb(0xb1b9f9).bold() } } else { PLAIN };
+        line.push(span(if compact { name.to_string() } else { format!(" {name} ") }, style));
+    }
+    lines.extend(wrap(&line, width, &vec![]));
+    lines.push(vec![]);
+    lines
 }
 
 /// Override keys for the context windows panel: providers on tab 0, models matching `query` on tab 1.
@@ -831,13 +938,17 @@ pub(super) fn choices(options: impl IntoIterator<Item = String>, current: &str) 
     line
 }
 
-/// An on/off row for a tool the user installs separately; the setting does nothing until `binary` is on PATH.
-pub(super) fn on_off_choices(on: bool) -> Line {
-    choices(["off", "on"].map(String::from), if on { "on" } else { "off" })
+fn choice(value: impl std::fmt::Display) -> Line {
+    vec![span(format!("{value} ›"), MUTED)]
 }
 
-pub(super) fn optional_tool(on: bool, binary: &str) -> Line {
-    let mut line = on_off_choices(on);
+fn on_off(on: bool) -> Line {
+    vec![span(if on { "on" } else { "off" }, MUTED)]
+}
+
+/// A disabled tool still shows whether the executable is installed.
+fn optional_tool(on: bool, binary: &str) -> Line {
+    let mut line = on_off(on);
     if !crate::process::installed(binary) {
         line.push(span(format!("  {binary} is not installed"), MUTED));
     }

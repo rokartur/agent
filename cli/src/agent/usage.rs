@@ -121,19 +121,47 @@ impl ModelTotal {
 /// Tokens per local day, cache reads and writes included, keyed by `local_day`.
 pub type Days = HashMap<u32, u64>;
 
-pub type Totals = ([Vec<ModelTotal>; SCOPES.len()], Days);
+#[derive(Default)]
+pub struct Totals {
+    pub scopes: [Vec<ModelTotal>; SCOPES.len()],
+    pub days: Days,
+    pub periods: Box<[Period; 3]>,
+}
+
+/// Local calendar ranges for Settings → Stats, accumulated during the same log scan as /usage.
+#[derive(Default)]
+pub struct Period {
+    pub models: BTreeMap<String, Usage>,
+    pub daily: BTreeMap<u32, BTreeMap<String, u64>>,
+    pub sessions: usize,
+    pub longest_ms: u64,
+}
 
 /// Sums the `usage` records of every session in `dir` for each of `SCOPES`, sorted by model, and their tokens per local day.
 /// One pass, since the sessions directory can hold a gigabyte.
 pub fn totals(dir: &Path, session_id: &str, now_ms: u64) -> Totals {
     let mut by_model: [BTreeMap<String, ModelTotal>; SCOPES.len()] = Default::default();
     let mut days = Days::new();
+    let mut periods = Box::<[Period; 3]>::default();
+    let starts = [0, local_day(now_ms.saturating_sub(6 * DAY_MS) / 1000), local_day(now_ms.saturating_sub(29 * DAY_MS) / 1000)];
     let Ok(files) = std::fs::read_dir(dir) else { return Default::default() };
     for path in files.flatten().map(|file| file.path()) {
         let current = path.file_stem().is_some_and(|stem| stem == session_id);
+        let mut spans = [(u64::MAX, 0); 3];
         for (model, request, timestamp) in records(&path, 0).0 {
-            let Usage { input, output, cache_read, cache_write } = request.usage;
-            *days.entry(local_day(timestamp / 1000)).or_default() += input + output + cache_read + cache_write;
+            let day = local_day(timestamp / 1000);
+            let tokens = request.usage.context_tokens();
+            *days.entry(day).or_default() += tokens;
+            for (i, period) in periods.iter_mut().enumerate() {
+                if day < starts[i] {
+                    continue;
+                }
+                let (first, last) = &mut spans[i];
+                *first = (*first).min(timestamp);
+                *last = (*last).max(timestamp);
+                period.models.entry(model.clone()).or_default().add(request.usage);
+                *period.daily.entry(day).or_default().entry(model.clone()).or_default() += tokens;
+            }
             let age = now_ms.saturating_sub(timestamp);
             for (scope, inside) in by_model.iter_mut().zip([current, age < DAY_MS, age < 7 * DAY_MS, true]) {
                 if inside {
@@ -141,8 +169,14 @@ pub fn totals(dir: &Path, session_id: &str, now_ms: u64) -> Totals {
                 }
             }
         }
+        for (period, (first, last)) in periods.iter_mut().zip(spans) {
+            if first <= last {
+                period.sessions += 1;
+                period.longest_ms = period.longest_ms.max(last - first);
+            }
+        }
     }
-    (by_model.map(|scope| scope.into_values().collect()), days)
+    Totals { scopes: by_model.map(|scope| scope.into_values().collect()), days, periods }
 }
 
 /// The local date of `unix` seconds as YYYYMMDD.
@@ -236,7 +270,10 @@ mod tests {
             std::fs::write(dir.join(format!("{name}.jsonl")), lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
         }
 
-        let ([session, day, week, all], days) = totals(&dir, "cur", now);
+        let Totals { scopes: [session, day, week, all], days, periods } = totals(&dir, "cur", now);
+        assert_eq!(periods[1].models["opus"].input, 30);
+        assert_eq!(periods[2].models["opus"].input, 70);
+        assert_eq!(periods[0].sessions, 2);
         std::fs::remove_dir_all(&dir).unwrap();
 
         // read_dir order differs between file systems, so requests compare as sorted inputs.

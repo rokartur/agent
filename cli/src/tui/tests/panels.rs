@@ -12,7 +12,7 @@ fn plugin_rows_keep_the_status_when_a_narrow_terminal_cuts_the_description() {
     let home = std::env::temp_dir().join(format!("agent-tui-plugins-{}", std::process::id()));
     let app = test_app(&home);
     std::fs::remove_dir_all(&home).ok();
-    let lines: Vec<String> = app.render_panel(&Panel::Plugins { index: 0, confirm: false }, 40).iter().map(text).collect();
+    let lines: Vec<String> = app.render_panel(&Panel::Plugins { index: 0, confirm: false }, 40, 40).iter().map(text).collect();
     let version = crate::plugins::Plugins::new(&home).list()[0].version.clone();
     assert!(lines[2].starts_with(&format!("→ usagefleet  {version}    available  ")), "{lines:?}");
 }
@@ -42,7 +42,7 @@ fn changing_a_settings_row_changes_that_row_and_no_other() {
 
 /// Every settings row, in declaration order.
 fn all_settings() -> Vec<Setting> {
-    let mut rows: Vec<Setting> = SETTING_SECTIONS.iter().flat_map(|(_, rows)| rows.iter().copied()).collect();
+    let mut rows: Vec<Setting> = CONFIG_ROWS.to_vec();
     rows.sort_by_key(|&row| row as usize);
     rows
 }
@@ -88,10 +88,10 @@ fn settings_rows_keep_their_labels() {
 fn settings_sections_hold_every_row_once_and_search_spans_them() {
     let rows: Vec<usize> = all_settings().into_iter().map(|row| row as usize).collect();
     assert_eq!(rows, (0..=Setting::VoiceLanguage as usize).collect::<Vec<_>>());
-    assert_eq!(matching_settings(Setting::HeadroomUrl, ""), SETTING_SECTIONS[3].1);
-    assert_eq!(matching_settings(Setting::Model, "CONTEXT WIN"), [Setting::ContextWindow]);
-    assert_eq!(matching_settings(Setting::Model, "headroom"), [Setting::HeadroomProxy, Setting::HeadroomUrl, Setting::HeadroomToken]);
-    assert!(matching_settings(Setting::Model, "no such setting").is_empty());
+    assert_eq!(matching_settings(""), CONFIG_ROWS);
+    assert_eq!(matching_settings("CONTEXT WIN"), [Setting::ContextWindow]);
+    assert_eq!(matching_settings("headroom"), [Setting::HeadroomProxy, Setting::HeadroomUrl, Setting::HeadroomToken]);
+    assert!(matching_settings("no such setting").is_empty());
 }
 
 #[test]
@@ -106,12 +106,12 @@ fn voice_settings_browse_models_with_meters_and_ctrl_d_deletes_on_the_second_pre
     app.submit("/voice settings".into(), false);
     assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::VoiceModel, .. })));
     app.key(KeyEvent::from(KeyCode::Enter));
-    let lines: Vec<String> = app.render_panel(app.panel.as_ref().unwrap(), 120).iter().map(text).collect();
+    let lines: Vec<String> = app.render_panel(app.panel.as_ref().unwrap(), 120, 40).iter().map(text).collect();
     assert_eq!(lines[3].trim_end(), "→ large-v3-turbo-q5_0    speed ●●●○○  accuracy ●●●●○   574 MB  ✓ in use", "{lines:?}");
     for key in "small-q5".chars() {
         app.key(KeyEvent::from(KeyCode::Char(key)));
     }
-    let lines: Vec<String> = app.render_panel(app.panel.as_ref().unwrap(), 120).iter().map(text).collect();
+    let lines: Vec<String> = app.render_panel(app.panel.as_ref().unwrap(), 120, 40).iter().map(text).collect();
     assert!(lines[3].starts_with("→ small-q5_1") && lines[3].ends_with("190 MB  installed"), "{lines:?}");
     let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
     app.key(ctrl_d);
@@ -361,15 +361,15 @@ fn effort_picker_cancels_previews_and_can_save_a_session_pick() {
     let before = std::fs::read(&path).unwrap();
     app.editor.set("/effort");
     app.key(KeyCode::Enter.into());
-    assert!(matches!(app.panel, Some(Panel::Effort { level: "high" })));
-    let lines = app.render_panel(app.panel.as_ref().unwrap(), 40);
+    assert!(matches!(app.panel, Some(Panel::Effort { level: "high", .. })));
+    let lines = app.render_panel(app.panel.as_ref().unwrap(), 40, 40);
     assert!(lines.iter().all(|l| line_width(l) <= 40), "{lines:?}");
-    assert!(lines.iter().any(|l| text(l).contains("→ 5. high (current)")));
+    assert!(lines.iter().any(|l| text(l).contains("high (current)")));
     for key in [KeyCode::Left, KeyCode::Down, KeyCode::Up, KeyCode::Right, KeyCode::Char('k'), KeyCode::Char('l'), KeyCode::Char('j'), KeyCode::Char('h')] {
         app.key(key.into());
     }
     app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::ALT));
-    assert!(matches!(app.panel, Some(Panel::Effort { level: "high" })));
+    assert!(matches!(app.panel, Some(Panel::Effort { level: "high", .. })));
     app.key(KeyCode::Char('1').into());
     app.key(KeyCode::Esc.into());
     assert_eq!(app.settings.thinking, "high");
@@ -411,9 +411,9 @@ fn effort_follows_the_model_in_the_picker_completion_and_model_list() {
     app.submit("/effort bogus".into(), false);
     assert!(matches!(&app.entries.last().unwrap().item,Item::Error(msg) if msg.ends_with("Levels: low, max")));
     app.submit("/effort".into(), false);
-    let lines = app.render_panel(app.panel.as_ref().unwrap(), 40);
-    assert!(lines.iter().any(|l| text(l).contains("→ 1. low (current)")));
-    assert!(lines.iter().any(|l| text(l).contains("2. max (default)")));
+    let lines = app.render_panel(app.panel.as_ref().unwrap(), 40, 40);
+    assert!(lines.iter().any(|l| text(l).contains("low (current)")));
+    assert!(lines.iter().any(|l| text(l).contains("max (default)")));
     app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert!(app.panel.is_none());
     app.submit("/effort auto".into(), false);
@@ -421,11 +421,159 @@ fn effort_follows_the_model_in_the_picker_completion_and_model_list() {
     app.submit("/model".into(), false);
     app.key(KeyCode::Down.into());
     app.key(KeyCode::Left.into());
-    assert!(app.render_panel(app.panel.as_ref().unwrap(), 80).iter().any(|l| text(l).contains("other · off")));
+    assert!(app.render_panel(app.panel.as_ref().unwrap(), 80, 40).iter().any(|l| text(l).contains("other · off")));
     assert_eq!(app.settings.thinking, "max");
     app.key(KeyCode::Enter.into());
     assert_eq!(app.settings.model, "other");
     assert_eq!(app.settings.thinking, "off");
     assert_eq!(settings::load(&home).unwrap().thinking, "off");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn effort_slider_tracks_the_label_and_confirms_ultracode_only_for_the_session() {
+    let home = std::env::temp_dir().join(format!("agent-579-slider-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let (send, recv) = mpsc::channel();
+    app.commands = send;
+    app.submit("/effort high".into(), false);
+    app.submit("/effort".into(), false);
+    app.key(KeyCode::Tab.into());
+    app.key(KeyCode::Esc.into());
+    assert!(!app.ultracode);
+    app.submit("/thinking".into(), false);
+    for columns in [40, 80, 120] {
+        for (i, level) in THINKING_LEVELS.iter().enumerate() {
+            app.key(KeyCode::Char((b'1' + i as u8) as char).into());
+            let lines = app.render_panel(app.panel.as_ref().unwrap(), columns, 40);
+            assert!(lines.iter().all(|l| line_width(l) <= columns));
+            let track = lines.iter().position(|l| text(l).contains('▲')).unwrap();
+            let at = text(&lines[track]).chars().position(|c| c == '▲').unwrap();
+            let labels = text(&lines[track + 1]);
+            assert_eq!(&labels[at - (level.len() - 1) / 2..][..level.len()], *level);
+            app.key(KeyCode::Tab.into());
+            assert_eq!(lines.len(), app.render_panel(app.panel.as_ref().unwrap(), columns, 40).len());
+            app.key(KeyCode::Tab.into());
+        }
+    }
+    app.key(KeyCode::Tab.into());
+    app.key(KeyCode::Enter.into());
+    assert!(app.ultracode);
+    assert_eq!(app.settings.thinking, "max");
+    assert_eq!(settings::load(&home).unwrap().thinking, "high");
+    app.submit("Check the parser".into(), false);
+    assert!(recv.try_iter().any(|cmd| matches!(cmd,Command::Prompt(body,_) if body.contains(ULTRACODE_NOTE))));
+    app.working = None;
+    app.submit("/clear".into(), false);
+    assert!(!app.ultracode);
+    assert_eq!(app.settings.thinking, "high");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn config_scrolls_and_search_owns_spaces_until_escape() {
+    let home = std::env::temp_dir().join(format!("agent-579-config-{}", std::process::id()));
+    let mut app = test_app(&home);
+    app.submit("/config".into(), false);
+    let screen = |app: &mut App, w, h| app.frame(w, h).0.iter().map(text).collect::<Vec<_>>().join("\n");
+    let wide = screen(&mut app, 108, 32);
+    assert!(wide.contains("Search settings…") && wide.contains("→ Auto-compact") && wide.contains("↓ ") && wide.contains("Thinking level"), "{wide}");
+    let before = app.settings.auto_compact;
+    app.key(KeyCode::Char(' ').into());
+    assert_ne!(before, app.settings.auto_compact);
+    assert_eq!(settings::load(&home).unwrap().auto_compact, !before);
+    app.key(KeyCode::End.into());
+    let narrow = screen(&mut app, 40, 18);
+    assert!(narrow.contains("↑ ") && narrow.contains("→ Voice language") && narrow.ends_with("esc close"), "{narrow}");
+    for c in "/thinking level".chars() {
+        app.key(KeyCode::Char(c).into());
+    }
+    let filtered = screen(&mut app, 80, 24);
+    assert!(filtered.contains("→ Thinking level") && !filtered.contains("Auto-compact"), "{filtered}");
+    let before = app.settings.thinking.clone();
+    app.key(KeyCode::Enter.into());
+    assert_ne!(before, app.settings.thinking);
+    app.key(KeyCode::Esc.into());
+    assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::Thinking, query: None })));
+    app.key(KeyCode::BackTab.into());
+    assert!(screen(&mut app, 80, 24).contains("Version"));
+    app.key(KeyCode::Tab.into());
+    app.key(KeyCode::Esc.into());
+    assert!(app.panel.is_none());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn profile_columns_align_states_and_right_align_counts_by_terminal_width() {
+    let home = std::env::temp_dir().join(format!("agent-579-profile-columns-{}", std::process::id()));
+    let mut app = test_app(&home);
+    app.skills = (0..83)
+        .map(|i| Skill {
+            name: format!("skill-{i}"),
+            description: String::new(),
+            path: home.join("SKILL.md"),
+            model_invocable: true,
+            shadows: None,
+            source: None,
+            arguments: Vec::new(),
+            argument_hint: None,
+        })
+        .collect();
+    for (name, count) in [("bug-hunt", 83), ("matt", 27), ("seo", 7), ("世界", 1), ("very-long-profile-name-for-truncation", 0)] {
+        app.settings.skill_profiles.insert(name.into(), app.skills.iter().take(count).map(|s| s.name.clone()).collect());
+    }
+    app.settings.toggle_profile("matt");
+    for columns in [40, 100] {
+        let lines = app.profiles_panel(&1, &None, &false, columns);
+        let mut positions = Vec::new();
+        for line in &lines {
+            let row = text(line);
+            if let Some((before, _)) = row.rsplit_once(" skill")
+                && (row.ends_with(" skills") || row.ends_with(" skill"))
+            {
+                let state = if row.contains("matt") { "on " } else { "off " };
+                positions.push((width(before.split_once(state).unwrap().0), width(before)));
+                assert!(line_width(line) <= columns);
+            }
+        }
+        assert_eq!(positions.len(), 5);
+        assert!(positions.windows(2).all(|p| p[0] == p[1]), "{positions:?}");
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn settings_stats_switches_models_ranges_and_scrolls_to_the_last_row() {
+    let home = std::env::temp_dir().join(format!("agent-579-stats-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let now = crate::process::now_ms();
+    let usage = Usage { input: 4200, output: 100, ..Usage::default() };
+    std::fs::create_dir_all(&app.sessions_dir).unwrap();
+    std::fs::write(app.sessions_dir.join("sample.jsonl"), format!("{}\n{}\n", usage::entry("recent", usage, now), usage::entry("older", usage, now - 10 * 86400000))).unwrap();
+    let totals = usage::totals(&app.sessions_dir, "sample", now);
+    app.panel = Some(Panel::SettingsInfo(settings_info::Info { tab: 2, totals: Some(totals), ..Default::default() }));
+    let screen = |app: &mut App, w, h| {
+        app.size = (w, h);
+        let lines = app.frame(w, h).0;
+        assert!(lines.iter().all(|l| line_width(l) <= w));
+        lines.iter().map(text).collect::<Vec<_>>().join("\n")
+    };
+    assert!(screen(&mut app, 90, 35).contains("100.0%  recent"));
+    app.key(KeyCode::Right.into());
+    assert!(screen(&mut app, 90, 35).contains("Sessions: 1"));
+    app.key(KeyCode::Down.into());
+    app.key(KeyCode::Right.into());
+    let plot = screen(&mut app, 90, 35);
+    assert!(plot.contains("Tokens per day") && plot.contains("older (50.0%)"), "{plot}");
+    app.key(KeyCode::Char('r').into());
+    let week = screen(&mut app, 90, 35);
+    assert!(week.contains("recent (100.0%)") && !week.contains("older"), "{week}");
+    screen(&mut app, 40, 16);
+    for _ in 0..3 {
+        app.key(KeyCode::PageDown.into());
+    }
+    assert!(screen(&mut app, 40, 16).contains("Cache "));
+    app.key(KeyCode::PageUp.into());
+    assert!(!screen(&mut app, 40, 16).contains("Cache "));
     std::fs::remove_dir_all(home).unwrap();
 }

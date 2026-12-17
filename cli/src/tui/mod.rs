@@ -24,6 +24,7 @@ mod screens;
 mod selection;
 mod server;
 mod session_panels;
+mod settings_info;
 mod settings_panels;
 mod skills;
 mod stream;
@@ -331,6 +332,7 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 4] = [
             ("Shift+Tab", "cycle thinking level"),
             ("Left, Right", "adjust effort in /model or /effort"),
             ("s", "apply /effort for this session only"),
+            ("Tab", "toggle Ultracode in /effort"),
             ("Ctrl+P", "cycle the models pinned with Tab in /model"),
             ("PageUp, PageDown", "scroll the transcript"),
             (if cfg!(target_os = "macos") { "Option+Down" } else { "Alt+Down" }, "jump to the latest message"),
@@ -473,6 +475,7 @@ struct App {
     scroll: usize,
     home: PathBuf,
     settings: Settings,
+    ultracode: bool,
     effort_source: &'static str,
     base_effort: (String, &'static str),
     context_tokens: u64,
@@ -720,6 +723,7 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
         } else if app.working.is_some()
             || app.hint.is_some()
             || app.transcribing.is_some()
+            || (matches!(app.panel, Some(Panel::Effort { level: "max", .. } | Panel::Effort { ultracode: true, .. })) && std::env::var_os("NO_COLOR").is_none())
             || app.turn_ended.is_some_and(|ended| ended.elapsed() < DONE_FLASH)
             || (matches!(app.panel, Some(Panel::Tasks { .. } | Panel::Terminal { .. })) && (app.subagents.lock().unwrap().running() > 0 || app.terminals.lock().unwrap().running() > 0))
         {
@@ -834,6 +838,7 @@ impl App {
             streamed_chars: 0,
             shown_output: 0,
             spent: agent.spent,
+            ultracode: false,
             effort_source: source,
             base_effort: (settings.thinking.clone(), source),
             expanded: settings.expand_tools,
@@ -1205,7 +1210,7 @@ fn unnamed_title(cwd: &Path) -> String {
     format!("{project} | agent")
 }
 
-const ULTRACODE_NOTE: &str = "The user typed the keyword `ultracode`, a direct request for a workflow: write a Workflow script for this task and run it with the Workflow tool.";
+const ULTRACODE_NOTE: &str = "The user requested Ultracode, a direct request for a workflow: write a Workflow script for this task and run it with the Workflow tool.";
 
 /// Only a prompt the user typed counts; the keyword in a file or tool output starts nothing.
 fn mentions_ultracode(text: &str) -> bool {

@@ -387,9 +387,9 @@ impl App {
         }
         let rows = match totals {
             None => Vec::new(),
-            Some((_, days)) if *tab == 1 => return overview_panel(days, width, crate::process::now_ms()),
-            Some((_, days)) if *tab == 2 => return daily_panel(days, width, crate::process::now_ms()),
-            Some((totals, _)) => usage_rows(&totals[tab - 3], &self.client.catalog()),
+            Some(usage::Totals { days, .. }) if *tab == 1 => return overview_panel(days, width, crate::process::now_ms()),
+            Some(usage::Totals { days, .. }) if *tab == 2 => return daily_panel(days, width, crate::process::now_ms()),
+            Some(report) => usage_rows(&report.scopes[tab - 3], &self.client.catalog()),
         };
         let view = list::List {
             title: "Usage".to_string(),
@@ -493,6 +493,13 @@ pub(super) const USAGE_TABS: [&str; 7] = ["Limits", "Overview", "Daily", "Sessio
 /// Claude Code's /usage: per window a bold title, a 50-cell bar with "N% used", and the local reset time.
 pub(super) fn limits_panel(accounts: &[AccountView], width: usize, now_ms: u64) -> Vec<Line> {
     let mut lines = vec![Vec::new(), list::header("Usage", &USAGE_TABS, 0)];
+    lines.extend(limits_body(accounts, width, now_ms));
+    lines.extend([Vec::new(), vec![span("tab scope     esc close", MUTED)]]);
+    lines.iter().map(|line| truncate(line, width)).collect()
+}
+
+pub(super) fn limits_body(accounts: &[AccountView], width: usize, now_ms: u64) -> Vec<Line> {
+    let mut lines = Vec::new();
     if accounts.is_empty() {
         lines.extend([Vec::new(), vec![span("/usage is only available for subscription plans.", DIM)]]);
     }
@@ -527,13 +534,19 @@ pub(super) fn limits_panel(accounts: &[AccountView], width: usize, now_ms: u64) 
             }
         }
     }
-    lines.extend([Vec::new(), vec![span("tab scope     esc close", MUTED)]]);
-    lines.iter().map(|line| truncate(line, width)).collect()
+    lines
 }
 
 /// Codex's analytics overview: lifetime and peak tokens, streaks, then a year of tokens per day.
 pub(super) fn overview_panel(days: &usage::Days, width: usize, now_ms: u64) -> Vec<Line> {
     let mut lines = vec![Vec::new(), list::header("Usage", &USAGE_TABS, 1), Vec::new()];
+    lines.extend(overview_body(days, width, now_ms));
+    lines.extend([Vec::new(), vec![span("tab scope     esc close", MUTED)]]);
+    lines.iter().map(|line| truncate(line, width)).collect()
+}
+
+pub(super) fn overview_body(days: &usage::Days, width: usize, now_ms: u64) -> Vec<Line> {
+    let mut lines = Vec::new();
     if days.is_empty() {
         lines.push(vec![span("No usage recorded yet.", DIM)]);
     } else {
@@ -541,11 +554,10 @@ pub(super) fn overview_panel(days: &usage::Days, width: usize, now_ms: u64) -> V
         lines.extend([vec![span("Token activity", BRIGHT.bold())], vec![span("Last 12 months", MUTED)], Vec::new()]);
         lines.extend(heatmap(days, width, now_ms));
     }
-    lines.extend([Vec::new(), vec![span("tab scope     esc close", MUTED)]]);
-    lines.iter().map(|line| truncate(line, width)).collect()
+    lines
 }
 
-fn overview_stats(days: &usage::Days, width: usize, now_ms: u64) -> Vec<Line> {
+pub(super) fn streaks(days: &usage::Days, now_ms: u64) -> (usize, usize) {
     // Ten years of days bounds the longest streak without date arithmetic on YYYYMMDD keys.
     let history = last_days(days, 3650, now_ms);
     let mut longest = 0;
@@ -557,6 +569,10 @@ fn overview_stats(days: &usage::Days, width: usize, now_ms: u64) -> Vec<Line> {
     // A day without usage yet does not break the streak until it ends.
     let today_empty = history.last().is_some_and(|(_, tokens)| *tokens == 0);
     let current = history.iter().rev().skip(today_empty as usize).take_while(|(_, tokens)| *tokens > 0).count();
+    (current, longest)
+}
+fn overview_stats(days: &usage::Days, width: usize, now_ms: u64) -> Vec<Line> {
+    let (current, longest) = streaks(days, now_ms);
     let stats = [
         (usage::tokens(days.values().sum()), "Lifetime tokens"),
         (usage::tokens(days.values().copied().max().unwrap_or(0)), "Peak tokens"),
@@ -578,10 +594,10 @@ fn overview_stats(days: &usage::Days, width: usize, now_ms: u64) -> Vec<Line> {
     lines
 }
 
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+pub(super) const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// Tokens of the last `count` local days, oldest first, each with that day's noon in unix seconds.
-fn last_days(days: &usage::Days, count: u64, now_ms: u64) -> Vec<(u64, u64)> {
+pub(super) fn last_days(days: &usage::Days, count: u64, now_ms: u64) -> Vec<(u64, u64)> {
     const DAY: u64 = 24 * 60 * 60;
     // Noon keeps whole-day steps on the right date across a DST change.
     let now = crate::process::local_time(now_ms / 1000);
@@ -597,9 +613,17 @@ fn last_days(days: &usage::Days, count: u64, now_ms: u64) -> Vec<(u64, u64)> {
 
 /// Codex's token activity grid: up to 52 weeks of tokens per day, Sunday rows on top, shaded by the share of the busiest day.
 pub(super) fn heatmap(days: &usage::Days, width: usize, now_ms: u64) -> Vec<Line> {
+    activity(days, width, now_ms, false)
+}
+pub(super) fn activity_grid(days: &usage::Days, width: usize, now_ms: u64) -> Vec<Line> {
+    activity(days, width, now_ms, true)
+}
+fn activity(days: &usage::Days, width: usize, now_ms: u64, compact: bool) -> Vec<Line> {
     // Codex blends its accent into a dark background at 14% (empty), 22%, 42%, 68% and 100%.
     const SHADES: [Style; 5] = [Style::rgb(0x242424), Style::rgb(0x383225), Style::rgb(0x6b6047), Style::rgb(0xad9b72), Style::rgb(0xffe4a8)];
-    let weeks = width.saturating_sub(4).div_ceil(2).clamp(1, 52);
+    let shades = if compact { [DIM, Style::rgb(0x542a20), Style::rgb(0x884331), Style::rgb(0xb55b40), Style::rgb(0xed805c)] } else { SHADES };
+    let stride = if compact { 1 } else { 2 };
+    let weeks = width.saturating_sub(4).div_ceil(stride).clamp(1, 52);
     let today = crate::process::local_time(now_ms / 1000).tm_wday as usize;
     let cells = last_days(days, ((weeks - 1) * 7 + today + 1) as u64, now_ms);
     let max = cells.iter().map(|(_, tokens)| *tokens).max().unwrap_or(0);
@@ -610,34 +634,35 @@ pub(super) fn heatmap(days: &usage::Days, width: usize, now_ms: u64) -> Vec<Line
         t if t * 4 > max => 2,
         _ => 1,
     };
-    let mut labels = vec![' '; weeks * 2 - 1];
+    let mut labels = vec![' '; (weeks - 1) * stride + 1];
     let mut taken_until = 0;
     for week in 0..weeks {
         let sunday = crate::process::local_time(cells[week * 7].0);
         let month = MONTHS[sunday.tm_mon as usize];
-        let offset = week * 2;
+        let offset = week * stride;
         if sunday.tm_mday <= 7 && offset >= taken_until && offset + month.len() <= labels.len() {
             labels.splice(offset..offset + month.len(), month.chars());
             taken_until = offset + month.len() + 1;
         }
     }
     let mut lines = vec![vec![span("    ", PLAIN), span(labels.into_iter().collect::<String>(), MUTED)]];
-    for (weekday, name) in [" Su ", " Mo ", " Tu ", " We ", " Th ", " Fr ", " Sa "].into_iter().enumerate() {
+    let names = if compact { ["    ", "Mon ", "    ", "Wed ", "    ", "Fri ", "    "] } else { [" Su ", " Mo ", " Tu ", " We ", " Th ", " Fr ", " Sa "] };
+    for (weekday, name) in names.into_iter().enumerate() {
         let mut line = vec![span(name, MUTED)];
         for week in 0..weeks {
-            if week > 0 {
+            if !compact && week > 0 {
                 line.push(span(" ", PLAIN));
             }
             line.push(match cells.get(week * 7 + weekday) {
-                Some((_, tokens)) => span("■", SHADES[level(*tokens)]),
+                Some((_, tokens)) => span(if compact { if *tokens == 0 { "·" } else { "█" } } else { "■" }, shades[level(*tokens)]),
                 None => span(" ", PLAIN),
             });
         }
         lines.push(line);
     }
     let mut legend = vec![span("   Less", MUTED)];
-    for shade in SHADES {
-        legend.extend([span(" ", PLAIN), span("■", shade)]);
+    for shade in shades {
+        legend.extend([span(" ", PLAIN), span(if compact { "█" } else { "■" }, shade)]);
     }
     legend.push(span(" More", MUTED));
     lines.extend([Vec::new(), legend]);

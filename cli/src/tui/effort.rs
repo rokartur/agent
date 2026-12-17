@@ -34,7 +34,7 @@ impl App {
     pub(super) fn effort_command(&mut self, args: &str) {
         let efforts = self.efforts();
         match args {
-            "" => self.panel = Some(Panel::Effort { level: efforts.current }),
+            "" => self.panel = Some(Panel::Effort { level: efforts.current, ultracode: self.ultracode, opened: Instant::now() }),
             "status" => self.system("effort", format!("{} ({})", efforts.current, self.effort_source)),
             "auto" => {
                 let (level, source) = efforts.default.map_or_else(|| self.base_effort.clone(), |level| (level.to_string(), "model default"));
@@ -51,6 +51,7 @@ impl App {
     }
 
     pub(super) fn reset_effort(&mut self) {
+        self.ultracode = false;
         let base = self.base_effort.0.clone();
         self.apply_settings(|s| {
             s.thinking = base;
@@ -101,9 +102,10 @@ impl App {
             return;
         }
         let model = self.model();
-        let Some(Panel::Effort { level }) = &mut self.panel else { return };
+        let Some(Panel::Effort { level, ultracode, .. }) = &mut self.panel else { return };
         let efforts = Efforts::new(model.as_ref(), level);
         match key.code {
+            KeyCode::Tab => *ultracode = !*ultracode,
             KeyCode::Esc => self.panel = None,
             KeyCode::Up | KeyCode::Left | KeyCode::Char('k' | 'h') => *level = efforts.moved(false),
             KeyCode::Down | KeyCode::Right | KeyCode::Char('j' | 'l') => *level = efforts.moved(true),
@@ -113,37 +115,133 @@ impl App {
                 }
             }
             KeyCode::Enter | KeyCode::Char('s') => {
+                self.ultracode = *ultracode;
                 self.panel = None;
-                self.pick_effort(efforts.current, key.code == KeyCode::Char('s'), None);
+                self.pick_effort(efforts.current, efforts.current == "max" || key.code == KeyCode::Char('s'), None);
             }
             _ => {}
         }
     }
 
-    pub(super) fn effort_panel(&self, level: &str, columns: usize) -> Vec<Line> {
+    pub(super) fn effort_panel(&self, level: &str, ultracode: bool, opened: Instant, columns: usize) -> Vec<Line> {
         let model = self.model();
         let efforts = Efforts::new(model.as_ref(), &self.settings.thinking);
         let selected = Efforts::new(model.as_ref(), level).current;
-        let at = efforts.levels.iter().position(|v| *v == selected).unwrap();
-        let head = truncate(&list::header(&format!("Effort · {}", self.settings.model), &[], 0), columns.saturating_sub(2));
-        let hint = "↑↓ navigate     enter select     s session only     esc cancel";
-        list::frame(vec![head], efforts.levels.len(), at, hint, columns, PANEL_ROWS, |i| {
-            let value = efforts.levels[i];
-            let description = match value {
-                "off" => "No reasoning",
-                "minimal" => "Quickest reasoning",
-                "low" => "Fast, light reasoning",
-                "medium" => "Balanced speed and depth",
-                "high" => "More thorough reasoning",
-                "xhigh" => "Extra depth for hard tasks",
-                _ => "Deepest reasoning, slowest",
-            };
-            let current = if value == efforts.current { " (current)" } else { "" };
-            let default = if Some(value) == efforts.default { " (default)" } else { "" };
-            let prefix = format!("{}. {value}{current}{default}  ", i + 1);
-            let style = if at == i { BRIGHT.bold() } else { MUTED };
-            let line = vec![span(prefix, style), span(description, MUTED)];
-            (truncate(&line, columns.saturating_sub(4)), vec![])
-        })
+        let tick = (opened.elapsed().as_millis() / 80) as usize;
+        let color = std::env::var_os("NO_COLOR").is_none();
+        let accent = match selected {
+            "off" => BRIGHT,
+            "minimal" => Style::rgb(0xff9966),
+            "low" => Style::rgb(0xffbc36),
+            "medium" => Style::rgb(0x34d77b),
+            "high" => BRIGHT,
+            _ => Style::rgb(0x45aaff),
+        };
+        let highlight = |label: &str, style: Style, animated: bool| -> Line {
+            if !color {
+                return vec![span(label, PLAIN.bold())];
+            }
+            if !animated {
+                return vec![span(label, style.bold())];
+            }
+            label.chars().enumerate().map(|(i, c)| span(c.to_string(), Style::rgb(view::pastel(tick * 12 + i * 38)).bold())).collect()
+        };
+        let inner = columns.saturating_sub(2);
+        let center = |line: Line| overlay_center(&vec![], truncate(&line, inner), columns);
+        let mut context = format!("{} (current)", efforts.current);
+        if let Some(default) = efforts.default {
+            context.push_str(&format!(" · {default} (default)"));
+        }
+
+        let title = vec![span(" Effort", BRIGHT.bold())];
+        let context = vec![span(format!("{context} "), DIM)];
+        let mut lines = vec![vec![], vec![span("─".repeat(columns), BRIGHT)]];
+        if line_width(&title) + line_width(&context) < columns {
+            lines.extend([view::spread(title, context, columns), vec![]]);
+        } else {
+            lines.extend([title, center(context)]);
+        }
+        let mut toggle = if ultracode { highlight("Ultracode", BRIGHT, true) } else { vec![span("Ultracode", BRIGHT.bold())] };
+        toggle.push(if ultracode { span("  on", Style::rgb(0x45aaff).bold()) } else { span("  off", MUTED) });
+        let mut labels = Line::new();
+        let mut pointer = 0;
+        // Keep full level names at 40 columns. On smaller screens scroll the scale around the selection.
+        let mut visible = &efforts.levels[..];
+        let minimum = |levels: &[&str]| levels.iter().map(|v| v.len()).sum::<usize>() + levels.len() - 1;
+        while visible.len() > 1 && minimum(visible) > inner {
+            let at = visible.iter().position(|v| *v == selected).unwrap();
+            visible = if at >= visible.len() / 2 { &visible[1..] } else { &visible[..visible.len() - 1] };
+        }
+        let gap = 1 + (inner.saturating_sub(minimum(visible)) / visible.len().saturating_sub(1).max(1)).min(4);
+        for (i, &value) in visible.iter().enumerate() {
+            if i > 0 {
+                labels.push(span(" ".repeat(gap), PLAIN));
+            }
+            if value == selected {
+                pointer = line_width(&labels) + (value.len() - 1) / 2;
+                labels.extend(highlight(value, accent, value == "max"));
+            } else {
+                labels.push(span(value, MUTED));
+            }
+        }
+        let scale = line_width(&labels).max(15);
+        let inset = (scale - line_width(&labels)) / 2;
+        labels.insert(0, span(" ".repeat(inset), PLAIN));
+        pointer += inset;
+        let mut track = vec![span("─".repeat(pointer), DIM), span("▲", BRIGHT.bold()), span("─".repeat(scale - pointer - 1), DIM)];
+        let side = scale + 6 + line_width(&toggle).max(14);
+        let beside = side <= inner;
+        let left = " ".repeat(columns.saturating_sub(if beside { side } else { scale }) / 2);
+        let ends = view::spread(vec![span("Faster", BRIGHT)], vec![span("Smarter", BRIGHT)], scale);
+        let align = |mut row: Line| {
+            row.insert(0, span(&left, PLAIN));
+            truncate(&row, columns)
+        };
+        lines.push(align(ends));
+        if beside {
+            track.push(span("      ", PLAIN));
+            track.extend(toggle);
+            labels.push(span(" ".repeat(scale - line_width(&labels) + 6), PLAIN));
+            labels.push(span("tab to toggle", MUTED));
+            lines.extend([align(track), align(labels)]);
+        } else {
+            lines.extend([align(track), align(labels)]);
+            toggle.push(span(" · tab to toggle", MUTED));
+            lines.push(center(toggle));
+        }
+        lines.push(if ultracode { center(vec![span(if inner >= 42 { "Ultracode: dynamic workflows on every task" } else { "Run a workflow for every task" }, MUTED)]) } else { vec![] });
+        let detail = match selected {
+            "max" => "May use many more tokens and take longer. Reserve for the hardest tasks.",
+            _ if efforts.default == Some(selected) => "The default effort for this model.",
+            "off" => "Respond without extra reasoning.",
+            "minimal" => "Quick answers for simple tasks.",
+            "low" => "Light reasoning for fast replies.",
+            "medium" => "Balance speed and reasoning depth.",
+            "high" => "Think through complex tasks in detail.",
+            _ => "Spend more tokens on difficult, multi-step problems.",
+        };
+        let detail_rows = wrap(&[span(detail, MUTED)], inner.max(2), &vec![]);
+        let extra = usize::from(inner < 72 && detail_rows.len() == 1);
+        lines.extend(detail_rows.into_iter().map(center));
+        lines.extend(std::iter::repeat_n(vec![], extra));
+        lines.extend([vec![], vec![]]);
+        let hints = if selected == "max" || !self.settings.default_thinking.is_empty() {
+            "←/→ to adjust · enter to use this session only · esc to cancel"
+        } else {
+            "←/→ to adjust · s to use this session only · enter to save · esc to cancel"
+        };
+        if width(hints) <= inner {
+            lines.push(vec![span(format!(" {hints}"), MUTED)]);
+        } else {
+            let action = if selected == "max" || !self.settings.default_thinking.is_empty() { "enter session only" } else { "s session · enter save" };
+            lines.push(center(vec![span("←/→ adjust · esc cancel", MUTED)]));
+            lines.push(center(vec![span(action, MUTED)]));
+        }
+        if !color {
+            for part in lines.iter_mut().flatten() {
+                part.style.fg = render::Color::Default;
+            }
+        }
+        lines
     }
 }

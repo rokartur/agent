@@ -65,9 +65,9 @@ impl Client {
         self.screen.invalidate();
     }
 
-    pub fn draw(&mut self, rows: Vec<Line>, cursor: (u16, u16)) {
+    pub fn draw(&mut self, rows: Vec<Line>, cursor: Option<(u16, u16)>) {
         let mut out = std::mem::take(&mut self.pending).into_bytes();
-        self.screen.draw(&mut out, rows, Some(cursor)).expect("a Vec takes every write");
+        self.screen.draw(&mut out, rows, cursor).expect("a Vec takes every write");
         self.send(json!({"output": String::from_utf8_lossy(&out)}));
     }
 

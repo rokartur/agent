@@ -10,13 +10,16 @@ pub(super) enum Panel {
         /// `x` was pressed once on the selected session; a second `x` stops it.
         confirm: bool,
     },
-    /// `row`'s section is the open tab. Typing filters all sections by name.
+    /// The Config tab. An open search owns spaces and cursor keys.
     Settings {
         row: Setting,
-        query: Editor,
+        query: Option<Editor>,
     },
+    SettingsInfo(settings_info::Info),
     Effort {
         level: &'static str,
+        ultracode: bool,
+        opened: Instant,
     },
     /// Searchable model list for the settings `row` it edits; Enter and Esc return to `back`.
     Models {
@@ -240,7 +243,7 @@ impl App {
             Panel::PluginSettings { .. } => self.plugin_settings_key(key),
             Panel::Plugin { .. } => self.plugin_key(key.code),
             Panel::Resume(_)
-            | Panel::Settings { .. }
+            | Panel::SettingsInfo(_)
             | Panel::Todos { .. }
             | Panel::Usage { .. }
             | Panel::Skills { .. }
@@ -259,6 +262,7 @@ impl App {
             }
             Panel::Resume(_) => self.resume_key(key.code),
             Panel::Settings { .. } => self.settings_key(key),
+            Panel::SettingsInfo(_) => self.info_key(key),
             Panel::Todos { .. } => self.todos_key(key.code),
             Panel::Usage { .. } => self.usage_key(key.code),
             Panel::Skills { .. } => self.skills_key(key),
@@ -369,12 +373,13 @@ impl App {
         }
     }
 
-    pub(super) fn render_panel(&self, panel: &Panel, width: usize) -> Vec<Line> {
+    pub(super) fn render_panel(&self, panel: &Panel, width: usize, height: usize) -> Vec<Line> {
         match panel {
             Panel::Resume(resume) => self.resume_panel(resume, width),
             Panel::Running { index, sessions, confirm } => self.running_panel(index, sessions, confirm, width),
-            Panel::Settings { row, query } => self.settings_panel(row, query, width),
-            Panel::Effort { level } => self.effort_panel(level, width),
+            Panel::Settings { row, query } => self.settings_panel(*row, query.as_ref(), width, height),
+            Panel::SettingsInfo(info) => self.settings_info(info, width, height),
+            Panel::Effort { level, ultracode, opened } => self.effort_panel(level, *ultracode, *opened, width),
             Panel::Models { row, query, index, effort, .. } => self.models_panel(row, query, index, *effort, width),
             Panel::VoiceModels { query, index, confirm } => self.voice_models_panel(query, index, confirm, width),
             Panel::ContextWindows { tab, query, index } => self.context_windows_panel(tab, query, index, width),
@@ -419,7 +424,9 @@ impl App {
     }
 
     fn plan_fresh_panel(&self, index: &usize, width: usize) -> Vec<Line> {
-        let [model, effort] = [Setting::Model, Setting::Thinking].map(|row| self.setting_value(row));
+        let model = vec![span(self.model().map_or(LOADING_MODELS.into(), |m| format!("{} · {}", m.provider, m.id)), BRIGHT.bold())];
+        let efforts = self.efforts();
+        let effort = choices(efforts.levels.into_iter().map(String::from), efforts.current);
         let rights = [model, effort, Vec::new()];
         let rows: Vec<list::Row> = PLAN_FRESH_ROWS.iter().zip(rights).map(|(left, right)| list::Row { left: left.to_string(), right }).collect();
         let view = list::List {

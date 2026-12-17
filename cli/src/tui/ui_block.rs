@@ -183,10 +183,10 @@ fn label(node: &Value) -> Span {
 }
 
 /// A chart's rows: the header names the label column and then each series, every other row is a label and its values.
-struct Table {
-    series: Vec<String>,
-    labels: Vec<String>,
-    values: Vec<Vec<f64>>,
+pub(super) struct Table {
+    pub series: Vec<String>,
+    pub labels: Vec<String>,
+    pub values: Vec<Vec<f64>>,
 }
 
 fn table(rows: &Value) -> Result<Table, String> {
@@ -275,7 +275,7 @@ fn bars(table: &Table, width: usize) -> Vec<Line> {
 
 /// Each series as a braille line, 2 by 4 dots a cell, on a y axis fitted to the values. A cell two lines cross takes
 /// the later series' color.
-fn line(table: &Table, width: usize) -> Vec<Line> {
+pub(super) fn line(table: &Table, width: usize) -> Vec<Line> {
     let low = table.values.iter().flatten().copied().fold(f64::INFINITY, f64::min);
     let high = table.values.iter().flatten().copied().fold(f64::NEG_INFINITY, f64::max);
     let (bottom, top) = fitted_axis(low, high);

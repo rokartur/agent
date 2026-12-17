@@ -22,6 +22,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("workspace", MidTurn::Runs, "[add <path> | remove <path> | list]: Extra directories this session also works in"),
     ("model", MidTurn::Runs, "[search]: Select model"),
     ("settings", MidTurn::Runs, "Open settings menu"),
+    ("config", MidTurn::Runs, "Search and change settings"),
     ("permissions", MidTurn::Runs, "<mode>: ask, accept edits, auto or full access"),
     ("thinking", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
     ("effort", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
@@ -210,7 +211,7 @@ impl App {
                 }
                 None => self.push(Item::Error(format!("Unknown mode {args}. Modes: {}", MODES.map(Mode::label).join(", ")))),
             },
-            "settings" => self.panel = Some(Panel::Settings { row: Setting::Model, query: Editor::new() }),
+            "settings" | "config" => self.open_settings_tab(CONFIG_TAB),
             "todos" => self.panel = Some(Panel::Todos { index: 0 }),
             "plugins" => self.panel = Some(Panel::Plugins { index: 0, confirm: false }),
             "skills" => self.panel = Some(Panel::Skills { query: Editor::new(), index: 0 }),
@@ -244,7 +245,7 @@ impl App {
             }
             "workflows" => self.open_workflows(),
             "login" => self.panel = Some(Panel::Login(login::Login::Kind { index: 0, providers: self.plugins.providers() })),
-            "voice" if args == "settings" => self.panel = Some(Panel::Settings { row: Setting::VoiceModel, query: Editor::new() }),
+            "voice" if args == "settings" => self.panel = Some(Panel::Settings { row: Setting::VoiceModel, query: None }),
             "voice" => match voice::start(&self.home, &self.settings.voice_model, &self.settings.voice_language) {
                 Ok(recording) => self.recording = Some(recording),
                 Err(e) => self.push(Item::Error(e)),
@@ -343,7 +344,7 @@ impl App {
             _ => {
                 self.push(Item::User(text.clone()));
                 let images = self.take_images(&text);
-                let prompt = if mentions_ultracode(&text) { format!("{text}\n\n{ULTRACODE_NOTE}") } else { text };
+                let prompt = if self.ultracode || mentions_ultracode(&text) { format!("{text}\n\n{ULTRACODE_NOTE}") } else { text };
                 self.start(Command::Prompt(prompt, images));
             }
         }

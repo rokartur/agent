@@ -172,8 +172,9 @@ impl App {
                 *index = 0;
             }
             Some(Panel::Settings { row, query }) => {
+                let query = query.get_or_insert_with(Editor::new);
                 query.insert(&line);
-                if let Some(&first) = matching_settings(*row, &query.text()).first() {
+                if let Some(&first) = matching_settings(&query.text()).first() {
                     *row = first;
                 }
             }
