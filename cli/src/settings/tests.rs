@@ -243,6 +243,8 @@ fn settings_survive_a_save() {
     settings.caveman = "wenyan".into();
     settings.output_style = "Concise".into();
     settings.rtk = false;
+    assert!(settings.shell_snapshot);
+    settings.shell_snapshot = false;
     settings.subagent_effort = "low".into();
     settings.subagent_model = "claude-sonnet-5-5".into();
     settings.reviewer_model = "claude-haiku-5-5".into();

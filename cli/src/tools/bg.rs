@@ -100,7 +100,13 @@ impl Terminals {
         let title: String = label.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_TITLE_CHARS).collect();
         let (stdout_file, stdout) = super::private_file("bg", "stdout")?;
         let (stderr_file, stderr) = super::private_file("bg", "stderr")?;
-        let child = crate::process::Shell::active().command(command, true)?.current_dir(cwd).stdout(stdout_file).stderr(stderr_file).spawn().map_err(|e| format!("Cannot start shell: {e}"))?;
+        #[cfg(unix)]
+        let script = super::shell_snapshot::script(command);
+        #[cfg(unix)]
+        let (command, use_sh) = (script.as_str(), !super::shell_snapshot::active());
+        #[cfg(windows)]
+        let use_sh = true;
+        let child = crate::process::Shell::active().command(command, use_sh)?.current_dir(cwd).stdout(stdout_file).stderr(stderr_file).spawn().map_err(|e| format!("Cannot start shell: {e}"))?;
         let pid = child.id();
         self.counter += 1;
         let id = format!("bt-{}", self.counter);

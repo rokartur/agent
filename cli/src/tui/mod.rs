@@ -566,7 +566,7 @@ pub struct Setup {
     /// `--resume` without an id: start with the /resume list open.
     pub pick_session: bool,
     /// Why the ponytail or caveman rules could not be downloaded at startup.
-    pub modes_error: Option<String>,
+    pub startup_errors: Vec<String>,
     /// One line per bundled plugin updated, or failed to update, at startup.
     pub plugin_updates: Vec<String>,
     /// The directory a remote start asked for, which is not on this computer, so the session started in home.
@@ -801,7 +801,7 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
 
 impl App {
     fn new(agent: &Agent, setup: Setup, commands: Sender<Command>, events: Sender<Msg>) -> App {
-        let Setup { home, settings, modes_error, plugin_updates, missing_cwd, placed, .. } = setup;
+        let Setup { home, settings, startup_errors, plugin_updates, missing_cwd, placed, .. } = setup;
         let mut recent_prompts: Vec<String> = history::load(&home.join(".agents")).into_iter().map(|entry| entry.prompt).collect();
         recent_prompts.drain(..recent_prompts.len().saturating_sub(100));
         let slash_commands: Vec<(String, String)> = BUILTIN_COMMANDS.iter().map(|(name, _, description)| (name.to_string(), description.to_string())).collect();
@@ -906,7 +906,7 @@ impl App {
                 app.system(name, format!("loaded, level {level}"));
             }
         }
-        if let Some(error) = modes_error {
+        for error in startup_errors {
             app.push(Item::Error(error));
         }
         for notice in plugin_updates {

@@ -371,6 +371,8 @@ fn main() {
     } else {
         run(options)
     };
+    #[cfg(unix)]
+    tools::shell_snapshot::cleanup();
     if let Err(message) = result {
         eprintln!("error: {message}");
         std::process::exit(1);
@@ -659,6 +661,11 @@ fn run(options: Options) -> Result<(), String> {
     });
     // Downloads only a missing file; the refresh of cached ones runs behind it, so startup never waits on it.
     let modes_error = modes::fetch(&home, &settings.ponytail, &settings.caveman, false).err();
+    #[cfg(unix)]
+    let shell_error = tools::shell_snapshot::start(settings.shell_snapshot, session.path.as_deref()).err();
+    #[cfg(windows)]
+    let shell_error = None;
+    let startup_errors: Vec<_> = modes_error.into_iter().chain(shell_error).collect();
     // Subagents use the copy their parent refreshed seconds earlier.
     if options.parent.is_none() {
         std::thread::spawn({
@@ -708,7 +715,7 @@ fn run(options: Options) -> Result<(), String> {
         }
     }
     if !options.serve {
-        if let Some(error) = &modes_error {
+        for error in &startup_errors {
             eprintln!("{error}");
         }
         // acp waits at its first prompt instead, so session/new answers while the servers connect.
@@ -803,7 +810,7 @@ fn run(options: Options) -> Result<(), String> {
             thinking_flag,
             prompt,
             pick_session: matches!(options.resume, Some(Resume::Pick)),
-            modes_error,
+            startup_errors,
             plugin_updates,
             missing_cwd: options.missing_cwd,
             placed: options.placed,
@@ -828,11 +835,14 @@ fn run(options: Options) -> Result<(), String> {
 #[cfg(unix)]
 fn reload_server(mut command: std::process::Command) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
+    tools::shell_snapshot::cleanup();
     Err(format!("Cannot restart the session server: {}", command.exec()))
 }
 
 /// The panic hook's terminal restore does not run when a signal ends the process, so a `kill` would leave the shell in raw mode.
 fn clean_up_on_signal() {
+    #[cfg(unix)]
+    tools::shell_snapshot::cleanup();
     tools::remove_spills();
     let _ = std::fs::remove_dir_all(tools::web::store_dir());
     if let Ok(home) = home() {

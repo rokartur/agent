@@ -100,6 +100,7 @@ pub struct Settings {
     /// One of `modes::OUTPUT_STYLES`, as Claude Code's `outputStyle`.
     pub output_style: String,
     pub rtk: bool,
+    pub shell_snapshot: bool,
     /// Offer the Code tool: a JavaScript script that makes several tool calls in one step.
     pub code_mode: bool,
     /// Send model requests through `headroom proxy`.
@@ -575,6 +576,7 @@ fn from_json(own: &Value) -> Settings {
         ponytail: level(&own["ponytail"], &crate::agent::modes::PONYTAIL_LEVELS, "full"),
         caveman: level(&own["caveman"], &crate::agent::modes::CAVEMAN_LEVELS, "off"),
         output_style: level(&own["output_style"], &crate::agent::modes::OUTPUT_STYLES, "default"),
+        shell_snapshot: own["shell_snapshot"].as_bool().unwrap_or(true),
         rtk: own["rtk"].as_bool().unwrap_or(true),
         code_mode: own["code_mode"].as_bool().unwrap_or(false),
         headroom: own["headroom"].as_bool().unwrap_or(false),
@@ -731,6 +733,7 @@ fn to_json(settings: &Settings) -> Value {
         "caveman": settings.caveman,
         "output_style": settings.output_style,
         "rtk": settings.rtk,
+        "shell_snapshot": settings.shell_snapshot,
         "code_mode": settings.code_mode,
         "headroom": settings.headroom,
         "headroom_url": settings.headroom_url,

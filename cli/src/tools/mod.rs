@@ -19,6 +19,8 @@ pub mod page;
 pub mod pdf;
 pub mod plan;
 pub mod rtk;
+#[cfg(unix)]
+pub mod shell_snapshot;
 pub mod todo;
 pub mod video;
 pub mod web;
@@ -231,6 +233,8 @@ pub fn bash(input: &Value, cwd: &Path, rtk: &Rtk, abort: &AtomicBool, terminal: 
     let timeout = input["timeout"].as_f64().filter(|ms| *ms > 0.0).unwrap_or(DEFAULT_BASH_TIMEOUT_MS);
     // A timeout too large for an Instant is no timeout.
     let deadline = Instant::now().checked_add(Duration::try_from_secs_f64(timeout / 1000.0).unwrap_or(Duration::MAX));
+    #[cfg(unix)]
+    let command = shell_snapshot::script(&command);
     let script = if shell == process::Shell::Bash { format!("exec 2>&1; {command}") } else { command };
     let mut capture = Capture { keep: KEEP_BYTES.max(rtk.max_bytes), ..Capture::default() };
     // ACP only carries argv. cmd.exe needs a raw command line to preserve its inner quotes.

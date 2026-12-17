@@ -9,7 +9,8 @@ fn a_page_published_with_no_terminal_attached_opens_in_the_next_one_that_attache
     let settings = crate::settings::load(&home).unwrap();
     let session = Session::start(&home.join("sessions"), false, &cwd, "m").unwrap();
     let agent = Agent::new(client, &settings, home.clone(), cwd, session, home.join("sessions"), None);
-    let setup = Setup { home: home.clone(), settings, thinking_flag: false, prompt: None, pick_session: false, modes_error: None, plugin_updates: Vec::new(), missing_cwd: None, placed: None };
+    let setup =
+        Setup { home: home.clone(), settings, thinking_flag: false, prompt: None, pick_session: false, startup_errors: Vec::new(), plugin_updates: Vec::new(), missing_cwd: None, placed: None };
     let mut app = App::new(&agent, setup, mpsc::channel().0, mpsc::channel().0);
 
     app.agent_event(Event::OpenPage("http://127.0.0.1:1/t/1".into()));
@@ -596,7 +597,8 @@ fn shown_marks_a_turn_that_ended_unseen_and_a_watched_background_task() {
     let settings = crate::settings::load(&home).unwrap();
     let session = Session::start(&home.join("sessions"), false, &cwd, "m").unwrap();
     let agent = Agent::new(client, &settings, home.clone(), cwd.clone(), session, home.join("sessions"), None);
-    let setup = Setup { home: home.clone(), settings, thinking_flag: false, prompt: None, pick_session: false, modes_error: None, plugin_updates: Vec::new(), missing_cwd: None, placed: None };
+    let setup =
+        Setup { home: home.clone(), settings, thinking_flag: false, prompt: None, pick_session: false, startup_errors: Vec::new(), plugin_updates: Vec::new(), missing_cwd: None, placed: None };
     let mut app = App::new(&agent, setup, mpsc::channel().0, mpsc::channel().0);
 
     app.working = Some(Instant::now());
