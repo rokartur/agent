@@ -458,7 +458,8 @@ test("a file added to the composer goes with the prompt, kept in the store", asy
   await thread
     .locator('input[type="file"]')
     .setInputFiles({ name: "../notes.md", mimeType: "text/markdown", buffer: Buffer.from("# notes") });
-  await expect(thread.getByText("notes.md")).toBeVisible();
+  const attachment = thread.getByRole("form", { name: "Composer" }).locator('[data-slot="attachment"]');
+  await expect(attachment).toHaveAttribute("data-state", "done");
   const composer = thread.getByRole("textbox", { name: "Message" });
   await composer.fill("read this");
   await composer.press("Enter");
@@ -473,6 +474,10 @@ test("a file added to the composer goes with the prompt, kept in the store", asy
 
   // An image in the prompt shows as its thumbnail in the prompt's row.
   await thread.locator('input[type="file"]').setInputFiles({ name: "dot.png", mimeType: "image/png", buffer: PNG });
+  await expect(attachment.filter({ has: app.page.getByRole("button", { name: "Remove dot.png" }) })).toHaveAttribute(
+    "data-state",
+    "done",
+  );
   await composer.fill("and this");
   await composer.press("Enter");
   await expect(thread.getByRole("img", { name: "dot.png" })).toHaveAttribute("src", /^data:image\/png;base64,/);
