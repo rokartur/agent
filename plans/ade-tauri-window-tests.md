@@ -168,9 +168,9 @@ Track the native window tests from [the migration baseline](https://github.com/r
 
 ## ade/src/ui/forge.rs
 
-- [ ] `with_a_fake_gh_the_pull_request_page_lists_the_checks_and_the_merge_menu_names_the_blocking_reason`
-- [ ] `a_fake_side_turn_with_three_stops_steps_the_diff_to_each_file_and_line`
-- [ ] `linking_an_issue_to_a_session_stores_the_link_in_the_index`
+- [x] [`with_a_fake_gh_the_pull_request_page_lists_the_checks_and_the_merge_menu_names_the_blocking_reason`](https://github.com/rokartur/agent/blob/6967cd80fbf54c6654d4bf73cd64f6bae661914c/ade/web/e2e/forge.e2e.ts#L66)
+- [x] [`a_fake_side_turn_with_three_stops_steps_the_diff_to_each_file_and_line`](https://github.com/rokartur/agent/blob/6967cd80fbf54c6654d4bf73cd64f6bae661914c/ade/web/e2e/forge.e2e.ts#L93)
+- [x] [`linking_an_issue_to_a_session_stores_the_link_in_the_index`](https://github.com/rokartur/agent/blob/6967cd80fbf54c6654d4bf73cd64f6bae661914c/ade/web/e2e/forge.e2e.ts#L119)
 
 ## ade/src/ui/mod.rs
 
