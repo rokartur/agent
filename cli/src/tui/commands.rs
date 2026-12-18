@@ -18,8 +18,8 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("rewind", MidTurn::Waits, "Go back to an earlier prompt: restore code, conversation or both, or summarize from there"),
     ("rename-title-ai", MidTurn::Waits, "Name the session again from its first prompt"),
     ("clone", MidTurn::Waits, "Duplicate the current session at the current position"),
-    ("import", MidTurn::Waits, "<file.jsonl>: Import and resume a session from a JSONL file"),
-    ("export", MidTurn::Runs, "[path]: Export session: .jsonl (default) or .md for plain text"),
+    ("import", MidTurn::Waits, "<file.jsonl>: Resume a session agent's /export wrote; not Claude Code logs, text or settings"),
+    ("export", MidTurn::Runs, "[path]: Write this session to a new file: .jsonl for /import (default), .md for plain text"),
     ("workspace", MidTurn::Runs, "[add <path> | remove <path> | list]: Extra directories this session also works in"),
     ("model", MidTurn::Runs, "[search]: Select model"),
     ("settings", MidTurn::Runs, "Open settings menu"),
@@ -174,7 +174,7 @@ impl App {
             }
             "rename-title-ai" => _ = self.commands.send(Command::RenameTitle),
             "clone" => self.start(Command::Clone),
-            "import" if args.is_empty() => self.push(Item::Error("Usage: /import <file.jsonl>".into())),
+            "import" if args.is_empty() => self.push(Item::Error("Usage: /import <file.jsonl>, a file agent's /export wrote. Its first line is {\"type\":\"session\",\"id\":...}.".into())),
             "import" => self.start(Command::Import(crate::tools::hashline::resolve(&self.cwd, args))),
             "export" => {
                 let out = if args.is_empty() { format!("session-{}.jsonl", self.session_id) } else { args.to_string() };

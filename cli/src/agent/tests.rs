@@ -1393,6 +1393,39 @@ fn imported_session_resumes_and_a_non_session_file_is_refused() {
 }
 
 #[test]
+fn an_import_names_why_a_file_is_refused_and_leaves_the_sessions_alone() {
+    let root = std::env::temp_dir().join(format!("agent-import-diagnostics-{}", std::process::id()));
+    let dir = root.join("sessions");
+    let session = Session::start(&dir, true, Path::new("/repo"), "m").unwrap();
+    session.append(&json!({"type": "message", "message": {"role": "user", "content": "hi"}})).unwrap();
+    let listing = || {
+        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path()).collect();
+        files.sort();
+        files.iter().map(|path| (path.clone(), std::fs::read(path).unwrap())).collect::<Vec<_>>()
+    };
+    let before = listing();
+    let fixtures = [
+        ("claude.txt", "╭───╮\n> fix the parser\n⏺ Done.\n", "looks like a plain-text transcript"),
+        ("claude.jsonl", "{\"type\":\"user\",\"sessionId\":\"5f1c\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n", "is a Claude Code session log"),
+        ("other.jsonl", "{\"type\":\"event\",\"id\":\"a1\"}\n", "has type \"event\", not \"session\""),
+        ("bad-id.jsonl", "{\"type\":\"session\",\"id\":\"a/b\"}\n", "session id \"a/b\" is not letters and digits"),
+    ];
+    let mut errors = Vec::new();
+    for (name, text, _) in fixtures {
+        std::fs::write(root.join(name), text).unwrap();
+        errors.push(Session::import(&dir, &root.join(name)).unwrap_err());
+    }
+    let after = listing();
+    let again = Session::import(&dir, session.path.as_ref().unwrap()).unwrap_err();
+    std::fs::remove_dir_all(&root).unwrap();
+    for ((name, _, why), error) in fixtures.iter().zip(&errors) {
+        assert!(error.contains(why) && error.contains("/import takes that .jsonl file"), "{name}: {error}");
+    }
+    assert_eq!(before, after);
+    assert!(again.contains("is already here; /resume"), "{again}");
+}
+
+#[test]
 fn resume_refuses_an_id_that_is_not_alphanumeric() {
     let root = std::env::temp_dir().join(format!("agent-resume-id-{}", std::process::id()));
     std::fs::create_dir_all(root.join("sessions")).unwrap();

@@ -477,14 +477,22 @@ impl Session {
         file.write_all(format!("{entry}\n").as_bytes()).map_err(|e| format!("Cannot write {}: {e}", path.display()))
     }
 
-    /// /import: copies an exported session file into `dir` and returns its id for `resume`.
+    /// /import: copies an exported session file into `dir` and returns its id for `resume`. A refused file leaves `dir` as it was.
     pub fn import(dir: &Path, file: &Path) -> Result<String, String> {
         let text = std::fs::read_to_string(file).map_err(|e| format!("Cannot read {}: {e}", file.display()))?;
-        let header: Value = text.lines().next().and_then(|line| serde_json::from_str(line).ok()).unwrap_or_default();
+        let refuse =
+            |why: String| format!("{} is not a session agent's /export wrote: {why}. /import takes that .jsonl file, whose first line is {{\"type\":\"session\",\"id\":...}}.", file.display());
+        let Ok(header) = serde_json::from_str::<Value>(text.lines().next().unwrap_or_default()) else {
+            return Err(refuse("its first line is not JSON, so it looks like a plain-text transcript, which cannot be resumed".into()));
+        };
+        if header["type"] != "session" {
+            let why = if header["sessionId"].is_string() { "it is a Claude Code session log".into() } else { format!("its first line has type {}, not \"session\"", header["type"]) };
+            return Err(refuse(why));
+        }
         let id = header["id"].as_str().unwrap_or_default();
         // The id becomes a file name, so it must not carry a path.
-        if header["type"] != "session" || id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
-            return Err(format!("{} is not an exported session.", file.display()));
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(refuse(format!("its session id {} is not letters and digits", header["id"])));
         }
         let target = dir.join(format!("{id}.jsonl"));
         std::fs::create_dir_all(dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
