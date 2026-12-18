@@ -411,20 +411,9 @@ fn usage_opens_before_its_session_logs_are_read_and_fills_in_when_they_are() {
     let mut app = test_app(&home);
     std::fs::remove_dir_all(&home).ok();
     app.submit("/usage".into(), false);
-    assert!(matches!(app.panel, Some(Panel::Usage { totals: None, .. })));
+    assert!(matches!(app.panel, Some(Panel::SettingsInfo(settings_info::Info { tab: USAGE_TAB, totals: None, .. }))));
     app.handle(Msg::UsageTotals(Box::default()));
-    assert!(matches!(app.panel, Some(Panel::Usage { totals: Some(_), .. })));
-}
-
-#[test]
-fn usage_tab_cycles_its_tabs_and_other_keys_do_nothing() {
-    let home = std::env::temp_dir().join(format!("agent-tui-usage-{}", std::process::id()));
-    let mut app = test_app(&home);
-    std::fs::remove_dir_all(&home).ok();
-    app.panel = Some(Panel::Usage { tab: USAGE_TABS.len() - 1, totals: None });
-    app.key(KeyEvent::from(KeyCode::Tab));
-    app.key(KeyEvent::from(KeyCode::Char('x')));
-    assert!(matches!(app.panel, Some(Panel::Usage { tab: 0, .. })));
+    assert!(matches!(app.panel, Some(Panel::SettingsInfo(settings_info::Info { tab: USAGE_TAB, totals: Some(_), .. }))));
 }
 
 #[test]

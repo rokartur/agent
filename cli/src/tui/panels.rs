@@ -101,11 +101,6 @@ pub(super) enum Panel {
         index: usize,
         confirm: bool,
     },
-    /// Token totals per `usage::SCOPES` and requests per day, None until read off the UI thread; the first tabs show subscription limits and the activity heatmap.
-    Usage {
-        tab: usize,
-        totals: Option<usage::Totals>,
-    },
     /// The settings a plugin declares in plugin.json; `edit` holds a string being typed.
     PluginSettings {
         plugin: String,
@@ -247,7 +242,6 @@ impl App {
             Panel::Resume(_)
             | Panel::SettingsInfo(_)
             | Panel::Todos { .. }
-            | Panel::Usage { .. }
             | Panel::Skills { .. }
             | Panel::Mcp { .. }
             | Panel::Plugins { .. }
@@ -266,7 +260,6 @@ impl App {
             Panel::Settings { .. } => self.settings_key(key),
             Panel::SettingsInfo(_) => self.info_key(key),
             Panel::Todos { .. } => self.todos_key(key.code),
-            Panel::Usage { .. } => self.usage_key(key.code),
             Panel::Skills { .. } => self.skills_key(key),
             Panel::Mcp { .. } => self.mcp_key(key),
             Panel::Plugins { .. } => self.plugins_key(key.code),
@@ -397,7 +390,6 @@ impl App {
             Panel::Plugins { index, confirm } => self.plugins_panel(index, confirm, width),
             Panel::Skills { query, index } => self.skills_panel(query, index, width),
             Panel::Mcp { index, confirm } => self.mcp_panel(index, confirm, width),
-            Panel::Usage { tab, totals } => self.usage_panel(tab, totals, width),
             Panel::PluginSettings { plugin, index, edit } => self.plugin_settings_panel(plugin, index, edit, width),
             Panel::Plugin { plugin, data, index } => self.plugin_panel(plugin, data, index, width),
             Panel::Agents { .. } => Vec::new(),

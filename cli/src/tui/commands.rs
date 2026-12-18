@@ -234,11 +234,7 @@ impl App {
             "git" => self.open_git_sidebar(),
             "context" => _ = self.commands.send(Command::Context),
             "history" => self.open_history(),
-            "usage" => {
-                self.panel = Some(Panel::Usage { tab: 0, totals: None });
-                self.read_usage_totals_in_background();
-                self.refresh_usage_in_background();
-            }
+            "usage" => self.open_settings_tab(USAGE_TAB),
             "skill-usage" => self.skill_usage(),
             "rtk" => self.rtk_gain(),
             "tasks"
