@@ -1423,7 +1423,8 @@ fn an_import_names_why_a_file_is_refused_and_leaves_the_sessions_alone() {
     let listing = || {
         let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path()).collect();
         files.sort();
-        files.iter().map(|path| (path.clone(), std::fs::read(path).unwrap())).collect::<Vec<_>>()
+        // Sizes, not contents: Windows locks the open session file against reads.
+        files.iter().map(|path| (path.clone(), std::fs::metadata(path).unwrap().len())).collect::<Vec<_>>()
     };
     let before = listing();
     let fixtures = [
