@@ -2,7 +2,7 @@ import { completeMarkdown, Markdown } from "@rokartur/ui/markdown";
 import { useSmoothText } from "@rokartur/ui/streaming";
 import { TextShimmer } from "@rokartur/ui/text-shimmer";
 import { useQuery } from "@tanstack/react-query";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IconName } from "../icons";
@@ -73,11 +73,21 @@ export function ThreadView({ rows, live, onLink, onRewind, onQuote, onSideChat, 
   const findInput = useRef<HTMLInputElement>(null);
   const matches = useMemo(() => (find ? findMatches(rows, find.query) : []), [rows, find?.query]);
   const current = find ? matches[find.at] : undefined;
+  const lastHtml = useMemo(() => rows.findLastIndex((row) => row.kind === "html"), [rows]);
+  const [closedPlayer, setClosedPlayer] = useState<number | null>(null);
   const list = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroller.current,
     estimateSize: () => 64,
     getItemKey: (ix) => rows[ix].id,
+    rangeExtractor: useCallback(
+      (range: Parameters<typeof defaultRangeExtractor>[0]) => {
+        const visible = defaultRangeExtractor(range);
+        // Keep the frame mounted as its row moves from the transcript into the player.
+        return lastHtml >= 0 && lastHtml < visible[0] ? [lastHtml, ...visible] : visible;
+      },
+      [lastHtml],
+    ),
     overscan: 6,
     paddingStart: 16,
   });
@@ -176,7 +186,7 @@ export function ThreadView({ rows, live, onLink, onRewind, onQuote, onSideChat, 
         aria-busy={live}
         // Focusable, so a click in the thread gives it the keys: the arrows scroll it and mod+f finds in it.
         tabIndex={0}
-        className="h-full overflow-y-auto"
+        className="isolate h-full overflow-y-auto"
         // Only the user stops the follow: the list moves its own scrollTop when a row above the view measures other
         // than its estimate, which on a slow machine left the follow off before the thread reached its end.
         onWheel={(event) => {
@@ -202,27 +212,67 @@ export function ThreadView({ rows, live, onLink, onRewind, onQuote, onSideChat, 
         <div className="relative w-full" style={{ height: list.getTotalSize() }}>
           {list.getVirtualItems().map((item) => {
             const row = rows[item.index];
+            const mini =
+              item.index === lastHtml && row.id !== closedPlayer && item.index < (list.range?.startIndex ?? 0);
             return (
               <div
                 key={item.key}
                 data-index={item.index}
                 data-row={row.kind}
                 ref={list.measureElement}
-                className="absolute top-0 left-0 flex w-full justify-center"
-                style={{ transform: `translateY(${item.start}px)` }}
+                className={cn(
+                  "flex w-full justify-center",
+                  mini ? "pointer-events-none sticky top-3 z-10" : "absolute top-0 left-0",
+                )}
+                style={mini ? undefined : { transform: `translateY(${item.start}px)` }}
               >
                 <div
                   className={cn(
-                    "group relative w-full max-w-[760px] px-6",
+                    "group relative w-full",
+                    mini ? "pr-10 pl-6" : "max-w-[760px] px-6",
                     row.kind === "text" || row.kind === "user" ? "pb-1" : "pb-6",
                   )}
                 >
-                  <RowView
-                    row={row}
-                    streaming={item.index === streamed}
-                    openKeys={keysOf(open, row.id)}
-                    toggle={toggle}
-                  />
+                  {row.kind === "html" ? (
+                    <div className="h-[360px]">
+                      <div
+                        className={cn(
+                          "flex flex-col overflow-hidden rounded-lg",
+                          mini
+                            ? "pointer-events-auto ml-auto h-60 w-80 max-w-full border border-border bg-background shadow-md"
+                            : "h-full",
+                        )}
+                      >
+                        {mini && (
+                          <div role="toolbar" aria-label="HTML preview" className="flex justify-end gap-1 p-1">
+                            <IconButton
+                              label="Scroll to the render"
+                              icon="arrow-up"
+                              onClick={() => showRow(item.index)}
+                            />
+                            <IconButton
+                              label="Close the mini player"
+                              icon="close"
+                              onClick={() => setClosedPlayer(row.id)}
+                            />
+                          </div>
+                        )}
+                        <iframe
+                          title="Agent frame"
+                          sandbox=""
+                          srcDoc={row.html}
+                          className="min-h-0 w-full flex-1 border-0"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <RowView
+                      row={row}
+                      streaming={item.index === streamed}
+                      openKeys={keysOf(open, row.id)}
+                      toggle={toggle}
+                    />
+                  )}
                   {onQuote && !comment && selection?.row === row.id && row.kind === "text" && (
                     <div role="toolbar" aria-label="Reply selection" className="mt-1 flex gap-1">
                       <button
@@ -502,11 +552,6 @@ const RowView = memo(function RowView({ row, streaming, openKeys, toggle }: RowP
       return <ImageRow src={`data:${row.mime};base64,${row.data}`} />;
     case "tools":
       return <ToolsRow calls={row.calls} isOpen={isOpen} flip={flip} />;
-    case "html":
-      // Opaque origin: an agent's frame runs no script against the app.
-      return (
-        <iframe title="Agent frame" sandbox="" srcDoc={row.html} className="h-[360px] w-full rounded-lg border-0" />
-      );
     case "report":
       return (
         <Card>

@@ -33,6 +33,48 @@ const reply = [
   "[the other session](ade://session/u)",
 ].join("\n");
 
+test("the newest HTML render keeps its document while scrolling into the mini player and back", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("player", 1)]);
+  seedSession(
+    home,
+    "player",
+    records([
+      { type: "agent_html", uri: "ui://old", html: "<p>Older preview</p>" },
+      ...pairs(6),
+      { type: "agent_html", uri: "ui://latest", html: "<label>Preview note <input></label>" },
+      ...pairs(35),
+    ]),
+  );
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  const player = thread.getByRole("toolbar", { name: "HTML preview" });
+  await expect(player).toBeInViewport();
+  await thread.getByRole("log").focus();
+  await app.page.keyboard.press("ControlOrMeta+f");
+  const find = thread.getByRole("textbox", { name: "Find in thread" });
+  await find.click();
+  await find.press("Escape");
+  const frame = thread.locator('[data-row="html"] iframe').last();
+  await expect(frame).toHaveAttribute("sandbox", "");
+  const input = frame.contentFrame().getByRole("textbox", { name: "Preview note" });
+  await input.fill("keep this value");
+  await player.getByRole("button", { name: "Scroll to the render" }).click();
+  await expect(player).toHaveCount(0);
+  await expect(frame).toBeInViewport();
+  await expect(input).toHaveValue("keep this value");
+  const log = thread.getByRole("log");
+  await log.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect(player).toBeInViewport();
+  await expect(input).toHaveValue("keep this value");
+  await player.getByRole("button", { name: "Close the mini player" }).click();
+  await expect(player).toHaveCount(0);
+  await expect(frame).not.toBeInViewport();
+  await app.quit();
+});
+
 test("the first prompt opens a centered project composer, then moves the conversation into the thread", async ({
   launch,
 }) => {
