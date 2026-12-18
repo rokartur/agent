@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { expect, newHome, seedIndex, test } from "./app";
@@ -142,5 +142,95 @@ test("local HTML loads its stylesheet and image in the native browser", async ({
     await expect.poll(title).toBe("yes 17");
   } finally {
     await app.quit();
+  }
+});
+
+test("design mode attaches the picked element from both a local page and an HTTP URL", async ({ launch }) => {
+  const home = newHome();
+  const cwd = join(home, "worktree");
+  mkdirSync(cwd, { recursive: true });
+  const localPage = join(cwd, "design.html");
+  writeFileSync(
+    localPage,
+    `<!doctype html><title>Design local</title><button id="pick-me" style="color: rgb(12, 34, 56)">Pick me</button>`,
+  );
+  const server = await serve(cwd);
+  try {
+    seedIndex(home, [{ id: "design", title: "Design", cwd, command: [], updated: 1 }]);
+    const app = await launch(home);
+    try {
+      await app.page.getByRole("button", { name: "Open browser", exact: true }).click();
+      const pane = app.page.getByRole("region", { name: "Browser preview" });
+      const address = pane.getByRole("textbox", { name: "Web address" });
+      const devtools = await app.browser.newBrowserCDPSession();
+      let nextMsg = 1;
+      const evalOnTarget = async (sessionId: string, expression: string) => {
+        const id = nextMsg++;
+        const reply = new Promise<unknown>((resolve) => {
+          const onMsg = (event: { sessionId: string; message: string }) => {
+            if (event.sessionId !== sessionId) return;
+            const parsed = JSON.parse(event.message) as { id?: number; result?: { result?: { value?: unknown } } };
+            if (parsed.id !== id) return;
+            devtools.off("Target.receivedMessageFromTarget", onMsg);
+            resolve(parsed.result?.result?.value);
+          };
+          devtools.on("Target.receivedMessageFromTarget", onMsg);
+        });
+        await devtools.send("Target.sendMessageToTarget", {
+          sessionId,
+          message: JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true } }),
+        });
+        return reply;
+      };
+
+      const pickOnTarget = async (urlPrefix: string, selector: string) => {
+        const target = async () =>
+          (await devtools.send("Target.getTargets")).targetInfos.find((t) => t.url.startsWith(urlPrefix));
+        await expect.poll(async () => !!(await target())).toBe(true);
+        const designButton = pane.getByRole("button", { name: "Design mode", exact: true });
+        await designButton.click();
+        await expect(designButton).toHaveAttribute("aria-pressed", "true");
+        const { sessionId } = await devtools.send("Target.attachToTarget", {
+          targetId: (await target())!.targetId,
+          flatten: false,
+        });
+        await expect.poll(() => evalOnTarget(sessionId, "Boolean(window.__adeDesign)")).toBe(true);
+        await evalOnTarget(
+          sessionId,
+          `(() => { const el = document.querySelector(${JSON.stringify(selector)}); el && el.click(); return Boolean(el); })()`,
+        );
+        await expect(designButton).toHaveAttribute("aria-pressed", "false");
+        await devtools.send("Target.detachFromTarget", { sessionId });
+      };
+
+      // 1) Local HTML page
+      await address.fill(localPage);
+      await address.press("Enter");
+      await pickOnTarget("http://adefile.localhost/", "#pick-me");
+      await expect(pane.getByRole("status")).toContainText("Attached #pick-me");
+      const removeButtons = app.page.getByRole("button", { name: /Remove design-.*\.md/ });
+      await expect(removeButtons).toHaveCount(1);
+
+      // 2) HTTP server URL
+      const httpUrl = `http://localhost:${server.port}/`;
+      await address.fill(httpUrl);
+      await address.press("Enter");
+      await pickOnTarget(httpUrl, "h1");
+      await expect(pane.getByRole("status")).toContainText("Attached");
+      await expect(removeButtons).toHaveCount(2);
+
+      const blobs = join(home, ".agents", "app", "blobs");
+      const notes = readdirSync(blobs, { recursive: true, encoding: "utf8" })
+        .filter((path) => path.endsWith(".md"))
+        .map((path) => readFileSync(join(blobs, path), "utf8"));
+      expect(notes.some((text) => text.includes("#pick-me") && text.includes("rgb(12, 34, 56)"))).toBe(true);
+      expect(
+        notes.some((text) => text.includes(`http://localhost:${server.port}/`) && text.includes("Worktree server")),
+      ).toBe(true);
+    } finally {
+      await app.quit();
+    }
+  } finally {
+    server.child.kill();
   }
 });

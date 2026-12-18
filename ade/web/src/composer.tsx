@@ -1,5 +1,6 @@
 import { Button } from "@rokartur/ui/button";
 import {
+  MenuItem,
   PromptInput,
   PromptInputActions,
   PromptInputAddMenu,
@@ -13,8 +14,11 @@ import {
   PromptInputSubmit,
   PromptInputTextarea,
   PromptInputTools,
+  usePromptInput,
   type PromptMessage,
 } from "@rokartur/ui/prompt-input";
+import { AnnotateDialog } from "./annotate-dialog";
+import { onComposerAttach } from "./composer-attachments";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -149,6 +153,7 @@ export function Composer({
         globalDrop
       >
         <PromptInputQueue />
+        <ComposerAttachmentBridge sessionId={id} />
         <PromptInputAttachments />
         <PromptInputBody>
           <PromptInputTextarea placeholder="Ask anything. @ files, $ skills, / commands" />
@@ -163,7 +168,7 @@ export function Composer({
         </PromptInputBody>
         <PromptInputFooter>
           <PromptInputTools>
-            <PromptInputAddMenu />
+            <ComposerAddWithAnnotate />
             {(agents.data?.length ?? 0) > 0 && (
               <PromptInputSelect
                 label="Agent"
@@ -198,6 +203,44 @@ export function Composer({
         </PromptInputFooter>
       </PromptInput>
     </div>
+  );
+}
+
+function ComposerAttachmentBridge({ sessionId }: { sessionId: string }) {
+  const { addFiles } = usePromptInput();
+  useEffect(() => onComposerAttach(sessionId, addFiles), [sessionId, addFiles]);
+  return null;
+}
+
+function ComposerAddWithAnnotate() {
+  const { addFiles } = usePromptInput();
+  const [image, setImage] = useState<File | null>(null);
+  const pickerRef = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={pickerRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        className="hidden"
+        onChange={(event) => {
+          const picked = event.target.files?.[0] ?? null;
+          event.target.value = "";
+          if (picked) setImage(picked);
+        }}
+      />
+      <PromptInputAddMenu>
+        <MenuItem onSelect={() => pickerRef.current?.click()}>Annotate an image</MenuItem>
+      </PromptInputAddMenu>
+      <AnnotateDialog
+        file={image}
+        onClose={() => setImage(null)}
+        onDone={(annotated) => {
+          addFiles([annotated]);
+          setImage(null);
+        }}
+      />
+    </>
   );
 }
 

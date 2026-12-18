@@ -168,6 +168,7 @@ fn main() {
     };
     let app = tauri::Builder::default()
         .manage(local_page::LocalPages::default())
+        .manage(browser::BrowserDesign::default())
         .register_asynchronous_uri_scheme_protocol("adefile", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             let tab = ctx.webview_label().to_owned();

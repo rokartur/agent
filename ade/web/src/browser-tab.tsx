@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { attachToComposer } from "./composer-attachments";
 
 type Server = { port: number; command: string };
 type Bounds = { x: number; y: number; width: number; height: number };
@@ -12,6 +13,7 @@ type Action =
   | "reload"
   | "close"
   | { zoom: number }
+  | { design: boolean }
   | { find: { text: string; forward: boolean; next: boolean } };
 
 function useServers(session: string | undefined, enabled: boolean) {
@@ -69,6 +71,8 @@ export function BrowserTab({
   const [failed, setFailed] = useState("");
   const [finding, setFinding] = useState(false);
   const [phrase, setPhrase] = useState("");
+  const [design, setDesign] = useState(false);
+  const [notice, setNotice] = useState("");
   const addressField = useRef<HTMLInputElement>(null);
   const lastNavigation = useRef("");
   const [zoom, setZoom] = useState(1);
@@ -169,17 +173,33 @@ export function BrowserTab({
       if (kind === "started") {
         lastNavigation.current = url;
         setFailed("");
+        setDesign(false);
       }
       if (kind === "committed") enqueue(() => action({ zoom: scale.current }));
       if (kind === "failed" && lastNavigation.current === url) setFailed(url);
       if (document.activeElement !== addressField.current && (kind === "address" || kind === "committed"))
         setAddress(url);
     });
+    const pickListener = listen<[string, string, string, string]>(
+      "browser-design-pick",
+      ({ payload: [tab, selector, filename, encoded] }) => {
+        if (tab !== id) return;
+        setDesign(false);
+        const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+        const file = new File([bytes], filename, { type: "text/markdown" });
+        if (session && attachToComposer(session, [file])) {
+          setNotice(`Attached ${selector}`);
+        } else {
+          setNotice(`Picked ${selector}`);
+        }
+      },
+    );
     return () => {
       void listener.then((stop) => stop());
+      void pickListener.then((stop) => stop());
       enqueue(() => action("close"));
     };
-  }, [id]);
+  }, [id, session]);
   const find = (text: string, forward: boolean, next: boolean) =>
     enqueue(() => action({ find: { text, forward, next } }));
   const closeFind = () => {
@@ -194,6 +214,8 @@ export function BrowserTab({
       setFailed("");
       setFinding(false);
       setPhrase("");
+      setDesign(false);
+      setNotice("");
       setAddress("");
       scale.current = 1;
       setZoom(1);
@@ -242,7 +264,24 @@ export function BrowserTab({
         <button type="submit">Go</button>
       </form>
       {opened && (
-        <div className="flex justify-end gap-2 px-2 text-sm">
+        <div className="flex items-center justify-end gap-2 px-2 text-sm">
+          {notice && (
+            <span role="status" className="mr-auto truncate text-xs text-muted">
+              {notice}
+            </span>
+          )}
+          <button
+            type="button"
+            aria-pressed={design}
+            onClick={() => {
+              const next = !design;
+              setDesign(next);
+              setNotice("");
+              enqueue(() => action({ design: next }));
+            }}
+          >
+            Design mode
+          </button>
           <button onClick={() => (finding ? closeFind() : setFinding(true))}>Find on page</button>
           <button aria-label="Zoom out" onClick={() => adjust(-0.25)}>
             −
