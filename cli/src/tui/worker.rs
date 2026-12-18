@@ -117,13 +117,21 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                     }
                     continue;
                 }
-                Command::Rewind { at, entry } => match agent.rewind(at) {
-                    Ok(files) => {
-                        let _ = events.send(Msg::Rewound { messages: agent.history.messages.clone(), files, entry });
-                        continue;
+                Command::Rewind { at, entry, scope } => {
+                    let rewound = match scope {
+                        RewindScope::Both => agent.rewind(at),
+                        RewindScope::Conversation => agent.forget_from(at).map(|()| None),
+                        RewindScope::Code => agent.restore_files_only(at),
+                        RewindScope::Summarize => agent.summarize_from(at).map(|()| None),
+                    };
+                    match rewound {
+                        Ok(files) => {
+                            let _ = events.send(Msg::Rewound { messages: agent.history.messages.clone(), files, entry, scope });
+                            continue;
+                        }
+                        Err(error) => Err(error),
                     }
-                    Err(error) => Err(error),
-                },
+                }
                 Command::Worktree(cwd) => agent
                     .move_to(cwd, &mut |event| {
                         let _ = events.send(Msg::Agent(event));

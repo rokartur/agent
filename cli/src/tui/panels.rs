@@ -168,6 +168,8 @@ pub(super) enum Panel {
     Rewind {
         index: usize,
         points: Vec<RewindPoint>,
+        /// The highlighted row of `REWIND_OPTIONS` once Enter picked the prompt at `index`.
+        option: Option<usize>,
     },
     /// /changes: files this session changed; Enter opens the diff.
     Changes {
@@ -250,7 +252,7 @@ impl App {
             | Panel::Worktrees(_)
             | Panel::Agents { .. }
             | Panel::Tasks { .. }
-            | Panel::Rewind { .. }
+            | Panel::Rewind { option: None, .. }
             | Panel::Changes { .. }
             | Panel::History(_)
             | Panel::Accounts { .. }
@@ -440,7 +442,7 @@ impl App {
             Panel::Login(login) => login.render(width, PANEL_ROWS),
             Panel::Accounts { logout, query, index } => self.accounts_panel(logout, query, index, width),
             Panel::History(history) => self.history_panel(history, width),
-            Panel::Rewind { index, points } => self.rewind_panel(index, points, width),
+            Panel::Rewind { index, points, option } => self.rewind_panel(index, points, *option, width),
             Panel::Changes { files, index } => self.changes_panel(files, index, width),
             Panel::Plan { index } => plan_lines(*index, width),
             Panel::PlanFresh { index } => self.plan_fresh_panel(index, width),

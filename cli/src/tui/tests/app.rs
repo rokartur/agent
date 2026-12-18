@@ -773,6 +773,38 @@ fn ultracode_counts_only_as_a_whole_word() {
 }
 
 #[test]
+fn the_rewind_panel_asks_what_to_restore_and_restores_the_draft_only_with_the_conversation() {
+    let home = std::env::temp_dir().join(format!("agent-tui-rewind-scope-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let points = || vec![RewindPoint { at: 0, text: "first".into(), images: Vec::new() }, RewindPoint { at: 2, text: "second".into(), images: Vec::new() }];
+    let pick = |app: &mut App, downs: usize| {
+        app.editor.set("");
+        app.panel = Some(Panel::Rewind { index: 1, points: points(), option: None });
+        app.key(KeyCode::Enter.into());
+        for _ in 0..downs {
+            app.key(KeyCode::Down.into());
+        }
+        app.key(KeyCode::Enter.into());
+        (app.panel.is_none(), app.editor.text())
+    };
+    app.panel = Some(Panel::Rewind { index: 1, points: points(), option: None });
+    app.key(KeyCode::Enter.into());
+    let screen = app.render_panel(app.panel.as_ref().unwrap(), 80, 30).iter().map(text).collect::<Vec<_>>().join("\n");
+    assert!(screen.contains("Rewind to: second") && screen.contains("Restore code, keep the conversation") && screen.contains("Summarize from here"), "{screen}");
+    app.key(KeyCode::Esc.into());
+    assert!(matches!(app.panel, Some(Panel::Rewind { option: None, .. })), "Esc goes back to the prompts");
+    assert_eq!(pick(&mut app, 1), (true, "second".into()), "conversation only puts the prompt back in the editor");
+    assert_eq!(pick(&mut app, 2), (true, String::new()), "code only keeps the conversation, so no draft");
+    assert_eq!(pick(&mut app, 4), (true, String::new()), "never mind");
+    app.push(Item::User("kept".into()));
+    let shown = app.entries.len();
+    app.handle(Msg::Rewound { messages: Vec::new(), files: Some(RestoredFiles { restored: vec!["a.txt".into()], kept: Vec::new() }), entry: Some(0), scope: RewindScope::Code });
+    assert_eq!(app.entries.len(), shown + 1, "a code-only rewind keeps the transcript");
+    assert!(matches!(&app.entries.last().unwrap().item, Item::System { text, .. } if text == "Kept the conversation and restored a.txt."));
+}
+
+#[test]
 fn rewind_entry_finds_the_chosen_prompt_among_repeats_and_bash_output() {
     let entry = |item: Item| Entry { item, cache: None };
     let user = |text: &str| entry(Item::User(text.into()));

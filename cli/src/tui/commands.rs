@@ -15,6 +15,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("clear", MidTurn::Waits, "Start a fresh conversation"),
     ("resume", MidTurn::Runs, "Resume a saved session"),
     ("rename-title", MidTurn::Runs, "Rename the current session"),
+    ("rewind", MidTurn::Waits, "Go back to an earlier prompt: restore code, conversation or both, or summarize from there"),
     ("rename-title-ai", MidTurn::Waits, "Name the session again from its first prompt"),
     ("clone", MidTurn::Waits, "Duplicate the current session at the current position"),
     ("import", MidTurn::Waits, "<file.jsonl>: Import and resume a session from a JSONL file"),
@@ -164,6 +165,7 @@ impl App {
                 self.reset_effort();
                 self.start(Command::Clear);
             }
+            "rewind" => _ = self.commands.send(Command::RewindPoints),
             "rename-title" if args.is_empty() => self.push(Item::Error("Usage: /rename-title <name>".into())),
             "rename-title" => {
                 let _ = self.commands.send(Command::Rename(args.to_string()));

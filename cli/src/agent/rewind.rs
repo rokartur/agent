@@ -26,6 +26,26 @@ impl Agent {
         Ok(files)
     }
 
+    /// Puts back the files the prompts from message `index` on changed, and keeps the conversation; the next prompt tells the model.
+    pub fn restore_files_only(&mut self, index: usize) -> Result<Option<RestoredFiles>, String> {
+        let Some(snapshots) = &self.snapshots else { return Ok(None) };
+        let files = restore_files(snapshots, &self.history.checkpoints, &self.history.file_checkpoints, index)?;
+        if !files.restored.is_empty() {
+            self.shell_context.push(format!("The user put these files back as they were before an earlier prompt, undoing the later edits to them: {}", files.restored.join(", ")));
+        }
+        Ok(Some(files))
+    }
+
+    /// Replaces message `index` and every later one with a summary, which goes to the model with the next prompt. Files stay.
+    // shortcut: the summary waits in memory for the next prompt, so quitting before one loses it; save it as a session entry if that bites.
+    pub fn summarize_from(&mut self, index: usize) -> Result<(), String> {
+        let tail = self.history.messages[index..].to_vec();
+        let summary = self.summarize(&tail, None)?;
+        self.forget_from(index)?;
+        self.shell_context.push(format!("The conversation from here on was replaced by this summary:\n\n<summary>\n{summary}\n</summary>"));
+        Ok(())
+    }
+
     /// Drops message `index` and every later one from the context, and leaves the files as they are.
     pub fn forget_from(&mut self, index: usize) -> Result<(), String> {
         // Saved first: a rewind only in memory would come back on resume.

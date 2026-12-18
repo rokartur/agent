@@ -1237,6 +1237,28 @@ fn rewind_restores_only_what_this_session_changed() {
 }
 
 #[test]
+fn restoring_only_the_code_keeps_the_conversation_and_tells_the_model() {
+    let _index = SNAPSHOT_INDEX.lock().unwrap();
+    let (root, work) = git_work("agent-restore-code-only");
+    std::fs::write(work.join("a.txt"), "v1").unwrap();
+    let settings = crate::settings::load(&root).unwrap();
+    let session = Session::start(&root.join("sessions"), true, &work, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&root).unwrap(), &settings, root.clone(), work.clone(), session, root.join("sessions"), None);
+    let snapshots = Snapshots::open(&root, &work).unwrap();
+    let before = snapshots.take().unwrap();
+    std::fs::write(work.join("a.txt"), "v2").unwrap();
+    let after = snapshots.take().unwrap();
+    agent.snapshots = Some(snapshots);
+    agent.history.messages = vec![user("one"), assistant("ok"), user("edit a"), assistant("done")];
+    agent.history.checkpoints = vec![Checkpoint { at: 3, before, after, head: None }];
+    let files = agent.restore_files_only(2).unwrap().unwrap();
+    let text = std::fs::read_to_string(work.join("a.txt")).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!((files.restored, text, agent.history.messages.len()), (vec!["a.txt".to_string()], "v1".to_string(), 4));
+    assert!(agent.shell_context.iter().any(|note| note.ends_with("a.txt")));
+}
+
+#[test]
 fn rewind_keeps_a_file_that_was_ignored_before_the_tool_call() {
     let _index = SNAPSHOT_INDEX.lock().unwrap();
     let (root, work) = git_work("agent-restore-ignored");

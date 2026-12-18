@@ -184,7 +184,7 @@ impl App {
             Msg::VoiceDownload { name, received } => self.voice_download_progress(name, received),
             Msg::VoiceDownloaded { name, result } => self.voice_download_done(name, result),
             Msg::RewindPoints(points) if points.is_empty() => self.hint = Some(("Nothing to rewind yet".into(), Instant::now())),
-            Msg::RewindPoints(points) => self.replace_panel(Panel::Rewind { index: points.len() - 1, points }),
+            Msg::RewindPoints(points) => self.replace_panel(Panel::Rewind { index: points.len() - 1, points, option: None }),
             Msg::Changes(Ok(None)) => self.system("changes", "File snapshots are off outside a git repo."),
             Msg::Changes(Ok(Some(files))) if files.is_empty() => self.system("changes", "No files changed in this session."),
             Msg::Changes(Ok(Some(files))) => self.replace_panel(Panel::Changes { files, index: 0 }),
@@ -196,17 +196,19 @@ impl App {
                 self.push(Item::Lines(context_lines(split, &instructions, window, session, self.last_usage)));
             }
             Msg::Retracted(point) => self.take_back(point),
-            Msg::Rewound { messages, files, entry } => {
-                match entry {
-                    Some(entry) => self.entries.truncate(entry),
-                    None => {
-                        self.entries.truncate(self.header_len);
-                        self.push_history(&messages);
+            Msg::Rewound { messages, files, entry, scope } => {
+                if scope != RewindScope::Code {
+                    match entry {
+                        Some(entry) => self.entries.truncate(entry),
+                        None => {
+                            self.entries.truncate(self.header_len);
+                            self.push_history(&messages);
+                        }
                     }
+                    self.context_tokens = 0;
+                    self.stream.reset(&self.session_id, &messages, self.cwd.clone(), self.context_window());
                 }
-                self.context_tokens = 0;
-                self.stream.reset(&self.session_id, &messages, self.cwd.clone(), self.context_window());
-                self.system("rewind", rewind_note(files));
+                self.system("rewind", rewind_note(scope, files));
             }
         }
     }

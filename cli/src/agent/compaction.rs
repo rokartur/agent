@@ -177,7 +177,7 @@ impl Agent {
         Ok(handoff_prompt(&summary, self.session.path.as_deref(), goal))
     }
 
-    fn summarize(&mut self, messages: &[Value], focus: Option<&str>) -> Result<String, String> {
+    pub(super) fn summarize(&mut self, messages: &[Value], focus: Option<&str>) -> Result<String, String> {
         let request = self.summary_request(messages, focus);
         let reply = send_summary(&self.client, &self.session, &request, &self.abort)?;
         self.read_summary(reply)

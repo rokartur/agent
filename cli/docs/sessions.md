@@ -32,7 +32,13 @@ Indexes in `rewind`, `tool_checkpoint` and `compaction` are message indexes. Two
 
 ## Rewind
 
-Esc Esc on an idle session lists `RewindPoint`s: every user prompt with its index. Picking one truncates the conversation and, inside a git repo, restores the work tree from the checkpoint snapshots (`agent/snapshots.rs`): a private repo under `~/.agents/snapshots` holds a tree per tool call that edited files. Ignored files are not stored. Files changed since the agent last wrote them are left alone and listed (`RestoredFiles`).
+Esc Esc on an idle session, or `/rewind`, lists `RewindPoint`s: every user prompt with its index. Picking one asks what to restore (`RewindScope`):
+
+- Restore code and conversation (`Agent::rewind`): truncates the conversation and, inside a git repo, restores the work tree from the checkpoint snapshots (`agent/snapshots.rs`): a private repo under `~/.agents/snapshots` holds a tree per tool call that edited files. Ignored files are not stored. Files changed since the agent last wrote them are left alone and listed (`RestoredFiles`).
+- Restore conversation, keep the files (`forget_from`): truncates the conversation only.
+- Restore code, keep the conversation (`restore_files_only`): restores the files the same way and keeps every message; the next prompt tells the model which files went back.
+- Summarize from here (`summarize_from`): summarizes the chosen prompt and everything after it with the compaction prompt, drops those messages and sends the summary with the next prompt. Earlier messages stay as they were, and files stay.
+- Never mind closes the panel. Esc goes back to the list of prompts.
 
 ## Compaction and clearing old tool results
 

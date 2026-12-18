@@ -239,6 +239,7 @@ enum Msg {
         messages: Vec<Value>,
         files: Option<RestoredFiles>,
         entry: Option<usize>,
+        scope: RewindScope,
     },
     Changes(Result<Option<Vec<FileChange>>, String>),
     Context {
@@ -296,10 +297,11 @@ enum Command {
     RewindPoints,
     /// Drops the last prompt if the model has not answered it.
     Retract,
-    /// Drops the prompt at message `at` and everything after it; `entry` passes through to `Msg::Rewound`.
+    /// Goes back to the prompt at message `at` as `scope` says; `entry` passes through to `Msg::Rewound`.
     Rewind {
         at: usize,
         entry: Option<usize>,
+        scope: RewindScope,
     },
     Changes,
     Context,
@@ -352,7 +354,7 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 4] = [
         "Stop",
         &[
             ("Esc", "abort the running turn; before any answer, take the prompt back into the editor"),
-            ("Esc Esc", "rewind to an earlier prompt and its files (idle)"),
+            ("Esc Esc", "rewind to an earlier prompt, its files or both, as /rewind (idle)"),
             ("Ctrl+C Ctrl+C", "quit"),
             ("Ctrl+D", "quit on an empty editor"),
         ],
@@ -1320,11 +1322,35 @@ fn notice_tone(text: &str) -> Tone {
     if text.contains("error") || text.contains("fail") { Tone::Error } else { Tone::Info }
 }
 
-fn rewind_note(files: Option<RestoredFiles>) -> String {
-    let Some(files) = files else { return "Rewound the conversation. Files are not tracked outside a git repo.".into() };
+/// What the second step of the rewind panel does to the conversation and the files from the chosen prompt on.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum RewindScope {
+    Both,
+    Conversation,
+    Code,
+    Summarize,
+}
+
+/// The second step of the rewind panel; None closes it.
+const REWIND_OPTIONS: [(Option<RewindScope>, &str); 5] = [
+    (Some(RewindScope::Both), "Restore code and conversation"),
+    (Some(RewindScope::Conversation), "Restore conversation, keep the files"),
+    (Some(RewindScope::Code), "Restore code, keep the conversation"),
+    (Some(RewindScope::Summarize), "Summarize from here"),
+    (None, "Never mind"),
+];
+
+fn rewind_note(scope: RewindScope, files: Option<RestoredFiles>) -> String {
+    let start = match scope {
+        RewindScope::Conversation => return "Rewound the conversation. Files stay as they are.".into(),
+        RewindScope::Summarize => return "Replaced the conversation from that prompt on with a summary, sent with your next prompt. Files stay as they are.".into(),
+        RewindScope::Both => "Rewound the conversation",
+        RewindScope::Code => "Kept the conversation",
+    };
+    let Some(files) = files else { return format!("{start}. Files are not tracked outside a git repo.") };
     let mut note = match files.restored.len() {
-        0 => "Rewound the conversation. No files to restore.".to_string(),
-        _ => format!("Rewound the conversation and restored {}.", files.restored.join(", ")),
+        0 => format!("{start}. No files to restore."),
+        _ => format!("{start} and restored {}.", files.restored.join(", ")),
     };
     if !files.kept.is_empty() {
         note += &format!(" Kept {}: changed after the agent wrote them.", files.kept.join(", "));

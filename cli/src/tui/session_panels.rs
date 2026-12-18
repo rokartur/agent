@@ -132,33 +132,53 @@ impl App {
     }
 
     pub(super) fn rewind_key(&mut self, code: KeyCode) {
-        let Some(Panel::Rewind { index, points }) = self.panel.as_mut() else { return };
+        let Some(Panel::Rewind { index, points, option }) = self.panel.as_mut() else { return };
+        let Some(selected) = option else {
+            match code {
+                KeyCode::Up => *index = index.saturating_sub(1),
+                KeyCode::Down => *index = (*index + 1).min(points.len() - 1),
+                KeyCode::Enter => *option = Some(0),
+                _ => {}
+            }
+            return;
+        };
         match code {
-            KeyCode::Up => *index = index.saturating_sub(1),
-            KeyCode::Down => *index = (*index + 1).min(points.len() - 1),
+            KeyCode::Up => *selected = selected.saturating_sub(1),
+            KeyCode::Down => *selected = (*selected + 1).min(REWIND_OPTIONS.len() - 1),
+            KeyCode::Esc => *option = None,
             KeyCode::Enter => {
+                let Some(scope) = REWIND_OPTIONS[*selected].0 else {
+                    self.panel = None;
+                    return;
+                };
                 let entry = rewind_entry(&self.entries, points, *index);
                 let point = points.swap_remove(*index);
                 self.panel = None;
-                let _ = self.commands.send(Command::Rewind { at: point.at, entry });
-                self.restore_draft(point);
+                if scope == RewindScope::Summarize {
+                    self.system("rewind", "Summarizing...");
+                }
+                let _ = self.commands.send(Command::Rewind { at: point.at, entry, scope });
+                if matches!(scope, RewindScope::Both | RewindScope::Conversation) {
+                    self.restore_draft(point);
+                }
             }
             _ => {}
         }
     }
 
-    pub(super) fn rewind_panel(&self, index: &usize, points: &[RewindPoint], width: usize) -> Vec<Line> {
-        let rows: Vec<list::Row> = points.iter().map(|point| list::Row { left: point.text.lines().next().unwrap_or_default().chars().take(60).collect(), right: Vec::new() }).collect();
-        let view = list::List {
-            title: "Rewind".into(),
-            tabs: &[],
-            tab: 0,
-            search: None,
-            rows: &rows,
-            selected: *index,
-            empty: "",
-            hint: "↑↓ navigate     enter rewind here, restoring the files it changed     esc close",
+    pub(super) fn rewind_panel(&self, index: &usize, points: &[RewindPoint], option: Option<usize>, width: usize) -> Vec<Line> {
+        let first_line = |point: &RewindPoint| point.text.lines().next().unwrap_or_default().chars().take(60).collect::<String>();
+        let (title, rows, selected, hint): (String, Vec<list::Row>, usize, &str) = match option {
+            None => {
+                let rows = points.iter().map(|point| list::Row { left: first_line(point), right: Vec::new() }).collect();
+                ("Rewind".to_string(), rows, *index, "↑↓ navigate     enter pick this prompt     esc close")
+            }
+            Some(option) => {
+                let rows = REWIND_OPTIONS.iter().map(|(_, label)| list::Row { left: label.to_string(), right: Vec::new() }).collect();
+                (format!("Rewind to: {}", first_line(&points[*index])), rows, option, "↑↓ navigate     enter choose     esc back")
+            }
         };
+        let view = list::List { title, tabs: &[], tab: 0, search: None, rows: &rows, selected, empty: "", hint };
         view.render(width, PANEL_ROWS)
     }
 
