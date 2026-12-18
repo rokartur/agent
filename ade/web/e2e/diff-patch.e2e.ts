@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
 import { expect, newHome, readSession, seedIndex, seedSession, test } from "./app";
@@ -190,10 +190,13 @@ test("the attribution gutter follows the agent's line after a human inserts abov
   seedIndex(home, [
     { id: "authors", title: "Authorship", cwd: repo, updated: 1, command: [process.env.ADE_APP!, "--fake-agent"] },
   ]);
+  const checkout = join(home, "linked-checkout");
+  if (process.platform !== "win32") symlinkSync(repo, checkout, "dir");
+  const recordedPath = process.platform === "win32" ? path : join(checkout, "authors.txt");
   seedSession(home, "authors", [
-    { seq: 1, event: { type: "wrote", path, first: 1, removed: 0, added: 1, hashes: [crc32("human")] } },
+    { seq: 1, event: { type: "wrote", path: recordedPath, first: 1, removed: 0, added: 1, hashes: [crc32("human")] } },
     { seq: 2, event: { type: "rewind", from: 1 } },
-    { seq: 3, event: { type: "wrote", path, first: 1, removed: 0, added: 1, hashes: [crc32("agent")] } },
+    { seq: 3, event: { type: "wrote", path: recordedPath, first: 1, removed: 0, added: 1, hashes: [crc32("agent")] } },
   ]);
   const app = await launch(home);
   try {

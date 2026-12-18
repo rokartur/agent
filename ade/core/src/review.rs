@@ -158,7 +158,10 @@ fn agent_lines(records: &[Record], root: &Path) -> HashMap<String, Vec<usize>> {
     let mut marks: HashMap<String, Vec<Option<Option<u32>>>> = HashMap::new();
     for record in records {
         let Event::Wrote { path, first, removed, added, hashes } = &record.event else { continue };
-        let Ok(relative) = Path::new(path).strip_prefix(root) else { continue };
+        let path = Path::new(path);
+        // A checkout reached through a symlink or an ordinary Windows drive path can have a different canonical root.
+        let canonical = if path.is_absolute() && !path.starts_with(root) { path.canonicalize().ok() } else { None };
+        let Ok(relative) = canonical.as_deref().unwrap_or(path).strip_prefix(root) else { continue };
         let lines = marks.entry(relative.to_string_lossy().into_owned()).or_default();
         if lines.len() < first + removed {
             lines.resize(first + removed, None);
