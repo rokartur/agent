@@ -36,6 +36,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("auto-review", MidTurn::Runs, "List calls the auto-mode reviewer denied; <n> allows one once, <n> session for the session"),
     ("thinking", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
     ("effort", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
+    ("init", MidTurn::Waits, "Explore the repo and create or update AGENTS.md; ~/.agents/prompts/init.md overrides the prompt"),
     ("memory", MidTurn::Runs, "Manage auto-memory, instructions and saved notes"),
     ("code-mode", MidTurn::Runs, "Turn Code mode on or off: the model writes one script for many tool calls"),
     ("fast", MidTurn::Runs, "Step speed, or on (fast), off (standard), ultrafast; quicker output, billed higher, on models that offer it"),
@@ -379,6 +380,7 @@ impl App {
             }
             "resume" => self.open_resume(),
             "code-review" => self.send_expanded(&text, crate::agent::prompt::expand_builtin(&self.templates, crate::agent::prompt::CODE_REVIEW, args)),
+            "init" => self.send_expanded(&text, crate::agent::prompt::expand_builtin(&self.templates, crate::agent::prompt::INIT, args)),
             "eval-builder" => self.send_expanded(&text, crate::agent::prompt::expand_eval_builder(&self.templates, args)),
             skill
                 if let Some(skill) = skill.strip_prefix("skill:")

@@ -1216,3 +1216,28 @@ fn ctrl_s_stashes_and_restores_draft_with_pastes_and_images_and_ctrl_g_requests_
     assert_eq!(app.editor.text(), "from external editor");
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn init_command_expands_builtin_prompt_and_memory_e_opens_external_editor() {
+    let home = std::env::temp_dir().join(format!("agent-tui-init-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    let (commands, sent_cmds) = mpsc::channel();
+    app.commands = commands;
+    let (client, sent_term) = server::Client::fake(1);
+    app.add_client(client);
+    app.typing_client = Some(1);
+
+    app.submit("/init focus on tests".into(), false);
+    let Ok(Command::Prompt(prompt, _)) = sent_cmds.try_recv() else { panic!("/init sent no Prompt command") };
+    assert!(prompt.contains("AGENTS.md") && prompt.contains("focus on tests"), "{prompt}");
+
+    // /memory -> Down to User instructions -> `e` asks the terminal to open the file in $EDITOR.
+    app.open_memory();
+    app.key(KeyCode::Down.into());
+    app.key(KeyCode::Char('e').into());
+    let req: Value = serde_json::from_str(&sent_term.try_recv().unwrap()).unwrap();
+    assert!(req["edit"]["path"].as_str().is_some_and(|p| p.ends_with("AGENTS.md")), "{req}");
+
+    let _ = std::fs::remove_dir_all(&home);
+}

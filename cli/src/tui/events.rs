@@ -49,6 +49,7 @@ impl App {
                         self.hint = Some(("Editor returned immediately unchanged; for GUI editors use e.g. VISUAL=\"code --wait\"".into(), Instant::now()));
                     }
                 } else if let Some(path) = path {
+                    let _ = self.commands.send(Command::Apply(Box::new(self.settings.clone())));
                     self.system("editor", format!("Closed {path}; changes apply on the next turn."));
                 }
             }
