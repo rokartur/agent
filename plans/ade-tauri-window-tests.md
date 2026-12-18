@@ -26,7 +26,7 @@ Track the native window tests from [the migration baseline](https://github.com/r
 - [ ] `the_sidebar_footer_opens_one_page_at_a_time`
 - [ ] `files_dropped_on_a_session_row_open_it_with_them_attached`
 - [ ] `hovering_a_session_row_shows_its_card`
-- [ ] `a_server_started_in_the_worktree_shows_in_the_status_bar_and_as_a_card_in_the_browser`
+- [x] [`a_server_started_in_the_worktree_shows_in_the_status_bar_and_as_a_card_in_the_browser`](https://github.com/rokartur/agent/blob/eba5474a5fcea0363835779a68d19d004c5730a8/ade/web/e2e/browser.e2e.ts#L28)
 - [ ] `a_design_mode_pick_lands_in_the_draft_with_its_selector_and_computed_styles`
 - [ ] `the_keep_awake_segment_shows_a_running_turn_and_a_click_lets_the_mac_sleep`
 - [x] [`the_composer_of_an_empty_session_sits_in_the_middle_until_the_first_prompt`](https://github.com/rokartur/agent/blob/4633005536736407bee2c2321004c50a8816f194/ade/web/e2e/thread.e2e.ts#L97)
