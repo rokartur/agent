@@ -16,7 +16,7 @@ use ade_core::workspace::{self, Creation, Progress, Script};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State, Window};
+use tauri::{AppHandle, Emitter, Manager, State, Window};
 
 /// One frame at 120 Hz: a burst of records reaches the page at most this often (mechanic 1 in `plans/ade.md`).
 const FRAME: Duration = Duration::from_millis(8);
@@ -208,6 +208,9 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: 
     let (meta, launch, live, history) = {
         let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
         let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+        if store.unreachable().contains(&id) {
+            return Err("The session host is unreachable".into());
+        }
         if meta.archived {
             return Err("This session is archived".into());
         }
@@ -387,8 +390,13 @@ async fn agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result<Arc<A
             if let Some(reason) = live.refused.lock().unwrap().clone() {
                 return Err(reason);
             }
-            if let Some(agent) = live.agent.lock().unwrap().clone() {
-                return Ok(agent);
+            let mut cached = live.agent.lock().unwrap();
+            if let Some(agent) = cached.as_ref() {
+                if !matches!(agent.as_ref(), Agent::Attach(attach) if attach.reader_finished()) {
+                    return Ok(agent.clone());
+                }
+                agent.close();
+                cached.take();
             }
             let other = starting.clone();
             if other.is_none() {
@@ -412,6 +420,7 @@ async fn start_agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result
     let mut started = agents::start(&meta.command, launch, &meta.cwd, &meta.agent_session, live.events.clone()).await;
     if let Err(error) = &started
         && !meta.agent_session.is_empty()
+        && agents::attach::host(&meta.command).is_none()
     {
         let _ = live.events.send(Event::Notice { text: format!("Could not resume the agent's session ({error}); started a new one without its history.") }).await;
         started = agents::start(&meta.command, launch, &meta.cwd, "", live.events.clone()).await;
@@ -425,7 +434,14 @@ fn record_events(app: &AppHandle, id: &str, log: &Log, mut next: u64, turn: &Mut
     while let Ok(first) = received.recv_blocking() {
         let mut events = vec![first];
         events.extend(std::iter::from_fn(|| received.try_recv().ok()));
-        // shortcut: a remote session's link state is dropped, not shown; it comes with remote threads.
+        // Connection state is transient. A reopened thread reads it from the store, independently of its history.
+        if let Some(up) = events.iter().rev().find_map(|event| match event {
+            Event::Link { up } => Some(*up),
+            _ => None,
+        }) {
+            app.state::<Mutex<Store>>().lock().unwrap().set_unreachable(id, !up);
+            let _ = app.emit("session-link", id);
+        }
         events.retain(|event| !matches!(event, Event::Link { .. }));
         let records: Vec<Record> = events
             .into_iter()

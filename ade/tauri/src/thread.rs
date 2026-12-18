@@ -19,6 +19,8 @@ pub struct Transcript {
     /// The composer's text when the session was last left, or the prompt a rewind took back.
     pub draft: String,
     pub working: bool,
+    pub remote_host: Option<String>,
+    pub unreachable: bool,
     /// Enter sends the prompt; otherwise mod+Enter does.
     pub enter_sends: bool,
     /// The command line of the session's agent, `agent acp` when it stores none.
@@ -33,7 +35,9 @@ pub fn session_records(store: State<Mutex<Store>>, id: String) -> Result<Transcr
     let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
     let (working, enter_sends) = (store.running().contains(&id), store.settings(Some(meta.project())).enter_sends);
     let command = crate::ipc::command_of(&meta);
-    Ok(Transcript { records: event::retire(store::read_records(&store.session_log(&id))), seen: meta.seen, draft: meta.draft, working, enter_sends, command })
+    let remote_host = ade_core::agents::attach::host(&command).filter(|_| ade_core::agents::attaches(&command)).map(str::to_owned);
+    let unreachable = remote_host.is_some() && store.unreachable().contains(&id);
+    Ok(Transcript { remote_host, unreachable, records: event::retire(store::read_records(&store.session_log(&id))), seen: meta.seen, draft: meta.draft, working, enter_sends, command })
 }
 
 /// Remembers `seq` as the last record session `id`'s thread showed, when the thread is left.
@@ -99,6 +103,9 @@ pub fn rewind_session(store: State<Mutex<Store>>, sessions: State<crate::ipc::Se
     }
     if meta.archived {
         return Err("This session is archived".into());
+    }
+    if store.unreachable().contains(&id) {
+        return Err("The session host is unreachable".into());
     }
     // The agent remembers the rewound turns, so the next prompt starts a new one.
     sessions.forget(&id);

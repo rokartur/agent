@@ -836,6 +836,8 @@ export type Transcript_Deserialize = {
 	/**  The composer's text when the session was last left, or the prompt a rewind took back. */
 	draft: string,
 	working: boolean,
+	remote_host?: string | null,
+	unreachable: boolean,
 	/**  Enter sends the prompt; otherwise mod+Enter does. */
 	enter_sends: boolean,
 	/**  The command line of the session's agent, `agent acp` when it stores none. */
@@ -849,6 +851,8 @@ export type Transcript_Serialize = {
 	/**  The composer's text when the session was last left, or the prompt a rewind took back. */
 	draft: string,
 	working: boolean,
+	remote_host: string | null,
+	unreachable: boolean,
 	/**  Enter sends the prompt; otherwise mod+Enter does. */
 	enter_sends: boolean,
 	/**  The command line of the session's agent, `agent acp` when it stores none. */

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
 import type { Page } from "@playwright/test";
@@ -32,6 +32,57 @@ const reply = [
   "",
   "[the other session](ade://session/u)",
 ].join("\n");
+
+test("a remote thread stays readable offline and Retry reconnects the original session", async ({ launch }) => {
+  test.skip(process.platform === "win32", "The test relay is a POSIX executable");
+  const home = newHome();
+  const relay = join(home, "test-relay");
+  writeFileSync(
+    relay,
+    [
+      "#!/bin/sh",
+      'echo "$@" >> "$HOME/relay-calls"',
+      '[ -f "$HOME/online" ] || exit 1',
+      "read -r hello || exit 1",
+      'echo \'{"server":123,"client":1}\'',
+      'echo \'{"session":"original"}\'',
+      'echo "$$" > "$HOME/relay-pid"',
+      "while read -r message; do :; done",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  seedIndex(home, [
+    {
+      ...session("t", 1),
+      agent_session: "original",
+      draft: "saved note",
+      command: [relay, "serve", "--on", "studio-test"],
+    },
+  ]);
+  seedSession(home, "t", records(pairs(1)));
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  await expect(thread.getByText("reply 0")).toBeVisible();
+  await expect(thread.getByText(/studio-test is unreachable/)).toBeVisible();
+  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+  await expect(thread.getByRole("button", { name: "Rewind to here" })).toHaveCount(0);
+  writeFileSync(join(home, "online"), "");
+  await thread.getByRole("button", { name: "Retry connection" }).click();
+  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveValue("saved note");
+  await expect(thread.getByText(/studio-test is unreachable/)).toHaveCount(0);
+  const calls = readFileSync(join(home, "relay-calls"), "utf8").trim().split("\n");
+  expect(calls.length).toBeGreaterThanOrEqual(2);
+  for (const call of calls) expect(call).toContain("--on studio-test --session original");
+  await thread.getByRole("textbox", { name: "Message" }).fill("edited before disconnect");
+  unlinkSync(join(home, "online"));
+  process.kill(Number(readFileSync(join(home, "relay-pid"), "utf8")), "SIGTERM");
+  await expect(thread.getByText(/studio-test is unreachable/)).toBeVisible();
+  await expect(thread.getByText("reply 0")).toBeVisible();
+  writeFileSync(join(home, "online"), "");
+  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveValue("edited before disconnect");
+  expect(readFileSync(join(home, "relay-calls"), "utf8")).toContain("--on studio-test --server 123");
+  await app.quit();
+});
 
 test("an archived thread opens read-only from its link and unarchives with its saved draft", async ({ launch }) => {
   const home = newHome();

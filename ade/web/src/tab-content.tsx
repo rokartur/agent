@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Composer, type ComposerHandle } from "./composer";
@@ -73,6 +74,23 @@ function SessionThread({
 }) {
   const records = useQuery({ queryKey: ["records", id], queryFn: () => sessionRecords(id) });
   const client = useQueryClient();
+  const remote = !!records.data?.remote_host;
+  useEffect(() => {
+    if (!remote) return;
+    let active = true;
+    const refresh = () => client.invalidateQueries({ queryKey: ["records", id] });
+    const listening = listen<string>("session-link", ({ payload }) => {
+      if (active && payload === id) void refresh();
+    });
+    // Refresh after subscribing so a link transition during the initial read cannot be lost.
+    void listening.then(() => {
+      if (active) void refresh();
+    });
+    return () => {
+      active = false;
+      void listening.then((stop) => stop());
+    };
+  }, [client, id, remote]);
   const stored = useMemo<LiveThread>(
     () => ({
       thread: storedThread(records.data?.records ?? [], records.data?.seen ?? null),
@@ -105,10 +123,10 @@ function SessionThread({
     };
   }, [id, client]);
   // A new session's agent starts now, so its pickers show before the first prompt.
-  const empty = records.data?.records.length === 0;
+  const shouldWarm = records.data?.records.length === 0 || remote;
   useEffect(() => {
-    if (empty && !archived) void warmSession(id);
-  }, [id, empty, archived]);
+    if (shouldWarm && !archived) void warmSession(id);
+  }, [id, shouldWarm, archived]);
   // Leaving the thread marks its last record seen, for the visit line the next time it opens.
   const last = useRef(-1);
   last.current = current.seq;
@@ -130,6 +148,8 @@ function SessionThread({
     await rewindSession(id, nth);
     await client.invalidateQueries({ queryKey: ["records", id] });
   };
+  const host = records.data?.unreachable ? records.data.remote_host : null;
+  const readOnly = archived || !!host;
   const request = current.working ? openRequest(current.thread.rows) : undefined;
   const said = useAnnouncement(request ? "needs_you" : current.working ? "working" : "idle");
   return (
@@ -143,8 +163,8 @@ function SessionThread({
           rows={current.thread.rows}
           live={current.working}
           onLink={onLink}
-          onQuote={archived ? undefined : (text, comment) => composer.current?.quoteReply(text, comment)}
-          onRewind={archived ? undefined : (nth) => void onRewind(nth)}
+          onQuote={readOnly ? undefined : (text, comment) => composer.current?.quoteReply(text, comment)}
+          onRewind={readOnly ? undefined : (nth) => void onRewind(nth)}
         />
       </div>
       {archived ? (
@@ -161,6 +181,13 @@ function SessionThread({
             }}
           >
             Unarchive
+          </button>
+        </div>
+      ) : host ? (
+        <div className="mx-4 mb-4 flex items-center justify-between gap-2 rounded border border-border px-4 py-2 text-sm">
+          <span role="status">{host} is unreachable. The thread is read-only until the connection returns.</span>
+          <button type="button" onClick={() => void warmSession(id)}>
+            Retry connection
           </button>
         </div>
       ) : (
