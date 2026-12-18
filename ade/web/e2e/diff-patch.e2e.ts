@@ -218,10 +218,11 @@ test("image review decodes each Git base and worktree side, including adds, dele
   mkdirSync(repo);
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args], { cwd: repo });
+  // Distinct file sizes keep rapid writes visible to Git on filesystems with coarse timestamps.
   const png = [
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
     "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGNgYPgPRAAFAgH/wSuWnwAAAABJRU5ErkJggg==",
-    "iVBORw0KGgoAAAANSUhEUgAAAAMAAAABCAIAAACUgoPjAAAADUlEQVR4nGNg+M8AQQAO+wL+qNVhjAAAAABJRU5ErkJggg==",
+    "iVBORw0KGgoAAAANSUhEUgAAAAMAAAABCAIAAACUgoPjAAAAEklEQVR4nGNgFVU1cAhIKGgAAAgCAlCGxDTSAAAAAElFTkSuQmCC",
   ].map((encoded) => Buffer.from(encoded, "base64"));
   const write = (file: string, version: number) => writeFileSync(join(repo, file), png[version]!);
   git("init", "-q", "-b", "main");
@@ -238,27 +239,37 @@ test("image review decodes each Git base and worktree side, including adds, dele
   writeFileSync(join(repo, "broken.png"), Buffer.from([0, 1, 2]));
   unlinkSync(join(repo, "gone.png"));
   git("mv", "old name.png", "new name.png");
+  expect(git("diff", "--numstat", "HEAD", "--", "sample.png").toString().trim()).toBe("-\t-\tsample.png");
   seedIndex(home, [
     { id: "images", title: "Images", cwd: repo, updated: 1, command: [process.env.ADE_APP!, "--fake-agent"] },
   ]);
   const app = await launch(home);
   try {
     const diff = app.page.getByTestId("diff");
-    const sizes = (path: string) =>
-      diff
-        .getByRole("group", { name: `Image comparison for ${path}`, exact: true })
-        .locator("figure")
-        .evaluateAll((figures) => figures.map((figure) => figure.querySelector("img")?.naturalWidth ?? null));
-    await expect.poll(() => sizes("sample.png")).toEqual([2, 3]);
-    await expect.poll(() => sizes("new.png")).toEqual([null, 1]);
+    const base = diff.getByRole("combobox", { name: "Diff base" });
+    await expect(base).toBeVisible({ timeout: 30_000 });
+    const expectSizes = async (path: string, widths: (number | null)[]) => {
+      await diff.getByRole("button", { name: `Collapse ${path}`, exact: true }).scrollIntoViewIfNeeded();
+      const group = diff.getByRole("group", { name: `Image comparison for ${path}`, exact: true });
+      await expect(group).toBeVisible();
+      await expect
+        .poll(() =>
+          group
+            .locator("figure")
+            .evaluateAll((figures) => figures.map((figure) => figure.querySelector("img")?.naturalWidth ?? null)),
+        )
+        .toEqual(widths);
+    };
+    await expectSizes("sample.png", [2, 3]);
+    await expectSizes("new.png", [null, 1]);
     await expect(diff.getByRole("group", { name: "Image comparison for broken.png" })).toContainText(
       "Cannot display this image",
     );
-    await expect.poll(() => sizes("new name.png")).toEqual([3, 3]);
+    await expectSizes("new name.png", [3, 3]);
     await diff.getByRole("button", { name: "Expand gone.png" }).click();
-    await expect.poll(() => sizes("gone.png")).toEqual([2, null]);
-    await diff.getByRole("combobox", { name: "Diff base" }).selectOption("prior");
-    await expect.poll(() => sizes("sample.png")).toEqual([1, 3]);
+    await expectSizes("gone.png", [2, null]);
+    await base.selectOption("prior");
+    await expectSizes("sample.png", [1, 3]);
   } finally {
     await app.quit();
   }

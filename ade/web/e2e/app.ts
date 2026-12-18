@@ -7,7 +7,8 @@ import { chromium, expect, test as base, type Page } from "@playwright/test";
 // ADE_E2E_PORT moves every port, so two worktrees' suites can run side by side on one machine.
 const PORT = Number(process.env.ADE_E2E_PORT ?? 9333);
 // Past the worker's app on PORT and the bench's on PORT + 1.
-let nextPort = PORT + 2;
+// Playwright replaces a worker after a failure. Its old CEF helpers may still hold their profiles.
+let nextPort = PORT + 2 + 64 * Number(process.env.TEST_WORKER_INDEX ?? 0);
 // Every fake agent session streams this many chunks.
 export const FAKE_CHUNKS = 200;
 
