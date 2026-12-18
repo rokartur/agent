@@ -107,6 +107,8 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
     let ending = show(BufReader::new(reader), &mut std::io::stdout(), |request| {
         let answer = if request["suspend"] == true {
             suspend_terminal(&paused, &key_lock)
+        } else if request["edit"].is_object() {
+            edit_in_external_editor(&paused, &key_lock, &request["edit"])
         } else if let Some(name) = request["forget"].as_str() {
             crate::home().and_then(|home| forget_environment(&home, name, &place.environment)).unwrap_or_else(|error| json!({"failed": error}))
         } else {
@@ -146,6 +148,130 @@ fn suspend_terminal(paused: &AtomicBool, key_lock: &Mutex<()>) -> Value {
 #[cfg(not(unix))]
 fn suspend_terminal(_paused: &AtomicBool, _key_lock: &Mutex<()>) -> Value {
     json!({"redraw": true})
+}
+
+/// Opens either a prompt text (via a private 0600 temp `.md` file) or an existing file path in `$VISUAL`/`$EDITOR`.
+fn edit_in_external_editor(paused: &AtomicBool, key_lock: &Mutex<()>, spec: &Value) -> Value {
+    let Some((program, args)) = resolve_editor_command() else {
+        return json!({"edited": {"error": "No editor found. Set VISUAL or EDITOR (for example `code --wait` or `nano`)."}});
+    };
+    if let Some(path) = spec["path"].as_str() {
+        let target = Path::new(path);
+        let outcome = with_terminal_suspended(paused, key_lock, || run_editor_on_file(&program, &args, target));
+        return match outcome {
+            Ok(_) => json!({"edited": {"path": path}}),
+            Err(error) => json!({"edited": {"error": error}}),
+        };
+    }
+    let initial = spec["text"].as_str().unwrap_or_default();
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let temp_path = std::env::temp_dir().join(format!("agent-prompt-{}-{stamp}.md", std::process::id()));
+    let write_res = crate::process::private_file().create(true).write(true).truncate(true).open(&temp_path).and_then(|mut file| file.write_all(initial.as_bytes()));
+    if let Err(error) = write_res {
+        return json!({"edited": {"error": format!("Cannot create temporary prompt file: {error}")}});
+    }
+    let outcome = with_terminal_suspended(paused, key_lock, || run_editor_on_file(&program, &args, &temp_path));
+    let read_res = std::fs::read_to_string(&temp_path);
+    let _ = std::fs::remove_file(&temp_path);
+    match (outcome, read_res) {
+        (Err(error), _) => json!({"edited": {"error": error}}),
+        (Ok(_), Err(error)) => json!({"edited": {"error": format!("Cannot read edited prompt: {error}")}}),
+        (Ok(elapsed), Ok(raw)) => {
+            let text = raw.replace("\r\n", "\n").replace('\r', "\n");
+            let unchanged_fast = text == initial && elapsed < Duration::from_millis(300);
+            json!({"edited": {"text": text, "unchanged_fast": unchanged_fast}})
+        }
+    }
+}
+
+fn run_editor_on_file(program: &str, args: &[String], path: &Path) -> Result<Duration, String> {
+    let started = Instant::now();
+    // The external editor needs the user's foreground terminal, unlike background child processes.
+    #[allow(clippy::disallowed_methods)]
+    let status = std::process::Command::new(program)
+        .args(args)
+        .arg(path)
+        .stdin(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::inherit())
+        .status()
+        .map_err(|error| format!("Cannot launch editor `{program}`: {error}"))?;
+    if !status.success() {
+        return Err(format!("Editor `{program}` exited with {status}."));
+    }
+    Ok(started.elapsed())
+}
+
+fn resolve_editor_command() -> Option<(String, Vec<String>)> {
+    for var in ["VISUAL", "EDITOR"] {
+        if let Ok(value) = std::env::var(var)
+            && let Some(cmd) = split_editor_command(&value)
+        {
+            return Some(cmd);
+        }
+    }
+    #[cfg(windows)]
+    {
+        Some(("notepad.exe".into(), Vec::new()))
+    }
+    #[cfg(not(windows))]
+    {
+        if command_in_path("code") {
+            return Some(("code".into(), vec!["--wait".into()]));
+        }
+        for candidate in ["nano", "vi"] {
+            if command_in_path(candidate) {
+                return Some((candidate.into(), Vec::new()));
+            }
+        }
+        Some(("vi".into(), Vec::new()))
+    }
+}
+
+#[cfg(not(windows))]
+fn command_in_path(name: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
+}
+
+/// Splits an editor command line like `code --wait` or `"C:\Program Files\App\ed.exe" --wait` into `(program, args)`.
+fn split_editor_command(raw: &str) -> Option<(String, Vec<String>)> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut quote = None;
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some(open) if ch == open => quote = None,
+            Some('\'') => current.push(ch),
+            Some('"') => {
+                if ch == '\\' && !cfg!(windows) {
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                } else {
+                    current.push(ch);
+                }
+            }
+            None if ch == '\'' || ch == '"' => quote = Some(ch),
+            None if ch.is_whitespace() => {
+                if !current.is_empty() {
+                    parts.push(std::mem::take(&mut current));
+                }
+            }
+            None if ch == '\\' && !cfg!(windows) => {
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            }
+            _ => current.push(ch),
+        }
+    }
+    if !current.is_empty() {
+        parts.push(current);
+    }
+    let mut iter = parts.into_iter();
+    let program = iter.next()?;
+    Some((program, iter.collect()))
 }
 
 /// Whether the terminal's background is light: its answer to OSC 11, else COLORFGBG; None when neither tells.
@@ -492,6 +618,17 @@ mod tests {
         assert_eq!(answer["place"]["environment"], "laptop");
         assert_eq!(answer["place"]["saved"], json!(["laptop"]));
         assert!(answer["place"]["environments"].as_array().unwrap().contains(&json!("laptop")));
+    }
+
+    #[test]
+    fn split_editor_command_handles_args_and_quoted_paths() {
+        assert_eq!(split_editor_command("code --wait"), Some(("code".into(), vec!["--wait".into()])));
+        assert_eq!(
+            split_editor_command("  \"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code\" --wait "),
+            Some(("/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code".into(), vec!["--wait".into()]))
+        );
+        assert_eq!(split_editor_command("nvim"), Some(("nvim".into(), Vec::new())));
+        assert_eq!(split_editor_command("   "), None);
     }
 
     #[test]

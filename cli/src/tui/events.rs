@@ -37,6 +37,21 @@ impl App {
                     client.invalidate();
                 }
             }
+            Msg::Edited { id, text, path, unchanged_fast, error } => {
+                if let Some(client) = self.clients.iter_mut().find(|client| client.id == id) {
+                    client.invalidate();
+                }
+                if let Some(error) = error {
+                    self.push(Item::Error(error));
+                } else if let Some(text) = text {
+                    self.editor.set_from_external(&text);
+                    if unchanged_fast {
+                        self.hint = Some(("Editor returned immediately unchanged; for GUI editors use e.g. VISUAL=\"code --wait\"".into(), Instant::now()));
+                    }
+                } else if let Some(path) = path {
+                    self.system("editor", format!("Closed {path}; changes apply on the next turn."));
+                }
+            }
             Msg::TerminalFailed(error) => self.push(Item::Error(error)),
             Msg::Place(id, place) => self.replace_place(id, place),
             Msg::Background(id, light) => {

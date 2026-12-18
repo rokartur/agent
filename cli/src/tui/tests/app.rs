@@ -1171,3 +1171,48 @@ fn memory_panel_edits_selected_instructions_and_opens_the_project_memory_index()
     assert_eq!(std::fs::read_to_string(file).unwrap(), "newer note");
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn ctrl_s_stashes_and_restores_draft_with_pastes_and_images_and_ctrl_g_requests_editor() {
+    let home = std::env::temp_dir().join(format!("agent-tui-stash-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let (client, sent) = server::Client::fake(1);
+    app.add_client(client);
+    app.typing_client = Some(1);
+    app.editor.insert("check ");
+    app.editor.paste("line1\nline2\nline3\nline4");
+    app.attach(Ok(json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "abc"}})));
+    assert!(app.editor.text().contains("[Pasted text #1 +4 lines]"));
+    assert!(app.editor.text().contains("[Image #1]"));
+
+    // Ctrl+G asks the attached terminal to open the expanded prompt text.
+    app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
+    let req: Value = serde_json::from_str(&sent.try_recv().unwrap()).unwrap();
+    let edit_text = req["edit"]["text"].as_str().unwrap();
+    assert!(edit_text.contains("line1\nline2\nline3\nline4") && edit_text.contains("[Image #1]"), "{edit_text}");
+
+    // Ctrl+S stashes the draft (with pastes and images) and shows the modes hint.
+    app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    assert!(app.editor.is_empty());
+    assert!(app.images.is_empty());
+    assert!(app.modes().iter().map(|s| s.text.as_str()).collect::<String>().contains("stashed draft (ctrl+s to restore)"));
+
+    // Ctrl+S on an empty editor restores the draft with its paste and image intact.
+    app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    assert!(app.editor.text().contains("[Pasted text #1 +4 lines]"));
+    assert!(app.editor.text().contains("[Image #1]"));
+    assert_eq!(app.images.len(), 1);
+    assert_eq!(app.editor.expanded_text(), "check line1\nline2\nline3\nline4[Image #1] ");
+
+    // Stash again, send a quick prompt, and verify the draft auto-restores.
+    app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    app.editor.insert("quick question");
+    app.key(KeyCode::Enter.into());
+    assert!(app.editor.text().contains("[Pasted text #1 +4 lines]"));
+    assert_eq!(app.images.len(), 1);
+
+    // Msg::Edited replaces the editor text with the external editor's result.
+    app.handle(Msg::Edited { id: 1, text: Some("from external editor".into()), path: None, unchanged_fast: false, error: None });
+    assert_eq!(app.editor.text(), "from external editor");
+    let _ = std::fs::remove_dir_all(&home);
+}

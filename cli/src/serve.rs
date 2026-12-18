@@ -323,7 +323,9 @@ pub fn remove_stale(home: &Path, pid: u32) {
         let _ = std::fs::remove_file(log_path);
     }
     peers::remove_files(home, pid);
-    let _ = std::fs::remove_dir_all(crate::tools::spill_dir_of(pid));
+    if !crate::process::alive(pid) {
+        let _ = std::fs::remove_dir_all(crate::tools::spill_dir_of(pid));
+    }
 }
 
 fn is_stale_socket_error(error: &std::io::Error) -> bool {

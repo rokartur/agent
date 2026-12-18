@@ -239,6 +239,16 @@ fn from_terminal(id: u64, message: &Value) -> Option<Msg> {
     if message["redraw"] == true {
         return Some(Msg::Redraw(id));
     }
+    if message["edited"].is_object() {
+        let edited = &message["edited"];
+        return Some(Msg::Edited {
+            id,
+            text: edited["text"].as_str().map(String::from),
+            path: edited["path"].as_str().map(String::from),
+            unchanged_fast: edited["unchanged_fast"] == true,
+            error: edited["error"].as_str().map(String::from),
+        });
+    }
     if message["place"].is_object() {
         return Some(Msg::Place(id, wire::place(&message["place"])));
     }

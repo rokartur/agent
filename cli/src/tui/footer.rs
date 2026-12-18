@@ -117,6 +117,9 @@ impl App {
         if !profiles.is_empty() {
             modes.push(format!("profile {}", profiles.join(", ")));
         }
+        if self.stashed_draft.is_some() {
+            modes.push("stashed draft (ctrl+s to restore)".into());
+        }
         // StartSession's child; /back moves to the parent.
         if let Some(parent) = &self.started_by {
             modes.push(format!("parent {parent}"));

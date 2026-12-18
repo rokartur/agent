@@ -147,6 +147,13 @@ enum Msg {
     /// The client's computer copied what the session asked it to.
     TerminalCopied,
     Redraw(u64),
+    Edited {
+        id: u64,
+        text: Option<String>,
+        path: Option<String>,
+        unchanged_fast: bool,
+        error: Option<String>,
+    },
     /// The client's computer could not copy or open what the session asked it to.
     TerminalFailed(String),
     /// Where the client with this id sees the session after /env removed one of its saved environments.
@@ -351,6 +358,8 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 4] = [
             (if cfg!(target_os = "macos") { "Ctrl+Y, Option+Y" } else { "Ctrl+Y, Alt+Y" }, "yank killed text, cycle kill ring"),
             (if cfg!(target_os = "macos") { "Option+D, Ctrl+Delete" } else { "Alt+D, Ctrl+Delete" }, "delete word forward"),
             ("Ctrl+P, Ctrl+N", "previous / next history entry"),
+            ("Ctrl+G, Ctrl+X Ctrl+E", "open the prompt in $VISUAL / $EDITOR"),
+            ("Ctrl+S", "stash or restore the current draft"),
             (if cfg!(windows) { "Alt+V, Ctrl+V" } else { "Ctrl+V" }, "paste image from clipboard"),
             ("Ctrl+C", "clear the editor"),
         ],
@@ -471,6 +480,13 @@ enum Copied {
     Line(String),
 }
 
+/// A composer draft stashed with Ctrl+S and restored on Ctrl+S or after sending another prompt.
+struct StashedDraft {
+    text: String,
+    pastes: Vec<String>,
+    images: Vec<Value>,
+}
+
 struct App {
     entries: Vec<Entry>,
     editor: Editor,
@@ -550,6 +566,8 @@ struct App {
     pending_copy: Option<Copied>,
     /// Image blocks pasted into the editor; `[Image #n]` in the text refers to `images[n - 1]`.
     images: Vec<Value>,
+    /// Draft stashed with Ctrl+S, restored on next Ctrl+S or after sending a prompt.
+    stashed_draft: Option<StashedDraft>,
     quit: bool,
     /// Set by Msg::Reload together with `quit`.
     reload: Option<std::process::Command>,
@@ -913,6 +931,7 @@ impl App {
             hint: None,
             pending_copy: None,
             images: Vec::new(),
+            stashed_draft: None,
             quit: false,
             reload: None,
             skills: Vec::new(),

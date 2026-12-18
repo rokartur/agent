@@ -201,10 +201,16 @@ impl App {
             self.git_sidebar_key(key);
             return;
         }
-        if std::mem::take(&mut self.ctrl_x) && matches!(key.code, KeyCode::Char('o' | 'y')) && self.panel.is_none() {
-            return self.allow_denied(self.auto_denials.len() - 1, key.code == KeyCode::Char('y'));
+        if std::mem::take(&mut self.ctrl_x) && self.panel.is_none() {
+            if ctrl && key.code == KeyCode::Char('e') {
+                self.open_external_editor();
+                return;
+            }
+            if matches!(key.code, KeyCode::Char('o' | 'y')) && !self.auto_denials.is_empty() {
+                return self.allow_denied(self.auto_denials.len() - 1, key.code == KeyCode::Char('y'));
+            }
         }
-        if ctrl && key.code == KeyCode::Char('x') && self.panel.is_none() && !self.auto_denials.is_empty() {
+        if ctrl && key.code == KeyCode::Char('x') && self.panel.is_none() {
             self.ctrl_x = true;
             return;
         }
@@ -291,6 +297,9 @@ impl App {
                 }
                 self.save_history(&text);
                 self.submit(text, alt);
+                if self.editor.is_empty() && self.images.is_empty() && self.stashed_draft.is_some() {
+                    self.restore_stashed_draft();
+                }
             }
             KeyCode::Esc if self.viewed.is_some() => self.view_run(None),
             // Queued messages build on the prompt, so Esc keeps it and they go out after the abort.
@@ -323,6 +332,8 @@ impl App {
                 self.expanded = !self.expanded;
             }
             KeyCode::Char('l') if ctrl => self.invalidate_screens(),
+            KeyCode::Char('g') if ctrl && !alt => self.open_external_editor(),
+            KeyCode::Char('s') if ctrl && !alt => self.toggle_stash_draft(),
             KeyCode::Char('r') if ctrl => self.open_history(),
             KeyCode::BackTab => self.cycle_permission_mode(),
             KeyCode::Char('m') if alt && !ctrl => self.cycle_permission_mode(),
@@ -368,6 +379,30 @@ impl App {
             KeyCode::Char('v') if ctrl || (cfg!(windows) && alt && !ctrl) => self.ask_terminal(json!({"paste_image": true})),
             _ => _ = self.editor.edit_key(key),
         }
+    }
+
+    pub(super) fn open_external_editor(&mut self) {
+        self.ask_terminal(json!({"edit": {"text": self.editor.expanded_text()}}));
+    }
+
+    pub(super) fn toggle_stash_draft(&mut self) {
+        if !self.editor.is_empty() || !self.images.is_empty() {
+            let (text, pastes) = self.editor.take_draft();
+            let images = std::mem::take(&mut self.images);
+            let previous = self.stashed_draft.replace(StashedDraft { text, pastes, images });
+            if let Some(prev) = previous {
+                self.editor.restore_draft(&prev.text, prev.pastes);
+                self.images = prev.images;
+            }
+        } else {
+            self.restore_stashed_draft();
+        }
+    }
+
+    fn restore_stashed_draft(&mut self) {
+        let Some(stashed) = self.stashed_draft.take() else { return };
+        self.editor.restore_draft(&stashed.text, stashed.pastes);
+        self.images = stashed.images;
     }
 
     pub(super) fn attach(&mut self, image: Result<Value, String>) {

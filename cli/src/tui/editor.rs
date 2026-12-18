@@ -94,12 +94,40 @@ impl Editor {
         self.col = self.lines[self.row].chars().count();
     }
 
-    /// Returns the text with pastes expanded and clears the editor; non-empty text goes to history.
-    pub fn take(&mut self) -> String {
+    /// Returns the text with `[Pasted text #n ...]` tags expanded, without clearing the editor.
+    pub fn expanded_text(&self) -> String {
         let mut text = self.text();
-        for (index, paste) in std::mem::take(&mut self.pastes).iter().enumerate() {
+        for (index, paste) in self.pastes.iter().enumerate() {
             text = text.replace(&paste_tag(index + 1, paste), paste);
         }
+        text
+    }
+
+    /// Snapshots `(raw_text, pastes)` and clears the editor for Ctrl+S draft stashing.
+    pub fn take_draft(&mut self) -> (String, Vec<String>) {
+        let text = self.text();
+        let pastes = std::mem::take(&mut self.pastes);
+        self.set("");
+        self.undo.clear();
+        (text, pastes)
+    }
+
+    /// Restores a previously stashed `(raw_text, pastes)` into the editor.
+    pub fn restore_draft(&mut self, text: &str, pastes: Vec<String>) {
+        self.pastes = pastes;
+        self.set(text);
+    }
+
+    /// Replaces the editor text from an external editor (pastes were expanded before editing).
+    pub fn set_from_external(&mut self, text: &str) {
+        self.pastes.clear();
+        self.set(text);
+    }
+
+    /// Returns the text with pastes expanded and clears the editor; non-empty text goes to history.
+    pub fn take(&mut self) -> String {
+        let text = self.expanded_text();
+        self.pastes.clear();
         self.remember(&text);
         self.set("");
         self.undo.clear();
