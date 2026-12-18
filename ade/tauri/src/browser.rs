@@ -27,7 +27,7 @@ pub async fn browser_servers(store: State<'_, Mutex<Store>>, id: String) -> Resu
     tauri::async_runtime::spawn_blocking(move || {
         let path = PathBuf::from(dir);
         let path = path.canonicalize().unwrap_or(path);
-        ade_core::ports::listening(&path).into_iter().map(|server| LocalServer { port: server.port, command: server.command }).collect()
+        ade_core::ports::listening(&path).into_iter().filter(|server| server.pid != std::process::id()).map(|server| LocalServer { port: server.port, command: server.command }).collect()
     })
     .await
     .map_err(|e| e.to_string())

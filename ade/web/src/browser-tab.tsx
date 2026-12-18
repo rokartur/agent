@@ -26,23 +26,28 @@ function useServers(session: string | undefined, enabled: boolean) {
 
 export function ServersStatus({ session, open }: { session?: string; open: (url: string) => void }) {
   const { data } = useServers(session, true);
-  if (!data?.length) return null;
-  const items = data.map(({ port, command }) => ({
+  const servers = data ?? [];
+  const items = servers.map(({ port, command }) => ({
     id: String(port),
     label: `Open localhost:${port} (${command})`,
     onSelect: () => open(`http://localhost:${port}`),
   }));
   return (
-    <footer className="flex flex-none justify-end border-t border-border-subtle px-3 text-xs">
-      <ContextMenuRoot label="Local servers" items={items}>
-        <ContextMenuTrigger>
-          <button type="button" aria-label="Local servers in this worktree">
-            :{data[0]!.port}
-            {data.length > 1 ? ` +${data.length - 1}` : ""}
-          </button>
-        </ContextMenuTrigger>
-        <ContextMenuPanel />
-      </ContextMenuRoot>
+    <footer
+      aria-label="Worktree status"
+      className="flex h-5 flex-none justify-end border-t border-border-subtle px-3 text-xs"
+    >
+      {servers.length > 0 && (
+        <ContextMenuRoot label="Local servers" items={items}>
+          <ContextMenuTrigger>
+            <button type="button" aria-label="Local servers in this worktree">
+              :{servers[0]!.port}
+              {servers.length > 1 ? ` +${servers.length - 1}` : ""}
+            </button>
+          </ContextMenuTrigger>
+          <ContextMenuPanel />
+        </ContextMenuRoot>
+      )}
     </footer>
   );
 }
