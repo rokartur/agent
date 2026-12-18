@@ -2,6 +2,8 @@
 // ade-core's sidebar module lists them. Rows pick with cmd-click and shift-click, file by menu or drag, and an archive
 // can be undone for 5 s.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@rokartur/ui/button";
+import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { cn } from "cn";
 import { ContextMenuPanel, ContextMenuRoot, ContextMenuTrigger } from "@rokartur/ui/context-menu";
 import { HoverCardContent, HoverCardRoot, HoverCardTrigger } from "@rokartur/ui/hover-card";
@@ -57,13 +59,27 @@ export function Sidebar({ current, open, openInLane, openPage }: Props) {
     await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: ["sessions"] })]);
     open(id);
   };
+  const [setup, setSetup] = useState<{ project: string; script: string; file: string } | null>(null);
+  const [startError, setStartError] = useState("");
+  const createWorktree = async (project: string, consent: string | null) => {
+    setSetup(null);
+    try {
+      const id = await startInWorktree(project, consent);
+      await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: ["sessions"] })]);
+      open(id);
+    } catch (error) {
+      setStartError(String(error));
+    }
+  };
   const newWorktreeSession = async (project: string) => {
-    const ask = await setupToAsk(project);
-    // shortcut: the browser's confirm stands in for the gpui ADE's Run and Skip dialog until the dialogs land with #510.
-    const run = ask && confirm(`Run this setup script from ${ask.file} in each new worktree?\n\n${ask.script}`);
-    const id = await startInWorktree(project, run ? ask.script : null);
-    await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: ["sessions"] })]);
-    open(id);
+    setStartError("");
+    try {
+      const ask = await setupToAsk(project);
+      if (ask) setSetup({ project, ...ask });
+      else await createWorktree(project, null);
+    } catch (error) {
+      setStartError(String(error));
+    }
   };
 
   const groups = listing.data?.groups ?? [];
@@ -179,6 +195,35 @@ export function Sidebar({ current, open, openInLane, openPage }: Props) {
         <IconButton label="Projects" icon="folder-open" onClick={() => openPage("projects")} />
         <IconButton label="Settings" icon="settings" onClick={() => openPage("settings")} />
       </div>
+      {startError && (
+        <p role="alert" className="p-2 text-xs text-danger">
+          {startError}
+        </p>
+      )}
+      <Dialog
+        open={setup !== null}
+        onOpenChange={(open) => {
+          if (!open) setSetup(null);
+        }}
+      >
+        {setup && (
+          <DialogPopup>
+            <DialogHeader title="Run the worktree setup script?" description={setup.file} />
+            <DialogBody>
+              <pre className="max-h-64 overflow-auto whitespace-pre-wrap">{setup.script}</pre>
+              <div className="mt-4 flex justify-end gap-2">
+                <Button variant="ghost" onClick={() => setSetup(null)}>
+                  Cancel
+                </Button>
+                <Button variant="secondary" onClick={() => void createWorktree(setup.project, null)}>
+                  Skip setup
+                </Button>
+                <Button onClick={() => void createWorktree(setup.project, setup.script)}>Run setup</Button>
+              </div>
+            </DialogBody>
+          </DialogPopup>
+        )}
+      </Dialog>
       {undo && (
         <UndoToast
           key={undo.message + undo.filed.map((filed) => filed.id).join()}
