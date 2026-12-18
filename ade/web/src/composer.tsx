@@ -33,7 +33,7 @@ import {
 } from "./ipc";
 import type { openRequest } from "./thread";
 
-export type ComposerHandle = { quoteReply: (selection: string) => void };
+export type ComposerHandle = { quoteReply: (selection: string, comment?: string) => void };
 
 type Props = {
   ref?: Ref<ComposerHandle>;
@@ -105,13 +105,15 @@ export function Composer({
   useImperativeHandle(
     ref,
     () => ({
-      quoteReply(selection) {
+      quoteReply(selection, comment = "") {
         const quote =
           selection
             .trim()
             .split(/\r?\n/)
             .map((line) => `> ${line}`)
-            .join("\n") + "\n\n";
+            .join("\n") +
+          "\n\n" +
+          comment;
         setText((draft) =>
           draft ? draft + (draft.endsWith("\n\n") ? "" : draft.endsWith("\n") ? "\n" : "\n\n") + quote : quote,
         );

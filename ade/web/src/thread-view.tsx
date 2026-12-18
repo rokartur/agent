@@ -35,13 +35,14 @@ type Props = {
   onLink: (url: string) => void;
   /** "Rewind to here" on the `nth` prompt shown; without it prompts offer no rewind. */
   onRewind?: (nth: number) => void;
-  onQuote?: (text: string) => void;
+  onQuote?: (text: string, comment?: string) => void;
 };
 
 /** A session's transcript: a virtualized list that follows new output while it is scrolled to the end. */
 export function ThreadView({ rows, live, onLink, onRewind, onQuote }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [selection, setSelection] = useState<{ row: number; text: string } | null>(null);
+  const [comment, setComment] = useState<{ row: number; quote: string; note: string } | null>(null);
   useEffect(() => {
     const changed = () => {
       const range = window.getSelection();
@@ -207,7 +208,7 @@ export function ThreadView({ rows, live, onLink, onRewind, onQuote }: Props) {
                     openKeys={keysOf(open, row.id)}
                     toggle={toggle}
                   />
-                  {onQuote && selection?.row === row.id && row.kind === "text" && (
+                  {onQuote && !comment && selection?.row === row.id && row.kind === "text" && (
                     <div role="toolbar" aria-label="Reply selection" className="mt-1 flex gap-1">
                       <button
                         type="button"
@@ -221,7 +222,54 @@ export function ThreadView({ rows, live, onLink, onRewind, onQuote }: Props) {
                       >
                         Quote
                       </button>
+                      <button
+                        type="button"
+                        className="rounded border border-border px-2 py-1 text-xs"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          setComment({ row: row.id, quote: selection.text, note: "" });
+                          window.getSelection()?.removeAllRanges();
+                        }}
+                      >
+                        Comment
+                      </button>
                     </div>
+                  )}
+                  {onQuote && comment?.row === row.id && row.kind === "text" && (
+                    <form
+                      className="mt-2 grid gap-2"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (!comment.note.trim()) return;
+                        onQuote(comment.quote, comment.note.trim());
+                        setComment(null);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                          event.stopPropagation();
+                          setComment(null);
+                        }
+                      }}
+                    >
+                      <blockquote className="max-h-20 overflow-auto whitespace-pre-wrap border-l-2 border-border pl-2 text-sm">
+                        {comment.quote}
+                      </blockquote>
+                      <textarea
+                        autoFocus
+                        aria-label="Comment on selected text"
+                        className="rounded border border-border px-2 py-1 text-sm"
+                        value={comment.note}
+                        onChange={(event) => setComment({ ...comment, note: event.target.value })}
+                      />
+                      <div className="flex gap-2 text-sm">
+                        <button type="submit" disabled={!comment.note.trim()}>
+                          Add to draft
+                        </button>
+                        <button type="button" onClick={() => setComment(null)}>
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
                   )}
                   {(row.kind === "user" || row.kind === "text") && (
                     <RowActions

@@ -134,7 +134,7 @@ function SessionThread({ id, openSession }: { id: string; openSession?: (id: str
           rows={current.thread.rows}
           live={current.working}
           onLink={onLink}
-          onQuote={(text) => composer.current?.quoteReply(text)}
+          onQuote={(text, comment) => composer.current?.quoteReply(text, comment)}
           onRewind={(nth) => void onRewind(nth)}
         />
       </div>

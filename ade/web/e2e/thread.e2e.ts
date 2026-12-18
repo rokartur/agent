@@ -203,19 +203,37 @@ test("quoting selected reply lines keeps the unsent draft and focuses the compos
   const toolbar = thread.getByRole("toolbar", { name: "Reply selection" });
   await expect(toolbar).toHaveCount(0);
   const paragraph = thread.locator('[data-row="text"] p').first();
-  const selected = await paragraph.evaluate((paragraph) => {
-    const range = document.createRange();
-    range.selectNodeContents(paragraph);
-    const selection = window.getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
-    return selection.toString().trim();
-  });
-  expect(selected).toBe("first line\nsecond line");
+  const selectLines = () =>
+    paragraph.evaluate((paragraph) => {
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return selection.toString().trim();
+    });
+  expect(await selectLines()).toBe("first line\nsecond line");
   await toolbar.getByRole("button", { name: "Quote" }).click();
   await expect(composer).toHaveValue("My draft\n\n> first line\n> second line\n\n");
   await expect(composer).toBeFocused();
   await expect(toolbar).toHaveCount(0);
+  await selectLines();
+  await toolbar.getByRole("button", { name: "Comment" }).click();
+  const note = thread.getByRole("textbox", { name: "Comment on selected text" });
+  await expect(note).toBeFocused();
+  await expect(thread.getByRole("button", { name: "Add to draft" })).toBeDisabled();
+  await note.fill("discard me");
+  await note.press("Escape");
+  await expect(note).toHaveCount(0);
+  await expect(composer).toHaveValue("My draft\n\n> first line\n> second line\n\n");
+  await selectLines();
+  await toolbar.getByRole("button", { name: "Comment" }).click();
+  await note.fill("Please explain the second line");
+  await thread.getByRole("button", { name: "Add to draft" }).click();
+  await expect(composer).toHaveValue(
+    "My draft\n\n> first line\n> second line\n\n> first line\n> second line\n\nPlease explain the second line",
+  );
+  await expect(composer).toBeFocused();
   await app.quit();
 });
 
