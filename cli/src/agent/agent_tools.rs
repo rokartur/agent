@@ -282,10 +282,10 @@ impl Agent {
                     .iter()
                     .map(|id| {
                         let id = id.as_str().unwrap_or_default();
-                        subagents.list.iter().find(|r| r.id == id && r.background).cloned().ok_or_else(|| format!("No background subagent {id}. {BG_WAIT_SUBAGENTS_ONLY}"))
+                        subagents.list.iter().find(|r| r.id == id && r.background.load(Ordering::Relaxed)).cloned().ok_or_else(|| format!("No background subagent {id}. {BG_WAIT_SUBAGENTS_ONLY}"))
                     })
                     .collect::<Result<_, _>>()?,
-                None => subagents.list.iter().filter(|r| r.background && r.is_running()).cloned().collect(),
+                None => subagents.list.iter().filter(|r| r.background.load(Ordering::Relaxed) && r.is_running()).cloned().collect(),
             }
         };
         if runs.is_empty() {
@@ -366,7 +366,11 @@ impl Agent {
                 }
             }
             if !background {
-                subagent::wait(&started, &self.abort);
+                if subagent::wait_or_background(&started, &self.abort, &self.background_request) {
+                    runs.extend(started);
+                    let names: Vec<String> = runs.iter().map(|r| format!("{} ({})", r.id, r.label)).collect();
+                    return Ok(format!("Moved {} to the background. Each answer arrives as a message when it finishes, or WaitForAgents waits for them; /tasks shows progress.", names.join(", ")));
+                }
                 for run in &started {
                     emit(Event::SubagentDone(run.clone()));
                 }

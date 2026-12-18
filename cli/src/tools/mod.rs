@@ -217,6 +217,23 @@ pub trait EditorTerminal: Send + Sync {
     fn run(&self, call: &str, script: &str, cwd: &Path, abort: &AtomicBool, deadline: Option<Instant>) -> Result<(String, i32, Option<Killed>), String>;
 }
 
+/// Runs a foreground Bash command that can be detached to `terminals` mid-run via `background` (Ctrl+B).
+#[allow(clippy::too_many_arguments)]
+pub fn bash_foreground(
+    input: &Value,
+    cwd: &Path,
+    rtk: &Rtk,
+    abort: &AtomicBool,
+    background: &AtomicBool,
+    terminals: &std::sync::Mutex<bg::Terminals>,
+    follow_ups: &std::sync::Arc<std::sync::Mutex<Vec<crate::agent::FollowUp>>>,
+) -> (String, bool) {
+    match bash_impl(input, cwd, rtk, abort, None, Some((background, terminals, follow_ups))) {
+        Ok(text) => (text, false),
+        Err(text) => (text, true),
+    }
+}
+
 /// Bash call `call` in the editor's terminal; the model gets the same text as from `run`.
 pub fn bash_in_terminal(terminal: &dyn EditorTerminal, call: &str, input: &Value, cwd: &Path, rtk: &Rtk, abort: &AtomicBool) -> (String, bool) {
     match bash(input, cwd, rtk, abort, Some((terminal, call))) {
@@ -227,6 +244,12 @@ pub fn bash_in_terminal(terminal: &dyn EditorTerminal, call: &str, input: &Value
 
 /// Runs a foreground Bash call, in the editor's `terminal` when one is given. Touches no session state, so a Code script's calls run it side by side.
 pub fn bash(input: &Value, cwd: &Path, rtk: &Rtk, abort: &AtomicBool, terminal: Option<(&dyn EditorTerminal, &str)>) -> Result<String, String> {
+    bash_impl(input, cwd, rtk, abort, terminal, None)
+}
+
+type BackgroundHandoff<'a> = (&'a AtomicBool, &'a std::sync::Mutex<bg::Terminals>, &'a std::sync::Arc<std::sync::Mutex<Vec<crate::agent::FollowUp>>>);
+
+fn bash_impl(input: &Value, cwd: &Path, rtk: &Rtk, abort: &AtomicBool, terminal: Option<(&dyn EditorTerminal, &str)>, bg_handoff: Option<BackgroundHandoff<'_>>) -> Result<String, String> {
     let shell = process::Shell::active();
     let raw = str_arg(input, "command")?;
     let command = if shell == process::Shell::Bash { rtk.rewrite(raw) } else { raw.to_owned() };
@@ -250,8 +273,28 @@ pub fn bash(input: &Value, cwd: &Path, rtk: &Rtk, abort: &AtomicBool, terminal: 
                 runner.stderr(Stdio::piped());
             }
             let child = runner.current_dir(cwd).stdout(Stdio::piped()).spawn().map_err(|e| format!("Cannot start {shell:?}: {e}"))?;
-            let (status, killed) = wait_streaming(child, abort, deadline, |chunk| capture.push(chunk))?;
-            (exit_code(status), killed)
+            let bg_flag = bg_handoff.map(|(flag, _, _)| flag);
+            match wait_streaming_bg(child, abort, bg_flag, deadline, |chunk| capture.push(chunk))? {
+                WaitResult::Finished(status, killed) => (exit_code(status), killed),
+                WaitResult::Backgrounded {
+                    child,
+                    #[cfg(windows)]
+                    job,
+                    chunks,
+                } => {
+                    let (_, terminals, follow_ups) = bg_handoff.expect("bg_flag implies bg_handoff");
+                    return terminals.lock().unwrap().adopt_foreground(
+                        raw,
+                        cwd,
+                        child,
+                        #[cfg(windows)]
+                        job,
+                        &capture.text,
+                        chunks,
+                        follow_ups,
+                    );
+                }
+            }
         }
     };
     let output = truncate_tail(rtk.strip(String::from_utf8_lossy(&capture.text).into_owned()), rtk.max_bytes, rtk.max_lines, capture.spilled());
@@ -273,9 +316,27 @@ fn exit_code(status: ExitStatus) -> i32 {
 /// How long output may keep arriving after the command exits, so `server &` cannot hold the call.
 const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(500);
 
-/// Feeds `child`'s stdout to `sink` until the child exits, or kills its process group once `abort` is set or
-/// `deadline` passes.
-fn wait_streaming(mut child: Child, abort: &AtomicBool, deadline: Option<Instant>, mut sink: impl FnMut(&[u8])) -> Result<(ExitStatus, Option<Killed>), String> {
+enum WaitResult {
+    Finished(ExitStatus, Option<Killed>),
+    Backgrounded {
+        child: Child,
+        #[cfg(windows)]
+        job: Option<process::CommandJob>,
+        chunks: mpsc::Receiver<Vec<u8>>,
+    },
+}
+
+/// Feeds `child`'s stdout to `sink` until the child exits, or kills its process group once `abort` is set or `deadline` passes.
+fn wait_streaming(child: Child, abort: &AtomicBool, deadline: Option<Instant>, sink: impl FnMut(&[u8])) -> Result<(ExitStatus, Option<Killed>), String> {
+    match wait_streaming_bg(child, abort, None, deadline, sink)? {
+        WaitResult::Finished(status, killed) => Ok((status, killed)),
+        WaitResult::Backgrounded { .. } => unreachable!("background flag is None"),
+    }
+}
+
+/// Feeds `child`'s stdout to `sink` until the child exits, detaches to background when `background` is set,
+/// or kills its process group once `abort` is set or `deadline` passes.
+fn wait_streaming_bg(mut child: Child, abort: &AtomicBool, background: Option<&AtomicBool>, deadline: Option<Instant>, mut sink: impl FnMut(&[u8])) -> Result<WaitResult, String> {
     const POLL: Duration = Duration::from_millis(10);
     #[cfg(windows)]
     let job = process::CommandJob::attach(&child);
@@ -296,6 +357,14 @@ fn wait_streaming(mut child: Child, abort: &AtomicBool, deadline: Option<Instant
             Ok(chunk) => sink(&chunk),
             Err(mpsc::RecvTimeoutError::Disconnected) => std::thread::sleep(POLL),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if background.is_some_and(|flag| flag.swap(false, Ordering::Relaxed)) {
+            return Ok(WaitResult::Backgrounded {
+                child,
+                #[cfg(windows)]
+                job,
+                chunks,
+            });
         }
         if abort.load(Ordering::Relaxed) {
             break Some(Killed::Aborted);
@@ -324,7 +393,7 @@ fn wait_streaming(mut child: Child, abort: &AtomicBool, deadline: Option<Instant
     {
         sink(&chunk);
     }
-    Ok((status, killed))
+    Ok(WaitResult::Finished(status, killed))
 }
 
 /// Reads `pipe` on its own thread until EOF. It keeps reading after the receiver is gone, so a background job that
@@ -1055,5 +1124,26 @@ mod tests {
         assert_eq!(rg.join(" "), "--json --ignore-case --context 20 --glob *.rs --max-count 1000 -- -x src");
         let rg = rg_args(&json!({"pattern": "x", "-A": 3, "-B": 1})).unwrap();
         assert!(rg.join(" ").contains("--after-context 3 --before-context 1"), "{rg:?}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn ctrl_b_moves_running_foreground_command_to_background_without_killing_it() {
+        let abort = AtomicBool::new(false);
+        let bg_flag = std::sync::Arc::new(AtomicBool::new(false));
+        let terminals = std::sync::Mutex::new(bg::Terminals::default());
+        let follow_ups = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let trigger = bg_flag.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            trigger.store(true, Ordering::Relaxed);
+        });
+        let (msg, is_error) = bash_foreground(&json!({"command": "sleep 0.3 && echo bg_done"}), Path::new("/tmp"), &Rtk::OFF, &abort, &bg_flag, &terminals, &follow_ups);
+        assert!(!is_error && msg.contains("Moved foreground command to background as bt-1"), "{msg}");
+        // Wait for the backgrounded child to finish and confirm its output arrived intact.
+        let term = terminals.lock().unwrap().find("bt-1").unwrap();
+        bg::wait_for_exit(&term, Duration::from_secs(5), &abort).unwrap();
+        let out = term.log();
+        assert!(out.contains("bg_done"), "{out}");
     }
 }

@@ -28,6 +28,7 @@ pub enum Action {
     TranscriptExpand,
     AppRedraw,
     AppSuspend,
+    ChatBackground,
 }
 
 impl Action {
@@ -49,6 +50,7 @@ impl Action {
             "transcript:expand" => Some(Self::TranscriptExpand),
             "app:redraw" => Some(Self::AppRedraw),
             "app:suspend" => Some(Self::AppSuspend),
+            "chat:background" => Some(Self::ChatBackground),
             _ => None,
         }
     }
@@ -71,6 +73,7 @@ impl Action {
             Self::TranscriptExpand => "transcript:expand",
             Self::AppRedraw => "app:redraw",
             Self::AppSuspend => "app:suspend",
+            Self::ChatBackground => "chat:background",
         }
     }
 }
@@ -225,6 +228,7 @@ impl Default for Keymap {
         bind(Action::AppRedraw, &["ctrl+l"]);
         #[cfg(unix)]
         bind(Action::AppSuspend, &["ctrl+z"]);
+        bind(Action::ChatBackground, &["ctrl+b"]);
         Self { bindings, overridden: HashMap::new() }
     }
 }

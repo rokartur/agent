@@ -389,6 +389,7 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 4] = [
         "Stop",
         &[
             ("Esc", "abort the running turn; before any answer, take the prompt back into the editor"),
+            ("Ctrl+B", "move a running foreground command or subagent to the background (rebindable via chat:background)"),
             ("Esc Esc", "rewind to an earlier prompt, its files or both, as /rewind (idle)"),
             #[cfg(unix)]
             ("Ctrl+Z", "suspend to the shell (fg resumes; the session server keeps running)"),
@@ -568,6 +569,7 @@ struct App {
     /// Worker commands picked mid-turn, like a worktree or session from a panel; the worker is busy until the turn ends.
     deferred_commands: VecDeque<Command>,
     abort: Arc<AtomicBool>,
+    background_request: Arc<AtomicBool>,
     permission_mode: Arc<Mutex<Mode>>,
     grants: Arc<Mutex<Grants>>,
     /// Calls the auto-mode reviewer denied, newest last, for Ctrl+X O, Ctrl+X Y and /auto-review.
@@ -947,6 +949,7 @@ impl App {
             queued_commands: VecDeque::new(),
             deferred_commands: VecDeque::new(),
             abort: agent.abort.clone(),
+            background_request: agent.background_request.clone(),
             permission_mode: agent.permission_mode.clone(),
             grants: agent.grants.clone(),
             auto_denials: Vec::new(),

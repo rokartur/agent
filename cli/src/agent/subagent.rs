@@ -46,7 +46,7 @@ pub struct Run {
     pub task: String,
     pub model: String,
     pub thinking: String,
-    pub background: bool,
+    pub background: AtomicBool,
     /// The Workflow run this agent belongs to; its answer goes to the script, not to the model.
     pub workflow: Option<String>,
     started: Instant,
@@ -263,7 +263,7 @@ pub fn spawn(runs: &Arc<Mutex<Runs>>, launch: Launch, background: bool, workflow
             task: launch.task.clone(),
             model: launch.model.clone(),
             thinking: launch.thinking.clone(),
-            background,
+            background: AtomicBool::new(background),
             workflow,
             started: Instant::now(),
             worker: Mutex::default(),
@@ -472,7 +472,7 @@ pub fn hand_over(runs: &Runs) -> Value {
         let state = run.state.lock().unwrap();
         let launch = &run.launch;
         list.push(serde_json::json!({
-            "id": run.id, "background": run.background, "elapsed_ms": run.started.elapsed().as_millis() as u64,
+            "id": run.id, "background": run.background.load(Ordering::Relaxed), "elapsed_ms": run.started.elapsed().as_millis() as u64,
             "pid": pid, "stdin": stdin, "stdout": stdout,
             "resumed": run.resumed.load(Ordering::Relaxed), "reply_to": *run.reply_to.lock().unwrap(),
             "tool_calls": state.tool_calls, "last_tool": state.last_tool, "session": state.session,
@@ -532,7 +532,7 @@ pub fn adopt(runs: &Arc<Mutex<Runs>>, handed: &Value, settings: &Settings, follo
             task: launch.task.clone(),
             model: launch.model.clone(),
             thinking: launch.thinking.clone(),
-            background: item["background"] == true,
+            background: AtomicBool::new(item["background"] == true),
             workflow: None,
             started: Instant::now().checked_sub(elapsed).unwrap_or_else(Instant::now),
             worker: Mutex::new(Some(worker)),
@@ -590,10 +590,17 @@ fn read_events(stdout: impl BufRead, run: &Run, on_message: &mut dyn FnMut(&str,
     result
 }
 
-/// Waits for foreground runs; setting `abort` (Esc) stops them, and kills the ones still running 2 s later.
-pub fn wait(runs: &[Arc<Run>], abort: &AtomicBool) {
+/// Waits for foreground runs; `background` (Ctrl+B) detaches them to background without killing them,
+/// while `abort` (Esc) stops them (SIGTERM, then SIGKILL 2 s later). Returns `true` if moved to background.
+pub fn wait_or_background(runs: &[Arc<Run>], abort: &AtomicBool, background: &AtomicBool) -> bool {
     let mut aborted_at = None;
     while runs.iter().any(|r| r.is_running()) {
+        if background.swap(false, Ordering::Relaxed) {
+            for run in runs {
+                run.background.store(true, Ordering::Relaxed);
+            }
+            return true;
+        }
         if abort.load(Ordering::Relaxed) {
             let since = *aborted_at.get_or_insert_with(Instant::now);
             let signal = if since.elapsed() < Duration::from_secs(2) { crate::process::SIGTERM } else { crate::process::SIGKILL };
@@ -603,6 +610,7 @@ pub fn wait(runs: &[Arc<Run>], abort: &AtomicBool) {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    false
 }
 
 /// Records a run's answer; a background or resumed run also queues it as a follow-up for the next turn.
@@ -616,7 +624,7 @@ fn finish(run: &Run, result: Result<String, String>, follow_ups: &Mutex<Vec<Foll
         state.result = Some(result);
     }
     let answers_main = run.workflow.is_none() && run.reply_to.lock().unwrap().is_none();
-    if answers_main && (run.background || run.resumed.load(Ordering::Relaxed)) {
+    if answers_main && (run.background.load(Ordering::Relaxed) || run.resumed.load(Ordering::Relaxed)) {
         let text = format!("Subagent {} ({}) finished.\n\n{}", run.id, run.label, run.result_text());
         queued.push(FollowUp { source: run.id.clone(), text });
     }
@@ -684,7 +692,7 @@ pub(crate) fn scan_run() -> Run {
         task: "scan".into(),
         model: "opus".into(),
         thinking: "high".into(),
-        background: true,
+        background: AtomicBool::new(true),
         workflow: None,
         started: Instant::now(),
         worker: Mutex::new(None),

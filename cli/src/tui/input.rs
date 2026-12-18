@@ -353,6 +353,10 @@ impl App {
             }
             KeyCode::Char('l') if ctrl => self.invalidate_screens(),
             KeyCode::Char('g') if ctrl && !alt => self.open_external_editor(),
+            KeyCode::Char('b') if ctrl && !alt && self.working.is_some() => {
+                self.background_request.store(true, Ordering::Relaxed);
+                self.hint = Some(("Moving running job to background...".into(), Instant::now()));
+            }
             KeyCode::Char('t') if ctrl && !alt => self.enter_transcript_nav(),
             KeyCode::Up if shift && self.editor.is_empty() => self.enter_transcript_nav(),
             KeyCode::Char('s') if ctrl && !alt => self.toggle_stash_draft(),
@@ -446,6 +450,12 @@ impl App {
             Action::AppSuspend => {
                 #[cfg(unix)]
                 self.ask_terminal(json!({"suspend": true}));
+            }
+            Action::ChatBackground => {
+                if self.working.is_some() {
+                    self.background_request.store(true, Ordering::Relaxed);
+                    self.hint = Some(("Moving running job to background...".into(), Instant::now()));
+                }
             }
         }
     }

@@ -224,6 +224,8 @@ pub struct Agent {
     message_thread: api::MessageThread,
     /// Set from the UI thread to stop the stream and kill a running bash command.
     pub abort: Arc<AtomicBool>,
+    /// Set by Ctrl+B in the TUI to detach a running foreground command or subagent to the background.
+    pub background_request: Arc<AtomicBool>,
     /// Messages typed while the agent works; delivered with the next tool results.
     pub steering: Steering,
     /// Blocks the running call returns after its text: AskUserQuestion's pasted images, or Video's frames and the speech between them.
@@ -496,6 +498,7 @@ impl Agent {
             tool_calls: 0,
             message_thread: api::MessageThread::default(),
             abort: Arc::default(),
+            background_request: Arc::default(),
             steering: Arc::new(Mutex::new(Vec::new())),
             result_blocks: Vec::new(),
             late_results: Vec::new(),
@@ -897,7 +900,7 @@ impl Agent {
     /// Work whose result has yet to reach the model. Follow-ups are read last: a run queues its own while it flips to done.
     pub fn has_background_work(&self) -> bool {
         self.workflows.lock().unwrap().iter().any(|run| run.is_running())
-            || self.subagents.lock().unwrap().list.iter().any(|run| run.background && run.is_running())
+            || self.subagents.lock().unwrap().list.iter().any(|run| run.background.load(Ordering::Relaxed) && run.is_running())
             || !self.follow_ups.lock().unwrap().is_empty()
     }
 

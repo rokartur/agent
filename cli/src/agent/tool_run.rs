@@ -224,6 +224,7 @@ impl Agent {
     fn run_file_tool(&mut self, id: &str, name: &str, input: &Value) -> (String, bool) {
         let (mut output, is_error) = match &self.editor_terminal {
             Some(terminal) if name == "Bash" => tools::bash_in_terminal(terminal.as_ref(), id, input, &self.cwd, &self.rtk, &self.abort),
+            None if name == "Bash" => tools::bash_foreground(input, &self.cwd, &self.rtk, &self.abort, &self.background_request, &self.terminals, &self.follow_ups),
             _ => tools::run(name, input, &self.cwd, &mut self.anchors, &self.rtk, &self.abort),
         };
         if name == "Bash"
