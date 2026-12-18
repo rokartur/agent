@@ -141,6 +141,9 @@ impl App {
         field("Session ID:", self.session_id.clone());
         field("Peer address:", crate::serve::socket(&self.home, std::process::id()).display().to_string());
         field("cwd:", self.cwd.display().to_string());
+        if let Some(branch) = &self.git.branch {
+            field("Git branch:", branch.clone());
+        }
         if let Some(model) = self.model() {
             field("Provider:", model.provider.clone());
             if let Some((name, _)) = self.client.account(&model.provider) {
@@ -149,7 +152,11 @@ impl App {
         }
         field("Model:", self.settings.model.clone());
         field("Effort:", self.efforts().current.into());
+        field("Speed:", self.settings.speed.clone());
         field("Permissions:", self.settings.permission_mode.label().into());
+        let window = self.context_window();
+        field("Context:", format!("{} of {} ({}%)", tokens(self.context_tokens), tokens(window), (self.context_tokens * 100).checked_div(window).unwrap_or(0)));
+        field("Update channel:", self.settings.update_channel.clone());
         let mut sources = vec![];
         if settings::path(&self.home).is_file() {
             sources.push("User settings");

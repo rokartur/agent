@@ -1170,8 +1170,9 @@ impl App {
         Some(session.name.unwrap_or(session.title))
     }
 
-    fn last_answer(&self) -> Option<String> {
-        self.entries.iter().rev().find_map(|entry| match &entry.item {
+    /// Agent messages with text, newest first.
+    fn answers(&self) -> impl Iterator<Item = String> + '_ {
+        self.entries.iter().rev().filter_map(|entry| match &entry.item {
             Item::Assistant { text, .. } if !text.trim().is_empty() => Some(text.clone()),
             _ => None,
         })

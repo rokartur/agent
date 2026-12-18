@@ -13,19 +13,26 @@ pub(super) enum MidTurn {
 pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("help", MidTurn::Runs, "Show available slash commands"),
     ("clear", MidTurn::Waits, "Start a fresh conversation"),
+    ("new", MidTurn::Waits, "Alias of /clear"),
     ("resume", MidTurn::Runs, "Resume a saved session"),
     ("rename-title", MidTurn::Runs, "Rename the current session"),
+    ("rename", MidTurn::Runs, "Alias of /rename-title"),
     ("rewind", MidTurn::Waits, "Go back to an earlier prompt: restore code, conversation or both, or summarize from there"),
     ("rename-title-ai", MidTurn::Waits, "Name the session again from its first prompt"),
     ("clone", MidTurn::Waits, "Duplicate the current session at the current position"),
+    ("branch", MidTurn::Waits, "Alias of /clone: continue in a copy, the original stays as it was"),
     ("import", MidTurn::Waits, "<file.jsonl>: Resume a session agent's /export wrote; not Claude Code logs, text or settings"),
     ("export", MidTurn::Runs, "[path]: Write this session to a new file: .jsonl for /import (default), .md for plain text"),
     ("workspace", MidTurn::Runs, "[add <path> | remove <path> | list]: Extra directories this session also works in"),
+    ("add-dir", MidTurn::Runs, "<path>: Alias of /workspace add <path>"),
+    ("cd", MidTurn::Waits, "<path>: Move this session to another directory, keeping the conversation"),
+    ("pwd", MidTurn::Runs, "Show the working directory"),
     ("model", MidTurn::Runs, "[search]: Select model"),
     ("settings", MidTurn::Runs, "Open settings menu"),
     ("config", MidTurn::Runs, "Search and change settings, or set one: /config theme=light"),
     ("theme", MidTurn::Runs, "Pick colors for a dark or light terminal, or a color-blind or 16-color one, and the code highlighting theme"),
     ("permissions", MidTurn::Runs, "<mode>: ask, accept edits, auto or full access"),
+    ("approvals", MidTurn::Runs, "Alias of /permissions"),
     ("auto-review", MidTurn::Runs, "List calls the auto-mode reviewer denied; <n> allows one once, <n> session for the session"),
     ("thinking", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
     ("effort", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
@@ -37,9 +44,10 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("voice", MidTurn::Runs, "[settings]: Dictate in any language with whisper.cpp, Enter to stop; settings picks the model and language"),
     ("context", MidTurn::Waits, "Show what fills the context window and how well it caches"),
     ("context-window", MidTurn::Runs, "<100k to 1M | auto>: Set this model's context window"),
-    ("copy", MidTurn::Runs, "Copy last agent message to clipboard"),
+    ("copy", MidTurn::Runs, "[n]: Copy the last agent message, or the nth latest, to clipboard"),
     ("copy-session-path", MidTurn::Runs, "Copy this session's file path to clipboard for another session to read"),
     ("session", MidTurn::Runs, "Show the session id, file and context use"),
+    ("status", MidTurn::Runs, "Show version, session, model, account, permissions, MCP servers and context"),
     ("hotkeys", MidTurn::Runs, "Show all keyboard shortcuts"),
     ("compact", MidTurn::Waits, "[note]: Summarize older messages"),
     ("handoff", MidTurn::Waits, "[next task]: Summarize this conversation and continue in a fresh session"),
@@ -59,12 +67,17 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("reload-skills", MidTurn::Runs, "Read skills and prompts from disk again, without restarting the session"),
     ("mcp", MidTurn::Waits, "Show MCP servers: reconnect, log in, enable and disable"),
     ("usage", MidTurn::Runs, "Show token usage, cost and subscription limits"),
+    ("cost", MidTurn::Runs, "Alias of /usage"),
+    ("stats", MidTurn::Runs, "Show sessions and tokens over time"),
+    ("release-notes", MidTurn::Runs, "Link the release notes of this version"),
     ("history", MidTurn::Runs, "Search previous prompts"),
     ("changes", MidTurn::Waits, "List files changed in this session and show their diffs"),
     ("git", MidTurn::Runs, "Show a sidebar of every repository and worktree here and their uncommitted changes"),
+    ("diff", MidTurn::Runs, "Alias of /git: uncommitted changes, untracked files included"),
     ("skill-usage", MidTurn::Runs, "Show how often each skill was used, least used first"),
     ("rtk", MidTurn::Runs, "Show rtk token savings"),
     ("tasks", MidTurn::Runs, "Show background shells, subagent runs and scheduled tasks"),
+    ("ps", MidTurn::Runs, "Alias of /tasks"),
     ("workflows", MidTurn::Runs, "Show workflow runs: progress, pause, stop, save as a command"),
     ("goal", MidTurn::Runs, "[objective | pause | resume | stop | done]: Set a goal the agent keeps working toward, or manage it"),
     ("btw", MidTurn::Runs, "<question>: Ask a side question without touching the session"),
@@ -143,7 +156,18 @@ impl App {
             });
         }
         let (name, args) = trimmed.strip_prefix('/').map_or(("", ""), |rest| rest.split_once(' ').map_or((rest, ""), |(name, args)| (name, args.trim())));
-        let name = if name == "effort" { "thinking" } else { name };
+        // Claude Code's and Codex's names for the same commands.
+        let name = match name {
+            "effort" => "thinking",
+            "new" => "clear",
+            "rename" => "rename-title",
+            "branch" => "clone",
+            "approvals" => "permissions",
+            "cost" => "usage",
+            "diff" => "git",
+            "ps" => "tasks",
+            name => name,
+        };
         match name {
             "quit" | "exit" => self.quit = true,
             "detach" => self.detach(),
@@ -181,6 +205,20 @@ impl App {
                 let _ = self.commands.send(Command::Export(crate::tools::hashline::resolve(&self.cwd, &out)));
             }
             "workspace" => _ = self.commands.send(Command::Workspace(args.to_string())),
+            "add-dir" => _ = self.commands.send(Command::Workspace(format!("add {args}"))),
+            "pwd" => self.system("pwd", self.cwd.display().to_string()),
+            "cd" if args.is_empty() => self.push(Item::Error("Usage: /cd <path>".into())),
+            "cd" => match crate::process::canonicalize(crate::tools::hashline::resolve(&self.cwd, args)) {
+                Ok(path) if path.is_dir() => self.start(Command::Worktree(path)),
+                Ok(path) => self.push(Item::Error(format!("{} is not a directory.", path.display()))),
+                Err(error) => self.push(Item::Error(format!("Cannot open {args}: {error}"))),
+            },
+            "status" => self.open_settings_tab(0),
+            "stats" => self.open_settings_tab(3),
+            "release-notes" => {
+                let version = env!("CARGO_PKG_VERSION");
+                self.system("release-notes", format!("agent {version}: {}/tag/v{version}\nAll releases: {}", crate::update::RELEASES, crate::update::RELEASES));
+            }
             "model" => self.open_models(Setting::Model, args, ModelsBack::Close),
             "thinking" => self.effort_command(args),
             "fast" => {
@@ -309,12 +347,18 @@ impl App {
                 }
                 None => self.push(Item::Error(format!("Context window must be 100k to 1M, got {args}"))),
             },
-            "copy" => match self.last_answer() {
-                Some(answer) => {
-                    self.copy(&answer, Copied::Line("Copied last agent message to clipboard".into()));
+            "copy" => {
+                let Some(n) = args.parse::<usize>().ok().filter(|n| *n > 0).or(args.is_empty().then_some(1)) else {
+                    return self.push(Item::Error("Usage: /copy [n], n = 1 for the latest agent message".into()));
+                };
+                let answer = self.answers().nth(n - 1);
+                match answer {
+                    Some(answer) if n == 1 => self.copy(&answer, Copied::Line("Copied last agent message to clipboard".into())),
+                    Some(answer) => self.copy(&answer, Copied::Line(format!("Copied agent message {n} from the end to clipboard"))),
+                    None if n == 1 => self.push(Item::Error("No agent message to copy yet.".into())),
+                    None => self.push(Item::Error(format!("There are fewer than {n} agent messages."))),
                 }
-                None => self.push(Item::Error("No agent message to copy yet.".into())),
-            },
+            }
             "copy-session-path" => {
                 let Some(path) = self.session_path.clone() else {
                     return self.push(Item::Error("This session is not saved, so there is no file to share.".into()));

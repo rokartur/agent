@@ -79,7 +79,10 @@ Several Claude subscriptions? Connect them to a [usagefleet](https://usagefleet.
 /profile:<name> turn a skill profile on or off
 /voice          talk instead of type (whisper.cpp); /voice settings picks and downloads its model
 /fast           standard, fast, ultrafast: quicker output, higher price
+/cd <path>      move the session to another directory, keeping the conversation
 ```
+
+Claude Code and Codex names work too: `/new`, `/rename`, `/branch`, `/approvals`, `/cost`, `/diff`, `/ps` and `/add-dir` are aliases, and `/status`, `/stats`, `/pwd`, `/copy N` and `/release-notes` exist. `/fork` does not: Claude Code's `/fork` leaves the copy running in the background, while `/branch` (agent's `/clone`) switches to it.
 
 ## Documentation
 

@@ -47,6 +47,59 @@ fn export_and_import_expand_a_leading_tilde_to_home() {
 }
 
 #[test]
+fn claude_and_codex_command_names_reach_the_same_commands() {
+    let home = std::env::temp_dir().join(format!("agent-tui-aliases-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let (commands, sent) = mpsc::channel();
+    app.commands = commands;
+    let other = home.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let last = |app: &App| match &app.entries.last().unwrap().item {
+        Item::System { text, .. } => text.clone(),
+        Item::Error(text) => format!("error: {text}"),
+        _ => String::new(),
+    };
+
+    app.submit(format!("/cd {}", other.display()), false);
+    let Ok(Command::Worktree(moved)) = sent.try_recv() else { panic!("/cd sent no move") };
+    assert_eq!(moved, crate::process::canonicalize(&other).unwrap());
+    app.working = None;
+    app.submit("/cd missing-dir".into(), false);
+    assert!(last(&app).starts_with("error: Cannot open missing-dir"));
+    app.submit("/add-dir ../x".into(), false);
+    assert!(matches!(sent.try_recv(), Ok(Command::Workspace(args)) if args == "add ../x"));
+    app.submit("/pwd".into(), false);
+    assert_eq!(last(&app), app.cwd.display().to_string());
+    app.submit("/approvals accept edits".into(), false);
+    assert_eq!(app.settings.permission_mode, Mode::AcceptEdits);
+    app.submit("/status".into(), false);
+    let status = app.frame(100, 40).0.iter().map(text).collect::<Vec<_>>().join("\n");
+    assert!(status.contains("Speed:") && status.contains("Context:") && status.contains("Update channel:"), "{status}");
+    for (command, tab) in [("/status", 0), ("/stats", 3), ("/cost", 2)] {
+        app.submit(command.into(), false);
+        assert!(matches!(&app.panel, Some(Panel::SettingsInfo(info)) if info.tab == tab), "{command}");
+    }
+    app.panel = None;
+    app.submit("/diff".into(), false);
+    assert!(app.git_sidebar.open);
+    app.submit("/ps".into(), false);
+    assert!(last(&app).starts_with("No background tasks yet"));
+    for answer in ["first", "second"] {
+        app.push(Item::Assistant { text: answer.into(), thinking: String::new() });
+    }
+    app.submit("/copy 2".into(), false);
+    assert!(matches!(&app.pending_copy, Some(Copied::Line(text)) if text.contains("2 from the end")));
+    assert_eq!(app.answers().nth(1).as_deref(), Some("first"));
+    app.submit("/copy 3".into(), false);
+    assert_eq!(last(&app), "error: There are fewer than 3 agent messages.");
+    let help = app.slash_commands.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>();
+    std::fs::remove_dir_all(&home).ok();
+    for alias in ["new", "rename", "branch", "approvals", "cost", "stats", "status", "diff", "cd", "pwd", "add-dir", "ps", "release-notes"] {
+        assert!(help.contains(&alias), "{alias} is missing from /help and completion");
+    }
+}
+
+#[test]
 fn an_unknown_command_shows_an_error_and_a_path_still_reaches_the_model() {
     let home = std::env::temp_dir().join(format!("agent-tui-unknown-{}", std::process::id()));
     let mut app = test_app(&home);
