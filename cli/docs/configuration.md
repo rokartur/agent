@@ -85,7 +85,9 @@ Open `/effort` or `/thinking` to see the current level and the model's default w
 
 In `/model`, use Left and Right to adjust the highlighted model's effort before pressing Enter.
 
-`/effort high` sets a level directly. Tab completion lists the model's supported levels. When the model supplies no list, the choices are `off`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`. Switching models uses the closest supported level at or below your choice, or the lowest available level. Shift+Tab cycles through the available levels.
+`/effort high` sets a level directly. Tab completion lists the model's supported levels. When the model supplies no list, the choices are `off`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`. Switching models uses the closest supported level at or below your choice, or the lowest available level. Alt+T (Option+T on macOS) cycles through the available levels.
+
+Shift+Tab cycles the permission mode: ask, accept edits, plan, auto, and back to ask. Full access joins the cycle only when the session started in it (`--yolo`). The modes row under the editor shows any mode other than ask. The change lasts for this session; `/permissions <mode>` saves one. A change during a turn applies from the next tool call. Where a terminal does not report Shift+Tab, Alt+M does the same. Alt+P opens the model picker and Alt+O steps the speed like `/fast`. On macOS with Option not sent as Meta, Option+T and Option+P type `†` and `π` on a US layout, and agent reads those characters as the shortcuts. Option+O and Option+M type letters other languages use (`ø`, `µ`), so they need Option as Meta.
 
 `/effort status` shows the effective level and its source. `/effort auto` uses the model's default for this session, falling back to the saved or launch level. Neither command changes the file. With `default_thinking` configured, even Enter and direct changes last only until `/clear`. Changes during a turn take effect on the next turn.
 

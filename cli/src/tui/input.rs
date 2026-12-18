@@ -322,7 +322,15 @@ impl App {
             }
             KeyCode::Char('l') if ctrl => self.invalidate_screens(),
             KeyCode::Char('r') if ctrl => self.open_history(),
-            KeyCode::BackTab => self.cycle_thinking(),
+            KeyCode::BackTab => self.cycle_permission_mode(),
+            KeyCode::Char('m') if alt && !ctrl => self.cycle_permission_mode(),
+            KeyCode::Char('t') if alt && !ctrl => self.cycle_thinking(),
+            KeyCode::Char('p') if alt && !ctrl => self.open_models(Setting::Model, "", ModelsBack::Close),
+            KeyCode::Char('o') if alt && !ctrl => self.submit("/fast".into(), false),
+            // Option+T and Option+P type these on a US Mac layout unless the terminal sends Option as Meta. Option+O's ø is a
+            // Danish and Norwegian letter, so it stays text.
+            KeyCode::Char('†') if cfg!(target_os = "macos") => self.cycle_thinking(),
+            KeyCode::Char('π') if cfg!(target_os = "macos") => self.open_models(Setting::Model, "", ModelsBack::Close),
             KeyCode::Char('p') if ctrl => self.cycle_model(),
             KeyCode::Up if alt => {
                 let steering = std::mem::take(&mut *self.steering.lock().unwrap());
@@ -445,6 +453,21 @@ impl App {
         self.selection = Selection::default();
         self.input_selection = Selection::default();
         true
+    }
+
+    /// Shift+Tab: ask, accept edits, plan, auto, and full access only in a session that started in it. Not saved to settings.
+    pub(super) fn cycle_permission_mode(&mut self) {
+        let plan = self.plan.lock().unwrap().clone();
+        let mode = self.settings.permission_mode;
+        if matches!(plan, Plan::Drafting) {
+            self.set_plan(Plan::Off);
+            self.apply_settings(|s| s.permission_mode = Mode::Auto);
+        } else if mode == Mode::AcceptEdits && matches!(plan, Plan::Off) {
+            self.set_plan(Plan::Drafting);
+        } else {
+            let cycle: &[Mode] = if self.full_access_in_cycle { &[Mode::Ask, Mode::AcceptEdits, Mode::Auto, Mode::FullAccess] } else { &[Mode::Ask, Mode::AcceptEdits, Mode::Auto] };
+            self.apply_settings(|s| s.permission_mode = step(cycle, &mode, true));
+        }
     }
 
     pub(super) fn cycle_thinking(&mut self) {

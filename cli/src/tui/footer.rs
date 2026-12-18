@@ -99,6 +99,9 @@ impl App {
     /// The row under the editor: the modes that change what the next prompt does, as code mode, plan, goal, profiles and parent.
     pub(super) fn modes(&self) -> Line {
         let mut modes = Vec::new();
+        if self.settings.permission_mode != Mode::Ask {
+            modes.push(format!("⏵⏵ {} (shift+tab to cycle)", self.settings.permission_mode.label()));
+        }
         if self.settings.code_mode {
             modes.push("code".to_string());
         }

@@ -334,7 +334,10 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 4] = [
         "View",
         &[
             ("Ctrl+O", "expand tool output and thinking"),
-            ("Shift+Tab", "cycle thinking level"),
+            ("Shift+Tab", "cycle ask, accept edits, plan and auto (also Alt+M)"),
+            (if cfg!(target_os = "macos") { "Option+T" } else { "Alt+T" }, "cycle thinking level"),
+            (if cfg!(target_os = "macos") { "Option+P" } else { "Alt+P" }, "open the model picker"),
+            (if cfg!(target_os = "macos") { "Option+O" } else { "Alt+O" }, "step speed, as /fast"),
             ("Left, Right", "adjust effort in /model or /effort"),
             ("s", "apply /effort for this session only"),
             ("Tab", "toggle Ultracode in /effort"),
@@ -513,6 +516,8 @@ struct App {
     auto_denials: Vec<Request>,
     /// Ctrl+X was pressed after a denial; the next key finishes the chord.
     ctrl_x: bool,
+    /// Shift+Tab reaches full access only in a session that started in it, like Claude Code's bypass mode.
+    full_access_in_cycle: bool,
     hint: Option<(String, Instant)>,
     /// Shown once the terminal confirms the copy, so a clipboard that failed never reads as copied.
     pending_copy: Option<Copied>,
@@ -816,6 +821,7 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
 impl App {
     fn new(agent: &Agent, setup: Setup, commands: Sender<Command>, events: Sender<Msg>) -> App {
         let Setup { home, settings, startup_errors, plugin_updates, missing_cwd, placed, .. } = setup;
+        let full_access_in_cycle = settings.permission_mode == Mode::FullAccess;
         diff::set_syntax_theme(&settings.syntax_theme);
         let mut recent_prompts: Vec<String> = history::load(&home.join(".agents")).into_iter().map(|entry| entry.prompt).collect();
         recent_prompts.drain(..recent_prompts.len().saturating_sub(100));
@@ -876,6 +882,7 @@ impl App {
             grants: agent.grants.clone(),
             auto_denials: Vec::new(),
             ctrl_x: false,
+            full_access_in_cycle,
             hint: None,
             pending_copy: None,
             images: Vec::new(),

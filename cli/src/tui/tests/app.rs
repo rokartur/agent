@@ -250,6 +250,33 @@ fn code_mode_and_the_parent_show_under_the_editor() {
 }
 
 #[test]
+fn shift_tab_cycles_permission_modes_through_plan_for_this_session_only() {
+    let home = std::env::temp_dir().join(format!("agent-tui-mode-cycle-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let before = crate::settings::load(&home).unwrap().permission_mode;
+    app.apply_settings(|s| s.permission_mode = Mode::Ask);
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        app.key(KeyCode::BackTab.into());
+        let plan = matches!(*app.plan.lock().unwrap(), Plan::Drafting);
+        seen.push((*app.permission_mode.lock().unwrap(), plan, text(&app.modes())));
+    }
+    let saved = crate::settings::load(&home).unwrap().permission_mode;
+    let thinking = app.settings.thinking.clone();
+    app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::ALT));
+    let alt_t_changed_thinking = app.settings.thinking != thinking;
+    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT));
+    std::fs::remove_dir_all(&home).ok();
+    let row = |mode: &str| format!("⏵⏵ {mode} (shift+tab to cycle)");
+    assert_eq!(
+        seen,
+        [(Mode::AcceptEdits, false, row("accept edits")), (Mode::AcceptEdits, true, format!("{} · plan", row("accept edits"))), (Mode::Auto, false, row("auto")), (Mode::Ask, false, String::new()),]
+    );
+    assert_eq!(saved, before, "Shift+Tab does not save the mode");
+    assert!(alt_t_changed_thinking);
+    assert!(matches!(app.panel, Some(Panel::Models { .. })));
+}
+#[test]
 fn the_mouse_over_a_full_screen_view_leaves_the_hidden_transcript_alone() {
     let home = std::env::temp_dir().join(format!("agent-tui-hidden-mouse-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
