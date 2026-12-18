@@ -165,6 +165,8 @@ fn a_denied_call_is_granted_once_or_for_the_session_and_only_that_call() {
     deny(&mut app, "git push --force");
     app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
     app.key(KeyEvent::from(KeyCode::Char('o')));
+    let prompts: Vec<&str> = app.entries.iter().filter_map(|entry| if let Item::User(text) = &entry.item { Some(text.as_str()) } else { None }).collect();
+    assert!(prompts.iter().all(|text| !text.contains("git push")), "the model's command text must not become the user's request: {prompts:?}");
     let mut grants = app.grants.lock().unwrap();
     assert!(grants.allows(&bash("git push --force")) && !grants.allows(&bash("git push --force origin main")));
     grants.spend_once(&bash("git push --force"));

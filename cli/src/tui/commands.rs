@@ -431,7 +431,8 @@ impl App {
             self.grants.lock().unwrap().add_once(&request);
         }
         let scope = if session { "for this session" } else { "once" };
-        self.submit(format!("I allowed the call the auto-mode reviewer denied, {scope}. Retry it exactly as before:\n{}", request.detail), false);
+        // Without the call's text: this prompt counts as the user's request for the reviewer, and the model wrote that text.
+        self.submit(format!("I allowed the call the auto-mode reviewer denied, {scope}. Retry it exactly as before."), false);
     }
 
     /// Shows `typed` as the user's message and sends the prompt it expanded to.
