@@ -2,7 +2,7 @@ use super::*;
 
 /// The bottom panel that takes over the keys while it is open.
 pub(super) enum Panel {
-    Resume(ResumePanel),
+    Resume(Box<ResumePanel>),
     Memory(Box<memory::MemoryPanel>),
     /// /attach: the other sessions running on this session's computer.
     Running {
@@ -246,8 +246,7 @@ impl App {
             Panel::Workflows { .. } | Panel::WorkflowRun { .. } | Panel::WorkflowSave { .. } => self.workflow_key(key.code),
             Panel::PluginSettings { .. } => self.plugin_settings_key(key),
             Panel::Plugin { .. } => self.plugin_key(key.code),
-            Panel::Resume(_)
-            | Panel::SettingsInfo(_)
+            Panel::SettingsInfo(_)
             | Panel::Todos { .. }
             | Panel::Skills { .. }
             | Panel::Mcp { .. }
@@ -263,7 +262,7 @@ impl App {
             {
                 self.panel = None
             }
-            Panel::Resume(_) => self.resume_key(key.code),
+            Panel::Resume(_) => self.resume_key(key),
             Panel::Settings { .. } => self.settings_key(key),
             Panel::SettingsInfo(_) => self.info_key(key),
             Panel::Todos { .. } => self.todos_key(key.code),
