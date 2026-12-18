@@ -209,6 +209,14 @@ impl App {
             self.git_sidebar_key(key);
             return;
         }
+        if self.panel.is_none()
+            && let Some((first, at)) = self.pending_chord.take()
+            && at.elapsed() <= keybindings::CHORD_TIMEOUT
+            && let Some(action) = self.keymap.resolve_chord(first, key)
+        {
+            self.run_key_action(action, alt);
+            return;
+        }
         if std::mem::take(&mut self.ctrl_x) && self.panel.is_none() {
             if ctrl && key.code == KeyCode::Char('e') {
                 self.open_external_editor();
@@ -217,6 +225,10 @@ impl App {
             if matches!(key.code, KeyCode::Char('o' | 'y')) && !self.auto_denials.is_empty() {
                 return self.allow_denied(self.auto_denials.len() - 1, key.code == KeyCode::Char('y'));
             }
+        }
+        if self.panel.is_none() && self.keymap.starts_chord(key) && !(ctrl && key.code == KeyCode::Char('x') && !self.auto_denials.is_empty()) {
+            self.pending_chord = Some((key, Instant::now()));
+            return;
         }
         if ctrl && key.code == KeyCode::Char('x') && self.panel.is_none() {
             self.ctrl_x = true;
@@ -285,28 +297,24 @@ impl App {
     }
 
     pub(super) fn edit_key(&mut self, key: KeyEvent, ctrl: bool, alt: bool, shift: bool) {
+        if let Some(action) = self.keymap.resolve_override_single(key) {
+            self.run_key_action(action, alt);
+            return;
+        }
         match key.code {
-            KeyCode::Enter if shift || (alt && self.working.is_none()) => self.editor.newline(),
-            KeyCode::Char('j') if ctrl => self.editor.newline(),
+            KeyCode::Enter if shift || (alt && self.working.is_none()) => {
+                if !self.keymap.is_overridden(keybindings::Action::ChatNewline) {
+                    self.editor.newline();
+                }
+            }
+            KeyCode::Char('j') if ctrl => {
+                if !self.keymap.is_overridden(keybindings::Action::ChatNewline) {
+                    self.editor.newline();
+                }
+            }
             KeyCode::Enter => {
-                if self.editor.text().trim().is_empty() {
-                    return;
-                }
-                let text = self.editor.take();
-                if let Some(view) = &self.viewed {
-                    match view.run.message(&text) {
-                        Ok(()) => self.hint = Some((format!("Sent to {}", view.run.label), Instant::now())),
-                        Err(error) => {
-                            self.editor.set(&text);
-                            self.hint = Some((error, Instant::now()));
-                        }
-                    }
-                    return;
-                }
-                self.save_history(&text);
-                self.submit(text, alt);
-                if self.editor.is_empty() && self.images.is_empty() && self.stashed_draft.is_some() {
-                    self.restore_stashed_draft();
+                if !self.keymap.is_overridden(keybindings::Action::ChatSubmit) {
+                    self.submit_editor(alt);
                 }
             }
             KeyCode::Esc if self.viewed.is_some() => self.view_run(None),
@@ -383,9 +391,56 @@ impl App {
                 self.panel = Some(Panel::Agents { row: 1 });
             }
             KeyCode::Down => self.editor.down(self.layout.width),
-            KeyCode::Char('?') if self.editor.is_empty() => self.push(Item::Lines(hotkeys_lines())),
+            KeyCode::Char('?') if self.editor.is_empty() => self.push(Item::Lines(hotkeys_lines(&self.keymap))),
             KeyCode::Char('v') if ctrl || (cfg!(windows) && alt && !ctrl) => self.ask_terminal(json!({"paste_image": true})),
             _ => _ = self.editor.edit_key(key),
+        }
+    }
+
+    fn submit_editor(&mut self, alt: bool) {
+        if self.editor.text().trim().is_empty() {
+            return;
+        }
+        let text = self.editor.take();
+        if let Some(view) = &self.viewed {
+            match view.run.message(&text) {
+                Ok(()) => self.hint = Some((format!("Sent to {}", view.run.label), Instant::now())),
+                Err(error) => {
+                    self.editor.set(&text);
+                    self.hint = Some((error, Instant::now()));
+                }
+            }
+            return;
+        }
+        self.save_history(&text);
+        self.submit(text, alt);
+        if self.editor.is_empty() && self.images.is_empty() && self.stashed_draft.is_some() {
+            self.restore_stashed_draft();
+        }
+    }
+
+    fn run_key_action(&mut self, action: keybindings::Action, alt: bool) {
+        use keybindings::Action;
+        match action {
+            Action::ChatSubmit => self.submit_editor(alt),
+            Action::ChatNewline => self.editor.newline(),
+            Action::ChatExternalEditor => self.open_external_editor(),
+            Action::ChatStashDraft => self.toggle_stash_draft(),
+            Action::ChatCycleMode => self.cycle_permission_mode(),
+            Action::ChatCycleThinking => self.cycle_thinking(),
+            Action::ChatOpenModels => self.open_models(Setting::Model, "", ModelsBack::Close),
+            Action::ChatCyclePinnedModel => self.cycle_model(),
+            Action::ChatFast => self.submit("/fast".into(), false),
+            Action::ChatHistorySearch => self.open_history(),
+            Action::ChatPasteImage => self.ask_terminal(json!({"paste_image": true})),
+            Action::ChatHistoryPrev => self.editor.up(self.layout.width),
+            Action::ChatHistoryNext => self.editor.down(self.layout.width),
+            Action::TranscriptExpand => self.expanded = !self.expanded,
+            Action::AppRedraw => self.invalidate_screens(),
+            Action::AppSuspend => {
+                #[cfg(unix)]
+                self.ask_terminal(json!({"suspend": true}));
+            }
         }
     }
 

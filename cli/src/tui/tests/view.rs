@@ -237,7 +237,7 @@ fn recording_line_shows_minutes_and_seconds() {
 
 #[test]
 fn hotkeys_list_groups_with_keys_in_one_column() {
-    let rows: Vec<String> = hotkeys_lines().iter().map(text).collect();
+    let rows: Vec<String> = hotkeys_lines(&keybindings::Keymap::default()).iter().map(text).collect();
     assert_eq!(rows[0], "ℹ hotkeys");
     assert_eq!(rows[1], "  Send");
     assert!(rows[2].starts_with("    Enter  "), "{rows:?}");

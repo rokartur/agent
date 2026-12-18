@@ -49,8 +49,17 @@ impl App {
                         self.hint = Some(("Editor returned immediately unchanged; for GUI editors use e.g. VISUAL=\"code --wait\"".into(), Instant::now()));
                     }
                 } else if let Some(path) = path {
-                    let _ = self.commands.send(Command::Apply(Box::new(self.settings.clone())));
-                    self.system("editor", format!("Closed {path}; changes apply on the next turn."));
+                    if path.ends_with("keybindings.json") {
+                        let (keymap, warnings) = keybindings::Keymap::load(&self.home);
+                        self.keymap = keymap;
+                        for warning in warnings {
+                            self.system("keybindings", warning);
+                        }
+                        self.system("keybindings", format!("Reloaded {path}."));
+                    } else {
+                        let _ = self.commands.send(Command::Apply(Box::new(self.settings.clone())));
+                        self.system("editor", format!("Closed {path}; changes apply on the next turn."));
+                    }
                 }
             }
             Msg::TerminalFailed(error) => self.push(Item::Error(error)),

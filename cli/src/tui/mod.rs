@@ -15,6 +15,7 @@ mod footer;
 mod git_sidebar;
 mod history;
 mod input;
+mod keybindings;
 mod list;
 mod login;
 mod markdown;
@@ -561,6 +562,10 @@ struct App {
     auto_denials: Vec<Request>,
     /// Ctrl+X was pressed after a denial; the next key finishes the chord.
     ctrl_x: bool,
+    /// User-configurable keybindings loaded from `~/.agents/keybindings.json`.
+    keymap: keybindings::Keymap,
+    /// First key of a two-step chord (with timestamp for `CHORD_TIMEOUT`).
+    pending_chord: Option<(KeyEvent, Instant)>,
     /// Shift+Tab reaches full access only in a session that started in it, like Claude Code's bypass mode.
     full_access_in_cycle: bool,
     hint: Option<(String, Instant)>,
@@ -880,6 +885,7 @@ impl App {
         } else {
             "settings"
         };
+        let (keymap, keybinding_warnings) = keybindings::Keymap::load(&home);
         let mut app = App {
             entries: Vec::new(),
             editor: Editor::with_history(recent_prompts),
@@ -929,6 +935,8 @@ impl App {
             grants: agent.grants.clone(),
             auto_denials: Vec::new(),
             ctrl_x: false,
+            keymap,
+            pending_chord: None,
             full_access_in_cycle,
             hint: None,
             pending_copy: None,
@@ -982,6 +990,9 @@ impl App {
         }
         for error in startup_errors {
             app.push(Item::Error(error));
+        }
+        for warning in keybinding_warnings {
+            app.system("keybindings", warning);
         }
         for notice in plugin_updates {
             app.system("plugins", notice);

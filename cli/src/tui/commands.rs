@@ -50,6 +50,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("session", MidTurn::Runs, "Show the session id, file and context use"),
     ("status", MidTurn::Runs, "Show version, session, model, account, permissions, MCP servers and context"),
     ("hotkeys", MidTurn::Runs, "Show all keyboard shortcuts"),
+    ("keybindings", MidTurn::Runs, "Open ~/.agents/keybindings.json in your editor and reload on save"),
     ("terminal-setup", MidTurn::Runs, "[apply]: Check or install Shift+Enter newline and Option-as-Meta setup for this terminal"),
     ("compact", MidTurn::Waits, "[note]: Summarize older messages"),
     ("handoff", MidTurn::Waits, "[next task]: Summarize this conversation and continue in a fresh session"),
@@ -371,7 +372,15 @@ impl App {
                 let info = format!("{}\nFile: {file}\nContext: {} of {} ({percent}%)", self.session_id, tokens(self.context_tokens), tokens(window));
                 self.system("session", info);
             }
-            "hotkeys" => self.push(Item::Lines(hotkeys_lines())),
+            "hotkeys" => self.push(Item::Lines(hotkeys_lines(&self.keymap))),
+            "keybindings" => match keybindings::Keymap::ensure_file(&self.home) {
+                Ok(path) => {
+                    let display = path.display().to_string();
+                    self.system("keybindings", format!("Opening {display} (reloads on save)."));
+                    self.ask_terminal(json!({"edit": {"path": display}}));
+                }
+                Err(err) => self.push(Item::Error(err)),
+            },
             "terminal-setup" => {
                 let env = |name: &str| self.clients.iter().find(|c| Some(c.id) == self.typing_client).or_else(|| self.clients.last()).and_then(|c| c.env(name)).or_else(|| std::env::var(name).ok());
                 let term = terminal_setup::detect(env);

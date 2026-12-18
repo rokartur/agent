@@ -551,9 +551,16 @@ pub(super) fn context_lines(split: agent::context::PerPart, instructions: &[(Str
     lines
 }
 
-pub(super) fn hotkeys_lines() -> Vec<Line> {
-    let key_width = HOTKEYS.iter().flat_map(|(_, keys)| keys.iter()).map(|(key, _)| key.len()).max().unwrap_or(0);
+pub(super) fn hotkeys_lines(keymap: &keybindings::Keymap) -> Vec<Line> {
+    let custom = keymap.overrides_summary();
+    let key_width = HOTKEYS.iter().flat_map(|(_, keys)| keys.iter().map(|(key, _)| key.len())).chain(custom.iter().map(|(key, _)| key.len())).max().unwrap_or(0);
     let mut lines = vec![vec![span("ℹ", SYSTEM), span(" ", PLAIN), span("hotkeys", SYSTEM)]];
+    if keymap.has_overrides() {
+        lines.push(vec![span("  Custom (~/.agents/keybindings.json)", TOOL_NAME.bold())]);
+        for (key, action) in &custom {
+            lines.push(vec![span(format!("    {key:key_width$}   "), TOOL_NAME), span(action, TOOL_ARGS)]);
+        }
+    }
     for (group, keys) in HOTKEYS {
         lines.push(vec![span(format!("  {group}"), TOOL_NAME.bold())]);
         for (key, action) in keys {
