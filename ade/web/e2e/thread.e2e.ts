@@ -33,6 +33,25 @@ const reply = [
   "[the other session](ade://session/u)",
 ].join("\n");
 
+test("a missing session folder can return without losing the conversation or draft", async ({ launch }) => {
+  const home = newHome();
+  const cwd = join(home, "missing");
+  seedIndex(home, [{ ...session("t", 1), cwd, draft: "resume here", command: fakeAgent() }]);
+  seedSession(home, "t", records(pairs(1)));
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  await expect(thread.getByRole("alert")).toContainText(cwd);
+  await expect(thread.getByRole("button", { name: "Choose folder" })).toBeVisible();
+  await expect(thread.getByText("reply 0")).toBeVisible();
+  mkdirSync(cwd);
+  await thread.getByRole("button", { name: "Check again" }).click();
+  const input = thread.getByRole("textbox", { name: "Message" });
+  await expect(input).toHaveValue("resume here");
+  await input.press("Enter");
+  await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
+  await app.quit();
+});
+
 test("the newest HTML render keeps its document while scrolling into the mini player and back", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, [session("player", 1)]);

@@ -15,6 +15,8 @@ fn main() {
         "close_session",
         "show_thread",
         "warm_session",
+        "folder_missing",
+        "choose_session_folder",
         "set_option",
         "setup_to_ask",
         "start_in_worktree",

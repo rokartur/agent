@@ -138,6 +138,9 @@ export const startInWorktree = (project: string, consent: string | null) =>
   invoke<string>("start_in_worktree", { project, consent });
 
 /** Starts session `id`'s agent before its first prompt, so its pickers show (mechanic 22). */
+export const folderMissing = (id: string) => invoke<boolean>("folder_missing", { id });
+export const chooseSessionFolder = (id: string, cwd: string) => invoke<void>("choose_session_folder", { id, cwd });
+
 export const warmSession = (id: string) => invoke("warm_session", { id });
 
 export const setOption = (id: string, option: ConfigOption, value: string) =>

@@ -7,6 +7,8 @@ import { DiffTab } from "./diff-tab";
 import { FilesTab, type OpenFile } from "./files-tab";
 import {
   fileSessions,
+  chooseSessionFolder,
+  folderMissing,
   markSeen,
   openLink,
   copyThread,
@@ -99,6 +101,30 @@ function SessionThread({
   };
   const records = useQuery({ queryKey: ["records", id], queryFn: () => sessionRecords(id) });
   const client = useQueryClient();
+  const folder = useQuery({
+    queryKey: ["folder-missing", id, cwd],
+    queryFn: () => folderMissing(id),
+    refetchInterval: 5000,
+    enabled: !archived,
+  });
+  const [choosing, setChoosing] = useState(false);
+  const [folderError, setFolderError] = useState("");
+  const chooseFolder = async () => {
+    setChoosing(true);
+    setFolderError("");
+    try {
+      await chooseSessionFolder(id, cwd);
+      await Promise.all(
+        ["sessions", "sidebar", "records", "folder-missing"].map((key) =>
+          client.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
+    } catch (error) {
+      setFolderError(String(error));
+    } finally {
+      setChoosing(false);
+    }
+  };
   const remote = !!records.data?.remote_host;
   useEffect(() => {
     if (!remote) return;
@@ -150,8 +176,8 @@ function SessionThread({
   // A new session's agent starts now, so its pickers show before the first prompt.
   const shouldWarm = records.data?.records.length === 0 || remote;
   useEffect(() => {
-    if (shouldWarm && !archived) void warmSession(id);
-  }, [id, shouldWarm, archived]);
+    if (shouldWarm && !archived && folder.data === false) void warmSession(id);
+  }, [id, shouldWarm, archived, folder.data]);
   // Leaving the thread marks its last record seen, for the visit line the next time it opens.
   const last = useRef(-1);
   last.current = current.seq;
@@ -174,7 +200,7 @@ function SessionThread({
     await client.invalidateQueries({ queryKey: ["records", id] });
   };
   const host = records.data?.unreachable ? records.data.remote_host : null;
-  const readOnly = archived || !!host;
+  const readOnly = archived || !!host || folder.data === true;
   const request = current.working ? openRequest(current.thread.rows) : undefined;
   const fresh =
     !!records.data && !readOnly && !current.working && !records.data.waiting && current.thread.rows.length === 0;
@@ -238,6 +264,20 @@ function SessionThread({
             Unarchive
           </button>
         </div>
+      ) : folder.data ? (
+        <div role="alert" className="mx-4 mb-4 rounded border border-border px-4 py-2 text-sm">
+          <p className="font-medium">Folder missing</p>
+          <p>The folder {cwd} is missing. The agent cannot start there.</p>
+          <div className="mt-2 flex gap-3">
+            <button type="button" onClick={() => void folder.refetch()}>
+              Check again
+            </button>
+            <button type="button" disabled={choosing} onClick={() => void chooseFolder()}>
+              Choose folder
+            </button>
+          </div>
+          {folderError && <p>{folderError}</p>}
+        </div>
       ) : host ? (
         <div className="mx-4 mb-4 flex items-center justify-between gap-2 rounded border border-border px-4 py-2 text-sm">
           <span role="status">{host} is unreachable. The thread is read-only until the connection returns.</span>
@@ -245,8 +285,9 @@ function SessionThread({
             Retry connection
           </button>
         </div>
-      ) : (
-        records.data && (
+      ) : null}
+      {!archived && !host && records.data && (
+        <div className={folder.data ? "hidden" : "contents"}>
           <Composer
             ref={composer}
             id={id}
@@ -261,7 +302,7 @@ function SessionThread({
             cost={current.thread.cost}
             request={request}
           />
-        )
+        </div>
       )}
     </div>
   );

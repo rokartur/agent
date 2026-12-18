@@ -95,6 +95,43 @@ pub fn start_session(store: State<Mutex<Store>>, command: Vec<String>, cwd: Stri
     Ok(id)
 }
 
+/// A remote session's path is on its host; a worktree being prepared may not exist yet.
+#[tauri::command]
+pub async fn folder_missing(app: AppHandle, id: String) -> Result<bool, String> {
+    let store = app.state::<Mutex<Store>>().inner().lock().unwrap();
+    let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+    let sessions = app.state::<Sessions>();
+    let starting = sessions.live.lock().unwrap().get(&id).is_some_and(|live| live.starting.lock().unwrap().is_some());
+    let remote = agents::attaches(&meta.command) && agents::attach::host(&meta.command).is_some();
+    Ok(!(starting || remote || Path::new(&meta.cwd).is_dir()))
+}
+
+/// Relocates only the session whose missing directory prompted the dialog. Cancelling leaves the store untouched.
+#[tauri::command]
+pub async fn choose_session_folder(app: AppHandle, window: tauri::WebviewWindow, id: String, cwd: String) -> Result<(), String> {
+    let Some(folder) = crate::folder_dialog::pick(&window).await? else { return Ok(()) };
+    if !Path::new(&folder).is_dir() {
+        return Err("The selected directory is unavailable".into());
+    }
+    let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
+    let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+    if meta.cwd != cwd || Path::new(&meta.cwd).is_dir() {
+        return Err("The session folder has already changed or returned".into());
+    }
+    let live = live(&app, &store, &id)?;
+    if store.running().contains(&id) || live.starting.lock().unwrap().is_some() {
+        return Err("The session is busy".into());
+    }
+    meta.cwd = folder.clone();
+    store.save_session(meta)?;
+    *live.refused.lock().unwrap() = None;
+    if let Some(agent) = live.agent.lock().unwrap().take() {
+        agent.close();
+    }
+    let _ = live.events.send_blocking(Event::Notice { text: format!("Moved to {folder}") });
+    Ok(())
+}
+
 /// Keeps a file pasted or dropped into the composer in the store's blobs, under the name in the `name` header, and
 /// returns its path for `send_prompt`.
 #[tauri::command]

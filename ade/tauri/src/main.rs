@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod files;
+mod folder_dialog;
 mod forge;
 mod ipc;
 mod os;
@@ -188,6 +189,8 @@ fn main() {
             ipc::close_session,
             ipc::show_thread,
             ipc::warm_session,
+            ipc::folder_missing,
+            ipc::choose_session_folder,
             ipc::set_option,
             ipc::setup_to_ask,
             ipc::start_in_worktree,

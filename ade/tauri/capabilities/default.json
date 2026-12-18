@@ -19,6 +19,8 @@
     "allow-close-session",
     "allow-show-thread",
     "allow-warm-session",
+    "allow-folder-missing",
+    "allow-choose-session-folder",
     "allow-set-option",
     "allow-setup-to-ask",
     "allow-start-in-worktree",
