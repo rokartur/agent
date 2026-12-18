@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Composer } from "./composer";
+import { Composer, type ComposerHandle } from "./composer";
 import { DiffTab } from "./diff-tab";
 import { FilesTab, type OpenFile } from "./files-tab";
 import {
@@ -116,6 +116,7 @@ function SessionThread({ id, openSession }: { id: string; openSession?: (id: str
     if (url.startsWith("ade://session/")) openSession?.(url.slice("ade://session/".length));
     else void openLink(id, url);
   };
+  const composer = useRef<ComposerHandle>(null);
   const onRewind = async (nth: number) => {
     await rewindSession(id, nth);
     await client.invalidateQueries({ queryKey: ["records", id] });
@@ -133,11 +134,13 @@ function SessionThread({ id, openSession }: { id: string; openSession?: (id: str
           rows={current.thread.rows}
           live={current.working}
           onLink={onLink}
+          onQuote={(text) => composer.current?.quoteReply(text)}
           onRewind={(nth) => void onRewind(nth)}
         />
       </div>
       {records.data && (
         <Composer
+          ref={composer}
           id={id}
           draft={records.data.draft}
           working={current.working}

@@ -148,11 +148,31 @@ test("opening a row at the end keeps its trigger at the same y, and the pill scr
   const trigger = thread.getByRole("button", { name: "1 tool call: cargo build" });
   await expect(trigger).toBeInViewport();
   await frames(app.page);
-  const before = (await trigger.boundingBox())!.y;
+  // Measure inside the renderer. Playwright's next boundingBox() can run after a later frame
+  // has already corrected a one-frame jump.
+  await trigger.evaluate((button) => {
+    button.addEventListener(
+      "click",
+      () => {
+        const before = button.getBoundingClientRect().y;
+        let maxDrift = 0;
+        let expandedFrames = 0;
+        const sample = () => {
+          maxDrift = Math.max(maxDrift, Math.abs(button.getBoundingClientRect().y - before));
+          if (button.getAttribute("aria-expanded") === "true" && ++expandedFrames === 2) {
+            button.dataset.disclosureDrift = String(maxDrift);
+            return;
+          }
+          requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      },
+      { capture: true, once: true },
+    );
+  });
   await trigger.click();
+  await expect(trigger).toHaveAttribute("data-disclosure-drift", "0");
   await expect(thread.getByRole("button", { name: "cargo build", exact: true })).toBeVisible();
-  await frames(app.page);
-  expect((await trigger.boundingBox())!.y).toBe(before);
 
   const pill = thread.getByRole("button", { name: "Scroll to bottom" });
   await expect(pill).toHaveCount(0);
@@ -162,6 +182,40 @@ test("opening a row at the end keeps its trigger at the same y, and the pill scr
   await pill.click();
   await expect(thread.getByRole("button", { name: "cargo build", exact: true })).toBeInViewport();
   await expect(pill).toHaveCount(0);
+  await app.quit();
+});
+
+test("quoting selected reply lines keeps the unsent draft and focuses the composer", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("quote", 1)]);
+  seedSession(
+    home,
+    "quote",
+    records([
+      { type: "user", text: "first prompt", attachments: [] },
+      { type: "agent_text", text: "first line  \nsecond line" },
+    ]),
+  );
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  const composer = thread.getByRole("textbox", { name: "Message" });
+  await composer.fill("My draft");
+  const toolbar = thread.getByRole("toolbar", { name: "Reply selection" });
+  await expect(toolbar).toHaveCount(0);
+  const paragraph = thread.locator('[data-row="text"] p').first();
+  const selected = await paragraph.evaluate((paragraph) => {
+    const range = document.createRange();
+    range.selectNodeContents(paragraph);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return selection.toString().trim();
+  });
+  expect(selected).toBe("first line\nsecond line");
+  await toolbar.getByRole("button", { name: "Quote" }).click();
+  await expect(composer).toHaveValue("My draft\n\n> first line\n> second line\n\n");
+  await expect(composer).toBeFocused();
+  await expect(toolbar).toHaveCount(0);
   await app.quit();
 });
 

@@ -35,11 +35,26 @@ type Props = {
   onLink: (url: string) => void;
   /** "Rewind to here" on the `nth` prompt shown; without it prompts offer no rewind. */
   onRewind?: (nth: number) => void;
+  onQuote?: (text: string) => void;
 };
 
 /** A session's transcript: a virtualized list that follows new output while it is scrolled to the end. */
-export function ThreadView({ rows, live, onLink, onRewind }: Props) {
+export function ThreadView({ rows, live, onLink, onRewind, onQuote }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
+  const [selection, setSelection] = useState<{ row: number; text: string } | null>(null);
+  useEffect(() => {
+    const changed = () => {
+      const range = window.getSelection();
+      const ancestor =
+        range?.rangeCount === 1 && !range.isCollapsed ? range.getRangeAt(0).commonAncestorContainer : null;
+      const element = ancestor instanceof Element ? ancestor : ancestor?.parentElement;
+      const reply = element?.closest<HTMLElement>("[data-reply]");
+      const text = reply && scroller.current?.contains(reply) ? range!.toString().trim() : "";
+      setSelection(text && reply ? { row: Number(reply.dataset.reply), text } : null);
+    };
+    document.addEventListener("selectionchange", changed);
+    return () => document.removeEventListener("selectionchange", changed);
+  }, []);
   const following = useRef(true);
   const [behind, setBehind] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -192,6 +207,22 @@ export function ThreadView({ rows, live, onLink, onRewind }: Props) {
                     openKeys={keysOf(open, row.id)}
                     toggle={toggle}
                   />
+                  {onQuote && selection?.row === row.id && row.kind === "text" && (
+                    <div role="toolbar" aria-label="Reply selection" className="mt-1 flex gap-1">
+                      <button
+                        type="button"
+                        className="rounded border border-border px-2 py-1 text-xs"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          window.getSelection()?.removeAllRanges();
+                          onQuote(selection.text);
+                          setSelection(null);
+                        }}
+                      >
+                        Quote
+                      </button>
+                    </div>
+                  )}
                   {(row.kind === "user" || row.kind === "text") && (
                     <RowActions
                       side={row.kind === "user" ? "end" : "start"}
@@ -351,7 +382,7 @@ const RowView = memo(function RowView({ row, streaming, openKeys, toggle }: RowP
     case "user":
       return <UserRow text={row.text} attachments={row.attachments} open={isOpen()} onFold={() => flip()} />;
     case "text":
-      return <TextRow text={row.text} streaming={streaming} />;
+      return <TextRow id={row.id} text={row.text} streaming={streaming} />;
     case "thought":
       return (
         <div>
@@ -583,12 +614,12 @@ function Chip({ icon, label }: { icon: IconName; label: string }) {
 }
 
 /** Mechanic 3: text streams into its last block; every finished block renders once. Mechanic 2: the reveal is paced. */
-function TextRow({ text, streaming }: { text: string; streaming: boolean }) {
+function TextRow({ id, text, streaming }: { id: number; text: string; streaming: boolean }) {
   const paced = useSmoothText(text, { streaming });
   const busy = streaming || paced.animating;
   const { finished, tail } = useMemo(() => finishedBlocks(paced.text), [paced.text]);
   return (
-    <div className="flex flex-col gap-3 text-sm/[1.6]">
+    <div data-reply={id} className="flex flex-col gap-3 text-sm/[1.6]">
       {finished.map(([key, block]) => (
         <Block key={key} text={block} />
       ))}
