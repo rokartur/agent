@@ -81,7 +81,16 @@ pub async fn sessions(app: AppHandle) -> Vec<SessionInfo> {
             Some(rest) if !home.is_empty() => format!("~{rest}"),
             _ => meta.cwd.clone(),
         };
-        sessions.push(SessionInfo { id: meta.id.clone(), title: meta.title.clone(), archived: meta.archived, project: meta.project().to_string(), cwd: meta.cwd, folder, branch, command: meta.command.clone() });
+        sessions.push(SessionInfo {
+            id: meta.id.clone(),
+            title: meta.title.clone(),
+            archived: meta.archived,
+            project: meta.project().to_string(),
+            cwd: meta.cwd,
+            folder,
+            branch,
+            command: meta.command.clone(),
+        });
     }
     sessions
 }
