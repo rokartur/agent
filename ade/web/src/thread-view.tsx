@@ -36,12 +36,13 @@ type Props = {
   /** "Rewind to here" on the `nth` prompt shown; without it prompts offer no rewind. */
   onRewind?: (nth: number) => void;
   onFork?: (turns: number, quote: string | null) => Promise<void>;
+  waiting?: string | null;
   onSideChat?: (turns: number, quote: string) => Promise<void>;
   onQuote?: (text: string, comment?: string) => void;
 };
 
 /** A session's transcript: a virtualized list that follows new output while it is scrolled to the end. */
-export function ThreadView({ rows, live, onLink, onRewind, onQuote, onSideChat, onFork }: Props) {
+export function ThreadView({ rows, live, onLink, onRewind, onQuote, onSideChat, onFork, waiting }: Props) {
   const [actionError, setActionError] = useState("");
   const fork = (index: number, quote: string | null) => {
     window.getSelection()?.removeAllRanges();
@@ -327,6 +328,11 @@ export function ThreadView({ rows, live, onLink, onRewind, onQuote, onSideChat, 
             );
           })}
         </div>
+        {waiting && !live && (
+          <p role="status" className="mx-auto w-full max-w-[760px] px-6 pb-3 text-xs text-secondary">
+            {waiting}
+          </p>
+        )}
       </div>
       {actionError && <p role="alert">{actionError}</p>}
       <Minimap rows={rows} onPick={showRow} />

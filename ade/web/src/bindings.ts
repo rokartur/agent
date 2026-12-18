@@ -836,6 +836,8 @@ export type Transcript_Deserialize = {
 	/**  The composer's text when the session was last left, or the prompt a rewind took back. */
 	draft: string,
 	working: boolean,
+	project_name?: string | null,
+	waiting?: string | null,
 	remote_host?: string | null,
 	unreachable: boolean,
 	/**  Enter sends the prompt; otherwise mod+Enter does. */
@@ -851,6 +853,8 @@ export type Transcript_Serialize = {
 	/**  The composer's text when the session was last left, or the prompt a rewind took back. */
 	draft: string,
 	working: boolean,
+	project_name: string | null,
+	waiting: string | null,
 	remote_host: string | null,
 	unreachable: boolean,
 	/**  Enter sends the prompt; otherwise mod+Enter does. */

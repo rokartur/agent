@@ -33,6 +33,52 @@ const reply = [
   "[the other session](ade://session/u)",
 ].join("\n");
 
+test("the first prompt opens a centered project composer, then moves the conversation into the thread", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const project = join(home, "workshop");
+  mkdirSync(project);
+  seedIndex(home, [{ ...session("new", 1), cwd: project, command: fakeAgent() }]);
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  const heading = thread.getByRole("heading", { name: "What should we build in workshop?" });
+  await expect(heading).toBeVisible();
+  const form = thread.getByRole("form", { name: "Composer" });
+  const bounds = (await thread.boundingBox())!;
+  const top = (await heading.boundingBox())!.y;
+  const box = (await form.boundingBox())!;
+  expect(Math.abs((top + box.y + box.height) / 2 - (bounds.y + bounds.height / 2))).toBeLessThan(12);
+  await thread.getByRole("textbox", { name: "Message" }).fill("first prompt");
+  await thread.getByRole("textbox", { name: "Message" }).press("Enter");
+  await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
+  await expect(heading).toHaveCount(0);
+  await app.quit();
+});
+
+test("a scratch thread uses the project-free heading and a waiting thread ends with its PR status", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const scratch = join(home, ".agents", "app", "scratch");
+  const cwd = join(scratch, "new");
+  mkdirSync(cwd, { recursive: true });
+  seedIndex(home, [
+    { ...session("new", 2), cwd, project: scratch, command: fakeAgent() },
+    { ...session("waiting", 1), wake: { label: "api#212", waiting: "checks" } },
+  ]);
+  seedSession(home, "waiting", records(pairs(2)));
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  await expect(thread.getByRole("heading", { name: "What should we work on?" })).toBeVisible();
+  await app.page.locator('[data-session="waiting"]').click();
+  const transcript = thread.getByRole("log");
+  const status = transcript.getByRole("status");
+  await expect(status).toHaveText("Waiting on api#212 checks");
+  expect((await status.boundingBox())!.y).toBeGreaterThan((await transcript.getByText("reply 1").boundingBox())!.y);
+  await app.quit();
+});
+
 for (const selection of [false, true]) {
   test(`fork from a ${selection ? "selection" : "message"} uses the source worktree HEAD and keeps edits isolated`, async ({
     launch,
@@ -489,6 +535,20 @@ test("a click on the title renames the session; Escape keeps the old name", asyn
   const titles = readIndex(home).flatMap((record) => (record.id === "t" ? [record.title] : []));
   expect(titles.at(-1)).toBe("Renamed");
   expect(titles).not.toContain("Discarded");
+  for (const [region, name] of [
+    ["right", "Right panel"],
+    ["bottom", "Bottom panel"],
+  ]) {
+    const button = app.page.getByRole("button", { name, exact: true });
+    const panel = app.page.locator(`[data-dock="${region}"]`);
+    const open = (await button.getAttribute("aria-pressed")) === "true";
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", String(!open));
+    await expect(panel).toBeVisible({ visible: !open });
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", String(open));
+    await expect(panel).toBeVisible({ visible: open });
+  }
   await app.quit();
 });
 

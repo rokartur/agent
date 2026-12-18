@@ -176,24 +176,37 @@ function SessionThread({
   const host = records.data?.unreachable ? records.data.remote_host : null;
   const readOnly = archived || !!host;
   const request = current.working ? openRequest(current.thread.rows) : undefined;
+  const fresh =
+    !!records.data && !readOnly && !current.working && !records.data.waiting && current.thread.rows.length === 0;
   const said = useAnnouncement(request ? "needs_you" : current.working ? "working" : "idle");
   return (
-    <div className="flex h-full flex-col">
+    <div
+      className={fresh ? "mx-auto flex h-full w-full max-w-[760px] flex-col justify-center" : "flex h-full flex-col"}
+    >
       {/* Read by VoiceOver, NVDA and Orca as the turn's status changes, without moving focus. */}
       <p role="status" className="sr-only">
         {said}
       </p>
-      <div className="min-h-0 flex-1">
-        <ThreadView
-          rows={current.thread.rows}
-          live={current.working}
-          onLink={onLink}
-          onFork={readOnly ? undefined : fork}
-          onSideChat={readOnly ? undefined : (turns, text) => copyThread(id, turns, text, true)}
-          onQuote={readOnly ? undefined : (text, comment) => composer.current?.quoteReply(text, comment)}
-          onRewind={readOnly ? undefined : (nth) => void onRewind(nth)}
-        />
-      </div>
+      {fresh ? (
+        <h2 className="mb-4 px-4 text-center text-lg font-medium">
+          {records.data?.project_name
+            ? `What should we build in ${records.data.project_name}?`
+            : "What should we work on?"}
+        </h2>
+      ) : (
+        <div className="min-h-0 flex-1">
+          <ThreadView
+            rows={current.thread.rows}
+            live={current.working}
+            waiting={records.data?.waiting}
+            onLink={onLink}
+            onFork={readOnly ? undefined : fork}
+            onSideChat={readOnly ? undefined : (turns, text) => copyThread(id, turns, text, true)}
+            onQuote={readOnly ? undefined : (text, comment) => composer.current?.quoteReply(text, comment)}
+            onRewind={readOnly ? undefined : (nth) => void onRewind(nth)}
+          />
+        </div>
+      )}
       {setup && (
         <Dialog open onOpenChange={(open) => !open && setSetup(null)}>
           <DialogPopup>

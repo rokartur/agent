@@ -19,6 +19,8 @@ pub struct Transcript {
     /// The composer's text when the session was last left, or the prompt a rewind took back.
     pub draft: String,
     pub working: bool,
+    pub project_name: Option<String>,
+    pub waiting: Option<String>,
     pub remote_host: Option<String>,
     pub unreachable: bool,
     /// Enter sends the prompt; otherwise mod+Enter does.
@@ -37,7 +39,21 @@ pub fn session_records(store: State<Mutex<Store>>, id: String) -> Result<Transcr
     let command = crate::ipc::command_of(&meta);
     let remote_host = ade_core::agents::attach::host(&command).filter(|_| ade_core::agents::attaches(&command)).map(str::to_owned);
     let unreachable = remote_host.is_some() && store.unreachable().contains(&id);
-    Ok(Transcript { remote_host, unreachable, records: event::retire(store::read_records(&store.session_log(&id))), seen: meta.seen, draft: meta.draft, working, enter_sends, command })
+    let project = meta.project();
+    let project_name = (!project.is_empty() && Path::new(project) != ade_core::workspace::scratch_root(&store.root)).then(|| ade_core::projects::name_of(project));
+    let waiting = meta.wake.as_ref().map(ade_core::wake::Wake::status);
+    Ok(Transcript {
+        project_name,
+        waiting,
+        remote_host,
+        unreachable,
+        records: event::retire(store::read_records(&store.session_log(&id))),
+        seen: meta.seen,
+        draft: meta.draft,
+        working,
+        enter_sends,
+        command,
+    })
 }
 
 /// Remembers `seq` as the last record session `id`'s thread showed, when the thread is left.
