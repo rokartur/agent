@@ -107,6 +107,7 @@ fn strip_unsafe_escapes(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use serde_json::json;
 
     #[test]

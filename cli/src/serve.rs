@@ -329,14 +329,15 @@ pub fn remove_stale(home: &Path, pid: u32) {
 }
 
 fn is_stale_socket_error(error: &std::io::Error) -> bool {
-    if matches!(error.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) {
-        return true;
-    }
+    let basic = matches!(error.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound);
     #[cfg(unix)]
-    if error.raw_os_error() == Some(libc::ENOTSOCK) {
-        return true;
+    {
+        basic || error.raw_os_error() == Some(libc::ENOTSOCK)
     }
-    false
+    #[cfg(not(unix))]
+    {
+        basic
+    }
 }
 
 pub fn connect(home: &Path, pid: u32) -> Result<local_socket::Stream, String> {

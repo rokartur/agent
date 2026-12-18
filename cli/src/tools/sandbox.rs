@@ -255,6 +255,7 @@ pub fn denial_hint(cfg: &Config, output: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn seatbelt_profile_allows_workspace_and_protects_git() {
         let cfg = Config { mode: Mode::WorkspaceWrite, network: false, allow_write: vec!["~/extra".into()], allow_domains: Vec::new() };
