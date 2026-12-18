@@ -409,10 +409,11 @@ fn read_dsr_column(timeout: Duration) -> Option<u16> {
 #[cfg(not(unix))]
 fn read_dsr_column(_timeout: Duration) -> Option<u16> {
     // Windows console API reports cursor position directly without raw DSR escape parsing.
-    terminal::position().ok().map(|(col, _)| col + 1)
+    crossterm::cursor::position().ok().map(|(col, _)| col + 1)
 }
 
 /// Parses `\x1b[<row>;<col>R` and returns the 1-based column number.
+#[cfg_attr(not(any(unix, test)), allow(dead_code))]
 fn parse_dsr_column(bytes: &[u8]) -> Option<u16> {
     let text = std::str::from_utf8(bytes).ok()?;
     let start = text.rfind("\x1b[")?;
