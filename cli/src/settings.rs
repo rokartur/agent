@@ -647,7 +647,7 @@ fn from_json(own: &Value) -> Settings {
         rtk: own["rtk"].as_bool().unwrap_or(true),
         code_mode: own["code_mode"].as_bool().unwrap_or(false),
         context_source: ContextSource::ALL.into_iter().find(|source| own["context_source"] == source.label()).unwrap_or(ContextSource::Both),
-        memory_mode: own["memory_mode"].as_bool().unwrap_or(false),
+        memory_mode: own["memory_mode"].as_bool().unwrap_or(true),
         headroom: own["headroom"].as_bool().unwrap_or(false),
         headroom_url: own["headroom_url"].as_str().unwrap_or_default().trim_end_matches('/').to_string(),
         headroom_token: own["headroom_token"].as_str().unwrap_or_default().to_string(),

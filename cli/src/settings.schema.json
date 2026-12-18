@@ -63,7 +63,7 @@
     "shell_snapshot": { "type": "boolean", "default": true, "description": "Load the Unix login shell environment for Bash and ! commands at startup and on /reload." },
     "rtk": { "type": "boolean", "default": true },
     "context_source": { "enum": ["both", ".agents", ".claude"], "default": "both", "description": "Where the agent loads and maintains skills, instructions and memory." },
-    "memory_mode": { "type": "boolean", "default": false, "description": "Automatically load MEMORY.md indexes and update notes in global, project and Claude Code project memory." },
+    "memory_mode": { "type": "boolean", "default": true, "description": "Automatically load MEMORY.md indexes and update notes in global, project and Claude Code project memory." },
     "code_mode": { "type": "boolean", "default": false, "description": "Experimental: offer the Code tool, a JavaScript script that makes several tool calls in one step." },
     "headroom": { "type": "boolean", "default": false, "description": "Route model requests through a headroom proxy." },
     "headroom_url": { "type": "string", "default": "", "description": "A remote headroom proxy, e.g. https://headroom.example.com. Empty uses the local one." },

@@ -25,7 +25,7 @@ The terminal draws a ```ui fenced block in your reply as components instead of c
 - {"timeline": [["Build", 0, 42], ["Test", 42, 130]]}: each row a label, a start and an end on one shared axis
 Every node takes an optional "title", drawn bold above it.
 </ui_blocks>"#;
-const CONTEXT_FILES: [&str; 3] = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD"];
+pub(crate) const CONTEXT_FILES: [&str; 3] = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD"];
 
 /// Preamble, addendum, project context, skills, cwd. ponytail and caveman come from `modes`.
 /// The project's `.agents/` SYSTEM.md wins over the agent dir's (`~/.agents`); skills follow `prefer_global`.

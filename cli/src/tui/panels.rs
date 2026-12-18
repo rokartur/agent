@@ -3,6 +3,7 @@ use super::*;
 /// The bottom panel that takes over the keys while it is open.
 pub(super) enum Panel {
     Resume(ResumePanel),
+    Memory(Box<memory::MemoryPanel>),
     /// /attach: the other sessions running on this session's computer.
     Running {
         index: usize,
@@ -220,6 +221,7 @@ impl App {
         let key = if ctrl_c { KeyEvent::from(KeyCode::Esc) } else { key };
         let Some(panel) = &self.panel else { return };
         match panel {
+            Panel::Memory(_) => self.memory_key(key),
             Panel::Permission { .. } => self.permission_key(key.code),
             Panel::Plan { .. } => self.plan_key(key.code),
             Panel::PlanFresh { .. } => self.plan_fresh_key(key.code),
@@ -375,6 +377,7 @@ impl App {
 
     pub(super) fn render_panel(&self, panel: &Panel, width: usize, height: usize) -> Vec<Line> {
         match panel {
+            Panel::Memory(memory) => memory.render(self.settings.memory_mode, &self.home, &self.cwd, width, height),
             Panel::Resume(resume) => self.resume_panel(resume, width),
             Panel::Running { index, sessions, confirm } => self.running_panel(index, sessions, confirm, width),
             Panel::Settings { row, query } => self.settings_panel(*row, query.as_ref(), width, height),
