@@ -1,0 +1,36 @@
+name: CEF updates
+on:
+  schedule:
+    - cron: "39 5 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Print the issue without publishing it
+        type: boolean
+        default: true
+
+concurrency: cef-update-check
+permissions:
+  contents: read
+  issues: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 ade/scripts/check-cef.py > "$RUNNER_TEMP/cef-update.md"
+      - name: Track the pending update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          body="$RUNNER_TEMP/cef-update.md"
+          test -s "$body" || exit 0
+          cat "$body" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$DRY_RUN" == true ]]; then exit 0; fi
+          title="Update ADE's bundled CEF and Chromium"
+          id=$(gh issue list --state open --search "\"$title\" in:title" --json number,title --jq ".[] | select(.title == \"$title\") | .number")
+          if [[ -z "$id" ]]; then
+            gh issue create --title "$title" --body-file "$body"
+          fi

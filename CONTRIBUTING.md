@@ -41,6 +41,14 @@ cd .. && cargo clippy -p ade-tauri --all-targets --locked -- -D warnings
 
 `bun run tauri dev` starts the app on the Vite dev server: a change to the web code reloads in the window without restarting the Rust side.
 
+### Bundled Chromium updates
+
+The CEF updates workflow checks the ADE lockfile against cef-rs releases and the
+desktop Chromium stable channels every day. Triage each desktop security
+release within one day and ship the patched CEF build within seven calendar
+days of the Chromium release. If upstream has no patched build, record the
+blocker and affected platforms in the update issue and check upstream daily.
+
 ## Pull requests
 
 - Keep one change in one pull request.
