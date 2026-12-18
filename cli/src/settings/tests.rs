@@ -230,6 +230,7 @@ fn settings_survive_a_save() {
     settings.context_windows.insert("anthropic".into(), 500_000);
     settings.context_windows.insert("openai-codex/gpt-5.5".into(), 400_000);
     settings.default_accounts.insert("anthropic".into(), "work".into());
+    settings.context_source = ContextSource::Claude;
     settings.provider_sort = "manual".into();
     settings.provider_order = vec!["openrouter".into(), "anthropic".into()];
     settings.pinned_models = vec!["anthropic/claude-haiku-5-5".into()];
@@ -326,6 +327,7 @@ fn settings_schema_matches_what_save_writes() {
     assert_eq!(properties["syntax_theme"]["enum"], json!(SYNTAX_THEMES));
     assert_eq!(properties["group_tools"]["enum"], json!(GROUP_TOOLS));
     assert_eq!(properties["provider_sort"]["enum"], json!(PROVIDER_SORTS));
+    assert_eq!(properties["context_source"]["enum"], json!(ContextSource::ALL.map(ContextSource::label)));
     assert_eq!(properties["conflict_priority"]["enum"], json!(CONFLICT_PRIORITIES));
 }
 

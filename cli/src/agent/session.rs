@@ -138,13 +138,15 @@ impl Agent {
         self.grants = Grants::default();
         self.shell_context.push(format!("Session moved from {} to {}. Paths and git state from earlier messages refer to the old checkout.", self.cwd.display(), cwd.display()));
         self.trusted_projects = settings.trusted_projects.clone();
+        self.context_source = settings.context_source;
         self.permission_rules = settings.permissions.clone();
         self.before_tool = settings.before_tool.clone();
-        self.system = prompt::system_prompt(&self.agent_dir, &cwd, settings.trusts(&cwd), |skill| settings.skill_enabled(skill), settings.prefer_global());
+        self.system = prompt::system_prompt(&self.agent_dir, &cwd, settings.trusts(&cwd), |skill| settings.skill_enabled(skill), settings.prefer_global(), settings.context_source);
         let editor = self.anchors.editor.take();
         self.anchors = Anchors::new(&session.id);
         self.anchors.editor = editor;
         self.nested_instructions.clear();
+        self.memory_notes.clear();
         self.history.apply(json!({"type": "checkpoints_reset"}))?;
         if self.snapshots.is_some() {
             self.snapshots = Snapshots::open(&self.home, &cwd);
@@ -214,6 +216,7 @@ impl Agent {
         self.spent = saved.spent;
         self.pending_title = None;
         self.nested_instructions.clear();
+        self.memory_notes.clear();
         self.extra_dirs = saved.extra_dirs;
         self.message_thread = api::MessageThread::default();
         self.estimate_context_tokens();

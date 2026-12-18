@@ -26,6 +26,7 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width",
  "ureq",
+ "wyhash-final4",
 ]
 
 [[package]]
@@ -901,6 +902,12 @@ name = "windows_x86_64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
+
+[[package]]
+name = "wyhash-final4"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e19276aeff1b4987182db862cc0e75a79023528cd1ec951ea3bd6cddba029c7d"
 
 [[package]]
 name = "xterm-color"

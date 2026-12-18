@@ -42,6 +42,8 @@ agent acp                          # Agent Client Protocol for Zed and other edi
 
 Open [`/settings`](cli/docs/configuration.md#settings-panel) to search settings, check usage or switch profiles. Use ← and → to switch tabs and ↑ and ↓ to select a row. Use [`/effort`](cli/docs/configuration.md#reasoning-effort) to adjust reasoning or toggle Ultracode for the session.
 
+Use `/memory on` to let the agent read and update persistent notes across sessions. The agent automatically loads the available `MEMORY.md` indexes from the selected sources before answering. It stores user preferences in `~/.agents/memory/`, project notes in `.agents/memory/` at the repository root, and can share notes with [Claude Code’s default project memory](https://code.claude.com/docs/en/memory#storage-location). Choose `.agents`, `.claude`, or `both` under **Skills, instructions & memory source** in `/settings`. Use `/memory` to check the setting or `/memory off` to disable it.
+
 With a ChatGPT login, `/model` lists the models available to your account, including GPT-6.3 Astra and GPT-6.2 Sol/Astra.
 
 Prefer pay as you go? Save an Anthropic or OpenRouter API key in `/login`. OpenRouter models appear in `/model` with a saved OpenRouter key or `OPENROUTER_API_KEY`. With Google's Antigravity CLI (`agy`) installed and signed in, its models are in `/model` as `antigravity/...` and run on your Google AI plan the way Google allows. The same goes for Meta's Muse Code CLI (`muse`), as `muse-code/...` on a Muse Code subscription; a Model API key in `MODEL_API_KEY` with `{"name": "meta"}` in `custom_providers` runs the same models pay as you go.

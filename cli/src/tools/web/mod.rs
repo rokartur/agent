@@ -95,7 +95,7 @@ impl Web {
 
     /// Stores `entry` under a fresh responseId, dropping the oldest past the limit.
     fn store(&mut self, mut entry: Value) -> Result<String, String> {
-        let id = format!("{}{}", base36(crate::process::now_ms()), crate::api::oauth::random_hex(3));
+        let id = format!("{}{}", crate::process::base36(crate::process::now_ms()), crate::api::oauth::random_hex(3));
         entry["id"] = json!(id);
         crate::process::private_dir(&self.dir)?;
         std::fs::write(self.dir.join(format!("{id}.json")), entry.to_string()).map_err(|e| format!("Cannot store web result: {e}"))?;
@@ -446,18 +446,6 @@ fn bound_presentation(text: &str, guidance: &str) -> String {
 fn char_slice(text: &str, from: usize, to: usize) -> &str {
     let byte = |at: usize| text.char_indices().nth(at).map_or(text.len(), |(b, _)| b);
     &text[byte(from)..byte(to.max(from))]
-}
-
-fn base36(mut n: u64) -> String {
-    let mut digits = Vec::new();
-    loop {
-        digits.push(char::from_digit((n % 36) as u32, 36).expect("digit is below 36"));
-        n /= 36;
-        if n == 0 {
-            break;
-        }
-    }
-    digits.iter().rev().collect()
 }
 
 #[cfg(test)]

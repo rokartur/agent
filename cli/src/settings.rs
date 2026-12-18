@@ -103,6 +103,8 @@ pub struct Settings {
     pub shell_snapshot: bool,
     /// Offer the Code tool: a JavaScript script that makes several tool calls in one step.
     pub code_mode: bool,
+    pub memory_mode: bool,
+    pub context_source: ContextSource,
     /// Send model requests through `headroom proxy`.
     pub headroom: bool,
     /// A remote `headroom proxy` (`https://headroom.example.com`); empty means the local one, which the agent installs and syncs.
@@ -191,6 +193,33 @@ pub struct LspServer {
     pub extensions: Vec<String>,
     /// Files that mark a project root; the server starts in the nearest directory above the file that has one.
     pub roots: Vec<String>,
+}
+
+/// The configuration layout used for skills, instruction files and memory.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ContextSource {
+    Both,
+    Agents,
+    Claude,
+}
+
+impl ContextSource {
+    pub const ALL: [Self; 3] = [Self::Both, Self::Agents, Self::Claude];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Both => "both",
+            Self::Agents => ".agents",
+            Self::Claude => ".claude",
+        }
+    }
+
+    pub fn agents(self) -> bool {
+        self != Self::Claude
+    }
+    pub fn claude(self) -> bool {
+        self != Self::Agents
+    }
 }
 
 pub const THINKING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -617,6 +646,8 @@ fn from_json(own: &Value) -> Settings {
         shell_snapshot: own["shell_snapshot"].as_bool().unwrap_or(true),
         rtk: own["rtk"].as_bool().unwrap_or(true),
         code_mode: own["code_mode"].as_bool().unwrap_or(false),
+        context_source: ContextSource::ALL.into_iter().find(|source| own["context_source"] == source.label()).unwrap_or(ContextSource::Both),
+        memory_mode: own["memory_mode"].as_bool().unwrap_or(false),
         headroom: own["headroom"].as_bool().unwrap_or(false),
         headroom_url: own["headroom_url"].as_str().unwrap_or_default().trim_end_matches('/').to_string(),
         headroom_token: own["headroom_token"].as_str().unwrap_or_default().to_string(),
@@ -775,6 +806,8 @@ fn to_json(settings: &Settings) -> Value {
         "rtk": settings.rtk,
         "shell_snapshot": settings.shell_snapshot,
         "code_mode": settings.code_mode,
+        "context_source": settings.context_source.label(),
+        "memory_mode": settings.memory_mode,
         "headroom": settings.headroom,
         "headroom_url": settings.headroom_url,
         "headroom_token": settings.headroom_token,

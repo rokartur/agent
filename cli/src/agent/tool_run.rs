@@ -231,7 +231,7 @@ impl Agent {
             for path in paths {
                 let path = tools::hashline::resolve(&self.cwd, path);
                 self.record_skill_read(&path);
-                let nested = prompt::nested_context(&self.cwd, &self.extra_dirs, &path, &mut self.nested_instructions);
+                let nested = prompt::nested_context(&self.cwd, &self.extra_dirs, &path, &mut self.nested_instructions, self.context_source);
                 if !nested.is_empty() {
                     output = format!("{output}\n\n{nested}");
                 }
@@ -289,6 +289,10 @@ impl Agent {
         let subjects = permissions::subjects(tool, input, files, &self.cwd);
         let rule_tool = if tool == "Bash" { crate::process::Shell::active().tool() } else { tool };
         let verdict = permissions::verdict(&self.permission_rules, rule_tool, &subjects, &self.cwd);
+        let verdict = verdict.or_else(|| {
+            (self.memory_mode && matches!(tool, "Write" | "Edit" | "ReplaceLines" | "InsertLines") && memory::Directories::new(&self.home, &self.cwd).allows(files, self.context_source))
+                .then_some(Verdict::Allow)
+        });
         // A deny rule refuses the call without running the user's hooks.
         let hook_refusal = if matches!(verdict, Some(Verdict::Deny(_))) { None } else { self.before_tool_refusal(rule_tool, input, &subjects) };
         let decided = permissions::decide(permissions::Call {
