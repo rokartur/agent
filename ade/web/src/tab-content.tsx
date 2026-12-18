@@ -4,6 +4,7 @@ import { Composer, type ComposerHandle } from "./composer";
 import { DiffTab } from "./diff-tab";
 import { FilesTab, type OpenFile } from "./files-tab";
 import {
+  fileSessions,
   markSeen,
   openLink,
   rewindSession,
@@ -31,7 +32,7 @@ export function TabContent({ tab, session, openSession, openFile }: Props) {
   if ((tab.kind === "chat" || tab.kind === "lane") && session)
     return (
       <div data-testid={label} data-thread={session.id} className="h-full">
-        <SessionThread key={session.id} id={session.id} openSession={openSession} />
+        <SessionThread key={session.id} id={session.id} archived={session.archived} openSession={openSession} />
       </div>
     );
   if (tab.kind === "diff" && session)
@@ -61,7 +62,15 @@ export function TabContent({ tab, session, openSession, openFile }: Props) {
 }
 
 /** A stored session's thread, with the records its agent adds while it shows, over its composer. */
-function SessionThread({ id, openSession }: { id: string; openSession?: (id: string) => void }) {
+function SessionThread({
+  id,
+  archived,
+  openSession,
+}: {
+  id: string;
+  archived: boolean;
+  openSession?: (id: string) => void;
+}) {
   const records = useQuery({ queryKey: ["records", id], queryFn: () => sessionRecords(id) });
   const client = useQueryClient();
   const stored = useMemo<LiveThread>(
@@ -98,8 +107,8 @@ function SessionThread({ id, openSession }: { id: string; openSession?: (id: str
   // A new session's agent starts now, so its pickers show before the first prompt.
   const empty = records.data?.records.length === 0;
   useEffect(() => {
-    if (empty) void warmSession(id);
-  }, [id, empty]);
+    if (empty && !archived) void warmSession(id);
+  }, [id, empty, archived]);
   // Leaving the thread marks its last record seen, for the visit line the next time it opens.
   const last = useRef(-1);
   last.current = current.seq;
@@ -134,25 +143,43 @@ function SessionThread({ id, openSession }: { id: string; openSession?: (id: str
           rows={current.thread.rows}
           live={current.working}
           onLink={onLink}
-          onQuote={(text, comment) => composer.current?.quoteReply(text, comment)}
-          onRewind={(nth) => void onRewind(nth)}
+          onQuote={archived ? undefined : (text, comment) => composer.current?.quoteReply(text, comment)}
+          onRewind={archived ? undefined : (nth) => void onRewind(nth)}
         />
       </div>
-      {records.data && (
-        <Composer
-          ref={composer}
-          id={id}
-          draft={records.data.draft}
-          working={current.working}
-          enterSends={records.data.enter_sends}
-          config={current.thread.config}
-          commands={current.thread.commands}
-          agent={records.data.command}
-          onAgentSwitched={() => client.invalidateQueries({ queryKey: ["records", id] })}
-          usage={current.thread.usage}
-          cost={current.thread.cost}
-          request={request}
-        />
+      {archived ? (
+        <div className="mx-4 mb-4 flex items-center justify-between rounded border border-border px-4 py-2 text-sm">
+          <span>This session is archived.</span>
+          <button
+            type="button"
+            onClick={async () => {
+              await fileSessions([id], null, false);
+              await client.invalidateQueries({ queryKey: ["records", id] });
+              await Promise.all(
+                ["sessions", "sidebar", "activity"].map((key) => client.invalidateQueries({ queryKey: [key] })),
+              );
+            }}
+          >
+            Unarchive
+          </button>
+        </div>
+      ) : (
+        records.data && (
+          <Composer
+            ref={composer}
+            id={id}
+            draft={records.data.draft}
+            working={current.working}
+            enterSends={records.data.enter_sends}
+            config={current.thread.config}
+            commands={current.thread.commands}
+            agent={records.data.command}
+            onAgentSwitched={() => client.invalidateQueries({ queryKey: ["records", id] })}
+            usage={current.thread.usage}
+            cost={current.thread.cost}
+            request={request}
+          />
+        )
       )}
     </div>
   );

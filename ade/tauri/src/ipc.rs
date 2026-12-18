@@ -208,6 +208,9 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: 
     let (meta, launch, live, history) = {
         let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
         let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+        if meta.archived {
+            return Err("This session is archived".into());
+        }
         if store.running().contains(&id) {
             return Err("A turn is running".into());
         }
@@ -221,8 +224,8 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: 
         } else {
             String::new()
         };
-        if meta.handoff || meta.archived {
-            (meta.handoff, meta.archived) = (false, false);
+        if meta.handoff {
+            meta.handoff = false;
             store.save_session(meta.clone())?;
         }
         (SessionMeta { command, ..meta }, launch, live, history)

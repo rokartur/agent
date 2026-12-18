@@ -33,6 +33,25 @@ const reply = [
   "[the other session](ade://session/u)",
 ].join("\n");
 
+test("an archived thread opens read-only from its link and unarchives with its saved draft", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("active", 1), { ...session("past", 2), archived: true, draft: "saved draft" }]);
+  seedSession(home, "active", records([{ type: "agent_text", text: "[Past thread](ade://session/past)" }]));
+  seedSession(home, "past", records(pairs(1)));
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  await thread.getByRole("link", { name: "Past thread" }).click();
+  await expect(thread).toHaveAttribute("data-thread", "past");
+  await expect(thread.getByText("reply 0")).toBeVisible();
+  await expect(thread.getByText("This session is archived.")).toBeVisible();
+  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+  await expect(thread.getByRole("button", { name: "Rewind to here" })).toHaveCount(0);
+  await thread.getByRole("button", { name: "Unarchive" }).click();
+  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveValue("saved draft");
+  await expect(thread.getByRole("button", { name: "Rewind to here" })).toHaveCount(1);
+  await app.quit();
+});
+
 test("a stored session's thread shows its rows, a call's detail, and a session link opens that session", async ({
   launch,
 }) => {

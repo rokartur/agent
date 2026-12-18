@@ -266,7 +266,7 @@ export const keybindings = () => invoke<Record<string, string | null>>("keybindi
 export const setKeybinding = (id: string, key: string | null, isDefault: boolean) =>
   invoke("set_keybinding", { id, key, default: isDefault });
 
-/** The sessions not archived, the most recently updated first. */
+/** The stored sessions, the most recently updated first. */
 export const sessions = () => invoke<SessionInfo[]>("sessions");
 
 /** Shows `tab` in a window of its own; it comes back as a `popped_in` event when that window closes. */

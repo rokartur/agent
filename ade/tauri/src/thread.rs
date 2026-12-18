@@ -97,6 +97,9 @@ pub fn rewind_session(store: State<Mutex<Store>>, sessions: State<crate::ipc::Se
     if store.running().contains(&id) {
         return Err("A turn is running".into());
     }
+    if meta.archived {
+        return Err("This session is archived".into());
+    }
     // The agent remembers the rewound turns, so the next prompt starts a new one.
     sessions.forget(&id);
     let (mut log, records) = store.open_session(&id)?;

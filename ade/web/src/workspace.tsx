@@ -114,7 +114,7 @@ export function WorkspacePage() {
   const statuses = new Map<string, Status>();
   for (const group of listed.data?.groups ?? []) for (const row of group.rows) statuses.set(row.id, row.status);
   const holding = useQuitHold(keys.get("ade::Quit") ?? null);
-  const chat = list.data?.find((session) => session.id === current) ?? list.data?.[0];
+  const chat = list.data?.find((session) => session.id === current) ?? list.data?.find((session) => !session.archived);
   const listing = useQuery({
     queryKey: ["listing", chat?.id],
     queryFn: () => sessionListing(chat!.id),
@@ -265,7 +265,7 @@ export function WorkspacePage() {
         close={() => setPalette(null)}
         keys={keys}
         run={run}
-        sessions={list.data ?? []}
+        sessions={list.data?.filter((session) => !session.archived) ?? []}
         openSession={setCurrent}
         statuses={statuses}
         chat={chat?.id}

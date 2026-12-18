@@ -16,6 +16,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder
 pub struct SessionInfo {
     pub id: String,
     pub title: String,
+    pub archived: bool,
     pub project: String,
     pub cwd: String,
     /// `cwd` with the home folder as `~`.
@@ -66,7 +67,7 @@ pub fn set_keybinding(store: State<Mutex<Store>>, id: String, key: Option<String
     ade_core::store::write_json(&path, &serde_json::to_value(&overrides).expect("a map of strings serializes"))
 }
 
-/// The sessions not archived, the most recently updated first.
+/// The stored sessions, the most recently updated first.
 #[tauri::command]
 pub async fn sessions(app: AppHandle) -> Vec<SessionInfo> {
     let metas = app.state::<Mutex<Store>>().lock().unwrap().sessions();
@@ -74,13 +75,13 @@ pub async fn sessions(app: AppHandle) -> Vec<SessionInfo> {
     let mut branches: HashMap<String, Option<String>> = HashMap::new();
     let home = std::env::home_dir().map(|home| home.to_string_lossy().into_owned()).unwrap_or_default();
     let mut sessions = Vec::new();
-    for meta in metas.into_iter().filter(|meta| !meta.archived) {
+    for meta in metas {
         let branch = branches.entry(meta.cwd.clone()).or_insert_with(|| ade_core::workspace::branch(Path::new(&meta.cwd))).clone();
         let folder = match meta.cwd.strip_prefix(&home) {
             Some(rest) if !home.is_empty() => format!("~{rest}"),
             _ => meta.cwd.clone(),
         };
-        sessions.push(SessionInfo { id: meta.id.clone(), title: meta.title.clone(), project: meta.project().to_string(), cwd: meta.cwd, folder, branch, command: meta.command.clone() });
+        sessions.push(SessionInfo { id: meta.id.clone(), title: meta.title.clone(), archived: meta.archived, project: meta.project().to_string(), cwd: meta.cwd, folder, branch, command: meta.command.clone() });
     }
     sessions
 }

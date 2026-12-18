@@ -691,6 +691,7 @@ export type SessionInfo = SessionInfo_Serialize | SessionInfo_Deserialize;
 export type SessionInfo_Deserialize = {
 	id: string,
 	title: string,
+	archived: boolean,
 	project: string,
 	cwd: string,
 	/**  `cwd` with the home folder as `~`. */
@@ -704,6 +705,7 @@ export type SessionInfo_Deserialize = {
 export type SessionInfo_Serialize = {
 	id: string,
 	title: string,
+	archived: boolean,
 	project: string,
 	cwd: string,
 	/**  `cwd` with the home folder as `~`. */
