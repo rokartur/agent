@@ -63,7 +63,7 @@ Track the native window tests from [the migration baseline](https://github.com/r
 - [ ] `a_removed_worktree_takes_its_sessions_agent_with_it`
 - [ ] `delete_on_a_session_in_an_ade_worktree_discards_the_worktree_then_deletes_the_session`
 - [ ] `a_thread_moved_to_another_project_runs_there`
-- [ ] `cmd_q_while_a_turn_runs_holds_under_an_overlay_and_a_release_lets_go`
+- [x] [`cmd_q_while_a_turn_runs_holds_under_an_overlay_and_a_release_lets_go`](https://github.com/rokartur/agent/blob/f9f7cab0/ade/web/e2e/window.e2e.ts#L314)
 - [ ] `cmd_q_quits`
 - [x] `a_command_rebound_in_keybindings_json_runs_on_the_new_key_and_not_the_old` — [test in #617](https://github.com/rokartur/agent/blob/faec519/ade/web/e2e/keys.e2e.ts)
 - [x] `a_binding_written_while_running_moves_the_command_to_the_new_key_and_null_unassigns_it` — [test in #617](https://github.com/rokartur/agent/blob/faec519/ade/web/e2e/keys.e2e.ts)
@@ -78,10 +78,10 @@ Track the native window tests from [the migration baseline](https://github.com/r
 - [ ] `hovering_the_chat_tab_title_shows_its_sessions_card`
 - [ ] `a_split_layout_comes_back_in_a_window_opened_on_the_same_store`
 - [ ] `a_popped_out_chat_comes_back_to_the_main_window_with_its_draft_when_its_window_closes`
-- [ ] `a_layout_saved_while_the_chat_is_popped_out_has_the_chat_in_the_center_after_a_restart`
+- [x] [`a_layout_saved_while_the_chat_is_popped_out_has_the_chat_in_the_center_after_a_restart`](https://github.com/rokartur/agent/blob/f9f7cab0/ade/web/e2e/window.e2e.ts#L99)
 - [ ] `open_in_new_lane_from_the_sidebar_shows_the_session_beside_the_chat_which_keeps_its_own_session_diff_and_title`
 - [ ] `opening_a_session_the_chat_or_a_lane_already_shows_focuses_it_instead_of_a_second_lane`
-- [ ] `a_lane_comes_back_after_a_restart_with_its_session`
+- [x] [`a_lane_comes_back_after_a_restart_with_its_session`](https://github.com/rokartur/agent/blob/f9f7cab0/ade/web/e2e/window.e2e.ts#L57)
 - [ ] `sent_next_and_sent_new_from_a_lanes_composer_show_the_next_session_in_that_lane`
 - [ ] `a_lanes_tab_has_the_plus_menu_and_a_context_menu_that_copies_its_session_id_and_closes_the_others`
 - [ ] `close_tab_closes_the_focused_lane`
