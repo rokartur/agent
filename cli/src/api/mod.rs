@@ -102,6 +102,8 @@ struct State {
     message_threads: bool,
     /// The API refused async tools though the model lists them, as it does for a HIPAA organization.
     async_tools_refused: bool,
+    /// The API refused native server-side web search (e.g. disabled in Console); fall back to local WebSearch.
+    web_search_refused: bool,
 }
 
 #[derive(Default)]
@@ -312,11 +314,12 @@ impl Client {
                 streamed |= !matches!(delta, Delta::Notice(_));
                 on_delta(delta);
             };
-            let (threaded, async_tools) = {
+            let (threaded, async_tools, native_web_search) = {
                 let state = self.state.lock().unwrap();
                 // A thread lives on one Claude subscription, and a pool moves a session between its own.
                 let messages = matches!(account.provider.as_str(), "anthropic" | accounts::POOL);
-                (account.provider == "anthropic" && state.message_threads, messages && model.async_tools && !state.async_tools_refused)
+                let native = matches!(account.provider.as_str(), "anthropic" | "openai-codex" | accounts::POOL) && !state.web_search_refused;
+                (account.provider == "anthropic" && state.message_threads, messages && model.async_tools && !state.async_tools_refused, native)
             };
             let downgraded;
             let sending = if async_tools {
@@ -344,6 +347,13 @@ impl Client {
             if async_tools && error.message.contains("async tools") {
                 self.state.lock().unwrap().async_tools_refused = true;
                 on_delta(Delta::Notice(&format!("{} Retrying without async tools.", error.message)));
+                continue;
+            }
+            // Native server-side web search may be off in the organization or unsupported by a proxy; fall back to local WebSearch.
+            let lower = error.message.to_lowercase();
+            if native_web_search && (lower.contains("web_search") || lower.contains("web search")) {
+                self.state.lock().unwrap().web_search_refused = true;
+                on_delta(Delta::Notice(&format!("{} Retrying with local WebSearch.", error.message)));
                 continue;
             }
             // Which plans and models take a Codex tier changes often, so a rejected one retries once at standard speed.
@@ -660,9 +670,9 @@ impl Client {
 
     /// The request `account` sends for `request`, and the parser its reply stream needs.
     fn outgoing(&self, account: &Account, request: &Value) -> Result<Outgoing, ApiError> {
-        let (headroom, headroom_token) = {
+        let (headroom, headroom_token, native_web_search) = {
             let state = self.state.lock().unwrap();
-            (state.headroom.clone(), state.headroom_token.clone())
+            (state.headroom.clone(), state.headroom_token.clone(), !state.web_search_refused)
         };
         let anthropic_base = headroom.clone().unwrap_or_else(|| self.anthropic_base.clone());
         let chatgpt_base = headroom.as_ref().map_or_else(|| self.chatgpt_base.clone(), |url| format!("{url}/backend-api"));
@@ -699,7 +709,7 @@ impl Client {
                 } else if custom.api == CustomApi::Responses {
                     let catalog = self.catalog();
                     let efforts = catalog.iter().find(|m| m.id == request["model"]).map_or(&[][..], |m| &m.efforts);
-                    let mut body = codex::request(request, &self.cache_key, efforts);
+                    let mut body = codex::request(request, &self.cache_key, efforts, false);
                     body["model"] = json!(id);
                     if custom.name == meta::PRESET {
                         meta::conform(&mut body);
@@ -716,7 +726,7 @@ impl Client {
             (accounts::POOL, Secret::Pool { url, token }) if !models::pool_claude(request["model"].as_str().unwrap_or_default()) => {
                 let id = request["model"].as_str().unwrap_or_default();
                 let id = models::pool_id(id).unwrap_or(id);
-                let mut body = if id.starts_with("grok") { xai::request(request, &self.cache_key) } else { codex::request(request, &self.cache_key, &[]) };
+                let mut body = if id.starts_with("grok") { xai::request(request, &self.cache_key) } else { codex::request(request, &self.cache_key, &[], native_web_search) };
                 body["model"] = json!(id);
                 let call = self.http.post(format!("{url}/api/v1/pool/v1/responses")).header("x-api-key", token).header("accept", "text/event-stream").header("x-session-id", &self.cache_key);
                 (call, body, Parser::Codex)
@@ -729,6 +739,9 @@ impl Client {
                 };
                 let call = call.header("anthropic-version", "2023-06-01");
                 let mut body = request.clone();
+                if native_web_search {
+                    request::use_anthropic_web_search(&mut body);
+                }
                 defer_rare_tools(&mut body);
                 // Anthropic has one fast tier.
                 if body["speed"] == "ultrafast" {
@@ -813,7 +826,7 @@ impl Client {
                     .header("session-id", &self.cache_key);
                 let catalog = self.catalog();
                 let listed = catalog.iter().find(|m| m.provider == "openai-codex" && m.id == request["model"]);
-                (call, codex::request(request, &self.cache_key, listed.map_or(&[], |m| &m.efforts)), Parser::Codex)
+                (call, codex::request(request, &self.cache_key, listed.map_or(&[], |m| &m.efforts), native_web_search), Parser::Codex)
             }
             (xai::PROVIDER, Secret::OAuth(tokens)) => {
                 let call = self

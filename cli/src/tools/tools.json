@@ -620,13 +620,13 @@
         "includeContent": { "type": "boolean", "description": "Also fetch the result pages." },
         "recencyFilter": { "type": "string", "enum": ["day", "week", "month", "year"] },
         "domainFilter": { "type": "array", "items": { "type": "string" }, "description": "Prefix - to exclude." },
-        "category": { "type": "string", "description": "Exa only, e.g. news, research paper." },
+        "category": { "type": "string", "description": "SearXNG only, e.g. general, news, science." },
         "provider": {
           "anyOf": [
-            { "type": "string", "enum": ["auto", "all", "xai", "exa", "brave", "tavily", "perplexity", "jina"] },
-            { "type": "array", "items": { "type": "string", "enum": ["xai", "exa", "brave", "tavily", "perplexity", "jina"] }, "minItems": 1 }
+            { "type": "string", "enum": ["auto", "all", "searxng", "ddg"] },
+            { "type": "array", "items": { "type": "string", "enum": ["searxng", "ddg"] }, "minItems": 1 }
           ],
-          "description": "Omit for the configured one; all or a list searches several."
+          "description": "Omit for auto (SearXNG when configured, DuckDuckGo fallback); all searches both."
         }
       },
       "additionalProperties": false

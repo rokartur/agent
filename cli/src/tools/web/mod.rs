@@ -131,7 +131,6 @@ impl Web {
                 num_results: num_results(&input["numResults"]),
                 recency: input["recencyFilter"].as_str().and_then(providers::Recency::parse),
                 domains: &domains,
-                include_content,
                 category: input["category"].as_str(),
             };
             providers::search(&config, &input["provider"], &query)
@@ -487,7 +486,7 @@ mod tests {
     fn get_search_content_slices_search_results_under_the_cap() {
         let mut web = web("search");
         let hits: Vec<Value> = (0..400).map(|i| json!({"title": format!("T{i}"), "url": format!("https://x.dev/{i}"), "snippet": "s".repeat(100)})).collect();
-        let id = web.store(json!({"type": "search", "queries": [{"query": "q", "answer": "", "results": hits, "providers": ["exa"]}]})).unwrap();
+        let id = web.store(json!({"type": "search", "queries": [{"query": "q", "answer": "", "results": hits, "providers": ["ddg"]}]})).unwrap();
         let page = web.get_search_content(&json!({"responseId": id, "queryIndex": 0})).unwrap();
         assert_eq!(page.chars().count(), MAX_INLINE_CHARS);
         assert!(page.contains(&format!("Use GetSearchContent({{ responseId: \"{id}\", queryIndex: 0, offset: ")), "{}", &page[page.len() - 200..]);
