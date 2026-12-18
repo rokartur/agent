@@ -1,13 +1,5 @@
-import {
-  DiffReviewBody,
-  DiffReviewCounts,
-  DiffReviewRoot,
-  DiffReviewTitle,
-  DiffReviewToolbar,
-  DiffReviewViewOptions,
-  DiffReviewViewToggle,
-  type DiffComment,
-} from "@rokartur/ui/diff-review";
+import { DiffReviewRoot, type DiffComment } from "@rokartur/ui/diff-review";
+import { SearchableDiff } from "./diff-find";
 import { Icon } from "./icon";
 import { Button } from "@rokartur/ui/button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -103,13 +95,7 @@ export function DiffTab({ session }: { session: SessionInfo }) {
         author={{ name: "You" }}
         className="min-h-0 flex-1"
       >
-        <DiffReviewToolbar>
-          <DiffReviewTitle />
-          <DiffReviewCounts />
-          <DiffReviewViewToggle />
-          <DiffReviewViewOptions />
-        </DiffReviewToolbar>
-        <DiffReviewBody />
+        <SearchableDiff />
       </DiffReviewRoot>
       {comments.length > 0 && (
         <div className="flex flex-none items-center gap-2 border-t border-border-subtle px-3 py-2 text-sm">

@@ -15,12 +15,29 @@ diff --git a/components/ui/diff-review.tsx b/components/ui/diff-review.tsx
 @@ -1107 +1108 @@
 -    if (flat) return flatLines[flat.indexOf(row)]?.tokens;
 +    if (flat) return flatLines[indexes.get(row) ?? -1]?.tokens;
-@@ -2699 +2700,3 @@
+@@ -1779,0 +1781,2 @@
++      data-old-line={numbers === "new" ? undefined : row.old}
++      data-new-line={numbers === "old" ? undefined : row.new}
+@@ -2680,0 +2684 @@
++  reveal,
+@@ -2690,0 +2695 @@
++  reveal?: boolean;
+@@ -2699 +2704,3 @@
 -  const highlight = useFileHighlight(file, near);
 +  const [loaded, setLoaded] = useState(false);
-+  const large = file.added + file.removed > largeDiffLines && !loaded;
++  const large = file.added + file.removed > largeDiffLines && !loaded && !reveal;
 +  const highlight = useFileHighlight(file, near && !large);
-@@ -2702 +2704,0 @@
+@@ -2702 +2708,0 @@
 -  const [loaded, setLoaded] = useState(false);
-@@ -2723 +2724,0 @@
+@@ -2723,2 +2729 @@
 -  const large = file.added + file.removed > largeDiffLines && !loaded;
+-  const expanded = open ?? (file.status !== "deleted" && !(decided && folded));
++  const expanded = reveal || (open ?? (file.status !== "deleted" && !(decided && folded)));
+@@ -3547 +3552 @@
+-export function DiffReviewFile({ file, className }: { file: ReviewFile; className?: string }) {
++export function DiffReviewFile({ file, className, reveal }: { file: ReviewFile; className?: string; reveal?: boolean }) {
+@@ -3554 +3559 @@
+-      hideWhitespace={state.hideWhitespace}
++      hideWhitespace={state.hideWhitespace && !reveal}
+@@ -3555,0 +3561 @@
++      reveal={reveal}

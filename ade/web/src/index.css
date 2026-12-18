@@ -45,10 +45,12 @@
 }
 
 /* Find in thread, the gpui ADE's warning color at 25% and 60%. */
-::highlight(find) {
+::highlight(find),
+::highlight(diff-find) {
   background-color: color-mix(in srgb, var(--color-warning) 25%, transparent);
 }
 
-::highlight(find-current) {
+::highlight(find-current),
+::highlight(diff-find-current) {
   background-color: color-mix(in srgb, var(--color-warning) 60%, transparent);
 }
