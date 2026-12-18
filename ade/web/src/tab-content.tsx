@@ -228,6 +228,7 @@ function SessionThread({
             onLink={onLink}
             onFork={readOnly ? undefined : fork}
             onSideChat={readOnly ? undefined : (turns, text) => copyThread(id, turns, text, true)}
+            onEditPrompt={readOnly ? undefined : (text) => composer.current?.editPrompt(text)}
             onQuote={readOnly ? undefined : (text, comment) => composer.current?.quoteReply(text, comment)}
             onRewind={readOnly ? undefined : (nth) => void onRewind(nth)}
           />

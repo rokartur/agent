@@ -33,7 +33,10 @@ import {
 } from "./ipc";
 import type { openRequest } from "./thread";
 
-export type ComposerHandle = { quoteReply: (selection: string, comment?: string) => void };
+export type ComposerHandle = {
+  editPrompt: (text: string) => void;
+  quoteReply: (selection: string, comment?: string) => void;
+};
 
 type Props = {
   ref?: Ref<ComposerHandle>;
@@ -105,6 +108,10 @@ export function Composer({
   useImperativeHandle(
     ref,
     () => ({
+      editPrompt(text) {
+        setText(text);
+        root.current?.querySelector("textarea")?.focus();
+      },
       quoteReply(selection, comment = "") {
         const quote =
           selection

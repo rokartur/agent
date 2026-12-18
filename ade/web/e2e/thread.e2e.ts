@@ -543,6 +543,13 @@ test("rewind to here retires that prompt and all after it and drafts it; copy ta
 
   const prompt = thread.locator('[data-index="2"]');
   await prompt.hover();
+  await prompt.getByRole("button", { name: "Edit as a new prompt" }).click();
+  const draft = thread.getByRole("textbox", { name: "Message" });
+  await expect(draft).toHaveValue("prompt 1");
+  await expect(draft).toBeFocused();
+  await draft.fill("edited prompt");
+  await expect(prompt.getByText("prompt 1", { exact: true })).toBeVisible();
+  await expect.poll(kinds).toEqual(["user", "text", "user", "text", "user", "text"]);
   await prompt.getByRole("button", { name: "Rewind to here" }).click();
   await expect.poll(kinds).toEqual(["user", "text", "divider"]);
   await expect(thread.getByRole("separator")).toHaveText("Rewound the conversation");

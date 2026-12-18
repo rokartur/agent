@@ -38,11 +38,22 @@ type Props = {
   onFork?: (turns: number, quote: string | null) => Promise<void>;
   waiting?: string | null;
   onSideChat?: (turns: number, quote: string) => Promise<void>;
+  onEditPrompt?: (text: string) => void;
   onQuote?: (text: string, comment?: string) => void;
 };
 
 /** A session's transcript: a virtualized list that follows new output while it is scrolled to the end. */
-export function ThreadView({ rows, live, onLink, onRewind, onQuote, onSideChat, onFork, waiting }: Props) {
+export function ThreadView({
+  rows,
+  live,
+  onLink,
+  onRewind,
+  onEditPrompt,
+  onQuote,
+  onSideChat,
+  onFork,
+  waiting,
+}: Props) {
   const [actionError, setActionError] = useState("");
   const fork = (index: number, quote: string | null) => {
     window.getSelection()?.removeAllRanges();
@@ -368,6 +379,7 @@ export function ThreadView({ rows, live, onLink, onRewind, onQuote, onSideChat, 
                       side={row.kind === "user" ? "end" : "start"}
                       text={rowText(row)}
                       onFork={onFork ? () => fork(item.index, null) : undefined}
+                      onEdit={row.kind === "user" && onEditPrompt ? () => onEditPrompt(row.text) : undefined}
                       onRewind={
                         row.kind === "user" && onRewind ? () => onRewind(promptsBefore(rows, item.index)) : undefined
                       }
@@ -422,8 +434,10 @@ function RowActions({
   side,
   text,
   onFork,
+  onEdit,
   onRewind,
 }: {
+  onEdit?: () => void;
   onFork?: () => void;
   side: "start" | "end";
   text: string;
@@ -438,6 +452,7 @@ function RowActions({
     >
       <IconButton label="Copy" icon="copy" onClick={() => void navigator.clipboard.writeText(text)} />
       {onFork && <IconButton label="Fork from here" icon="git-branch" onClick={onFork} />}
+      {onEdit && <IconButton label="Edit as a new prompt" icon="pencil" onClick={onEdit} />}
       {onRewind && <IconButton label="Rewind to here" icon="undo-2" onClick={onRewind} />}
     </div>
   );
