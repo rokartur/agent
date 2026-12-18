@@ -323,7 +323,17 @@ test("a prompt sent while the agent works waits in the queue, and Stop ends the 
   launch,
 }) => {
   const home = newHome();
-  seedIndex(home, [{ ...session("t", 1), command: fakeAgent() }]);
+  const ready = join(home, "start-agent");
+  // Hold the fake agent before its handshake so Stop always happens during a cold launch.
+  const gate = `
+    const [ready, exe, ...args] = process.argv.slice(1);
+    const timer = setInterval(() => {
+      if (!require("node:fs").existsSync(ready)) return;
+      clearInterval(timer);
+      process.exit(require("node:child_process").spawnSync(exe, args, { stdio: "inherit" }).status ?? 1);
+    }, 20);
+  `;
+  seedIndex(home, [{ ...session("t", 1), cwd: home, command: [process.execPath, "-e", gate, ready, ...fakeAgent()] }]);
   const app = await launch(home);
   const thread = app.page.getByTestId("chat");
   const composer = thread.getByRole("textbox", { name: "Message" });
@@ -336,6 +346,7 @@ test("a prompt sent while the agent works waits in the queue, and Stop ends the 
   await composer.press("Enter");
   await expect(thread.getByRole("list", { name: "Queued messages" })).toHaveText(/next/);
   await thread.getByRole("button", { name: "Stop" }).click();
+  writeFileSync(ready, "");
   await expect(thread.locator('[data-row="user"]')).toHaveText([/hold/, /next/]);
   await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
   await expect(thread.getByRole("button", { name: "Send message" })).toBeVisible();
