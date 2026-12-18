@@ -135,7 +135,7 @@ impl Agent {
         let session = self.copy_session(&cwd)?;
         // Earlier snapshots belong to the old checkout's snapshot repo.
         session.append(&json!({"type": "checkpoints_reset"}))?;
-        self.grants = Grants::default();
+        *self.grants.lock().unwrap() = Grants::default();
         self.shell_context.push(format!("Session moved from {} to {}. Paths and git state from earlier messages refer to the old checkout.", self.cwd.display(), cwd.display()));
         self.trusted_projects = settings.trusted_projects.clone();
         self.context_source = settings.context_source;
@@ -199,7 +199,7 @@ impl Agent {
 
     /// Replaces the conversation state with a saved (or empty) session's.
     pub fn load(&mut self, saved: Saved) {
-        self.grants = Grants::default();
+        *self.grants.lock().unwrap() = Grants::default();
         // The title named the session before this one: an empty one lets the first prompt name this one.
         self.title.clear();
         self.history = saved.history;

@@ -303,7 +303,7 @@ impl Agent {
             hook_refusal,
             // Read after the hooks run; acp.rs relies on that order.
             mode: *self.permission_mode.lock().unwrap(),
-            grants: &self.grants,
+            grants: &self.grants.lock().unwrap(),
             cwd: &self.cwd,
             extra_dirs: &self.extra_dirs,
             user_requests: &self.user_requests,
@@ -311,7 +311,12 @@ impl Agent {
             script_reviewed: self.script_reviewed,
         });
         let request = match decided {
-            Step::Allow => return None,
+            Step::Allow => {
+                if let Some(request) = permissions::request_for(tool, input, files) {
+                    self.grants.lock().unwrap().spend_once(&request);
+                }
+                return None;
+            }
             Step::Deny(reason) => return Some(reason),
             Step::Review(request, prompt) => return self.review(&request, prompt, emit),
             Step::AskUser(request) => request,
@@ -325,7 +330,7 @@ impl Agent {
         match decision {
             Decision::Allow => None,
             Decision::AllowAlways => {
-                self.grants.add(&request);
+                self.grants.lock().unwrap().add(&request);
                 None
             }
             Decision::Deny => {
@@ -343,7 +348,7 @@ impl Agent {
             Some(prompt) => self.ask_reviewer(&prompt),
             None => (false, permissions::too_long_reason()),
         };
-        emit(Event::Reviewed { allowed, reason: reason.clone() });
+        emit(Event::Reviewed { allowed, reason: reason.clone(), request: request.clone() });
         let entry = json!({"type": "review", "kind": request.kind.label(), "detail": request.detail, "allowed": allowed, "reason": reason});
         if let Err(error) = self.session.append(&entry) {
             return Some(format!("Denied: the review could not be saved: {error}."));

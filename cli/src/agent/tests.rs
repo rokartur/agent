@@ -732,6 +732,27 @@ fn check_permission_asks_once_per_grant_and_a_closed_reply_denies() {
 }
 
 #[test]
+fn a_once_grant_lets_one_call_run_without_asking() {
+    let home = std::env::temp_dir().join(format!("agent-permission-once-{}", std::process::id()));
+    let cwd = home.join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    *agent.permission_mode.lock().unwrap() = Mode::Ask;
+    let push = json!({"command": "git push"});
+    agent.grants.lock().unwrap().add_once(&permissions::request_for("Bash", &push, &[]).unwrap());
+    let mut check = || {
+        let mut asked = false;
+        let refusal = agent.check_permission(None, "Bash", &push, &[], &mut |event| asked |= matches!(event, Event::Permission { .. }));
+        (refusal.is_none(), asked)
+    };
+    let results = [check(), check()];
+    std::fs::remove_dir_all(&home).unwrap();
+    assert_eq!(results, [(true, false), (false, true)]);
+}
+
+#[test]
 fn a_redirected_call_is_refused_with_the_users_words_and_the_turn_goes_on() {
     let home = std::env::temp_dir().join(format!("agent-permission-redirect-{}", std::process::id()));
     let cwd = home.join("project");
@@ -792,7 +813,7 @@ fn permission_rules_deny_in_full_access_ask_past_a_grant_and_allow_without_askin
     let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
     let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
     agent.permission_rules = permissions::Rules { allow: vec!["Bash(cargo test*)".into()], ask: vec!["Bash(git push*)".into()], deny: vec!["Bash(rm -rf*)".into(), "Read(.env*)".into()] };
-    agent.grants.add(&permissions::request_for("Bash", &json!({"command": "git push"}), &[]).unwrap());
+    agent.grants.lock().unwrap().add(&permissions::request_for("Bash", &json!({"command": "git push"}), &[]).unwrap());
     // (refusal, whether the user was asked); the user allows every call they are asked about.
     let mut check = |mode: Mode, tool: &str, input: Value| {
         *agent.permission_mode.lock().unwrap() = mode;

@@ -368,8 +368,15 @@ impl App {
                 self.notify("Waiting", &questions.first().map_or(String::new(), |question| question.question.clone()));
                 self.open_agent_panel(Panel::Ask(ask::AskPanel::new(questions, reply)));
             }
-            Event::Reviewed { allowed: true, reason } => self.push(Item::System { source: "auto allowed".into(), text: reason, tone: Tone::Detail }),
-            Event::Reviewed { allowed: false, reason } => self.warn("auto denied", reason),
+            Event::Reviewed { allowed: true, reason, .. } => self.push(Item::System { source: "auto allowed".into(), text: reason, tone: Tone::Detail }),
+            Event::Reviewed { allowed: false, reason, request } => {
+                self.auto_denials.retain(|denied| denied.grant != request.grant);
+                self.auto_denials.push(request);
+                if self.auto_denials.len() > AUTO_DENIALS {
+                    self.auto_denials.remove(0);
+                }
+                self.warn("auto denied", format!("{reason}\nctrl+x o allow once · ctrl+x y allow for this session · /auto-review"));
+            }
             Event::Compacted { summary } => {
                 self.context_tokens = 0;
                 let lines = summary.lines().count();

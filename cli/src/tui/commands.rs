@@ -25,6 +25,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("config", MidTurn::Runs, "Search and change settings, or set one: /config theme=light"),
     ("theme", MidTurn::Runs, "Pick colors for a dark or light terminal, or a color-blind or 16-color one, and the code highlighting theme"),
     ("permissions", MidTurn::Runs, "<mode>: ask, accept edits, auto or full access"),
+    ("auto-review", MidTurn::Runs, "List calls the auto-mode reviewer denied; <n> allows one once, <n> session for the session"),
     ("thinking", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
     ("effort", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
     ("memory", MidTurn::Runs, "Manage auto-memory, instructions and saved notes"),
@@ -218,6 +219,18 @@ impl App {
             }
             "ponytail" => self.push(Item::Error(format!("Unknown ponytail level {args}. Levels: {}", PONYTAIL_LEVELS.join(", ")))),
             "caveman" => self.push(Item::Error(format!("Unknown caveman level {args}. Levels: {}", CAVEMAN_LEVELS.join(", ")))),
+            "auto-review" if self.auto_denials.is_empty() => self.system("auto-review", "The auto-mode reviewer has denied no calls in this session."),
+            "auto-review" if args.is_empty() => {
+                let denials: Vec<String> = self.auto_denials.iter().rev().enumerate().map(|(n, request)| format!("{}. {}: {}", n + 1, request.kind.label(), request.detail)).collect();
+                self.system("auto-review", format!("{}\nAllow one with /auto-review <n> (once) or /auto-review <n> session", denials.join("\n")));
+            }
+            "auto-review" => {
+                let (number, scope) = args.split_once(' ').map_or((args, ""), |(number, scope)| (number, scope.trim()));
+                match number.parse::<usize>() {
+                    Ok(n @ 1..) if n <= self.auto_denials.len() && matches!(scope, "" | "once" | "session") => self.allow_denied(self.auto_denials.len() - n, scope == "session"),
+                    _ => self.push(Item::Error(format!("Usage: /auto-review <1-{}> [once|session]", self.auto_denials.len()))),
+                }
+            }
             "permissions" if args.is_empty() => {
                 let modes: Vec<String> = MODES.iter().map(|m| format!("{:<12}\t{}", m.label(), m.description())).collect();
                 self.system("permissions", format!("mode {}\n{}\nChange with /permissions <mode> or /settings", self.settings.permission_mode.label(), modes.join("\n")));
@@ -364,6 +377,18 @@ impl App {
                 self.start(Command::Prompt(prompt, images));
             }
         }
+    }
+
+    /// Grants `auto_denials[index]` once or for the session, by its exact grant key, and asks the model to retry it.
+    pub(super) fn allow_denied(&mut self, index: usize, session: bool) {
+        let request = self.auto_denials.remove(index);
+        if session {
+            self.grants.lock().unwrap().add(&request);
+        } else {
+            self.grants.lock().unwrap().add_once(&request);
+        }
+        let scope = if session { "for this session" } else { "once" };
+        self.submit(format!("I allowed the call the auto-mode reviewer denied, {scope}. Retry it exactly as before:\n{}", request.detail), false);
     }
 
     /// Shows `typed` as the user's message and sends the prompt it expanded to.

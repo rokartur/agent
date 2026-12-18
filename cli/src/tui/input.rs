@@ -199,6 +199,13 @@ impl App {
             self.git_sidebar_key(key);
             return;
         }
+        if std::mem::take(&mut self.ctrl_x) && matches!(key.code, KeyCode::Char('o' | 'y')) && self.panel.is_none() {
+            return self.allow_denied(self.auto_denials.len() - 1, key.code == KeyCode::Char('y'));
+        }
+        if ctrl && key.code == KeyCode::Char('x') && self.panel.is_none() && !self.auto_denials.is_empty() {
+            self.ctrl_x = true;
+            return;
+        }
         if self.panel.is_some() {
             self.panel_key(key);
             return;

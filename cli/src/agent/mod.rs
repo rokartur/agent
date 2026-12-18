@@ -130,6 +130,7 @@ pub enum Event {
     Reviewed {
         allowed: bool,
         reason: String,
+        request: Request,
     },
     /// ask_user_question: the agent waits for one answer slot per question, plus the images the typed answers name; all None means declined.
     Ask {
@@ -245,7 +246,8 @@ pub struct Agent {
     pages: Option<tools::page::Pages>,
     /// Shared with the UI so a mode change applies to the next tool call.
     pub permission_mode: Arc<Mutex<Mode>>,
-    pub grants: Grants,
+    /// Shared with the TUI, which grants a call the auto-mode reviewer denied.
+    pub grants: Arc<Mutex<Grants>>,
     /// `settings.permissions`: a deny rule refuses a call in every mode.
     pub permission_rules: permissions::Rules,
     pub before_tool: Vec<crate::settings::ToolHook>,
@@ -506,7 +508,7 @@ impl Agent {
             waited_on_user: Duration::ZERO,
             pages: None,
             permission_mode: Arc::new(Mutex::new(settings.permission_mode)),
-            grants: Grants::default(),
+            grants: Arc::default(),
             permission_rules: settings.permissions.clone(),
             before_tool: settings.before_tool.clone(),
             todos: Arc::default(),

@@ -63,7 +63,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::agent::FollowUp;
 use crate::agent::modes::{self, CAVEMAN_LEVELS, OUTPUT_STYLES, PONYTAIL_LEVELS};
 use crate::agent::peers::Peer;
-use crate::agent::permissions::{Decision, Kind, MODES, Mode, Request};
+use crate::agent::permissions::{Decision, Grants, Kind, MODES, Mode, Request};
 use crate::agent::prompt::{Skill, Template};
 use crate::agent::skill_usage;
 use crate::agent::subagent::{Run, Runs};
@@ -119,6 +119,7 @@ const GIT_REFRESH: Duration = Duration::from_secs(3);
 const RUN_VIEW_REFRESH: Duration = Duration::from_millis(250);
 const EDGE_SCROLL: Duration = Duration::from_millis(40);
 const PERMISSION_SETTLE: Duration = Duration::from_millis(400);
+const AUTO_DENIALS: usize = 5;
 
 const WARN: Style = Style::rgb(0xffb340);
 const FOOTER_SEPARATOR: &str = " · ";
@@ -507,6 +508,11 @@ struct App {
     deferred_commands: VecDeque<Command>,
     abort: Arc<AtomicBool>,
     permission_mode: Arc<Mutex<Mode>>,
+    grants: Arc<Mutex<Grants>>,
+    /// Calls the auto-mode reviewer denied, newest last, for Ctrl+X O, Ctrl+X Y and /auto-review.
+    auto_denials: Vec<Request>,
+    /// Ctrl+X was pressed after a denial; the next key finishes the chord.
+    ctrl_x: bool,
     hint: Option<(String, Instant)>,
     /// Shown once the terminal confirms the copy, so a clipboard that failed never reads as copied.
     pending_copy: Option<Copied>,
@@ -867,6 +873,9 @@ impl App {
             deferred_commands: VecDeque::new(),
             abort: agent.abort.clone(),
             permission_mode: agent.permission_mode.clone(),
+            grants: agent.grants.clone(),
+            auto_denials: Vec::new(),
+            ctrl_x: false,
             hint: None,
             pending_copy: None,
             images: Vec::new(),

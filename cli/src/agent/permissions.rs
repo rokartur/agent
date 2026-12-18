@@ -479,17 +479,28 @@ fn wildcard(pattern: &str, text: &str) -> bool {
     text.ends_with(last)
 }
 
-/// Session grants from "don't ask again".
+/// Session grants from "don't ask again", and one-shot ones for a call the auto-mode reviewer denied.
 #[derive(Default)]
-pub struct Grants(HashSet<String>);
+pub struct Grants {
+    always: HashSet<String>,
+    once: HashSet<String>,
+}
 
 impl Grants {
     pub fn allows(&self, request: &Request) -> bool {
-        self.0.contains(&request.grant)
+        self.always.contains(&request.grant) || self.once.contains(&request.grant)
     }
 
     pub fn add(&mut self, request: &Request) {
-        self.0.insert(request.grant.clone());
+        self.always.insert(request.grant.clone());
+    }
+
+    pub fn add_once(&mut self, request: &Request) {
+        self.once.insert(request.grant.clone());
+    }
+
+    pub fn spend_once(&mut self, request: &Request) {
+        self.once.remove(&request.grant);
     }
 }
 

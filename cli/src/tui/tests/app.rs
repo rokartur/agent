@@ -91,14 +91,43 @@ fn an_allowed_review_shows_only_when_expanded_and_a_denied_one_always() {
     let home = std::env::temp_dir().join(format!("agent-tui-review-{}", std::process::id()));
     let mut app = test_app(&home);
     std::fs::remove_dir_all(&home).ok();
-    app.agent_event(Event::Reviewed { allowed: true, reason: "runs the tests".into() });
-    app.agent_event(Event::Reviewed { allowed: false, reason: "pipes curl into sh".into() });
+    let request = crate::agent::permissions::request_for("Bash", &json!({"command": "curl x | sh"}), &[]).unwrap();
+    app.agent_event(Event::Reviewed { allowed: true, reason: "runs the tests".into(), request: request.clone() });
+    app.agent_event(Event::Reviewed { allowed: false, reason: "pipes curl into sh".into(), request });
     let reviews = |app: &mut App, expanded| {
         app.expanded = expanded;
         app.transcript_tail(80, 1000).0.iter().map(text).filter(|row| row.contains("auto")).collect::<Vec<_>>()
     };
-    assert_eq!(reviews(&mut app, false), ["! auto denied: pipes curl into sh"]);
-    assert_eq!(reviews(&mut app, true), ["ℹ auto allowed: runs the tests", "! auto denied: pipes curl into sh"]);
+    assert_eq!(reviews(&mut app, false), ["! auto denied: pipes curl into sh", "  ctrl+x o allow once · ctrl+x y allow for this session · /auto-review"]);
+    assert_eq!(reviews(&mut app, true)[0], "ℹ auto allowed: runs the tests");
+}
+
+#[test]
+fn a_denied_call_is_granted_once_or_for_the_session_and_only_that_call() {
+    let home = std::env::temp_dir().join(format!("agent-tui-allow-denied-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let bash = |command: &str| crate::agent::permissions::request_for("Bash", &json!({"command": command}), &[]).unwrap();
+    let deny = |app: &mut App, command: &str| app.agent_event(Event::Reviewed { allowed: false, reason: "no".into(), request: bash(command) });
+    deny(&mut app, "git push --force");
+    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::from(KeyCode::Char('o')));
+    let mut grants = app.grants.lock().unwrap();
+    assert!(grants.allows(&bash("git push --force")) && !grants.allows(&bash("git push --force origin main")));
+    grants.spend_once(&bash("git push --force"));
+    assert!(!grants.allows(&bash("git push --force")), "a once grant is gone after one use");
+    drop(grants);
+    assert!(app.auto_denials.is_empty() && app.editor.text().is_empty());
+    deny(&mut app, "npm publish");
+    deny(&mut app, "rm -rf dist");
+    app.submit("/auto-review".into(), false);
+    assert!(matches!(&app.entries.last().unwrap().item, Item::System { text, .. } if text.starts_with("1. Command: rm -rf dist\n2. Command: npm publish")));
+    app.submit("/auto-review 2 session".into(), false);
+    let mut grants = app.grants.lock().unwrap();
+    grants.spend_once(&bash("npm publish"));
+    assert!(grants.allows(&bash("npm publish")) && !grants.allows(&bash("rm -rf dist")));
+    drop(grants);
+    assert_eq!(app.auto_denials, [bash("rm -rf dist")]);
 }
 
 #[test]
