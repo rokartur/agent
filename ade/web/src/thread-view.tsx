@@ -873,13 +873,7 @@ function message(step: Call) {
 /** The turn's last row while it runs, the time so far; once it ends, its first row: how long it took, how it ended,
  * its tokens and its cost. */
 function FooterRow({ started, ended, compacted }: { started: number; ended: TurnEnd | null; compacted: boolean }) {
-  const now = useSecond(ended === null);
-  if (ended === null)
-    return (
-      <p className="text-xs text-secondary">
-        <TextShimmer active>{`Working ${seconds(now - started)}`}</TextShimmer>
-      </p>
-    );
+  if (ended === null) return <WorkingFooter started={started} />;
   const took = seconds(ended.at - started);
   const label =
     ended.reason === "end_turn"
@@ -899,15 +893,29 @@ function FooterRow({ started, ended, compacted }: { started: number; ended: Turn
   );
 }
 
-/** Mechanic 9: the clock ticks only while a running footer is on screen. */
-function useSecond(running: boolean) {
-  const [now, setNow] = useState(Date.now);
+/** Only a visible, running footer with motion enabled needs the one-second clock. */
+function WorkingFooter({ started }: { started: number }) {
+  const [motion] = useState(() => matchMedia("(prefers-reduced-motion: reduce)"));
+  const [now, setNow] = useState<number | null>(() => (motion.matches ? null : Date.now()));
   useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [running]);
-  return now;
+    let timer: number | undefined;
+    const update = () => {
+      window.clearInterval(timer);
+      setNow(motion.matches ? null : Date.now());
+      if (!motion.matches) timer = window.setInterval(() => setNow(Date.now()), 1000);
+    };
+    motion.addEventListener("change", update);
+    update();
+    return () => {
+      motion.removeEventListener("change", update);
+      window.clearInterval(timer);
+    };
+  }, [motion]);
+  return (
+    <p className="text-xs text-secondary">
+      {now === null ? "Working" : <TextShimmer active>{`Working ${seconds(now - started)}`}</TextShimmer>}
+    </p>
+  );
 }
 
 function seconds(ms: number) {
