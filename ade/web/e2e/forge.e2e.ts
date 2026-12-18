@@ -1,8 +1,10 @@
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { expect, newHome, readIndex, seedIndex, test } from "./app";
 
-test.skip(process.platform === "win32", "the fake gh is a sh script");
+const ghName = process.platform === "win32" ? "gh.exe" : "gh";
+let compiledGh: string | undefined;
 
 const PR = {
   number: 7,
@@ -41,16 +43,17 @@ function ghHome(answers: [string, unknown][]) {
   const home = newHome();
   const bin = join(home, "bin");
   mkdirSync(bin);
-  let script = "#!/bin/sh\n";
-  answers.forEach(([args, reply], at) => {
-    const file = join(bin, `answer-${at}`);
-    writeFileSync(file, typeof reply === "string" ? reply : JSON.stringify(reply));
-    script += `case "$*" in '${args}'*) cat '${file}'; exit 0;; esac\n`;
+  if (!compiledGh) {
+    compiledGh = join(newHome(), ghName);
+    execFileSync("rustc", ["e2e/fixtures/gh.rs", "-o", compiledGh]);
+  }
+  copyFileSync(compiledGh, join(bin, ghName));
+  writeFileSync(join(bin, "commands"), answers.map(([prefix]) => prefix).join("\n"));
+  answers.forEach(([, reply], index) => {
+    writeFileSync(join(bin, `answer-${index}`), typeof reply === "string" ? reply : JSON.stringify(reply));
   });
-  writeFileSync(join(bin, "gh"), `${script}echo "no answer for $*" >&2; exit 1\n`);
-  chmodSync(join(bin, "gh"), 0o755);
   seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: [process.env.ADE_APP!, "--fake-agent"] }]);
-  return { home, env: { PATH: `${bin}:${process.env.PATH}` } };
+  return { home, env: { PATH: `${bin}${delimiter}${process.env.PATH}` } };
 }
 
 const PR_ANSWERS: [string, unknown][] = [
@@ -71,6 +74,10 @@ test("with a fake gh the pull request page lists the checks and the merge menu n
   await app.page.keyboard.press("Enter");
   const page = app.page.getByRole("region", { name: "Pull requests and issues" });
   await expect(page.getByText("Waiting for review (1)")).toBeVisible();
+  const status = page.getByRole("combobox", { name: "Review status" });
+  await status.selectOption("Approved");
+  await expect(page.getByRole("button", { name: /#7 Add API/ })).toHaveCount(0);
+  await status.selectOption("Waiting for review");
   await page.getByRole("button", { name: /#7 Add API/ }).click();
   await expect(page.getByRole("status").filter({ hasText: "required" })).toHaveText("1 required check failed.");
   await page.getByRole("button", { name: "Checks: 1 passed, 1 failed, 0 running" }).click();
