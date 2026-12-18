@@ -26,6 +26,7 @@ pub mod workflow;
 mod agent_tools;
 mod code;
 mod compaction;
+mod memory;
 mod rewind;
 mod session;
 mod tool_run;
@@ -231,6 +232,9 @@ pub struct Agent {
     edited: Vec<PathBuf>,
     /// The `code_mode` setting: the Code tool is offered.
     code_mode: bool,
+    context_source: crate::settings::ContextSource,
+    memory_mode: bool,
+    memory_notes: String,
     /// A Code script is making the call in progress, so its Bash commands run as written.
     in_script: bool,
     /// The auto-mode reviewer allowed the Code script now running, so its calls skip the reviewer.
@@ -449,7 +453,7 @@ impl Agent {
         Agent {
             client,
             text_to_stdout: false,
-            system: prompt::system_prompt(&agent_dir, &cwd, settings.trusts(&cwd), |skill| settings.skill_enabled(skill), settings.prefer_global()),
+            system: prompt::system_prompt(&agent_dir, &cwd, settings.trusts(&cwd), |skill| settings.skill_enabled(skill), settings.prefer_global(), settings.context_source),
             trusted_projects: settings.trusted_projects.clone(),
             modes: modes::prompt(&home, &settings.ponytail, &settings.caveman, &settings.output_style),
             // agent.load fills it, with the session's swarm prompt.
@@ -494,6 +498,9 @@ impl Agent {
             late_results: Vec::new(),
             edited: Vec::new(),
             code_mode: settings.code_mode,
+            context_source: settings.context_source,
+            memory_mode: settings.memory_mode,
+            memory_notes: String::new(),
             in_script: false,
             script_reviewed: false,
             waited_on_user: Duration::ZERO,
@@ -725,11 +732,13 @@ impl Agent {
                     emit(Event::Compacted { summary });
                 }
             }
+            self.refresh_memory(emit);
             let messages = self.provider_view();
             let (system, tools) = self.system_and_tools();
-            let input = context::estimate(&format!("{system}{}", self.cwd_section()), &tools, &messages);
+            let cwd_section = self.cwd_section();
+            let input = context::estimate(&format!("{system}{cwd_section}"), &tools, &messages);
             let max_tokens = context::output_tokens(self.max_tokens, self.provider_window, input);
-            let mut request = api::request(&self.model, max_tokens, &self.effort, &self.cache_ttl, &system, &self.cwd_section(), &tools, &messages);
+            let mut request = api::request(&self.model, max_tokens, &self.effort, &self.cache_ttl, &system, &cwd_section, &tools, &messages);
             if self.speed != "standard" {
                 request["speed"] = json!(self.speed);
             }
@@ -953,11 +962,17 @@ impl Agent {
         self.subagent_effort = settings.subagent_effort.clone();
         self.subagent_model = settings.subagent_model.clone();
         self.code_mode = settings.code_mode;
+        if self.context_source != settings.context_source {
+            self.nested_instructions.clear();
+            self.memory_notes.clear();
+        }
+        self.context_source = settings.context_source;
+        self.memory_mode = settings.memory_mode;
         self.tools = self.tool_schemas();
         *self.permission_mode.lock().unwrap() = settings.permission_mode;
         self.rtk = if settings.rtk { Rtk::ON } else { Rtk::OFF };
         self.modes = modes::prompt(&self.home, &settings.ponytail, &settings.caveman, &settings.output_style);
-        self.system = prompt::system_prompt(&self.agent_dir, &self.cwd, settings.trusts(&self.cwd), |skill| settings.skill_enabled(skill), settings.prefer_global());
+        self.system = prompt::system_prompt(&self.agent_dir, &self.cwd, settings.trusts(&self.cwd), |skill| settings.skill_enabled(skill), settings.prefer_global(), settings.context_source);
     }
 
     /// Applies `settings`, swapping a model no account lists for one an account lists, then for OpenRouter's public list.
@@ -1026,7 +1041,11 @@ impl Agent {
 
     fn cwd_section(&self) -> String {
         let rex = prompt::rex_section(|name| std::env::var(name).ok());
-        format!("{}{rex}", prompt::cwd_section(&self.cwd, &self.extra_dirs, self.user_device.as_deref()))
+        let mut section = format!("{}{rex}", prompt::cwd_section(&self.cwd, &self.extra_dirs, self.user_device.as_deref()));
+        if self.memory_mode {
+            section.push_str(&memory::Directories::new(&self.home, &self.cwd).instructions(self.context_source));
+        }
+        section
     }
 
     /// The last request's context tokens split across `context::PARTS`, and the system prompt's part across its sources.
@@ -1053,7 +1072,12 @@ impl Agent {
     }
 
     fn provider_view(&self) -> Vec<Value> {
-        settle_late_results(answer_missing_results(self.compacted()))
+        let mut messages = answer_missing_results(self.compacted());
+        // Keep disk contents at user level and out of the saved conversation.
+        if self.memory_mode && !self.memory_notes.is_empty() {
+            messages.insert(0, json!({"role": "user", "content": [{"type": "text", "text": format!("Saved memory notes for reference:{}", self.memory_notes)}]}));
+        }
+        settle_late_results(messages)
     }
 
     pub fn summary(&self, answer: &str) -> Value {

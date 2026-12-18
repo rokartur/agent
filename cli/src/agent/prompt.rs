@@ -1,5 +1,6 @@
 mod imports;
 
+use crate::settings::ContextSource;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -29,18 +30,23 @@ const CONTEXT_FILES: [&str; 3] = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD"
 /// Preamble, addendum, project context, skills, cwd. ponytail and caveman come from `modes`.
 /// The project's `.agents/` SYSTEM.md wins over the agent dir's (`~/.agents`); skills follow `prefer_global`.
 /// An untrusted project gives only its instruction files.
-pub fn system_prompt(agent_dir: &Path, cwd: &Path, trusted: bool, skill_enabled: impl Fn(&Skill) -> bool, prefer_global: bool) -> String {
+pub fn system_prompt(agent_dir: &Path, cwd: &Path, trusted: bool, skill_enabled: impl Fn(&Skill) -> bool, prefer_global: bool, source: ContextSource) -> String {
     let mut sections = vec![override_file(agent_dir, cwd, trusted, "SYSTEM.md").unwrap_or_else(|| DEFAULT_PREAMBLE.into())];
     if let Some(addendum) = override_file(agent_dir, cwd, trusted, "APPEND_SYSTEM.md") {
         sections.push(tag("addendum", &addendum));
     }
     sections.push(format!("Operating system: {}. Bash tool: {}", std::env::consts::OS, crate::process::Shell::active().instructions()));
-    let context = project_context(agent_dir, cwd);
+    if source != ContextSource::Both {
+        let instructions = if source.claude() { "CLAUDE.md" } else { "AGENTS.md" };
+        sections.push(format!("Use the {} layout when creating or editing skills and {instructions} instructions. Store skills in its skills/ directory.", source.label()));
+    }
+    let context = project_context(agent_dir, cwd, source);
     if !context.is_empty() {
         sections.push(tag("project_context", &context));
     }
     // The host injects ponytail and caveman natively, so their skills would only duplicate the rules.
-    let skills: Vec<Skill> = load_skills(agent_dir, cwd, trusted, skill_enabled, prefer_global).into_iter().filter(|s| s.model_invocable && s.name != "ponytail" && s.name != "caveman").collect();
+    let skills: Vec<Skill> =
+        load_skills(agent_dir, cwd, trusted, skill_enabled, prefer_global, source).into_iter().filter(|s| s.model_invocable && s.name != "ponytail" && s.name != "caveman").collect();
     if !skills.is_empty() {
         sections.push(tag("skills", &format_skills(skills)));
     }
@@ -132,12 +138,14 @@ fn claude_dir(agent_dir: &Path) -> PathBuf {
 }
 
 /// What an untrusted project would add, listed in the trust question.
-pub fn untrusted_files(agent_dir: &Path, cwd: &Path) -> Vec<PathBuf> {
+pub fn untrusted_files(agent_dir: &Path, cwd: &Path, source: ContextSource) -> Vec<PathBuf> {
     let names = ["SYSTEM.md", "APPEND_SYSTEM.md", "skills", "prompts", "swarm-prompt.md", "edit-hooks.json", "workflows", "settings.json", "settings.local.json"];
     let dirs = project_agents_dirs(cwd, true).into_iter().filter(|dir| dir != agent_dir);
     dirs.flat_map(|dir| {
         let claude = claude_dir(&dir);
-        names.map(|name| dir.join(name)).into_iter().chain(["skills", "commands"].map(|name| claude.join(name)))
+        let native = names.into_iter().filter(move |name| *name != "skills" || source.agents()).map(move |name| dir.join(name));
+        let extensions = ["skills", "commands"].into_iter().filter(move |name| *name != "skills" || source.claude()).map(move |name| claude.join(name));
+        native.chain(extensions)
     })
     .filter(|path| path.exists())
     .collect()
@@ -151,9 +159,19 @@ fn context_file(dir: &Path) -> Option<(PathBuf, String)> {
     CONTEXT_FILES.iter().map(|name| dir.join(name)).find_map(|path| read_text(&path).map(|text| (path, text)))
 }
 
-fn context_files(dir: &Path) -> impl Iterator<Item = (PathBuf, String)> {
-    let claude = [dir.join("CLAUDE.md"), dir.join(".claude/CLAUDE.md")];
-    context_file(dir).into_iter().chain(claude.into_iter().filter_map(|path| read_text(&path).map(|text| (path, text))))
+fn context_files(dir: &Path, source: ContextSource) -> Vec<(PathBuf, String)> {
+    let mut files = Vec::new();
+    if source.agents() {
+        files.extend(context_file(dir));
+    }
+    if source.claude() {
+        for path in [dir.join("CLAUDE.md"), dir.join(".claude/CLAUDE.md")] {
+            if let Some(text) = read_text(&path) {
+                files.push((path, text));
+            }
+        }
+    }
+    files
 }
 
 fn instructions_block(path: &Path, content: String, root: &Path) -> String {
@@ -163,7 +181,7 @@ fn instructions_block(path: &Path, content: String, root: &Path) -> String {
 
 /// Instruction files on the way to `file`: below `cwd`, or from an extra dir down, skipping those in `loaded`.
 /// The agents.md convention: the file closest to the code being touched applies to it.
-pub fn nested_context(cwd: &Path, extra_dirs: &[PathBuf], file: &Path, loaded: &mut HashSet<PathBuf>) -> String {
+pub fn nested_context(cwd: &Path, extra_dirs: &[PathBuf], file: &Path, loaded: &mut HashSet<PathBuf>, source: ContextSource) -> String {
     let Some(parent) = file.parent() else { return String::new() };
     let below_cwd = parent.strip_prefix(cwd).ok().filter(|relative| relative.components().all(|component| matches!(component, Component::Normal(_))));
     let mut dirs = Vec::new();
@@ -182,7 +200,7 @@ pub fn nested_context(cwd: &Path, extra_dirs: &[PathBuf], file: &Path, loaded: &
         dirs.reverse();
     }
     let mut blocks = Vec::new();
-    for (path, content) in dirs.iter().flat_map(|dir| context_files(dir)) {
+    for (path, content) in dirs.iter().flat_map(|dir| context_files(dir, source)) {
         if loaded.insert(instruction_key(&path)) {
             let root = extra_dirs.iter().find(|dir| path.starts_with(dir)).cloned().unwrap_or_else(|| project_root(cwd));
             blocks.push(instructions_block(&path, content, &root));
@@ -196,12 +214,20 @@ fn instruction_key(path: &Path) -> PathBuf {
     crate::process::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn project_context(agent_dir: &Path, cwd: &Path) -> String {
-    let global_claude = claude_dir(agent_dir).join("CLAUDE.md");
-    let global = context_file(agent_dir).into_iter().chain(read_text(&global_claude).map(|text| (global_claude, text)));
+fn project_context(agent_dir: &Path, cwd: &Path, source: ContextSource) -> String {
+    let mut global = Vec::new();
+    if source.agents() {
+        global.extend(context_file(agent_dir));
+    }
+    if source.claude() {
+        let path = claude_dir(agent_dir).join("CLAUDE.md");
+        if let Some(text) = read_text(&path) {
+            global.push((path, text));
+        }
+    }
     let ancestors: Vec<_> = cwd.ancestors().collect();
     let mut seen = HashSet::new();
-    let files: Vec<_> = global.chain(ancestors.into_iter().rev().flat_map(context_files)).filter(|(path, _)| seen.insert(instruction_key(path))).collect();
+    let files: Vec<_> = global.into_iter().chain(ancestors.into_iter().rev().flat_map(|dir| context_files(dir, source))).filter(|(path, _)| seen.insert(instruction_key(path))).collect();
     if files.is_empty() {
         return String::new();
     }
@@ -240,19 +266,22 @@ impl Skill {
 }
 
 /// Skill and prompt directories in the order they win a name conflict, each flagged global: the preferred side first, project ones nearest first.
-fn agents_dirs(agent_dir: &Path, cwd: &Path, trusted: bool, prefer_global: bool) -> Vec<(PathBuf, bool)> {
-    let global = [(agent_dir.to_path_buf(), true), (claude_dir(agent_dir), true)].into_iter();
-    // Outside a git repo the walk up reaches ~/.agents itself.
-    let project = project_agents_dirs(cwd, trusted).into_iter().filter(|dir| dir != agent_dir).flat_map(|dir| [(dir.clone(), false), (claude_dir(&dir), false)]);
+fn agents_dirs(agent_dir: &Path, cwd: &Path, trusted: bool, prefer_global: bool, source: ContextSource) -> Vec<(PathBuf, bool)> {
+    let layouts = |dir: PathBuf, global| {
+        let claude = source.claude().then(|| (claude_dir(&dir), global));
+        source.agents().then_some((dir, global)).into_iter().chain(claude)
+    };
+    let global = layouts(agent_dir.to_path_buf(), true);
+    let project = project_agents_dirs(cwd, trusted).into_iter().filter(|dir| dir != agent_dir).flat_map(|dir| layouts(dir, false));
     if prefer_global { global.chain(project).collect() } else { project.chain(global).collect() }
 }
 
 /// Global and trusted project skills from .agents and .claude.
 /// A skill `enabled` turns down leaves its name to the same-named skill on the other side.
-pub fn load_skills(agent_dir: &Path, cwd: &Path, trusted: bool, enabled: impl Fn(&Skill) -> bool, prefer_global: bool) -> Vec<Skill> {
+pub fn load_skills(agent_dir: &Path, cwd: &Path, trusted: bool, enabled: impl Fn(&Skill) -> bool, prefer_global: bool, source: ContextSource) -> Vec<Skill> {
     let mut found: Vec<(Skill, bool)> = Vec::new();
     let mut seen = HashSet::new();
-    for (dir, global) in agents_dirs(agent_dir, cwd, trusted, prefer_global) {
+    for (dir, global) in agents_dirs(agent_dir, cwd, trusted, prefer_global, source) {
         let mut files = Vec::new();
         collect_skill_files(&dir.join("skills"), true, &mut files);
         let sources = skill_sources(&dir);
@@ -427,7 +456,7 @@ pub struct Template {
 /// Markdown templates from .agents/prompts and .claude/commands, sorted by name.
 pub fn load_templates(agent_dir: &Path, cwd: &Path, trusted: bool, prefer_global: bool) -> Vec<Template> {
     let mut found: Vec<(Template, bool)> = Vec::new();
-    for (dir, global) in agents_dirs(agent_dir, cwd, trusted, prefer_global) {
+    for (dir, global) in agents_dirs(agent_dir, cwd, trusted, prefer_global, ContextSource::Both) {
         let folder = if dir.ends_with(".claude") { "commands" } else { "prompts" };
         let Ok(entries) = std::fs::read_dir(dir.join(folder)) else { continue };
         let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|ext| ext == "md")).collect();
@@ -673,7 +702,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("agent-stable-{}", std::process::id()));
         std::fs::create_dir_all(root.join("a")).unwrap();
         std::fs::create_dir_all(root.join("b")).unwrap();
-        assert_eq!(system_prompt(&root, &root.join("a"), true, |_| true, false), system_prompt(&root, &root.join("b"), true, |_| true, false));
+        assert_eq!(system_prompt(&root, &root.join("a"), true, |_| true, false, ContextSource::Both), system_prompt(&root, &root.join("b"), true, |_| true, false, ContextSource::Both));
         assert_eq!(cwd_section(&root.join("a"), &[], None), format!("<cwd>\n{}\n</cwd>", root.join("a").display()));
         let extra = [root.join("b"), root.join("c")];
         assert_eq!(cwd_section(&root.join("a"), &extra, None), format!("<cwd>\n{}\nAdditional directories: {}, {}\n</cwd>", root.join("a").display(), extra[0].display(), extra[1].display()));
@@ -705,7 +734,7 @@ mod tests {
         std::fs::write(skill.join("SKILL.md"), format!("{body}\n@KONTROLA.md")).unwrap();
         std::fs::write(skill.join("KONTROLA.md"), "check\n@../../../CLAUDE.md").unwrap();
         std::fs::write(repo.join("profil_riderow.txt"), "profile").unwrap();
-        let system = system_prompt(&home.join(".agents"), &repo, false, |_| true, false);
+        let system = system_prompt(&home.join(".agents"), &repo, false, |_| true, false, ContextSource::Both);
         assert!(system.contains(&format!("start\n{body}\ncheck\n\nprofile\nend")));
         std::fs::remove_dir_all(home).unwrap();
     }
@@ -719,7 +748,7 @@ mod tests {
         std::fs::write(repo.join("rules.md"), "rules").unwrap();
         let literal = "@missing @../../private user@example.org `@../rules.md`\n```\n@../rules.md\n```";
         std::fs::write(repo.join("sub/CLAUDE.md"), format!("{literal}\nSee @../rules.md.")).unwrap();
-        let context = nested_context(&repo, &[], &repo.join("sub/file.rs"), &mut HashSet::new());
+        let context = nested_context(&repo, &[], &repo.join("sub/file.rs"), &mut HashSet::new(), ContextSource::Both);
         assert!(context.contains(&format!("{literal}\nSee rules.")), "{context}");
         std::fs::remove_dir_all(home).unwrap();
     }
@@ -736,14 +765,22 @@ mod tests {
         std::fs::write(repo.join("CLAUDE.md"), "repo rules").unwrap();
         std::fs::write(repo.join(".claude/CLAUDE.md"), "folder rules").unwrap();
         std::fs::write(repo.join("sub/CLAUDE.md"), "nested rules").unwrap();
-        let system = system_prompt(&root.join(".agents"), &repo, false, |_| true, false);
+        let system = system_prompt(&root.join(".agents"), &repo, false, |_| true, false, ContextSource::Both);
         for rule in ["personal rules", "native rules", "repo rules", "folder rules"] {
             assert_eq!(system.matches(rule).count(), 1);
         }
+        for source in [ContextSource::Claude, ContextSource::Agents] {
+            let selected = system_prompt(&root.join(".agents"), &repo, false, |_| true, false, source);
+            assert_eq!(selected.contains("native rules"), source.agents());
+            for rule in ["personal rules", "repo rules", "folder rules"] {
+                assert_eq!(selected.contains(rule), source.claude());
+            }
+            assert_eq!(nested_context(&repo, &[], &repo.join("sub/file.rs"), &mut HashSet::new(), source).contains("nested rules"), source.claude());
+        }
         let mut loaded = HashSet::new();
         let file = repo.join("sub/file.rs");
-        assert!(nested_context(&repo, &[], &file, &mut loaded).contains("nested rules"));
-        assert!(nested_context(&repo, &[], &file, &mut loaded).is_empty());
+        assert!(nested_context(&repo, &[], &file, &mut loaded, ContextSource::Both).contains("nested rules"));
+        assert!(nested_context(&repo, &[], &file, &mut loaded, ContextSource::Both).is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -759,13 +796,18 @@ mod tests {
             std::fs::write(dir.join("skills/check/SKILL.md"), "---\ndescription: Check\n---\n").unwrap();
         }
         std::fs::write(repo.join(".claude/commands/review.md"), "Review $ARGUMENTS").unwrap();
-        let skills = |trusted, prefer_global| load_skills(&home, &repo, trusted, |_| true, prefer_global);
+        let skills = |trusted, prefer_global| load_skills(&home, &repo, trusted, |_| true, prefer_global, ContextSource::Both);
         assert!(skills(false, false)[0].path.starts_with(root.join(".claude")));
         assert!(skills(true, true)[0].path.starts_with(root.join(".claude")));
         assert!(skills(true, false)[0].path.starts_with(repo.join(".agents")));
+        for source in [ContextSource::Claude, ContextSource::Agents] {
+            let selected = load_skills(&home, &repo, true, |_| true, false, source);
+            assert_eq!(selected.len(), 1);
+            assert!(selected[0].path.starts_with(repo.join(source.label())));
+        }
         std::fs::remove_dir_all(repo.join(".agents")).unwrap();
         assert!(skills(true, false)[0].path.starts_with(repo.join(".claude")));
-        assert_eq!(untrusted_files(&home, &repo), [repo.join(".claude/skills"), repo.join(".claude/commands")]);
+        assert_eq!(untrusted_files(&home, &repo, ContextSource::Both), [repo.join(".claude/skills"), repo.join(".claude/commands")]);
         assert!(load_templates(&home, &repo, false, false).is_empty());
         let templates = load_templates(&home, &repo, true, false);
         assert_eq!(expand_template(&templates[0], "src").unwrap(), "Review src");
@@ -780,12 +822,12 @@ mod tests {
         std::fs::write(cwd.join("sub/AGENTS.md"), "sub rules").unwrap();
         let mut loaded = HashSet::new();
         let file = cwd.join("sub/deep/x.rs");
-        let first = nested_context(&cwd, &[], &file, &mut loaded);
-        let second = nested_context(&cwd, &[], &file, &mut loaded);
+        let first = nested_context(&cwd, &[], &file, &mut loaded, ContextSource::Both);
+        let second = nested_context(&cwd, &[], &file, &mut loaded, ContextSource::Both);
         std::fs::remove_dir_all(&cwd).unwrap();
         assert_eq!(first, format!("<project_instructions path=\"{}\">\nsub rules\n</project_instructions>", cwd.join("sub").join("AGENTS.md").display()));
         assert_eq!(second, "");
-        assert_eq!(nested_context(&cwd, &[], &cwd.join("x.rs"), &mut loaded), "");
+        assert_eq!(nested_context(&cwd, &[], &cwd.join("x.rs"), &mut loaded, ContextSource::Both), "");
     }
 
     #[test]
@@ -797,8 +839,8 @@ mod tests {
         std::fs::write(extra.join("AGENTS.md"), "api rules").unwrap();
         std::fs::write(extra.join("sub/AGENTS.md"), "sub rules").unwrap();
         let file = extra.join("sub/x.rs");
-        let outside = nested_context(&root.join("repo"), &[], &file, &mut HashSet::new());
-        let attached = nested_context(&root.join("repo"), std::slice::from_ref(&extra), &file, &mut HashSet::new());
+        let outside = nested_context(&root.join("repo"), &[], &file, &mut HashSet::new(), ContextSource::Both);
+        let attached = nested_context(&root.join("repo"), std::slice::from_ref(&extra), &file, &mut HashSet::new(), ContextSource::Both);
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(outside, "");
         let block = |path: PathBuf, text: &str| format!("<project_instructions path=\"{}\">\n{text}\n</project_instructions>", path.display());
@@ -863,7 +905,7 @@ mod tests {
         std::fs::write(root.join("repo/.agents/prompts/review.md"), "Review").unwrap();
         let cwd = root.join("repo/src");
         let templates: Vec<String> = load_templates(&root.join("home"), &cwd, true, false).into_iter().map(|t| t.name).collect();
-        let system = system_prompt(&root.join("home"), &cwd, true, |_| true, false);
+        let system = system_prompt(&root.join("home"), &cwd, true, |_| true, false, ContextSource::Both);
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(templates, ["review"]);
         assert!(system.starts_with("repo system") && !system.contains("outside the repo"), "{system}");
@@ -882,7 +924,7 @@ mod tests {
             std::fs::write(path, "---\ndescription: x\n---\n").unwrap();
         }
         let resolved = |prefer_global| {
-            let skills = load_skills(&home, &repo, true, |_| true, prefer_global);
+            let skills = load_skills(&home, &repo, true, |_| true, prefer_global, ContextSource::Both);
             let templates = load_templates(&home, &repo, true, prefer_global);
             let skill = skills.into_iter().map(|s| (s.path, s.shadows)).collect::<Vec<_>>();
             let template = templates.into_iter().map(|t| (t.path, t.shadows)).collect::<Vec<_>>();
@@ -908,7 +950,7 @@ mod tests {
             std::fs::create_dir_all(root.join("skills").join(name)).unwrap();
             std::fs::write(root.join("skills").join(name).join("SKILL.md"), text).unwrap();
         }
-        let skills = load_skills(&root, &root, true, |_| true, false);
+        let skills = load_skills(&root, &root, true, |_| true, false, ContextSource::Both);
         let body = |text: &str| expand_skill(text, &skills).unwrap().split_once("\n\n").unwrap().1.to_string();
         let (deploy, review, summarize) = (body("/skill:deploy prod \"v1 rc\""), body("/skill:review main"), body("/skill:summarize \"$ARGUMENTS from yesterday\""));
         let hints: Vec<Option<String>> = skills.iter().map(|s| s.argument_hint.clone()).collect();
@@ -927,11 +969,11 @@ mod tests {
             std::fs::create_dir_all(root.join("skills").join(dir)).unwrap();
             std::fs::write(root.join("skills").join(dir).join("SKILL.md"), format!("---\ndescription: {name} things\n---\n{name} body")).unwrap();
         }
-        let skills = load_skills(&root, &root, true, |_| true, false);
+        let skills = load_skills(&root, &root, true, |_| true, false, ContextSource::Both);
         let names: Vec<&str> = skills.iter().map(|s| s.name.as_str()).collect();
         let review = expand_skill("/skill:review", &skills).unwrap();
         let react = expand_skill("/skill:review:react", &skills).unwrap();
-        let system = system_prompt(&root, &root, true, |_| true, false);
+        let system = system_prompt(&root, &root, true, |_| true, false, ContextSource::Both);
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(names, ["review", "review:react", "review:react:hooks"]);
         assert!(review.contains("Sub-skills, loaded by name like any skill:\n- review:react: react things\n</skill>"), "{review}");
@@ -948,7 +990,7 @@ mod tests {
             std::fs::write(home.join("skills").join(name).join("SKILL.md"), "---\ndescription: x\n---\n").unwrap();
         }
         std::fs::write(home.join(".skill-lock.json"), r#"{"version":3,"skills":{"tdd":{"source":"mattpocock/skills"}}}"#).unwrap();
-        let sources: Vec<(String, Option<String>)> = load_skills(&home, &root, true, |_| true, false).into_iter().map(|s| (s.name, s.source)).collect();
+        let sources: Vec<(String, Option<String>)> = load_skills(&home, &root, true, |_| true, false, ContextSource::Both).into_iter().map(|s| (s.name, s.source)).collect();
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(sources, [("local".to_string(), None), ("tdd".to_string(), Some("mattpocock/skills".to_string()))]);
     }
@@ -966,9 +1008,9 @@ mod tests {
         std::fs::write(repo.join(".agents/prompts/review.md"), "Review").unwrap();
         std::fs::write(repo.join(".agents/SYSTEM.md"), "repo system").unwrap();
         std::fs::write(repo.join("AGENTS.md"), "repo rules").unwrap();
-        let skills: Vec<String> = load_skills(&home, &repo, false, |_| true, false).into_iter().map(|s| s.name).collect();
+        let skills: Vec<String> = load_skills(&home, &repo, false, |_| true, false, ContextSource::Both).into_iter().map(|s| s.name).collect();
         let templates = load_templates(&home, &repo, false, false);
-        let system = system_prompt(&home, &repo, false, |_| true, false);
+        let system = system_prompt(&home, &repo, false, |_| true, false, ContextSource::Both);
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(skills, ["global"]);
         assert!(templates.is_empty());

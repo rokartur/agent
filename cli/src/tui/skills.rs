@@ -53,7 +53,7 @@ impl App {
     pub(super) fn load_skills_and_prompts(&mut self) {
         let agent_dir = self.home.join(".agents");
         let trusted = self.settings.trusts(&self.cwd);
-        self.skills = crate::agent::prompt::load_skills(&agent_dir, &self.cwd, trusted, |_| true, self.settings.prefer_global());
+        self.skills = crate::agent::prompt::load_skills(&agent_dir, &self.cwd, trusted, |_| true, self.settings.prefer_global(), self.settings.context_source);
         self.templates = crate::agent::prompt::load_templates(&agent_dir, &self.cwd, trusted, self.settings.prefer_global());
         self.saved_workflows = workflow::saved(&crate::agent::prompt::project_agents_dirs(&self.cwd, trusted), &agent_dir);
     }
@@ -67,7 +67,7 @@ impl App {
 
     /// Asks whether to trust a project with extensions to load; another open panel gets a notice instead.
     pub(super) fn offer_trust(&mut self) {
-        let files = crate::agent::prompt::untrusted_files(&self.home.join(".agents"), &self.cwd);
+        let files = crate::agent::prompt::untrusted_files(&self.home.join(".agents"), &self.cwd, self.settings.context_source);
         if self.settings.trusts(&self.cwd) {
             for ignored in settings::ignored_project_keys(&self.home, &self.cwd, true) {
                 self.warn("settings", ignored);
@@ -108,8 +108,8 @@ impl App {
         if count == 0 {
             return;
         }
-        let winner = if self.settings.prefer_global() { "~/.agents" } else { "project" };
-        let mut text = format!("{count} names are in both the project and ~/.agents, the {winner} copy is used (/settings: Name conflicts prefer)");
+        let winner = if self.settings.prefer_global() { "global" } else { "project" };
+        let mut text = format!("{count} names occur in both project and global directories, the {winner} copy is used (/settings: Name conflicts prefer)");
         for (kind, names) in [("skills ", skills), ("prompts", prompts)] {
             if !names.is_empty() {
                 text.push_str(&format!("\n{kind}  {}", names.join(", ")));

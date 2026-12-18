@@ -131,6 +131,19 @@ fn ctrl_o_shows_all_thinking_only_when_the_setting_allows() {
 }
 
 #[test]
+fn memory_command_persists_the_setting() {
+    let home = std::env::temp_dir().join(format!("agent-tui-memory-mode-{}", std::process::id()));
+    let mut app = test_app(&home);
+    assert!(!app.settings.memory_mode);
+    for (command, enabled) in [("/memory on", true), ("/memory", true), ("/memory off", false)] {
+        app.submit(command.into(), false);
+        assert_eq!(app.settings.memory_mode, enabled);
+        assert_eq!(crate::settings::load(&home).unwrap().memory_mode, enabled);
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
 fn code_mode_and_the_parent_show_under_the_editor() {
     let home = std::env::temp_dir().join(format!("agent-tui-code-mode-{}", std::process::id()));
     let mut app = test_app(&home);

@@ -1460,7 +1460,7 @@ fn a_managed_session_reports_its_answers_and_waits_to_its_orchestrator_and_start
 }
 
 /// An Anthropic reply stream with one block: a tool call `(id, name, input)`, or text when `call` is None.
-fn anthropic_reply(call: Option<(&str, &str, Value)>) -> String {
+pub(super) fn anthropic_reply(call: Option<(&str, &str, Value)>) -> String {
     let (block, delta, stop) = match call {
         Some((id, name, input)) => (json!({"type": "tool_use", "id": id, "name": name, "input": {}}), json!({"type": "input_json_delta", "partial_json": input.to_string()}), "tool_use"),
         None => (json!({"type": "text", "text": ""}), json!({"type": "text_delta", "text": "ok"}), "end_turn"),

@@ -271,7 +271,7 @@ pub fn edits_inside_workspace(files: &[PathBuf], cwd: &Path, extra_dirs: &[PathB
 
 /// The file with symlinks and `..` resolved, so a link or `../` cannot lead out of the workspace. A new file resolves by its nearest existing parent.
 /// None for a dangling or looping link: the write would follow it to a target this cannot see.
-fn real_path(path: &Path) -> Option<PathBuf> {
+pub(super) fn real_path(path: &Path) -> Option<PathBuf> {
     let (existing, real) = path.ancestors().find_map(|dir| Some((dir, crate::process::canonicalize(dir).ok()?)))?;
     let rest = path.strip_prefix(existing).ok()?;
     if rest.components().next().is_some_and(|first| std::fs::symlink_metadata(existing.join(first)).is_ok()) {
@@ -282,7 +282,7 @@ fn real_path(path: &Path) -> Option<PathBuf> {
 
 /// Files that run code or hold config outside the edit itself: git hooks, shell and package-manager config, editor tasks, MCP servers, this agent's own settings.
 /// Lists from Claude Code's protected paths, plus `.agents`, `.ssh`, and the home directories that start code on login.
-fn is_protected(file: &Path) -> bool {
+pub(super) fn is_protected(file: &Path) -> bool {
     const DIRS: &[&str] = &[".git", ".vscode", ".idea", ".husky", ".cargo", ".devcontainer", ".yarn", ".mvn", ".claude", ".agents", ".ssh", ".config", ".local", "launchagents"];
     const FILES: &[&str] = &[
         // A worktree's or submodule's .git is a file naming the git dir, and with it the hooks.

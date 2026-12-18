@@ -31,6 +31,30 @@ A trusted project also layers `settings.json` and `settings.local.json` (yours, 
 
 `.mcp.json` in the project is read in every project but each server runs only once approved in `/mcp` (`approved_mcp`).
 
+## Source for skills, instructions and memory
+
+In `/settings` → Config, **Skills, instructions & memory source** (`context_source`) selects the layout the agent uses when loading and maintaining these files.
+
+| Source | Skills | Instructions | Memory with memory mode on |
+|---|---|---|---|
+| `.agents` | Global and trusted project `.agents/skills/` | Global `~/.agents/AGENTS.md` and project `AGENTS.md`, including nested files | Global and project `.agents/memory/` |
+| `.claude` | Global and trusted project `.claude/skills/` | Global `~/.claude/CLAUDE.md`, project `CLAUDE.md` and `.claude/CLAUDE.md` | Claude Code's project memory |
+| `both` (default) | Both layouts | Both layouts | All three memory directories |
+
+The selection applies to subsequent requests and persists across sessions. A memory edit gets automatic permission only inside a selected memory directory. Standard file tools keep their usual permission rules for explicit edits.
+
+## Memory mode
+
+Use `/memory on` or switch on **Memory mode** in the Config tab of `/settings`. The global `memory_mode` setting defaults to false. Use `/memory` to check it and `/memory off` to disable it. Turning it off keeps saved notes.
+
+Before each model request, the agent loads the first 200 lines or 25 KiB of each selected `MEMORY.md` index, whichever limit comes first. This includes the first request in a new or resumed session. The agent opens linked topic files as needed and updates notes in the selected directories.
+
+- `~/.agents/memory/` for preferences shared across projects.
+- `<project-root>/.agents/memory/` for project notes. Outside a Git repository, the working directory is the project root.
+- `~/.claude/projects/<project>/memory/` for the project's default Claude Code auto memory. Linked worktrees share the main checkout's Claude memory.
+
+Explicit permission rules, before-tool hooks and plan mode still apply.
+
 ## Shell environment
 
 On Unix, Bash and `!` commands use the exported environment from a login shell at startup. Bash and zsh also load interactive aliases and functions. Zsh functions run in a separate zsh process, so changes they make to the working directory or environment stay in that process. Fish supplies exported variables only. Use `/reload` to refresh the snapshot. If login fails or takes over five seconds, agent warns and keeps its inherited environment.
