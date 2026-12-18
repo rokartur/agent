@@ -21,7 +21,7 @@ import {
   working,
   type ForgeKind,
   type SessionInfo,
-  type Status,
+  type Row,
   type Tab,
 } from "./ipc";
 import {
@@ -111,8 +111,8 @@ export function WorkspacePage() {
     queryFn: () => sidebar(JUMP_VIEW),
     enabled: palette === "sessions",
   });
-  const statuses = new Map<string, Status>();
-  for (const group of listed.data?.groups ?? []) for (const row of group.rows) statuses.set(row.id, row.status);
+  const jumpRows = new Map<string, Row>();
+  for (const group of listed.data?.groups ?? []) for (const row of group.rows) jumpRows.set(row.id, row);
   const holding = useQuitHold(keys.get("ade::Quit") ?? null);
   const chat = list.data?.find((session) => session.id === current) ?? list.data?.[0];
   const listing = useQuery({
@@ -267,7 +267,7 @@ export function WorkspacePage() {
         run={run}
         sessions={list.data ?? []}
         openSession={setCurrent}
-        statuses={statuses}
+        rows={jumpRows}
         chat={chat?.id}
         files={listing.data?.paths ?? []}
         openFile={(path) => {

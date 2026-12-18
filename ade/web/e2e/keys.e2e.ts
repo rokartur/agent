@@ -31,6 +31,8 @@ test("the shortcut sheet records a new key into keybindings.json, and Reset goes
   await app.page.keyboard.press("ControlOrMeta+Slash");
   const row = app.page.getByRole("listitem", { name: "Toggle sidebar" });
   await row.getByTitle("Change").click();
+  await app.page.keyboard.press("ControlOrMeta+KeyK");
+  await expect(app.page.getByRole("dialog").getByRole("alert")).toContainText("already assigned to Command palette");
   await app.page.keyboard.press("ControlOrMeta+Shift+KeyU");
   await expect
     .poll(() => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}))
@@ -45,8 +47,26 @@ test("the shortcut sheet records a new key into keybindings.json, and Reset goes
   await app.page.keyboard.press("ControlOrMeta+Shift+KeyU");
   await expect(sidebar).toBeHidden();
   await app.page.keyboard.press("ControlOrMeta+Slash");
+  const palette = app.page.getByRole("listitem", { name: "Command palette" });
+  await palette.getByTitle("Change").click();
+  await app.page.keyboard.press("ControlOrMeta+KeyB");
+  await expect(palette.getByTitle("Change")).not.toHaveAttribute("data-recording", "true");
   await row.getByRole("button", { name: "Reset" }).click();
+  await expect(app.page.getByRole("dialog").getByRole("alert")).toContainText("already assigned to Command palette");
+  await palette.getByRole("button", { name: "Reset" }).click();
+  await row.getByRole("button", { name: "Remove" }).click();
+  await expect(row.getByTitle("Change")).toHaveText("None");
+  await expect.poll(() => JSON.parse(readFileSync(file, "utf8"))).toEqual({ "ade::ToggleSidebar": null });
+  await app.page.keyboard.press("Escape");
+  await app.page.keyboard.press("ControlOrMeta+Shift+KeyU");
+  await expect(sidebar).toBeHidden();
+  await app.page.keyboard.press("ControlOrMeta+Slash");
+  await row.getByRole("button", { name: "Reset" }).click();
+  await expect(row.getByRole("button", { name: "Reset" })).toBeDisabled();
   await expect.poll(() => JSON.parse(readFileSync(file, "utf8"))).toEqual({});
+  await app.page.keyboard.press("Escape");
+  await app.page.keyboard.press("ControlOrMeta+b");
+  await expect(sidebar).toBeVisible();
   await app.quit();
 });
 
@@ -144,9 +164,13 @@ test("the file search opens the file holding the words, and the session search t
 
 test("the command palette runs a command, and the jump palette opens a session", async ({ launch }) => {
   const home = newHome();
+  const alpha = join(home, "alpha-project");
+  const beta = join(home, "beta-project");
+  mkdirSync(alpha);
+  mkdirSync(beta);
   seedIndex(home, [
-    { ...session("a"), title: "Alpha" },
-    { ...session("b"), title: "Beta", updated: 2 },
+    { ...session("a"), title: "Alpha", cwd: alpha, failed: true, command: ["ade-test-agent"] },
+    { ...session("b"), title: "Beta", updated: 2, cwd: beta, command: [process.env.ADE_APP!, "--fake-agent"] },
   ]);
   const app = await launch(home);
   const chat = app.page.getByTestId("chat");
@@ -158,6 +182,22 @@ test("the command palette runs a command, and the jump palette opens a session",
   await app.page.keyboard.press("Enter");
   await expect(bottom).toHaveAttribute("aria-pressed", was === "true" ? "false" : "true");
   await app.page.keyboard.press("ControlOrMeta+j");
+  const failed = app.page.getByRole("group", { name: "Filter by status" }).getByRole("button", { name: "Failed" });
+  await failed.click();
+  await expect(app.page.getByRole("option", { name: /Alpha/ })).toBeVisible();
+  await expect(app.page.getByRole("option", { name: /Beta/ })).toHaveCount(0);
+  await app.page.keyboard.press("Enter");
+  await expect(chat).toHaveAttribute("data-thread", "a");
+  await app.page.keyboard.press("ControlOrMeta+j");
+  const project = app.page.getByRole("group", { name: "Filter by project" });
+  await project.getByRole("button", { name: "beta-project" }).click();
+  await expect(app.page.getByRole("option", { name: /Alpha/ })).toHaveCount(0);
+  await expect(app.page.getByRole("option", { name: /Beta/ })).toBeVisible();
+  const agent = app.page.getByRole("group", { name: "Filter by agent" });
+  await agent.getByRole("button", { name: "ade-test-agent" }).click();
+  await expect(app.page.getByRole("option")).toHaveCount(0);
+  await project.getByRole("button", { name: "beta-project" }).click();
+  await expect(app.page.getByPlaceholder("Jump to a session...")).toBeFocused();
   await app.page.keyboard.type("Alpha");
   // Each session with its status, as the sidebar shows it.
   await expect(app.page.getByRole("option", { name: /Alpha/ })).toContainText(
