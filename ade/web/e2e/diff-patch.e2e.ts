@@ -21,6 +21,7 @@ test("SQL comments that resemble patch headers keep their file and review anchor
   const app = await launch(home);
   const diff = app.page.getByTestId("diff");
   await expect(diff.locator("[data-slot=diff-review-file-header]")).toHaveText([/query\.sql/, /second\.txt/]);
+  await expect(diff.locator('[data-slot="diff-review-hunk"] span[style*="--shiki-light"]').first()).toBeVisible();
   const line = diff.getByText("-- new comment", { exact: true });
   await line.click();
   await app.page.keyboard.press("c");

@@ -87,5 +87,6 @@ test("measure opening a 3 MiB Rust diff in the right dock", async ({ launch }) =
     console.log("DIFF_3MIB", phase, await page.locator("html").getAttribute("data-diff-bench"));
   }
   await expect(page.locator('[data-slot="diff-review-hunk"]').first()).toContainText("pub const VALUE_0: &str");
+  await expect(page.locator('[data-slot="diff-review-hunk"] span[style*="--shiki-light"]').first()).toBeVisible();
   await app.quit();
 });

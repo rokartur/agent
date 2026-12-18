@@ -1,13 +1,26 @@
+diff --git a/components/ui/code-viewer.tsx b/components/ui/code-viewer.tsx
+--- a/components/ui/code-viewer.tsx
++++ b/components/ui/code-viewer.tsx
+@@ -35 +35 @@
+-import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
++import { createOnigurumaEngine } from "shiki/engine/oniguruma";
+@@ -627 +627 @@
+-    engine: createJavaScriptRegexEngine({ forgiving: true }),
++    engine: createOnigurumaEngine(import("shiki/wasm")),
 diff --git a/components/ui/diff-review.tsx b/components/ui/diff-review.tsx
-index 5d7dc49245286bffdbbe819b30d942a15c0fc736..4404108b0d405ba8b47cf1d30bcdbcfade1d8e66 100644
 --- a/components/ui/diff-review.tsx
 +++ b/components/ui/diff-review.tsx
-@@ -2699 +2699,3 @@ function FileView({
+@@ -1102,0 +1103 @@
++  const indexes = useMemo(() => new Map(flat?.map((row, index) => [row, index])), [flat]);
+@@ -1107 +1108 @@
+-    if (flat) return flatLines[flat.indexOf(row)]?.tokens;
++    if (flat) return flatLines[indexes.get(row) ?? -1]?.tokens;
+@@ -2699 +2700,3 @@
 -  const highlight = useFileHighlight(file, near);
 +  const [loaded, setLoaded] = useState(false);
 +  const large = file.added + file.removed > largeDiffLines && !loaded;
 +  const highlight = useFileHighlight(file, near && !large);
-@@ -2702 +2703,0 @@ function FileView({
+@@ -2702 +2704,0 @@
 -  const [loaded, setLoaded] = useState(false);
-@@ -2723 +2723,0 @@ function FileView({
+@@ -2723 +2724,0 @@
 -  const large = file.added + file.removed > largeDiffLines && !loaded;
