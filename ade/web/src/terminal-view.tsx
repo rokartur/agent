@@ -7,7 +7,7 @@ import { Terminal } from "@xterm/xterm";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { FindBar } from "./find-bar";
 import { closeTerminal, openTerminal, openTerminalLink, resizeTerminal, writeTerminal } from "./ipc";
-import { linksIn } from "./terminal-links";
+import { linksInBuffer } from "./terminal-links";
 
 /** A terminal tab's xterm and its PTY. A tab moved to another pane keeps both: its element moves along. `exited` says
  * how its program ended, null while it runs; `title` is the last one the program set (OSC 0 or 2). */
@@ -162,9 +162,10 @@ function start(terminal: string, cwd: string | null) {
   // shortcut: links resolve against the folder the terminal started in, not a later cd (no OSC 7 yet).
   term.registerLinkProvider({
     provideLinks(y, show) {
-      const line = term.buffer.active.getLine(y - 1)?.translateToString(true) ?? "";
+      const line = term.buffer.active.getLine(y - 1);
+      if (!line) return show([]);
       show(
-        linksIn(line).map(({ start, end, url }) => ({
+        linksInBuffer(line).map(({ start, end, url }) => ({
           range: { start: { x: start + 1, y }, end: { x: end, y } },
           text: url,
           activate: (event) => {
