@@ -4,6 +4,7 @@ mod browser;
 mod files;
 mod forge;
 mod ipc;
+mod local_page;
 mod os;
 mod projects;
 mod review;
@@ -166,6 +167,12 @@ fn main() {
         }
     };
     let app = tauri::Builder::default()
+        .manage(local_page::LocalPages::default())
+        .register_asynchronous_uri_scheme_protocol("adefile", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let tab = ctx.webview_label().to_owned();
+            tauri::async_runtime::spawn_blocking(move || responder.respond(app.state::<local_page::LocalPages>().serve(&tab, &request)));
+        })
         .runtime(cef)
         .manage(sidebar::Missing(ade_core::sidebar::missing(&store)))
         .manage(std::sync::Mutex::new(store))
@@ -267,6 +274,8 @@ fn main() {
     match app {
         // macOS hands links to the running app as an open URLs event, as does CEF for a second launch with a link.
         Ok(app) => app.run(|app, event| match event {
+            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } => app.state::<local_page::LocalPages>().close_window(&label),
+            // macOS hands links to the running app as an open URLs event, as does CEF for a second launch with a link.
             tauri::RunEvent::Opened { urls } => os::deliver(app, os::from_args(&urls.iter().map(ToString::to_string).collect::<Vec<_>>(), Path::new("/"))),
             // A quit from the menu or the OS while a turn runs waits for the page's held key, as cmd-q in the page does.
             tauri::RunEvent::ExitRequested { code: None, api, .. } if !app.state::<std::sync::Mutex<ade_core::store::Store>>().lock().unwrap().running().is_empty() => {

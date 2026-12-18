@@ -98,7 +98,7 @@ export function BrowserTab({
     const rect = bounds();
     if (!rect || !value.trim()) return;
     let url = value.trim();
-    if (!/^[a-z][a-z\d+.-]*:\/\//i.test(url))
+    if (!/^(?:[a-z][a-z\d+.-]*:\/\/|\/|[a-z]:[\\/])/i.test(url))
       url = /^(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(url) ? `http://${url}` : `https://${url}`;
     setError("");
     setFailed("");
@@ -234,7 +234,7 @@ export function BrowserTab({
         <input
           ref={addressField}
           aria-label="Web address"
-          placeholder="Enter a URL"
+          placeholder="Enter a URL or file path"
           className="min-w-0 flex-1 rounded border border-border px-2 py-1 text-sm"
           value={address}
           onChange={(event) => setAddress(event.target.value)}

@@ -12,6 +12,10 @@ path = "src/main.rs"
 tauri-build = { version = "=3.0.0-alpha.5", features = [] }
 
 [dependencies]
+cap-std = "4"
+mime_guess = "2"
+percent-encoding = "2"
+uuid = { version = "1", features = ["v4"] }
 cef = "=156.6.1"
 ade-core = { path = "../core", features = ["specta"] }
 async-channel = "2"

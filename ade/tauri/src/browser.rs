@@ -82,7 +82,17 @@ fn allowed(url: &Url) -> bool {
 #[tauri::command]
 pub async fn browser_open(webview: Webview, id: String, address: String, bounds: Bounds) -> Result<(), String> {
     let label = label(&webview, &id)?;
-    let url = Url::parse(&address).map_err(|e| e.to_string())?;
+    let pages = webview.state::<crate::local_page::LocalPages>();
+    let url = match pages.open(webview.window().label(), &label, &address)? {
+        Some(local) => local,
+        None => {
+            let url = Url::parse(&address).map_err(|e| e.to_string())?;
+            if crate::local_page::is_local(&url) {
+                return Err("Enter the path to the local file".into());
+            }
+            url
+        }
+    };
     if !allowed(&url) {
         return Err("Enter an HTTP or HTTPS address".into());
     }
@@ -94,8 +104,17 @@ pub async fn browser_open(webview: Webview, id: String, address: String, bounds:
     let app = webview.app_handle().clone();
     let target = tauri::EventTarget::webview(webview.label());
     // Frame callbacks run on CEF's UI thread. Deliver notifications in order off that thread.
+    let tab = label.clone();
     tauri::async_runtime::spawn(async move {
         while let Ok((kind, url)) = receiver.recv().await {
+            let url = if let Ok(local) = Url::parse(&url)
+                && crate::local_page::is_local(&local)
+            {
+                let Some(address) = app.state::<crate::local_page::LocalPages>().address(&tab, &local) else { continue };
+                address
+            } else {
+                url
+            };
             if kind == "committed"
                 && let Err(error) = remember(&app.state::<Mutex<Store>>(), &url)
             {
@@ -141,7 +160,11 @@ pub enum Action {
 
 #[tauri::command]
 pub async fn browser_action(webview: Webview, id: String, action: Action) -> Result<(), String> {
-    let Some(child) = webview.get_webview(&label(&webview, &id)?) else { return Ok(()) };
+    let tab = label(&webview, &id)?;
+    if matches!(action, Action::Close) {
+        webview.state::<crate::local_page::LocalPages>().close(&tab);
+    }
+    let Some(child) = webview.get_webview(&tab) else { return Ok(()) };
     match action {
         Action::Back => child.go_back(),
         Action::Forward => child.go_forward(),
