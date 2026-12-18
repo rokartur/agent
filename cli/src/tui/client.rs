@@ -73,14 +73,25 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
     writeln!(sender.lock().unwrap(), "{}", wire::hello(size, place, light_background())).map_err(|e| format!("Cannot reach the session: {e}"))?;
     // Stops with the session, so after /env or a reconnect the next reader is the only one taking keys from the terminal.
     let stop = Arc::new(AtomicBool::new(false));
+    let paused = Arc::new(AtomicBool::new(false));
+    let key_lock = Arc::new(Mutex::new(()));
     let keys = std::thread::spawn({
-        let (stop, sender) = (stop.clone(), sender.clone());
+        let (stop, paused, key_lock, sender) = (stop.clone(), paused.clone(), key_lock.clone(), sender.clone());
         move || {
             while !stop.load(Ordering::Relaxed) {
+                if paused.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
+                let _guard = key_lock.lock().unwrap();
+                if paused.load(Ordering::Acquire) {
+                    continue;
+                }
                 if !event::poll(INPUT_POLL).unwrap_or(false) {
                     continue;
                 }
                 let Ok(burst) = read_burst() else { return };
+                drop(_guard);
                 // The system may have switched to light or dark while another window had focus.
                 let refocused = burst.contains(&event::Event::FocusGained);
                 let mut lines: String = typed_paste(burst).iter().filter_map(input_message).map(|message| format!("{message}\n")).collect();
@@ -94,12 +105,15 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
         }
     });
     let ending = show(BufReader::new(reader), &mut std::io::stdout(), |request| {
-        let answer = match request["forget"].as_str() {
-            Some(name) => crate::home().and_then(|home| forget_environment(&home, name, &place.environment)).unwrap_or_else(|error| json!({"failed": error})),
-            None => match serve_request(request) {
+        let answer = if request["suspend"] == true {
+            suspend_terminal(&paused, &key_lock)
+        } else if let Some(name) = request["forget"].as_str() {
+            crate::home().and_then(|home| forget_environment(&home, name, &place.environment)).unwrap_or_else(|error| json!({"failed": error}))
+        } else {
+            match serve_request(request) {
                 Some(answer) => answer,
                 None => return,
-            },
+            }
         };
         // A failed write means the connection is gone; reading it then ends the session.
         let _ = writeln!(sender.lock().unwrap(), "{answer}");
@@ -107,6 +121,31 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
     stop.store(true, Ordering::Relaxed);
     let _ = keys.join();
     ending
+}
+
+/// Temporarily leaves raw mode and the alternate screen while the key reader is paused, runs `body`, and re-enters.
+fn with_terminal_suspended<T>(paused: &AtomicBool, key_lock: &Mutex<()>, body: impl FnOnce() -> T) -> T {
+    paused.store(true, Ordering::Release);
+    let _guard = key_lock.lock().unwrap();
+    super::leave(&mut std::io::stdout());
+    let result = body();
+    let _ = super::enter(&mut std::io::stdout());
+    paused.store(false, Ordering::Release);
+    result
+}
+
+#[cfg(unix)]
+fn suspend_terminal(paused: &AtomicBool, key_lock: &Mutex<()>) -> Value {
+    with_terminal_suspended(paused, key_lock, || {
+        // SAFETY: SIGTSTP suspends only this terminal client process; the session server keeps running.
+        unsafe { libc::raise(libc::SIGTSTP) };
+    });
+    json!({"redraw": true})
+}
+
+#[cfg(not(unix))]
+fn suspend_terminal(_paused: &AtomicBool, _key_lock: &Mutex<()>) -> Value {
+    json!({"redraw": true})
 }
 
 /// Whether the terminal's background is light: its answer to OSC 11, else COLORFGBG; None when neither tells.

@@ -375,7 +375,9 @@ impl App {
 
     fn ask_key(&mut self, key: KeyEvent) {
         let Some(Panel::Ask(ask)) = self.panel.as_mut() else { return };
-        if key.code == KeyCode::Char('v') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        if key.code == KeyCode::Char('v') && (ctrl || (cfg!(windows) && alt && !ctrl)) {
             self.ask_terminal(json!({"paste_image": true}));
         } else if ask.key(key) {
             self.panel = None;

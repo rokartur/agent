@@ -146,6 +146,7 @@ enum Msg {
     },
     /// The client's computer copied what the session asked it to.
     TerminalCopied,
+    Redraw(u64),
     /// The client's computer could not copy or open what the session asked it to.
     TerminalFailed(String),
     /// Where the client with this id sees the session after /env removed one of its saved environments.
@@ -333,7 +334,27 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 4] = [
             (if cfg!(target_os = "macos") { "Option+Up" } else { "Alt+Up" }, "edit queued messages"),
         ],
     ),
-    ("Edit", &[(if cfg!(target_os = "macos") { "Cmd+Z, Ctrl+Z" } else { "Ctrl+Z" }, "undo the last edit"), ("Ctrl+A E U K W", "line editing"), ("Ctrl+C", "clear the editor")]),
+    (
+        "Edit",
+        &[
+            (
+                if cfg!(target_os = "macos") {
+                    "Cmd+Z, Ctrl+_"
+                } else if cfg!(windows) {
+                    "Ctrl+Z, Ctrl+_"
+                } else {
+                    "Ctrl+_"
+                },
+                "undo the last edit",
+            ),
+            ("Ctrl+A E U K W", "line editing (kills push to kill ring)"),
+            (if cfg!(target_os = "macos") { "Ctrl+Y, Option+Y" } else { "Ctrl+Y, Alt+Y" }, "yank killed text, cycle kill ring"),
+            (if cfg!(target_os = "macos") { "Option+D, Ctrl+Delete" } else { "Alt+D, Ctrl+Delete" }, "delete word forward"),
+            ("Ctrl+P, Ctrl+N", "previous / next history entry"),
+            (if cfg!(windows) { "Alt+V, Ctrl+V" } else { "Ctrl+V" }, "paste image from clipboard"),
+            ("Ctrl+C", "clear the editor"),
+        ],
+    ),
     (
         "View",
         &[
@@ -345,7 +366,7 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 4] = [
             ("Left, Right", "adjust effort in /model or /effort"),
             ("s", "apply /effort for this session only"),
             ("Tab", "toggle Ultracode in /effort"),
-            ("Ctrl+P", "cycle the models pinned with Tab in /model"),
+            (if cfg!(target_os = "macos") { "Option+Shift+P" } else { "Alt+Shift+P" }, "cycle the models pinned with Tab in /model"),
             ("PageUp, PageDown", "scroll the transcript"),
             (if cfg!(target_os = "macos") { "Option+Down" } else { "Alt+Down" }, "jump to the latest message"),
             ("Down", "walk the shells and agents pills (Left/Right between them) and workflows, Enter opens one (empty editor)"),
@@ -357,6 +378,8 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 4] = [
         &[
             ("Esc", "abort the running turn; before any answer, take the prompt back into the editor"),
             ("Esc Esc", "rewind to an earlier prompt, its files or both, as /rewind (idle)"),
+            #[cfg(unix)]
+            ("Ctrl+Z", "suspend to the shell (fg resumes; the session server keeps running)"),
             ("Ctrl+C Ctrl+C", "quit"),
             ("Ctrl+D", "quit on an empty editor"),
         ],

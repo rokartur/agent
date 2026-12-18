@@ -32,6 +32,11 @@ impl App {
                 Some(Copied::Line(text)) => self.system("copy", text),
                 None => {}
             },
+            Msg::Redraw(id) => {
+                if let Some(client) = self.clients.iter_mut().find(|client| client.id == id) {
+                    client.invalidate();
+                }
+            }
             Msg::TerminalFailed(error) => self.push(Item::Error(error)),
             Msg::Place(id, place) => self.replace_place(id, place),
             Msg::Background(id, light) => {

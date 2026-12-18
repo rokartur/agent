@@ -236,6 +236,9 @@ fn from_terminal(id: u64, message: &Value) -> Option<Msg> {
     if message["copied"] == true {
         return Some(Msg::TerminalCopied);
     }
+    if message["redraw"] == true {
+        return Some(Msg::Redraw(id));
+    }
     if message["place"].is_object() {
         return Some(Msg::Place(id, wire::place(&message["place"])));
     }

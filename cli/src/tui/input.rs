@@ -328,12 +328,16 @@ impl App {
             KeyCode::Char('m') if alt && !ctrl => self.cycle_permission_mode(),
             KeyCode::Char('t') if alt && !ctrl => self.cycle_thinking(),
             KeyCode::Char('p') if alt && !ctrl => self.open_models(Setting::Model, "", ModelsBack::Close),
+            KeyCode::Char('P') if alt && !ctrl => self.cycle_model(),
             KeyCode::Char('o') if alt && !ctrl => self.submit("/fast".into(), false),
             // Option+T and Option+P type these on a US Mac layout unless the terminal sends Option as Meta. Option+O's ø is a
             // Danish and Norwegian letter, so it stays text.
             KeyCode::Char('†') if cfg!(target_os = "macos") => self.cycle_thinking(),
             KeyCode::Char('π') if cfg!(target_os = "macos") => self.open_models(Setting::Model, "", ModelsBack::Close),
-            KeyCode::Char('p') if ctrl => self.cycle_model(),
+            KeyCode::Char('p') if ctrl => self.editor.up(self.layout.width),
+            KeyCode::Char('n') if ctrl => self.editor.down(self.layout.width),
+            #[cfg(unix)]
+            KeyCode::Char('z') if ctrl && !alt && !key.modifiers.contains(KeyModifiers::SUPER) => self.ask_terminal(json!({"suspend": true})),
             KeyCode::Up if alt => {
                 let steering = std::mem::take(&mut *self.steering.lock().unwrap());
                 let draft = self.editor.text();
@@ -361,7 +365,7 @@ impl App {
             }
             KeyCode::Down => self.editor.down(self.layout.width),
             KeyCode::Char('?') if self.editor.is_empty() => self.push(Item::Lines(hotkeys_lines())),
-            KeyCode::Char('v') if ctrl => self.ask_terminal(json!({"paste_image": true})),
+            KeyCode::Char('v') if ctrl || (cfg!(windows) && alt && !ctrl) => self.ask_terminal(json!({"paste_image": true})),
             _ => _ = self.editor.edit_key(key),
         }
     }

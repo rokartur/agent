@@ -20,6 +20,10 @@ pub struct Editor {
     typing_at: Option<(usize, usize)>,
     /// Long pastes; `[Pasted text #n ...]` in the text refers to `pastes[n - 1]`.
     pastes: Vec<String>,
+    /// Killed text ring for Ctrl+Y yank and Alt+Y yank-pop (newest last).
+    kill_ring: Vec<String>,
+    /// `(start_row, start_col, char_len, ring_index)` of the immediately preceding yank.
+    last_yank: Option<(usize, usize, usize, usize)>,
 }
 
 const PASTE_LINES: usize = 3;
@@ -163,6 +167,67 @@ impl Editor {
             self.undo.remove(0);
         }
         self.typing_at = None;
+        self.last_yank = None;
+    }
+
+    fn push_kill(&mut self, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        self.kill_ring.push(text);
+        if self.kill_ring.len() > 32 {
+            self.kill_ring.remove(0);
+        }
+    }
+
+    pub fn yank(&mut self) {
+        let Some(text) = self.kill_ring.last().cloned() else { return };
+        let ring_index = self.kill_ring.len() - 1;
+        let (start_row, start_col) = (self.row, self.col);
+        self.insert(&text);
+        let char_len = text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ").chars().count();
+        self.last_yank = Some((start_row, start_col, char_len, ring_index));
+    }
+
+    pub fn yank_pop(&mut self) {
+        let Some((start_row, start_col, char_len, ring_index)) = self.last_yank else { return };
+        if self.kill_ring.len() < 2 {
+            return;
+        }
+        let next_index = if ring_index == 0 { self.kill_ring.len() - 1 } else { ring_index - 1 };
+        let replacement = self.kill_ring[next_index].clone();
+        self.checkpoint();
+        // Replace the just-yanked text (same line or multi-line via flat range).
+        let start_offset = self.flat_char_offset(start_row, start_col);
+        let full = self.text();
+        let start_byte = full.char_indices().nth(start_offset).map_or(full.len(), |(i, _)| i);
+        let end_byte = full.char_indices().nth(start_offset + char_len).map_or(full.len(), |(i, _)| i);
+        let norm = replacement.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ");
+        let new_len = norm.chars().count();
+        let mut updated = String::with_capacity(full.len() - (end_byte - start_byte) + norm.len());
+        updated.push_str(&full[..start_byte]);
+        updated.push_str(&norm);
+        updated.push_str(&full[end_byte..]);
+        self.lines = updated.split('\n').map(String::from).collect();
+        let (end_row, end_col) = self.pos_from_flat_offset(start_offset + new_len);
+        (self.row, self.col) = (end_row, end_col);
+        self.last_yank = Some((start_row, start_col, new_len, next_index));
+    }
+
+    fn flat_char_offset(&self, row: usize, col: usize) -> usize {
+        self.lines[..row].iter().map(|line| line.chars().count() + 1).sum::<usize>() + col
+    }
+
+    fn pos_from_flat_offset(&self, mut offset: usize) -> (usize, usize) {
+        for (row, line) in self.lines.iter().enumerate() {
+            let len = line.chars().count();
+            if offset <= len {
+                return (row, offset);
+            }
+            offset = offset.saturating_sub(len + 1);
+        }
+        let last = self.lines.len().saturating_sub(1);
+        (last, self.lines[last].chars().count())
     }
 
     fn break_line(&mut self) {
@@ -321,7 +386,21 @@ impl Editor {
         let end = self.col;
         self.word_left();
         let (from, to) = (self.byte_at(self.col), self.byte_at(end));
+        let killed = self.lines[self.row][from..to].to_string();
         self.lines[self.row].replace_range(from..to, "");
+        self.push_kill(killed);
+    }
+
+    fn delete_word_forward(&mut self) {
+        self.checkpoint();
+        let start = self.col;
+        self.word_right();
+        let end = self.col;
+        self.col = start;
+        let (from, to) = (self.byte_at(start), self.byte_at(end));
+        let killed = self.lines[self.row][from..to].to_string();
+        self.lines[self.row].replace_range(from..to, "");
+        self.push_kill(killed);
     }
 
     /// Deletes to the line start; at the start it joins the line to the previous one, like Cmd+Backspace on macOS.
@@ -332,8 +411,10 @@ impl Editor {
             return;
         }
         let at = self.byte_at(self.col);
+        let killed = self.lines[self.row][..at].to_string();
         self.lines[self.row].replace_range(..at, "");
         self.col = 0;
+        self.push_kill(killed);
     }
 
     /// The line-editing keys every text input shares; false when the key is not one of them.
@@ -341,10 +422,12 @@ impl Editor {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let cmd = key.modifiers.contains(KeyModifiers::SUPER);
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         match key.code {
             KeyCode::Backspace if cmd => self.kill_to_start(),
             KeyCode::Backspace if alt || ctrl => self.delete_word_back(),
             KeyCode::Backspace => self.backspace(),
+            KeyCode::Delete if alt || ctrl => self.delete_word_forward(),
             KeyCode::Delete => self.delete(),
             KeyCode::Left if alt || ctrl => self.word_left(),
             KeyCode::Right if alt || ctrl => self.word_right(),
@@ -354,7 +437,10 @@ impl Editor {
             KeyCode::Right => self.right(),
             KeyCode::Home => self.home(),
             KeyCode::End => self.end(),
-            KeyCode::Char('z') if ctrl || cmd => self.undo(),
+            // Unix: Ctrl+Z suspends the client; undo is Ctrl+_ / Ctrl+Shift+- (and Cmd+Z on macOS). Windows keeps Ctrl+Z as undo.
+            KeyCode::Char('_') if ctrl => self.undo(),
+            KeyCode::Char('-') if ctrl && shift => self.undo(),
+            KeyCode::Char('z') if cmd || (cfg!(windows) && ctrl) => self.undo(),
             KeyCode::Char('a') if ctrl => self.home(),
             KeyCode::Char('e') if ctrl => self.end(),
             KeyCode::Char('w') if ctrl => self.delete_word_back(),
@@ -362,6 +448,11 @@ impl Editor {
             KeyCode::Char('h') if ctrl => self.delete_word_back(),
             KeyCode::Char('u') if ctrl => self.kill_to_start(),
             KeyCode::Char('k') if ctrl => self.kill_to_end(),
+            KeyCode::Char('y') if ctrl => self.yank(),
+            KeyCode::Char('y') if alt && !ctrl => self.yank_pop(),
+            KeyCode::Char('¥') if cfg!(target_os = "macos") => self.yank_pop(),
+            KeyCode::Char('d') if alt && !ctrl => self.delete_word_forward(),
+            KeyCode::Char('∂') if cfg!(target_os = "macos") => self.delete_word_forward(),
             KeyCode::Char('b') if alt => self.word_left(),
             KeyCode::Char('f') if alt => self.word_right(),
             KeyCode::Char(ch) if types_text(&key) => self.insert(&ch.to_string()),
@@ -384,7 +475,9 @@ impl Editor {
     fn kill_to_end(&mut self) {
         self.checkpoint();
         let at = self.byte_at(self.col);
+        let killed = self.lines[self.row][at..].to_string();
         self.lines[self.row].truncate(at);
+        self.push_kill(killed);
     }
 
     fn byte_at(&self, col: usize) -> usize {
@@ -772,5 +865,26 @@ mod tests {
         assert_eq!(editor.render(80).1, (4, 1));
         editor.click(80, 0, 0);
         assert_eq!(editor.render(80).1, (2, 0));
+    }
+
+    #[test]
+    fn readline_kill_ring_yank_alt_d_and_ctrl_underscore_undo() {
+        let mut editor = Editor::new();
+        editor.insert("alpha beta gamma");
+        // Move to start and delete "alpha" with Alt+D
+        editor.home();
+        assert!(editor.edit_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::ALT)));
+        assert_eq!(editor.text(), " beta gamma");
+        // Kill rest of line with Ctrl+K
+        assert!(editor.edit_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL)));
+        assert_eq!(editor.text(), "");
+        // Ctrl+Y yanks newest kill (" beta gamma"), Alt+Y cycles to "alpha"
+        assert!(editor.edit_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL)));
+        assert_eq!(editor.text(), " beta gamma");
+        assert!(editor.edit_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::ALT)));
+        assert_eq!(editor.text(), "alpha");
+        // Ctrl+_ undoes the yank-pop back to " beta gamma"
+        assert!(editor.edit_key(KeyEvent::new(KeyCode::Char('_'), KeyModifiers::CONTROL)));
+        assert_eq!(editor.text(), " beta gamma");
     }
 }
