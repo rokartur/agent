@@ -109,6 +109,8 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
             suspend_terminal(&paused, &key_lock)
         } else if request["edit"].is_object() {
             edit_in_external_editor(&paused, &key_lock, &request["edit"])
+        } else if let Some(uri) = request["open_file"].as_str() {
+            open_local_file(&paused, &key_lock, uri)
         } else if let Some(name) = request["forget"].as_str() {
             crate::home().and_then(|home| forget_environment(&home, name, &place.environment)).unwrap_or_else(|error| json!({"failed": error}))
         } else {
@@ -148,6 +150,78 @@ fn suspend_terminal(paused: &AtomicBool, key_lock: &Mutex<()>) -> Value {
 #[cfg(not(unix))]
 fn suspend_terminal(_paused: &AtomicBool, _key_lock: &Mutex<()>) -> Value {
     json!({"redraw": true})
+}
+
+/// Routes a clicked `file://` URI to the editor (with optional line number), desktop default app, or file manager.
+fn open_local_file(paused: &AtomicBool, key_lock: &Mutex<()>, uri: &str) -> Value {
+    use super::file_links::{FileRoute, route_file_link};
+    let route = match route_file_link(uri) {
+        Ok(route) => route,
+        Err(error) => return json!({"failed": error}),
+    };
+    let target_path = match &route {
+        FileRoute::Editor { path, .. } | FileRoute::Desktop(path) | FileRoute::Reveal(path) => path,
+    };
+    if !target_path.exists() {
+        return json!({"failed": format!("File no longer exists: {}", target_path.display())});
+    }
+    match route {
+        FileRoute::Editor { path, line } => {
+            let Some((program, mut args)) = resolve_editor_command() else {
+                return json!({"failed": "No editor found. Set VISUAL or EDITOR."});
+            };
+            if let Some(n) = line {
+                let base = Path::new(&program).file_name().and_then(|s| s.to_str()).unwrap_or(&program).to_ascii_lowercase();
+                if matches!(base.as_str(), "code" | "code.cmd" | "cursor" | "windsurf") {
+                    args.push("--goto".into());
+                    let target = format!("{}:{n}", path.display());
+                    let res = with_terminal_suspended(paused, key_lock, || run_editor_on_file(&program, &args, Path::new(&target)));
+                    return match res {
+                        Ok(_) => json!({"redraw": true}),
+                        Err(e) => json!({"failed": e}),
+                    };
+                }
+                args.push(format!("+{n}"));
+            }
+            let res = with_terminal_suspended(paused, key_lock, || run_editor_on_file(&program, &args, &path));
+            match res {
+                Ok(_) => json!({"redraw": true}),
+                Err(e) => json!({"failed": e}),
+            }
+        }
+        FileRoute::Desktop(path) => match open_desktop_path(&path, false) {
+            Ok(()) => json!({"redraw": true}),
+            Err(e) => json!({"failed": e}),
+        },
+        FileRoute::Reveal(path) => match open_desktop_path(&path, true) {
+            Ok(()) => json!({"redraw": true}),
+            Err(e) => json!({"failed": e}),
+        },
+    }
+}
+
+fn open_desktop_path(path: &Path, reveal: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let status = {
+        let mut cmd = crate::process::command("open");
+        if reveal {
+            cmd.arg("-R");
+        }
+        cmd.arg(path).status()
+    };
+    #[cfg(windows)]
+    let status =
+        { if reveal { crate::process::command("explorer").arg(format!("/select,{}", path.display())).status() } else { crate::process::command("cmd").args(["/c", "start", ""]).arg(path).status() } };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let status = {
+        let target = if reveal { path.parent().unwrap_or(path) } else { path };
+        crate::process::command("xdg-open").arg(target).status()
+    };
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("Cannot open {}: opener exited with {s}.", path.display())),
+        Err(e) => Err(format!("Cannot open {}: {e}", path.display())),
+    }
 }
 
 /// Opens either a prompt text (via a private 0600 temp `.md` file) or an existing file path in `$VISUAL`/`$EDITOR`.

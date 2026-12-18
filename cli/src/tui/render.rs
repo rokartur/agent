@@ -1,12 +1,19 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io::Write;
 
+use super::file_links::FileLinkMode;
 use super::palette::{Palette, Theme, color_code};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 thread_local! {
     /// `(ascii_glyphs, ambiguous_wide)` for the current thread's frame render.
     static GLYPH_MODE: Cell<(bool, bool)> = const { Cell::new((false, false)) };
+    /// Per-client policy for emitting OSC 8 `file://` hyperlinks.
+    static FILE_LINK_MODE: RefCell<FileLinkMode> = const { RefCell::new(FileLinkMode::Direct) };
+}
+
+pub fn set_file_link_mode(mode: FileLinkMode) {
+    FILE_LINK_MODE.with(|cell| *cell.borrow_mut() = mode);
 }
 
 /// Sets how glyphs are rendered and measured for the current frame.
@@ -403,11 +410,21 @@ fn to_ansi(line: &Line, palette: Palette) -> String {
 }
 
 fn push_link(out: &mut String, style: Style, text: &str, url: &str, palette: Palette) {
-    // is_web_link rejects control characters, so the URL cannot end the sequence early.
-    if text.is_empty() || !crate::api::oauth::is_web_link(url) {
+    // is_osc8_url rejects control characters and spaces, so the URL cannot end the sequence early.
+    if text.is_empty() || !super::file_links::is_osc8_url(url) {
         return push_styled(out, style, text, palette);
     }
-    out.push_str(&format!("\x1b]8;;{url}\x1b\\"));
+    let effective = if let Some(rest) = url.strip_prefix("file://") {
+        let mode = FILE_LINK_MODE.with(|cell| cell.borrow().clone());
+        match mode {
+            FileLinkMode::Suppress => return push_styled(out, style, text, palette),
+            FileLinkMode::WithHost(host) if rest.starts_with('/') => format!("file://{host}{rest}"),
+            _ => url.to_string(),
+        }
+    } else {
+        url.to_string()
+    };
+    out.push_str(&format!("\x1b]8;;{effective}\x1b\\"));
     push_styled(out, style, text, palette);
     out.push_str("\x1b]8;;\x1b\\");
 }

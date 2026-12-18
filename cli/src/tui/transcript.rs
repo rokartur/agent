@@ -238,7 +238,13 @@ fn render_tool_opts(name: &str, input: &Value, result: Option<&(String, bool)>, 
             let mut header = vec![span(icon, icon_style), span(format!(" {tool}"), TOOL_NAME)];
             let args = tool_args(name, input, cwd);
             if !args.is_empty() {
-                header.push(span(format!(" {args}"), TOOL_ARGS));
+                let mut arg_span = span(format!(" {args}"), TOOL_ARGS);
+                if matches!(name, "Read" | "Write" | "Edit" | "ReplaceLines" | "InsertLines")
+                    && let Some(file_path) = input["file_path"].as_str().filter(|p| !p.is_empty())
+                {
+                    arg_span.link = Some(super::file_links::resolve_to_uri(file_path, cwd, None, None));
+                }
+                header.push(arg_span);
             }
             if let Some(server) = server {
                 header.push(span(format!(" MCP: {server}"), DIM));

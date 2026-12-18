@@ -73,6 +73,8 @@ impl Client {
     /// Draws `rows` in the colors the `theme` setting picks for this terminal.
     pub fn draw(&mut self, rows: Vec<Line>, cursor: Option<(u16, u16)>, theme: &str) {
         let palette = palette::palette(theme, self.light, |name| self.env(name));
+        let host = std::env::var("HOSTNAME").ok().or_else(|| self.env("HOSTNAME"));
+        super::render::set_file_link_mode(super::file_links::link_mode(|name| self.env(name), cfg!(windows), host.as_deref()));
         let mut out = std::mem::take(&mut self.pending).into_bytes();
         self.screen.draw(&mut out, rows, cursor, palette).expect("a Vec takes every write");
         self.send(json!({"output": String::from_utf8_lossy(&out)}));

@@ -64,12 +64,20 @@ impl App {
                 let point = self.layout.transcript_point(self.scroll, row, mouse.column);
                 let line = self.transcript_line(point.line);
                 let Some(url) = link_at(&line, point.column) else { return };
-                self.ask_terminal(json!({"open": url}));
+                if url.starts_with("file://") {
+                    self.ask_terminal(json!({"open_file": url}));
+                } else {
+                    self.ask_terminal(json!({"open": url}));
+                }
             }
             MouseEventKind::Up(MouseButton::Left) => {
                 let Some(line) = self.layout.panel_line(row) else { return };
                 let Some(url) = link_at(line, mouse.column as usize) else { return };
-                self.ask_terminal(json!({"open": url}));
+                if url.starts_with("file://") {
+                    self.ask_terminal(json!({"open_file": url}));
+                } else {
+                    self.ask_terminal(json!({"open": url}));
+                }
             }
             _ => {}
         }

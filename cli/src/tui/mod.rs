@@ -10,6 +10,7 @@ mod editor;
 mod effort;
 mod events;
 mod extension_panels;
+mod file_links;
 mod footer;
 mod git_sidebar;
 mod history;
