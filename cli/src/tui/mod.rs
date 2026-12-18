@@ -31,6 +31,7 @@ mod settings_info;
 mod settings_panels;
 mod skills;
 mod stream;
+mod terminal_setup;
 mod transcript;
 mod ui_block;
 mod view;

@@ -50,6 +50,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("session", MidTurn::Runs, "Show the session id, file and context use"),
     ("status", MidTurn::Runs, "Show version, session, model, account, permissions, MCP servers and context"),
     ("hotkeys", MidTurn::Runs, "Show all keyboard shortcuts"),
+    ("terminal-setup", MidTurn::Runs, "[apply]: Check or install Shift+Enter newline and Option-as-Meta setup for this terminal"),
     ("compact", MidTurn::Waits, "[note]: Summarize older messages"),
     ("handoff", MidTurn::Waits, "[next task]: Summarize this conversation and continue in a fresh session"),
     ("plan", MidTurn::Waits, "[task | export [file] | implement | exit]: Plan mode, read-only until you pick what to do with the plan; ~/.agents/prompts/plan.md overrides the prompt"),
@@ -371,6 +372,18 @@ impl App {
                 self.system("session", info);
             }
             "hotkeys" => self.push(Item::Lines(hotkeys_lines())),
+            "terminal-setup" => {
+                let env = |name: &str| self.clients.iter().find(|c| Some(c.id) == self.typing_client).or_else(|| self.clients.last()).and_then(|c| c.env(name)).or_else(|| std::env::var(name).ok());
+                let term = terminal_setup::detect(env);
+                if args.trim().eq_ignore_ascii_case("apply") {
+                    match terminal_setup::apply(&term, &self.home) {
+                        Ok(msg) => self.system("terminal-setup", msg),
+                        Err(err) => self.push(Item::Error(err)),
+                    }
+                } else {
+                    self.system("terminal-setup", terminal_setup::plan(&term, &self.home));
+                }
+            }
             "help" => {
                 let mut lines: Vec<String> = self.slash_commands.iter().map(|(name, description)| format!("/{name:<14}\t{description}")).collect();
                 lines.push(format!("/{:<14}\trun a skill ({} loaded)", "skill:<name>", self.enabled_skills().count()));
