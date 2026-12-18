@@ -109,6 +109,8 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
             suspend_terminal(&paused, &key_lock)
         } else if request["edit"].is_object() {
             edit_in_external_editor(&paused, &key_lock, &request["edit"])
+        } else if let Some(text) = request["dump_scrollback"].as_str() {
+            dump_to_scrollback(&paused, &key_lock, text)
         } else if let Some(uri) = request["open_file"].as_str() {
             open_local_file(&paused, &key_lock, uri)
         } else if let Some(name) = request["forget"].as_str() {
@@ -149,6 +151,15 @@ fn suspend_terminal(paused: &AtomicBool, key_lock: &Mutex<()>) -> Value {
 
 #[cfg(not(unix))]
 fn suspend_terminal(_paused: &AtomicBool, _key_lock: &Mutex<()>) -> Value {
+    json!({"redraw": true})
+}
+
+fn dump_to_scrollback(paused: &AtomicBool, key_lock: &Mutex<()>, text: &str) -> Value {
+    with_terminal_suspended(paused, key_lock, || {
+        let mut out = std::io::stdout();
+        let _ = writeln!(out, "\n{text}\n");
+        let _ = out.flush();
+    });
     json!({"redraw": true})
 }
 
@@ -247,6 +258,12 @@ fn edit_in_external_editor(paused: &AtomicBool, key_lock: &Mutex<()>, spec: &Val
     let outcome = with_terminal_suspended(paused, key_lock, || run_editor_on_file(&program, &args, &temp_path));
     let read_res = std::fs::read_to_string(&temp_path);
     let _ = std::fs::remove_file(&temp_path);
+    if spec["readonly"] == true {
+        return match outcome {
+            Ok(_) => json!({"redraw": true}),
+            Err(error) => json!({"edited": {"error": error}}),
+        };
+    }
     match (outcome, read_res) {
         (Err(error), _) => json!({"edited": {"error": error}}),
         (Ok(_), Err(error)) => json!({"edited": {"error": format!("Cannot read edited prompt: {error}")}}),
@@ -487,7 +504,10 @@ fn serve_request(request: &Value) -> Option<Value> {
     } else if request["paste_image"] == true {
         return Some(json!({"image": wire::image(image::from_clipboard(), None)}));
     } else {
-        return None;
+        let raw = request["raw_mouse"].as_bool()?;
+        let mut out = std::io::stdout();
+        let res = if raw { crossterm::execute!(out, crossterm::event::DisableMouseCapture) } else { crossterm::execute!(out, crossterm::event::EnableMouseCapture) };
+        return res.err().map(|error| json!({"failed": format!("Cannot toggle mouse capture: {error}")}));
     };
     done.err().map(|error| json!({"failed": error}))
 }

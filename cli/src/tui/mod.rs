@@ -490,6 +490,18 @@ struct StashedDraft {
     images: Vec<Value>,
 }
 
+/// Keyboard transcript navigation / selection state (`Ctrl+T` or `Shift+Up` on empty prompt).
+#[derive(Default)]
+struct TranscriptNav {
+    active: bool,
+    /// Line index in the full transcript.
+    line: usize,
+    /// Display column on `line`.
+    col: usize,
+    /// Selection anchor `(line, col)` and whether whole-line mode (`V`) is active.
+    anchor: Option<(usize, usize, bool)>,
+}
+
 struct App {
     entries: Vec<Entry>,
     editor: Editor,
@@ -575,6 +587,10 @@ struct App {
     images: Vec<Value>,
     /// Draft stashed with Ctrl+S, restored on next Ctrl+S or after sending a prompt.
     stashed_draft: Option<StashedDraft>,
+    /// Keyboard transcript navigation / selection mode (`#563`).
+    transcript_nav: TranscriptNav,
+    /// `/raw` mode: disables mouse capture so the terminal's native selection works.
+    raw_mode: bool,
     quit: bool,
     /// Set by Msg::Reload together with `quit`.
     reload: Option<std::process::Command>,
@@ -942,6 +958,8 @@ impl App {
             pending_copy: None,
             images: Vec::new(),
             stashed_draft: None,
+            transcript_nav: TranscriptNav::default(),
+            raw_mode: false,
             quit: false,
             reload: None,
             skills: Vec::new(),

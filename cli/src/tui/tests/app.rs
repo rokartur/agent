@@ -1241,3 +1241,45 @@ fn init_command_expands_builtin_prompt_and_memory_e_opens_external_editor() {
 
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn transcript_select_mode_scrollback_dump_editor_and_raw_mode() {
+    let home = std::env::temp_dir().join(format!("agent-tui-nav-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    let (client, sent) = server::Client::fake(1);
+    app.add_client(client);
+    app.typing_client = Some(1);
+    app.push(Item::User("hello world".into()));
+    app.push(Item::Assistant { text: "answer paragraph".into(), thinking: String::new() });
+    let _ = app.frame(80, 24);
+
+    // Enter transcript mode with Ctrl+T, dump to scrollback with `[`, open in editor with `v`, exit with `q`.
+    app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+    assert!(app.transcript_nav.active);
+    app.key(KeyCode::Char('[').into());
+    let req: Value = serde_json::from_str(&sent.try_recv().unwrap()).unwrap();
+    let dump = req["dump_scrollback"].as_str().unwrap();
+    assert!(dump.contains("hello world") && dump.contains("answer paragraph"), "{dump}");
+
+    app.key(KeyCode::Char('v').into());
+    let req: Value = serde_json::from_str(&sent.try_recv().unwrap()).unwrap();
+    assert_eq!(req["edit"]["readonly"], true);
+    assert!(req["edit"]["text"].as_str().unwrap().contains("answer paragraph"));
+
+    app.key(KeyCode::Char('q').into());
+    assert!(!app.transcript_nav.active);
+
+    // `/raw` toggles raw mouse capture off and on.
+    app.submit("/raw".into(), false);
+    assert!(app.raw_mode);
+    let req: Value = serde_json::from_str(&sent.try_recv().unwrap()).unwrap();
+    assert_eq!(req["raw_mouse"], true);
+
+    app.submit("/raw".into(), false);
+    assert!(!app.raw_mode);
+    let req: Value = serde_json::from_str(&sent.try_recv().unwrap()).unwrap();
+    assert_eq!(req["raw_mouse"], false);
+
+    let _ = std::fs::remove_dir_all(&home);
+}

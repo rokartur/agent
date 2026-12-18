@@ -50,6 +50,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("session", MidTurn::Runs, "Show the session id, file and context use"),
     ("status", MidTurn::Runs, "Show version, session, model, account, permissions, MCP servers and context"),
     ("hotkeys", MidTurn::Runs, "Show all keyboard shortcuts"),
+    ("raw", MidTurn::Runs, "Toggle raw mode (disable mouse capture for native terminal selection)"),
     ("keybindings", MidTurn::Runs, "Open ~/.agents/keybindings.json in your editor and reload on save"),
     ("terminal-setup", MidTurn::Runs, "[apply]: Check or install Shift+Enter newline and Option-as-Meta setup for this terminal"),
     ("compact", MidTurn::Waits, "[note]: Summarize older messages"),
@@ -409,6 +410,12 @@ impl App {
                 self.system("session", info);
             }
             "hotkeys" => self.push(Item::Lines(hotkeys_lines(&self.keymap))),
+            "raw" => {
+                self.raw_mode = !self.raw_mode;
+                self.ask_terminal(json!({"raw_mouse": self.raw_mode}));
+                let msg = if self.raw_mode { "Raw mode on: mouse capture disabled for native terminal selection. Run `/raw` again to re-enable." } else { "Raw mode off: mouse capture re-enabled." };
+                self.system("raw", msg);
+            }
             "keybindings" => match keybindings::Keymap::ensure_file(&self.home) {
                 Ok(path) => {
                     let display = path.display().to_string();

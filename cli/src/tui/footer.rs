@@ -117,6 +117,12 @@ impl App {
         if !profiles.is_empty() {
             modes.push(format!("profile {}", profiles.join(", ")));
         }
+        if self.transcript_nav.active {
+            modes.push("transcript mode (hjkl move · V select · y copy · { } prompts · [ scrollback · v editor · q exit)".into());
+        }
+        if self.raw_mode {
+            modes.push("raw (native select · /raw to exit)".into());
+        }
         if self.stashed_draft.is_some() {
             modes.push("stashed draft (ctrl+s to restore)".into());
         }
