@@ -1,8 +1,18 @@
 #!/bin/bash
-# On the Studio: ADE_APP=/path/to/Agent.app/Contents/MacOS/ade-tauri ./scripts/test-studio.sh
+# Run from a logged-in Mac Studio desktop. ADE_APP can select a prebuilt bundle.
 set -euo pipefail
 ade=$(cd "$(dirname "$0")/.." && pwd -P)
-: "${ADE_APP:?Set ADE_APP to the built ADE executable}"
+cd "$ade/web"
+if [[ -z "${ADE_APP:-}" ]]; then
+  bun install --frozen-lockfile
+  bun run icons
+  bun run tauri build --debug --bundles app -- --locked
+  target=$(cargo metadata --manifest-path "$ade/Cargo.toml" --no-deps --format-version 1 --locked | jq -er .target_directory)
+  product=$(jq -er .productName "$ade/tauri/tauri.conf.json")
+  bundle="$target/debug/bundle/macos/$product.app"
+  "$ade/scripts/sign-tauri.sh" "$bundle"
+  export ADE_APP="$bundle/Contents/MacOS/ade-tauri"
+fi
 [[ -x "$ADE_APP" && "$ADE_APP" = /* ]] || { echo "ADE_APP must be an absolute executable path" >&2; exit 1; }
 display_name=${ADE_TEST_DISPLAY:-ADE Tauri Studio 490}
 better=/Applications/BetterDisplay.app/Contents/MacOS/BetterDisplay
@@ -23,5 +33,4 @@ swiftc "$ade/scripts/e2e-display.swift" -o "$run/positions"
 "$run/positions" "$ADE_APP" "$display" > "$ADE_TEST_POSITIONS" &
 monitor=$!
 trap 'kill "$monitor" 2>/dev/null || true' EXIT
-cd "$ade/web"
 caffeinate -di bun run e2e --output="$run/results" "$@" 2>&1 | tee "$run/playwright.log"

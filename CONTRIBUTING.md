@@ -40,12 +40,13 @@ cd .. && cargo clippy -p ade-tauri --all-targets --locked -- -D warnings
 ```
 
 
-On a Mac Studio with a logged-in desktop, BetterDisplay and macOS Accessibility permission for the test process, run the bundled app on a separate virtual display. From the repository root, set `ADE_APP` to the absolute path of the executable inside the built app:
+On a Mac Studio with a logged-in desktop, BetterDisplay and macOS Accessibility permission for the test process, build and test the current checkout on a dedicated virtual display:
 
 ```sh
-product=$(jq -r '.productName' ade/tauri/tauri.conf.json)
-ADE_APP="$PWD/ade/target/release/bundle/macos/$product.app/Contents/MacOS/ade-tauri" ade/scripts/test-studio.sh
+ade/scripts/test-studio.sh
 ```
+
+To test an existing bundle, set `ADE_APP` to the absolute path of its executable inside `Contents/MacOS`.
 
 The runner accepts Playwright filters and prints the directory containing the test report and window positions. Set `ADE_TEST_DISPLAY` to choose another virtual display name.
 
