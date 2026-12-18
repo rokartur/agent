@@ -51,6 +51,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("status", MidTurn::Runs, "Show version, session, model, account, permissions, MCP servers and context"),
     ("hotkeys", MidTurn::Runs, "Show all keyboard shortcuts"),
     ("raw", MidTurn::Runs, "Toggle raw mode (disable mouse capture for native terminal selection)"),
+    ("vim", MidTurn::Runs, "Toggle Vim editing mode for the composer"),
     ("keybindings", MidTurn::Runs, "Open ~/.agents/keybindings.json in your editor and reload on save"),
     ("terminal-setup", MidTurn::Runs, "[apply]: Check or install Shift+Enter newline and Option-as-Meta setup for this terminal"),
     ("compact", MidTurn::Waits, "[note]: Summarize older messages"),
@@ -415,6 +416,13 @@ impl App {
                 self.ask_terminal(json!({"raw_mouse": self.raw_mode}));
                 let msg = if self.raw_mode { "Raw mode on: mouse capture disabled for native terminal selection. Run `/raw` again to re-enable." } else { "Raw mode off: mouse capture re-enabled." };
                 self.system("raw", msg);
+            }
+            "vim" => {
+                let enable = self.settings.editor_mode != "vim";
+                let next = if enable { "vim" } else { "normal" };
+                self.update_settings(|s| s.editor_mode = next.into());
+                self.editor.set_vim_mode(editor::VimMode::Insert);
+                self.system("vim", if enable { "Vim mode on (Esc enters NORMAL, i/a/o returns to INSERT)." } else { "Vim mode off." });
             }
             "keybindings" => match keybindings::Keymap::ensure_file(&self.home) {
                 Ok(path) => {

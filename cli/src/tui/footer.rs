@@ -117,6 +117,9 @@ impl App {
         if !profiles.is_empty() {
             modes.push(format!("profile {}", profiles.join(", ")));
         }
+        if self.settings.editor_mode == "vim" {
+            modes.push(if self.editor.vim_mode() == editor::VimMode::Normal { "-- NORMAL --".into() } else { "-- INSERT --".into() });
+        }
         if self.transcript_nav.active {
             modes.push("transcript mode (hjkl move · V select · y copy · { } prompts · [ scrollback · v editor · q exit)".into());
         }

@@ -1311,3 +1311,34 @@ fn prompt_suggestion_renders_as_dim_ghost_and_tab_accepts_or_esc_dismisses() {
 
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn vim_mode_toggle_esc_to_normal_and_motions_and_operators() {
+    let home = std::env::temp_dir().join(format!("agent-tui-vim-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    app.submit("/vim".into(), false);
+    assert_eq!(app.settings.editor_mode, "vim");
+    assert!(app.modes().iter().map(|s| s.text.as_str()).collect::<String>().contains("-- INSERT --"));
+
+    app.editor.insert("alpha beta gamma");
+    // Esc enters NORMAL mode instead of triggering rewind hint.
+    app.key(KeyCode::Esc.into());
+    assert_eq!(app.editor.vim_mode(), editor::VimMode::Normal);
+    assert!(app.modes().iter().map(|s| s.text.as_str()).collect::<String>().contains("-- NORMAL --"));
+
+    // 0 moves to start, dw deletes "alpha", u undoes, dd deletes line.
+    app.key(KeyCode::Char('0').into());
+    app.key(KeyCode::Char('d').into());
+    app.key(KeyCode::Char('w').into());
+    assert_eq!(app.editor.text(), " beta gamma");
+    app.key(KeyCode::Char('u').into());
+    assert_eq!(app.editor.text(), "alpha beta gamma");
+    app.key(KeyCode::Char('d').into());
+    app.key(KeyCode::Char('d').into());
+    assert_eq!(app.editor.text(), "");
+    app.key(KeyCode::Char('p').into());
+    assert_eq!(app.editor.text(), "alpha beta gamma");
+
+    let _ = std::fs::remove_dir_all(&home);
+}

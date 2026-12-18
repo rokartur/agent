@@ -5,6 +5,26 @@ use unicode_segmentation::UnicodeSegmentation;
 const PROMPT: Style = Style::rgb(0x58a6ff).bold();
 const SHELL_PROMPT: Style = Style::rgb(0xff5fb4).bold();
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum VimMode {
+    #[default]
+    Insert,
+    Normal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VimAction {
+    Handled,
+    Submit,
+    Passthrough,
+}
+
+#[derive(Default)]
+struct VimState {
+    mode: VimMode,
+    pending: Option<char>,
+}
+
 /// Multi-line prompt editor. `col` counts chars, not bytes.
 #[derive(Default)]
 pub struct Editor {
@@ -25,6 +45,7 @@ pub struct Editor {
     last_yank: Option<(usize, usize, usize, usize)>,
     /// Dim next-prompt suggestion shown when the editor is empty (Tab / Right accepts, Esc dismisses).
     ghost: Option<String>,
+    vim: VimState,
 }
 
 const PASTE_LINES: usize = 3;
@@ -99,6 +120,176 @@ impl Editor {
         let Some(text) = self.ghost.take() else { return false };
         self.insert(&text);
         true
+    }
+
+    pub fn vim_mode(&self) -> VimMode {
+        self.vim.mode
+    }
+
+    pub fn set_vim_mode(&mut self, mode: VimMode) {
+        self.vim.mode = mode;
+        self.vim.pending = None;
+        if mode == VimMode::Normal {
+            let len = self.lines[self.row].chars().count();
+            if self.col >= len && len > 0 {
+                self.col = len - 1;
+            }
+        }
+    }
+
+    /// Handles a key in Vim NORMAL mode. Returns `Submit` on Enter, `Passthrough` on Ctrl/Esc shortcuts.
+    pub fn vim_normal_key(&mut self, key: KeyEvent, width: usize) -> VimAction {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let cmd = key.modifiers.contains(KeyModifiers::SUPER);
+        if ctrl || alt || cmd || key.code == KeyCode::Esc {
+            self.vim.pending = None;
+            return VimAction::Passthrough;
+        }
+        if key.code == KeyCode::Enter {
+            self.vim.pending = None;
+            return VimAction::Submit;
+        }
+        let KeyCode::Char(ch) = key.code else {
+            self.vim.pending = None;
+            match key.code {
+                KeyCode::Left => self.left(),
+                KeyCode::Right => self.right(),
+                KeyCode::Up => self.up(width),
+                KeyCode::Down => self.down(width),
+                KeyCode::Home => self.home(),
+                KeyCode::End => self.end(),
+                _ => return VimAction::Passthrough,
+            }
+            return VimAction::Handled;
+        };
+        if let Some(op) = self.vim.pending.take() {
+            match (op, ch) {
+                ('g', 'g') => {
+                    self.row = 0;
+                    self.col = 0;
+                }
+                ('d', 'd') => self.delete_current_line(),
+                ('c', 'c') => {
+                    self.checkpoint();
+                    let killed = std::mem::take(&mut self.lines[self.row]);
+                    self.push_kill(killed);
+                    self.col = 0;
+                    self.vim.mode = VimMode::Insert;
+                }
+                ('y', 'y') => {
+                    let line = self.lines[self.row].clone();
+                    self.push_kill(line);
+                }
+                ('d', 'w') => self.delete_word_forward(),
+                ('c', 'w') => {
+                    self.delete_word_forward();
+                    self.vim.mode = VimMode::Insert;
+                }
+                ('d', '$') => self.kill_to_end(),
+                ('c', '$') => {
+                    self.kill_to_end();
+                    self.vim.mode = VimMode::Insert;
+                }
+                ('d', '0') => self.kill_to_start(),
+                _ => {}
+            }
+            return VimAction::Handled;
+        }
+        match ch {
+            'h' => self.left(),
+            'l' => self.right(),
+            'k' => self.up(width),
+            'j' => self.down(width),
+            'w' => self.word_right(),
+            'b' => self.word_left(),
+            'e' => {
+                self.word_right();
+                if self.col > 0 {
+                    self.col -= 1;
+                }
+            }
+            '0' => self.home(),
+            '^' => {
+                let first = self.lines[self.row].chars().take_while(|c| c.is_whitespace()).count();
+                self.col = first;
+            }
+            '$' => self.end(),
+            'G' => {
+                self.row = self.lines.len().saturating_sub(1);
+                self.col = 0;
+            }
+            'i' => self.vim.mode = VimMode::Insert,
+            'I' => {
+                self.col = self.lines[self.row].chars().take_while(|c| c.is_whitespace()).count();
+                self.vim.mode = VimMode::Insert;
+            }
+            'a' => {
+                let len = self.lines[self.row].chars().count();
+                if self.col < len {
+                    self.col += 1;
+                }
+                self.vim.mode = VimMode::Insert;
+            }
+            'A' => {
+                self.end();
+                self.vim.mode = VimMode::Insert;
+            }
+            'o' => {
+                self.end();
+                self.newline();
+                self.vim.mode = VimMode::Insert;
+            }
+            'O' => {
+                self.home();
+                self.checkpoint();
+                self.lines.insert(self.row, String::new());
+                self.col = 0;
+                self.vim.mode = VimMode::Insert;
+            }
+            'x' => self.delete(),
+            'X' => self.backspace(),
+            'D' => self.kill_to_end(),
+            'C' => {
+                self.kill_to_end();
+                self.vim.mode = VimMode::Insert;
+            }
+            'p' => {
+                let len = self.lines[self.row].chars().count();
+                if self.col < len {
+                    self.col += 1;
+                }
+                self.yank();
+            }
+            'P' => self.yank(),
+            'u' => self.undo(),
+            'J' if self.row + 1 < self.lines.len() => {
+                self.checkpoint();
+                let next = self.lines.remove(self.row + 1);
+                if !self.lines[self.row].is_empty() && !next.is_empty() {
+                    self.lines[self.row].push(' ');
+                }
+                self.lines[self.row].push_str(next.trim_start());
+            }
+            'd' | 'c' | 'y' | 'g' => self.vim.pending = Some(ch),
+            _ => {}
+        }
+        VimAction::Handled
+    }
+
+    fn delete_current_line(&mut self) {
+        self.checkpoint();
+        let killed = if self.lines.len() > 1 {
+            let removed = self.lines.remove(self.row);
+            if self.row >= self.lines.len() {
+                self.row = self.lines.len() - 1;
+            }
+            removed
+        } else {
+            std::mem::take(&mut self.lines[0])
+        };
+        self.col = 0;
+        self.push_kill(killed);
     }
 
     pub fn before_cursor(&self) -> &str {

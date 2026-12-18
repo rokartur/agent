@@ -243,6 +243,23 @@ impl App {
             self.transcript_nav_key(key);
             return;
         }
+        if self.settings.editor_mode == "vim" && self.recording.is_none() {
+            if self.editor.vim_mode() == editor::VimMode::Insert && key.code == KeyCode::Esc {
+                self.editor.set_vim_mode(editor::VimMode::Normal);
+                return;
+            }
+            if self.editor.vim_mode() == editor::VimMode::Normal {
+                match self.editor.vim_normal_key(key, self.layout.width) {
+                    editor::VimAction::Handled => return,
+                    editor::VimAction::Submit => {
+                        self.submit_editor(alt);
+                        self.editor.set_vim_mode(editor::VimMode::Insert);
+                        return;
+                    }
+                    editor::VimAction::Passthrough => {}
+                }
+            }
+        }
         if self.recording.is_some() {
             match key.code {
                 KeyCode::Enter => self.stop_recording(),
