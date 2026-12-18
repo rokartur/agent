@@ -59,6 +59,9 @@ impl Layout {
 impl App {
     /// The session: transcript, then status, open panel or slash menu, editor and footer pinned to the last rows.
     pub(super) fn frame(&mut self, width: usize, height: usize) -> (Vec<Line>, Option<(u16, u16)>) {
+        let ascii = self.settings.glyphs == "ascii";
+        let ambiguous_wide = !ascii && self.settings.glyphs == "auto" && self.clients.iter().any(|client| client.ambiguous_wide);
+        render::set_glyph_mode(ascii, ambiguous_wide);
         if matches!(self.panel, Some(Panel::Diff { .. })) {
             return (self.diff_view(width, height), None);
         }

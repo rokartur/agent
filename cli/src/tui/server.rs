@@ -28,6 +28,8 @@ pub struct Client {
     pub place: wire::Place,
     /// Whether the terminal's background is light, as it last said; None when it cannot tell.
     pub light: Option<bool>,
+    /// Whether this terminal renders East-Asian-ambiguous glyphs (•, ✓, ❯) two columns wide.
+    pub ambiguous_wide: bool,
     env: HashMap<String, String>,
     screen: Screen,
     /// Escape sequences (title, notifications, progress) that go out ahead of the next frame.
@@ -123,6 +125,7 @@ impl Client {
             focused: None,
             place: wire::place(&json!({})),
             light: None,
+            ambiguous_wide: false,
             env: HashMap::new(),
             screen: Screen::new(),
             pending: String::new(),
@@ -196,6 +199,7 @@ fn serve_client(id: u64, stream: crate::local_socket::Stream, events: &Sender<Ms
         focused: None,
         place: wire::place(&hello),
         light: hello["light"].as_bool(),
+        ambiguous_wide: hello["ambiguous_wide"] == true,
         env,
         screen: Screen::new(),
         pending: String::new(),

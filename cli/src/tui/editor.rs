@@ -1,7 +1,6 @@
-use super::render::{CURSOR, Line, PLAIN, Style, select, span, split_link};
+use super::render::{CURSOR, Line, PLAIN, Style, select, span, split_link, width as display_width};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 const PROMPT: Style = Style::rgb(0x58a6ff).bold();
 const SHELL_PROMPT: Style = Style::rgb(0xff5fb4).bold();
@@ -527,7 +526,7 @@ impl Editor {
         let (rows, spots) = self.wrap(width);
         let cursor = self.cursor_spot(&spots);
         let first = self.prefix();
-        let indent = " ".repeat(first.width());
+        let indent = " ".repeat(display_width(first));
         let style = if self.lines[0].starts_with('!') { SHELL_PROMPT } else { PROMPT };
         let mut lines = Vec::new();
         let mut carry = String::new();
@@ -547,7 +546,7 @@ impl Editor {
             let tag_end = self.col + tag_length;
             let end = spots.iter().find(|spot| spot.line == self.row && spot.col == tag_end).expect("a tag ends inside the text");
             for (row, line) in lines.iter_mut().enumerate().take(end.row + 1).skip(cursor.row) {
-                let from = if row == cursor.row { cursor.x } else { first.width() };
+                let from = if row == cursor.row { cursor.x } else { display_width(first) };
                 let to = if row == end.row { end.x } else { usize::MAX };
                 *line = select(line, from, to);
             }
@@ -569,7 +568,7 @@ impl Editor {
     /// Wraps the text to `width` and returns the rows plus the screen spot of every cursor position.
     fn wrap(&self, width: usize) -> (Vec<(usize, String)>, Vec<Spot>) {
         let shell = !self.document && self.lines[0].starts_with('!');
-        let prefix = self.prefix().width();
+        let prefix = display_width(self.prefix());
         let room = width.saturating_sub(prefix).max(1);
         let mut rows = Vec::new();
         let mut spots: Vec<Spot> = Vec::new();
@@ -581,7 +580,7 @@ impl Editor {
             let mut col = 0;
             // By grapheme: an emoji of several code points, like 👨‍👩‍👧, is one glyph two columns wide.
             for grapheme in line.graphemes(true) {
-                let w = grapheme.width();
+                let w = display_width(grapheme);
                 if used + w > room {
                     match after_space.take() {
                         Some((bytes, spot_count, width)) if grapheme != " " => {

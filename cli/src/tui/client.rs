@@ -70,7 +70,7 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
     let size = terminal::size().map_err(|e| format!("Cannot read the terminal size: {e}"))?;
     // The key reader and the answers to the server's requests both write lines.
     let sender = Arc::new(Mutex::new(sender));
-    writeln!(sender.lock().unwrap(), "{}", wire::hello(size, place, light_background())).map_err(|e| format!("Cannot reach the session: {e}"))?;
+    writeln!(sender.lock().unwrap(), "{}", wire::hello(size, place, light_background(), measure_ambiguous_wide())).map_err(|e| format!("Cannot reach the session: {e}"))?;
     // Stops with the session, so after /env or a reconnect the next reader is the only one taking keys from the terminal.
     let stop = Arc::new(AtomicBool::new(false));
     let paused = Arc::new(AtomicBool::new(false));
@@ -272,6 +272,62 @@ fn split_editor_command(raw: &str) -> Option<(String, Vec<String>)> {
     let mut iter = parts.into_iter();
     let program = iter.next()?;
     Some((program, iter.collect()))
+}
+
+/// Probes whether the terminal renders East-Asian-ambiguous `•` two columns wide by writing `\r•\x1b[6n`
+/// and reading the DSR cursor position report before the key reader starts. Never leaks bytes on timeout.
+fn measure_ambiguous_wide() -> bool {
+    let mut out = std::io::stdout();
+    if out.write_all(b"\r\xe2\x80\xa2\x1b[6n").is_err() || out.flush().is_err() {
+        return false;
+    }
+    let col = read_dsr_column(Duration::from_millis(80));
+    let _ = out.write_all(b"\r\x1b[K");
+    let _ = out.flush();
+    col.is_some_and(|c| c >= 3)
+}
+
+#[cfg(unix)]
+fn read_dsr_column(timeout: Duration) -> Option<u16> {
+    use std::os::fd::AsRawFd;
+    let fd = std::io::stdin().as_raw_fd();
+    let deadline = Instant::now() + timeout;
+    let mut buf = Vec::with_capacity(32);
+    let mut byte = [0u8; 1];
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        let ms = left.as_millis().min(i32::MAX as u128) as i32;
+        // SAFETY: `pfd` points to one valid pollfd struct.
+        let ready = unsafe { libc::poll(&mut pfd, 1, ms) };
+        if ready <= 0 {
+            break;
+        }
+        // SAFETY: `fd` is stdin and `byte` is a 1-byte buffer.
+        let n = unsafe { libc::read(fd, byte.as_mut_ptr().cast(), 1) };
+        if n <= 0 {
+            break;
+        }
+        buf.push(byte[0]);
+        if byte[0] == b'R' || buf.len() >= 32 {
+            break;
+        }
+    }
+    parse_dsr_column(&buf)
+}
+
+#[cfg(not(unix))]
+fn read_dsr_column(_timeout: Duration) -> Option<u16> {
+    // Windows console API reports cursor position directly without raw DSR escape parsing.
+    terminal::position().ok().map(|(col, _)| col + 1)
+}
+
+/// Parses `\x1b[<row>;<col>R` and returns the 1-based column number.
+fn parse_dsr_column(bytes: &[u8]) -> Option<u16> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let start = text.rfind("\x1b[")?;
+    let body = text[start + 2..].strip_suffix('R')?;
+    let (_, col) = body.split_once(';')?;
+    col.parse().ok()
 }
 
 /// Whether the terminal's background is light: its answer to OSC 11, else COLORFGBG; None when neither tells.
@@ -618,6 +674,15 @@ mod tests {
         assert_eq!(answer["place"]["environment"], "laptop");
         assert_eq!(answer["place"]["saved"], json!(["laptop"]));
         assert!(answer["place"]["environments"].as_array().unwrap().contains(&json!("laptop")));
+    }
+
+    #[test]
+    fn parse_dsr_column_detects_ambiguous_wide_advance() {
+        assert_eq!(parse_dsr_column(b"\x1b[1;3R"), Some(3));
+        assert_eq!(parse_dsr_column(b"\x1b[12;2R"), Some(2));
+        assert_eq!(parse_dsr_column(b"junk\x1b[5;3R"), Some(3));
+        assert_eq!(parse_dsr_column(b""), None);
+        assert_eq!(parse_dsr_column(b"\x1b[1;2"), None);
     }
 
     #[test]

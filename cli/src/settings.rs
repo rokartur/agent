@@ -50,6 +50,8 @@ pub struct Settings {
     pub footer_cost: bool,
     /// The name of the account the current model's provider uses, after the model in the top-right corner.
     pub footer_account: bool,
+    /// Terminal glyph rendering: "auto" (measure ambiguous width), "unicode", or "ascii".
+    pub glyphs: String,
     /// Old tool results are cleared: a note takes the place of each.
     pub condense: bool,
     pub subagent_concurrency: usize,
@@ -617,6 +619,7 @@ fn from_json(own: &Value) -> Settings {
         expand_thinking: own["expand_thinking"].as_bool().unwrap_or(true),
         footer_cost: own["footer_cost"].as_bool().unwrap_or(true),
         footer_account: own["footer_account"].as_bool().unwrap_or(false),
+        glyphs: level(&own["glyphs"], &["auto", "unicode", "ascii"], "auto"),
         condense: own["condense"]["enabled"].as_bool().unwrap_or(true),
         subagent_concurrency: own["subagents"]["concurrency"].as_u64().unwrap_or(4) as usize,
         subagent_effort: level(&own["subagents"]["implementation_effort"], &THINKING_LEVELS, "medium"),
@@ -787,6 +790,7 @@ fn to_json(settings: &Settings) -> Value {
         "expand_thinking": settings.expand_thinking,
         "footer_cost": settings.footer_cost,
         "footer_account": settings.footer_account,
+        "glyphs": settings.glyphs,
         "context_windows": settings.context_windows,
         "provider_sort": settings.provider_sort,
         "provider_order": settings.provider_order,

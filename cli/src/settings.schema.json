@@ -38,6 +38,7 @@
     "expand_tools": { "type": "boolean", "default": false },
     "expand_thinking": { "type": "boolean", "default": true, "description": "Ctrl+O shows all of the thinking, not only its first lines." },
     "footer_cost": { "type": "boolean", "default": true, "description": "Show the session's cost in the top-right corner: what OpenRouter billed, else the tokens at list prices." },
+    "glyphs": { "type": "string", "enum": ["auto", "unicode", "ascii"], "default": "auto", "description": "How UI glyphs are rendered and measured: auto detects ambiguous-width terminals, unicode forces narrow Unicode, ascii uses ASCII fallbacks." },
     "footer_account": { "type": "boolean", "default": false, "description": "Show the name of the account in use after the model in the top-right corner." },
     "context_windows": {
       "type": "object",
