@@ -181,7 +181,13 @@ impl Agent {
             "Video" => self.video(id, input, emit),
             "ImageGenerate" => self.generate_image(input),
             "Page" => self.page(id, input, emit),
-            _ => return self.plugins.tool(name, input, &self.plugin_context(), &self.abort).or_else(|| self.mcp.tool(name, input, &self.abort)).unwrap_or_else(|| self.run_file_tool(id, name, input)),
+            _ => {
+                return self
+                    .plugins
+                    .tool(name, input, &self.plugin_context(), &self.abort)
+                    .or_else(|| self.mcp.tool_with_progress(name, input, &self.abort, &mut |text| emit(Event::ToolProgress { id: id.into(), text })))
+                    .unwrap_or_else(|| self.run_file_tool(id, name, input));
+            }
         };
         match result {
             Ok(text) => (text, false),

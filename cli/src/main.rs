@@ -920,6 +920,7 @@ fn headless_mode(agent: &mut Agent, prompt: &str, script: bool) -> Result<(), St
     }
     let mut on_event = |event| match event {
         Event::ToolStart { name, .. } => line(serde_json::json!({"type": "tool", "name": name})),
+        Event::ToolProgress { id, text } => line(serde_json::json!({"type": "progress", "id": id, "text": text})),
         Event::Outbox { to, text } => line(serde_json::json!({"type": "message", "to": to, "text": text})),
         Event::Permission { reply, .. } => _ = reply.send(Decision::Redirect(agent::permissions::NO_ONE_TO_ASK.into())),
         _ => {}
