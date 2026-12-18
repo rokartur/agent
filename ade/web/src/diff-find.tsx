@@ -54,17 +54,27 @@ function textRange(element: HTMLElement, start: number, end: number) {
   }
 }
 
-// Keep the full result count, but only allocate DOM ranges for matches near the viewport.
-function highlightVisible(list: HTMLElement, lines: HitLine[], needle: string) {
-  const highlight = CSS.highlights.get("diff-find") ?? new Highlight();
-  CSS.highlights.set("diff-find", highlight);
-  const byFile = new Map<string, Map<string, HitLine>>();
-  for (const line of lines) {
-    const rows = byFile.get(line.file) ?? new Map<string, HitLine>();
-    rows.set(`${line.side}:${line.line}`, line);
-    byFile.set(line.file, rows);
+type Span = [start: number, end: number];
+
+function* occurrences(text: string, needle: string): Generator<Span> {
+  const folded = fold(text);
+  for (let at = folded.indexOf(needle); at >= 0; at = folded.indexOf(needle, at + needle.length)) {
+    yield [at, at + needle.length];
   }
-  const candidates = new Map<Element, HitLine>();
+}
+
+function* whitespaceSpans(text: string): Generator<Span> {
+  let trailing = text.length;
+  while (trailing && (text[trailing - 1] === " " || text[trailing - 1] === "\t")) trailing--;
+  for (let at = text.indexOf("\t"); at >= 0 && at < trailing; at = text.indexOf("\t", at + 1)) yield [at, at + 1];
+  if (trailing < text.length) yield [trailing, text.length];
+}
+
+// Only allocate DOM ranges for visible lines. Redraw if Shiki replaces their text nodes.
+function highlightVisible(list: HTMLElement, name: string, selector: string, spans: (text: string) => Iterable<Span>) {
+  const highlight = CSS.highlights.get(name) ?? new Highlight();
+  highlight.priority = name === "diff-whitespace" ? -1 : 0;
+  CSS.highlights.set(name, highlight);
   const painted = new Map<Element, Range[]>();
   const clear = (element: Element) => {
     for (const range of painted.get(element) ?? []) highlight.delete(range);
@@ -74,13 +84,11 @@ function highlightVisible(list: HTMLElement, lines: HitLine[], needle: string) {
     (entries) => {
       for (const entry of entries) {
         clear(entry.target);
-        const line = candidates.get(entry.target);
-        if (!entry.isIntersecting || !line) continue;
-        const element = entry.target.querySelector<HTMLElement>('[data-slot="code-line-content"]');
-        if (!element) continue;
+        if (!entry.isIntersecting) continue;
+        const element = entry.target as HTMLElement;
         const ranges: Range[] = [];
-        for (let at = line.text.indexOf(needle); at >= 0; at = line.text.indexOf(needle, at + needle.length)) {
-          const range = textRange(element, at, at + needle.length);
+        for (const [start, end] of spans(element.textContent)) {
+          const range = textRange(element, start, end);
           if (range) {
             highlight.add(range);
             ranges.push(range);
@@ -94,21 +102,10 @@ function highlightVisible(list: HTMLElement, lines: HitLine[], needle: string) {
   const reset = () => {
     observer.disconnect();
     for (const element of painted.keys()) clear(element);
-    candidates.clear();
   };
   const bind = () => {
     reset();
-    for (const file of list.querySelectorAll<HTMLElement>("[data-file-id]")) {
-      const rows = byFile.get(file.dataset.fileId!);
-      if (!rows) continue;
-      for (const element of file.querySelectorAll<HTMLElement>("[data-line]")) {
-        const line = rows.get(`new:${element.dataset.newLine}`) ?? rows.get(`old:${element.dataset.oldLine}`);
-        if (line) {
-          candidates.set(element, line);
-          observer.observe(element);
-        }
-      }
-    }
+    for (const element of list.querySelectorAll(selector)) observer.observe(element);
   };
   bind();
   const mutations = new MutationObserver(bind);
@@ -124,6 +121,7 @@ export function SearchableDiff() {
     state: { review, listRef, layout },
   } = useDiffReviewSurface();
   const [open, setOpen] = useState(false);
+  const [whitespace, setWhitespace] = useState(false);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(-1);
   const input = useRef<HTMLInputElement>(null);
@@ -131,8 +129,18 @@ export function SearchableDiff() {
   const needle = open ? fold(query) : "";
   const { lines, count } = useMemo(() => search(review.files, needle), [review.files, needle]);
   useLayoutEffect(() => {
-    if (listRef.current && lines.length) return highlightVisible(listRef.current, lines, needle);
-  }, [listRef, lines, needle]);
+    if (listRef.current && count)
+      return highlightVisible(
+        listRef.current,
+        "diff-find",
+        '[data-slot="diff-review-hunk"] [data-slot="code-line-content"]',
+        (text) => occurrences(text, needle),
+      );
+  }, [listRef, count, needle]);
+  useLayoutEffect(() => {
+    if (listRef.current && whitespace)
+      return highlightVisible(listRef.current, "diff-whitespace", '[data-slot="code-line-content"]', whitespaceSpans);
+  }, [listRef, whitespace]);
   const active = index < count ? index : -1;
   const hit = active < 0 ? undefined : lines.findLast((line) => line.first <= active);
   const close = () => {
@@ -208,6 +216,12 @@ export function SearchableDiff() {
             onClick={() => (open ? close() : setOpen(true))}
           />
         </div>
+        <IconButton
+          icon="eye"
+          label="Mark tabs and trailing whitespace"
+          pressed={whitespace}
+          onClick={() => setWhitespace((value) => !value)}
+        />
         <DiffReviewViewToggle />
         <DiffReviewViewOptions />
       </DiffReviewToolbar>

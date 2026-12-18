@@ -44,6 +44,10 @@
   background-color: var(--selection);
 }
 
+::highlight(diff-whitespace) {
+  background-color: color-mix(in srgb, var(--color-danger) 25%, transparent);
+}
+
 /* Find in thread, the gpui ADE's warning color at 25% and 60%. */
 ::highlight(find),
 ::highlight(diff-find) {

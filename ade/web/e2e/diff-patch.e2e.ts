@@ -113,3 +113,63 @@ test("find in diff visits occurrences in folded deleted files and unloaded large
     await app.quit();
   }
 });
+
+test("whitespace marks preserve the selected source and coexist with find", async ({ launch }) => {
+  const home = newHome();
+  const repo = join(home, "repo");
+  mkdirSync(repo);
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args], { cwd: repo });
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(repo, "query.sql"), "select 1;\n");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  const source = "\tselect  é,\t2; \t ";
+  writeFileSync(join(repo, "query.sql"), source + "\n");
+  seedIndex(home, [
+    { id: "spaces", title: "Whitespace", cwd: repo, updated: 1, command: [process.env.ADE_APP!, "--fake-agent"] },
+  ]);
+  const app = await launch(home);
+  try {
+    const diff = app.page.getByTestId("diff");
+    const toggle = diff.getByRole("button", { name: "Mark tabs and trailing whitespace" });
+    const marks = () =>
+      app.page.evaluate(() => Array.from(CSS.highlights.get("diff-whitespace") ?? [], (range) => range.toString()));
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await toggle.click();
+    await expect.poll(marks).toEqual(["\t", "\t", " \t "]);
+    const line = diff.locator('[data-new-line="1"] [data-slot="code-line-content"]').first();
+    // Intercept the copy event in the throwaway window so the Studio user's clipboard is preserved.
+    const copied = await line.evaluate((element) => {
+      const selection = window.getSelection()!;
+      selection.selectAllChildren(element);
+      let value = "";
+      document.addEventListener(
+        "copy",
+        (event) => {
+          value = selection.toString();
+          event.preventDefault();
+        },
+        { once: true },
+      );
+      document.execCommand("copy");
+      return value;
+    });
+    expect(copied).toBe(source);
+    await diff.getByRole("button", { name: "Find in diff", exact: true }).click();
+    const box = diff.getByRole("textbox", { name: "Find in diff" });
+    await box.fill("é,\t2");
+    await box.press("Enter");
+    await expect
+      .poll(() =>
+        app.page.evaluate(() => Array.from(CSS.highlights.get("diff-find-current") ?? [], (range) => range.toString())),
+      )
+      .toEqual(["é,\t2"]);
+    await expect.poll(marks).toEqual(["\t", "\t", " \t "]);
+    await box.press("Escape");
+    await toggle.click();
+    await expect.poll(marks).toEqual([]);
+  } finally {
+    await app.quit();
+  }
+});
