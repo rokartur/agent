@@ -161,6 +161,7 @@ impl App {
             Some(Panel::Memory(memory)) => memory.paste(text),
             Some(Panel::Login(login)) => login.paste(text),
             Some(Panel::Ask(ask)) => ask.paste(&line),
+            Some(Panel::Permission { note, .. }) => note.get_or_insert_with(|| Editor::document("")).insert(text),
             Some(
                 Panel::Models { query, index, .. }
                 | Panel::VoiceModels { query, index, .. }

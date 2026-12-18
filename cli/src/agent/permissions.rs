@@ -47,6 +47,8 @@ pub enum Decision {
     /// Allow now and for the rest of the session: the same command, the same files for edits, the same subagent input, any call of the same MCP or plugin tool.
     AllowAlways,
     Deny,
+    /// Deny this call but keep the turn going, with the user's word on what to do instead.
+    Redirect(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

@@ -261,7 +261,7 @@ fn a_permission_digit_inside_the_settle_time_is_ignored_and_esc_denies() {
     std::fs::remove_dir_all(&home).ok();
     let (reply, decision) = mpsc::channel();
     let request = crate::agent::permissions::Request { kind: crate::agent::permissions::Kind::Command, question: "", detail: "ls".into(), grant: "bash:ls".into() };
-    app.panel = Some(Panel::Permission { request, reply, index: 0, opened: Instant::now() });
+    app.panel = Some(Panel::Permission { request, reply, index: 0, opened: Instant::now(), note: None });
     app.key(KeyEvent::from(KeyCode::Char('1')));
     app.key(KeyEvent::from(KeyCode::Down));
     let Some(Panel::Permission { index, .. }) = &app.panel else { panic!("a digit inside the settle time answered the prompt") };
@@ -269,6 +269,34 @@ fn a_permission_digit_inside_the_settle_time_is_ignored_and_esc_denies() {
     app.key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none());
     assert!(matches!(decision.try_recv(), Ok(Decision::Deny)));
+}
+
+#[test]
+fn a_permission_answer_carries_a_note_and_option_four_says_what_to_do_instead() {
+    let home = std::env::temp_dir().join(format!("agent-tui-permission-note-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let ask = |app: &mut App, keys: &[KeyEvent], paste: &str| {
+        let (reply, decision) = mpsc::channel();
+        let request = crate::agent::permissions::Request { kind: crate::agent::permissions::Kind::Command, question: "", detail: "ls".into(), grant: "bash:ls".into() };
+        app.panel = Some(Panel::Permission { request, reply, index: 0, opened: Instant::now() - Duration::from_secs(1), note: None });
+        for (i, key) in keys.iter().enumerate() {
+            if i == keys.len() - 1 && !paste.is_empty() {
+                app.paste(paste);
+            }
+            app.key(*key);
+        }
+        decision.try_recv()
+    };
+    let enter = KeyEvent::from(KeyCode::Enter);
+    let redirected = ask(&mut app, &[KeyEvent::from(KeyCode::Char('4')), KeyEvent::from(KeyCode::Char('x')), enter], "");
+    assert!(matches!(redirected, Ok(Decision::Redirect(text)) if text == "x"));
+    let esc_closes_the_note = ask(&mut app, &[KeyEvent::from(KeyCode::Tab), KeyEvent::from(KeyCode::Esc)], "");
+    assert!(esc_closes_the_note.is_err() && matches!(app.panel, Some(Panel::Permission { note: None, .. })));
+    let allowed = ask(&mut app, &[KeyEvent::from(KeyCode::Tab), enter], "use --release\nand keep logs");
+    assert!(matches!(allowed, Ok(Decision::Allow)));
+    let steering = app.steering.lock().unwrap().clone();
+    assert_eq!(steering.last().map(|(text, _)| text.as_str()), Some("Note on the tool call I approved: use --release\nand keep logs"));
 }
 
 #[test]

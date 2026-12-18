@@ -260,7 +260,7 @@ impl Agent {
     }
 
     /// None when the call may run; otherwise the tool result that explains the refusal.
-    /// A user's "No" also stops the turn, like Esc.
+    /// A user's "No" also stops the turn, like Esc; a "No" that says what to do instead keeps it going.
     pub(super) fn check_permission(&mut self, call: Option<&str>, tool: &str, input: &Value, edited_files: &[PathBuf], emit: &mut dyn FnMut(Event)) -> Option<String> {
         // A script file is checked as the text it holds now, like an inline script: a path alone would show no code and cover every later content.
         let resolved;
@@ -332,6 +332,8 @@ impl Agent {
                 self.abort.store(true, Ordering::Relaxed);
                 Some("The user denied this tool call.".into())
             }
+            Decision::Redirect(text) if text.trim().is_empty() => Some("The user denied this tool call. Do something else instead.".into()),
+            Decision::Redirect(text) => Some(format!("The user denied this tool call and said what to do instead: {text}")),
         }
     }
 

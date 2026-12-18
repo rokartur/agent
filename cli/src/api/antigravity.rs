@@ -324,7 +324,7 @@ fn permission(params: &Value, granted: &mut HashSet<String>, on_delta: &mut dyn 
     };
     let wanted: &[&str] = match decision {
         Decision::Allow | Decision::AllowAlways => &["allow_once", "allow_always"],
-        Decision::Deny => &["reject_once", "reject_always"],
+        Decision::Deny | Decision::Redirect(_) => &["reject_once", "reject_always"],
     };
     let options = params["options"].as_array().into_iter().flatten();
     match options.into_iter().find(|o| wanted.contains(&o["kind"].as_str().unwrap_or_default())) {

@@ -9,11 +9,11 @@ fn plan_file_name_comes_from_the_first_heading() {
 #[test]
 fn a_narrow_permission_prompt_wraps_its_options_and_key_hints() {
     let request = Request { kind: Kind::Command, question: "Would you like to run the following command?", detail: "ls".into(), grant: "ls".into() };
-    let rows: Vec<String> = permission_lines(&request, 1, 40).iter().map(text).collect();
+    let rows: Vec<String> = permission_lines(&request, 1, None, 40).iter().map(text).collect();
     assert!(rows.iter().all(|row| width(row) <= 40), "{rows:#?}");
     let always = rows.iter().position(|row| row.starts_with("  → 2. Yes, and don't")).expect("the selected option");
     assert!(rows[always + 1].starts_with("       ") && rows[always + 1].contains("exact"), "{rows:#?}");
-    assert!(rows.contains(&"↑↓ move     enter choose     1-3 pick".to_string()) && rows.contains(&"esc deny".to_string()), "{rows:#?}");
+    assert!(rows.contains(&"↑↓ move     enter choose".to_string()) && rows.contains(&"tab add a note     1-4 pick     esc deny".to_string()), "{rows:#?}");
 }
 
 #[test]

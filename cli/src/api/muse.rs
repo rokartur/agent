@@ -195,7 +195,7 @@ impl Muse {
         let wanted: &[&str] = match decision {
             Decision::Allow => &["approved"],
             Decision::AllowAlways => &["approvedForSession", "approved"],
-            Decision::Deny => &["denied", "abort"],
+            Decision::Deny | Decision::Redirect(_) => &["denied", "abort"],
         };
         let choices = params["availableChoices"].as_array().cloned().unwrap_or_default();
         let Some(choice) = wanted.iter().find_map(|wanted| choices.iter().find(|choice| choice["decision"] == *wanted)) else { return Ok(()) };

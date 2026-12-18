@@ -758,7 +758,7 @@ pub(super) fn duration(d: Duration) -> String {
 }
 
 /// fx's "Permission needed" prompt.
-pub(super) fn permission_lines(request: &Request, selected: usize, width: usize) -> Vec<Line> {
+pub(super) fn permission_lines(request: &Request, selected: usize, note: Option<&Editor>, width: usize) -> Vec<Line> {
     let title = vec![span("  ", PLAIN), span("Permission needed · Choose one", PLAIN.bold())];
     let always = request.kind.always();
     let mut lines = vec![Vec::new(), spread(title, vec![span(request.kind.label(), MUTED)], width), Vec::new()];
@@ -770,12 +770,18 @@ pub(super) fn permission_lines(request: &Request, selected: usize, width: usize)
         lines.extend(wrap(&[span(format!("{lead}{line}"), BRIGHT.bold())], width, &vec![span("  ", PLAIN)]));
     }
     lines.push(Vec::new());
-    for (index, option) in ["Yes", always, "No"].iter().enumerate() {
+    for (index, option) in ["Yes", always, "No", "No, and tell the agent what to do instead"].iter().enumerate() {
         let (marker, style) = if index == selected { ("→ ", BRIGHT.bold()) } else { ("  ", PLAIN) };
         let lead = vec![span("  ", PLAIN), span(marker, OK), span(format!("{}. ", index + 1), style)];
         lines.extend(list::hang(lead, &vec![span(*option, style)], width));
+        if let Some(note) = note.filter(|_| index == selected) {
+            let label = if index == 3 { "What should the agent do instead?" } else { "Note for the agent:" };
+            lines.push(vec![span(format!("       {label}"), MUTED)]);
+            lines.extend(note.document_rows(width.saturating_sub(7), 6).into_iter().map(|row| [vec![span("       ", PLAIN)], row].concat()));
+        }
     }
-    lines.extend(list::hints("↑↓ move     enter choose     1-3 pick     esc deny", width));
+    let hints = if note.is_some() { "enter send     esc back" } else { "↑↓ move     enter choose     tab add a note     1-4 pick     esc deny" };
+    lines.extend(list::hints(hints, width));
     lines
 }
 

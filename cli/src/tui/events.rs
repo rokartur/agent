@@ -362,7 +362,7 @@ impl App {
             }
             Event::Permission { request, reply, .. } => {
                 self.notify("Permission", &format!("{} {}", request.question, request.detail));
-                self.open_agent_panel(Panel::Permission { request, reply, index: 0, opened: Instant::now() });
+                self.open_agent_panel(Panel::Permission { request, reply, index: 0, opened: Instant::now(), note: None });
             }
             Event::Ask { questions, reply } => {
                 self.notify("Waiting", &questions.first().map_or(String::new(), |question| question.question.clone()));

@@ -81,6 +81,8 @@ pub(super) enum Panel {
         reply: Sender<Decision>,
         index: usize,
         opened: Instant,
+        /// Tab's note on the selected answer, or what to do instead with "No, and tell the agent".
+        note: Option<Editor>,
     },
     Ask(ask::AskPanel),
     Todos {
@@ -217,7 +219,7 @@ impl App {
         let Some(panel) = &self.panel else { return };
         match panel {
             Panel::Memory(_) => self.memory_key(key),
-            Panel::Permission { .. } => self.permission_key(key.code),
+            Panel::Permission { .. } => self.permission_key(key),
             Panel::Plan { .. } => self.plan_key(key.code),
             Panel::PlanFresh { .. } => self.plan_fresh_key(key.code),
             Panel::Ask(_) => self.ask_key(key),
@@ -273,34 +275,61 @@ impl App {
         }
     }
 
-    fn permission_key(&mut self, code: KeyCode) {
-        let Some(Panel::Permission { index, opened, .. }) = self.panel.as_mut() else { return };
+    fn permission_key(&mut self, key: KeyEvent) {
+        let Some(Panel::Permission { index, opened, note, .. }) = self.panel.as_mut() else { return };
+        if let Some(input) = note {
+            match key.code {
+                KeyCode::Esc => *note = None,
+                KeyCode::Enter => {
+                    let (choice, text) = (*index, input.text());
+                    self.answer_permission(choice, text);
+                }
+                _ => _ = input.edit_key(key),
+            }
+            return;
+        }
+        if key.code == KeyCode::Char('4') {
+            *index = 3;
+        }
+        if matches!(key.code, KeyCode::Char('4') | KeyCode::Tab) || (key.code == KeyCode::Enter && *index == 3) {
+            *note = Some(Editor::document(""));
+            return;
+        }
         // An Enter or digit typed for the prompt just before the panel opened must not approve the call.
         let settling = opened.elapsed() < PERMISSION_SETTLE;
-        let choice = match code {
+        let choice = match key.code {
             KeyCode::Up => {
                 *index = index.saturating_sub(1);
                 return;
             }
             KeyCode::Down => {
-                *index = (*index + 1).min(2);
+                *index = (*index + 1).min(3);
                 return;
             }
-            KeyCode::Char('3') | KeyCode::Esc => 2,
+            KeyCode::Char('3' | 'n') | KeyCode::Esc => 2,
             _ if settling => return,
-            KeyCode::Char('1') => 0,
-            KeyCode::Char('2') => 1,
+            KeyCode::Char('1' | 'y') => 0,
+            KeyCode::Char('2' | 'a') => 1,
             KeyCode::Enter => *index,
             _ => return,
         };
+        self.answer_permission(choice, String::new());
+    }
+
+    /// A note on Yes reaches the model as steering after the call's result; a No with a note keeps the turn going.
+    fn answer_permission(&mut self, choice: usize, note: String) {
         let Some(Panel::Permission { request, reply, .. }) = self.panel.take() else { unreachable!() };
+        let note = note.trim().to_string();
         let decision = match choice {
             0 => Decision::Allow,
             1 => Decision::AllowAlways,
-            _ => Decision::Deny,
+            2 if note.is_empty() => Decision::Deny,
+            _ => Decision::Redirect(note.clone()),
         };
-        if matches!(decision, Decision::Deny) {
-            self.warn("permissions", format!("Denied {}", request.detail));
+        match decision {
+            Decision::Deny | Decision::Redirect(_) => self.warn("permissions", format!("Denied {}", request.detail)),
+            _ if !note.is_empty() => self.steering.lock().unwrap().push((format!("Note on the tool call I approved: {note}"), Vec::new())),
+            _ => {}
         }
         let _ = reply.send(decision);
     }
@@ -384,7 +413,7 @@ impl App {
             Panel::Profiles { index, naming, confirm } => self.profiles_panel(index, naming, confirm, width),
             Panel::Environments { place, index, naming, confirm } => self.environments_panel(place, index, naming, confirm, width),
             Panel::ProfileSkills { profile, query, index } => self.profile_skills_panel(profile, query, index, width),
-            Panel::Permission { request, index, .. } => permission_lines(request, *index, width),
+            Panel::Permission { request, index, note, .. } => permission_lines(request, *index, note.as_ref(), width),
             Panel::Ask(ask) => ask.render(width),
             Panel::Todos { index } => self.todos_panel(index, width),
             Panel::Plugins { index, confirm } => self.plugins_panel(index, confirm, width),

@@ -732,6 +732,26 @@ fn check_permission_asks_once_per_grant_and_a_closed_reply_denies() {
 }
 
 #[test]
+fn a_redirected_call_is_refused_with_the_users_words_and_the_turn_goes_on() {
+    let home = std::env::temp_dir().join(format!("agent-permission-redirect-{}", std::process::id()));
+    let cwd = home.join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    *agent.permission_mode.lock().unwrap() = Mode::Ask;
+    let refusal = agent.check_permission(None, "Bash", &json!({"command": "rm -rf build"}), &[], &mut |event| {
+        if let Event::Permission { reply, .. } = event {
+            reply.send(Decision::Redirect("use cargo clean".into())).unwrap();
+        }
+    });
+    let aborted = agent.abort.load(Ordering::Relaxed);
+    std::fs::remove_dir_all(&home).unwrap();
+    assert_eq!(refusal.as_deref(), Some("The user denied this tool call and said what to do instead: use cargo clean"));
+    assert!(!aborted);
+}
+
+#[test]
 fn a_workflow_script_file_is_approved_by_its_content() {
     let home = std::env::temp_dir().join(format!("agent-workflow-path-{}", std::process::id()));
     let cwd = home.join("project");
