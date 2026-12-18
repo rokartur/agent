@@ -210,7 +210,12 @@ export function ThreadView({ rows, live, onLink, onRewind, onQuote, onSideChat, 
                 className="absolute top-0 left-0 flex w-full justify-center"
                 style={{ transform: `translateY(${item.start}px)` }}
               >
-                <div className="group relative w-full max-w-[760px] px-6 pb-6">
+                <div
+                  className={cn(
+                    "group relative w-full max-w-[760px] px-6",
+                    row.kind === "text" || row.kind === "user" ? "pb-1" : "pb-6",
+                  )}
+                >
                   <RowView
                     row={row}
                     streaming={item.index === streamed}
@@ -371,8 +376,8 @@ function RowActions({
   return (
     <div
       className={cn(
-        "absolute bottom-0 flex opacity-0 group-hover:opacity-100 focus-within:opacity-100",
-        side === "end" ? "right-6" : "left-6",
+        "flex opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+        side === "end" ? "justify-end" : "justify-start",
       )}
     >
       <IconButton label="Copy" icon="copy" onClick={() => void navigator.clipboard.writeText(text)} />
