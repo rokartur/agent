@@ -544,9 +544,10 @@ fn a_usagefleet_pool_gets_plain_messages_at_its_own_server_and_reports_stacked_w
                 head.push_str(&header.to_lowercase());
                 header.clear();
             }
+            let started = Instant::now();
             let mut body = vec![0; length];
             std::io::Read::read_exact(&mut reader, &mut body).unwrap();
-            let _ = seen.send((head, String::from_utf8(body).unwrap()));
+            let _ = seen.send((head, String::from_utf8(body).unwrap(), started.elapsed()));
             let headers = "anthropic-ratelimit-unified-7d-utilization: 0.4\r\nx-usagefleet-pool-accounts: 2\r\n";
             write!(stream, "HTTP/1.1 200 X\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n{PONG}", PONG.len()).unwrap();
         }
@@ -559,12 +560,15 @@ fn a_usagefleet_pool_gets_plain_messages_at_its_own_server_and_reports_stacked_w
     client.reload(vec![Account { provider: accounts::POOL.into(), name: "fleet".into(), secret: Secret::Pool { url, token: "uf_1".into() } }]);
     *client.catalog.write().unwrap() = vec![Model { provider: accounts::POOL.into(), id: "usagefleet/claude/claude".into(), ..Model::default() }].into();
 
-    let mut request = turn(&[user("ls")]);
+    let history = "x".repeat(300 * 1024);
+    let mut request = turn(&[user(&history)]);
     request["model"] = json!("usagefleet/claude/claude");
     client.send_in_thread(&request, &mut MessageThread::default(), &AtomicBool::new(false), true, &mut |_| {}).unwrap();
     std::fs::remove_dir_all(&home).ok();
 
-    let (head, body) = requests.recv().unwrap();
+    let (head, body, elapsed) = requests.recv().unwrap();
+    assert!(body.contains(&history));
+    assert!(elapsed >= Duration::from_millis(850), "large upload arrived in {elapsed:?}");
     assert!(head.starts_with("post /api/v1/pool/v1/messages "), "{head}");
     assert!(head.contains("x-api-key: uf_1\r\n") && head.contains(&format!("x-session-id: {}\r\n", client.cache_key)) && !head.contains("content-encoding"), "{head}");
     let body: Value = serde_json::from_str(&body).unwrap();
