@@ -1,0 +1,13 @@
+diff --git a/components/ui/diff-review.tsx b/components/ui/diff-review.tsx
+index 5d7dc49245286bffdbbe819b30d942a15c0fc736..4404108b0d405ba8b47cf1d30bcdbcfade1d8e66 100644
+--- a/components/ui/diff-review.tsx
++++ b/components/ui/diff-review.tsx
+@@ -2699 +2699,3 @@ function FileView({
+-  const highlight = useFileHighlight(file, near);
++  const [loaded, setLoaded] = useState(false);
++  const large = file.added + file.removed > largeDiffLines && !loaded;
++  const highlight = useFileHighlight(file, near && !large);
+@@ -2702 +2703,0 @@ function FileView({
+-  const [loaded, setLoaded] = useState(false);
+@@ -2723 +2723,0 @@ function FileView({
+-  const large = file.added + file.removed > largeDiffLines && !loaded;

@@ -64,6 +64,7 @@ export type Changes = {
 	branch: string,
 	/**  The ref the branch started from, empty when ADE did not make the branch. */
 	start_from: string,
+	refs: string[],
 };
 
 export type Choice = Choice_Serialize | Choice_Deserialize;

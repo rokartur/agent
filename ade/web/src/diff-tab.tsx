@@ -6,18 +6,23 @@ import {
   DiffReviewToolbar,
   DiffReviewViewOptions,
   DiffReviewViewToggle,
-  parsePatch,
   type DiffComment,
 } from "@rokartur/ui/diff-review";
+import { Icon } from "./icon";
 import { Button } from "@rokartur/ui/button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { reviewPrompt, sendPrompt, sessionChanges, type SessionInfo } from "./ipc";
+import { parseGitPatch } from "./git-patch";
 import { onRecords } from "./live";
 
 /** The diff tab: session `session`'s changes since its start commit, every file, read only. */
 export function DiffTab({ session }: { session: SessionInfo }) {
-  const changes = useQuery({ queryKey: ["changes", session.id], queryFn: () => sessionChanges(session.id) });
+  const [against, setAgainst] = useState<string | null>(null);
+  const changes = useQuery({
+    queryKey: ["changes", session.id, against],
+    queryFn: () => sessionChanges(session.id, against),
+  });
   const client = useQueryClient();
   // An agent writes files during its turn; the diff reads them again when the turn ends.
   useEffect(
@@ -28,8 +33,11 @@ export function DiffTab({ session }: { session: SessionInfo }) {
       }),
     [session.id, client],
   );
-  const files = useMemo(() => parsePatch(changes.data?.patch ?? ""), [changes.data?.patch]);
-  const [comments, setComments] = useState<DiffComment[]>([]);
+  const files = useMemo(() => parseGitPatch(changes.data?.patch ?? ""), [changes.data?.patch]);
+  const [byBase, setByBase] = useState<Record<string, DiffComment[]>>({});
+  const baseKey = against ?? "";
+  const comments = Object.hasOwn(byBase, baseKey) ? byBase[baseKey] : [];
+  const setComments = (next: DiffComment[]) => setByBase((old) => ({ ...old, [baseKey]: next }));
   const [sendError, setSendError] = useState<string | null>(null);
   const send = async () => {
     const prompt = await reviewPrompt(
@@ -48,19 +56,46 @@ export function DiffTab({ session }: { session: SessionInfo }) {
       (error: unknown) => setSendError(String(error)),
     );
   };
-  if (changes.isError) return <p className="p-4 text-sm text-danger">{String(changes.error)}</p>;
-  if (changes.data === null) return <p className="p-4 text-sm text-secondary">Not in a git repository.</p>;
+  if (changes.isError)
+    return (
+      <div role="alert" className="p-4 text-sm text-danger">
+        {String(changes.error)}
+        {against && <Button onClick={() => setAgainst(null)}>Compare with start commit</Button>}
+      </div>
+    );
+  if (changes.data === null)
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm">
+        <Icon name="git-branch" className="mb-1 size-6 text-muted" />
+        <p className="font-medium">No repository</p>
+        <p className="max-w-52 text-xs leading-5 text-secondary">Open a Git project to review changes here.</p>
+      </div>
+    );
   if (!changes.data) return null;
   const { branch, start_from, truncated, omitted } = changes.data;
   return (
     <div className="flex h-full flex-col">
-      <p className="flex-none px-3 py-1 text-xs text-secondary">
-        {branch ? branch : <span className="rounded bg-surface-muted px-1">detached HEAD</span>}
-        {start_from && ` from ${start_from}`}
+      <div className="flex flex-none items-center gap-1 px-3 py-1 text-xs text-secondary">
+        <select
+          aria-label="Diff base"
+          value={against ?? ""}
+          onChange={(event) => setAgainst(event.target.value || null)}
+        >
+          <option value="">Start commit</option>
+          {changes.data.refs.map((reference) => (
+            <option key={reference}>{reference}</option>
+          ))}
+        </select>
+        <span aria-hidden="true">→</span>
+        <span>
+          {branch ? branch : <span className="rounded bg-surface-muted px-1">detached HEAD</span>}
+          {start_from && ` from ${start_from}`}
+        </span>
         {truncated && " · cut at 3 MiB"}
         {omitted > 0 && ` · ${omitted} untracked files not shown`}
-      </p>
+      </div>
       <DiffReviewRoot
+        key={baseKey}
         files={files}
         readOnly
         comments={comments}

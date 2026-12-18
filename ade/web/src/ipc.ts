@@ -177,7 +177,8 @@ export function openTerminal(
 }
 
 /** Session `id`'s worktree changes against the commit it started from; null outside a git repository. */
-export const sessionChanges = (id: string) => invoke<Changes | null>("session_changes", { id });
+export const sessionChanges = (id: string, against: string | null = null) =>
+  invoke<Changes | null>("session_changes", { id, against });
 
 /** Session `id`'s files with the git status of each changed one. */
 export const sessionListing = (id: string) => invoke<FileListing>("session_listing", { id });
