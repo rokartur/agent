@@ -116,6 +116,7 @@ impl Setting {
 
 const SETTINGS_TABS: [&str; 5] = ["Status", "Config", "Usage", "Stats", "Profiles"];
 pub(super) const CONFIG_TAB: usize = 1;
+pub(super) const USAGE_TAB: usize = 2;
 const PROFILES_TAB: usize = 4;
 pub(super) const CONFIG_ROWS: &[Setting] = {
     use Setting::*;
@@ -185,12 +186,12 @@ pub(super) const MAX_SESSIONS: [Option<usize>; 5] = [None, Some(2), Some(4), Som
 
 impl App {
     pub(super) fn open_settings_tab(&mut self, tab: usize) {
-        if matches!(tab, 2 | 3)
+        if matches!(tab, USAGE_TAB | 3)
             && let Some(Panel::SettingsInfo(info)) = &mut self.panel
-            && matches!(info.tab, 2 | 3)
+            && matches!(info.tab, USAGE_TAB | 3)
         {
             *info = settings_info::Info { tab, totals: info.totals.take(), ..Default::default() };
-            if tab == 2 {
+            if tab == USAGE_TAB {
                 self.refresh_usage_in_background();
             }
             return;
@@ -201,7 +202,7 @@ impl App {
             _ => Panel::SettingsInfo(settings_info::Info { tab, ..Default::default() }),
         });
         match tab {
-            2 => {
+            USAGE_TAB => {
                 self.refresh_usage_in_background();
                 self.read_usage_totals_in_background();
             }

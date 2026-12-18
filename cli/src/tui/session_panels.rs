@@ -371,39 +371,6 @@ impl App {
         }
     }
 
-    pub(super) fn usage_key(&mut self, code: KeyCode) {
-        let Some(Panel::Usage { tab, .. }) = self.panel.as_mut() else { return };
-        if !matches!(code, KeyCode::Tab | KeyCode::BackTab) {
-            return;
-        }
-        let tabs = USAGE_TABS.len();
-        *tab = if code == KeyCode::Tab { (*tab + 1) % tabs } else { (*tab + tabs - 1) % tabs };
-    }
-
-    pub(super) fn usage_panel(&self, tab: &usize, totals: &Option<usage::Totals>, width: usize) -> Vec<Line> {
-        if *tab == 0 {
-            let accounts: Vec<AccountView> = self.client.accounts().into_iter().filter(|a| a.oauth && crate::api::accounts::reports_usage(&a.provider)).collect();
-            return limits_panel(&accounts, width, crate::process::now_ms());
-        }
-        let rows = match totals {
-            None => Vec::new(),
-            Some(usage::Totals { days, .. }) if *tab == 1 => return overview_panel(days, width, crate::process::now_ms()),
-            Some(usage::Totals { days, .. }) if *tab == 2 => return daily_panel(days, width, crate::process::now_ms()),
-            Some(report) => usage_rows(&report.scopes[tab - 3], &self.client.catalog()),
-        };
-        let view = list::List {
-            title: "Usage".to_string(),
-            tabs: &USAGE_TABS,
-            tab: *tab,
-            search: None,
-            rows: &rows,
-            selected: rows.len().saturating_sub(1),
-            empty: if totals.is_some() { "No usage recorded yet." } else { "Reading the session logs…" },
-            hint: "tab scope     $ billed by OpenRouter, else at list prices; subscriptions do not bill     esc close",
-        };
-        view.render(width, PANEL_ROWS)
-    }
-
     pub(super) fn accounts_key(&mut self, key: KeyEvent) {
         let Some(Panel::Accounts { logout, query, index }) = self.panel.as_mut() else { return };
         let code = key.code;
@@ -488,21 +455,8 @@ impl App {
     }
 }
 
-pub(super) const USAGE_TABS: [&str; 7] = ["Limits", "Overview", "Daily", "Session", "24 hours", "7 days", "All"];
-
-/// Claude Code's /usage: per window a bold title, a 50-cell bar with "N% used", and the local reset time.
-pub(super) fn limits_panel(accounts: &[AccountView], width: usize, now_ms: u64) -> Vec<Line> {
-    let mut lines = vec![Vec::new(), list::header("Usage", &USAGE_TABS, 0)];
-    lines.extend(limits_body(accounts, width, now_ms));
-    lines.extend([Vec::new(), vec![span("tab scope     esc close", MUTED)]]);
-    lines.iter().map(|line| truncate(line, width)).collect()
-}
-
 pub(super) fn limits_body(accounts: &[AccountView], width: usize, now_ms: u64) -> Vec<Line> {
     let mut lines = Vec::new();
-    if accounts.is_empty() {
-        lines.extend([Vec::new(), vec![span("/usage is only available for subscription plans.", DIM)]]);
-    }
     // Claude Code caps the panel at 80 columns and draws the bar 50 wide from 62 up.
     let max_width = width.saturating_sub(2).min(80);
     for account in accounts {
@@ -537,26 +491,6 @@ pub(super) fn limits_body(accounts: &[AccountView], width: usize, now_ms: u64) -
     lines
 }
 
-/// Codex's analytics overview: lifetime and peak tokens, streaks, then a year of tokens per day.
-pub(super) fn overview_panel(days: &usage::Days, width: usize, now_ms: u64) -> Vec<Line> {
-    let mut lines = vec![Vec::new(), list::header("Usage", &USAGE_TABS, 1), Vec::new()];
-    lines.extend(overview_body(days, width, now_ms));
-    lines.extend([Vec::new(), vec![span("tab scope     esc close", MUTED)]]);
-    lines.iter().map(|line| truncate(line, width)).collect()
-}
-
-pub(super) fn overview_body(days: &usage::Days, width: usize, now_ms: u64) -> Vec<Line> {
-    let mut lines = Vec::new();
-    if days.is_empty() {
-        lines.push(vec![span("No usage recorded yet.", DIM)]);
-    } else {
-        lines.extend(overview_stats(days, width, now_ms));
-        lines.extend([vec![span("Token activity", BRIGHT.bold())], vec![span("Last 12 months", MUTED)], Vec::new()]);
-        lines.extend(heatmap(days, width, now_ms));
-    }
-    lines
-}
-
 pub(super) fn streaks(days: &usage::Days, now_ms: u64) -> (usize, usize) {
     // Ten years of days bounds the longest streak without date arithmetic on YYYYMMDD keys.
     let history = last_days(days, 3650, now_ms);
@@ -571,29 +505,6 @@ pub(super) fn streaks(days: &usage::Days, now_ms: u64) -> (usize, usize) {
     let current = history.iter().rev().skip(today_empty as usize).take_while(|(_, tokens)| *tokens > 0).count();
     (current, longest)
 }
-fn overview_stats(days: &usage::Days, width: usize, now_ms: u64) -> Vec<Line> {
-    let (current, longest) = streaks(days, now_ms);
-    let stats = [
-        (usage::tokens(days.values().sum()), "Lifetime tokens"),
-        (usage::tokens(days.values().copied().max().unwrap_or(0)), "Peak tokens"),
-        (format!("{current} days"), "Current streak"),
-        (format!("{longest} days"), "Longest streak"),
-    ];
-    let per_row = match width {
-        54.. => 4,
-        36.. => 2,
-        _ => 1,
-    };
-    let cell = width / per_row;
-    let mut lines = Vec::new();
-    for row in stats.chunks(per_row) {
-        lines.push(row.iter().map(|(value, _)| span(format!("{value:^cell$}"), BRIGHT.bold())).collect());
-        lines.push(row.iter().map(|(_, label)| span(format!("{label:^cell$}"), MUTED)).collect());
-        lines.push(Vec::new());
-    }
-    lines
-}
-
 pub(super) const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// Tokens of the last `count` local days, oldest first, each with that day's noon in unix seconds.
@@ -612,18 +523,9 @@ pub(super) fn last_days(days: &usage::Days, count: u64, now_ms: u64) -> Vec<(u64
 }
 
 /// Codex's token activity grid: up to 52 weeks of tokens per day, Sunday rows on top, shaded by the share of the busiest day.
-pub(super) fn heatmap(days: &usage::Days, width: usize, now_ms: u64) -> Vec<Line> {
-    activity(days, width, now_ms, false)
-}
 pub(super) fn activity_grid(days: &usage::Days, width: usize, now_ms: u64) -> Vec<Line> {
-    activity(days, width, now_ms, true)
-}
-fn activity(days: &usage::Days, width: usize, now_ms: u64, compact: bool) -> Vec<Line> {
-    // Codex blends its accent into a dark background at 14% (empty), 22%, 42%, 68% and 100%.
-    const SHADES: [Style; 5] = [Style::rgb(0x242424), Style::rgb(0x383225), Style::rgb(0x6b6047), Style::rgb(0xad9b72), Style::rgb(0xffe4a8)];
-    let shades = if compact { [DIM, Style::rgb(0x542a20), Style::rgb(0x884331), Style::rgb(0xb55b40), Style::rgb(0xed805c)] } else { SHADES };
-    let stride = if compact { 1 } else { 2 };
-    let weeks = width.saturating_sub(4).div_ceil(stride).clamp(1, 52);
+    let shades = [DIM, Style::rgb(0x542a20), Style::rgb(0x884331), Style::rgb(0xb55b40), Style::rgb(0xed805c)];
+    let weeks = width.saturating_sub(4).clamp(1, 52);
     let today = crate::process::local_time(now_ms / 1000).tm_wday as usize;
     let cells = last_days(days, ((weeks - 1) * 7 + today + 1) as u64, now_ms);
     let max = cells.iter().map(|(_, tokens)| *tokens).max().unwrap_or(0);
@@ -634,27 +536,24 @@ fn activity(days: &usage::Days, width: usize, now_ms: u64, compact: bool) -> Vec
         t if t * 4 > max => 2,
         _ => 1,
     };
-    let mut labels = vec![' '; (weeks - 1) * stride + 1];
+    let mut labels = vec![' '; weeks];
     let mut taken_until = 0;
     for week in 0..weeks {
         let sunday = crate::process::local_time(cells[week * 7].0);
         let month = MONTHS[sunday.tm_mon as usize];
-        let offset = week * stride;
+        let offset = week;
         if sunday.tm_mday <= 7 && offset >= taken_until && offset + month.len() <= labels.len() {
             labels.splice(offset..offset + month.len(), month.chars());
             taken_until = offset + month.len() + 1;
         }
     }
     let mut lines = vec![vec![span("    ", PLAIN), span(labels.into_iter().collect::<String>(), MUTED)]];
-    let names = if compact { ["    ", "Mon ", "    ", "Wed ", "    ", "Fri ", "    "] } else { [" Su ", " Mo ", " Tu ", " We ", " Th ", " Fr ", " Sa "] };
+    let names = ["    ", "Mon ", "    ", "Wed ", "    ", "Fri ", "    "];
     for (weekday, name) in names.into_iter().enumerate() {
         let mut line = vec![span(name, MUTED)];
         for week in 0..weeks {
-            if !compact && week > 0 {
-                line.push(span(" ", PLAIN));
-            }
             line.push(match cells.get(week * 7 + weekday) {
-                Some((_, tokens)) => span(if compact { if *tokens == 0 { "·" } else { "█" } } else { "■" }, shades[level(*tokens)]),
+                Some((_, tokens)) => span(if *tokens == 0 { "·" } else { "█" }, shades[level(*tokens)]),
                 None => span(" ", PLAIN),
             });
         }
@@ -662,59 +561,11 @@ fn activity(days: &usage::Days, width: usize, now_ms: u64, compact: bool) -> Vec
     }
     let mut legend = vec![span("   Less", MUTED)];
     for shade in shades {
-        legend.extend([span(" ", PLAIN), span(if compact { "█" } else { "■" }, shade)]);
+        legend.extend([span(" ", PLAIN), span("█", shade)]);
     }
     legend.push(span(" More", MUTED));
     lines.extend([Vec::new(), legend]);
     lines
-}
-
-/// Codex's usage chart: one bar of tokens per day of the last week, its amount above it, the date below.
-pub(super) fn daily_panel(days: &usage::Days, width: usize, now_ms: u64) -> Vec<Line> {
-    const ROWS: usize = 10;
-    const EIGHTHS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-    let week = last_days(days, 7, now_ms);
-    let date = |noon: u64| {
-        let tm = crate::process::local_time(noon);
-        (format!("{} {}", MONTHS[tm.tm_mon as usize], tm.tm_mday), tm.tm_year + 1900)
-    };
-    let (first, _) = date(week[0].0);
-    let (last, year) = date(week[6].0);
-    let mut lines = vec![Vec::new(), list::header("Usage", &USAGE_TABS, 2), Vec::new()];
-    lines.extend([vec![span(format!("{first}-{last}, {year}"), BRIGHT.bold())], vec![span("Total tokens", MUTED)], Vec::new()]);
-    let peak = week.iter().map(|(_, tokens)| *tokens).max().unwrap_or(0).max(1);
-    let axis = [usage::tokens(peak), usage::tokens(peak / 2)];
-    let axis_width = axis[0].len().max(axis[1].len()) + 2;
-    let column = (width.saturating_sub(axis_width) / 7).max(1);
-    let bar_width = (column * 3 / 5).max(1);
-    let eighths: Vec<usize> = week.iter().map(|(_, tokens)| (*tokens as usize * ROWS * 8).div_ceil(peak as usize)).collect();
-    // Row ROWS is the label row above a full-height bar; row 0 sits on the baseline.
-    for row in (0..=ROWS).rev() {
-        let tick = match row {
-            r if r == ROWS - 1 => &axis[0],
-            r if r == ROWS / 2 - 1 => &axis[1],
-            _ => "",
-        };
-        let mut line = vec![span(format!("{tick:>w$}  ", w = axis_width - 2), MUTED)];
-        for (day, height) in eighths.iter().enumerate() {
-            let filled = height.saturating_sub(row * 8).min(8);
-            if filled > 0 {
-                let bar = EIGHTHS[filled].to_string().repeat(bar_width);
-                line.push(span(format!("{bar:^column$}"), Style::fg(6)));
-            } else if row == height.div_ceil(8) {
-                let amount = usage::tokens(week[day].1);
-                line.push(span(format!("{amount:^column$}"), DIM));
-            } else {
-                line.push(span(" ".repeat(column), PLAIN));
-            }
-        }
-        lines.push(line);
-    }
-    lines.push(vec![span(format!("{:>w$}  ", "0", w = axis_width - 2), MUTED), span("─".repeat(column * 7), DIM)]);
-    let mut dates = vec![span(" ".repeat(axis_width), PLAIN)];
-    dates.extend(week.iter().map(|(noon, _)| span(format!("{:^column$}", date(*noon).0), MUTED)));
-    lines.extend([Vec::new(), dates, Vec::new(), vec![span("tab scope     esc close", MUTED)]]);
-    lines.iter().map(|line| truncate(line, width)).collect()
 }
 
 /// Full blocks, one eighth-block for the remainder, then blanks on the empty color: Claude Code's dark theme rate-limit bar.
@@ -761,30 +612,6 @@ fn time_zone() -> Option<String> {
     }
     let link = std::fs::read_link("/etc/localtime").ok()?;
     Some(link.to_str()?.split_once("zoneinfo/")?.1.to_string())
-}
-
-/// A column header row, one row per model, and a total row.
-pub(super) fn usage_rows(totals: &[ModelTotal], catalog: &[Model]) -> Vec<list::Row> {
-    if totals.is_empty() {
-        return Vec::new();
-    }
-    let row = |left: &str, cells: [String; 6], style| list::Row {
-        left: left.to_string(),
-        right: vec![span(format!("{:>8}  {:>8}  {:>8}  {:>10}  {:>11}  {:>9}", cells[0], cells[1], cells[2], cells[3], cells[4], cells[5]), style)],
-    };
-    let counts = |requests: usize, u: &Usage, cost: Option<f64>| {
-        [requests.to_string(), tokens(u.input), tokens(u.output), tokens(u.cache_read), tokens(u.cache_write), cost.map(usage::dollars).unwrap_or_default()]
-    };
-    let mut rows = vec![row("Model", ["Requests", "Input", "Output", "Cache read", "Cache write", "Cost"].map(String::from), MUTED)];
-    let (mut requests, mut sum) = (0, Usage::default());
-    for total in totals {
-        let used = total.usage();
-        rows.push(row(&total.model, counts(total.requests.len(), &used, usage::model_cost(total, catalog)), PLAIN));
-        requests += total.requests.len();
-        sum.add(used);
-    }
-    rows.push(row("Total", counts(requests, &sum, usage::total_cost(totals, catalog)), BRIGHT));
-    rows
 }
 
 /// The `/account` table: subscriptions, then API keys, each under a heading row, with columns shared by both groups.

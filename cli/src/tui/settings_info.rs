@@ -41,7 +41,7 @@ impl App {
                 info.period = (info.period + 1) % 3;
                 info.scroll = 0;
             }
-            KeyCode::Char(c @ ('d' | 'w')) if tab == 2 => {
+            KeyCode::Char(c @ ('d' | 'w')) if tab == USAGE_TAB => {
                 info.period = usize::from(c == 'w');
                 info.scroll = 0;
             }
@@ -67,7 +67,7 @@ impl App {
         let mut hint = "←/→ switch · esc close";
         match info.tab {
             0 => body = self.status_rows(),
-            2 => {
+            USAGE_TAB => {
                 let accounts: Vec<_> = self.client.accounts().into_iter().filter(|a| a.oauth && crate::api::accounts::reports_usage(&a.provider)).collect();
                 if !accounts.is_empty() {
                     body.extend(limits_body(&accounts, room, now).into_iter().skip(1));

@@ -130,7 +130,7 @@ impl App {
             }
             Msg::UsageFetched | Msg::McpChanged => {}
             Msg::UsageTotals(read) => {
-                if let Some(Panel::Usage { totals, .. } | Panel::SettingsInfo(settings_info::Info { totals, .. })) = self.panel.as_mut() {
+                if let Some(Panel::SettingsInfo(settings_info::Info { totals, .. })) = self.panel.as_mut() {
                     *totals = Some(*read);
                 }
             }
