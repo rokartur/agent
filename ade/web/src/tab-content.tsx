@@ -1,7 +1,7 @@
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Composer, type ComposerHandle } from "./composer";
 import { DiffTab } from "./diff-tab";
 import { FilesTab, type OpenFile } from "./files-tab";
@@ -19,9 +19,10 @@ import {
   showThread,
   warmSession,
   type SessionInfo,
+  type SessionRecord,
   type Tab,
 } from "./ipc";
-import { onRecords } from "./live";
+import { onRecords, recordsReady } from "./live";
 import { foldLive, openRequest, storedThread, type LiveThread } from "./thread";
 import { TerminalView } from "./terminal-view";
 import { ThreadView } from "./thread-view";
@@ -99,7 +100,13 @@ function SessionThread({
     void copyThread(id, setup.turns, setup.quote, false, consent).catch((error) => setCreationError(String(error)));
     setSetup(null);
   };
-  const records = useQuery({ queryKey: ["records", id], queryFn: () => sessionRecords(id) });
+  const records = useQuery({
+    queryKey: ["records", id],
+    queryFn: async () => {
+      await recordsReady();
+      return sessionRecords(id);
+    },
+  });
   const client = useQueryClient();
   const folder = useQuery({
     queryKey: ["folder-missing", id, cwd],
@@ -150,11 +157,25 @@ function SessionThread({
     }),
     [records.data],
   );
-  // The live state folds onto the stored records it was made from; a refetch starts it over from the new ones.
-  const [live, setLive] = useState({ from: stored, live: stored });
-  const current = live.from === stored ? live.live : stored;
-  const storedRef = useRef(stored);
-  storedRef.current = stored;
+  const [current, setCurrent] = useState(stored);
+  const applied = useRef(records.data);
+  const duringRead = useRef<SessionRecord[]>([]);
+  useLayoutEffect(() => {
+    applied.current = records.data;
+    const tail = duringRead.current;
+    duringRead.current = [];
+    setCurrent(foldLive(stored, tail));
+  }, [records.data, stored]);
+  useLayoutEffect(() => {
+    const key = ["records", id];
+    return onRecords(id, (batch) => {
+      // A disk snapshot can arrive after newer events. Keep only the batches that overlap a
+      // read or arrive between its cache update and React committing that snapshot.
+      if (client.getQueryState(key)?.fetchStatus === "fetching" || client.getQueryData(key) !== applied.current)
+        duringRead.current.push(...batch);
+      setCurrent((previous) => foldLive(previous, batch));
+    });
+  }, [id, client]);
   useEffect(() => {
     void showThread(id, true).then(() =>
       Promise.all([
@@ -162,14 +183,7 @@ function SessionThread({
         client.invalidateQueries({ queryKey: ["activity"] }),
       ]),
     );
-    const stop = onRecords(id, (batch) => {
-      setLive((old) => {
-        const from = storedRef.current;
-        return { from, live: foldLive(old.from === from ? old.live : from, batch) };
-      });
-    });
     return () => {
-      stop();
       void showThread(id, false);
     };
   }, [id, client]);
