@@ -53,6 +53,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("raw", MidTurn::Runs, "Toggle raw mode (disable mouse capture for native terminal selection)"),
     ("vim", MidTurn::Runs, "Toggle Vim editing mode for the composer"),
     ("statusline", MidTurn::Runs, "[toggle <item> | command <cmd> | reset]: Configure status corner items or custom status line command"),
+    ("hooks", MidTurn::Runs, "List configured lifecycle hooks (PreToolUse, PostToolUse, UserPromptSubmit, Stop, ...) and before_tool rules"),
     ("keybindings", MidTurn::Runs, "Open ~/.agents/keybindings.json in your editor and reload on save"),
     ("terminal-setup", MidTurn::Runs, "[apply]: Check or install Shift+Enter newline and Option-as-Meta setup for this terminal"),
     ("compact", MidTurn::Waits, "[note]: Summarize older messages"),
@@ -424,6 +425,24 @@ impl App {
                 self.update_settings(|s| s.editor_mode = next.into());
                 self.editor.set_vim_mode(editor::VimMode::Insert);
                 self.system("vim", if enable { "Vim mode on (Esc enters NORMAL, i/a/o returns to INSERT)." } else { "Vim mode off." });
+            }
+            "hooks" => {
+                let trusted = crate::agent::prompt::is_trusted(&self.settings.trusted_projects, &self.cwd);
+                let cfg = crate::agent::hooks::HookConfig::load(&self.home, &self.cwd, trusted, &self.settings.hooks);
+                let mut lines = Vec::new();
+                for entry in &cfg.entries {
+                    let matcher = if entry.matcher.is_empty() { "*" } else { &entry.matcher };
+                    let skipped = if entry.skipped_untrusted { " [skipped: untrusted project]" } else { "" };
+                    lines.push(format!("- {} [{}] ({}){skipped}: {}", entry.event, matcher, entry.source, entry.command));
+                }
+                for bt in &self.settings.before_tool {
+                    lines.push(format!("- before_tool [{}]: {}", bt.matches, bt.command));
+                }
+                if lines.is_empty() {
+                    self.system("hooks", "No lifecycle hooks configured in settings.json or .claude/settings.json.");
+                } else {
+                    self.system("hooks", lines.join("\n"));
+                }
             }
             "statusline" => {
                 let trimmed = args.trim();

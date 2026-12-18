@@ -165,6 +165,8 @@ pub struct Settings {
     pub on_start: Vec<String>,
     /// Commands that run before a matching tool call; one that fails refuses the call.
     pub before_tool: Vec<ToolHook>,
+    /// Lifecycle hooks compatible with Claude Code (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, etc.).
+    pub hooks: Value,
     /// Language name to the server that checks a file after each edit; an empty command turns the language off.
     pub lsp: BTreeMap<String, LspServer>,
     /// OpenAI- or Anthropic-compatible endpoints; a preset name (`ollama`) fills in `base_url` and `api_key_env`.
@@ -698,6 +700,7 @@ fn from_json(own: &Value) -> Settings {
             .flatten()
             .map(|hook| ToolHook { matches: hook["match"].as_str().unwrap_or_default().into(), command: hook["command"].as_str().unwrap_or_default().into() })
             .collect(),
+        hooks: if own["hooks"].is_object() { own["hooks"].clone() } else { json!({}) },
         lsp: lsp_servers(&own["lsp"]),
         custom_providers: custom_providers(&own["custom_providers"]),
     }
@@ -858,6 +861,7 @@ fn to_json(settings: &Settings) -> Value {
         "group_tools": settings.group_tools,
         "on_start": settings.on_start,
         "before_tool": settings.before_tool.iter().map(|hook| json!({"match": hook.matches, "command": hook.command})).collect::<Vec<_>>(),
+        "hooks": settings.hooks,
         "custom_providers": settings.custom_providers.iter().map(|p| json!({
             "name": p.name,
             "base_url": p.base_url,

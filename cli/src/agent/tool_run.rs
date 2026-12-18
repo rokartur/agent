@@ -189,10 +189,26 @@ impl Agent {
                     .unwrap_or_else(|| self.run_file_tool(id, name, input));
             }
         };
-        match result {
+        let (mut output, is_error) = match result {
             Ok(text) => (text, false),
             Err(text) => (text, true),
+        };
+        let hooks = self.hook_config();
+        if hooks.has_active("PostToolUse") {
+            let payload = json!({
+                "session_id": self.session.id,
+                "transcript_path": self.session.display_path(),
+                "tool_name": name,
+                "tool_input": input,
+                "tool_response": { "output": output, "is_error": is_error },
+            });
+            let outcome = hooks.run("PostToolUse", Some(name), &payload, &self.cwd);
+            if !outcome.additional_context.is_empty() {
+                output.push_str("\n\n");
+                output.push_str(&outcome.additional_context.join("\n"));
+            }
         }
+        (output, is_error)
     }
 
     /// Why the turn's state keeps a call from running: the user stopped the turn, or plan mode blocks the call.
@@ -216,6 +232,22 @@ impl Agent {
             }
             if let Some(reason) = guard::bash(command, &self.cwd).or_else(|| conflicts::commit_blocked(command, &self.cwd)) {
                 return Some(reason);
+            }
+        }
+        let hooks = self.hook_config();
+        if hooks.has_active("PreToolUse") {
+            let payload = json!({
+                "session_id": self.session.id,
+                "transcript_path": self.session.display_path(),
+                "tool_name": name,
+                "tool_input": input,
+            });
+            let outcome = hooks.run("PreToolUse", Some(name), &payload, &self.cwd);
+            if let Some(reason) = outcome.blocked {
+                return Some(reason);
+            }
+            if outcome.allow {
+                return None;
             }
         }
         self.check_permission(Some(id), name, input, targets, emit)
