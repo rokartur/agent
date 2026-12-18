@@ -133,11 +133,16 @@ pub(super) fn parse_stream(reader: &mut dyn BufRead, abort: &AtomicBool, on_delt
                     && !partial.is_empty()
                 {
                     block["input"] = parse_tool_input(block["id"].as_str().unwrap_or_default(), partial, &mut bad_tool_inputs);
-                    if block["type"] == "server_tool_use"
-                        && block["name"] == "web_search"
-                        && let Some(query) = block["input"]["query"].as_str().filter(|q| !q.is_empty())
-                    {
-                        on_delta(Delta::Notice(&format!("web_search: {query}")));
+                    if block["type"] == "server_tool_use" {
+                        match block["name"].as_str() {
+                            Some("web_search") if let Some(query) = block["input"]["query"].as_str().filter(|q| !q.is_empty()) => {
+                                on_delta(Delta::Notice(&format!("web_search: {query}")));
+                            }
+                            Some("web_fetch") if let Some(url) = block["input"]["url"].as_str().filter(|u| !u.is_empty()) => {
+                                on_delta(Delta::Notice(&format!("web_fetch: {url}")));
+                            }
+                            _ => {}
+                        }
                     }
                 }
             }

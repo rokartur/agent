@@ -200,7 +200,7 @@ pub fn request_for(tool: &str, input: &Value, files: &[PathBuf]) -> Option<Reque
             let command = input["command"].as_str().unwrap_or("<missing command>").to_string();
             Some(Request { kind: Kind::Command, question: "Would you like to run the following command?", grant: format!("bash:{command}"), detail: command })
         }
-        "Write" | "ReplaceLines" | "Edit" | "InsertLines" | "ImageGenerate" => {
+        "Write" | "ReplaceLines" | "Edit" | "NotebookEdit" | "InsertLines" | "ImageGenerate" => {
             // One per line: a file named `a, b` must not share a grant with the files `a` and `b`.
             let files = files.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join("\n");
             // Unresolved anchors get a grant for this exact call, so one "don't ask again" cannot cover every later bad anchor.
@@ -458,7 +458,8 @@ pub fn parse_rule(rule: &str) -> Option<(&str, Option<&str>)> {
 }
 
 /// The tools `subjects` has an arm for: a pattern on any other tool has nothing to match.
-pub const SUBJECT_TOOLS: [&str; 12] = ["Bash", "PowerShell", "Cmd", "Write", "ReplaceLines", "Edit", "InsertLines", "ImageGenerate", "Read", "Grep", "WebFetch", "Video"];
+pub const SUBJECT_TOOLS: [&str; 15] =
+    ["Bash", "PowerShell", "Cmd", "Write", "ReplaceLines", "Edit", "NotebookEdit", "InsertLines", "ImageGenerate", "Read", "Grep", "Glob", "LSP", "WebFetch", "Video"];
 
 /// A rule that does not parse is an error: a deny rule that matched nothing would fail open.
 pub fn check_rules(rules: &Rules) -> Result<(), String> {
@@ -515,7 +516,7 @@ pub fn subjects(tool: &str, input: &Value, files: &[PathBuf], cwd: &Path) -> Vec
     let strings = |values: &[&Value]| values.iter().filter_map(|value| value.as_str()).map(String::from).collect::<Vec<_>>();
     match tool {
         "Bash" | "PowerShell" | "Cmd" => strings(&[&input["command"]]),
-        "Write" | "ReplaceLines" | "Edit" | "InsertLines" | "ImageGenerate" => files.iter().cloned().map(real).collect(),
+        "Write" | "ReplaceLines" | "Edit" | "NotebookEdit" | "InsertLines" | "ImageGenerate" => files.iter().cloned().map(real).collect(),
         "Read" => {
             let ranges = input["paths"].as_array().into_iter().flatten().map(|entry| if entry.is_object() { &entry["file_path"] } else { entry });
             let paths: Vec<&Value> = ranges.chain([&input["file_path"]]).collect();
@@ -528,6 +529,8 @@ pub fn subjects(tool: &str, input: &Value, files: &[PathBuf], cwd: &Path) -> Vec
             let files = listed.lines().map(|file| format!("{root}/{}", file.replace(std::path::MAIN_SEPARATOR, "/")));
             std::iter::once(root.clone()).chain(files).collect()
         }
+        "Glob" => vec![real(crate::tools::hashline::resolve(cwd, input["path"].as_str().unwrap_or(".")))],
+        "LSP" => strings(&[&input["filePath"]]).iter().map(|path| real(crate::tools::hashline::resolve(cwd, path))).collect(),
         "WebFetch" => strings(&input["urls"].as_array().into_iter().flatten().chain([&input["url"]]).collect::<Vec<_>>()),
         "Video" => strings(&[&input["source"]]),
         // `key:value` per top-level parameter with a string, number or bool value.
@@ -926,7 +929,7 @@ mod tests {
             assert!(error.starts_with(&format!("permissions.deny: \"{bad}\" has a pattern")), "{error}");
         }
         assert_eq!(check_rules(&rules(&["Agent", "mcp__github__*"], &["*(src/**)"], &["Ed*(.env*)", "WebFetch(https://x/*)"])), Ok(()));
-        let input = json!({"command": "x", "file_path": "x", "path": "x", "url": "x", "source": "x"});
+        let input = json!({"command": "x", "file_path": "x", "filePath": "x", "path": "x", "url": "x", "source": "x"});
         for tool in SUBJECT_TOOLS {
             assert!(!subjects(tool, &input, &[PathBuf::from("x")], Path::new("/w")).is_empty(), "{tool}");
         }
