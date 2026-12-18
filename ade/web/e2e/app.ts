@@ -7,7 +7,8 @@ import { chromium, expect, test as base, type Page } from "@playwright/test";
 // ADE_E2E_PORT moves every port, so two worktrees' suites can run side by side on one machine.
 const PORT = Number(process.env.ADE_E2E_PORT ?? 9333);
 // Past the worker's app on PORT and the bench's on PORT + 1.
-let nextPort = PORT + 2;
+// Playwright replaces a worker after a failure. Its old CEF helpers may still hold their profiles.
+let nextPort = PORT + 2 + 64 * Number(process.env.TEST_WORKER_INDEX ?? 0);
 // Every fake agent session streams this many chunks.
 export const FAKE_CHUNKS = 200;
 
@@ -66,6 +67,15 @@ async function launch(home: string, port: number, env: Record<string, string> = 
     const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
     const page = browser.contexts()[0]!.pages()[0]!;
     await page.locator("#root > *").first().waitFor();
+    const positions = process.env.ADE_TEST_POSITIONS;
+    if (positions) {
+      await expect
+        .poll(() => readFileSync(positions, "utf8").includes(` pid ${child.pid} `), {
+          message: "app window inside the selected test display",
+          timeout: 15_000,
+        })
+        .toBe(true);
+    }
     return { browser, page };
   };
   const { browser, page } = await started().catch((error: unknown) => {
