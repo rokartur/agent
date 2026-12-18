@@ -8,9 +8,9 @@ Track the native window tests from [the migration baseline](https://github.com/r
 
 ## ade/src/main.rs
 
-- [ ] `the_title_menu_renames_the_session_and_the_toggles_hide_the_side_panes`
+- [x] [`the_title_menu_renames_the_session_and_the_toggles_hide_the_side_panes`](https://github.com/rokartur/agent/blob/4633005536736407bee2c2321004c50a8816f194/ade/web/e2e/thread.e2e.ts#L585)
 - [ ] `a_session_switched_from_the_sidebar_gets_unread_when_its_turn_ends_elsewhere`
-- [ ] `a_fork_from_a_reply_holds_the_events_up_to_it_and_none_after_in_its_own_worktree`
+- [x] [`a_fork_from_a_reply_holds_the_events_up_to_it_and_none_after_in_its_own_worktree`](https://github.com/rokartur/agent/blob/4633005536736407bee2c2321004c50a8816f194/ade/web/e2e/thread.e2e.ts#L144)
 - [ ] `mod_shift_s_opens_a_side_chat_copy_in_the_right_panel_that_reports_to_none`
 - [ ] `a_btw_prompt_goes_to_a_side_chat_and_not_to_the_thread`
 - [ ] `a_subagent_card_opens_its_timeline_in_the_overview_tab`
@@ -29,7 +29,7 @@ Track the native window tests from [the migration baseline](https://github.com/r
 - [ ] `a_server_started_in_the_worktree_shows_in_the_status_bar_and_as_a_card_in_the_browser`
 - [ ] `a_design_mode_pick_lands_in_the_draft_with_its_selector_and_computed_styles`
 - [ ] `the_keep_awake_segment_shows_a_running_turn_and_a_click_lets_the_mac_sleep`
-- [ ] `the_composer_of_an_empty_session_sits_in_the_middle_until_the_first_prompt`
+- [x] [`the_composer_of_an_empty_session_sits_in_the_middle_until_the_first_prompt`](https://github.com/rokartur/agent/blob/4633005536736407bee2c2321004c50a8816f194/ade/web/e2e/thread.e2e.ts#L97)
 - [ ] `no_project_opens_a_menu_of_projects_and_a_pick_starts_a_session_there`
 - [ ] `polish_switches_the_sidebar_and_composer_strings`
 - [ ] `triage_starts_a_session_whose_prompt_names_the_log_file`
@@ -232,15 +232,15 @@ Track the native window tests from [the migration baseline](https://github.com/r
 
 - [ ] `an_html_render_shows_as_a_frame_row_opened_when_drawn_and_a_thread_without_one_has_none`
 - [ ] `read_aloud_shows_a_stoppable_chip_until_the_reading_ends`
-- [ ] `expanding_a_row_keeps_its_trigger_at_the_same_y`
-- [ ] `rewind_to_here_draws_the_thread_without_the_rewound_turns_and_drafts_the_prompt`
+- [x] [`expanding_a_row_keeps_its_trigger_at_the_same_y`](https://github.com/rokartur/agent/blob/4633005536736407bee2c2321004c50a8816f194/ade/web/e2e/thread.e2e.ts#L423)
+- [x] [`rewind_to_here_draws_the_thread_without_the_rewound_turns_and_drafts_the_prompt`](https://github.com/rokartur/agent/blob/4633005536736407bee2c2321004c50a8816f194/ade/web/e2e/thread.e2e.ts#L528)
 - [ ] `a_recorded_subagent_shows_as_one_card_whose_timeline_holds_its_calls`
 - [ ] `a_late_input_and_the_agents_own_mode_change_reach_the_call_and_the_picker`
 - [ ] `resuming_a_tui_session_in_chat_shows_the_conversation_the_agent_replays`
-- [ ] `a_drag_along_the_minimap_scrolls_through_the_thread`
-- [ ] `an_html_render_scrolled_above_the_view_stays_in_a_closable_mini_player`
+- [x] [`a_drag_along_the_minimap_scrolls_through_the_thread`](https://github.com/rokartur/agent/blob/4633005536736407bee2c2321004c50a8816f194/ade/web/e2e/thread.e2e.ts#L562)
+- [x] [`an_html_render_scrolled_above_the_view_stays_in_a_closable_mini_player`](https://github.com/rokartur/agent/blob/4633005536736407bee2c2321004c50a8816f194/ade/web/e2e/thread.e2e.ts#L55)
 - [ ] `with_reduced_motion_the_working_indicator_draws_no_frames`
-- [ ] `a_thread_marks_where_the_events_since_the_last_visit_start`
+- [x] [`a_thread_marks_where_the_events_since_the_last_visit_start`](https://github.com/rokartur/agent/blob/4633005536736407bee2c2321004c50a8816f194/ade/web/e2e/thread.e2e.ts#L623)
 - [ ] `find_steps_to_the_matching_row_and_hidden_tool_calls_leave_the_list`
 - [ ] `find_steps_through_each_match_inside_a_row`
 - [ ] `the_agents_skills_and_session_links_draw_as_prompt_chips`
