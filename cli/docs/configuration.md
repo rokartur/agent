@@ -45,7 +45,7 @@ The selection applies to subsequent requests and persists across sessions. A mem
 
 ## Memory mode
 
-Use `/memory on` or switch on **Memory mode** in the Config tab of `/settings`. The global `memory_mode` setting defaults to false. Use `/memory` to check it and `/memory off` to disable it. Turning it off keeps saved notes.
+Auto-memory is on by default. Open `/memory` to toggle it, edit user or project instructions, or browse the selected memory folders. Press Enter to open a row, Ctrl+S to save a file, and Esc to go back. You can also use `/memory on`, `/memory off`, or **Memory mode** in `/settings`. Turning it off keeps saved notes.
 
 Before each model request, the agent loads the first 200 lines or 25 KiB of each selected `MEMORY.md` index, whichever limit comes first. This includes the first request in a new or resumed session. The agent opens linked topic files as needed and updates notes in the selected directories.
 

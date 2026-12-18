@@ -51,7 +51,7 @@ fn read_index(path: &Path) -> Option<String> {
     (!notes.trim().is_empty()).then_some(notes)
 }
 
-pub(super) struct Directories {
+pub(crate) struct Directories {
     global: PathBuf,
     project: PathBuf,
     claude: PathBuf,
@@ -70,7 +70,7 @@ impl Directories {
         Self { global: config_dir(".agents").join("memory"), project: project.join(".agents/memory"), claude: config_dir(".claude").join("projects").join(claude_key).join("memory") }
     }
 
-    fn active(&self, source: ContextSource) -> impl Iterator<Item = (&'static str, &Path)> {
+    pub(crate) fn active(&self, source: ContextSource) -> impl Iterator<Item = (&'static str, &Path)> {
         [("Global", self.global.as_path(), source.agents()), ("Project", self.project.as_path(), source.agents()), ("Claude Code project", self.claude.as_path(), source.claude())]
             .into_iter()
             .filter(|(_, _, enabled)| *enabled)
@@ -130,6 +130,7 @@ mod tests {
         std::fs::create_dir(project.join(".git")).unwrap();
         let mut settings = crate::settings::load(&home).unwrap();
         settings.permission_mode = Mode::Ask;
+        settings.memory_mode = false;
         let session = Session::start(&home.join("sessions"), false, &cwd, "m").unwrap();
         let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
         let global = home.join(".agents/memory/MEMORY.md");
@@ -194,8 +195,7 @@ mod tests {
         std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
         std::fs::write(home.join(".agents/cache/models.json"), crate::api::models::to_cache(&[model])).unwrap();
         assert!(client.load_cached_catalog("claude-x"));
-        let mut settings = crate::settings::load(&home).unwrap();
-        settings.memory_mode = true;
+        let settings = crate::settings::load(&home).unwrap();
         let session = Session::start(&home.join("sessions"), true, &project, "m").unwrap();
         let id = session.id.clone();
         let mut agent = Agent::new(client, &settings, home.clone(), project, session, home.join("sessions"), None);

@@ -10,6 +10,7 @@ const SHELL_PROMPT: Style = Style::rgb(0xff5fb4).bold();
 #[derive(Default)]
 pub struct Editor {
     lines: Vec<String>,
+    document: bool,
     row: usize,
     col: usize,
     history: Vec<String>,
@@ -57,6 +58,11 @@ impl Editor {
     /// An empty editor whose Up arrow starts from `history`, oldest first.
     pub fn with_history(history: Vec<String>) -> Editor {
         Editor { history, ..Editor::new() }
+    }
+
+    /// Open a document at its first line with an empty undo history.
+    pub fn document(text: &str) -> Editor {
+        Editor { lines: text.split('\n').map(String::from).collect(), document: true, ..Default::default() }
     }
 
     pub fn from_text(text: &str) -> Editor {
@@ -211,7 +217,7 @@ impl Editor {
         let before = &self.lines[self.row][..self.byte_at(self.col)];
         let tag = before.strip_suffix(']').and_then(|rest| rest.rfind('[')).map(|at| &before[at..]);
         match tag {
-            Some(tag) if is_tag(tag) => tag.chars().count(),
+            Some(tag) if !self.document && is_tag(tag) => tag.chars().count(),
             _ => before.graphemes(true).next_back().map_or(1, |grapheme| grapheme.chars().count()),
         }
     }
@@ -225,7 +231,7 @@ impl Editor {
     fn tag_ahead(&self) -> Option<usize> {
         let after = &self.lines[self.row][self.byte_at(self.col)..];
         let end = after.find(']')?;
-        is_tag(after).then(|| after[..=end].chars().count())
+        (!self.document && is_tag(after)).then(|| after[..=end].chars().count())
     }
 
     /// Moves up a screen row, or to the previous history entry from the first row.
@@ -382,7 +388,13 @@ impl Editor {
 
     /// Rows for `width` columns behind a "❯ " prompt, plus the cursor as (x, row index).
     pub(super) fn prefix(&self) -> &'static str {
-        if self.lines[0].starts_with('!') { crate::process::Shell::active().prompt() } else { "❯ " }
+        if self.document {
+            ""
+        } else if self.lines[0].starts_with('!') {
+            crate::process::Shell::active().prompt()
+        } else {
+            "❯ "
+        }
     }
 
     pub fn render(&self, width: usize) -> (Vec<Line>, (usize, usize)) {
@@ -417,9 +429,20 @@ impl Editor {
         (lines, (cursor.x, cursor.row))
     }
 
+    /// The visible rows of a document, including the terminal cursor marker.
+    pub fn document_rows(&self, width: usize, height: usize) -> Vec<Line> {
+        let (mut rows, spots) = self.wrap(width);
+        let cursor = self.cursor_spot(&spots);
+        let first = spots.iter().find(|spot| spot.row == cursor.row).unwrap();
+        let line = &mut rows[cursor.row].1;
+        let byte = line.char_indices().nth(cursor.col - first.col).map_or(line.len(), |(byte, _)| byte);
+        line.insert(byte, CURSOR);
+        rows.into_iter().skip((cursor.row + 1).saturating_sub(height)).take(height).map(|(_, text)| vec![span(text, PLAIN)]).collect()
+    }
+
     /// Wraps the text to `width` and returns the rows plus the screen spot of every cursor position.
     fn wrap(&self, width: usize) -> (Vec<(usize, String)>, Vec<Spot>) {
-        let shell = self.lines[0].starts_with('!');
+        let shell = !self.document && self.lines[0].starts_with('!');
         let prefix = self.prefix().width();
         let room = width.saturating_sub(prefix).max(1);
         let mut rows = Vec::new();

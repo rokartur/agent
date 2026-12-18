@@ -158,6 +158,7 @@ impl App {
     pub(super) fn paste(&mut self, text: &str) {
         let line = text.replace(['\r', '\n'], " ");
         match self.panel.as_mut() {
+            Some(Panel::Memory(memory)) => memory.paste(text),
             Some(Panel::Login(login)) => login.paste(text),
             Some(Panel::Ask(ask)) => ask.paste(&line),
             Some(

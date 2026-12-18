@@ -17,6 +17,7 @@ mod input;
 mod list;
 mod login;
 mod markdown;
+mod memory;
 mod notify;
 mod palette;
 mod panels;

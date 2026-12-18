@@ -42,7 +42,7 @@ agent acp                          # Agent Client Protocol for Zed and other edi
 
 Open [`/settings`](cli/docs/configuration.md#settings-panel) to search settings, check usage or switch profiles. Use ← and → to switch tabs and ↑ and ↓ to select a row. Use [`/effort`](cli/docs/configuration.md#reasoning-effort) to adjust reasoning or toggle Ultracode for the session.
 
-Use `/memory on` to let the agent read and update persistent notes across sessions. The agent automatically loads the available `MEMORY.md` indexes from the selected sources before answering. It stores user preferences in `~/.agents/memory/`, project notes in `.agents/memory/` at the repository root, and can share notes with [Claude Code’s default project memory](https://code.claude.com/docs/en/memory#storage-location). Choose `.agents`, `.claude`, or `both` under **Skills, instructions & memory source** in `/settings`. Use `/memory` to check the setting or `/memory off` to disable it.
+Memory is on by default. The agent can read and update persistent notes across sessions. The agent automatically loads the available `MEMORY.md` indexes from the selected sources before answering. It stores user preferences in `~/.agents/memory/`, project notes in `.agents/memory/` at the repository root, and can share notes with [Claude Code’s default project memory](https://code.claude.com/docs/en/memory#storage-location). Choose `.agents`, `.claude`, or `both` under **Skills, instructions & memory source** in `/settings`. Open `/memory` to toggle auto-memory, edit instructions, or browse saved notes.
 
 With a ChatGPT login, `/model` lists the models available to your account, including GPT-6.3 Astra and GPT-6.2 Sol/Astra.
 

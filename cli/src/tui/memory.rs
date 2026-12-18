@@ -1,0 +1,236 @@
+use super::*;
+use crate::agent::{memory::Directories, prompt};
+use crate::settings::ContextSource;
+use std::{fs, io};
+
+enum Target {
+    Toggle,
+    File(PathBuf),
+    Folder(PathBuf),
+}
+
+struct Page {
+    title: String,
+    entries: Vec<(String, Target)>,
+    index: usize,
+}
+
+impl Page {
+    fn root(home: &Path, project: &Path, source: ContextSource) -> Self {
+        let mut entries = vec![("Auto-memory".into(), Target::Toggle)];
+        for (label, dir, global) in [("User instructions", home.join(".agents"), true), ("Project instructions", project.to_owned(), false)] {
+            if source.agents() {
+                let path = prompt::CONTEXT_FILES.iter().map(|name| dir.join(name)).find(|path| path.is_file()).unwrap_or_else(|| dir.join("AGENTS.md"));
+                entries.push((label.into(), Target::File(path)));
+            }
+            if source.claude() {
+                if global {
+                    entries.push((label.into(), Target::File(home.join(".claude/CLAUDE.md"))));
+                } else {
+                    let root = project.join("CLAUDE.md");
+                    let nested = project.join(".claude/CLAUDE.md");
+                    if root.is_file() || !nested.is_file() {
+                        entries.push((label.into(), Target::File(root)));
+                    }
+                    if nested.is_file() {
+                        entries.push((label.into(), Target::File(nested)));
+                    }
+                }
+            }
+        }
+        let dirs = Directories::new(home, project);
+        let mut seen = HashSet::new();
+        for (scope, path) in dirs.active(source) {
+            if seen.insert(path) {
+                entries.push((format!("{scope} memory folder"), Target::Folder(path.to_owned())));
+            }
+        }
+        Self { title: "Memory".into(), entries, index: 0 }
+    }
+
+    fn folder(path: &Path, memory_root: bool) -> io::Result<Self> {
+        let mut entries = Vec::new();
+        match fs::read_dir(path) {
+            Ok(dir) => {
+                for entry in dir {
+                    let entry = entry?;
+                    let kind = entry.file_type()?;
+                    let path = entry.path();
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if kind.is_dir() {
+                        entries.push((format!("{name}/"), Target::Folder(path)));
+                    } else if kind.is_file() && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("md")) {
+                        entries.push((name, Target::File(path)));
+                    }
+                }
+            }
+            Err(e) if memory_root && e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        if memory_root && !entries.iter().any(|(name, _)| name == "MEMORY.md") && !path.join("MEMORY.md").exists() {
+            entries.push(("MEMORY.md".into(), Target::File(path.join("MEMORY.md"))));
+        }
+        entries.sort_by(|(a, _), (b, _)| (a != "MEMORY.md", a).cmp(&(b != "MEMORY.md", b)));
+        Ok(Self { title: path.display().to_string(), entries, index: 0 })
+    }
+}
+
+struct Document {
+    path: PathBuf,
+    original: Option<String>,
+    crlf: bool,
+    input: Editor,
+}
+
+impl Document {
+    fn read(path: &Path) -> io::Result<Option<String>> {
+        match fs::metadata(path) {
+            Ok(meta) if meta.is_file() => fs::read_to_string(path).map(Some),
+            Ok(_) => Err(io::Error::other("Expected a text file")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn open(path: &Path) -> io::Result<Self> {
+        let original = Self::read(path)?;
+        let text = original.as_deref().unwrap_or_default();
+        let crlf = text.contains("\r\n") && text.split_inclusive('\n').all(|line| !line.ends_with('\n') || line.ends_with("\r\n"));
+        let input = if crlf { Editor::document(&text.replace("\r\n", "\n")) } else { Editor::document(text) };
+        Ok(Self { path: path.into(), original, crlf, input })
+    }
+
+    fn save(&self) -> Result<(), String> {
+        if Self::read(&self.path).map_err(|e| e.to_string())? != self.original {
+            return Err("File changed on disk. Reopen it before saving.".into());
+        }
+        let mut content = self.input.text();
+        if self.crlf {
+            content = content.replace('\n', "\r\n");
+        }
+        if self.original.as_deref() == Some(&content) {
+            return Ok(());
+        }
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        crate::tools::hashline::replace_file(&self.path, content.as_bytes())
+    }
+
+    fn render(&self, width: usize, height: usize) -> Vec<Line> {
+        let mut lines = vec![vec![span(self.path.display().to_string(), BRIGHT.bold())]];
+        lines.extend(self.input.document_rows(width, height.saturating_sub(6).clamp(1, PANEL_ROWS)));
+        lines.extend(list::hints("ctrl+s save     esc cancel", width));
+        lines
+    }
+}
+
+pub(super) struct MemoryPanel {
+    pages: Vec<Page>,
+    document: Option<Document>,
+    error: Option<String>,
+}
+
+impl MemoryPanel {
+    pub(super) fn paste(&mut self, text: &str) {
+        if let Some(doc) = &mut self.document {
+            doc.input.insert(text);
+        }
+    }
+
+    pub(super) fn render(&self, enabled: bool, home: &Path, project: &Path, width: usize, height: usize) -> Vec<Line> {
+        let mut lines = match &self.document {
+            Some(doc) => doc.render(width, height),
+            None => self.menu(enabled, home, project, width),
+        };
+        if let Some(error) = &self.error {
+            lines.extend(wrap(&[span(error, BRIGHT)], width, &Vec::new()));
+        }
+        lines
+    }
+
+    fn menu(&self, enabled: bool, home: &Path, project: &Path, width: usize) -> Vec<Line> {
+        let page = self.pages.last().unwrap();
+        let rows: Vec<_> = page
+            .entries
+            .iter()
+            .map(|(label, target)| {
+                let right = match target {
+                    Target::Toggle => vec![span(if enabled { "on" } else { "off" }, BRIGHT)],
+                    Target::File(path) | Target::Folder(path) if self.pages.len() == 1 => {
+                        let path = if let Ok(local) = path.strip_prefix(project) {
+                            Path::new(".").join(local)
+                        } else if let Ok(local) = path.strip_prefix(home) {
+                            Path::new("~").join(local)
+                        } else {
+                            path.clone()
+                        };
+                        vec![span(path.display().to_string(), MUTED)]
+                    }
+                    _ => Vec::new(),
+                };
+                list::Row { left: label.clone(), right }
+            })
+            .collect();
+        list::List { title: page.title.clone(), tabs: &[], tab: 0, search: None, rows: &rows, selected: page.index, empty: "No Markdown files", hint: "↑↓ navigate     enter select     esc back" }
+            .render(width, PANEL_ROWS)
+    }
+}
+
+impl App {
+    pub(super) fn open_memory(&mut self) {
+        let page = Page::root(&self.home, &prompt::project_root(&self.cwd), self.settings.context_source);
+        self.panel = Some(Panel::Memory(Box::new(MemoryPanel { pages: vec![page], document: None, error: None })));
+    }
+
+    pub(super) fn memory_key(&mut self, key: KeyEvent) {
+        let Some(Panel::Memory(panel)) = &mut self.panel else { return };
+        panel.error = None;
+        if let Some(doc) = &mut panel.document {
+            match key.code {
+                KeyCode::Esc => panel.document = None,
+                KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => match doc.save() {
+                    Ok(()) => {
+                        panel.document = None;
+                        let _ = self.commands.send(Command::Apply(Box::new(self.settings.clone())));
+                    }
+                    Err(e) => panel.error = Some(e),
+                },
+                KeyCode::Up => doc.input.up(self.layout.width),
+                KeyCode::Down => doc.input.down(self.layout.width),
+                KeyCode::Enter => doc.input.newline(),
+                _ => {
+                    doc.input.edit_key(key);
+                }
+            }
+            return;
+        }
+        let root = panel.pages.len() == 1;
+        let page = panel.pages.last_mut().unwrap();
+        match key.code {
+            KeyCode::Esc if root => self.panel = None,
+            KeyCode::Esc => {
+                panel.pages.pop();
+            }
+            KeyCode::Up => page.index = page.index.saturating_sub(1),
+            KeyCode::Down => page.index = (page.index + 1).min(page.entries.len().saturating_sub(1)),
+            KeyCode::Enter | KeyCode::Char(' ') => match page.entries.get(page.index).map(|(_, target)| target) {
+                Some(Target::Toggle) => self.update_settings(|s| s.memory_mode = !s.memory_mode),
+                Some(Target::File(path)) if key.code == KeyCode::Enter => match Document::open(path) {
+                    Ok(doc) => panel.document = Some(doc),
+                    Err(e) => {
+                        panel.error = Some(format!("Cannot open {}: {e}", path.display()));
+                    }
+                },
+                Some(Target::Folder(path)) if key.code == KeyCode::Enter => match Page::folder(path, root) {
+                    Ok(page) => panel.pages.push(page),
+                    Err(e) => {
+                        panel.error = Some(format!("Cannot open {}: {e}", path.display()));
+                    }
+                },
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}

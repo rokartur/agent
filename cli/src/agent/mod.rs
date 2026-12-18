@@ -26,7 +26,7 @@ pub mod workflow;
 mod agent_tools;
 mod code;
 mod compaction;
-mod memory;
+pub(crate) mod memory;
 mod rewind;
 mod session;
 mod tool_run;

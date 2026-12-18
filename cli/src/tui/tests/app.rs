@@ -134,8 +134,14 @@ fn ctrl_o_shows_all_thinking_only_when_the_setting_allows() {
 fn memory_command_persists_the_setting() {
     let home = std::env::temp_dir().join(format!("agent-tui-memory-mode-{}", std::process::id()));
     let mut app = test_app(&home);
-    assert!(!app.settings.memory_mode);
-    for (command, enabled) in [("/memory on", true), ("/memory", true), ("/memory off", false)] {
+    assert!(app.settings.memory_mode);
+    app.submit("/memory".into(), false);
+    assert!(matches!(app.panel, Some(Panel::Memory(_))));
+    app.key(KeyCode::Enter.into());
+    assert!(!crate::settings::load(&home).unwrap().memory_mode);
+    app.key(KeyCode::Esc.into());
+    assert!(app.panel.is_none());
+    for (command, enabled) in [("/memory on", true), ("/memory off", false)] {
         app.submit(command.into(), false);
         assert_eq!(app.settings.memory_mode, enabled);
         assert_eq!(crate::settings::load(&home).unwrap().memory_mode, enabled);
@@ -911,5 +917,53 @@ fn login_and_nested_editors_own_the_cursor_and_leave_the_draft_intact() {
     let (rows, cursor) = app.frame(80, 24);
     assert!(text(&rows[cursor.unwrap().1 as usize]).contains("unfinished draft"));
     assert_eq!(app.editor.text(), "unfinished draft");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn memory_panel_edits_selected_instructions_and_opens_the_project_memory_index() {
+    use crate::settings::ContextSource;
+    let home = std::env::temp_dir().join(format!("agent-memory-panel-files-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let project = app.cwd.clone();
+    std::fs::create_dir(project.join(".git")).unwrap();
+    let claude = project.join(".claude");
+    std::fs::create_dir_all(&claude).unwrap();
+    let instructions = claude.join("CLAUDE.md");
+    std::fs::write(&instructions, "!Existing instructions\r\n").unwrap();
+    app.settings.context_source = ContextSource::Claude;
+    app.submit("/memory".into(), false);
+    let screen = |app: &mut App| app.frame(120, 25).0.iter().map(text).collect::<Vec<_>>().join("\n").replace('\\', "/");
+    let menu = screen(&mut app);
+    assert!(menu.contains(".claude/CLAUDE.md") && menu.contains("Claude Code project memory folder"));
+    assert!(!menu.contains("AGENTS.md"));
+    for key in [KeyCode::Down, KeyCode::Down, KeyCode::Enter] {
+        app.key(key.into());
+    }
+    assert!(screen(&mut app).contains("!Existing instructions"));
+    app.paste("New instructions\n");
+    let save = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    app.key(save);
+    assert_eq!(std::fs::read_to_string(instructions).unwrap(), "New instructions\r\n!Existing instructions\r\n");
+    app.key(KeyCode::Esc.into());
+    app.settings.context_source = ContextSource::Agents;
+    app.open_memory();
+    let menu = screen(&mut app);
+    assert!(menu.contains("AGENTS.md") && menu.contains("Project memory folder"));
+    assert!(!menu.contains("CLAUDE.md"));
+    for key in [KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Enter] {
+        app.key(key.into());
+    }
+    app.paste("remember this");
+    let file = project.join(".agents/memory/MEMORY.md");
+    assert!(!file.exists());
+    app.key(save);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "remember this");
+    app.key(KeyCode::Enter.into());
+    app.paste("outdated ");
+    std::fs::write(&file, "newer note").unwrap();
+    app.key(save);
+    assert!(screen(&mut app).contains("File changed on disk"));
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "newer note");
     std::fs::remove_dir_all(home).unwrap();
 }

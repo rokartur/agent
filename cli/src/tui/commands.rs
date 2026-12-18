@@ -27,7 +27,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("permissions", MidTurn::Runs, "<mode>: ask, accept edits, auto or full access"),
     ("thinking", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
     ("effort", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
-    ("memory", MidTurn::Runs, "Show or change memory mode: /memory [on|off]"),
+    ("memory", MidTurn::Runs, "Manage auto-memory, instructions and saved notes"),
     ("code-mode", MidTurn::Runs, "Turn Code mode on or off: the model writes one script for many tool calls"),
     ("fast", MidTurn::Runs, "Step speed: standard, fast, ultrafast; quicker output, billed higher, on models that offer it"),
     ("ponytail", MidTurn::Runs, "<off | lite | full | ultra>: Set the ponytail level"),
@@ -187,7 +187,7 @@ impl App {
             "memory" => {
                 match args {
                     "on" | "off" => self.update_settings(|s| s.memory_mode = args == "on"),
-                    "" => {}
+                    "" => return self.open_memory(),
                     _ => return self.push(Item::Error("Usage: /memory [on|off]".into())),
                 }
                 self.system("memory", if self.settings.memory_mode { "Memory mode on" } else { "Memory mode off" });
