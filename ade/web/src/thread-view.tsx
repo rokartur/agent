@@ -81,6 +81,7 @@ export function ThreadView({
     return () => document.removeEventListener("selectionchange", changed);
   }, []);
   const following = useRef(true);
+  const holdingDisclosure = useRef(false);
   const [behind, setBehind] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [find, setFind] = useState<{ query: string; at: number } | null>(null);
@@ -107,6 +108,7 @@ export function ThreadView({
   });
   // Mechanic 10: a row opened or closed keeps its trigger where it was, so the follow stops; it resumes at the end.
   const toggle = useCallback((key: string) => {
+    holdingDisclosure.current = true;
     following.current = false;
     setOpen((open) => {
       const next = new Set(open);
@@ -171,6 +173,7 @@ export function ThreadView({
     list.scrollToIndex(ix, { align: "start" });
   };
   const toEnd = () => {
+    holdingDisclosure.current = false;
     following.current = true;
     setBehind(false);
     scroller.current!.scrollTop = scroller.current!.scrollHeight;
@@ -204,20 +207,31 @@ export function ThreadView({
         // Only the user stops the follow: the list moves its own scrollTop when a row above the view measures other
         // than its estimate, which on a slow machine left the follow off before the thread reached its end.
         onWheel={(event) => {
+          if (event.deltaY !== 0) holdingDisclosure.current = false;
           if (event.deltaY < 0) following.current = false;
         }}
-        onTouchMove={() => (following.current = false)}
+        onTouchMove={() => {
+          holdingDisclosure.current = false;
+          following.current = false;
+        }}
         onKeyDown={(event) => {
+          if (["ArrowUp", "PageUp", "Home", "ArrowDown", "PageDown", "End", " "].includes(event.key))
+            holdingDisclosure.current = false;
           if (["ArrowUp", "PageUp", "Home"].includes(event.key)) following.current = false;
         }}
         onPointerDown={(event) => {
           // A press on the scrollbar lands on the scroller itself.
-          if (event.target === event.currentTarget) following.current = false;
+          if (event.target === event.currentTarget) {
+            holdingDisclosure.current = false;
+            following.current = false;
+          }
         }}
         onScroll={(event) => {
           const element = event.currentTarget;
           const atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_SLACK;
-          if (atEnd) following.current = true;
+          // Measuring an expanded row can deliver a scroll event inside FOLLOW_SLACK.
+          // Only new scroll input may resume following after the disclosure.
+          if (atEnd && !holdingDisclosure.current) following.current = true;
           setBehind(!atEnd);
         }}
         onClick={click}
