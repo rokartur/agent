@@ -101,14 +101,22 @@ impl App {
         if !spend.is_empty() {
             rows.push(joined(spend, span(FOOTER_SEPARATOR, DIM)));
         }
+        let modes = self.modes();
+        if !modes.is_empty() {
+            rows.push(modes);
+        }
         rows
     }
 
-    /// The row under the editor: the modes that change what the next prompt does, as code mode, plan, goal, profiles and parent.
+    /// Mode and status indicators shown in the top-right corner: permission mode, sandbox, code mode, plan, goal,
+    /// profiles, custom status lines, Vim/transcript/raw modes, stashed draft and parent.
     pub(super) fn modes(&self) -> Line {
         let mut modes = Vec::new();
         if self.settings.permission_mode != Mode::Ask {
             modes.push(format!("⏵⏵ {} (shift+tab to cycle)", self.settings.permission_mode.label()));
+        }
+        if self.settings.sandbox.enabled() {
+            modes.push(format!("sandbox {}", self.settings.sandbox.mode.label()));
         }
         if self.settings.code_mode {
             modes.push("code".to_string());

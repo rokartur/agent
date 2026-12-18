@@ -278,7 +278,7 @@ fn a_command_run_from_the_slash_menu_goes_to_history() {
 }
 
 #[test]
-fn code_mode_and_the_parent_show_under_the_editor() {
+fn code_mode_and_the_parent_show_in_the_top_right_corner() {
     let home = std::env::temp_dir().join(format!("agent-tui-code-mode-{}", std::process::id()));
     let mut app = test_app(&home);
     let screen = |app: &mut App| app.frame(80, 20).0.iter().map(text).collect::<Vec<_>>();
@@ -289,7 +289,8 @@ fn code_mode_and_the_parent_show_under_the_editor() {
     app.started_by = Some("122d9a8d".into());
     let rows = screen(&mut app);
     let editor = rows.iter().position(|row| row.contains("Ask, /command")).unwrap();
-    assert!(rows[editor + 1].starts_with("code · parent 122d9a8d ") && rows[editor + 1].ends_with("? shortcuts"), "{rows:#?}");
+    assert!(rows.iter().take(6).any(|row| row.contains("│ code · parent 122d9a8d")), "{rows:#?}");
+    assert!(!rows[editor + 1].contains("code") && rows[editor + 1].ends_with("? shortcuts"), "{rows:#?}");
     app.started_by = None;
     app.git.branch = Some("fix".into());
     app.git.main = Some(crate::worktree::Worktree { path: app.cwd.clone(), branch: "main".into() });
@@ -1340,5 +1341,20 @@ fn vim_mode_toggle_esc_to_normal_and_motions_and_operators() {
     app.key(KeyCode::Char('p').into());
     assert_eq!(app.editor.text(), "alpha beta gamma");
 
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn mode_indicators_render_in_top_right_corner_not_under_editor() {
+    let home = std::env::temp_dir().join(format!("agent-tui-corner-modes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    app.settings.permission_mode = Mode::AcceptEdits;
+    app.settings.code_mode = true;
+    let (lines, _) = app.frame(120, 24);
+    let top: String = lines.iter().take(10).map(text).collect::<Vec<_>>().join("\n");
+    let bottom: String = lines.iter().skip(lines.len().saturating_sub(4)).map(text).collect::<Vec<_>>().join("\n");
+    assert!(top.contains("accept edits") && top.contains("code"), "expected indicators in top-right corner:\n{top}");
+    assert!(!bottom.contains("accept edits") && !bottom.contains("code"), "expected no mode indicators under editor:\n{bottom}");
     let _ = std::fs::remove_dir_all(&home);
 }

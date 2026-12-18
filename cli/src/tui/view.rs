@@ -173,7 +173,7 @@ impl App {
                     *line = select(line, from, to);
                 }
             }
-            bottom.extend(prompt_box(editor_rows, self.modes(), hint, width));
+            bottom.extend(prompt_box(editor_rows, Vec::new(), hint, width));
             let cursor = Some((cursor_x, box_top + cursor_row - editor_first));
             let focus = match self.panel {
                 Some(Panel::Agents { row }) => Some(row.min(pills + workflows.len())),
@@ -226,18 +226,6 @@ impl App {
         }
         // Padded first so a short transcript still puts the pill row right above the editor.
         rows.resize(room, Vec::new());
-        // shortcut: clicks and selection under the corner hit the transcript text it covers.
-        let mut corner = framed(self.corner(), content_width.saturating_sub(1));
-        if room < corner.len() && matches!(self.panel, Some(Panel::Settings { .. } | Panel::SettingsInfo(_))) {
-            corner.clear();
-        }
-        for (row, line) in rows.iter_mut().zip(&corner) {
-            *row = overlay_right(row, [vec![span(" ", PLAIN)], line.clone()].concat(), content_width);
-        }
-        // Floats over the transcript top, under the corner, so a hint appearing or expiring does not shift the layout.
-        if let (Some((hint, _)), Some(row)) = (&self.hint, rows.get_mut(corner.len())) {
-            *row = overlay_right(row, vec![span(format!(" {hint} "), Style { selected: true, ..PLAIN })], content_width);
-        }
         // Startup notices are entries too, so the chat counts as empty until the first prompt; the logo goes under them.
         if self.viewed.is_none() && !self.entries.iter().any(|entry| matches!(entry.item, Item::User(_))) {
             let mut art = logo_art(content_width, room - visible);
@@ -248,6 +236,19 @@ impl App {
             for (row, art_row) in rows[top..].iter_mut().zip(art) {
                 *row = overlay_center(row, art_row, content_width);
             }
+        }
+        // shortcut: clicks and selection under the corner hit the transcript text it covers.
+        let corner_rows = self.corner();
+        let mut corner = if corner_rows.is_empty() { Vec::new() } else { framed(corner_rows, content_width.saturating_sub(1)) };
+        if room < corner.len() && matches!(self.panel, Some(Panel::Settings { .. } | Panel::SettingsInfo(_))) {
+            corner.clear();
+        }
+        for (row, line) in rows.iter_mut().zip(&corner) {
+            *row = overlay_right(row, [vec![span(" ", PLAIN)], line.clone()].concat(), content_width);
+        }
+        // Floats over the transcript top, under the corner, so a hint appearing or expiring does not shift the layout.
+        if let (Some((hint, _)), Some(row)) = (&self.hint, rows.get_mut(corner.len())) {
+            *row = overlay_right(row, vec![span(format!(" {hint} "), Style { selected: true, ..PLAIN })], content_width);
         }
         let jump_row = rows.len().saturating_sub(1);
         if let (true, Some(row)) = (self.scroll > 0, rows.get_mut(jump_row)) {
