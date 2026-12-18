@@ -599,11 +599,13 @@ fn local_session(home: &std::path::Path, options: &Options, args: &[String], cwd
         Some(Resume::Latest) => Some(Session::latest(&home.join(".agents/sessions"), cwd)?),
         Some(Resume::Pick) | None => None,
     };
-    if let Some(running) = resumed.map(|id| serve::find(home, &id)).transpose()?.flatten() {
+    if let Some(running) = resumed.map(|id| serve::find(home, &id)).transpose()?.flatten()
+        && let Some(stream) = serve::try_connect(home, running.pid)?
+    {
         if options.prompt.is_some() || piped {
             return Err(format!("Session {} is running in another terminal; attach to it with `agent attach {}` and send the message there.", running.session, running.session));
         }
-        return serve::connect(home, running.pid);
+        return Ok(stream);
     }
     if piped && std::io::stderr().is_terminal() {
         // An inherited pipe that never closes (IDE task, ssh) would otherwise hang here silently.
