@@ -208,7 +208,7 @@ impl Agent {
             {
                 return Some(reason);
             }
-            if let Some(reason) = guard::bash(command).or_else(|| conflicts::commit_blocked(command, &self.cwd)) {
+            if let Some(reason) = guard::bash(command, &self.cwd).or_else(|| conflicts::commit_blocked(command, &self.cwd)) {
                 return Some(reason);
             }
         }

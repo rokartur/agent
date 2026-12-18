@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use serde_json::{Value, json};
 
 // pi's audit of 53k bash calls: 10k were cat/sed -n/head file reads (a third of the "edit without read" failures),
@@ -6,10 +8,15 @@ const MIN_BLOCKED_SLEEP_SECS: u64 = 15;
 const HEAD_DEFAULT_LINES: u64 = 10;
 const SCRATCH_DIRS: [&str; 4] = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"];
 
-/// Why bash should not run `command` (a blind sleep, a merge that ignores CI or an in-place edit of one file), or None when it may run.
+/// Why bash should not run `command` (a catastrophic delete, a blind sleep, a merge that ignores CI or an in-place edit of one file), or None when it may run.
 /// File reads chained with other commands run as written: refusing them cost every benchmark run 1-3 turns,
 /// and Edit by `file_path` needs no anchors.
-pub fn bash(command: &str) -> Option<String> {
+pub fn bash(command: &str, cwd: &Path) -> Option<String> {
+    if std::env::var_os("AGENT_ALLOW_DANGEROUS_RM").is_none()
+        && let Some(reason) = catastrophic_delete(command, cwd, crate::home().ok().as_deref())
+    {
+        return Some(reason);
+    }
     if crate::process::Shell::active().tool() == "PowerShell" && recursive_removal(command) {
         return Some("Recursive deletion with Remove-Item is blocked. Inspect the tree and remove only the intended files.".into());
     }
@@ -23,6 +30,406 @@ pub fn bash(command: &str) -> Option<String> {
         return Some("Edit one file with Edit (`edits` for several changes), ReplaceLines or InsertLines: they run the edit checks and show new language server errors. sed -i and perl -i stay for many files at once (a glob, xargs, find -exec), a scratch file under /tmp or another machine.".into());
     }
     None
+}
+
+/// Refuses `rm`, `find -delete`, `xargs rm`, and Windows `Remove-Item`/`rd`/`del` when a target resolves to
+/// the disk root, the user's home folder, or a top-level system folder — in every permission mode.
+fn catastrophic_delete(command: &str, cwd: &Path, home: Option<&Path>) -> Option<String> {
+    let cwd_norm = normalize_path(&cwd.to_string_lossy(), None, home);
+    let home_norm = home.map(|h| normalize_path(&h.to_string_lossy(), None, None));
+    catastrophic_delete_in(command, &cwd_norm, home_norm.as_deref(), 0)
+}
+
+fn catastrophic_delete_in(command: &str, initial_cwd: &str, home: Option<&str>, depth: usize) -> Option<String> {
+    if depth > 4 {
+        return None;
+    }
+    let mut current_cwd = initial_cwd.to_string();
+    let segments = shell_segments(command);
+    let mut prev_find_targets: Vec<String> = Vec::new();
+    for words in &segments {
+        let stripped: Vec<String> = words.iter().map(|w| unquote_word(w)).collect();
+        let Some((tool_idx, tool_raw)) = first_command_word(&stripped) else { continue };
+        let tool = strip_tool_prefix(tool_raw);
+        let args = &stripped[tool_idx + 1..];
+
+        // Track `cd DIR` across chained segments.
+        if tool == "cd" {
+            if let Some(target) = args.iter().find(|a| !a.starts_with('-') || a.as_str() == "-") {
+                if target == "-" {
+                    current_cwd = initial_cwd.to_string();
+                } else {
+                    current_cwd = normalize_path(target, Some(&current_cwd), home.map(Path::new));
+                }
+            } else if let Some(h) = home {
+                current_cwd = h.to_string();
+            }
+            prev_find_targets.clear();
+            continue;
+        }
+
+        // Recurse into `sh -c '...'`, `bash -c "..."`, `zsh -c`, `powershell -Command`, `cmd /c`.
+        if matches!(tool.as_str(), "sh" | "bash" | "zsh" | "dash" | "fish" | "pwsh" | "powershell" | "cmd")
+            && let Some(script) = nested_shell_script(args)
+            && let Some(reason) = catastrophic_delete_in(script, &current_cwd, home, depth + 1)
+        {
+            return Some(reason);
+        }
+
+        // `find <paths...> ... -delete` or `-exec rm ...`, or `find <paths...> | xargs rm`
+        if tool == "find" {
+            let targets: Vec<String> = args.iter().take_while(|a| !a.starts_with('-') && *a != "!" && *a != "(").cloned().collect();
+            let targets = if targets.is_empty() { vec![".".to_string()] } else { targets };
+            let deletes = args.iter().any(|a| a == "-delete") || find_exec_rm(args);
+            if deletes {
+                for target in &targets {
+                    if let Some(reason) = check_protected_target(target, &current_cwd, home) {
+                        return Some(reason);
+                    }
+                }
+            }
+            prev_find_targets = targets;
+            continue;
+        }
+
+        // `xargs ... rm ...` piped from `find <protected>` (or with explicit targets after `rm`)
+        if tool == "xargs" {
+            if let Some(rm_pos) = args.iter().position(|a| is_rm_command(&strip_tool_prefix(a))) {
+                for target in &prev_find_targets {
+                    if let Some(reason) = check_protected_target(target, &current_cwd, home) {
+                        return Some(reason);
+                    }
+                }
+                for target in rm_targets(&args[rm_pos + 1..]) {
+                    if let Some(reason) = check_protected_target(target, &current_cwd, home) {
+                        return Some(reason);
+                    }
+                }
+            }
+            prev_find_targets.clear();
+            continue;
+        }
+
+        prev_find_targets.clear();
+
+        if is_rm_command(&tool) {
+            for target in rm_targets(args) {
+                if let Some(reason) = check_protected_target(target, &current_cwd, home) {
+                    return Some(reason);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn first_command_word(words: &[String]) -> Option<(usize, &str)> {
+    let mut i = 0;
+    while i < words.len() {
+        let w = words[i].as_str();
+        if matches!(w, "do" | "then" | "else" | "elif" | "!" | "{" | "(" | "sudo" | "command" | "builtin" | "noglob" | "nohup" | "time") {
+            i += 1;
+            continue;
+        }
+        if w == "env" {
+            i += 1;
+            while i < words.len() && (words[i].starts_with('-') || words[i].contains('=')) {
+                i += 1;
+            }
+            continue;
+        }
+        if w.contains('=') && !w.starts_with('/') && !w.starts_with('.') {
+            i += 1;
+            continue;
+        }
+        return Some((i, w));
+    }
+    None
+}
+
+fn strip_tool_prefix(word: &str) -> String {
+    let w = word.trim_start_matches(['\\', '(', '{']).trim_end_matches([')', '}']);
+    let base = w.rsplit(['/', '\\']).next().unwrap_or(w);
+    let base = base.strip_suffix(".exe").or_else(|| base.strip_suffix(".EXE")).unwrap_or(base);
+    base.to_ascii_lowercase()
+}
+
+fn is_rm_command(tool: &str) -> bool {
+    matches!(tool, "rm" | "rmdir" | "remove-item" | "ri" | "del" | "erase" | "rd")
+}
+
+fn nested_shell_script(args: &[String]) -> Option<&str> {
+    for (i, arg) in args.iter().enumerate() {
+        let lower = arg.to_ascii_lowercase();
+        if matches!(lower.as_str(), "-c" | "-lc" | "/c" | "-command" | "-comm") {
+            return args.get(i + 1).map(String::as_str);
+        }
+    }
+    None
+}
+
+fn find_exec_rm(args: &[String]) -> bool {
+    args.windows(2).any(|pair| matches!(pair[0].as_str(), "-exec" | "-execdir") && is_rm_command(&strip_tool_prefix(&pair[1])))
+}
+
+/// Positional path arguments of `rm`/`Remove-Item`/`rd`/`del`, skipping flags and redirections.
+fn rm_targets(args: &[String]) -> Vec<&str> {
+    let mut targets = Vec::new();
+    let mut after_double_dash = false;
+    let mut skip_next = false;
+    for arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if arg == "--" && !after_double_dash {
+            after_double_dash = true;
+            continue;
+        }
+        if !after_double_dash {
+            let lower = arg.to_ascii_lowercase();
+            // PowerShell `-Path <target>` / `-LiteralPath <target>` keeps the next word as a target.
+            if matches!(lower.as_str(), "-path" | "-literalpath") {
+                continue;
+            }
+            if matches!(lower.as_str(), "-include" | "-exclude" | "-filter") {
+                skip_next = true;
+                continue;
+            }
+            if arg.starts_with('-') || is_windows_switch(arg) {
+                continue;
+            }
+        }
+        if arg.contains(['>', '<']) {
+            continue;
+        }
+        targets.push(arg.as_str());
+    }
+    targets
+}
+
+fn is_windows_switch(arg: &str) -> bool {
+    let Some(rest) = arg.strip_prefix('/') else { return false };
+    matches!(rest.to_ascii_lowercase().as_str(), "s" | "q" | "f" | "p" | "a")
+}
+
+/// Removes shell quotes and Unix backslash escapes from a single word without losing Windows path separators.
+fn unquote_word(word: &str) -> String {
+    let lower = word.to_ascii_lowercase();
+    let keep_backslashes = word.contains(":\\") || lower.starts_with("%") || lower.starts_with("$env:") || lower.starts_with("\"%") || lower.starts_with("\"$env:");
+    let mut out = String::with_capacity(word.len());
+    let mut quote = None;
+    let mut chars = word.chars();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some(open) if ch == open => quote = None,
+            Some('\'') => out.push(ch),
+            Some('"') => {
+                if !keep_backslashes && ch == '\\' {
+                    if let Some(next) = chars.next() {
+                        if matches!(next, '"' | '\\' | '$' | '`') {
+                            out.push(next);
+                        } else {
+                            out.push('\\');
+                            out.push(next);
+                        }
+                    }
+                } else {
+                    out.push(ch);
+                }
+            }
+            None if ch == '\'' || ch == '"' => quote = Some(ch),
+            None if !keep_backslashes && ch == '\\' => {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            }
+            None => out.push(ch),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn check_protected_target(raw: &str, cwd: &str, home: Option<&str>) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    // Strip trailing glob wildcards like `~/*`, `$HOME/*`, `/*`, `C:\*`, `%USERPROFILE%\**`.
+    let base = strip_trailing_wildcard(trimmed);
+    let expanded = expand_home_vars(base, home);
+    let normalized = normalize_path(&expanded, Some(cwd), home.map(Path::new));
+    if is_protected_path(&normalized, home) {
+        return Some(format!("Refused: deleting `{raw}` would remove the disk root, home folder, or a top-level system folder. Narrow the path to a specific project directory."));
+    }
+    None
+}
+
+fn strip_trailing_wildcard(raw: &str) -> &str {
+    let mut s = raw;
+    loop {
+        if let Some(prefix) = s.strip_suffix("/**").or_else(|| s.strip_suffix("/*")).or_else(|| s.strip_suffix("\\**")).or_else(|| s.strip_suffix("\\*")) {
+            s = if prefix.is_empty() { "/" } else { prefix };
+        } else if let Some(prefix) = s.strip_suffix("/*.") {
+            s = if prefix.is_empty() { "/" } else { prefix };
+        } else {
+            break;
+        }
+    }
+    // `C:\*` stripped `\*` leaving `C:` -> restore `C:/`
+    if s.len() == 2 && s.as_bytes()[0].is_ascii_alphabetic() && s.as_bytes()[1] == b':' {
+        return raw.get(..3).unwrap_or(s);
+    }
+    s
+}
+
+fn expand_home_vars(raw: &str, home: Option<&str>) -> String {
+    let home_str = home.unwrap_or("/__home__");
+    let lower = raw.to_ascii_lowercase();
+    for var in ["$env:userprofile", "$env:home", "%userprofile%", "${home}", "$home"] {
+        if lower == var {
+            return home_str.to_string();
+        }
+        if let Some(rest) = lower.strip_prefix(var)
+            && (rest.starts_with('/') || rest.starts_with('\\'))
+        {
+            return format!("{home_str}{}", &raw[var.len()..]);
+        }
+    }
+    if raw == "~" {
+        return home_str.to_string();
+    }
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        return format!("{home_str}/{rest}");
+    }
+    raw.to_string()
+}
+
+/// Normalizes Unix, Windows (`C:\...`), Git Bash (`/c/...`), and WSL (`/mnt/c/...`) paths, resolving `.` and `..`.
+fn normalize_path(raw: &str, cwd: Option<&str>, home: Option<&Path>) -> String {
+    let mut path = raw.replace('\\', "/");
+    if path == "~" {
+        if let Some(h) = home {
+            path = h.to_string_lossy().replace('\\', "/");
+        }
+    } else if let Some(rest) = path.strip_prefix("~/")
+        && let Some(h) = home
+    {
+        path = format!("{}/{rest}", h.to_string_lossy().replace('\\', "/"));
+    }
+
+    // Map Git Bash `/c/...` or WSL `/mnt/c/...` to canonical Windows drive `c:/...`.
+    if let Some(win) = map_bash_or_wsl_drive(&path) {
+        path = win;
+    }
+
+    // Determine drive prefix (e.g. `c:`) if Windows-style.
+    let (drive, rest) = if path.len() >= 2 && path.as_bytes()[0].is_ascii_alphabetic() && path.as_bytes()[1] == b':' {
+        (Some(path[..2].to_ascii_lowercase()), &path[2..])
+    } else if path.starts_with('/') {
+        (None, path.as_str())
+    } else if let Some(cwd) = cwd {
+        let combined = format!("{}/{path}", cwd.trim_end_matches('/'));
+        return normalize_path(&combined, None, home);
+    } else {
+        (None, path.as_str())
+    };
+
+    let mut stack: Vec<&str> = Vec::new();
+    for part in rest.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                stack.pop();
+            }
+            p => stack.push(p),
+        }
+    }
+    match drive {
+        Some(d) if stack.is_empty() => format!("{d}/"),
+        Some(d) => format!("{d}/{}", stack.join("/")),
+        None if stack.is_empty() => "/".to_string(),
+        None => format!("/{}", stack.join("/")),
+    }
+}
+
+fn map_bash_or_wsl_drive(path: &str) -> Option<String> {
+    let bytes = path.as_bytes();
+    // Git Bash: `/c` or `/c/...`
+    if bytes.len() >= 2 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && (bytes.len() == 2 || bytes[2] == b'/') {
+        let drive = (bytes[1] as char).to_ascii_lowercase();
+        let tail = &path[2..];
+        return Some(if tail.is_empty() { format!("{drive}:/") } else { format!("{drive}:{tail}") });
+    }
+    // WSL: `/mnt/c` or `/mnt/c/...`
+    if let Some(after) = path.strip_prefix("/mnt/") {
+        let ab = after.as_bytes();
+        if !ab.is_empty() && ab[0].is_ascii_alphabetic() && (ab.len() == 1 || ab[1] == b'/') {
+            let drive = (ab[0] as char).to_ascii_lowercase();
+            let tail = &after[1..];
+            return Some(if tail.is_empty() { format!("{drive}:/") } else { format!("{drive}:{tail}") });
+        }
+    }
+    None
+}
+
+fn is_protected_path(norm: &str, home: Option<&str>) -> bool {
+    let lower = norm.to_ascii_lowercase();
+    let lower = lower.trim_end_matches('/');
+    let lower = if lower.is_empty() { "/" } else { lower };
+
+    // Sentinel home when `home` is None.
+    if lower == "/__home__" {
+        return true;
+    }
+    if let Some(h) = home {
+        let h_lower = h.to_ascii_lowercase();
+        let h_lower = h_lower.trim_end_matches('/');
+        if lower == h_lower {
+            return true;
+        }
+    }
+
+    // Windows drive root (`c:`) and Windows system directories.
+    if lower.len() == 2 && lower.as_bytes()[0].is_ascii_alphabetic() && lower.as_bytes()[1] == b':' {
+        return true;
+    }
+    if lower.len() > 3 && lower.as_bytes()[0].is_ascii_alphabetic() && &lower.as_bytes()[1..3] == b":/" {
+        let sub = &lower[3..];
+        return matches!(sub, "windows" | "program files" | "program files (x86)" | "programdata" | "users" | "system volume information" | "recovery" | "perflogs");
+    }
+
+    // Unix root and top-level system folders (including macOS `/private/*` symlink targets).
+    matches!(
+        lower,
+        "/" | "/users"
+            | "/home"
+            | "/etc"
+            | "/usr"
+            | "/var"
+            | "/system"
+            | "/applications"
+            | "/library"
+            | "/bin"
+            | "/sbin"
+            | "/lib"
+            | "/lib64"
+            | "/boot"
+            | "/dev"
+            | "/proc"
+            | "/sys"
+            | "/opt"
+            | "/root"
+            | "/srv"
+            | "/run"
+            | "/tmp"
+            | "/volumes"
+            | "/private"
+            | "/private/var"
+            | "/private/etc"
+            | "/private/tmp"
+    )
 }
 
 fn recursive_removal(command: &str) -> bool {
@@ -284,7 +691,7 @@ mod tests {
             ("cd /tmpfiles && sed -i '' 's/a/b/' a.md", "Edit one file"),
         ];
         for (command, advice) in blocked {
-            let reason = bash(command).unwrap_or_else(|| panic!("{command} should be blocked"));
+            let reason = bash(command, Path::new("/tmp/project")).unwrap_or_else(|| panic!("{command} should be blocked"));
             assert!(reason.contains(advice), "{command}: {reason}");
         }
         let allowed = [
@@ -326,8 +733,79 @@ mod tests {
             "sed -n 's/a/b/p' a.md",
         ];
         for command in allowed {
-            assert_eq!(bash(command), None, "{command}");
+            assert_eq!(bash(command, Path::new("/tmp/project")), None, "{command}");
             assert_eq!(file_read(command), None, "{command}");
         }
+    }
+
+    #[test]
+    fn refuses_catastrophic_deletes_on_unix_and_windows() {
+        let unix_home = Path::new("/Users/alice");
+        let unix_cwd = Path::new("/Users/alice/dev/app");
+        let blocked_unix = [
+            "rm -rf /",
+            "rm -rf /*",
+            "rm -rf ~",
+            "rm -rf ~/",
+            "rm -rf ~/*",
+            "rm -rf $HOME",
+            "rm -rf \"$HOME/*\"",
+            "rm -rf ${HOME}/",
+            "rm -rf '/Users/alice'",
+            "rm -rf ~/dev/..",
+            "rm -rf /tmp/..",
+            "rm -rf ./../../../..",
+            "rm -rf /etc",
+            "rm -rf /usr",
+            "rm -rf /var",
+            "rm -rf /private/var",
+            "rm -rf /System",
+            "rm -rf /Applications",
+            "rm -rf /Users",
+            "rm -rf /home",
+            "rm -rf /bin",
+            "sudo rm -rf /",
+            "/bin/rm -rf ~",
+            "\\rm -rf ~",
+            "command rm -rf /etc",
+            "cd ~ && rm -rf .",
+            "cd / && rm -rf etc",
+            "cd /Users && rm -rf .",
+            "find / -delete",
+            "find ~ -name '*' -delete",
+            "find \"$HOME\" -print0 | xargs -0 rm -rf",
+            "sh -c 'rm -rf ~'",
+            "bash -c \"rm -rf /\"",
+            "rm -rf \"/\"",
+            "rm -rf ''~",
+        ];
+        for cmd in blocked_unix {
+            assert!(catastrophic_delete(cmd, unix_cwd, Some(unix_home)).is_some(), "should refuse: {cmd}");
+        }
+
+        let allowed_unix =
+            ["rm -rf ./build", "rm -rf target/debug", "rm -rf /tmp/my-scratch", "rm -rf ~/dev/app/dist", "rm -f notes.txt", "echo 'rm -rf /'", "git rm -rf old_dir", "find ./target -delete"];
+        for cmd in allowed_unix {
+            assert!(catastrophic_delete(cmd, unix_cwd, Some(unix_home)).is_none(), "should allow: {cmd}");
+        }
+
+        let win_home = Path::new("C:\\Users\\alice");
+        let win_cwd = Path::new("C:\\Users\\alice\\dev\\app");
+        let blocked_win = [
+            "rm -rf /c/",
+            "rm -rf /c/Users/alice",
+            "rm -rf /c/Windows",
+            "rm -rf /mnt/c",
+            "rm -rf /mnt/c/Windows",
+            "Remove-Item -Recurse $env:USERPROFILE",
+            "Remove-Item -Recurse -Force C:\\",
+            "Remove-Item -Recurse \"C:\\Program Files\"",
+            "rd /s /q C:\\Windows",
+            "del /s /q %USERPROFILE%\\*",
+        ];
+        for cmd in blocked_win {
+            assert!(catastrophic_delete(cmd, win_cwd, Some(win_home)).is_some(), "should refuse on Windows: {cmd}");
+        }
+        assert!(catastrophic_delete("Remove-Item -Recurse ./build", win_cwd, Some(win_home)).is_none());
     }
 }
