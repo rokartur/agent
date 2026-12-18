@@ -8,6 +8,7 @@ mod projects;
 mod review;
 mod settings;
 mod sidebar;
+mod speech;
 mod term;
 mod thread;
 mod window;
@@ -172,6 +173,7 @@ fn main() {
         .manage(Launch { started: Instant::now(), bench })
         .manage(os::Inbox::new(os::from_args(&instance.args, &instance.cwd)))
         .manage(ipc::Sessions::default())
+        .manage(speech::Speech::new())
         .manage(term::Terminals::default())
         .invoke_handler(tauri::generate_handler![
             version,
@@ -194,6 +196,9 @@ fn main() {
             ipc::save_attachment,
             os::snapshot_windows,
             os::snapshot_window,
+            speech::dictation_available,
+            speech::dictation_start,
+            speech::dictation_stop,
             ipc::agents_on_path,
             ipc::switch_agent,
             thread::open_terminal_link,

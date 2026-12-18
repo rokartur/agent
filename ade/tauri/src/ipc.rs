@@ -537,7 +537,8 @@ mod tests {
                 .register::<crate::projects::ProjectEntry>()
                 .register::<ade_core::projects::Form>()
                 .register::<ade_core::activity::Entry>()
-                .register::<crate::review::ReviewComment>(),
+                .register::<crate::review::ReviewComment>()
+                .register::<crate::speech::DictationEvent>(),
         );
         // The `_Serialize` shapes are what Rust sends; serde defaults make the `_Deserialize` ones looser.
         let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-tauri` regenerates this file from the Rust types.";

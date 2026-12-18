@@ -3,6 +3,7 @@ import type {
   ActivityEntry,
   Card_Serialize as Card,
   Changes,
+  DictationEvent,
   FileListing,
   Form,
   ForgeAction,
@@ -313,3 +314,16 @@ export const setProject = (path: string, change: { hidden?: boolean; pinned?: bo
 
 /** The branch of `cwd` and the pull request open from it. */
 export const sessionCard = (cwd: string) => invoke<Card>("session_card", { cwd });
+
+/** Whether on-device dictation is available on this OS (cached in Rust). */
+export const dictationAvailable = () => invoke<boolean>("dictation_available");
+
+/** Starts on-device dictation and streams events until stopped or finished. */
+export const dictationStart = (onEvent: (event: DictationEvent) => void) => {
+  const channel = new Channel<DictationEvent>();
+  channel.onmessage = onEvent;
+  return invoke("dictation_start", { channel });
+};
+
+/** Stops the active dictation session and flushes any final transcript. */
+export const dictationStop = () => invoke("dictation_stop");

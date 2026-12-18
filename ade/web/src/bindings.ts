@@ -130,6 +130,8 @@ export type Diagnostics = {
 	tail: string,
 };
 
+export type DictationEvent = { kind: "started" } | { kind: "level"; level: number | null } | { kind: "partial"; text: string } | { kind: "final"; text: string } | { kind: "error"; message: string } | { kind: "stopped" };
+
 export type Dock = {
 	node: Node,
 	/**  Pixels: the width of a side dock, the height of the bottom one. */
