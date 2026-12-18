@@ -70,6 +70,7 @@ fn main() {
         "session_records",
         "mark_seen",
         "rename_session",
+        "open_side_chat",
         "rewind_session",
         "save_draft",
         "session_files",

@@ -9,7 +9,7 @@ use ade_core::event::{self, Event, Record};
 use ade_core::store::{self, Store};
 use base64::Engine as _;
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 #[derive(Debug, Serialize, specta::Type)]
 pub struct Transcript {
@@ -90,6 +90,43 @@ pub fn save_draft(store: State<Mutex<Store>>, id: String, draft: String) -> Resu
     }
     meta.draft = draft;
     store.save_session(meta)
+}
+
+/// Opens an independent copy through the chosen turn in the right dock, with the selected lines in its draft.
+#[tauri::command]
+pub fn open_side_chat(app: AppHandle, store: State<Mutex<Store>>, id: String, turns: usize, quote: String) -> Result<(), String> {
+    let mut store = store.lock().unwrap();
+    let source = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+    let (_, records) = store.open_session(&id)?;
+    let records = event::retire(records);
+    let at = store::now_ms();
+    let copied: Vec<_> = ade_core::turn::fork_events(&records, turns).into_iter().enumerate().map(|(seq, event)| Record { seq: seq as u64, at, event }).collect();
+    let side = crate::ipc::new_id();
+    let draft = quote.trim().lines().map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n") + "\n\n";
+    let title = if source.title.is_empty() { "New session" } else { &source.title };
+    let meta = store::SessionMeta {
+        id: side.clone(),
+        title: format!("Side chat of {title}"),
+        project: source.project().to_owned(),
+        cwd: source.cwd,
+        command: source.command,
+        forked_from: id,
+        side: true,
+        handoff: true,
+        draft,
+        updated: at,
+        ..Default::default()
+    };
+    let (mut log, _) = store.open_session(&side)?;
+    if let Err(error) = log.append(&copied).and_then(|()| store.save_session(meta))
+        && store.session(&side).is_none()
+    {
+        drop(log);
+        let _ = std::fs::remove_file(store.session_log(&side));
+        return Err(error);
+    }
+    drop(store);
+    app.emit_to("main", "side-chat-opened", side).map_err(|error| error.to_string())
 }
 
 /// "Rewind to here" on the `nth` prompt the thread shows: it and all after it are retired (mechanic 5), the next prompt

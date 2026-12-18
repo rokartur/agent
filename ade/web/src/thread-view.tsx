@@ -35,11 +35,13 @@ type Props = {
   onLink: (url: string) => void;
   /** "Rewind to here" on the `nth` prompt shown; without it prompts offer no rewind. */
   onRewind?: (nth: number) => void;
+  onSideChat?: (turns: number, quote: string) => Promise<void>;
   onQuote?: (text: string, comment?: string) => void;
 };
 
 /** A session's transcript: a virtualized list that follows new output while it is scrolled to the end. */
-export function ThreadView({ rows, live, onLink, onRewind, onQuote }: Props) {
+export function ThreadView({ rows, live, onLink, onRewind, onQuote, onSideChat }: Props) {
+  const [actionError, setActionError] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
   const [selection, setSelection] = useState<{ row: number; text: string } | null>(null);
   const [comment, setComment] = useState<{ row: number; quote: string; note: string } | null>(null);
@@ -233,6 +235,23 @@ export function ThreadView({ rows, live, onLink, onRewind, onQuote }: Props) {
                       >
                         Comment
                       </button>
+                      {onSideChat && (
+                        <button
+                          type="button"
+                          className="rounded border border-border px-2 py-1 text-xs"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => {
+                            window.getSelection()?.removeAllRanges();
+                            setSelection(null);
+                            setActionError("");
+                            void onSideChat(promptsBefore(rows, item.index + 1), selection.text).catch((error) =>
+                              setActionError(String(error)),
+                            );
+                          }}
+                        >
+                          Side chat
+                        </button>
+                      )}
                     </div>
                   )}
                   {onQuote && comment?.row === row.id && row.kind === "text" && (
@@ -286,6 +305,7 @@ export function ThreadView({ rows, live, onLink, onRewind, onQuote }: Props) {
           })}
         </div>
       </div>
+      {actionError && <p role="alert">{actionError}</p>}
       <Minimap rows={rows} onPick={showRow} />
       {find && (
         <FindBar

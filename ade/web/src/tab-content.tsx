@@ -8,6 +8,7 @@ import {
   fileSessions,
   markSeen,
   openLink,
+  openSideChat,
   rewindSession,
   sessionRecords,
   showThread,
@@ -163,6 +164,7 @@ function SessionThread({
           rows={current.thread.rows}
           live={current.working}
           onLink={onLink}
+          onSideChat={readOnly ? undefined : (turns, text) => openSideChat(id, turns, text)}
           onQuote={readOnly ? undefined : (text, comment) => composer.current?.quoteReply(text, comment)}
           onRewind={readOnly ? undefined : (nth) => void onRewind(nth)}
         />

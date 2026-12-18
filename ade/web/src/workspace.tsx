@@ -18,6 +18,7 @@ import {
   sessions,
   sidebar,
   startSession,
+  warmSession,
   working,
   type ForgeKind,
   type SessionInfo,
@@ -25,6 +26,7 @@ import {
   type Tab,
 } from "./ipc";
 import {
+  addRightTab,
   addTerminal,
   allTabs,
   fromSaved,
@@ -101,6 +103,16 @@ export function WorkspacePage() {
     const unlisten = listen<Tab>("popped_in", (event) => setWorkspace((old) => old && restoreTab(old, event.payload)));
     return () => void unlisten.then((stop) => stop());
   }, []);
+  useEffect(() => {
+    const unlisten = listen<string>("side-chat-opened", async ({ payload }) => {
+      const shown = client.getQueryData<SessionInfo[]>(["sessions"])?.find((session) => !session.archived);
+      setCurrent((current) => current ?? shown?.id);
+      await Promise.all(["sessions", "sidebar"].map((key) => client.invalidateQueries({ queryKey: [key] })));
+      setWorkspace((old) => old && addRightTab(old, { kind: "lane", session: payload }));
+      void warmSession(payload);
+    });
+    return () => void unlisten.then((stop) => stop());
+  }, [client]);
   // The tabs last shown in front, newest first, for ctrl-tab.
   const recent = useRef<string[]>([]);
   useEffect(() => {

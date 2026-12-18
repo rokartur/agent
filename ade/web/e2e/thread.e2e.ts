@@ -33,6 +33,54 @@ const reply = [
   "[the other session](ade://session/u)",
 ].join("\n");
 
+test("Side chat copies history through the selected reply and sends independently in the right dock", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [
+    { ...session("source", 1), command: fakeAgent(), agent_session: "source-agent", draft: "main draft" },
+  ]);
+  seedSession(
+    home,
+    "source",
+    records([{ type: "started", agent_session: "source-agent", resumed: false, version: "1" }, ...pairs(3)]),
+  );
+  const app = await launch(home);
+  const main = app.page.getByTestId("chat");
+  await main.getByText("reply 1", { exact: true }).evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await main.getByRole("button", { name: "Side chat" }).click();
+  const lane = app.page.locator('[data-testid^="lane-"]');
+  await expect(lane.getByRole("textbox", { name: "Message" })).toHaveValue("> reply 1\n\n");
+  await expect(lane.locator('[data-row="user"]')).toHaveText([/prompt 0/, /prompt 1/]);
+  await expect(lane.getByText("reply 2")).toHaveCount(0);
+  await expect(main).toHaveAttribute("data-thread", "source");
+  await expect(main.getByRole("textbox", { name: "Message" })).toHaveValue("main draft");
+  const side = (await lane.getAttribute("data-thread"))!;
+  const meta = readIndex(home).findLast((record) => record.id === side)!;
+  expect(meta).toMatchObject({ forked_from: "source", side: true, cwd: process.cwd(), handoff: true });
+  expect(meta.parent ?? "").toBe("");
+  expect(meta.agent_session).not.toBe("source-agent");
+  await expect(app.page.locator(`[data-dock="right"] [data-tab="lane:${side}"]`)).toBeVisible();
+  expect(await lane.evaluate((el) => el.getBoundingClientRect().left)).toBeGreaterThan(
+    await main.evaluate((el) => el.getBoundingClientRect().left),
+  );
+  const input = lane.getByRole("textbox", { name: "Message" });
+  await input.fill("side question");
+  await input.press("Enter");
+  await expect(lane.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
+  await expect(main.getByText("side question")).toHaveCount(0);
+  await expect(main.getByRole("textbox", { name: "Message" })).toHaveValue("main draft");
+  expect(readSession(home, "source")).toHaveLength(7);
+  await expect.poll(() => readIndex(home).findLast((record) => record.id === side)?.handoff ?? false).toBe(false);
+  await app.quit();
+});
+
 test("a remote thread stays readable offline and Retry reconnects the original session", async ({ launch }) => {
   test.skip(process.platform === "win32", "The test relay is a POSIX executable");
   const home = newHome();

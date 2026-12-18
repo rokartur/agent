@@ -144,6 +144,9 @@ export const setOption = (id: string, option: ConfigOption, value: string) =>
 
 export const saveDraft = (id: string, draft: string) => invoke("save_draft", { id, draft });
 
+export const openSideChat = (id: string, turns: number, quote: string) =>
+  invoke<void>("open_side_chat", { id, turns, quote });
+
 /** A stored session's records, without those a rewind retired, and the last one its thread showed. */
 export const sessionRecords = (id: string) => invoke<Transcript>("session_records", { id });
 

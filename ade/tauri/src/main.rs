@@ -243,6 +243,7 @@ fn main() {
             thread::session_records,
             thread::mark_seen,
             thread::rename_session,
+            thread::open_side_chat,
             thread::rewind_session,
             thread::save_draft,
             thread::session_files,

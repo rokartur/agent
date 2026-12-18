@@ -74,6 +74,7 @@
     "allow-session-records",
     "allow-mark-seen",
     "allow-rename-session",
+    "allow-open-side-chat",
     "allow-rewind-session",
     "allow-save-draft",
     "allow-session-files",
