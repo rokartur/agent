@@ -65,13 +65,13 @@ Track the native window tests from [the migration baseline](https://github.com/r
 - [ ] `a_thread_moved_to_another_project_runs_there`
 - [ ] `cmd_q_while_a_turn_runs_holds_under_an_overlay_and_a_release_lets_go`
 - [ ] `cmd_q_quits`
-- [ ] `a_command_rebound_in_keybindings_json_runs_on_the_new_key_and_not_the_old`
-- [ ] `a_binding_written_while_running_moves_the_command_to_the_new_key_and_null_unassigns_it`
+- [x] `a_command_rebound_in_keybindings_json_runs_on_the_new_key_and_not_the_old` — [test in #617](https://github.com/rokartur/agent/blob/faec519/ade/web/e2e/keys.e2e.ts)
+- [x] `a_binding_written_while_running_moves_the_command_to_the_new_key_and_null_unassigns_it` — [test in #617](https://github.com/rokartur/agent/blob/faec519/ade/web/e2e/keys.e2e.ts)
 - [ ] `the_tab_commands_step_through_the_panel_tabs_and_back_to_the_recent_one`
-- [ ] `mod_j_narrowed_to_a_status_shows_the_picked_session_on_enter`
+- [x] `mod_j_narrowed_to_a_status_shows_the_picked_session_on_enter` — [test in #617](https://github.com/rokartur/agent/blob/faec519/ade/web/e2e/keys.e2e.ts)
 - [ ] `mod_p_finds_a_file_by_a_fuzzy_query_and_enter_opens_it`
 - [ ] `mod_shift_j_finds_a_word_in_a_closed_session_and_enter_shows_it`
-- [ ] `mod_k_runs_the_command_typed_into_it`
+- [x] `mod_k_runs_the_command_typed_into_it` — [test in #617](https://github.com/rokartur/agent/blob/faec519/ade/web/e2e/keys.e2e.ts)
 - [ ] `the_shortcut_sheet_lists_every_command_with_its_key`
 - [ ] `f6_walks_focus_through_the_sidebar_thread_composer_and_right_panel_and_the_sidebar_opens_a_session_by_keys`
 - [ ] `the_shown_sessions_turn_status_reaches_the_window_title_and_the_screen_reader`
@@ -154,7 +154,7 @@ Track the native window tests from [the migration baseline](https://github.com/r
 
 ## ade/src/ui/editor.rs
 
-- [ ] `the_status_line_names_the_cursor_line_s_author`
+- [x] `the_status_line_names_the_cursor_line_s_author` — [test in #615](https://github.com/rokartur/agent/blob/6bc869f/ade/web/e2e/window.e2e.ts)
 - [x] `an_edit_is_saved_after_a_pause` — [The files tab opens a file…](../ade/web/e2e/window.e2e.ts)
 - [x] `a_file_changed_on_disk_under_unsaved_edits_loses_neither_side` — [The files tab opens a file…](../ade/web/e2e/window.e2e.ts)
 - [x] `a_clean_editor_takes_the_disk_s_change` — [The files tab opens a file…](../ade/web/e2e/window.e2e.ts)
@@ -164,7 +164,7 @@ Track the native window tests from [the migration baseline](https://github.com/r
 
 - [ ] `a_files_view_lists_nothing_until_its_tab_asks`
 - [ ] `a_file_written_on_disk_shows_in_the_tree_with_its_git_status`
-- [ ] `removing_the_watched_folder_closes_the_watcher_cleanly`
+- [x] `removing_the_watched_folder_closes_the_watcher_cleanly` — [test in #615](https://github.com/rokartur/agent/blob/6bc869f/ade/core/src/file_watch.rs)
 
 ## ade/src/ui/forge.rs
 
