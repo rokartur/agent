@@ -56,7 +56,7 @@ bench_tauri() {
         value=$(jq -er --arg key "$metric" '.[$key] | numbers | select(. >= 0)' "$work/streams")
         record "$name" "$metric" "$value"
     done
-    for metric in term_p95_ms echo_p95_ms terms_rss_mb; do
+    for metric in term_p95_ms flood_mb_per_s echo_p95_ms terms_rss_mb; do
         value=$(jq -er --arg key "$metric" '.[$key] | numbers | select(. >= 0)' "$work/terminal")
         record "$name" "$metric" "$value"
     done
@@ -118,7 +118,7 @@ done
 
 # Each metric with the limit ADR 0008 sets for the Tauri build.
 if [ "$app" = tauri ]; then
-    metrics="start_ms:510 idle_cpu_s:2.4 stream_p95_ms:10.2 stream_rss_mb:1000 term_p95_ms:10.2 echo_p95_ms:11.1 terms_rss_mb:1150"
+    metrics="start_ms:510 idle_cpu_s:2.4 stream_p95_ms:10.2 stream_rss_mb:1000 term_p95_ms:10.2 flood_mb_per_s echo_p95_ms:11.1 terms_rss_mb:1150"
 else
     metrics="start_ms frame_p95_ms stream_cpu_s stream_gcycles stream_p95_ms stream_rss_mb idle_cpu_s hidden_cpu_s terms_peak_mb terms_shown_mb crew_cpu_s crew_rss_mb crew_idle_cpu_s"
 fi
