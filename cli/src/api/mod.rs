@@ -20,6 +20,7 @@ pub mod openai_chat;
 pub mod xai;
 
 mod catalog;
+mod pool_upload;
 mod request;
 mod stream;
 mod thread;
@@ -845,7 +846,17 @@ impl Client {
         }
         let Outgoing { call, body, parser, hint, gzip } = self.outgoing(account, request)?;
         let call = call.header("content-type", "application/json");
-        let sent = if gzip { call.header("content-encoding", "gzip").send(gzipped(body.to_string().as_bytes())) } else { call.send(body.to_string()) };
+        let body = body.to_string();
+        let sent = if let Secret::Pool { url, .. } = &account.secret
+            && body.len() >= pool_upload::THRESHOLD
+        {
+            let mut upload = pool_upload::Upload::new(&self.home, url, body.as_bytes(), abort).map_err(|e| ApiError::fatal(e.to_string()))?;
+            call.config().timeout_send_body(Some(STREAM_IDLE)).build().header("content-length", body.len()).send(ureq::SendBody::from_reader(&mut upload))
+        } else if gzip {
+            call.header("content-encoding", "gzip").send(gzipped(body.as_bytes()))
+        } else {
+            call.send(body)
+        };
         let response = sent.map_err(|e| ApiError::retryable(format!("Request failed: {e}.{hint}")))?;
         let status = response.status().as_u16();
         if ((account.provider == "anthropic" && account.is_oauth()) || account.is_pool())
