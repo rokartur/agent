@@ -27,8 +27,9 @@ fi
 [[ "$display" =~ ^[0-9]+$ ]]
 run=$(mktemp -d "/tmp/ade-tauri-490-studio-e2e.XXXXXX")
 export ADE_TEST_POSITIONS="$run/positions.log" ADE_E2E_PORT=${ADE_E2E_PORT:-29410}
-echo "Test display $display ($display_name), results in $run"
 swiftc "$ade/scripts/e2e-display.swift" -o "$run/positions"
+"$run/positions" "$ADE_APP" "$display" --check
+echo "Test display $display ($display_name), results in $run"
 : > "$ADE_TEST_POSITIONS"
 "$run/positions" "$ADE_APP" "$display" > "$ADE_TEST_POSITIONS" &
 monitor=$!

@@ -6,10 +6,15 @@ let exe = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath
 let display = CGDirectDisplayID(CommandLine.arguments[2])!
 let screen = CGDisplayBounds(display)
 var recorded = Set<String>()
-guard AXIsProcessTrusted(), CGDisplayIsOnline(display) != 0 else {
-    FileHandle.standardError.write(Data("Window placement needs macOS Accessibility permission and an online display.\n".utf8))
+guard display != kCGNullDirectDisplay, CGDisplayIsOnline(display) != 0, CGDisplayIsActive(display) != 0 else {
+    FileHandle.standardError.write(Data("Test display \(display) is offline or inactive in macOS.\n".utf8))
     exit(2)
 }
+guard AXIsProcessTrusted() else {
+    FileHandle.standardError.write(Data("Window placement needs macOS Accessibility permission.\n".utf8))
+    exit(2)
+}
+if CommandLine.arguments.last == "--check" { exit(0) }
 while true {
     autoreleasepool {
         let own = NSWorkspace.shared.runningApplications.filter {
