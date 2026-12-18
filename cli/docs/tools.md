@@ -60,7 +60,7 @@ The prompt offers Yes, Yes and don't ask again, No, and "No, and tell the agent 
 
 A subagent started from `Ask` or accept edits runs in `Auto` (`subagent::start`): the child has no UI to ask in, so the reviewer model approves its commands, not the user. The parent's prompt to start it says so ("They run commands and edits under the auto-mode reviewer"), so the user agrees to that before it runs. Deny and ask rules and `before_tool` hooks still apply in the child; an ask rule there is denied, as every prompt in a headless run is. A background script never loosens: it refuses to start outside full access and `Auto` (above).
 
-`permissions` in `settings.json` holds rules that outlive the session:
+`permissions` in `settings.json` holds rules that outlive the session. `/permissions` shows them in a panel (`tui/permissions_panel.rs`): a Mode tab, Allow, Ask and Deny tabs that list each rule with its source, and a Session tab with this session's "don't ask again" grants. `a` adds a rule to the global `~/.agents/settings.json` once `check_rules` accepts it, and `d` deletes a global rule; a rule from a project's `.agents/settings.json` shows as read-only. `d` on a grant removes it, so the next matching call asks again. `/permissions <mode>` still sets the mode directly. The rules in `settings.json`:
 
 ```json
 "permissions": {"allow": ["Bash(cargo test*)", "mcp__github__*"], "ask": ["Bash(git push*)"], "deny": ["Read(.env*)", "Edit(**/secrets/**)"]}

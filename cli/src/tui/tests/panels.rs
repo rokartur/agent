@@ -592,3 +592,49 @@ fn settings_stats_switches_models_ranges_and_scrolls_to_the_last_row() {
     assert!(!screen(&mut app, 40, 16).contains("Cache "));
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn permissions_lists_rules_by_source_and_edits_only_global_ones_and_session_grants() {
+    let home = std::env::temp_dir().join(format!("agent-permissions-panel-{}", std::process::id()));
+    std::fs::create_dir_all(home.join(".agents")).unwrap();
+    std::fs::write(home.join(".agents/settings.json"), r#"{"permissions": {"deny": ["Bash(rm*)"]}}"#).unwrap();
+    let mut app = test_app(&home);
+    app.settings.permissions.deny.push("Read(.env*)".into());
+    let ls = crate::agent::permissions::request_for("Bash", &json!({"command": "ls"}), &[]).unwrap();
+    app.grants.lock().unwrap().add(&ls);
+    let saved_deny = |home: &Path| settings::load(home).unwrap().permissions.deny;
+    let screen = |app: &mut App| app.frame(100, 30).0.iter().map(text).collect::<Vec<_>>().join("\n");
+    let type_rule = |app: &mut App, rule: &str| {
+        app.key(KeyCode::Char('a').into());
+        for c in rule.chars() {
+            app.key(KeyCode::Char(c).into());
+        }
+        app.key(KeyCode::Enter.into());
+    };
+
+    app.submit("/permissions".into(), false);
+    assert!(screen(&mut app).contains("✓ ") && screen(&mut app).contains("accept edits"));
+    for _ in 0..3 {
+        app.key(KeyCode::Right.into());
+    }
+    let deny = screen(&mut app);
+    assert!(deny.contains("Bash(rm*)") && deny.contains("global") && deny.contains("Read(.env*)") && deny.contains("project, read-only"), "{deny}");
+    app.key(KeyCode::Down.into());
+    app.key(KeyCode::Char('d').into());
+    assert_eq!(app.settings.permissions.deny, ["Bash(rm*)", "Read(.env*)"], "a project rule is read-only");
+    type_rule(&mut app, "Edit(secrets/**)");
+    assert_eq!(saved_deny(&home), ["Bash(rm*)", "Edit(secrets/**)"], "the project rule stays out of the global file");
+    app.key(KeyCode::Up.into());
+    app.key(KeyCode::Up.into());
+    app.key(KeyCode::Char('d').into());
+    assert_eq!(saved_deny(&home), ["Edit(secrets/**)"]);
+    type_rule(&mut app, "Read(.env");
+    assert!(matches!(&app.panel, Some(Panel::Permissions(PermissionsPanel { adding: Some(_), .. }))), "a rule that does not parse stays in the field");
+    app.key(KeyCode::Esc.into());
+    app.key(KeyCode::Right.into());
+    assert!(screen(&mut app).contains("bash:ls"));
+    app.key(KeyCode::Char('d').into());
+    let granted = app.grants.lock().unwrap().allows(&ls);
+    std::fs::remove_dir_all(&home).ok();
+    assert!(!granted, "a removed grant asks again");
+}

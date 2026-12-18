@@ -87,6 +87,7 @@ pub(super) enum Panel {
         note: Option<Editor>,
     },
     Ask(ask::AskPanel),
+    Permissions(PermissionsPanel),
     Todos {
         index: usize,
     },
@@ -266,6 +267,7 @@ impl App {
             Panel::Settings { .. } => self.settings_key(key),
             Panel::SettingsInfo(_) => self.info_key(key),
             Panel::Todos { .. } => self.todos_key(key.code),
+            Panel::Permissions(_) => self.permissions_key(key),
             Panel::Skills { .. } => self.skills_key(key),
             Panel::Mcp { .. } => self.mcp_key(key),
             Panel::Plugins { .. } => self.plugins_key(key.code),
@@ -420,6 +422,7 @@ impl App {
             Panel::Permission { request, index, note, .. } => permission_lines(request, *index, note.as_ref(), width),
             Panel::Ask(ask) => ask.render(width),
             Panel::Todos { index } => self.todos_panel(index, width),
+            Panel::Permissions(panel) => self.permissions_panel(panel, width),
             Panel::Plugins { index, confirm } => self.plugins_panel(index, confirm, width),
             Panel::Skills { query, index } => self.skills_panel(query, index, width),
             Panel::Mcp { index, confirm } => self.mcp_panel(index, confirm, width),

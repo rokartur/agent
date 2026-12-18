@@ -31,7 +31,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("settings", MidTurn::Runs, "Open settings menu"),
     ("config", MidTurn::Runs, "Search and change settings, or set one: /config theme=light"),
     ("theme", MidTurn::Runs, "Pick colors for a dark or light terminal, or a color-blind or 16-color one, and the code highlighting theme"),
-    ("permissions", MidTurn::Runs, "<mode>: ask, accept edits, auto or full access"),
+    ("permissions", MidTurn::Runs, "[mode]: Pick the mode, and list, add and delete allow, ask and deny rules and this session's grants"),
     ("approvals", MidTurn::Runs, "Alias of /permissions"),
     ("auto-review", MidTurn::Runs, "List calls the auto-mode reviewer denied; <n> allows one once, <n> session for the session"),
     ("thinking", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
@@ -271,10 +271,7 @@ impl App {
                     _ => self.push(Item::Error(format!("Usage: /auto-review <1-{}> [once|session]", self.auto_denials.len()))),
                 }
             }
-            "permissions" if args.is_empty() => {
-                let modes: Vec<String> = MODES.iter().map(|m| format!("{:<12}\t{}", m.label(), m.description())).collect();
-                self.system("permissions", format!("mode {}\n{}\nChange with /permissions <mode> or /settings", self.settings.permission_mode.label(), modes.join("\n")));
-            }
+            "permissions" if args.is_empty() => self.open_permissions(),
             "permissions" => match Mode::parse(args) {
                 Some(mode) => {
                     self.update_settings(|s| s.permission_mode = mode);

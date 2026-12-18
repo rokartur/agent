@@ -543,6 +543,17 @@ impl Grants {
     pub fn spend_once(&mut self, request: &Request) {
         self.once.remove(&request.grant);
     }
+
+    /// The "don't ask again" grant keys, sorted, for /permissions.
+    pub fn list(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self.always.iter().cloned().collect();
+        keys.sort();
+        keys
+    }
+
+    pub fn remove(&mut self, key: &str) {
+        self.always.remove(key);
+    }
 }
 
 pub const REVIEW_SYSTEM: &str = "You review tool calls a coding agent wants to run on the user's machine. \
