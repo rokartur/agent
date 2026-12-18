@@ -379,3 +379,23 @@ fn image_tags_sit_right_under_their_prompt() {
     assert!(blank_between(&images, &Item::User("next".into())));
     assert!(blank_between(&prompt, &Item::User("next".into())));
 }
+
+#[test]
+fn edit_shows_compact_inline_diff_by_default_and_collapses_large_diffs() {
+    let diff = "- old_line\r\n+ new_line\r\n";
+    let item = Item::Tool { id: "1".into(), name: "Edit".into(), input: json!({"file_path": "src/a.rs"}), result: Some((diff.into(), false)), progress: None, started: None, calls: Vec::new() };
+    let shown: Vec<String> = render_item_opts(&item, 80, false, false, true, Path::new("/repo")).iter().map(text).collect();
+    assert_eq!(shown.len(), 3, "{shown:?}");
+    assert!(shown[1].contains("- old_line") && !shown[1].contains('\r'));
+    assert!(shown[2].contains("+ new_line") && !shown[2].contains('\r'));
+
+    // With inline_diffs disabled, only the header row is shown when collapsed.
+    let hidden: Vec<String> = render_item_opts(&item, 80, false, false, false, Path::new("/repo")).iter().map(text).collect();
+    assert_eq!(hidden.len(), 1, "{hidden:?}");
+
+    // Large diffs collapse cleanly with a `more lines` hint.
+    let big_diff = (1..=30).map(|i| format!("+ line {i}")).collect::<Vec<_>>().join("\n");
+    let big = Item::Tool { id: "2".into(), name: "Edit".into(), input: json!({"file_path": "src/a.rs"}), result: Some((big_diff, false)), progress: None, started: None, calls: Vec::new() };
+    let collapsed: Vec<String> = render_item_opts(&big, 80, false, false, true, Path::new("/repo")).iter().map(text).collect();
+    assert!(collapsed.last().unwrap().contains("more lines"), "{collapsed:?}");
+}

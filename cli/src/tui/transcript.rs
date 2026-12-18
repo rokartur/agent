@@ -39,7 +39,12 @@ pub(super) fn prompt_rows(text: &str, style: Style, width: usize) -> Vec<Line> {
     rows
 }
 
+#[cfg(test)]
 pub(super) fn render_item(item: &Item, width: usize, expanded: bool, thinking_shown: bool, cwd: &Path) -> Vec<Line> {
+    render_item_opts(item, width, expanded, thinking_shown, true, cwd)
+}
+
+pub(super) fn render_item_opts(item: &Item, width: usize, expanded: bool, thinking_shown: bool, inline_diffs: bool, cwd: &Path) -> Vec<Line> {
     match item {
         Item::Lines(lines) => lines.clone(),
         Item::System { tone: Tone::Detail, .. } if !expanded => Vec::new(),
@@ -71,10 +76,10 @@ pub(super) fn render_item(item: &Item, width: usize, expanded: bool, thinking_sh
             lines
         }
         Item::Tool { name, input, result, progress, calls, .. } => {
-            let mut lines = render_tool(name, input, result.as_ref(), width, expanded, cwd);
+            let mut lines = render_tool_opts(name, input, result.as_ref(), width, expanded, inline_diffs, cwd);
             // A script's calls go between its code and its result.
             let at = lines.iter().position(|line| line.first().is_some_and(|lead| lead.text == "└ ")).unwrap_or(lines.len());
-            let rows = calls.iter().flat_map(|call| render_item(call, width.saturating_sub(2), expanded, thinking_shown, cwd)).map(|row| [vec![span("  ", PLAIN)], row].concat());
+            let rows = calls.iter().flat_map(|call| render_item_opts(call, width.saturating_sub(2), expanded, thinking_shown, inline_diffs, cwd)).map(|row| [vec![span("  ", PLAIN)], row].concat());
             lines.splice(at..at, rows);
             if let Some(progress) = progress.as_ref().filter(|_| result.is_none()) {
                 lines.push(truncate(&vec![span("└ ", MUTED), span(progress, MUTED)], width));
@@ -195,7 +200,15 @@ pub(super) fn subagent_done_lines(run: &Run, width: usize) -> Vec<Line> {
     lines
 }
 
+/// Compact inline diff row cap under collapsed Edit/ReplaceLines/InsertLines calls.
+const INLINE_DIFF_LINES: usize = 14;
+
+#[cfg(test)]
 pub(super) fn render_tool(name: &str, input: &Value, result: Option<&(String, bool)>, width: usize, expanded: bool, cwd: &Path) -> Vec<Line> {
+    render_tool_opts(name, input, result, width, expanded, true, cwd)
+}
+
+fn render_tool_opts(name: &str, input: &Value, result: Option<&(String, bool)>, width: usize, expanded: bool, inline_diffs: bool, cwd: &Path) -> Vec<Line> {
     // The list itself replaces this row once the call ends; see show_todos.
     if result.is_none() && edits_todos(name, input) {
         return vec![vec![span("•", MUTED), span(" Update Todos", TOOL_NAME)]];
@@ -244,6 +257,16 @@ pub(super) fn render_tool(name: &str, input: &Value, result: Option<&(String, bo
     };
     if !expanded {
         let mut lines = vec![truncate(&header, width)];
+        if inline_diffs
+            && edits_lines
+            && let Some((output, false)) = result
+        {
+            let diff = output.split("\n\n").next().unwrap_or_default().replace("\r\n", "\n").replace('\r', "");
+            if diff.lines().any(|line| line.starts_with('+') || line.starts_with('-')) {
+                lines.extend(output_lines(&diff, TOOL_ARGS, true, INLINE_DIFF_LINES, width));
+                return lines;
+            }
+        }
         if let Some((output, _)) = result.filter(|_| preview) {
             lines.extend(output_lines(output.trim_matches('\n'), TOOL_ARGS, false, PREVIEW_LINES, width));
         }
@@ -270,12 +293,16 @@ fn output_lines(output: &str, style: Style, is_diff: bool, limit: usize, width: 
     let pretty = serde_json::from_str::<Value>(output).ok().filter(|v| v.is_object() || v.is_array()).and_then(|v| serde_json::to_string_pretty(&v).ok());
     let output = pretty.as_deref().unwrap_or(output);
     let mut lines = Vec::new();
-    for (index, line) in output.lines().take(limit).map(|line| line.replace('\t', "    ")).enumerate() {
+    for (index, line) in output.lines().take(limit).map(|line| line.trim_end_matches('\r').replace('\t', "    ")).enumerate() {
         let lead = if index == 0 { "└ " } else { "  " };
-        let style = match line.chars().next() {
-            Some('+') if is_diff => OK,
-            Some('-') if is_diff => ERROR,
-            _ => style,
+        let style = if is_diff && line.starts_with("@@") {
+            MUTED
+        } else {
+            match line.chars().next() {
+                Some('+') if is_diff => OK,
+                Some('-') if is_diff => ERROR,
+                _ => style,
+            }
         };
         lines.push(truncate(&vec![span(lead, MUTED), span(line, style)], width));
     }

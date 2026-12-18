@@ -106,6 +106,94 @@ pub struct Request {
 
 /// None for tools that run without asking in every mode. `files` are the files an edit call changes, from `edit_hooks::edited_files`,
 /// or the file of the saved workflow a Workflow call runs by name.
+/// Builds a compact diff preview (capped at 24 lines) for edit approval prompts, normalizing CRLF to LF.
+fn edit_diff_preview(tool: &str, input: &Value, file: Option<&Path>) -> Option<String> {
+    const MAX_LINES: usize = 24;
+    let mut lines: Vec<String> = Vec::new();
+    match tool {
+        "Edit" => {
+            let push_pair = |lines: &mut Vec<String>, old: &str, new: &str| {
+                let old_lines: Vec<&str> = old.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+                let new_lines: Vec<&str> = new.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+                let prefix = old_lines.iter().zip(&new_lines).take_while(|(a, b)| a == b).count();
+                let old_rest = &old_lines[prefix..];
+                let new_rest = &new_lines[prefix..];
+                let suffix = old_rest.iter().rev().zip(new_rest.iter().rev()).take_while(|(a, b)| a == b).count();
+                for l in &old_rest[..old_rest.len().saturating_sub(suffix)] {
+                    lines.push(format!("- {l}"));
+                }
+                for l in &new_rest[..new_rest.len().saturating_sub(suffix)] {
+                    lines.push(format!("+ {l}"));
+                }
+            };
+            if let Some(edits) = input["edits"].as_array() {
+                for edit in edits {
+                    if let (Some(old), Some(new)) = (edit["old_string"].as_str(), edit["new_string"].as_str()) {
+                        push_pair(&mut lines, old, new);
+                    }
+                }
+            } else if let (Some(old), Some(new)) = (input["old_string"].as_str(), input["new_string"].as_str()) {
+                push_pair(&mut lines, old, new);
+            }
+        }
+        "Write" => {
+            let new = input["content"].as_str()?;
+            let new_lines: Vec<&str> = new.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+            if let Some(existing) = file.and_then(|p| std::fs::read_to_string(p).ok()) {
+                let old_lines: Vec<&str> = existing.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+                let prefix = old_lines.iter().zip(&new_lines).take_while(|(a, b)| a == b).count();
+                let old_rest = &old_lines[prefix..];
+                let new_rest = &new_lines[prefix..];
+                let suffix = old_rest.iter().rev().zip(new_rest.iter().rev()).take_while(|(a, b)| a == b).count();
+                for l in &old_rest[..old_rest.len().saturating_sub(suffix)] {
+                    lines.push(format!("- {l}"));
+                }
+                for l in &new_rest[..new_rest.len().saturating_sub(suffix)] {
+                    lines.push(format!("+ {l}"));
+                }
+            } else {
+                for l in new_lines {
+                    lines.push(format!("+ {l}"));
+                }
+            }
+        }
+        "ReplaceLines" | "InsertLines" => {
+            if let Some(text) = input["lines"].as_str().or_else(|| input["new_text"].as_str()).or_else(|| input["content"].as_str()) {
+                for l in text.split('\n').map(|l| l.trim_end_matches('\r')) {
+                    lines.push(format!("+ {l}"));
+                }
+            } else if let Some(arr) = input["lines"].as_array() {
+                for item in arr.iter().filter_map(Value::as_str) {
+                    lines.push(format!("+ {}", item.trim_end_matches('\r')));
+                }
+            }
+        }
+        _ => return None,
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    if lines.len() > MAX_LINES {
+        let hidden = lines.len() - MAX_LINES;
+        lines.truncate(MAX_LINES);
+        lines.push(format!("… {hidden} more lines"));
+    }
+    Some(lines.join("\n"))
+}
+
+fn first_real_file(files: &str) -> Option<&Path> {
+    let first = files.lines().next()?;
+    (!first.is_empty() && !first.starts_with("unresolved ")).then(|| Path::new(first))
+}
+
+#[cfg(test)]
+#[test]
+fn edit_request_includes_compact_diff_and_ignores_crlf_noise() {
+    let edit = serde_json::json!({"file_path": "a.rs", "old_string": "a\r\nb\r\nc", "new_string": "a\nb\nC"});
+    let req = request_for("Edit", &edit, &[PathBuf::from("/p/a.rs")]).unwrap();
+    assert!(req.detail.contains("- c") && req.detail.contains("+ C") && !req.detail.contains("- a") && !req.detail.contains('\r'), "{}", req.detail);
+}
+
 pub fn request_for(tool: &str, input: &Value, files: &[PathBuf]) -> Option<Request> {
     match tool {
         "Bash" => {
@@ -118,6 +206,12 @@ pub fn request_for(tool: &str, input: &Value, files: &[PathBuf]) -> Option<Reque
             // Unresolved anchors get a grant for this exact call, so one "don't ask again" cannot cover every later bad anchor.
             let files = if files.is_empty() { format!("unresolved {input}") } else { files };
             let (mut detail, mut grant) = (format!("{tool} in {files}"), format!("edit:{files}"));
+            if matches!(tool, "Edit" | "Write" | "ReplaceLines" | "InsertLines")
+                && let Some(preview) = edit_diff_preview(tool, input, first_real_file(&files))
+            {
+                detail.push('\n');
+                detail.push_str(&preview);
+            }
             // ImageGenerate sends its prompt and input images to another provider; a grant for the target must not cover other uploads.
             if tool == "ImageGenerate" {
                 detail.push_str(&format!("\nprompt: {}", input["prompt"].as_str().unwrap_or_default()));

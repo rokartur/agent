@@ -216,7 +216,7 @@ impl App {
         // Sticky header: the prompt of the turn at the top of the view, once its first line scrolls out above.
         if let Some(&(_, index)) = prompts.iter().find(|(top, _)| *top >= self.scroll + visible) {
             // shortcut: clicks and selection on the pinned rows hit the transcript lines under them.
-            let prompt = self.entries[index].lines(content_width, self.expanded, self.expanded && self.settings.expand_thinking, &self.cwd);
+            let prompt = self.entries[index].lines(content_width, self.expanded, self.expanded && self.settings.expand_thinking, self.settings.inline_diffs, &self.cwd);
             pin_prompt(&mut rows, prompt, content_width);
         }
         for (row, line) in rows.iter_mut().enumerate() {
@@ -297,7 +297,8 @@ impl App {
         let runs = if expanded {
             Vec::new()
         } else {
-            let drawn: Vec<bool> = self.entries.iter_mut().map(|entry| !entry.lines(width, expanded, thinking, &self.cwd).is_empty()).collect();
+            let inline_diffs = self.settings.inline_diffs;
+            let drawn: Vec<bool> = self.entries.iter_mut().map(|entry| !entry.lines(width, expanded, thinking, inline_diffs, &self.cwd).is_empty()).collect();
             folded_runs(&self.entries.iter().map(|entry| &entry.item).zip(drawn).collect::<Vec<_>>(), &self.settings.group_tools)
         };
         let mut folded_into = vec![None; self.entries.len()];
@@ -360,14 +361,14 @@ impl App {
                 // "turn" folds the answer's thinking too: the live preview showed it as it streamed, ctrl+o shows it whole.
                 None if turn && !expanded => match &self.entries[index].item {
                     Item::Assistant { thinking: reasoning, .. } if !reasoning.trim().is_empty() => {
-                        let lines = self.entries[index].lines(width, expanded, thinking, &self.cwd);
+                        let lines = self.entries[index].lines(width, expanded, thinking, self.settings.inline_diffs, &self.cwd);
                         // Thinking rows always carry their indent, so the first empty row is the gap before the answer; rewrapping the thinking every frame cost 9 ms at 300 turns.
                         let above = lines.iter().position(Vec::is_empty).map_or(lines.len(), |gap| gap + 1);
                         Cow::Borrowed(&lines[above..])
                     }
-                    _ => Cow::Borrowed(self.entries[index].lines(width, expanded, thinking, &self.cwd).as_slice()),
+                    _ => Cow::Borrowed(self.entries[index].lines(width, expanded, thinking, self.settings.inline_diffs, &self.cwd).as_slice()),
                 },
-                None => Cow::Borrowed(self.entries[index].lines(width, expanded, thinking, &self.cwd).as_slice()),
+                None => Cow::Borrowed(self.entries[index].lines(width, expanded, thinking, self.settings.inline_diffs, &self.cwd).as_slice()),
             };
             if lines.is_empty() {
                 continue;
@@ -770,7 +771,20 @@ pub(super) fn permission_lines(request: &Request, selected: usize, note: Option<
     let prefix = if request.kind == Kind::Command { crate::process::Shell::active().prompt() } else { "" };
     for (index, line) in request.detail.lines().enumerate() {
         let lead = if index == 0 { prefix } else { "  " };
-        lines.extend(wrap(&[span(format!("{lead}{line}"), BRIGHT.bold())], width, &vec![span("  ", PLAIN)]));
+        let style = if request.kind == Kind::Edit && index > 0 {
+            if line.starts_with('+') {
+                OK
+            } else if line.starts_with('-') {
+                ERROR
+            } else if line.starts_with("@@") || line.starts_with('…') {
+                MUTED
+            } else {
+                TOOL_ARGS
+            }
+        } else {
+            BRIGHT.bold()
+        };
+        lines.extend(wrap(&[span(format!("{lead}{line}"), style)], width, &vec![span("  ", PLAIN)]));
     }
     lines.push(Vec::new());
     for (index, option) in ["Yes", always, "No", "No, and tell the agent what to do instead"].iter().enumerate() {
