@@ -368,15 +368,44 @@ pub fn check_rules(rules: &Rules) -> Result<(), String> {
             return Err(format!("permissions.{list}: \"{rule}\" is not Tool or Tool(pattern)"));
         }
         if let Some(rule) = rules.iter().find(|rule| pattern_never_matches(rule)) {
-            return Err(format!("permissions.{list}: \"{rule}\" has a pattern, which only {} take; name the tool alone", SUBJECT_TOOLS.join(", ")));
+            return Err(format!("permissions.{list}: \"{rule}\" {}", pattern_error(rule)));
+        }
+        // An allow rule must hold for every subject, and a call has many parameters, so one parameter cannot allow it.
+        if list == "allow"
+            && let Some(rule) = rules.iter().find(|rule| parse_rule(rule).is_some_and(|(tool, pattern)| tool.starts_with("mcp__") && pattern.is_some()))
+        {
+            return Err(format!("permissions.allow: \"{rule}\" has a parameter pattern, which only deny and ask rules take; allow the tool by name"));
         }
     }
     Ok(())
 }
 
+/// Why `pattern_never_matches` refused `rule`, after its quoted text.
+pub fn pattern_error(rule: &str) -> String {
+    if rule.starts_with("mcp__") {
+        return "has a pattern, which an MCP tool takes only as <param>:<glob>, such as mcp__github__create_pull_request(repo:acme*)".into();
+    }
+    format!("has a pattern, which only {} take; name the tool alone", SUBJECT_TOOLS.join(", "))
+}
+
 /// A deny rule or a before_tool hook like this would guard nothing, silently.
 pub fn pattern_never_matches(rule: &str) -> bool {
-    parse_rule(rule).is_some_and(|(tool, pattern)| pattern.is_some() && !SUBJECT_TOOLS.iter().any(|name| wildcard(tool, name)))
+    let Some((tool, Some(pattern))) = parse_rule(rule) else { return false };
+    if tool.starts_with("mcp__") {
+        return mcp_param(pattern).is_none();
+    }
+    !SUBJECT_TOOLS.iter().any(|name| wildcard(tool, name))
+}
+
+/// Whether `repo:acme*` covers the subject `repo:acme-web`. Slashes either way, so one shared rule holds a Windows path on every system.
+fn param_matches(pattern: &str, subject: &str) -> bool {
+    let (Some((param, glob)), Some((key, value))) = (mcp_param(pattern), subject.split_once(':')) else { return false };
+    key == param && wildcard(&glob.replace('\\', "/"), &value.replace('\\', "/"))
+}
+
+/// `repo:acme*` as the parameter name and the glob its value must match.
+fn mcp_param(pattern: &str) -> Option<(&str, &str)> {
+    pattern.split_once(':').filter(|(param, glob)| !param.trim().is_empty() && !glob.is_empty())
 }
 
 /// What a rule's pattern is matched against: the command, the files with links and `..` resolved, or the URLs.
@@ -402,6 +431,17 @@ pub fn subjects(tool: &str, input: &Value, files: &[PathBuf], cwd: &Path) -> Vec
         }
         "WebFetch" => strings(&input["urls"].as_array().into_iter().flatten().chain([&input["url"]]).collect::<Vec<_>>()),
         "Video" => strings(&[&input["source"]]),
+        // `key:value` per top-level parameter with a string, number or bool value.
+        _ if tool.starts_with("mcp__") => input
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(key, value)| match value {
+                Value::String(text) => Some(format!("{key}:{text}")),
+                Value::Number(_) | Value::Bool(_) => Some(format!("{key}:{value}")),
+                _ => None,
+            })
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -438,6 +478,7 @@ pub fn rule_matches(rule: &str, tool: &str, subjects: &[String], cwd: &Path, all
             command_matches(&pattern, &command, allow) || (!allow && command.split(['(', '{', '\r']).any(|s| command_matches(&pattern, s, false)))
         }
         "WebFetch" | "Video" => wildcard(pattern, subject),
+        _ if tool.starts_with("mcp__") => param_matches(pattern, subject),
         _ => file_matches(pattern, subject, cwd),
     };
     !subjects.is_empty() && if allow { subjects.iter().all(matches) } else { subjects.iter().any(matches) }
@@ -736,6 +777,32 @@ mod tests {
         assert_eq!(verdict(&allow, "mcp__gitlab__list_issues", &[], cwd), None);
         assert_eq!(verdict(&allow, "WebFetch", &strings(&["https://docs.rs/a/b"]), cwd), Some(Verdict::Allow));
         assert_eq!(verdict(&allow, "WebFetch", &strings(&["https://docs.rs/a", "https://evil.example/x"]), cwd), None);
+    }
+
+    #[test]
+    fn an_mcp_parameter_rule_denies_or_asks_for_matching_values_only() {
+        let cwd = Path::new("/w");
+        let call = |input: Value| subjects("mcp__github__create_pull_request", &input, &[], cwd);
+        let set = rules(
+            &["mcp__github__*"],
+            &["mcp__*__create_pull_request(repo:acme-*)"],
+            &["mcp__github__create_pull_request(repo:acme-secret)", "mcp__github__*(draft:false)", "mcp__fs__*(path:C:\\work\\*)"],
+        );
+        let tool = "mcp__github__create_pull_request";
+        assert_eq!(check_rules(&set), Ok(()));
+        assert_eq!(verdict(&set, tool, &call(json!({"repo": "acme-secret", "title": "x"})), cwd), Some(Verdict::Deny("mcp__github__create_pull_request(repo:acme-secret)".into())));
+        assert_eq!(verdict(&set, tool, &call(json!({"repo": "acme-web"})), cwd), Some(Verdict::Ask), "ask beats the allow on the whole server");
+        assert_eq!(verdict(&set, tool, &call(json!({"repo": "other", "draft": false})), cwd), Some(Verdict::Deny("mcp__github__*(draft:false)".into())), "a bool is matched as text");
+        assert_eq!(verdict(&set, tool, &call(json!({"repo": "other"})), cwd), Some(Verdict::Allow));
+        assert_eq!(verdict(&set, tool, &call(json!({"repo": ["acme-secret"], "owner": null})), cwd), Some(Verdict::Allow), "a list or a missing value matches nothing");
+        let path = subjects("mcp__fs__read", &json!({"path": "C:/work/a.txt"}), &[], cwd);
+        assert!(matches!(verdict(&set, "mcp__fs__read", &path, cwd), Some(Verdict::Deny(_))), "slashes either way");
+        for (bad, list) in [("mcp__github__*(repo)", "deny"), ("mcp__github__*(:acme)", "ask"), ("mcp__github__*(repo:)", "deny")] {
+            let bad_set = if list == "deny" { rules(&[], &[], &[bad]) } else { rules(&[], &[bad], &[]) };
+            let error = check_rules(&bad_set).unwrap_err();
+            assert!(error.contains("an MCP tool takes only as <param>:<glob>"), "{error}");
+        }
+        assert!(check_rules(&rules(&["mcp__github__*(repo:acme*)"], &[], &[])).unwrap_err().contains("only deny and ask rules take"));
     }
 
     #[test]
