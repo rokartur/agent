@@ -76,6 +76,7 @@ impl App {
                     self.editor.set_ghost(Some(text));
                 }
             }
+            Msg::StatusLine(lines) => self.custom_status_lines = lines,
             Msg::Reload(command) => {
                 // Typed or delivered while the update downloaded, they live only in this process.
                 let waiting = !self.queued_commands.is_empty() || !self.deferred_commands.is_empty() || !self.steering.lock().unwrap().is_empty() || !self.follow_ups.lock().unwrap().is_empty();
@@ -508,6 +509,37 @@ impl App {
             self.panel = Some(Panel::Plan { index: 0 });
         }
         self.git_due = Some(Instant::now());
+        self.refresh_status_line();
+    }
+
+    pub(super) fn refresh_status_line(&self) {
+        let cmd = if !self.settings.status_line_command.is_empty() {
+            self.settings.status_line_command.clone()
+        } else if let Some(claude_cmd) = statusline::claude_status_line_command(&self.home) {
+            claude_cmd
+        } else {
+            return;
+        };
+        let window = self.context_window();
+        let used_pct = (self.context_tokens * 100).checked_div(window).unwrap_or(0);
+        let cost = usage::total_cost(&self.session_usage, &self.client.catalog()).unwrap_or(0.0);
+        let payload = json!({
+            "session_id": self.session_id,
+            "version": env!("CARGO_PKG_VERSION"),
+            "workspace": { "current_dir": self.cwd },
+            "model": { "id": self.settings.model, "display_name": self.model().as_ref().map_or(self.settings.model.clone(), models::short_label) },
+            "context_window": { "context_window_size": window, "used_tokens": self.context_tokens, "used_percentage": used_pct },
+            "cost": { "total_cost_usd": cost },
+            "git_branch": self.git.branch.as_deref().unwrap_or_default(),
+            "permission_mode": self.settings.permission_mode.label(),
+        });
+        let cwd = self.cwd.clone();
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            if let Ok(lines) = statusline::run_command(&cmd, &cwd, &payload, statusline::TIMEOUT) {
+                let _ = events.send(Msg::StatusLine(lines));
+            }
+        });
     }
 
     fn spawn_prompt_suggestion(&self, answer: String) {

@@ -40,6 +40,19 @@
     "inline_diffs": { "type": "boolean", "default": true, "description": "Show compact coloured diffs inline under edit tool calls." },
     "prompt_suggestions": { "type": "boolean", "default": true, "description": "Suggest a short next prompt as dim ghost text after a turn ends (Tab or Right accepts)." },
     "editor_mode": { "type": "string", "enum": ["normal", "vim"], "default": "normal", "description": "Composer editing mode: standard readline (normal) or modal Vim (vim)." },
+    "status_line": {
+      "type": "object",
+      "properties": {
+        "command": { "type": "string", "default": "", "description": "Shell command receiving session JSON on stdin and printing status lines on stdout (1 s timeout)." }
+      },
+      "default": { "command": "" }
+    },
+    "status_items": {
+      "type": "array",
+      "items": { "type": "string", "enum": ["cwd", "git", "model", "context", "cost"] },
+      "default": ["cwd", "git", "model", "context", "cost"],
+      "description": "Corner status items toggled by /statusline."
+    },
     "footer_cost": { "type": "boolean", "default": true, "description": "Show the session's cost in the top-right corner: what OpenRouter billed, else the tokens at list prices." },
     "glyphs": { "type": "string", "enum": ["auto", "unicode", "ascii"], "default": "auto", "description": "How UI glyphs are rendered and measured: auto detects ambiguous-width terminals, unicode forces narrow Unicode, ascii uses ASCII fallbacks." },
     "footer_account": { "type": "boolean", "default": false, "description": "Show the name of the account in use after the model in the top-right corner." },

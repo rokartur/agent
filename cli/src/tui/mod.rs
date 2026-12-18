@@ -32,6 +32,7 @@ mod session_panels;
 mod settings_info;
 mod settings_panels;
 mod skills;
+mod statusline;
 mod stream;
 mod terminal_setup;
 mod transcript;
@@ -180,6 +181,8 @@ enum Msg {
     Done(Result<String, String>),
     /// Suggested next prompt from `small_model` after a turn completes.
     Suggestion(String),
+    /// Output lines from the custom `status_line` command.
+    StatusLine(Vec<String>),
     /// The model the worker settled on with the notice of a swapped model, and the failed model lists.
     ModelSettled {
         model: Result<(String, Option<String>), String>,
@@ -597,6 +600,8 @@ struct App {
     raw_mode: bool,
     /// True once the user typed a key since the current turn began (skips suggestions when away).
     user_active_for_suggestion: bool,
+    /// Last good stdout lines from the custom `status_line` command.
+    custom_status_lines: Vec<String>,
     quit: bool,
     /// Set by Msg::Reload together with `quit`.
     reload: Option<std::process::Command>,
@@ -968,6 +973,7 @@ impl App {
             transcript_nav: TranscriptNav::default(),
             raw_mode: false,
             user_active_for_suggestion: false,
+            custom_status_lines: Vec::new(),
             quit: false,
             reload: None,
             skills: Vec::new(),

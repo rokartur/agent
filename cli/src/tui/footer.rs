@@ -12,63 +12,70 @@ impl App {
                 _ => short_path(&path),
             }
         };
+        let show = |item: &str| self.settings.status_items.iter().any(|i| i == item);
         let mut rows = Vec::new();
-        let mut place = Vec::new();
-        // Every remote client names the same host, the computer this session server runs on.
-        if let Some(host) = self.clients.iter().map(|client| &client.place.environment).find(|environment| *environment != crate::tailnet::LOCAL) {
-            place.push(span(format!("{host} "), SYSTEM.bold()));
+        if show("cwd") {
+            let mut place = Vec::new();
+            // Every remote client names the same host, the computer this session server runs on.
+            if let Some(host) = self.clients.iter().map(|client| &client.place.environment).find(|environment| *environment != crate::tailnet::LOCAL) {
+                place.push(span(format!("{host} "), SYSTEM.bold()));
+            }
+            place.push(span(tilde(&self.cwd), PLAIN.bold()));
+            rows.push(place);
         }
-        place.push(span(tilde(&self.cwd), PLAIN.bold()));
-        rows.push(place);
 
         let mut git = Vec::new();
-        match (&self.git.main, &self.git.branch) {
-            (Some(main), branch) => git.push(vec![span(format!("{} → {}", branch.as_deref().unwrap_or("detached"), main.branch), Style::fg(222))]),
-            (None, Some(branch)) => git.push(vec![span(branch, MUTED)]),
-            (None, None) => {}
-        }
-        let mut changes = Vec::new();
-        if self.git.changed > 0 {
-            changes.push(format!("{} changed", self.git.changed));
-        }
-        if self.git.ahead > 0 {
-            changes.push(format!("↑{}", self.git.ahead));
-        }
-        if self.git.behind > 0 {
-            changes.push(format!("↓{}", self.git.behind));
-        }
-        if !changes.is_empty() {
-            git.push(vec![span(changes.join(" "), WARN)]);
-        }
-        if self.git.others > 0 {
-            git.push(vec![span(format!("+{} wt", self.git.others), MUTED)]);
-        }
-        for dir in &self.extra_dirs {
-            let name = dir.file_name().map_or(dir.display().to_string(), |name| name.to_string_lossy().into_owned());
-            git.push(vec![span(format!("+ {name}"), MUTED)]);
-        }
-        if !git.is_empty() {
-            rows.push(joined(git, span("  ", PLAIN)));
+        if show("git") {
+            match (&self.git.main, &self.git.branch) {
+                (Some(main), branch) => git.push(vec![span(format!("{} → {}", branch.as_deref().unwrap_or("detached"), main.branch), Style::fg(222))]),
+                (None, Some(branch)) => git.push(vec![span(branch, MUTED)]),
+                (None, None) => {}
+            }
+            let mut changes = Vec::new();
+            if self.git.changed > 0 {
+                changes.push(format!("{} changed", self.git.changed));
+            }
+            if self.git.ahead > 0 {
+                changes.push(format!("↑{}", self.git.ahead));
+            }
+            if self.git.behind > 0 {
+                changes.push(format!("↓{}", self.git.behind));
+            }
+            if !changes.is_empty() {
+                git.push(vec![span(changes.join(" "), WARN)]);
+            }
+            if self.git.others > 0 {
+                git.push(vec![span(format!("+{} wt", self.git.others), MUTED)]);
+            }
+            for dir in &self.extra_dirs {
+                let name = dir.file_name().map_or(dir.display().to_string(), |name| name.to_string_lossy().into_owned());
+                git.push(vec![span(format!("+ {name}"), MUTED)]);
+            }
+            if !git.is_empty() {
+                rows.push(joined(git, span("  ", PLAIN)));
+            }
         }
 
-        let level = self.efforts().current;
-        let mut model = vec![span(self.model().as_ref().map_or(LOADING_MODELS.into(), models::short_label), MUTED), span(" ", PLAIN), span(level, thinking_style(level))];
-        if self.ultracode {
-            model.push(span(" Ultracode", Style::rgb(0x54aaff).bold()));
+        if show("model") {
+            let level = self.efforts().current;
+            let mut model = vec![span(self.model().as_ref().map_or(LOADING_MODELS.into(), models::short_label), MUTED), span(" ", PLAIN), span(level, thinking_style(level))];
+            if self.ultracode {
+                model.push(span(" Ultracode", Style::rgb(0x54aaff).bold()));
+            }
+            // Fast tiers bill up to 6x, so the corner names the one in use.
+            if self.settings.speed != "standard" {
+                model.push(span(format!(" {}", self.settings.speed), WARN));
+            }
+            if self.settings.footer_account
+                && let Some((name, _)) = self.model().and_then(|m| self.client.account(&m.provider))
+            {
+                model.push(span(format!("{FOOTER_SEPARATOR}{name}"), DIM));
+            }
+            rows.push(model);
         }
-        // Fast tiers bill up to 6x, so the corner names the one in use.
-        if self.settings.speed != "standard" {
-            model.push(span(format!(" {}", self.settings.speed), WARN));
-        }
-        if self.settings.footer_account
-            && let Some((name, _)) = self.model().and_then(|m| self.client.account(&m.provider))
-        {
-            model.push(span(format!("{FOOTER_SEPARATOR}{name}"), DIM));
-        }
-        rows.push(model);
 
         let mut spend = Vec::new();
-        if self.context_tokens > 0 {
+        if show("context") && self.context_tokens > 0 {
             let percent = (self.context_tokens * 100).checked_div(self.context_window()).unwrap_or(0);
             spend.push(vec![span(format!("ctx {} {percent}%", tokens(self.context_tokens)), context_style(percent))]);
         }
@@ -85,7 +92,8 @@ impl App {
             }
             spend.push(line);
         }
-        if self.settings.footer_cost
+        if show("cost")
+            && self.settings.footer_cost
             && let Some(cost) = usage::total_cost(&self.session_usage, &self.client.catalog())
         {
             spend.push(vec![span(usage::dollars(cost), MUTED)]);
@@ -116,6 +124,9 @@ impl App {
         let profiles: Vec<&str> = self.settings.active_profiles.iter().filter(|profile| self.settings.skill_profiles.contains_key(*profile)).map(String::as_str).collect();
         if !profiles.is_empty() {
             modes.push(format!("profile {}", profiles.join(", ")));
+        }
+        for line in &self.custom_status_lines {
+            modes.push(line.clone());
         }
         if self.settings.editor_mode == "vim" {
             modes.push(if self.editor.vim_mode() == editor::VimMode::Normal { "-- NORMAL --".into() } else { "-- INSERT --".into() });

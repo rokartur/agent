@@ -52,6 +52,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("hotkeys", MidTurn::Runs, "Show all keyboard shortcuts"),
     ("raw", MidTurn::Runs, "Toggle raw mode (disable mouse capture for native terminal selection)"),
     ("vim", MidTurn::Runs, "Toggle Vim editing mode for the composer"),
+    ("statusline", MidTurn::Runs, "[toggle <item> | command <cmd> | reset]: Configure status corner items or custom status line command"),
     ("keybindings", MidTurn::Runs, "Open ~/.agents/keybindings.json in your editor and reload on save"),
     ("terminal-setup", MidTurn::Runs, "[apply]: Check or install Shift+Enter newline and Option-as-Meta setup for this terminal"),
     ("compact", MidTurn::Waits, "[note]: Summarize older messages"),
@@ -423,6 +424,53 @@ impl App {
                 self.update_settings(|s| s.editor_mode = next.into());
                 self.editor.set_vim_mode(editor::VimMode::Insert);
                 self.system("vim", if enable { "Vim mode on (Esc enters NORMAL, i/a/o returns to INSERT)." } else { "Vim mode off." });
+            }
+            "statusline" => {
+                let trimmed = args.trim();
+                if let Some(item) = trimmed.strip_prefix("toggle ").map(str::trim) {
+                    if !statusline::DEFAULT_ITEMS.contains(&item) {
+                        self.push(Item::Error(format!("Unknown status item `{item}`. Valid: {}.", statusline::DEFAULT_ITEMS.join(", "))));
+                    } else {
+                        let name = item.to_string();
+                        self.update_settings(|s| {
+                            if let Some(pos) = s.status_items.iter().position(|i| i == &name) {
+                                s.status_items.remove(pos);
+                            } else {
+                                s.status_items.push(name.clone());
+                            }
+                        });
+                        self.system("statusline", format!("Status items: {}", self.settings.status_items.join(", ")));
+                    }
+                } else if let Some(cmd) = trimmed.strip_prefix("command ").map(str::trim) {
+                    let cmd = cmd.to_string();
+                    self.update_settings(|s| s.status_line_command = cmd.clone());
+                    self.custom_status_lines.clear();
+                    self.refresh_status_line();
+                    self.system("statusline", if cmd.is_empty() { "Cleared custom status line command.".into() } else { format!("Set status line command: {cmd}") });
+                } else if trimmed == "reset" {
+                    self.update_settings(|s| {
+                        s.status_items = statusline::DEFAULT_ITEMS.iter().map(|i| (*i).to_string()).collect();
+                        s.status_line_command.clear();
+                    });
+                    self.custom_status_lines.clear();
+                    self.system("statusline", "Reset status line to defaults.");
+                } else {
+                    let cmd = if !self.settings.status_line_command.is_empty() {
+                        self.settings.status_line_command.clone()
+                    } else if let Some(c) = statusline::claude_status_line_command(&self.home) {
+                        format!("{c} (from ~/.claude/settings.json)")
+                    } else {
+                        "(none)".into()
+                    };
+                    self.system(
+                        "statusline",
+                        format!(
+                            "Items: {} (available: {})\nCommand: {cmd}\nUsage: /statusline toggle <item> | /statusline command <cmd> | /statusline reset",
+                            self.settings.status_items.join(", "),
+                            statusline::DEFAULT_ITEMS.join(", ")
+                        ),
+                    );
+                }
             }
             "keybindings" => match keybindings::Keymap::ensure_file(&self.home) {
                 Ok(path) => {

@@ -1,5 +1,5 @@
 // settings::to_json's json! literal outgrows the default limit of 128.
-#![recursion_limit = "256"]
+#![recursion_limit = "512"]
 
 mod acp;
 mod agent;
