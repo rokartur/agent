@@ -50,6 +50,7 @@ import { ForgePage } from "./forge-page";
 import { ProjectsPage } from "./projects-page";
 import { ShortcutSheet } from "./shortcuts";
 import { Sidebar } from "./sidebar";
+import { ServersStatus, type BrowserRequest } from "./browser-tab";
 import { TabContent } from "./tab-content";
 import { closeTerminalsBut } from "./terminal-view";
 
@@ -71,6 +72,7 @@ export function WorkspacePage() {
   const [sheet, setSheet] = useState(false);
   // One page at a time, over the panes.
   const [page, setPage] = useState<"settings" | "projects" | "activity" | ForgeKind | null>(null);
+  const [browserRequest, setBrowserRequest] = useState<BrowserRequest>();
   const [openFile, setOpenFile] = useState<OpenFile>();
   const client = useQueryClient();
   // Every session's turn, not only a shown one's: a turn that ends in the background moves its row and rings the bell.
@@ -121,6 +123,7 @@ export function WorkspacePage() {
     enabled: palette === "files" && !!chat,
   });
 
+  const openBrowser = () => setWorkspace((old) => old && showTab(old, { kind: "browser" }));
   const newTerminal = () =>
     setWorkspace((old) => old && addTerminal(old, `${chat?.id ?? "shell"}-${Date.now().toString(36)}`));
   const toggleDock = (region: "right" | "bottom") =>
@@ -143,6 +146,7 @@ export function WorkspacePage() {
     if (id === "ade::ShowFiles") return setWorkspace((old) => old && showTab(old, { kind: "files" }));
     if (id === "ade::ReviewChanges") return setWorkspace((old) => old && showTab(old, { kind: "diff" }));
     if (id === "terminal::ToggleTerminal") return toggleDock("bottom");
+    if (id === "ade::OpenBrowser") return openBrowser();
     if (id === "terminal::NewTerminal") return newTerminal();
     if (workspace) tabCommand(id, workspace);
   };
@@ -212,7 +216,13 @@ export function WorkspacePage() {
 
   return (
     <main className="flex h-screen flex-col bg-background text-foreground">
-      <TitleBar session={chat} workspace={workspace} newTerminal={newTerminal} toggle={toggleDock} />
+      <TitleBar
+        session={chat}
+        workspace={workspace}
+        newTerminal={newTerminal}
+        openBrowser={openBrowser}
+        toggle={toggleDock}
+      />
       <div className="flex min-h-0 flex-1">
         {sidebarShown && (
           <Sidebar
@@ -230,9 +240,25 @@ export function WorkspacePage() {
             setWorkspace(removeTab(workspace, tabKey(tab)));
             void popOut(tab, tab.kind === "lane" ? (place(tab)?.title ?? "Lane") : title(tab));
           }}
-          content={(tab) => <TabContent tab={tab} session={place(tab)} openSession={setCurrent} openFile={openFile} />}
+          content={(tab, shown) => (
+            <TabContent
+              tab={tab}
+              session={place(tab)}
+              openSession={setCurrent}
+              openFile={openFile}
+              browserRequest={browserRequest}
+              covered={!shown || !!page || !!palette || sheet || holding !== null}
+            />
+          )}
         />
       </div>
+      <ServersStatus
+        session={chat?.id}
+        open={(url) => {
+          setBrowserRequest({ url, consumed: () => setBrowserRequest(undefined) });
+          openBrowser();
+        }}
+      />
       {page && (
         // Over the panes rather than in their place: the tabs' content, a terminal's program included, stays alive.
         <div className="fixed inset-x-0 top-10 bottom-0 z-20 flex bg-background">
@@ -285,11 +311,13 @@ function TitleBar({
   session,
   workspace,
   newTerminal,
+  openBrowser,
   toggle,
 }: {
   session: SessionInfo | undefined;
   workspace: Workspace;
   newTerminal: () => void;
+  openBrowser: () => void;
   toggle: (region: "right" | "bottom") => void;
 }) {
   const crumbs = session ? breadcrumb(session) : [];
@@ -314,6 +342,7 @@ function TitleBar({
       </nav>
       {session && <SessionTitle key={session.id} session={session} />}
       <div data-tauri-drag-region className="flex-1 self-stretch" />
+      <IconButton label="Open browser" icon="globe" onClick={openBrowser} />
       <IconButton label="New terminal" icon="square-terminal" onClick={newTerminal} />
       <ToggleButton
         label="Bottom panel"

@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "windows": ["main", "pop-*"],
+  "webviews": ["main", "pop-*"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
@@ -49,6 +49,11 @@
     "allow-add-mcp-server",
     "allow-remove-mcp-server",
     "allow-start-triage",
+    "allow-browser-servers",
+    "allow-browser-recent",
+    "allow-browser-open",
+    "allow-browser-place",
+    "allow-browser-action",
     "allow-forge-list",
     "allow-forge-item",
     "allow-forge-act",

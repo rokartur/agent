@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod browser;
 mod files;
 mod forge;
 mod ipc;
@@ -218,6 +219,11 @@ fn main() {
             settings::add_mcp_server,
             settings::remove_mcp_server,
             settings::start_triage,
+            browser::browser_servers,
+            browser::browser_recent,
+            browser::browser_open,
+            browser::browser_place,
+            browser::browser_action,
             forge::forge_list,
             forge::forge_item,
             forge::forge_act,

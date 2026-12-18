@@ -1,3 +1,4 @@
+import { BrowserTab, type BrowserRequest } from "./browser-tab";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Composer } from "./composer";
@@ -21,11 +22,14 @@ import { ThreadView } from "./thread-view";
 type Props = {
   tab: Tab;
   session: SessionInfo | undefined;
+  covered?: boolean;
+  browserRequest?: BrowserRequest;
   openSession?: (id: string) => void;
   openFile?: OpenFile;
 };
 
-export function TabContent({ tab, session, openSession, openFile }: Props) {
+export function TabContent({ tab, session, openSession, openFile, covered = false, browserRequest }: Props) {
+  if (tab.kind === "browser") return <BrowserTab session={session?.id} covered={covered} request={browserRequest} />;
   const label =
     tab.kind === "lane" ? `lane-${tab.session}` : tab.kind === "terminal" ? `terminal-${tab.terminal}` : tab.kind;
   if ((tab.kind === "chat" || tab.kind === "lane") && session)

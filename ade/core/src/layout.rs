@@ -68,6 +68,7 @@ pub enum Tab {
     Lane {
         session: String,
     },
+    Browser,
 }
 
 impl Default for Layout {
@@ -100,6 +101,7 @@ impl Layout {
     /// the chat, diff, files and overview put back where a layout saved while one was popped out has no place for it.
     pub fn restored(mut self, session_exists: impl Fn(&str) -> bool, terminal_exists: impl Fn(&str) -> bool) -> Layout {
         let keep = |tab: &Tab| match tab {
+            Tab::Browser => false,
             Tab::Lane { session } => session_exists(session),
             Tab::Terminal { terminal } => terminal_exists(terminal),
             _ => true,
