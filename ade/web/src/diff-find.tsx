@@ -118,6 +118,9 @@ function highlightVisible(list: HTMLElement, name: string, selector: string, spa
 }
 
 function AttributedFile({ file, lines, reveal }: { file: ReviewFile; lines?: number[]; reveal: boolean }) {
+  const {
+    state: { largeDiffLines },
+  } = useDiffReviewSurface();
   const marker = useMemo(() => {
     if (!Array.isArray(lines) || !lines.length) return null;
     const written = new Set(lines);
@@ -133,7 +136,11 @@ function AttributedFile({ file, lines, reveal }: { file: ReviewFile; lines?: num
   }, [lines]);
   return (
     <DiffGutterMarkerContext.Provider value={marker}>
-      <DiffReviewFile file={file} reveal={reveal} />
+      <DiffReviewFile
+        file={file}
+        reveal={reveal}
+        className={!reveal && file.added + file.removed > largeDiffLines ? "diff-large-file" : undefined}
+      />
     </DiffGutterMarkerContext.Provider>
   );
 }

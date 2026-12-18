@@ -58,3 +58,12 @@
 ::highlight(diff-find-current) {
   background-color: color-mix(in srgb, var(--color-warning) 60%, transparent);
 }
+
+/* Unwrapped unified lines are one line high. CEF can skip laying out their
+   gutters and syntax spans offscreen while keeping line anchors in the DOM. */
+@media screen {
+  .diff-large-file [data-slot="diff-review-hunk"] .overflow-x-auto [data-line^="unified:"] {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 1.5rem;
+  }
+}

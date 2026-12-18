@@ -44,6 +44,9 @@ test("measure opening a 3 MiB Rust diff in the right dock", async ({ launch }) =
     ["overview", page.locator('[data-session="review"]'), '[data-slot="diff-review-file-body"]'],
     ["contents", page.getByRole("button", { name: "Load diff" }), '[data-slot="diff-review-hunk"]'],
   ] as const) {
+    await trigger.scrollIntoViewIfNeeded();
+    const box = await trigger.boundingBox();
+    if (!box) throw new Error(`Missing benchmark trigger for ${phase}`);
     await trigger.evaluate((el, selector) => {
       el.addEventListener(
         "click",
@@ -54,7 +57,8 @@ test("measure opening a 3 MiB Rust diff in the right dock", async ({ launch }) =
           let layoutMs: number | undefined;
           let followingFrameMs: number | undefined;
           let framesAfterLayout = 0;
-          const tick = (time: number) => {
+          const tick = () => {
+            const time = performance.now();
             maxFrameGapMs = Math.max(maxFrameGapMs, time - previous);
             previous = time;
             if (layoutMs === undefined) {
@@ -82,8 +86,10 @@ test("measure opening a 3 MiB Rust diff in the right dock", async ({ launch }) =
       );
       delete document.documentElement.dataset.diffBench;
     }, selector);
-    await trigger.click({ timeout: 180000 });
-    await expect(page.locator("html")).toHaveAttribute("data-diff-bench", /.+/, { timeout: 180000 });
+    // Locator actions can take an accessibility snapshot of the entire expanded diff.
+    // Send a real pointer click and wait on the measurement without traversing the DOM.
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForFunction(() => !!document.documentElement.dataset.diffBench, undefined, { timeout: 180000 });
     console.log("DIFF_3MIB", phase, await page.locator("html").getAttribute("data-diff-bench"));
   }
   await expect(page.locator('[data-slot="diff-review-hunk"]').first()).toContainText("pub const VALUE_0: &str");
