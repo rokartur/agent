@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
 import type { Page } from "@playwright/test";
@@ -32,6 +32,69 @@ const reply = [
   "",
   "[the other session](ade://session/u)",
 ].join("\n");
+
+for (const selection of [false, true]) {
+  test(`fork from a ${selection ? "selection" : "message"} uses the source worktree HEAD and keeps edits isolated`, async ({
+    launch,
+  }) => {
+    const home = newHome();
+    const repo = join(home, "repo");
+    const source = join(home, "source");
+    mkdirSync(repo);
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=ADE", "-c", "user.email=ade@example.test", ...args], {
+        cwd,
+        encoding: "utf8",
+      }).trim();
+    git(repo, "init", "-q");
+    writeFileSync(join(repo, "agent.json"), JSON.stringify({ scripts: { setup: "echo ready > setup-ran" } }));
+    writeFileSync(join(repo, "tracked"), "base");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "base");
+    git(repo, "worktree", "add", "-qb", "source", source);
+    writeFileSync(join(source, "tracked"), "committed on source");
+    git(source, "commit", "-qam", "source");
+    const head = git(source, "rev-parse", "HEAD");
+    writeFileSync(join(source, "tracked"), "source edit");
+    seedIndex(home, [
+      { ...session("original", 1), cwd: source, project: repo, command: fakeAgent(), draft: "source draft" },
+    ]);
+    seedSession(home, "original", records(pairs(3)));
+    const app = await launch(home);
+    const thread = app.page.getByTestId("chat");
+    if (selection) {
+      await thread.getByText("reply 1", { exact: true }).evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const selected = window.getSelection()!;
+        selected.removeAllRanges();
+        selected.addRange(range);
+      });
+      await thread.getByRole("button", { name: "Fork", exact: true }).click();
+    } else {
+      await thread.locator('[data-row="user"]').nth(1).getByRole("button", { name: "Fork from here" }).click();
+    }
+    const dialog = app.page.getByRole("dialog");
+    await expect(dialog.getByText("echo ready > setup-ran")).toBeVisible();
+    await dialog.getByRole("button", { name: selection ? "Run" : "Skip", exact: true }).click();
+    await expect(thread.getByText(/Worktree ready on/)).toBeVisible();
+    const child = await thread.getAttribute("data-thread");
+    expect(child).not.toBe("original");
+    const meta = readIndex(home).findLast((record) => record.id === child)!;
+    expect(meta.forked_from).toBe("original");
+    const cwd = String(meta.cwd);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(git(cwd, "branch", "--show-current")).not.toBe("source");
+    expect(readFileSync(join(cwd, "tracked"), "utf8")).toBe("committed on source");
+    writeFileSync(join(cwd, "tracked"), "fork edit");
+    expect(readFileSync(join(source, "tracked"), "utf8")).toBe("source edit");
+    expect(existsSync(join(cwd, "setup-ran"))).toBe(selection);
+    await expect(thread.locator('[data-row="user"]')).toHaveText([/prompt 0/, /prompt 1/]);
+    await expect(thread.getByRole("textbox", { name: "Message" })).toHaveValue(selection ? "> reply 1\n\n" : "");
+    expect(readSession(home, "original")).toHaveLength(6);
+    await app.quit();
+  });
+}
 
 test("Side chat copies history through the selected reply and sends independently in the right dock", async ({
   launch,

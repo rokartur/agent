@@ -92,41 +92,48 @@ pub fn save_draft(store: State<Mutex<Store>>, id: String, draft: String) -> Resu
     store.save_session(meta)
 }
 
-/// Opens an independent copy through the chosen turn in the right dock, with the selected lines in its draft.
+/// Copies through the chosen turn, beside the source in its folder or as a fork from its current commit.
 #[tauri::command]
-pub fn open_side_chat(app: AppHandle, store: State<Mutex<Store>>, id: String, turns: usize, quote: String) -> Result<(), String> {
+pub async fn copy_thread(app: AppHandle, store: State<'_, Mutex<Store>>, id: String, turns: usize, quote: Option<String>, side: bool, consent: Option<String>) -> Result<(), String> {
     let mut store = store.lock().unwrap();
     let source = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
     let (_, records) = store.open_session(&id)?;
     let records = event::retire(records);
     let at = store::now_ms();
     let copied: Vec<_> = ade_core::turn::fork_events(&records, turns).into_iter().enumerate().map(|(seq, event)| Record { seq: seq as u64, at, event }).collect();
-    let side = crate::ipc::new_id();
-    let draft = quote.trim().lines().map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n") + "\n\n";
+    let child = crate::ipc::new_id();
+    let project = source.project().to_owned();
+    let creation = if side { None } else { ade_core::workspace::fork_creation(Path::new(&source.cwd), &store.root, &child) };
+    let cwd = creation.as_ref().map(|plan| plan.path.to_string_lossy().into_owned()).unwrap_or(source.cwd);
+    let kind = if side { "Side chat" } else { "Fork" };
+    let draft = quote.map(|text| text.trim().lines().map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n") + "\n\n").unwrap_or_default();
     let title = if source.title.is_empty() { "New session" } else { &source.title };
     let meta = store::SessionMeta {
-        id: side.clone(),
-        title: format!("Side chat of {title}"),
-        project: source.project().to_owned(),
-        cwd: source.cwd,
+        id: child.clone(),
+        title: format!("{kind} of {title}"),
+        project: project.clone(),
+        cwd,
         command: source.command,
         forked_from: id,
-        side: true,
+        side,
         handoff: true,
         draft,
         updated: at,
         ..Default::default()
     };
-    let (mut log, _) = store.open_session(&side)?;
+    let (mut log, _) = store.open_session(&child)?;
     if let Err(error) = log.append(&copied).and_then(|()| store.save_session(meta))
-        && store.session(&side).is_none()
+        && store.session(&child).is_none()
     {
         drop(log);
-        let _ = std::fs::remove_file(store.session_log(&side));
+        let _ = std::fs::remove_file(store.session_log(&child));
         return Err(error);
     }
+    if let Some(plan) = creation {
+        crate::ipc::prepare_worktree(&app, &store, &project, plan, consent)?;
+    }
     drop(store);
-    app.emit_to("main", "side-chat-opened", side).map_err(|error| error.to_string())
+    app.emit_to("main", "thread-copy-opened", (child, side)).map_err(|error| error.to_string())
 }
 
 /// "Rewind to here" on the `nth` prompt the thread shows: it and all after it are retired (mechanic 5), the next prompt

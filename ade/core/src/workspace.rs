@@ -514,6 +514,13 @@ pub struct Creation {
     pub start_from: String,
 }
 
+/// Plans a fork from the source worktree's own HEAD. Outside a repository with a commit, the fork shares its folder.
+pub fn fork_creation(cwd: &Path, root: &Path, id: &str) -> Option<Creation> {
+    let repo = repo_of(cwd).ok()?;
+    let head = git(cwd, &["rev-parse", "HEAD"]).ok()?;
+    Some(Creation { path: worktree_path(root, &repo, id), repo, name: id.to_owned(), start_from: head.trim().to_owned() })
+}
+
 /// `create` on its own thread; the receiver hears each step and the result, and closes when the thread ends.
 pub fn create_in_background(creation: Creation, root: PathBuf, layers: Layers, consent: Option<String>) -> async_channel::Receiver<Progress> {
     let (progress, steps) = async_channel::unbounded();

@@ -174,12 +174,17 @@ pub fn start_in_worktree(app: AppHandle, project: String, consent: Option<String
     let path = workspace::worktree_path(&store.root, &repo, &id);
     let meta = SessionMeta { id: id.clone(), cwd: path.to_string_lossy().into_owned(), project: project.clone(), updated: store::now_ms(), ..SessionMeta::default() };
     store.save_session(meta)?;
-    let live = live(&app, &store, &id)?;
+    let creation = Creation { repo, path, name: id.clone(), start_from: start_from.trim().to_string() };
+    prepare_worktree(&app, &store, &project, creation, consent)?;
+    Ok(id)
+}
+
+pub(crate) fn prepare_worktree(app: &AppHandle, store: &Store, project: &str, creation: Creation, consent: Option<String>) -> Result<(), String> {
+    let live = live(app, store, &creation.name)?;
     // The agent waits on this gate, as on another caller's start, until the worktree is made.
     let (done, gate) = async_channel::bounded::<()>(1);
     *live.starting.lock().unwrap() = Some(gate);
-    let creation = Creation { repo, path, name: id.clone(), start_from: start_from.trim().to_string() };
-    let steps = workspace::create_in_background(creation, store.root.clone(), store.layers(&project), consent);
+    let steps = workspace::create_in_background(creation, store.root.clone(), store.layers(project), consent);
     std::thread::spawn(move || {
         while let Ok(progress) = steps.recv_blocking() {
             let event = match progress {
@@ -198,7 +203,7 @@ pub fn start_in_worktree(app: AppHandle, project: String, consent: Option<String
         *live.starting.lock().unwrap() = None;
         drop(done);
     });
-    Ok(id)
+    Ok(())
 }
 
 /// Sends a text prompt to session `id`, starting or resuming its agent, and resolves with the stop reason when the turn

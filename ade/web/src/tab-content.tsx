@@ -1,3 +1,4 @@
+import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -8,7 +9,9 @@ import {
   fileSessions,
   markSeen,
   openLink,
-  openSideChat,
+  copyThread,
+  setupToAsk,
+  type SetupAsk,
   rewindSession,
   sessionRecords,
   showThread,
@@ -34,7 +37,13 @@ export function TabContent({ tab, session, openSession, openFile }: Props) {
   if ((tab.kind === "chat" || tab.kind === "lane") && session)
     return (
       <div data-testid={label} data-thread={session.id} className="h-full">
-        <SessionThread key={session.id} id={session.id} archived={session.archived} openSession={openSession} />
+        <SessionThread
+          key={session.id}
+          id={session.id}
+          archived={session.archived}
+          cwd={session.cwd}
+          openSession={openSession}
+        />
       </div>
     );
   if (tab.kind === "diff" && session)
@@ -67,12 +76,27 @@ export function TabContent({ tab, session, openSession, openFile }: Props) {
 function SessionThread({
   id,
   archived,
+  cwd,
   openSession,
 }: {
   id: string;
   archived: boolean;
+  cwd: string;
   openSession?: (id: string) => void;
 }) {
+  const [setup, setSetup] = useState<{ ask: SetupAsk; turns: number; quote: string | null } | null>(null);
+  const [creationError, setCreationError] = useState("");
+  const fork = async (turns: number, quote: string | null) => {
+    setCreationError("");
+    const ask = await setupToAsk(cwd).catch(() => null);
+    if (ask) setSetup({ ask, turns, quote });
+    else await copyThread(id, turns, quote, false);
+  };
+  const startFork = (consent: string | null) => {
+    if (!setup) return;
+    void copyThread(id, setup.turns, setup.quote, false, consent).catch((error) => setCreationError(String(error)));
+    setSetup(null);
+  };
   const records = useQuery({ queryKey: ["records", id], queryFn: () => sessionRecords(id) });
   const client = useQueryClient();
   const remote = !!records.data?.remote_host;
@@ -164,11 +188,27 @@ function SessionThread({
           rows={current.thread.rows}
           live={current.working}
           onLink={onLink}
-          onSideChat={readOnly ? undefined : (turns, text) => openSideChat(id, turns, text)}
+          onFork={readOnly ? undefined : fork}
+          onSideChat={readOnly ? undefined : (turns, text) => copyThread(id, turns, text, true)}
           onQuote={readOnly ? undefined : (text, comment) => composer.current?.quoteReply(text, comment)}
           onRewind={readOnly ? undefined : (nth) => void onRewind(nth)}
         />
       </div>
+      {setup && (
+        <Dialog open onOpenChange={(open) => !open && setSetup(null)}>
+          <DialogPopup>
+            <DialogHeader title="Run worktree setup?" description={setup.ask.file} />
+            <DialogBody>
+              <pre className="overflow-auto whitespace-pre-wrap">{setup.ask.script}</pre>
+              <div className="mt-4 flex justify-end gap-3">
+                <button onClick={() => startFork(null)}>Skip</button>
+                <button onClick={() => startFork(setup.ask.script)}>Run</button>
+              </div>
+            </DialogBody>
+          </DialogPopup>
+        </Dialog>
+      )}
+      {creationError && <p role="alert">{creationError}</p>}
       {archived ? (
         <div className="mx-4 mb-4 flex items-center justify-between rounded border border-border px-4 py-2 text-sm">
           <span>This session is archived.</span>

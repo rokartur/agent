@@ -104,12 +104,14 @@ export function WorkspacePage() {
     return () => void unlisten.then((stop) => stop());
   }, []);
   useEffect(() => {
-    const unlisten = listen<string>("side-chat-opened", async ({ payload }) => {
+    const unlisten = listen<[string, boolean]>("thread-copy-opened", async ({ payload: [id, side] }) => {
       const shown = client.getQueryData<SessionInfo[]>(["sessions"])?.find((session) => !session.archived);
-      setCurrent((current) => current ?? shown?.id);
+      setCurrent((current) => (side ? (current ?? shown?.id) : id));
       await Promise.all(["sessions", "sidebar"].map((key) => client.invalidateQueries({ queryKey: [key] })));
-      setWorkspace((old) => old && addRightTab(old, { kind: "lane", session: payload }));
-      void warmSession(payload);
+      setWorkspace(
+        (old) => old && (side ? addRightTab(old, { kind: "lane", session: id }) : showTab(old, { kind: "chat" })),
+      );
+      void warmSession(id);
     });
     return () => void unlisten.then((stop) => stop());
   }, [client]);

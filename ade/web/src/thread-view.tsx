@@ -35,13 +35,20 @@ type Props = {
   onLink: (url: string) => void;
   /** "Rewind to here" on the `nth` prompt shown; without it prompts offer no rewind. */
   onRewind?: (nth: number) => void;
+  onFork?: (turns: number, quote: string | null) => Promise<void>;
   onSideChat?: (turns: number, quote: string) => Promise<void>;
   onQuote?: (text: string, comment?: string) => void;
 };
 
 /** A session's transcript: a virtualized list that follows new output while it is scrolled to the end. */
-export function ThreadView({ rows, live, onLink, onRewind, onQuote, onSideChat }: Props) {
+export function ThreadView({ rows, live, onLink, onRewind, onQuote, onSideChat, onFork }: Props) {
   const [actionError, setActionError] = useState("");
+  const fork = (index: number, quote: string | null) => {
+    window.getSelection()?.removeAllRanges();
+    setSelection(null);
+    setActionError("");
+    void onFork?.(promptsBefore(rows, index + 1), quote).catch((error) => setActionError(String(error)));
+  };
   const scroller = useRef<HTMLDivElement>(null);
   const [selection, setSelection] = useState<{ row: number; text: string } | null>(null);
   const [comment, setComment] = useState<{ row: number; quote: string; note: string } | null>(null);
@@ -235,6 +242,16 @@ export function ThreadView({ rows, live, onLink, onRewind, onQuote, onSideChat }
                       >
                         Comment
                       </button>
+                      {onFork && (
+                        <button
+                          type="button"
+                          className="rounded border border-border px-2 py-1 text-xs"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => fork(item.index, selection.text)}
+                        >
+                          Fork
+                        </button>
+                      )}
                       {onSideChat && (
                         <button
                           type="button"
@@ -294,6 +311,7 @@ export function ThreadView({ rows, live, onLink, onRewind, onQuote, onSideChat }
                     <RowActions
                       side={row.kind === "user" ? "end" : "start"}
                       text={rowText(row)}
+                      onFork={onFork ? () => fork(item.index, null) : undefined}
                       onRewind={
                         row.kind === "user" && onRewind ? () => onRewind(promptsBefore(rows, item.index)) : undefined
                       }
@@ -339,7 +357,17 @@ function promptsBefore(rows: Row[], ix: number) {
 }
 
 /** Under a prompt or a reply on hover or focus: copy, and on a prompt, rewind to it. */
-function RowActions({ side, text, onRewind }: { side: "start" | "end"; text: string; onRewind?: () => void }) {
+function RowActions({
+  side,
+  text,
+  onFork,
+  onRewind,
+}: {
+  onFork?: () => void;
+  side: "start" | "end";
+  text: string;
+  onRewind?: () => void;
+}) {
   return (
     <div
       className={cn(
@@ -348,6 +376,7 @@ function RowActions({ side, text, onRewind }: { side: "start" | "end"; text: str
       )}
     >
       <IconButton label="Copy" icon="copy" onClick={() => void navigator.clipboard.writeText(text)} />
+      {onFork && <IconButton label="Fork from here" icon="git-branch" onClick={onFork} />}
       {onRewind && <IconButton label="Rewind to here" icon="undo-2" onClick={onRewind} />}
     </div>
   );

@@ -46,6 +46,7 @@ export type SessionInfo = SessionInfo_Serialize;
 export type SidebarGroup = Group_Serialize;
 export type Row = Row_Serialize;
 export type {
+  SetupAsk,
   ActivityEntry,
   Card,
   Command,
@@ -144,8 +145,13 @@ export const setOption = (id: string, option: ConfigOption, value: string) =>
 
 export const saveDraft = (id: string, draft: string) => invoke("save_draft", { id, draft });
 
-export const openSideChat = (id: string, turns: number, quote: string) =>
-  invoke<void>("open_side_chat", { id, turns, quote });
+export const copyThread = (
+  id: string,
+  turns: number,
+  quote: string | null,
+  side: boolean,
+  consent: string | null = null,
+) => invoke<void>("copy_thread", { id, turns, quote, side, consent });
 
 /** A stored session's records, without those a rewind retired, and the last one its thread showed. */
 export const sessionRecords = (id: string) => invoke<Transcript>("session_records", { id });
