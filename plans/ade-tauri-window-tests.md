@@ -231,7 +231,7 @@ Track the native window tests from [the migration baseline](https://github.com/r
 ## ade/src/ui/thread.rs
 
 - [ ] `an_html_render_shows_as_a_frame_row_opened_when_drawn_and_a_thread_without_one_has_none`
-- [ ] `read_aloud_shows_a_stoppable_chip_until_the_reading_ends`
+- [x] [`read_aloud_shows_a_stoppable_chip_until_the_reading_ends`](https://github.com/rokartur/agent/blob/2bfe86e47b917c055287a13a0bcb862360985db5/ade/web/e2e/thread.e2e.ts#L36)
 - [x] [`expanding_a_row_keeps_its_trigger_at_the_same_y`](https://github.com/rokartur/agent/blob/4633005536736407bee2c2321004c50a8816f194/ade/web/e2e/thread.e2e.ts#L423)
 - [x] [`rewind_to_here_draws_the_thread_without_the_rewound_turns_and_drafts_the_prompt`](https://github.com/rokartur/agent/blob/4633005536736407bee2c2321004c50a8816f194/ade/web/e2e/thread.e2e.ts#L528)
 - [ ] `a_recorded_subagent_shows_as_one_card_whose_timeline_holds_its_calls`
