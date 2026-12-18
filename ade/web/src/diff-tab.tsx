@@ -1,4 +1,5 @@
-import { DiffReviewRoot, type DiffComment } from "@rokartur/ui/diff-review";
+import { DiffFilePreviewContext, DiffReviewRoot, type DiffComment, type ReviewFile } from "@rokartur/ui/diff-review";
+import { DiffImages } from "./diff-images";
 import { SearchableDiff } from "./diff-find";
 import { Icon } from "./icon";
 import { Button } from "@rokartur/ui/button";
@@ -30,6 +31,15 @@ export function DiffTab({ session }: { session: SessionInfo }) {
   const baseKey = against ?? "";
   const comments = Object.hasOwn(byBase, baseKey) ? byBase[baseKey] : [];
   const setComments = (next: DiffComment[]) => setByBase((old) => ({ ...old, [baseKey]: next }));
+  const imagePreview = useMemo(
+    () => (file: ReviewFile) => {
+      if (!file.binary && (file.status !== "renamed" || file.hunks.length)) return null;
+      const image = /\.(png|jpe?g|gif|webp)$/i;
+      if (!image.test(file.path) && !image.test(file.oldPath ?? "")) return null;
+      return <DiffImages id={session.id} against={against} path={file.path} oldPath={file.oldPath} />;
+    },
+    [session.id, against],
+  );
   const [sendError, setSendError] = useState<string | null>(null);
   const send = async () => {
     const prompt = await reviewPrompt(
@@ -95,7 +105,9 @@ export function DiffTab({ session }: { session: SessionInfo }) {
         author={{ name: "You" }}
         className="min-h-0 flex-1"
       >
-        <SearchableDiff agentLines={changes.data.agent_lines} />
+        <DiffFilePreviewContext.Provider value={imagePreview}>
+          <SearchableDiff agentLines={changes.data.agent_lines} />
+        </DiffFilePreviewContext.Provider>
       </DiffReviewRoot>
       {comments.length > 0 && (
         <div className="flex flex-none items-center gap-2 border-t border-border-subtle px-3 py-2 text-sm">
