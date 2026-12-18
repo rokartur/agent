@@ -173,7 +173,8 @@ impl App {
                 query.insert(&line);
                 *index = 0;
             }
-            Some(Panel::Settings { row, query }) => {
+            Some(Panel::Settings { row, query, tabs_focused }) => {
+                *tabs_focused = false;
                 let query = query.get_or_insert_with(Editor::new);
                 query.insert(&line);
                 if let Some(&first) = matching_settings(&query.text()).first() {

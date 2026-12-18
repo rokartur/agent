@@ -200,7 +200,7 @@ fn fast_and_config_arguments_set_the_value_they_name() {
     }
     assert_eq!(saved(&home), before);
     app.submit("/config Speed".into(), false);
-    assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::Speed, query: None })));
+    assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::Speed, query: None, tabs_focused: false })));
     app.panel = None;
     app.submit("/config".into(), false);
     assert!(matches!(app.panel, Some(Panel::Settings { query: None, .. })));
@@ -465,7 +465,7 @@ fn settings_hide_the_editor_and_the_footer() {
     std::fs::remove_dir_all(&home).ok();
     let screen = |app: &mut App| app.frame(80, 40).0.iter().map(text).collect::<Vec<_>>().join("\n");
     assert!(screen(&mut app).contains("Ask, /command, @file"));
-    app.panel = Some(Panel::Settings { row: Setting::Model, query: None });
+    app.panel = Some(Panel::Settings { row: Setting::Model, query: None, tabs_focused: false });
     let shown = screen(&mut app);
     assert!(shown.contains("Settings") && !shown.contains("Ask, /command, @file"), "{shown}");
     assert!(shown.ends_with("esc close"), "{shown}");

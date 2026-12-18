@@ -275,8 +275,8 @@ impl App {
             }
             "workflows" => self.open_workflows(),
             "login" => self.panel = Some(Panel::Login(login::Login::Kind { index: 0, providers: self.plugins.providers() })),
-            "theme" => self.panel = Some(Panel::Settings { row: Setting::Theme, query: None }),
-            "voice" if args == "settings" => self.panel = Some(Panel::Settings { row: Setting::VoiceModel, query: None }),
+            "theme" => self.panel = Some(Panel::Settings { row: Setting::Theme, query: None, tabs_focused: false }),
+            "voice" if args == "settings" => self.panel = Some(Panel::Settings { row: Setting::VoiceModel, query: None, tabs_focused: false }),
             "voice" => match voice::start(&self.home, &self.settings.voice_model, &self.settings.voice_language) {
                 Ok(recording) => self.recording = Some(recording),
                 Err(e) => self.push(Item::Error(e)),

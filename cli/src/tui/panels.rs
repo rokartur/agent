@@ -15,6 +15,8 @@ pub(super) enum Panel {
     Settings {
         row: Setting,
         query: Option<Editor>,
+        /// Left and Right switch tabs while the tab strip has focus, and change `row`'s value while the row has it.
+        tabs_focused: bool,
     },
     SettingsInfo(settings_info::Info),
     Effort {
@@ -404,7 +406,7 @@ impl App {
             Panel::Memory(memory) => memory.render(self.settings.memory_mode, &self.home, &self.cwd, width, height),
             Panel::Resume(resume) => self.resume_panel(resume, width),
             Panel::Running { index, sessions, confirm } => self.running_panel(index, sessions, confirm, width),
-            Panel::Settings { row, query } => self.settings_panel(*row, query.as_ref(), width, height),
+            Panel::Settings { row, query, tabs_focused } => self.settings_panel(*row, query.as_ref(), *tabs_focused, width, height),
             Panel::SettingsInfo(info) => self.settings_info(info, width, height),
             Panel::Effort { level, ultracode, opened } => self.effort_panel(level, *ultracode, *opened, width),
             Panel::Models { row, query, index, effort, .. } => self.models_panel(row, query, index, *effort, width),

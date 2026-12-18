@@ -197,7 +197,7 @@ impl App {
             return;
         }
         self.panel = Some(match tab {
-            CONFIG_TAB => Panel::Settings { row: CONFIG_ROWS[0], query: None },
+            CONFIG_TAB => Panel::Settings { row: CONFIG_ROWS[0], query: None, tabs_focused: true },
             PROFILES_TAB => Panel::Profiles { index: 0, naming: None, confirm: false },
             _ => Panel::SettingsInfo(settings_info::Info { tab, ..Default::default() }),
         });
@@ -221,13 +221,45 @@ impl App {
     }
 
     pub(super) fn settings_key(&mut self, key: KeyEvent) {
-        let Some(Panel::Settings { row, query }) = self.panel.as_mut() else { return };
+        let Some(Panel::Settings { row, query, tabs_focused }) = self.panel.as_mut() else { return };
+        if *tabs_focused {
+            match key.code {
+                KeyCode::Esc => self.panel = None,
+                KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab => self.settings_tab_key(CONFIG_TAB, key.code),
+                KeyCode::Up => {}
+                KeyCode::Down | KeyCode::Enter | KeyCode::Char(' ') => *tabs_focused = false,
+                // Typing searches and Home, End, Page Down move, from the tab strip too.
+                _ => {
+                    *tabs_focused = false;
+                    self.settings_key(key);
+                }
+            }
+            return;
+        }
         let rows = matching_settings(&query.as_ref().map_or_else(String::new, Editor::text));
         let index = rows.iter().position(|v| v == row);
         match key.code {
             KeyCode::Esc if query.is_some() => *query = None,
             KeyCode::Esc => self.panel = None,
-            KeyCode::Left | KeyCode::Right if query.is_none() => self.settings_tab_key(CONFIG_TAB, key.code),
+            KeyCode::Up if query.is_none() && index.is_none_or(|i| i == 0) => *tabs_focused = true,
+            KeyCode::Left | KeyCode::Right if query.is_none() => {
+                let row = *row;
+                let opens_panel = matches!(
+                    row,
+                    Setting::Model
+                        | Setting::FallbackModel
+                        | Setting::ReviewerModel
+                        | Setting::SubagentModel
+                        | Setting::SmallModel
+                        | Setting::ContextWindow
+                        | Setting::VoiceModel
+                        | Setting::HeadroomUrl
+                        | Setting::HeadroomToken
+                );
+                if !opens_panel || key.code == KeyCode::Right {
+                    self.change_setting(row, key.code == KeyCode::Right);
+                }
+            }
             KeyCode::Tab | KeyCode::BackTab => self.settings_tab_key(CONFIG_TAB, key.code),
             KeyCode::Char('/') if query.is_none() => *query = Some(Editor::new()),
             KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown if !rows.is_empty() => {
@@ -256,7 +288,7 @@ impl App {
         }
     }
 
-    pub(super) fn settings_panel(&self, row: Setting, query: Option<&Editor>, width: usize, height: usize) -> Vec<Line> {
+    pub(super) fn settings_panel(&self, row: Setting, query: Option<&Editor>, tabs_focused: bool, width: usize, height: usize) -> Vec<Line> {
         let rows = matching_settings(&query.map_or_else(String::new, Editor::text));
         let selected = rows.iter().position(|r| *r == row).unwrap_or(0);
         let mut lines = settings_header(CONFIG_TAB, width);
@@ -277,18 +309,14 @@ impl App {
             None => vec![span("  ⌕ Search settings…", MUTED)],
         };
         lines.extend([truncate(&search, width), vec![]]);
-        let action = if query.is_some() { "enter change · esc back" } else { "space toggle · / search · esc close" };
-        let hint = if width >= 72 {
-            let tabs = if query.is_some() { "tab" } else { "←→" };
-            format!("  ↑↓ navigate · {tabs} tabs · {action}")
-        } else if width >= 40 && query.is_none() {
-            "  ↑↓ rows · ←→ tabs · enter · esc close".into()
-        } else if width >= 38 {
-            format!("  {action}")
-        } else if query.is_some() {
-            "enter change · esc back".into()
-        } else {
-            "/ search · esc close".into()
+        let wide = width >= 72;
+        let hint = match (query.is_some(), tabs_focused) {
+            (true, _) if wide => "  ↑↓ navigate · tab tabs · enter change · esc back",
+            (true, _) => "  enter change · esc back",
+            (false, true) if wide => "  ←→ tabs · ↓ settings · type to search · esc close",
+            (false, true) => "  ←→ tabs · ↓ rows · esc close",
+            (false, false) if wide => "  ↑↓ navigate · ←→ change · tab tabs · / search · esc close",
+            (false, false) => "  ←→ change · tab tabs · esc close",
         };
         let capacity = height.saturating_sub(lines.len() + 5).max(1);
         let first = selected.saturating_sub(capacity / 2).min(rows.len().saturating_sub(capacity));
@@ -301,7 +329,7 @@ impl App {
         }
         let split = (width / 2).min(54);
         for &setting in &rows[first..end] {
-            let active = setting == row;
+            let active = setting == row && !tabs_focused;
             let mut line = vec![if active { span("  → ", OK) } else { span("    ", PLAIN) }];
             line.extend(truncate(&vec![span(setting.name(), if active { BRIGHT.bold() } else { PLAIN })], split.saturating_sub(5)));
             line.push(span(" ".repeat(split.saturating_sub(line_width(&line))), PLAIN));
@@ -348,7 +376,7 @@ impl App {
         };
         use Setting::*;
         match row {
-            _ if value.is_empty() => self.panel = Some(Panel::Settings { row, query: None }),
+            _ if value.is_empty() => self.panel = Some(Panel::Settings { row, query: None, tabs_focused: false }),
             Thinking => self.effort_command(value),
             Model => self.open_models(row, value, ModelsBack::Close),
             FallbackModel | ReviewerModel | SubagentModel | SmallModel | ContextWindow | HeadroomUrl | HeadroomToken | VoiceModel => {
@@ -476,7 +504,7 @@ impl App {
         let row = *row;
         let back = match back {
             ModelsBack::Close => None,
-            ModelsBack::Settings => Some(Panel::Settings { row, query: None }),
+            ModelsBack::Settings => Some(Panel::Settings { row, query: None, tabs_focused: false }),
             ModelsBack::PlanFresh => Some(Panel::PlanFresh { index: 0 }),
         };
         let catalog = self.client.catalog();
@@ -577,7 +605,7 @@ impl App {
         let catalog = self.client.catalog();
         let targets = context_window_targets(&catalog, &self.settings, *tab, &query.text());
         match key.code {
-            KeyCode::Esc => self.panel = Some(Panel::Settings { row: Setting::ContextWindow, query: None }),
+            KeyCode::Esc => self.panel = Some(Panel::Settings { row: Setting::ContextWindow, query: None, tabs_focused: false }),
             KeyCode::Tab | KeyCode::BackTab => {
                 *tab = 1 - *tab;
                 *index = 0;
@@ -643,7 +671,7 @@ impl App {
                 return;
             }
         }
-        self.panel = Some(Panel::Settings { row, query: None });
+        self.panel = Some(Panel::Settings { row, query: None, tabs_focused: false });
     }
 
     pub(super) fn headroom_panel(&self, row: &Setting, input: &Editor, width: usize) -> Vec<Line> {
@@ -669,7 +697,7 @@ impl App {
         let providers = PROVIDER_LISTS[*tab];
         let last = providers.len() - 1;
         match key.code {
-            KeyCode::Esc => self.panel = Some(Panel::Settings { row: Setting::ProviderOrder, query: None }),
+            KeyCode::Esc => self.panel = Some(Panel::Settings { row: Setting::ProviderOrder, query: None, tabs_focused: false }),
             KeyCode::Tab | KeyCode::BackTab => {
                 *tab = 1 - *tab;
                 *index = 0;

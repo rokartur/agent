@@ -432,15 +432,36 @@ fn effort_slider_tracks_the_label_and_confirms_ultracode_only_for_the_session() 
 }
 
 #[test]
-fn settings_arrows_navigate_without_changing_values() {
+fn settings_arrows_switch_tabs_on_the_strip_and_change_values_on_a_row() {
     let home = std::env::temp_dir().join(format!("agent-settings-arrows-{}", std::process::id()));
     let mut app = test_app(&home);
     app.settings.skill_profiles.insert("test".into(), vec![]);
     let before = app.settings.auto_compact;
     app.submit("/settings".into(), false);
-    app.key(KeyCode::Down.into());
-    assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::ContextWindow, .. })));
+    let focus = |app: &App| match &app.panel {
+        Some(Panel::Settings { row, tabs_focused, .. }) => Some((*row, *tabs_focused)),
+        _ => None,
+    };
+    let screen = |app: &mut App, width| app.frame(width, 30).0.iter().map(text).collect::<Vec<_>>().join("\n");
+    assert_eq!(focus(&app), Some((Setting::AutoCompact, true)));
+    assert!(screen(&mut app, 100).contains("←→ tabs · ↓ settings") && !screen(&mut app, 100).contains("→ Auto-compact"));
+    assert!(screen(&mut app, 40).contains("←→ tabs · ↓ rows · esc close"));
     app.key(KeyCode::Up.into());
+    assert_eq!(focus(&app), Some((Setting::AutoCompact, true)), "Up on the tab strip stays there");
+    app.key(KeyCode::Down.into());
+    assert_eq!(focus(&app), Some((Setting::AutoCompact, false)));
+    assert_eq!(app.settings.auto_compact, before, "Down only enters the list");
+    assert!(screen(&mut app, 100).contains("→ Auto-compact") && screen(&mut app, 100).contains("←→ change · tab tabs"));
+    app.key(KeyCode::Down.into());
+    assert_eq!(focus(&app), Some((Setting::ContextWindow, false)));
+    app.key(KeyCode::Up.into());
+    app.key(KeyCode::Right.into());
+    assert_eq!((app.settings.auto_compact, settings::load(&home).unwrap().auto_compact), (!before, !before), "Right changes and saves the row");
+    app.key(KeyCode::Left.into());
+    assert_eq!(app.settings.auto_compact, before);
+    assert_eq!(focus(&app), Some((Setting::AutoCompact, false)));
+    app.key(KeyCode::Up.into());
+    assert_eq!(focus(&app), Some((Setting::AutoCompact, true)), "Up from the first row goes to the tab strip");
     app.key(KeyCode::Left.into());
     assert_eq!(app.settings.auto_compact, before);
     assert!(matches!(app.panel, Some(Panel::SettingsInfo(ref info)) if info.tab == 0));
@@ -455,8 +476,10 @@ fn settings_arrows_navigate_without_changing_values() {
         app.key(key.into());
     }
     assert!(matches!(app.panel, Some(Panel::Settings { query: Some(ref input), .. }) if input.text() == "ca"));
+    let found = focus(&app).unwrap().0;
     app.key(KeyCode::Esc.into());
-    app.key(KeyCode::Right.into());
+    assert_eq!(focus(&app), Some((found, false)), "Esc clears the search and keeps the row it found");
+    app.key(KeyCode::Tab.into());
     assert!(matches!(app.panel, Some(Panel::SettingsInfo(ref info)) if info.tab == 2));
     std::fs::remove_dir_all(home).unwrap();
 }
@@ -466,6 +489,7 @@ fn config_scrolls_and_search_owns_spaces_until_escape() {
     let home = std::env::temp_dir().join(format!("agent-579-config-{}", std::process::id()));
     let mut app = test_app(&home);
     app.submit("/config".into(), false);
+    app.key(KeyCode::Down.into());
     let screen = |app: &mut App, w, h| app.frame(w, h).0.iter().map(text).collect::<Vec<_>>().join("\n");
     let wide = screen(&mut app, 108, 32);
     assert!(wide.contains("Search settings…") && wide.contains("→ Auto-compact") && wide.contains("↓ ") && wide.contains("Thinking level"), "{wide}");
@@ -485,7 +509,7 @@ fn config_scrolls_and_search_owns_spaces_until_escape() {
     app.key(KeyCode::Enter.into());
     assert_ne!(before, app.settings.thinking);
     app.key(KeyCode::Esc.into());
-    assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::Thinking, query: None })));
+    assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::Thinking, query: None, tabs_focused: false })));
     app.key(KeyCode::BackTab.into());
     assert!(screen(&mut app, 80, 24).contains("Version"));
     app.key(KeyCode::Tab.into());
