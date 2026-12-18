@@ -16,10 +16,10 @@ cap-std = "4"
 mime_guess = "2"
 percent-encoding = "2"
 uuid = { version = "1", features = ["v4"] }
-cef = "=156.6.1"
 ade-core = { path = "../core", features = ["specta"] }
 async-channel = "2"
 base64 = "0.23"
+cef = "=156.6.1"
 open = "5"
 portable-pty = "0.9"
 serde = { version = "1", features = ["derive"] }
