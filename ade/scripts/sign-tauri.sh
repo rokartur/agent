@@ -18,5 +18,10 @@ for library in "$framework"/Libraries/*.dylib; do sign "$library"; done
 sign "$framework"
 for helper in "$app"/Contents/Frameworks/*Helper*.app; do sign --entitlements "$entitlements" "$helper"; done
 sign --entitlements "$entitlements" "$app"
-codesign --verify --deep --strict "$app"
+# The installed gpui updater checks this identifier when it accepts the signed replacement.
+requirement='identifier "com.rokartur.agent"'
+if [[ "$identity" != - ]]; then
+    requirement+=' and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "N529W98U62"'
+fi
+codesign --verify --deep --strict "-R=$requirement" "$app"
 echo "signed $app"
