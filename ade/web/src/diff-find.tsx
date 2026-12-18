@@ -1,4 +1,5 @@
 import {
+  DiffGutterMarkerContext,
   DiffReviewBody,
   DiffReviewCounts,
   DiffReviewFile,
@@ -116,7 +117,28 @@ function highlightVisible(list: HTMLElement, name: string, selector: string, spa
   };
 }
 
-export function SearchableDiff() {
+function AttributedFile({ file, lines, reveal }: { file: ReviewFile; lines?: number[]; reveal: boolean }) {
+  const marker = useMemo(() => {
+    if (!Array.isArray(lines) || !lines.length) return null;
+    const written = new Set(lines);
+    return (_old?: number, current?: number) =>
+      current !== undefined && written.has(current) ? (
+        <span
+          role="img"
+          aria-label="Written by the agent"
+          title="Written by the agent"
+          className="absolute start-1 top-2.5 size-1.5 rounded-full bg-accent forced-colors:border"
+        />
+      ) : null;
+  }, [lines]);
+  return (
+    <DiffGutterMarkerContext.Provider value={marker}>
+      <DiffReviewFile file={file} reveal={reveal} />
+    </DiffGutterMarkerContext.Provider>
+  );
+}
+
+export function SearchableDiff({ agentLines }: { agentLines: Record<string, number[] | undefined> }) {
   const {
     state: { review, listRef, layout },
   } = useDiffReviewSurface();
@@ -245,7 +267,11 @@ export function SearchableDiff() {
       )}
       <DiffReviewBody>
         <DiffReviewSidebar />
-        <DiffReviewFiles renderItem={(file) => <DiffReviewFile file={file} reveal={file.id === hit?.file} />} />
+        <DiffReviewFiles
+          renderItem={(file) => (
+            <AttributedFile file={file} lines={agentLines[file.path]} reveal={file.id === hit?.file} />
+          )}
+        />
       </DiffReviewBody>
     </div>
   );

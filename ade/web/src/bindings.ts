@@ -65,6 +65,8 @@ export type Changes = {
 	/**  The ref the branch started from, empty when ADE did not make the branch. */
 	start_from: string,
 	refs: string[],
+	/**  Modified-side line numbers keyed by repository-relative Git paths. */
+	agent_lines: { [key in string]: number[] },
 };
 
 export type Choice = Choice_Serialize | Choice_Deserialize;

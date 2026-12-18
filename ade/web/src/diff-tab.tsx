@@ -16,11 +16,11 @@ export function DiffTab({ session }: { session: SessionInfo }) {
     queryFn: () => sessionChanges(session.id, against),
   });
   const client = useQueryClient();
-  // An agent writes files during its turn; the diff reads them again when the turn ends.
+  // A rewind retires earlier writes, including their gutter markers.
   useEffect(
     () =>
       onRecords(session.id, (batch) => {
-        if (batch.some(({ event }) => event.type === "turn_end"))
+        if (batch.some(({ event }) => event.type === "turn_end" || event.type === "wrote" || event.type === "rewind"))
           void client.invalidateQueries({ queryKey: ["changes", session.id] });
       }),
     [session.id, client],
@@ -95,7 +95,7 @@ export function DiffTab({ session }: { session: SessionInfo }) {
         author={{ name: "You" }}
         className="min-h-0 flex-1"
       >
-        <SearchableDiff />
+        <SearchableDiff agentLines={changes.data.agent_lines} />
       </DiffReviewRoot>
       {comments.length > 0 && (
         <div className="flex flex-none items-center gap-2 border-t border-border-subtle px-3 py-2 text-sm">

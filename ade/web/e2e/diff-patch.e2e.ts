@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, newHome, readSession, seedIndex, test } from "./app";
+import { crc32 } from "node:zlib";
+import { expect, newHome, readSession, seedIndex, seedSession, test } from "./app";
 
 test("SQL comments that resemble patch headers keep their file and review anchor", async ({ launch }) => {
   const home = newHome();
@@ -169,6 +170,38 @@ test("whitespace marks preserve the selected source and coexist with find", asyn
     await box.press("Escape");
     await toggle.click();
     await expect.poll(marks).toEqual([]);
+  } finally {
+    await app.quit();
+  }
+});
+
+test("the attribution gutter follows the agent's line after a human inserts above it", async ({ launch }) => {
+  const home = newHome();
+  const repo = join(home, "repo");
+  mkdirSync(repo);
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args], { cwd: repo });
+  git("init", "-q", "-b", "main");
+  const path = join(realpathSync(repo), "authors.txt");
+  writeFileSync(path, "base\n");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  writeFileSync(path, "base\nhuman\nagent\n");
+  seedIndex(home, [
+    { id: "authors", title: "Authorship", cwd: repo, updated: 1, command: [process.env.ADE_APP!, "--fake-agent"] },
+  ]);
+  seedSession(home, "authors", [
+    { seq: 1, event: { type: "wrote", path, first: 1, removed: 0, added: 1, hashes: [crc32("human")] } },
+    { seq: 2, event: { type: "rewind", from: 1 } },
+    { seq: 3, event: { type: "wrote", path, first: 1, removed: 0, added: 1, hashes: [crc32("agent")] } },
+  ]);
+  const app = await launch(home);
+  try {
+    const diff = app.page.getByTestId("diff");
+    const marker = diff.getByRole("img", { name: "Written by the agent" });
+    await expect(marker).toHaveCount(1);
+    await expect(diff.locator('[data-new-line="3"]').getByRole("img", { name: "Written by the agent" })).toBeVisible();
+    await expect(diff.locator('[data-new-line="3"] [data-slot="code-line-content"]')).toHaveText("agent");
   } finally {
     await app.quit();
   }

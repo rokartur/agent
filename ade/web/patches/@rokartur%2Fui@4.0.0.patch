@@ -15,29 +15,39 @@ diff --git a/components/ui/diff-review.tsx b/components/ui/diff-review.tsx
 @@ -1107 +1108 @@
 -    if (flat) return flatLines[flat.indexOf(row)]?.tokens;
 +    if (flat) return flatLines[indexes.get(row) ?? -1]?.tokens;
-@@ -1779,0 +1781,2 @@
+@@ -1751,0 +1753,2 @@
++export const DiffGutterMarkerContext = createContext<((oldLine?: number, newLine?: number) => ReactNode) | null>(null);
++
+@@ -1776,0 +1780 @@
++  const marker = useContext(DiffGutterMarkerContext)?.(numbers === "new" ? undefined : row.old, numbers === "old" ? undefined : row.new);
+@@ -1779,0 +1784,2 @@
 +      data-old-line={numbers === "new" ? undefined : row.old}
 +      data-new-line={numbers === "old" ? undefined : row.new}
-@@ -2680,0 +2684 @@
+@@ -1793 +1799 @@
+-        aria-hidden={addon ? undefined : "true"}
++        aria-hidden={addon || marker ? undefined : "true"}
+@@ -1803,0 +1810 @@
++        {marker}
+@@ -2680,0 +2688 @@
 +  reveal,
-@@ -2690,0 +2695 @@
+@@ -2690,0 +2699 @@
 +  reveal?: boolean;
-@@ -2699 +2704,3 @@
+@@ -2699 +2708,3 @@
 -  const highlight = useFileHighlight(file, near);
 +  const [loaded, setLoaded] = useState(false);
 +  const large = file.added + file.removed > largeDiffLines && !loaded && !reveal;
 +  const highlight = useFileHighlight(file, near && !large);
-@@ -2702 +2708,0 @@
+@@ -2702 +2712,0 @@
 -  const [loaded, setLoaded] = useState(false);
-@@ -2723,2 +2729 @@
+@@ -2723,2 +2733 @@
 -  const large = file.added + file.removed > largeDiffLines && !loaded;
 -  const expanded = open ?? (file.status !== "deleted" && !(decided && folded));
 +  const expanded = reveal || (open ?? (file.status !== "deleted" && !(decided && folded)));
-@@ -3547 +3552 @@
+@@ -3547 +3556 @@
 -export function DiffReviewFile({ file, className }: { file: ReviewFile; className?: string }) {
 +export function DiffReviewFile({ file, className, reveal }: { file: ReviewFile; className?: string; reveal?: boolean }) {
-@@ -3554 +3559 @@
+@@ -3554 +3563 @@
 -      hideWhitespace={state.hideWhitespace}
 +      hideWhitespace={state.hideWhitespace && !reveal}
-@@ -3555,0 +3561 @@
+@@ -3555,0 +3565 @@
 +      reveal={reveal}
