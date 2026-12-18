@@ -11,7 +11,7 @@ export function useReadAloud() {
   const read = useCallback((text: string, report: (message: string) => void) => {
     stopCurrent?.();
     // Bound each utterance even for replies containing one very long line.
-    const chunks = text.trim().match(/[\s\S]{1,2048}(?:\s+|$)|[\s\S]{1,2048}/gu);
+    const chunks = text.trim().match(/[\s\S]{1,2048}(?:\s|$)|[\s\S]{1,2048}/gu);
     if (!chunks) return;
     let index = 0;
     let utterance: SpeechSynthesisUtterance;

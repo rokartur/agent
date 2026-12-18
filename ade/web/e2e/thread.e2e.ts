@@ -103,7 +103,11 @@ test("the newest HTML render keeps its document while scrolling into the mini pl
     records([
       { type: "agent_html", uri: "ui://old", html: "<p>Older preview</p>" },
       ...pairs(6),
-      { type: "agent_html", uri: "ui://latest", html: "<label>Preview note <input></label>" },
+      {
+        type: "agent_html",
+        uri: "ui://latest",
+        html: '<label>Preview note <input value="Original"></label><script>document.querySelector("input").value = "Script ran"</script>',
+      },
       ...pairs(35),
     ]),
   );
@@ -119,6 +123,8 @@ test("the newest HTML render keeps its document while scrolling into the mini pl
   const frame = thread.locator('[data-row="html"] iframe').last();
   await expect(frame).toHaveAttribute("sandbox", "");
   const input = frame.contentFrame().getByRole("textbox", { name: "Preview note" });
+  await expect(input).toHaveValue("Original");
+  expect(await frame.evaluate((element: HTMLIFrameElement) => element.contentDocument === null)).toBe(true);
   await input.fill("keep this value");
   await player.getByRole("button", { name: "Scroll to the render" }).click();
   await expect(player).toHaveCount(0);
