@@ -247,6 +247,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-notification",
  "tauri-runtime-cef",
+ "tempfile",
 ]
 
 [[package]]

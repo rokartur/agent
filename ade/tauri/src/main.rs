@@ -192,6 +192,8 @@ fn main() {
             ipc::setup_to_ask,
             ipc::start_in_worktree,
             ipc::save_attachment,
+            os::snapshot_windows,
+            os::snapshot_window,
             ipc::agents_on_path,
             ipc::switch_agent,
             thread::open_terminal_link,

@@ -120,6 +120,17 @@ export async function saveAttachment(file: File) {
   return invoke<string>("save_attachment", new Uint8Array(await file.arrayBuffer()), { headers: { name } });
 }
 
+export const snapshotWindows = () => invoke<[number, string][]>("snapshot_windows");
+export async function snapshotWindow(id: number) {
+  const files = await invoke<[string, string][]>("snapshot_window", { id });
+  return files.map(
+    ([name, data]) =>
+      new File([Uint8Array.fromBase64(data)], name, {
+        type: name.endsWith(".png") ? "image/png" : "text/markdown",
+      }),
+  );
+}
+
 export const cancelTurn = (id: string) => invoke("cancel_turn", { id });
 
 export const answer = (id: string, request: unknown, answer: unknown) => invoke("answer", { id, request, answer });

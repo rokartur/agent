@@ -23,6 +23,8 @@
     "allow-setup-to-ask",
     "allow-start-in-worktree",
     "allow-save-attachment",
+    "allow-snapshot-windows",
+    "allow-snapshot-window",
     "allow-agents-on-path",
     "allow-switch-agent",
     "allow-open-terminal-link",

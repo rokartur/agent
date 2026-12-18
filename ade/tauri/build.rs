@@ -19,6 +19,8 @@ fn main() {
         "setup_to_ask",
         "start_in_worktree",
         "save_attachment",
+        "snapshot_windows",
+        "snapshot_window",
         "agents_on_path",
         "switch_agent",
         "open_terminal_link",

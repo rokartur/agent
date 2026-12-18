@@ -1,8 +1,8 @@
+import { ComposerAddMenu } from "./window-snapshot";
 import { Button } from "@rokartur/ui/button";
 import {
   PromptInput,
   PromptInputActions,
-  PromptInputAddMenu,
   PromptInputAttachments,
   PromptInputBody,
   PromptInputContextUsage,
@@ -163,7 +163,7 @@ export function Composer({
         </PromptInputBody>
         <PromptInputFooter>
           <PromptInputTools>
-            <PromptInputAddMenu />
+            <ComposerAddMenu />
             {(agents.data?.length ?? 0) > 0 && (
               <PromptInputSelect
                 label="Agent"
