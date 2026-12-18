@@ -2,35 +2,54 @@ name: CEF updates
 on:
   schedule:
     - cron: "39 5 * * *"
+  pull_request:
+    paths:
+      - .github/workflows/cef-updates.yml
+      - ade/scripts/*cef*
+      - ade/Cargo.lock
   workflow_dispatch:
     inputs:
       dry_run:
-        description: Print the issue without publishing it
+        description: Preview the issue without publishing it
         type: boolean
         default: true
 
-concurrency: cef-update-check
 permissions:
   contents: read
-  issues: write
+  issues: read
 jobs:
-  check:
+  preview:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.dry_run)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - run: python3 ade/scripts/check-cef.py > "$RUNNER_TEMP/cef-update.md"
+        with:
+          persist-credentials: false
+      - run: ade/scripts/test-cef-update.sh
+      - name: Preview the update issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          python3 ade/scripts/check-cef.py > "$RUNNER_TEMP/cef-update.md"
+          ade/scripts/track-cef-update.sh --dry-run < "$RUNNER_TEMP/cef-update.md" | tee -a "$GITHUB_STEP_SUMMARY"
+  publish:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: cef-update-publish
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Track the pending update
         env:
           GH_TOKEN: ${{ github.token }}
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          body="$RUNNER_TEMP/cef-update.md"
-          test -s "$body" || exit 0
-          cat "$body" >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$DRY_RUN" == true ]]; then exit 0; fi
-          title="Update ADE's bundled CEF and Chromium"
-          id=$(gh issue list --state open --search "\"$title\" in:title" --json number,title --jq ".[] | select(.title == \"$title\") | .number")
-          if [[ -z "$id" ]]; then
-            gh issue create --title "$title" --body-file "$body"
-          fi
+          set -o pipefail
+          python3 ade/scripts/check-cef.py > "$RUNNER_TEMP/cef-update.md"
+          ade/scripts/track-cef-update.sh --publish < "$RUNNER_TEMP/cef-update.md" | tee -a "$GITHUB_STEP_SUMMARY"
