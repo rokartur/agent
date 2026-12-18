@@ -74,7 +74,7 @@ Flags:
   --model <id>                Model id, e.g. claude-opus-5-5
   --thinking, --effort <level> off, minimal, low, medium, high, xhigh, max
   -p, --print                 Run the message, print the answer and exit
-  --json                      Like --print, then print one JSON summary
+  --json                      Non-interactive: suppress streamed text and print one JSON summary
   --headless                  Run the message, print JSONL events (tool, session, usage, done, error)
   -c, --continue              Continue the latest session in this directory
   -r, --resume [id]           Open a session by id or id prefix, or pick one from the list
