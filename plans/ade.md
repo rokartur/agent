@@ -380,7 +380,7 @@ The binary and zip have no fixed ceiling since 2026-12-08: M3, M4 and M5 togethe
 
 ### Budgets for the Tauri build (ADR 0008)
 
-The spike's numbers (#491, #495) on the Studio, 120 Hz, plus 10% headroom, as M0 and M2 did. Frames are `requestAnimationFrame` intervals in the page; RSS is summed over the app's process tree. The benches come with #497.
+The spike's numbers (#491, #495) on the Studio, 120 Hz, plus 10% headroom, as M0 and M2 did. Frames are `requestAnimationFrame` intervals in the page; RSS is summed over the app's process tree. The benches come with #497. The [window test migration checklist](ade-tauri-window-tests.md) tracks the native tests alongside their Playwright scenarios.
 
 | Budget | Limit | Spike measured |
 | :- | -: | :- |
