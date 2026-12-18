@@ -173,6 +173,7 @@ fn main() {
         .manage(os::Inbox::new(os::from_args(&instance.args, &instance.cwd)))
         .manage(ipc::Sessions::default())
         .manage(term::Terminals::default())
+        .manage(files::Watches::default())
         .invoke_handler(tauri::generate_handler![
             version,
             launch,
@@ -197,7 +198,11 @@ fn main() {
             thread::open_terminal_link,
             review::session_changes,
             files::session_listing,
+            files::read_image_file,
             files::read_text_file,
+            files::file_blame,
+            files::watch_files,
+            files::unwatch_files,
             files::write_text_file,
             files::search_files,
             files::search_sessions,

@@ -6,6 +6,60 @@ use std::path::Path;
 
 use crate::workspace;
 
+/// Who last changed one line, from `git blame`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct Blame {
+    pub author: String,
+    /// Unix seconds.
+    pub time: u64,
+    pub summary: String,
+    /// The line is not committed yet.
+    pub uncommitted: bool,
+}
+
+/// Each line's last change in `path` of `dir`'s repository, as the working tree holds it.
+pub fn blame(dir: &Path, path: &str) -> Result<Vec<Blame>, String> {
+    let porcelain = crate::workspace::git(dir, &["blame", "--porcelain", "--", path])?;
+    Ok(parse_blame(&porcelain))
+}
+
+/// `git blame --porcelain`: a header per line, `<sha> <old line> <new line>`, then the commit's fields the first time
+/// the commit shows, then the line after a tab.
+fn parse_blame(porcelain: &str) -> Vec<Blame> {
+    let mut commits: std::collections::HashMap<&str, Blame> = std::collections::HashMap::new();
+    let mut lines = Vec::new();
+    let mut sha = "";
+    for line in porcelain.lines() {
+        if line.starts_with('\t') {
+            lines.push(commits.get(sha).cloned().expect("git names a commit before its line"));
+            continue;
+        }
+        let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+        if matches!(key.len(), 40 | 64) && key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            sha = key;
+            let uncommitted = key.bytes().all(|byte| byte == b'0');
+            commits.entry(key).or_insert_with(|| Blame { author: String::new(), time: 0, summary: String::new(), uncommitted });
+            continue;
+        }
+        let Some(commit) = commits.get_mut(sha) else { continue };
+        match key {
+            "author" => commit.author = value.to_string(),
+            "author-time" => commit.time = value.parse().unwrap_or_default(),
+            "summary" => commit.summary = value.to_string(),
+            _ => {}
+        }
+    }
+    lines
+}
+
+/// The last change to one saved line. Untracked files have no Git attribution.
+pub fn blame_line(dir: &Path, path: &str, line: u32) -> Option<Blame> {
+    let range = format!("{line},{line}");
+    let porcelain = workspace::git(dir, &["blame", "-L", &range, "--porcelain", "--", path]).ok()?;
+    parse_blame(&porcelain).pop()
+}
+
 /// Past this many lines a content search stops listing.
 pub const FOUND_LIMIT: usize = 200;
 
@@ -81,7 +135,7 @@ pub struct Listing {
 /// The listing, the status of each changed file, and what git ignores. Outside a repository every file under `cwd`.
 pub fn read(cwd: &Path) -> Result<Listing, String> {
     let paths = list(cwd)?;
-    let Ok(status) = workspace::git(cwd, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]) else {
+    let Ok(status) = workspace::git(cwd, &["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]) else {
         return Ok(Listing { paths, changes: HashMap::new(), ignored: vec!["node_modules/".into()] });
     };
     let changes = status.split('\0').filter(|entry| entry.len() > 3).map(|entry| (entry[3..].to_string(), Change::from_xy(entry.as_bytes()[0], entry.as_bytes()[1]))).collect();
@@ -123,6 +177,9 @@ fn walk(root: &Path) -> Result<Vec<String>, String> {
                 // `/` between parts on Windows too, as git writes them: the tree and the reads split on it.
                 let path = entry.path();
                 let relative = path.strip_prefix(root).expect("a path under the root");
+                if relative == Path::new(CANARY) {
+                    continue;
+                }
                 paths.push(relative.components().map(|part| part.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"));
                 if paths.len() == WALK_LIMIT {
                     dirs.clear();

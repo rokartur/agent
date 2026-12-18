@@ -38,7 +38,7 @@ pub fn changes(worktree: &Worktree, wrote: &[Record]) -> Result<Changes, String>
     let mut patch = diff(&worktree.path, &[&worktree.base, "--"])?;
     let untracked = git(&worktree.path, &["ls-files", "-z", "--others", "--exclude-standard"])?;
     let mut omitted = 0;
-    for (ix, name) in untracked.split('\0').filter(|name| !name.is_empty()).enumerate() {
+    for (ix, name) in untracked.split('\0').filter(|name| !name.is_empty() && *name != crate::files::CANARY).enumerate() {
         // Sized first: git reads a file whole, and one huge log would push every file after it out of the diff.
         let room = PATCH_LIMIT.saturating_sub(patch.len()) as u64;
         if ix >= UNTRACKED_LIMIT || std::fs::metadata(worktree.path.join(name)).is_ok_and(|meta| meta.len() > room) {

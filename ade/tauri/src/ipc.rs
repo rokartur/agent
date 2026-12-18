@@ -526,6 +526,7 @@ mod tests {
                 .register::<crate::review::Changes>()
                 .register::<crate::files::FileListing>()
                 .register::<ade_core::files::Found>()
+                .register::<ade_core::files::Blame>()
                 .register::<crate::files::SessionHit>()
                 .register::<crate::settings::SettingsView>()
                 .register::<crate::settings::Triage>()

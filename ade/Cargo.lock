@@ -212,6 +212,7 @@ dependencies = [
  "crc32fast",
  "libc",
  "libghostty-vt",
+ "notify",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-application-services",
