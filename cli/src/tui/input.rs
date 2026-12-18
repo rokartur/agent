@@ -202,6 +202,7 @@ impl App {
     }
 
     pub(super) fn key(&mut self, key: KeyEvent) {
+        self.user_active_for_suggestion = true;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
@@ -335,6 +336,12 @@ impl App {
             KeyCode::Esc if self.hint.as_ref().is_some_and(|(text, _)| text == REWIND_HINT) => {
                 self.hint = None;
                 let _ = self.commands.send(Command::RewindPoints);
+            }
+            KeyCode::Tab | KeyCode::Right if self.editor.ghost().is_some() => {
+                self.editor.accept_ghost();
+            }
+            KeyCode::Esc if self.editor.ghost().is_some() => {
+                self.editor.set_ghost(None);
             }
             KeyCode::Esc => self.hint = Some((REWIND_HINT.into(), Instant::now())),
             KeyCode::Char('c') if ctrl => self.ctrl_c(),

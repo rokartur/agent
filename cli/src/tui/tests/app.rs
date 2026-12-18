@@ -1283,3 +1283,31 @@ fn transcript_select_mode_scrollback_dump_editor_and_raw_mode() {
 
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn prompt_suggestion_renders_as_dim_ghost_and_tab_accepts_or_esc_dismisses() {
+    let home = std::env::temp_dir().join(format!("agent-tui-suggest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    app.handle(Msg::Suggestion("run the tests".into()));
+    assert_eq!(app.editor.ghost(), Some("run the tests"));
+    assert_eq!(app.editor.text(), "");
+
+    // Esc dismisses the ghost suggestion.
+    app.key(KeyCode::Esc.into());
+    assert_eq!(app.editor.ghost(), None);
+
+    // Tab accepts the ghost suggestion into the editor.
+    app.handle(Msg::Suggestion("run the tests".into()));
+    app.key(KeyCode::Tab.into());
+    assert_eq!(app.editor.text(), "run the tests");
+    assert_eq!(app.editor.ghost(), None);
+
+    // Setting prompt_suggestions = false ignores incoming suggestions.
+    app.editor.set("");
+    app.settings.prompt_suggestions = false;
+    app.handle(Msg::Suggestion("ignored".into()));
+    assert_eq!(app.editor.ghost(), None);
+
+    let _ = std::fs::remove_dir_all(&home);
+}

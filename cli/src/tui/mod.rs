@@ -178,6 +178,8 @@ enum Msg {
     },
     Agent(Event),
     Done(Result<String, String>),
+    /// Suggested next prompt from `small_model` after a turn completes.
+    Suggestion(String),
     /// The model the worker settled on with the notice of a swapped model, and the failed model lists.
     ModelSettled {
         model: Result<(String, Option<String>), String>,
@@ -593,6 +595,8 @@ struct App {
     transcript_nav: TranscriptNav,
     /// `/raw` mode: disables mouse capture so the terminal's native selection works.
     raw_mode: bool,
+    /// True once the user typed a key since the current turn began (skips suggestions when away).
+    user_active_for_suggestion: bool,
     quit: bool,
     /// Set by Msg::Reload together with `quit`.
     reload: Option<std::process::Command>,
@@ -963,6 +967,7 @@ impl App {
             stashed_draft: None,
             transcript_nav: TranscriptNav::default(),
             raw_mode: false,
+            user_active_for_suggestion: false,
             quit: false,
             reload: None,
             skills: Vec::new(),

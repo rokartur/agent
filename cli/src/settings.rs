@@ -48,6 +48,8 @@ pub struct Settings {
     pub expand_thinking: bool,
     /// Show compact coloured diffs inline under Edit / ReplaceLines / InsertLines calls.
     pub inline_diffs: bool,
+    /// Suggest a short next prompt as dim ghost text after a turn ends (Tab or Right accepts).
+    pub prompt_suggestions: bool,
     /// The session's cost after the context tokens in the top-right corner.
     pub footer_cost: bool,
     /// The name of the account the current model's provider uses, after the model in the top-right corner.
@@ -620,6 +622,7 @@ fn from_json(own: &Value) -> Settings {
         expand_tools: own["expand_tools"].as_bool().unwrap_or(false),
         expand_thinking: own["expand_thinking"].as_bool().unwrap_or(true),
         inline_diffs: own["inline_diffs"].as_bool().unwrap_or(true),
+        prompt_suggestions: own["prompt_suggestions"].as_bool().unwrap_or(true),
         footer_cost: own["footer_cost"].as_bool().unwrap_or(true),
         footer_account: own["footer_account"].as_bool().unwrap_or(false),
         glyphs: level(&own["glyphs"], &["auto", "unicode", "ascii"], "auto"),
@@ -792,6 +795,7 @@ fn to_json(settings: &Settings) -> Value {
         "expand_tools": settings.expand_tools,
         "expand_thinking": settings.expand_thinking,
         "inline_diffs": settings.inline_diffs,
+        "prompt_suggestions": settings.prompt_suggestions,
         "footer_cost": settings.footer_cost,
         "footer_account": settings.footer_account,
         "glyphs": settings.glyphs,

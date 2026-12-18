@@ -23,6 +23,8 @@ pub struct Editor {
     kill_ring: Vec<String>,
     /// `(start_row, start_col, char_len, ring_index)` of the immediately preceding yank.
     last_yank: Option<(usize, usize, usize, usize)>,
+    /// Dim next-prompt suggestion shown when the editor is empty (Tab / Right accepts, Esc dismisses).
+    ghost: Option<String>,
 }
 
 const PASTE_LINES: usize = 3;
@@ -80,6 +82,23 @@ impl Editor {
 
     pub fn is_empty(&self) -> bool {
         self.lines.len() == 1 && self.lines[0].is_empty()
+    }
+
+    pub fn set_ghost(&mut self, text: Option<String>) {
+        self.ghost = text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    }
+
+    pub fn ghost(&self) -> Option<&str> {
+        self.is_empty().then_some(self.ghost.as_deref()).flatten()
+    }
+
+    pub fn accept_ghost(&mut self) -> bool {
+        if !self.is_empty() {
+            return false;
+        }
+        let Some(text) = self.ghost.take() else { return false };
+        self.insert(&text);
+        true
     }
 
     pub fn before_cursor(&self) -> &str {
@@ -195,6 +214,7 @@ impl Editor {
         }
         self.typing_at = None;
         self.last_yank = None;
+        self.ghost = None;
     }
 
     fn push_kill(&mut self, text: String) {
@@ -541,6 +561,25 @@ impl Editor {
             let mut line = vec![span(if index == 0 { first } else { &indent }, style)];
             line.extend(spans);
             lines.push(line);
+        }
+        if self.is_empty()
+            && let Some(ghost) = &self.ghost
+            && let Some(first_line) = lines.first_mut()
+        {
+            let room = width.saturating_sub(display_width(first)).max(1);
+            let mut shown = String::new();
+            let mut used = 0;
+            for ch in ghost.chars() {
+                let w = super::render::char_width(ch);
+                if used + w > room {
+                    break;
+                }
+                used += w;
+                shown.push(ch);
+            }
+            if !shown.is_empty() {
+                first_line.push(span(shown, super::render::DIM));
+            }
         }
         if let Some(tag_length) = self.tag_ahead() {
             let tag_end = self.col + tag_length;
