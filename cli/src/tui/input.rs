@@ -254,6 +254,12 @@ impl App {
         }
     }
 
+    pub(super) fn save_history(&mut self, prompt: &str) {
+        if let Err(error) = history::append(&self.home.join(".agents"), history::Entry { prompt: prompt.to_string(), cwd: self.cwd.clone(), session: self.session_id.clone() }) {
+            self.push(Item::Error(error));
+        }
+    }
+
     pub(super) fn edit_key(&mut self, key: KeyEvent, ctrl: bool, alt: bool, shift: bool) {
         match key.code {
             KeyCode::Enter if shift || (alt && self.working.is_none()) => self.editor.newline(),
@@ -273,9 +279,7 @@ impl App {
                     }
                     return;
                 }
-                if let Err(error) = history::append(&self.home.join(".agents"), history::Entry { prompt: text.clone(), cwd: self.cwd.clone(), session: self.session_id.clone() }) {
-                    self.push(Item::Error(error));
-                }
+                self.save_history(&text);
                 self.submit(text, alt);
             }
             KeyCode::Esc if self.viewed.is_some() => self.view_run(None),

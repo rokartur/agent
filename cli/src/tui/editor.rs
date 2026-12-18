@@ -96,13 +96,18 @@ impl Editor {
         for (index, paste) in std::mem::take(&mut self.pastes).iter().enumerate() {
             text = text.replace(&paste_tag(index + 1, paste), paste);
         }
-        if !text.trim().is_empty() && self.history.last() != Some(&text) {
-            self.history.push(text.clone());
-        }
-        self.history_pos = None;
+        self.remember(&text);
         self.set("");
         self.undo.clear();
         text
+    }
+
+    /// Adds non-blank `text` to the Up arrow history unless it repeats the newest entry.
+    pub fn remember(&mut self, text: &str) {
+        if !text.trim().is_empty() && self.history.last().map(String::as_str) != Some(text) {
+            self.history.push(text.to_string());
+        }
+        self.history_pos = None;
     }
 
     /// Inserts a paste longer than `PASTE_LINES` lines as a `[Pasted text #n +N lines]` tag that `take` expands.

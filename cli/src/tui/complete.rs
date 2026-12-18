@@ -125,8 +125,11 @@ impl App {
         if takes_args {
             self.editor.set(&format!("/{name} {rest}"));
         } else if run || !rest.is_empty() {
+            let command = format!("/{name}");
+            self.editor.remember(&command);
             self.editor.set(&rest);
-            self.submit(format!("/{name}"), false);
+            self.save_history(&command);
+            self.submit(command, false);
         } else {
             self.editor.set(&format!("/{name}"));
         }

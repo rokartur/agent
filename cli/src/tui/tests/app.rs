@@ -150,6 +150,21 @@ fn memory_command_persists_the_setting() {
 }
 
 #[test]
+fn a_command_run_from_the_slash_menu_goes_to_history() {
+    let home = std::env::temp_dir().join(format!("agent-tui-command-history-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::create_dir_all(home.join(".agents")).unwrap();
+    app.editor.set("/code-mo");
+    app.key(KeyCode::Enter.into());
+    let saved: Vec<_> = history::load(&home.join(".agents")).into_iter().map(|entry| entry.prompt).collect();
+    app.key(KeyCode::Up.into());
+    std::fs::remove_dir_all(&home).ok();
+    assert!(app.settings.code_mode);
+    assert_eq!(saved, ["/code-mode"]);
+    assert_eq!(app.editor.text(), "/code-mode");
+}
+
+#[test]
 fn code_mode_and_the_parent_show_under_the_editor() {
     let home = std::env::temp_dir().join(format!("agent-tui-code-mode-{}", std::process::id()));
     let mut app = test_app(&home);
