@@ -19,6 +19,7 @@ pub mod page;
 pub mod pdf;
 pub mod plan;
 pub mod rtk;
+pub mod sandbox;
 #[cfg(unix)]
 pub mod shell_snapshot;
 pub mod todo;
@@ -227,8 +228,9 @@ pub fn bash_foreground(
     background: &AtomicBool,
     terminals: &std::sync::Mutex<bg::Terminals>,
     follow_ups: &std::sync::Arc<std::sync::Mutex<Vec<crate::agent::FollowUp>>>,
+    sandbox: Option<(&sandbox::Config, &Path)>,
 ) -> (String, bool) {
-    match bash_impl(input, cwd, rtk, abort, None, Some((background, terminals, follow_ups))) {
+    match bash_impl(input, cwd, rtk, abort, None, Some((background, terminals, follow_ups)), sandbox) {
         Ok(text) => (text, false),
         Err(text) => (text, true),
     }
@@ -244,12 +246,20 @@ pub fn bash_in_terminal(terminal: &dyn EditorTerminal, call: &str, input: &Value
 
 /// Runs a foreground Bash call, in the editor's `terminal` when one is given. Touches no session state, so a Code script's calls run it side by side.
 pub fn bash(input: &Value, cwd: &Path, rtk: &Rtk, abort: &AtomicBool, terminal: Option<(&dyn EditorTerminal, &str)>) -> Result<String, String> {
-    bash_impl(input, cwd, rtk, abort, terminal, None)
+    bash_impl(input, cwd, rtk, abort, terminal, None, None)
 }
 
 type BackgroundHandoff<'a> = (&'a AtomicBool, &'a std::sync::Mutex<bg::Terminals>, &'a std::sync::Arc<std::sync::Mutex<Vec<crate::agent::FollowUp>>>);
 
-fn bash_impl(input: &Value, cwd: &Path, rtk: &Rtk, abort: &AtomicBool, terminal: Option<(&dyn EditorTerminal, &str)>, bg_handoff: Option<BackgroundHandoff<'_>>) -> Result<String, String> {
+fn bash_impl(
+    input: &Value,
+    cwd: &Path,
+    rtk: &Rtk,
+    abort: &AtomicBool,
+    terminal: Option<(&dyn EditorTerminal, &str)>,
+    bg_handoff: Option<BackgroundHandoff<'_>>,
+    sandbox: Option<(&sandbox::Config, &Path)>,
+) -> Result<String, String> {
     let shell = process::Shell::active();
     let raw = str_arg(input, "command")?;
     let command = if shell == process::Shell::Bash { rtk.rewrite(raw) } else { raw.to_owned() };
@@ -268,7 +278,10 @@ fn bash_impl(input: &Value, cwd: &Path, rtk: &Rtk, abort: &AtomicBool, terminal:
             (code, killed)
         }
         None => {
-            let mut runner = shell.command(&script, false)?;
+            let mut runner = match sandbox {
+                Some((cfg, home)) if cfg.enabled() => sandbox::wrap_shell(cfg, cwd, home, shell, &script)?,
+                _ => shell.command(&script, false)?,
+            };
             if shell != process::Shell::Bash {
                 runner.stderr(Stdio::piped());
             }
@@ -304,7 +317,14 @@ fn bash_impl(input: &Value, cwd: &Path, rtk: &Rtk, abort: &AtomicBool, terminal:
         None => {}
     }
     if code != 0 {
-        return Err(append_status(&output, &format!("Command exited with code {code}")));
+        let mut msg = append_status(&output, &format!("Command exited with code {code}"));
+        if let Some((cfg, _)) = sandbox
+            && let Some(hint) = sandbox::denial_hint(cfg, &output)
+        {
+            msg.push('\n');
+            msg.push_str(&hint);
+        }
+        return Err(msg);
     }
     Ok(if output.is_empty() { "(no output)".into() } else { output })
 }
@@ -1138,7 +1158,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(80));
             trigger.store(true, Ordering::Relaxed);
         });
-        let (msg, is_error) = bash_foreground(&json!({"command": "sleep 0.3 && echo bg_done"}), Path::new("/tmp"), &Rtk::OFF, &abort, &bg_flag, &terminals, &follow_ups);
+        let (msg, is_error) = bash_foreground(&json!({"command": "sleep 0.3 && echo bg_done"}), Path::new("/tmp"), &Rtk::OFF, &abort, &bg_flag, &terminals, &follow_ups, None);
         assert!(!is_error && msg.contains("Moved foreground command to background as bt-1"), "{msg}");
         // Wait for the backgrounded child to finish and confirm its output arrived intact.
         let term = terminals.lock().unwrap().find("bt-1").unwrap();

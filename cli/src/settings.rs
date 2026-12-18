@@ -167,6 +167,8 @@ pub struct Settings {
     pub before_tool: Vec<ToolHook>,
     /// Lifecycle hooks compatible with Claude Code (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, etc.).
     pub hooks: Value,
+    /// OS sandbox configuration for shell commands (`/sandbox`).
+    pub sandbox: crate::tools::sandbox::Config,
     /// Language name to the server that checks a file after each edit; an empty command turns the language off.
     pub lsp: BTreeMap<String, LspServer>,
     /// OpenAI- or Anthropic-compatible endpoints; a preset name (`ollama`) fills in `base_url` and `api_key_env`.
@@ -701,6 +703,12 @@ fn from_json(own: &Value) -> Settings {
             .map(|hook| ToolHook { matches: hook["match"].as_str().unwrap_or_default().into(), command: hook["command"].as_str().unwrap_or_default().into() })
             .collect(),
         hooks: if own["hooks"].is_object() { own["hooks"].clone() } else { json!({}) },
+        sandbox: crate::tools::sandbox::Config {
+            mode: own["sandbox"]["mode"].as_str().and_then(crate::tools::sandbox::Mode::parse).unwrap_or(crate::tools::sandbox::Mode::Off),
+            network: own["sandbox"]["network"].as_bool().unwrap_or(false),
+            allow_write: string_list(&own["sandbox"]["allow_write"]),
+            allow_domains: string_list(&own["sandbox"]["allow_domains"]),
+        },
         lsp: lsp_servers(&own["lsp"]),
         custom_providers: custom_providers(&own["custom_providers"]),
     }
@@ -862,6 +870,12 @@ fn to_json(settings: &Settings) -> Value {
         "on_start": settings.on_start,
         "before_tool": settings.before_tool.iter().map(|hook| json!({"match": hook.matches, "command": hook.command})).collect::<Vec<_>>(),
         "hooks": settings.hooks,
+        "sandbox": {
+            "mode": settings.sandbox.mode.label(),
+            "network": settings.sandbox.network,
+            "allow_write": settings.sandbox.allow_write,
+            "allow_domains": settings.sandbox.allow_domains,
+        },
         "custom_providers": settings.custom_providers.iter().map(|p| json!({
             "name": p.name,
             "base_url": p.base_url,

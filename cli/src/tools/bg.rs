@@ -88,7 +88,19 @@ impl Terminals {
         self.list.iter().map(|t| t.describe()).collect::<Vec<_>>().join("\n")
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn start(&mut self, input: &Value, cwd: &Path, call: Option<&str>, follow_ups: &Arc<Mutex<Vec<FollowUp>>>) -> Result<String, String> {
+        self.start_with_sandbox(input, cwd, call, follow_ups, None)
+    }
+
+    pub fn start_with_sandbox(
+        &mut self,
+        input: &Value,
+        cwd: &Path,
+        call: Option<&str>,
+        follow_ups: &Arc<Mutex<Vec<FollowUp>>>,
+        sandbox: Option<(&super::sandbox::Config, &Path)>,
+    ) -> Result<String, String> {
         let command = input["command"].as_str().unwrap_or_default().trim();
         if command.is_empty() {
             return Err("command must not be empty.".into());
@@ -106,7 +118,12 @@ impl Terminals {
         let (command, use_sh) = (script.as_str(), !super::shell_snapshot::active());
         #[cfg(windows)]
         let use_sh = true;
-        let child = crate::process::Shell::active().command(command, use_sh)?.current_dir(cwd).stdout(stdout_file).stderr(stderr_file).spawn().map_err(|e| format!("Cannot start shell: {e}"))?;
+        let shell = crate::process::Shell::active();
+        let mut runner = match sandbox {
+            Some((cfg, home)) if cfg.enabled() => super::sandbox::wrap_shell(cfg, cwd, home, shell, command)?,
+            _ => shell.command(command, use_sh)?,
+        };
+        let child = runner.current_dir(cwd).stdout(stdout_file).stderr(stderr_file).spawn().map_err(|e| format!("Cannot start shell: {e}"))?;
         let pid = child.id();
         self.counter += 1;
         let id = format!("bt-{}", self.counter);

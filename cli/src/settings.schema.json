@@ -159,6 +159,17 @@
         }
       }
     },
+    "sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "OS sandbox for shell commands (macOS Seatbelt, Linux bubblewrap).",
+      "properties": {
+        "mode": { "enum": ["off", "workspace-write", "read-only"], "default": "off" },
+        "network": { "type": "boolean", "default": false },
+        "allow_write": { "type": "array", "items": { "type": "string" }, "default": [] },
+        "allow_domains": { "type": "array", "items": { "type": "string" }, "default": [] }
+      }
+    },
     "lsp": {
       "type": "object",
       "description": "Language name to the server that checks a file after each edit. Built in: typescript, rust, swift, go, python, cpp, php. A field you leave out keeps its built-in value; a new name adds a language.",

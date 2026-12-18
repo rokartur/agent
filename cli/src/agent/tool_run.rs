@@ -159,7 +159,7 @@ impl Agent {
             "Bash" if input["run_in_background"] == true => {
                 // A script's call ids are its own, not the API's, so its terminals report as text.
                 let call = (!self.in_script && self.client.async_tools(&self.model)).then_some(id);
-                self.terminals.lock().unwrap().start(input, &self.cwd, call, &self.follow_ups)
+                self.terminals.lock().unwrap().start_with_sandbox(input, &self.cwd, call, &self.follow_ups, Some((&self.sandbox, &self.home)))
             }
             "TaskOutput" => self.task_output(input),
             "TaskStop" => self.task_stop(input),
@@ -256,7 +256,7 @@ impl Agent {
     fn run_file_tool(&mut self, id: &str, name: &str, input: &Value) -> (String, bool) {
         let (mut output, is_error) = match &self.editor_terminal {
             Some(terminal) if name == "Bash" => tools::bash_in_terminal(terminal.as_ref(), id, input, &self.cwd, &self.rtk, &self.abort),
-            None if name == "Bash" => tools::bash_foreground(input, &self.cwd, &self.rtk, &self.abort, &self.background_request, &self.terminals, &self.follow_ups),
+            None if name == "Bash" => tools::bash_foreground(input, &self.cwd, &self.rtk, &self.abort, &self.background_request, &self.terminals, &self.follow_ups, Some((&self.sandbox, &self.home))),
             _ => tools::run(name, input, &self.cwd, &mut self.anchors, &self.rtk, &self.abort),
         };
         if name == "Bash"
@@ -332,6 +332,9 @@ impl Agent {
             (self.memory_mode && matches!(tool, "Write" | "Edit" | "ReplaceLines" | "InsertLines") && memory::Directories::new(&self.home, &self.cwd).allows(files, self.context_source))
                 .then_some(Verdict::Allow)
         });
+        // When an OS sandbox is active, Ask mode stops prompting for shell commands that run inside it
+        // (explicit deny/ask rules in settings.json still take precedence).
+        let verdict = verdict.or_else(|| (tool == "Bash" && tools::sandbox::is_active(&self.sandbox)).then_some(Verdict::Allow));
         // A deny rule refuses the call without running the user's hooks.
         let hook_refusal = if matches!(verdict, Some(Verdict::Deny(_))) { None } else { self.before_tool_refusal(rule_tool, input, &subjects) };
         let decided = permissions::decide(permissions::Call {

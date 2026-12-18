@@ -256,6 +256,7 @@ pub struct Agent {
     pub permission_rules: permissions::Rules,
     pub before_tool: Vec<crate::settings::ToolHook>,
     pub hooks: Value,
+    pub sandbox: tools::sandbox::Config,
     /// Shared with the UI, which shows it and lets the user edit it in /todos.
     pub todos: Arc<Mutex<Todos>>,
     /// Shared with the UI for the footer and /goal pause, which must work mid-turn.
@@ -518,6 +519,7 @@ impl Agent {
             permission_rules: settings.permissions.clone(),
             before_tool: settings.before_tool.clone(),
             hooks: settings.hooks.clone(),
+            sandbox: settings.sandbox.clone(),
             todos: Arc::default(),
             goal: Arc::default(),
             user_requests: Vec::new(),
@@ -987,6 +989,7 @@ impl Agent {
         self.permission_rules = settings.permissions.clone();
         self.before_tool = settings.before_tool.clone();
         self.hooks = settings.hooks.clone();
+        self.sandbox = settings.sandbox.clone();
         self.model = settings.model.clone();
         self.effort = settings.thinking.clone();
         self.speed = settings.speed.clone();

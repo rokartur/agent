@@ -54,6 +54,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("vim", MidTurn::Runs, "Toggle Vim editing mode for the composer"),
     ("statusline", MidTurn::Runs, "[toggle <item> | command <cmd> | reset]: Configure status corner items or custom status line command"),
     ("hooks", MidTurn::Runs, "List configured lifecycle hooks (PreToolUse, PostToolUse, UserPromptSubmit, Stop, ...) and before_tool rules"),
+    ("sandbox", MidTurn::Runs, "[off | workspace-write | read-only | network on|off]: Configure OS sandbox for shell commands"),
     ("keybindings", MidTurn::Runs, "Open ~/.agents/keybindings.json in your editor and reload on save"),
     ("terminal-setup", MidTurn::Runs, "[apply]: Check or install Shift+Enter newline and Option-as-Meta setup for this terminal"),
     ("compact", MidTurn::Waits, "[note]: Summarize older messages"),
@@ -280,6 +281,28 @@ impl App {
                 }
             }
             "permissions" if args.is_empty() => self.open_permissions(),
+            "sandbox" => {
+                if args.is_empty() {
+                    self.system("sandbox", crate::tools::sandbox::status_report(&self.settings.sandbox, &self.cwd));
+                } else if let Some(rest) = args.strip_prefix("network") {
+                    match rest.trim() {
+                        "on" | "allow" | "true" => {
+                            self.update_settings(|s| s.sandbox.network = true);
+                            self.system("sandbox", crate::tools::sandbox::status_report(&self.settings.sandbox, &self.cwd));
+                        }
+                        "off" | "block" | "deny" | "false" => {
+                            self.update_settings(|s| s.sandbox.network = false);
+                            self.system("sandbox", crate::tools::sandbox::status_report(&self.settings.sandbox, &self.cwd));
+                        }
+                        _ => self.push(Item::Error("Usage: /sandbox network <on|off>".into())),
+                    }
+                } else if let Some(mode) = crate::tools::sandbox::Mode::parse(args) {
+                    self.update_settings(|s| s.sandbox.mode = mode);
+                    self.system("sandbox", crate::tools::sandbox::status_report(&self.settings.sandbox, &self.cwd));
+                } else {
+                    self.push(Item::Error(format!("Unknown sandbox mode `{args}`. Use: {}", crate::tools::sandbox::MODES.join(", "))));
+                }
+            }
             "permissions" => match Mode::parse(args) {
                 Some(mode) => {
                     self.update_settings(|s| s.permission_mode = mode);
