@@ -399,7 +399,7 @@ fn a_permission_answer_carries_a_note_and_option_four_says_what_to_do_instead() 
     };
     let enter = KeyEvent::from(KeyCode::Enter);
     let redirected = ask(&mut app, &[KeyEvent::from(KeyCode::Char('4')), KeyEvent::from(KeyCode::Char('x')), enter], "");
-    assert!(matches!(redirected, Ok(Decision::Redirect(text)) if text == "x"));
+    assert!(matches!(redirected, Ok(Decision::Redirect(text)) if text == "The user denied this tool call and said what to do instead: x"));
     let esc_closes_the_note = ask(&mut app, &[KeyEvent::from(KeyCode::Tab), KeyEvent::from(KeyCode::Esc)], "");
     assert!(esc_closes_the_note.is_err() && matches!(app.panel, Some(Panel::Permission { note: None, .. })));
     let allowed = ask(&mut app, &[KeyEvent::from(KeyCode::Tab), enter], "use --release\nand keep logs");

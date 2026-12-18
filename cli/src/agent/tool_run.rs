@@ -337,8 +337,7 @@ impl Agent {
                 self.abort.store(true, Ordering::Relaxed);
                 Some("The user denied this tool call.".into())
             }
-            Decision::Redirect(text) if text.trim().is_empty() => Some("The user denied this tool call. Do something else instead.".into()),
-            Decision::Redirect(text) => Some(format!("The user denied this tool call and said what to do instead: {text}")),
+            Decision::Redirect(result) => Some(result),
         }
     }
 

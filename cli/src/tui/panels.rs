@@ -330,7 +330,8 @@ impl App {
             0 => Decision::Allow,
             1 => Decision::AllowAlways,
             2 if note.is_empty() => Decision::Deny,
-            _ => Decision::Redirect(note.clone()),
+            _ if note.is_empty() => Decision::Redirect("The user denied this tool call. Do something else instead.".into()),
+            _ => Decision::Redirect(format!("The user denied this tool call and said what to do instead: {note}")),
         };
         match decision {
             Decision::Deny | Decision::Redirect(_) => self.warn("permissions", format!("Denied {}", request.detail)),

@@ -58,7 +58,18 @@ When the reviewer denies a call, the TUI keeps it among the last five denials. C
 
 The prompt offers Yes, Yes and don't ask again, No, and "No, and tell the agent what to do instead" (keys `1` to `4`, or `y`, `a`, `n`). No and Esc deny the call and stop the turn. Option 4 opens a text field: the call is denied with the typed text as its result (`Decision::Redirect`) and the turn goes on. Tab on any option opens the same field for a note: a note on No works like option 4, a note on Yes reaches the model as a steering message after the call's result. Enter sends, Esc closes the field, and a pasted note keeps its line breaks. ACP has no field for a reason, so an editor's answer carries no note.
 
-A subagent started from `Ask` or accept edits runs in `Auto` (`subagent::start`): the child has no UI to ask in, so the reviewer model approves its commands, not the user. The parent's prompt to start it says so ("They run commands and edits under the auto-mode reviewer"), so the user agrees to that before it runs. Deny and ask rules and `before_tool` hooks still apply in the child; an ask rule there is denied, as every prompt in a headless run is. A background script never loosens: it refuses to start outside full access and `Auto` (above).
+A subagent started from `Ask` or accept edits runs in `Auto` (`subagent::start`): the child has no UI to ask in, so the reviewer model approves its commands, not the user. The parent's prompt to start it says so ("They run commands and edits under the auto-mode reviewer"), so the user agrees to that before it runs. Deny and ask rules and `before_tool` hooks still apply in the child. An ask rule there is denied (`NO_ONE_TO_ASK`) without ending the child's turn: the child goes on without the call and names it in its answer, so the parent, which can ask the user, decides whether to run it. A background script never loosens: it refuses to start outside full access and `Auto` (above).
+
+Who approves what, by the parent's mode. The parent always decides about the launch itself; after that the child's own calls go to:
+
+| Parent mode | Launch of an Agent subagent or Workflow | The subagent's calls | Launch of a StartSession session | That session's calls |
+|---|---|---|---|---|
+| Ask | the user, told the children run under the auto-mode reviewer | the auto-mode reviewer | the user, told it runs in auto mode | the auto-mode reviewer; its own prompts wait in that session for the user (`agent attach`), and the parent is told |
+| Accept edits | the user, as in Ask | the auto-mode reviewer | the user, as in Ask | as in Ask |
+| Auto | the reviewer | the auto-mode reviewer | the reviewer, which denies a prompt the user did not ask for | as in Ask |
+| Full access | runs | full access | runs | full access |
+
+In every row a deny rule refuses the call and an ask rule is never answered by the reviewer. Esc in the parent stops its foreground subagents (killed 2 s later if still running); TaskStop stops a background one or a started session. When the parent's server exits it stops its subagents (a `/reload` keeps them); closing the terminal leaves the server, and its subagents, running. A started session is its own server and keeps running until it is stopped.
 
 `permissions` in `settings.json` holds rules that outlive the session. `/permissions` shows them in a panel (`tui/permissions_panel.rs`): a Mode tab, Allow, Ask and Deny tabs that list each rule with its source, and a Session tab with this session's "don't ask again" grants. `a` adds a rule to the global `~/.agents/settings.json` once `check_rules` accepts it, and `d` deletes a global rule; a rule from a project's `.agents/settings.json` shows as read-only. `d` on a grant removes it, so the next matching call asks again. `/permissions <mode>` still sets the mode directly. The rules in `settings.json`:
 

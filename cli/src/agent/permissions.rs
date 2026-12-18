@@ -47,7 +47,7 @@ pub enum Decision {
     /// Allow now and for the rest of the session: the same command, the same files for edits, the same subagent input, any call of the same MCP or plugin tool.
     AllowAlways,
     Deny,
-    /// Deny this call but keep the turn going, with the user's word on what to do instead.
+    /// Deny this call but keep the turn going; the text is the tool result the model reads, saying what to do instead.
     Redirect(String),
 }
 
@@ -148,7 +148,12 @@ pub fn request_for(tool: &str, input: &Value, files: &[PathBuf]) -> Option<Reque
                     }
                 }
             };
-            Some(Request { kind: Kind::Workflow, question: "Would you like to run this workflow? It starts subagents in the background.", detail, grant })
+            Some(Request {
+                kind: Kind::Workflow,
+                question: "Would you like to run this workflow? It starts subagents in the background, which run commands and edits under the auto-mode reviewer.",
+                detail,
+                grant,
+            })
         }
         // A fetched URL can carry file contents to any server, so prompt injection could leak local files through it.
         "WebFetch" => {
@@ -519,6 +524,10 @@ fn wildcard(pattern: &str, text: &str) -> bool {
     }
     text.ends_with(last)
 }
+
+/// A headless subagent's answer to an ask rule: no one can approve there, so the child reports the call instead of stopping.
+pub const NO_ONE_TO_ASK: &str =
+    "Denied: an ask rule covers this call, and a subagent has no user to ask. Do the rest without it, and name the call in your answer so the session that started you can ask the user and run it.";
 
 /// Session grants from "don't ask again", and one-shot ones for a call the auto-mode reviewer denied.
 #[derive(Default)]

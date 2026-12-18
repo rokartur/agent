@@ -753,6 +753,28 @@ fn a_once_grant_lets_one_call_run_without_asking() {
 }
 
 #[test]
+fn a_subagents_ask_rule_reaches_no_reviewer_and_leaves_its_turn_running() {
+    let home = std::env::temp_dir().join(format!("agent-permission-headless-ask-{}", std::process::id()));
+    let cwd = home.join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    *agent.permission_mode.lock().unwrap() = Mode::Auto;
+    agent.permission_rules = permissions::Rules { allow: vec!["Bash".into()], ask: vec!["Bash(git push*)".into()], deny: Vec::new() };
+    let mut reviewed = false;
+    // main.rs headless_mode answers every prompt this way.
+    let refusal = agent.check_permission(None, "Bash", &json!({"command": "git push"}), &[], &mut |event| match event {
+        Event::Permission { reply, .. } => reply.send(Decision::Redirect(permissions::NO_ONE_TO_ASK.into())).unwrap(),
+        Event::Reviewed { .. } => reviewed = true,
+        _ => {}
+    });
+    let aborted = agent.abort.load(Ordering::Relaxed);
+    std::fs::remove_dir_all(&home).unwrap();
+    assert_eq!((refusal.as_deref(), reviewed, aborted), (Some(permissions::NO_ONE_TO_ASK), false, false));
+}
+
+#[test]
 fn a_redirected_call_is_refused_with_the_users_words_and_the_turn_goes_on() {
     let home = std::env::temp_dir().join(format!("agent-permission-redirect-{}", std::process::id()));
     let cwd = home.join("project");
@@ -763,7 +785,7 @@ fn a_redirected_call_is_refused_with_the_users_words_and_the_turn_goes_on() {
     *agent.permission_mode.lock().unwrap() = Mode::Ask;
     let refusal = agent.check_permission(None, "Bash", &json!({"command": "rm -rf build"}), &[], &mut |event| {
         if let Event::Permission { reply, .. } = event {
-            reply.send(Decision::Redirect("use cargo clean".into())).unwrap();
+            reply.send(Decision::Redirect("The user denied this tool call and said what to do instead: use cargo clean".into())).unwrap();
         }
     });
     let aborted = agent.abort.load(Ordering::Relaxed);
