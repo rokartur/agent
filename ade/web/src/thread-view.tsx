@@ -21,6 +21,8 @@ import {
   type TurnEnd,
 } from "./thread";
 
+import { useReadAloud } from "./use-read-aloud";
+
 const FOLD_AFTER = 12;
 const FOLDED_LINES = 8;
 const OUTPUT_TAIL = 40;
@@ -54,6 +56,7 @@ export function ThreadView({
   onFork,
   waiting,
 }: Props) {
+  const speech = useReadAloud();
   const [actionError, setActionError] = useState("");
   const fork = (index: number, quote: string | null) => {
     window.getSelection()?.removeAllRanges();
@@ -379,6 +382,14 @@ export function ThreadView({
                       side={row.kind === "user" ? "end" : "start"}
                       text={rowText(row)}
                       onFork={onFork ? () => fork(item.index, null) : undefined}
+                      onRead={
+                        row.kind === "text" && window.speechSynthesis
+                          ? () => {
+                              setActionError("");
+                              speech.read(rowText(row), setActionError);
+                            }
+                          : undefined
+                      }
                       onEdit={row.kind === "user" && onEditPrompt ? () => onEditPrompt(row.text) : undefined}
                       onRewind={
                         row.kind === "user" && onRewind ? () => onRewind(promptsBefore(rows, item.index)) : undefined
@@ -396,6 +407,12 @@ export function ThreadView({
           </p>
         )}
       </div>
+      {speech.reading && (
+        <div className="absolute bottom-3 left-3 z-10 flex items-center gap-2 rounded-md border border-border bg-surface px-2 text-sm">
+          <span role="status">Reading aloud</span>
+          <IconButton label="Stop reading" icon="square" onClick={speech.stop} />
+        </div>
+      )}
       {actionError && <p role="alert">{actionError}</p>}
       <Minimap rows={rows} onPick={showRow} />
       {find && (
@@ -435,8 +452,10 @@ function RowActions({
   text,
   onFork,
   onEdit,
+  onRead,
   onRewind,
 }: {
+  onRead?: () => void;
   onEdit?: () => void;
   onFork?: () => void;
   side: "start" | "end";
@@ -452,6 +471,7 @@ function RowActions({
     >
       <IconButton label="Copy" icon="copy" onClick={() => void navigator.clipboard.writeText(text)} />
       {onFork && <IconButton label="Fork from here" icon="git-branch" onClick={onFork} />}
+      {onRead && <IconButton label="Read aloud" icon="volume-2" onClick={onRead} />}
       {onEdit && <IconButton label="Edit as a new prompt" icon="pencil" onClick={onEdit} />}
       {onRewind && <IconButton label="Rewind to here" icon="undo-2" onClick={onRewind} />}
     </div>

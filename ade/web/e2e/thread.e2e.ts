@@ -33,6 +33,48 @@ const reply = [
   "[the other session](ade://session/u)",
 ].join("\n");
 
+test("read aloud can stop a long reply and finishes a short reply", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("speech", 1)]);
+  seedSession(home, "speech", records(pairs(2, (n) => (n ? "Done." : "One more sentence. ".repeat(140)))));
+  const app = await launch(home);
+  try {
+    const available = await app.page.evaluate(async () => {
+      const speech = window.speechSynthesis;
+      if (!speech) return false;
+      if (!speech.getVoices().length) {
+        await new Promise<void>((resolve) => {
+          speech.addEventListener("voiceschanged", () => resolve(), { once: true });
+          setTimeout(resolve, 2000);
+        });
+      }
+      if (!speech.getVoices().length) return false;
+      const speak = speech.speak.bind(speech);
+      speech.speak = (utterance) => {
+        utterance.volume = 0;
+        speak(utterance);
+      };
+      return true;
+    });
+    test.skip(!available, "This host has no system speech voice.");
+    const thread = app.page.getByTestId("chat");
+    const replies = thread.getByRole("button", { name: "Read aloud" });
+    const stop = thread.getByRole("button", { name: "Stop reading" });
+    await replies.first().click();
+    await expect(stop).toBeVisible();
+    await expect.poll(() => app.page.evaluate(() => speechSynthesis.speaking)).toBe(true);
+    await stop.click();
+    await expect(stop).toHaveCount(0);
+    await expect.poll(() => app.page.evaluate(() => speechSynthesis.speaking)).toBe(false);
+    await replies.last().click();
+    await expect(stop).toBeVisible();
+    await expect(stop).toHaveCount(0, { timeout: 10000 });
+    await expect(thread.getByRole("alert")).toHaveCount(0);
+  } finally {
+    await app.quit();
+  }
+});
+
 test("a missing session folder can return without losing the conversation or draft", async ({ launch }) => {
   const home = newHome();
   const cwd = join(home, "missing");
