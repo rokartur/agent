@@ -150,6 +150,35 @@ fn memory_command_persists_the_setting() {
 }
 
 #[test]
+fn fast_and_config_arguments_set_the_value_they_name() {
+    let home = std::env::temp_dir().join(format!("agent-tui-config-args-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let saved = |home: &Path| crate::settings::load(home).unwrap();
+    for (command, speed) in [("/fast off", "standard"), ("/fast off", "standard"), ("/fast on", "fast"), ("/fast on", "fast"), ("/fast ultrafast", "ultrafast")] {
+        app.submit(command.into(), false);
+        assert_eq!((command, saved(&home).speed.as_str()), (command, speed));
+    }
+    for _ in 0..2 {
+        app.submit("/config theme=light".into(), false);
+        assert_eq!(saved(&home).theme, "light");
+    }
+    app.submit("/config auto_compact=false".into(), false);
+    assert!(!saved(&home).auto_compact);
+    let before = saved(&home);
+    for command in ["/config theme=plaid", "/config colour=light", "/fast maybe"] {
+        app.submit(command.into(), false);
+        assert!(matches!(&app.entries.last().unwrap().item, Item::Error(_)), "{command}");
+    }
+    assert_eq!(saved(&home), before);
+    app.submit("/config Speed".into(), false);
+    assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::Speed, query: None })));
+    app.panel = None;
+    app.submit("/config".into(), false);
+    assert!(matches!(app.panel, Some(Panel::Settings { query: None, .. })));
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
 fn a_command_run_from_the_slash_menu_goes_to_history() {
     let home = std::env::temp_dir().join(format!("agent-tui-command-history-{}", std::process::id()));
     let mut app = test_app(&home);

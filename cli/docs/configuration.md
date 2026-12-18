@@ -65,6 +65,10 @@ Set `"shell_snapshot": false` in `~/.agents/settings.json` to skip login shell s
 
 Open `/settings` or `/config` to see the current values in Config. Move with Up and Down, Page Up and Page Down, Home or End. Space toggles a switch. Enter changes a value or opens its editor. Changes apply immediately.
 
+`/config <row>=<value>` sets one row without opening the panel, for example `/config theme=light` or `/config auto-compact=off`. The row is its name in Config, case, spaces and punctuation ignored, so `auto_compact` also works. The value is one of the values the row shows; switches also take `true` and `false`. An unknown row or value changes nothing and lists the valid values. `/config <row>` opens Config on that row. Rows with their own picker, such as Fallback model or Context window, open only that way; `/config model=<name>` and `/config thinking=<level>` work like `/model` and `/effort`.
+
+`/fast` steps through standard, fast and ultrafast. `/fast on` sets fast, `/fast off` sets standard, and `/fast ultrafast` sets ultrafast. Repeating the same argument keeps the same speed.
+
 Press `/` or start typing to search. Enter changes the highlighted result. Esc clears the search and returns to the list. Press Esc again to close settings. Left and Right switch between Status, Config, Usage, Stats and Profiles. When editing text they move the cursor. Tab and Shift+Tab also switch tabs from the list or search. In Profiles, Space enables or disables the selected profile.
 
 Usage shows subscription limits when available and each model’s share of local tokens. Press `d` for 24 hours or `w` for seven days. Stats counts sessions with recorded usage. The session span measures time between the first and last recorded requests in the selected period, including idle time.

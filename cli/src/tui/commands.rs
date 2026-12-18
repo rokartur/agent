@@ -22,14 +22,14 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("workspace", MidTurn::Runs, "[add <path> | remove <path> | list]: Extra directories this session also works in"),
     ("model", MidTurn::Runs, "[search]: Select model"),
     ("settings", MidTurn::Runs, "Open settings menu"),
-    ("config", MidTurn::Runs, "Search and change settings"),
+    ("config", MidTurn::Runs, "Search and change settings, or set one: /config theme=light"),
     ("theme", MidTurn::Runs, "Pick colors for a dark or light terminal, or a color-blind or 16-color one, and the code highlighting theme"),
     ("permissions", MidTurn::Runs, "<mode>: ask, accept edits, auto or full access"),
     ("thinking", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
     ("effort", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
     ("memory", MidTurn::Runs, "Manage auto-memory, instructions and saved notes"),
     ("code-mode", MidTurn::Runs, "Turn Code mode on or off: the model writes one script for many tool calls"),
-    ("fast", MidTurn::Runs, "Step speed: standard, fast, ultrafast; quicker output, billed higher, on models that offer it"),
+    ("fast", MidTurn::Runs, "Step speed, or on (fast), off (standard), ultrafast; quicker output, billed higher, on models that offer it"),
     ("ponytail", MidTurn::Runs, "<off | lite | full | ultra>: Set the ponytail level"),
     ("caveman", MidTurn::Runs, "<off | full | ultra | wenyan>: Set the caveman level"),
     ("voice", MidTurn::Runs, "[settings]: Dictate in any language with whisper.cpp, Enter to stop; settings picks the model and language"),
@@ -181,7 +181,15 @@ impl App {
             "model" => self.open_models(Setting::Model, args, ModelsBack::Close),
             "thinking" => self.effort_command(args),
             "fast" => {
-                self.update_settings(|s| s.speed = step(&SPEEDS, &s.speed.as_str(), true).to_string());
+                let speed = match args {
+                    "" => step(&SPEEDS, &self.settings.speed.as_str(), true),
+                    "on" => "fast",
+                    "off" => "standard",
+                    speed if SPEEDS.contains(&speed) => speed,
+                    _ => return self.push(Item::Error(format!("Usage: /fast [on|off|{}]", SPEEDS.join("|")))),
+                }
+                .to_string();
+                self.update_settings(|s| s.speed = speed);
                 self.system("fast", format!("Speed: {}", self.settings.speed));
             }
             "memory" => {
@@ -221,7 +229,8 @@ impl App {
                 }
                 None => self.push(Item::Error(format!("Unknown mode {args}. Modes: {}", MODES.map(Mode::label).join(", ")))),
             },
-            "settings" | "config" => self.open_settings_tab(CONFIG_TAB),
+            "settings" | "config" if args.is_empty() => self.open_settings_tab(CONFIG_TAB),
+            "settings" | "config" => self.config_command(args),
             "todos" => self.panel = Some(Panel::Todos { index: 0 }),
             "plugins" => self.panel = Some(Panel::Plugins { index: 0, confirm: false }),
             "skills" => self.panel = Some(Panel::Skills { query: Editor::new(), index: 0 }),

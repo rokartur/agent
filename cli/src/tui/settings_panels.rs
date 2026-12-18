@@ -337,57 +337,57 @@ impl App {
             }
             _ => {}
         }
-        self.update_settings(|s| match row {
-            Thinking => unreachable!(),
-            PermissionMode => s.permission_mode = step(&MODES, &s.permission_mode, forward),
-            AutoCompact => s.auto_compact = !s.auto_compact,
-            PrecomputeCompaction => s.precompute_compaction = !s.precompute_compaction,
-            CompactionReserve => s.reserve_tokens = step(&RESERVE_TOKENS, &s.reserve_tokens, forward),
-            KeepRecent => s.keep_recent_tokens = step(&KEEP_RECENT_TOKENS, &s.keep_recent_tokens, forward),
-            ExpandTools => s.expand_tools = !s.expand_tools,
-            ExpandThinking => s.expand_thinking = !s.expand_thinking,
-            Condense => s.condense = !s.condense,
-            SwitchAt => s.switch_at_percent = step(&SWITCH_AT_PERCENT, &s.switch_at_percent, forward),
-            WhenAllOverLimit => s.when_all_over_limit = step(&Policy::ALL, &s.when_all_over_limit, forward),
-            Ponytail => s.ponytail = step(&PONYTAIL_LEVELS, &s.ponytail.as_str(), forward).to_string(),
-            Caveman => s.caveman = step(&CAVEMAN_LEVELS, &s.caveman.as_str(), forward).to_string(),
-            Rtk => s.rtk = !s.rtk,
-            CodeMode => s.code_mode = !s.code_mode,
-            MemoryMode => s.memory_mode = !s.memory_mode,
-            ContextSource => s.context_source = step(&settings::ContextSource::ALL, &s.context_source, forward),
-            HeadroomProxy => s.headroom = !s.headroom,
-            SubagentEffort => s.subagent_effort = step(&THINKING_LEVELS, &s.subagent_effort.as_str(), forward).to_string(),
-            Notifications => s.notifications = !s.notifications,
-            ScrollLines => s.scroll_lines = step(&SCROLL_LINES, &s.scroll_lines, forward),
-            CopyOnSelect => s.copy_on_select = !s.copy_on_select,
-            UpdateChannel => s.update_channel = step(&crate::update::CHANNELS, &s.update_channel.as_str(), forward).to_string(),
-            MenuRows => s.menu_rows = step(&MENU_ROWS, &s.menu_rows, forward),
-            PruneSessions => s.prune_sessions = step(&PRUNE_SESSIONS, &s.prune_sessions.as_str(), forward).to_string(),
-            ProviderOrder => s.provider_sort = step(&PROVIDER_SORTS, &s.provider_sort.as_str(), forward).to_string(),
-            ConflictPriority => s.conflict_priority = step(&CONFLICT_PRIORITIES, &s.conflict_priority.as_str(), forward).to_string(),
-            Speed => s.speed = step(&SPEEDS, &s.speed.as_str(), forward).to_string(),
-            CacheTtl => s.cache_ttl = step(&CACHE_TTLS, &s.cache_ttl.as_str(), forward).to_string(),
-            FooterCost => s.footer_cost = !s.footer_cost,
-            FooterAccount => s.footer_account = !s.footer_account,
-            ProgressBar => s.progress_bar = !s.progress_bar,
-            MidTurn => s.mid_turn = step(&MID_TURN, &s.mid_turn.as_str(), forward).to_string(),
-            WorkingAnimation => s.working_animation = step(&WORKING_ANIMATIONS, &s.working_animation.as_str(), forward).to_string(),
-            Theme => s.theme = step(&settings::THEMES, &s.theme.as_str(), forward).to_string(),
-            SyntaxTheme => s.syntax_theme = step(&settings::SYNTAX_THEMES, &s.syntax_theme.as_str(), forward).to_string(),
-            GroupTools => s.group_tools = step(&GROUP_TOOLS, &s.group_tools.as_str(), forward).to_string(),
-            MessageThreads => s.message_threads = !s.message_threads,
-            OutputStyle => s.output_style = step(&OUTPUT_STYLES, &s.output_style.as_str(), forward).to_string(),
-            MaxSubagents => s.max_subagents = step(&MAX_SUBAGENTS, &s.max_subagents, forward),
-            MaxSessions => s.max_sessions = step(&MAX_SESSIONS, &s.max_sessions, forward),
-            VoiceLanguage => s.voice_language = step(&voice_models::VOICE_LANGUAGES, &s.voice_language.as_str(), forward).to_string(),
-            Model | FallbackModel | ReviewerModel | SubagentModel | SmallModel | ContextWindow | HeadroomUrl | HeadroomToken | VoiceModel => {
-                unreachable!("{row:?} opens its own panel")
+        self.update_settings(|s| step_setting(s, row, forward));
+    }
+
+    /// `/config key=value` sets the Config row named `key` when `value` is one of its options; `/config key` opens Config on that row.
+    pub(super) fn config_command(&mut self, args: &str) {
+        let (key, value) = args.split_once('=').map_or((args, ""), |(key, value)| (key.trim(), value.trim()));
+        let Some(row) = CONFIG_ROWS.iter().copied().find(|row| squash(row.name()) == squash(key)) else {
+            return self.push(Item::Error(format!("Unknown setting {key}. Use a row name from /config, such as /config theme=light.")));
+        };
+        use Setting::*;
+        match row {
+            _ if value.is_empty() => self.panel = Some(Panel::Settings { row, query: None }),
+            Thinking => self.effort_command(value),
+            Model => self.open_models(row, value, ModelsBack::Close),
+            FallbackModel | ReviewerModel | SubagentModel | SmallModel | ContextWindow | HeadroomUrl | HeadroomToken | VoiceModel => {
+                self.push(Item::Error(format!("{} has its own picker: /config {key} opens it.", row.name())));
             }
-        });
+            _ => self.set_config_row(row, value),
+        }
+    }
+
+    /// Steps a copy of the settings through `row`'s options and saves the one whose label is `value`; nothing changes when none is.
+    fn set_config_row(&mut self, row: Setting, value: &str) {
+        let wanted = match value {
+            "true" => "on",
+            "false" => "off",
+            value => value,
+        };
+        let mut candidate = self.settings.clone();
+        let mut options: Vec<String> = Vec::new();
+        loop {
+            let line = self.value_line(&candidate, row);
+            let option = line[0].text.trim_end_matches(" ›").to_string();
+            if option.eq_ignore_ascii_case(wanted) {
+                self.update_settings(|s| *s = candidate);
+                return self.system("config", format!("{} set to {option}", row.name()));
+            }
+            if options.contains(&option) {
+                break;
+            }
+            options.push(option);
+            step_setting(&mut candidate, row, true);
+        }
+        self.push(Item::Error(format!("{} takes {}, got {value}. Nothing changed.", row.name(), options.join(", "))));
     }
 
     pub(super) fn setting_value(&self, row: Setting) -> Line {
-        let s = &self.settings;
+        self.value_line(&self.settings, row)
+    }
+
+    fn value_line(&self, s: &Settings, row: Setting) -> Line {
         let auto = |model: &str| choice(if model.is_empty() { "auto" } else { model });
         match row {
             Setting::Model => choice(&s.model),
@@ -924,6 +924,62 @@ pub(super) fn model_setting(settings: &mut Settings, row: Setting) -> &mut Strin
         Setting::SmallModel => &mut settings.small_model,
         _ => unreachable!("{row:?} is not a model setting"),
     }
+}
+
+/// Moves `row` to its next (or previous) value in `s`. Rows with their own panel have no steps.
+fn step_setting(s: &mut Settings, row: Setting, forward: bool) {
+    use Setting::*;
+    match row {
+        PermissionMode => s.permission_mode = step(&MODES, &s.permission_mode, forward),
+        AutoCompact => s.auto_compact = !s.auto_compact,
+        PrecomputeCompaction => s.precompute_compaction = !s.precompute_compaction,
+        CompactionReserve => s.reserve_tokens = step(&RESERVE_TOKENS, &s.reserve_tokens, forward),
+        KeepRecent => s.keep_recent_tokens = step(&KEEP_RECENT_TOKENS, &s.keep_recent_tokens, forward),
+        ExpandTools => s.expand_tools = !s.expand_tools,
+        ExpandThinking => s.expand_thinking = !s.expand_thinking,
+        Condense => s.condense = !s.condense,
+        SwitchAt => s.switch_at_percent = step(&SWITCH_AT_PERCENT, &s.switch_at_percent, forward),
+        WhenAllOverLimit => s.when_all_over_limit = step(&Policy::ALL, &s.when_all_over_limit, forward),
+        Ponytail => s.ponytail = step(&PONYTAIL_LEVELS, &s.ponytail.as_str(), forward).to_string(),
+        Caveman => s.caveman = step(&CAVEMAN_LEVELS, &s.caveman.as_str(), forward).to_string(),
+        Rtk => s.rtk = !s.rtk,
+        CodeMode => s.code_mode = !s.code_mode,
+        MemoryMode => s.memory_mode = !s.memory_mode,
+        ContextSource => s.context_source = step(&settings::ContextSource::ALL, &s.context_source, forward),
+        HeadroomProxy => s.headroom = !s.headroom,
+        SubagentEffort => s.subagent_effort = step(&THINKING_LEVELS, &s.subagent_effort.as_str(), forward).to_string(),
+        Notifications => s.notifications = !s.notifications,
+        ScrollLines => s.scroll_lines = step(&SCROLL_LINES, &s.scroll_lines, forward),
+        CopyOnSelect => s.copy_on_select = !s.copy_on_select,
+        UpdateChannel => s.update_channel = step(&crate::update::CHANNELS, &s.update_channel.as_str(), forward).to_string(),
+        MenuRows => s.menu_rows = step(&MENU_ROWS, &s.menu_rows, forward),
+        PruneSessions => s.prune_sessions = step(&PRUNE_SESSIONS, &s.prune_sessions.as_str(), forward).to_string(),
+        ProviderOrder => s.provider_sort = step(&PROVIDER_SORTS, &s.provider_sort.as_str(), forward).to_string(),
+        ConflictPriority => s.conflict_priority = step(&CONFLICT_PRIORITIES, &s.conflict_priority.as_str(), forward).to_string(),
+        Speed => s.speed = step(&SPEEDS, &s.speed.as_str(), forward).to_string(),
+        CacheTtl => s.cache_ttl = step(&CACHE_TTLS, &s.cache_ttl.as_str(), forward).to_string(),
+        FooterCost => s.footer_cost = !s.footer_cost,
+        FooterAccount => s.footer_account = !s.footer_account,
+        ProgressBar => s.progress_bar = !s.progress_bar,
+        MidTurn => s.mid_turn = step(&MID_TURN, &s.mid_turn.as_str(), forward).to_string(),
+        WorkingAnimation => s.working_animation = step(&WORKING_ANIMATIONS, &s.working_animation.as_str(), forward).to_string(),
+        Theme => s.theme = step(&settings::THEMES, &s.theme.as_str(), forward).to_string(),
+        SyntaxTheme => s.syntax_theme = step(&settings::SYNTAX_THEMES, &s.syntax_theme.as_str(), forward).to_string(),
+        GroupTools => s.group_tools = step(&GROUP_TOOLS, &s.group_tools.as_str(), forward).to_string(),
+        MessageThreads => s.message_threads = !s.message_threads,
+        OutputStyle => s.output_style = step(&OUTPUT_STYLES, &s.output_style.as_str(), forward).to_string(),
+        MaxSubagents => s.max_subagents = step(&MAX_SUBAGENTS, &s.max_subagents, forward),
+        MaxSessions => s.max_sessions = step(&MAX_SESSIONS, &s.max_sessions, forward),
+        VoiceLanguage => s.voice_language = step(&voice_models::VOICE_LANGUAGES, &s.voice_language.as_str(), forward).to_string(),
+        Thinking | Model | FallbackModel | ReviewerModel | SubagentModel | SmallModel | ContextWindow | HeadroomUrl | HeadroomToken | VoiceModel => {
+            unreachable!("{row:?} opens its own panel")
+        }
+    }
+}
+
+/// `Auto-compact`, `auto_compact` and `autocompact` name the same row.
+fn squash(name: &str) -> String {
+    name.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect()
 }
 
 /// The option after (or before) `current`, wrapping around; the first option if `current` is not listed.
