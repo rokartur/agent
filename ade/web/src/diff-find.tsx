@@ -15,6 +15,7 @@ import {
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FindBar } from "./find-bar";
 import { IconButton } from "./icon";
+import { LargeDiffFile, type LargeDiffHit } from "./diff-large";
 
 type HitLine = { file: string; side: "old" | "new"; line: number; text: string; first: number };
 
@@ -117,9 +118,19 @@ function highlightVisible(list: HTMLElement, name: string, selector: string, spa
   };
 }
 
-function AttributedFile({ file, lines, reveal }: { file: ReviewFile; lines?: number[]; reveal: boolean }) {
+function AttributedFile({
+  file,
+  lines,
+  reveal,
+  hit,
+}: {
+  file: ReviewFile;
+  lines?: number[];
+  reveal: boolean;
+  hit?: LargeDiffHit;
+}) {
   const {
-    state: { largeDiffLines },
+    state: { largeDiffLines, layout },
   } = useDiffReviewSurface();
   const marker = useMemo(() => {
     if (!Array.isArray(lines) || !lines.length) return null;
@@ -134,13 +145,12 @@ function AttributedFile({ file, lines, reveal }: { file: ReviewFile; lines?: num
         />
       ) : null;
   }, [lines]);
+  if (layout === "unified" && !file.binary && file.added + file.removed > largeDiffLines) {
+    return <LargeDiffFile file={file} lines={lines} reveal={reveal} hit={hit} />;
+  }
   return (
     <DiffGutterMarkerContext.Provider value={marker}>
-      <DiffReviewFile
-        file={file}
-        reveal={reveal}
-        className={!reveal && file.added + file.removed > largeDiffLines ? "diff-large-file" : undefined}
-      />
+      <DiffReviewFile file={file} reveal={reveal} />
     </DiffGutterMarkerContext.Provider>
   );
 }
@@ -276,7 +286,12 @@ export function SearchableDiff({ agentLines }: { agentLines: Record<string, numb
         <DiffReviewSidebar />
         <DiffReviewFiles
           renderItem={(file) => (
-            <AttributedFile file={file} lines={agentLines[file.path]} reveal={file.id === hit?.file} />
+            <AttributedFile
+              file={file}
+              lines={agentLines[file.path]}
+              reveal={file.id === hit?.file}
+              hit={file.id === hit?.file && hit ? { side: hit.side, line: hit.line } : undefined}
+            />
           )}
         />
       </DiffReviewBody>

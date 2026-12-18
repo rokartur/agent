@@ -296,6 +296,7 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[cfg(unix)]
     #[test]
     fn working_images_resolve_relative_links_inside_the_checkout() {
         let repo = workspace::test_support::repo("ade-507-working-image");

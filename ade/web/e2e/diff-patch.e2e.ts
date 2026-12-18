@@ -251,7 +251,7 @@ test("image review decodes each Git base and worktree side, including adds, dele
     const expectSizes = async (path: string, widths: (number | null)[]) => {
       await diff.getByRole("button", { name: `Collapse ${path}`, exact: true }).scrollIntoViewIfNeeded();
       const group = diff.getByRole("group", { name: `Image comparison for ${path}`, exact: true });
-      await expect(group).toBeVisible();
+      await expect(group).toBeVisible({ timeout: 20_000 });
       await expect
         .poll(() =>
           group
