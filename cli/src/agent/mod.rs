@@ -24,6 +24,7 @@ pub mod usage;
 pub mod workflow;
 
 mod agent_tools;
+pub mod agents;
 mod code;
 mod compaction;
 pub(crate) mod memory;

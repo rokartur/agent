@@ -80,6 +80,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("skill-usage", MidTurn::Runs, "Show how often each skill was used, least used first"),
     ("rtk", MidTurn::Runs, "Show rtk token savings"),
     ("tasks", MidTurn::Runs, "Show background shells, subagent runs and scheduled tasks"),
+    ("agents", MidTurn::Runs, "[new <name> | edit <name>]: List custom Markdown subagents (.agents/agents, .claude/agents), create or edit one"),
     ("ps", MidTurn::Runs, "Alias of /tasks"),
     ("workflows", MidTurn::Runs, "Show workflow runs: progress, pause, stop, save as a command"),
     ("goal", MidTurn::Runs, "[objective | pause | resume | stop | done]: Set a goal the agent keeps working toward, or manage it"),
@@ -306,6 +307,41 @@ impl App {
                     && self.crons.lock().unwrap().jobs().is_empty() =>
             {
                 self.system("tasks", "No background tasks yet. The agent starts them with Bash run_in_background, Agent, StartSession, CronCreate or ScheduleWakeup.");
+            }
+            "agents" => {
+                let trusted = crate::agent::prompt::is_trusted(&self.settings.trusted_projects, &self.cwd);
+                let defs = crate::agent::agents::load(&self.home, &self.cwd, trusted, &self.settings.conflict_priority);
+                let mut parts = args.split_whitespace();
+                match (parts.next(), parts.next()) {
+                    (Some("new"), Some(name)) => match crate::agent::agents::create_template(&self.home, name) {
+                        Ok(path) => {
+                            let display = path.display().to_string();
+                            self.system("agents", format!("Created {display}; opening in editor."));
+                            self.ask_terminal(json!({"edit": {"path": display}}));
+                        }
+                        Err(e) => self.push(Item::Error(e)),
+                    },
+                    (Some("edit"), Some(name)) => match defs.iter().find(|a| a.name.eq_ignore_ascii_case(name)) {
+                        Some(agent) => self.ask_terminal(json!({"edit": {"path": agent.path.display().to_string()}})),
+                        None => self.push(Item::Error(format!("No custom agent named `{name}`."))),
+                    },
+                    _ => {
+                        if defs.is_empty() {
+                            self.system("agents", "No custom subagents found in ~/.agents/agents, .agents/agents, ~/.claude/agents or .claude/agents. Create one with `/agents new <name>`.");
+                        } else {
+                            let lines: Vec<String> = defs
+                                .iter()
+                                .map(|a| {
+                                    let status = if a.skipped_untrusted { " [skipped: untrusted project]" } else { "" };
+                                    let tools = a.tools.as_ref().map(|t| format!(" tools:[{}]", t.join(","))).unwrap_or_default();
+                                    let model = a.model.as_ref().map(|m| format!(" model:{m}")).unwrap_or_default();
+                                    format!("- {} ({}){model}{tools}{status}: {}", a.name, a.source, a.description)
+                                })
+                                .collect();
+                            self.system("agents", format!("{}\n\nUse `/agents new <name>` or `/agents edit <name>`.", lines.join("\n")));
+                        }
+                    }
+                }
             }
             "tasks" => {
                 let tab = self.pill_tabs().first().copied().unwrap_or(if self.subagents.lock().unwrap().list.is_empty() { TaskTab::Shells } else { TaskTab::Agents });

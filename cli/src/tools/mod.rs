@@ -796,7 +796,7 @@ mod tests {
         assert_eq!(undeclared("TaskOutput", json!({"task_id": "bt-1", "tail": 5})).unwrap(), "TaskOutput does not take `tail`.");
         let edits = json!({"file_path": "a", "edits": [{"old_string": "a", "new_string": "b", "replace_all": true}, {"old_string": "c", "new_string": "d", "replace_all": true}]});
         assert_eq!(undeclared("Edit", edits).unwrap(), "Edit does not take `edits.replace_all`.");
-        assert_eq!(undeclared("Agent", json!({"tasks": [{"description": "a", "prompt": "x", "subagent_type": "Explore"}]})).unwrap(), "Agent does not take `tasks.subagent_type`.");
+        assert_eq!(undeclared("Agent", json!({"tasks": [{"description": "a", "prompt": "x", "bogus_field": "Explore"}]})).unwrap(), "Agent does not take `tasks.bogus_field`.");
         assert_eq!(undeclared("ListAgents", json!({"all": true})).unwrap(), "ListAgents does not take `all`.");
     }
 

@@ -83,6 +83,7 @@ impl Agent {
             client_mcp: self.mcp.client_list(),
             on: None,
             script: true,
+            only_tools: None,
         };
         let run = subagent::spawn(&self.subagents, launch, true, None, &self.follow_ups)?;
         Ok(format!("Started the script in the background as {}. Its value arrives as a message when it ends, or WaitForAgents waits for it; TaskStop stops it.", run.id))

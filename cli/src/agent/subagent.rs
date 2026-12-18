@@ -202,6 +202,8 @@ pub struct Launch {
     pub on: Option<(String, Settings)>,
     /// `task` is a Code script the child runs with no model: `Code` with `run_in_background`.
     pub script: bool,
+    /// Optional explicit `--tools` allowlist from a custom Markdown subagent definition.
+    pub only_tools: Option<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -348,6 +350,10 @@ fn start(run: &Arc<Run>, message: &str, resume: Option<&str>, runs: &Arc<Mutex<R
     }
     if launch.script {
         args.push("--script");
+    }
+    let tools_csv = launch.only_tools.as_ref().filter(|t| !t.is_empty()).map(|t| t.join(","));
+    if let Some(csv) = tools_csv.as_deref() {
+        args.extend(["--tools", csv]);
     }
     if let Some(session) = resume {
         args.extend(["--resume", session]);
@@ -505,6 +511,7 @@ pub fn adopt(runs: &Arc<Mutex<Runs>>, handed: &Value, settings: &Settings, follo
             client_mcp: saved["client_mcp"].clone(),
             on: saved["on"].as_str().map(|environment| (environment.to_string(), settings.clone())),
             script: saved["script"] == true,
+            only_tools: None,
         };
         let fds = [item["stdin"].as_i64().unwrap_or(-1) as i32, item["stdout"].as_i64().unwrap_or(-1) as i32];
         // SAFETY: hand_over duplicated these descriptors for this process, and nothing else here owns them.
@@ -640,15 +647,17 @@ pub struct Task {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub explore: bool,
+    pub subagent_type: Option<String>,
 }
 
-/// The `Agent` input: `{description, prompt, model?, effort?, explore?}` or `{tasks: [...]}`.
+/// The `Agent` input: `{description, prompt, model?, effort?, explore?, subagent_type?}` or `{tasks: [...]}`.
 pub fn tasks(input: &Value) -> Result<Vec<Task>, String> {
     let one = |item: &Value| -> Result<Task, String> {
         let label = item["description"].as_str().filter(|l| !l.trim().is_empty()).ok_or("Each task needs a description.")?;
         let prompt = item["prompt"].as_str().filter(|p| !p.trim().is_empty()).ok_or("Each task needs a prompt.")?;
         let model = item["model"].as_str().filter(|m| *m != "inherit").map(String::from);
-        Ok(Task { label: label.to_string(), prompt: prompt.to_string(), model, effort: effort(item)?, explore: item["explore"].as_bool() == Some(true) })
+        let subagent_type = item["subagent_type"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+        Ok(Task { label: label.to_string(), prompt: prompt.to_string(), model, effort: effort(item)?, explore: item["explore"].as_bool() == Some(true), subagent_type })
     };
     match input["tasks"].as_array() {
         Some(list) if !list.is_empty() => list.iter().map(one).collect(),
@@ -713,6 +722,7 @@ pub fn test_launch() -> Launch {
         client_mcp: Value::Null,
         on: None,
         script: false,
+        only_tools: None,
     }
 }
 
@@ -740,7 +750,7 @@ mod tests {
     #[test]
     fn single_and_parallel_task_shapes() {
         let one = tasks(&json!({"description": "scout", "prompt": "look", "model": "inherit", "effort": "low", "explore": true})).unwrap();
-        assert_eq!(one, [Task { label: "scout".into(), prompt: "look".into(), model: None, effort: Some("low".into()), explore: true }]);
+        assert_eq!(one, [Task { label: "scout".into(), prompt: "look".into(), model: None, effort: Some("low".into()), explore: true, subagent_type: None }]);
         assert_eq!(tasks(&json!({"tasks": [{"description": "a", "prompt": "x"}, {"description": "b", "prompt": "y"}]})).unwrap().len(), 2);
         assert!(tasks(&json!({"description": "a", "prompt": "x", "effort": "huge"})).unwrap_err().starts_with("Unknown effort huge;"));
         assert_eq!(tasks(&json!({"tasks": [{"description": " ", "prompt": "x"}]})).unwrap_err(), "Each task needs a description.");

@@ -311,17 +311,39 @@ impl Agent {
         let batch = if background { tasks.len() } else { self.subagent_concurrency.max(1) };
         let mode = *self.permission_mode.lock().unwrap();
         let mut runs = Vec::new();
+        let trusted = prompt::is_trusted(&self.trusted_projects, &cwd);
+        let conflict_priority = crate::settings::load(&self.home).map(|s| s.conflict_priority).unwrap_or_default();
+        let custom_agents = super::agents::load(&self.home, &cwd, trusted, &conflict_priority);
+        let catalog = self.client.catalog();
         for chunk in tasks.chunks(batch) {
             let mut started = Vec::new();
             for task in chunk {
                 let default_model = if self.subagent_model.is_empty() { &self.model } else { &self.subagent_model };
-                let model = task.model.clone().unwrap_or_else(|| default_model.clone());
+                let custom = if let Some(kind) = task.subagent_type.as_deref() {
+                    match custom_agents.iter().find(|a| !a.skipped_untrusted && a.name.eq_ignore_ascii_case(kind)) {
+                        Some(agent) => Some(agent),
+                        None => return Err(format!("Unknown subagent_type `{kind}`. Use /agents to list available custom subagents.")),
+                    }
+                } else {
+                    None
+                };
+                let model = if let Some(explicit) = &task.model {
+                    explicit.clone()
+                } else if let Some(spec) = custom.and_then(|c| c.model.as_deref()) {
+                    super::agents::resolve_model_alias(spec, &catalog, default_model).ok_or_else(|| format!("Unknown model `{spec}` in custom subagent `{}`.", custom.unwrap().name))?
+                } else {
+                    default_model.clone()
+                };
+                let task_prompt = match custom {
+                    Some(c) if !c.prompt.is_empty() => format!("{}\n\n{}", c.prompt, task.prompt),
+                    _ => task.prompt.clone(),
+                };
                 let thinking = task.effort.clone().unwrap_or_else(|| self.effort.clone());
-                let provider = self.client.catalog().iter().find(|c| c.id == model).map(|c| c.provider.clone());
+                let provider = catalog.iter().find(|c| c.id == model).map(|c| c.provider.clone());
                 let account = provider.and_then(|provider| Some(format!("{provider}={}", self.client.account(&provider)?.0)));
                 let launch = Launch {
                     label: task.label.clone(),
-                    task: task.prompt.clone(),
+                    task: task_prompt,
                     cwd: cwd.clone(),
                     model,
                     thinking,
@@ -330,11 +352,12 @@ impl Agent {
                     explore: task.explore,
                     account,
                     extra_dirs: self.extra_dirs.clone(),
-                    trusted: prompt::is_trusted(&self.trusted_projects, &cwd),
+                    trusted,
                     web: false,
                     client_mcp: self.mcp.client_list(),
                     on: on.clone(),
                     script: false,
+                    only_tools: custom.and_then(|c| c.tools.clone()),
                 };
                 // The tool reports failure, so this chunk's runs must not keep going; earlier chunks have finished.
                 match subagent::spawn(&self.subagents, launch, background, None, &self.follow_ups) {
@@ -404,6 +427,7 @@ impl Agent {
             client_mcp: self.mcp.client_list(),
             on: None,
             script: false,
+            only_tools: None,
         };
         let host = workflow::Host { runs: self.subagents.clone(), follow_ups: self.follow_ups.clone(), base, models };
         let runs_dir = self.workflow_runs_dir();

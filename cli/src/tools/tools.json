@@ -284,6 +284,7 @@
         "model": { "type": "string", "description": "Omit or 'inherit' for yours" },
         "effort": { "type": "string", "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "description": "Omit for yours" },
         "explore": { "type": "boolean", "description": "Context gathering: only Read and Grep, cheaper" },
+        "subagent_type": { "type": "string", "description": "Optional custom subagent name from .agents/agents/*.md or .claude/agents/*.md" },
         "tasks": {
           "type": "array",
           "description": "Parallel children",
@@ -295,7 +296,8 @@
               "prompt": { "type": "string" },
               "model": { "type": "string" },
               "effort": { "type": "string", "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },
-              "explore": { "type": "boolean" }
+              "explore": { "type": "boolean" },
+              "subagent_type": { "type": "string" }
             }
           }
         },
