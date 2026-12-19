@@ -258,8 +258,40 @@ impl App {
             jump_row,
         };
         let cursor = cursor.map(|(x, y)| (x as u16, (rows.len() + y).min(height.saturating_sub(1)) as u16));
+        let transcript_area = rows.len();
         rows.extend(bottom);
         rows.truncate(height);
+        self.kitty_placements.clear();
+        for (r, line) in rows.iter().take(transcript_area).enumerate() {
+            let plain: String = line.iter().map(|s| s.text.as_str()).collect();
+            if let Some(tag) = plain.trim().strip_prefix("⎿ ")
+                && let Some(asset) = self.attached_images.get(tag)
+                && let Some(b64) = &asset.png_base64
+            {
+                let col = (line_width(line) + 1).min(content_width.saturating_sub(4));
+                if col + 4 <= content_width {
+                    self.kitty_placements.push(thumbnails::KittyPlacement { id: asset.id, row: r, col, cols: 4, rows: 1, png_base64: b64.clone() });
+                }
+            }
+        }
+        if let Some(Panel::ImagePreview { tag }) = &self.panel
+            && let Some(asset) = self.attached_images.get(tag)
+            && let Some(b64) = &asset.png_base64
+        {
+            let preview_top = self.layout.panel_top + 2;
+            let preview_rows = self.layout.panel_lines.len().saturating_sub(3);
+            let preview_cols = width.saturating_sub(6).min(preview_rows * 4);
+            if preview_rows > 0 && preview_cols > 0 && preview_top + preview_rows <= height {
+                self.kitty_placements.push(thumbnails::KittyPlacement {
+                    id: asset.id.saturating_add(100_000),
+                    row: preview_top,
+                    col: 2,
+                    cols: preview_cols,
+                    rows: preview_rows,
+                    png_base64: b64.clone(),
+                });
+            }
+        }
         self.pointer_hover = false;
         if let Some((hrow, hcol)) = self.hover
             && hrow < rows.len()

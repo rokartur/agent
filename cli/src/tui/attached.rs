@@ -163,7 +163,7 @@ impl App {
             }
         }
         for client in &mut self.clients {
-            client.draw(rows.clone(), cursor, &self.settings.theme, self.pointer_hover);
+            client.draw(rows.clone(), cursor, &self.settings.theme, self.pointer_hover, &self.kitty_placements);
         }
     }
 

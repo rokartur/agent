@@ -35,6 +35,7 @@ mod skills;
 mod statusline;
 mod stream;
 mod terminal_setup;
+mod thumbnails;
 mod transcript;
 mod ui_block;
 mod view;
@@ -621,6 +622,10 @@ struct App {
     pending_copy: Option<Copied>,
     /// Image blocks pasted into the editor; `[Image #n]` in the text refers to `images[n - 1]`.
     images: Vec<Value>,
+    /// Thumbnail assets keyed by their transcript tag (e.g. `[Image #1] /path.png`), for inline Kitty thumbnails and click-to-enlarge preview.
+    attached_images: HashMap<String, thumbnails::ThumbnailAsset>,
+    /// Kitty graphics placements computed for the latest frame.
+    kitty_placements: Vec<thumbnails::KittyPlacement>,
     /// Draft stashed with Ctrl+S, restored on next Ctrl+S or after sending a prompt.
     stashed_draft: Option<StashedDraft>,
     /// Keyboard transcript navigation / selection mode (`#563`).
@@ -814,6 +819,10 @@ fn enter(out: &mut Stdout) -> std::io::Result<()> {
 }
 
 pub(crate) fn leave(out: &mut Stdout) {
+    if thumbnails::supports_kitty_graphics(|name| std::env::var(name).ok(), cfg!(windows)) {
+        use std::io::Write;
+        let _ = out.write_all(thumbnails::encode_kitty_delete_all().as_bytes());
+    }
     if render::supports_osc22(|name| std::env::var(name).ok(), cfg!(windows)) {
         use std::io::Write;
         let _ = out.write_all(render::OSC22_DEFAULT.as_bytes());
@@ -1005,6 +1014,8 @@ impl App {
             pointer_hover: false,
             pending_copy: None,
             images: Vec::new(),
+            attached_images: HashMap::new(),
+            kitty_placements: Vec::new(),
             stashed_draft: None,
             transcript_nav: TranscriptNav::default(),
             raw_mode: false,

@@ -32,6 +32,8 @@ pub struct Client {
     pub ambiguous_wide: bool,
     /// Whether an OSC 22 hand pointer cursor is currently active on this terminal.
     pointer_active: bool,
+    /// Active Kitty graphics protocol thumbnail placements on this terminal.
+    kitty: super::thumbnails::KittyState,
     env: HashMap<String, String>,
     screen: Screen,
     /// Escape sequences (title, notifications, progress) that go out ahead of the next frame.
@@ -81,7 +83,7 @@ impl Client {
     }
 
     /// Draws `rows` in the colors the `theme` setting picks for this terminal.
-    pub fn draw(&mut self, rows: Vec<Line>, cursor: Option<(u16, u16)>, theme: &str, pointer: bool) {
+    pub fn draw(&mut self, rows: Vec<Line>, cursor: Option<(u16, u16)>, theme: &str, pointer: bool, placements: &[super::thumbnails::KittyPlacement]) {
         let palette = palette::palette(theme, self.light, |name| self.env(name));
         let host = std::env::var("HOSTNAME").ok().or_else(|| self.env("HOSTNAME"));
         super::render::set_file_link_mode(super::file_links::link_mode(|name| self.env(name), cfg!(windows), host.as_deref()));
@@ -92,12 +94,21 @@ impl Client {
         }
         let mut out = std::mem::take(&mut self.pending).into_bytes();
         self.screen.draw(&mut out, rows, cursor, palette).expect("a Vec takes every write");
+        if super::thumbnails::supports_kitty_graphics(|name| self.env(name), cfg!(windows)) {
+            let gfx = self.kitty.sync(placements);
+            out.extend_from_slice(gfx.as_bytes());
+        } else if let Some(clear) = self.kitty.clear_all() {
+            out.extend_from_slice(clear.as_bytes());
+        }
         self.send(json!({"output": String::from_utf8_lossy(&out)}));
     }
 
     /// Sends what is still queued and `{"exit": text}`, then waits until the writer has written it or given up.
     pub fn finish(mut self, text: &str) {
         self.reset_pointer();
+        if let Some(clear) = self.kitty.clear_all() {
+            self.queue(&clear);
+        }
         if !self.pending.is_empty() {
             self.send(json!({"output": self.pending}));
         }
@@ -145,6 +156,7 @@ impl Client {
             light: None,
             ambiguous_wide: false,
             pointer_active: false,
+            kitty: super::thumbnails::KittyState::default(),
             env: HashMap::new(),
             screen: Screen::new(),
             pending: String::new(),
@@ -220,6 +232,7 @@ fn serve_client(id: u64, stream: crate::local_socket::Stream, events: &Sender<Ms
         light: hello["light"].as_bool(),
         ambiguous_wide: hello["ambiguous_wide"] == true,
         pointer_active: false,
+        kitty: super::thumbnails::KittyState::default(),
         env,
         screen: Screen::new(),
         pending: String::new(),

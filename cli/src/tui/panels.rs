@@ -201,6 +201,10 @@ pub(super) enum Panel {
     PlanFresh {
         index: usize,
     },
+    /// Enlarged inline image preview overlay opened by clicking a transcript image thumbnail.
+    ImagePreview {
+        tag: String,
+    },
 }
 
 /// The panel the model picker returns to: none for /model, the settings list, or the start-fresh panel.
@@ -233,6 +237,20 @@ impl App {
             Panel::Permission { .. } => self.permission_key(key),
             Panel::Plan { .. } => self.plan_key(key.code),
             Panel::PlanFresh { .. } => self.plan_fresh_key(key.code),
+            Panel::ImagePreview { tag } => {
+                let tag = tag.clone();
+                match key.code {
+                    KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => self.panel = None,
+                    KeyCode::Char('o') => {
+                        if let Some(path) = self.attached_images.get(&tag).and_then(|a| a.path.as_ref())
+                            && let Some(uri) = file_links::resolve_to_uri(&path.display().to_string(), &self.cwd, None, None)
+                        {
+                            self.ask_terminal(json!({"open_file": uri}));
+                        }
+                    }
+                    _ => {}
+                }
+            }
             Panel::Ask(_) => self.ask_key(key),
             Panel::Login(_) => self.login_key(key),
             Panel::Trust { .. } => self.trust_key(key.code),
@@ -461,7 +479,22 @@ impl App {
             Panel::Changes { files, index } => self.changes_panel(files, index, width),
             Panel::Plan { index } => plan_lines(*index, width),
             Panel::PlanFresh { index } => self.plan_fresh_panel(index, width),
+            Panel::ImagePreview { tag } => self.image_preview_panel(tag, width, height),
         }
+    }
+
+    fn image_preview_panel(&self, tag: &str, width: usize, height: usize) -> Vec<Line> {
+        let asset = self.attached_images.get(tag);
+        let dims = asset.and_then(|a| a.dimensions).map(|(w, h)| format!(" ({w}×{h})")).unwrap_or_default();
+        let title = format!("Image preview · {tag}{dims}");
+        let mut lines = vec![vec![span("─".repeat(width), DIM)], vec![span(format!("  {title}"), BRIGHT.bold())]];
+        let preview_rows = (height / 2).clamp(4, 14);
+        for _ in 0..preview_rows {
+            lines.push(Vec::new());
+        }
+        let hint = if asset.and_then(|a| a.path.as_ref()).is_some() { "  o open in OS viewer     esc close" } else { "  esc close" };
+        lines.push(vec![span(hint, DIM)]);
+        lines
     }
 
     fn plan_fresh_panel(&self, index: &usize, width: usize) -> Vec<Line> {

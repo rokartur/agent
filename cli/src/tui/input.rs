@@ -66,8 +66,17 @@ impl App {
                 }
             }
             MouseEventKind::Up(MouseButton::Left) if row < visible => {
+                if matches!(self.panel, Some(Panel::ImagePreview { .. })) {
+                    self.panel = None;
+                    return;
+                }
                 let point = self.layout.transcript_point(self.scroll, row, mouse.column);
                 let line = self.transcript_line(point.line);
+                let plain: String = line.iter().map(|s| s.text.as_str()).collect();
+                if let Some(tag) = plain.trim().strip_prefix("⎿ ").filter(|t| self.attached_images.contains_key(*t)) {
+                    self.panel = Some(Panel::ImagePreview { tag: tag.to_string() });
+                    return;
+                }
                 let Some(url) = link_at(&line, point.column) else { return };
                 if url.starts_with("file://") {
                     self.ask_terminal(json!({"open_file": url}));
@@ -738,10 +747,17 @@ impl App {
             // A null holds the place of an image whose tag was deleted.
             if text.contains(&tag) && !block.is_null() {
                 // The API rejects unknown keys, so the dropped file's path leaves the block here.
-                match block.as_object_mut().unwrap().remove(DROPPED_PATH) {
-                    Some(Value::String(path)) => tags.push(format!("{tag} {path}")),
-                    _ => tags.push(tag),
-                }
+                let dropped = match block.as_object_mut().unwrap().remove(DROPPED_PATH) {
+                    Some(Value::String(path)) => Some(path),
+                    _ => None,
+                };
+                let full_tag = match &dropped {
+                    Some(path) => format!("{tag} {path}"),
+                    None => tag,
+                };
+                let asset = thumbnails::asset_from_block(thumbnails::next_image_id(), dropped.map(PathBuf::from), &block);
+                self.attached_images.insert(full_tag.clone(), asset);
+                tags.push(full_tag);
                 kept.push(block);
             }
         }

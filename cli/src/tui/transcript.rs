@@ -66,7 +66,7 @@ pub(super) fn render_item_opts(item: &Item, width: usize, expanded: bool, thinki
         Item::Error(text) => system_lines("✗", "error", text, ERROR, width),
         Item::Peer { source, text } => peer_lines(source, text, width, expanded),
         Item::User(text) => prompt_rows(text, BRIGHT, width).into_iter().map(|row| band(row, width)).collect(),
-        Item::Images(tags) => tags.iter().map(|tag| image_row(tag)).collect(),
+        Item::Images(tags) => tags.iter().map(|tag| image_row(tag, cwd)).collect(),
         Item::Assistant { text, thinking } => {
             let mut lines = thinking_lines(thinking, width, thinking_shown);
             if !lines.is_empty() && !text.trim().is_empty() {
@@ -142,9 +142,14 @@ fn more_lines(hidden: usize) -> Line {
     vec![span(format!("    … +{hidden} lines (ctrl+o to expand)"), MUTED)]
 }
 
-pub(super) fn image_row(tag: &str) -> Line {
+pub(super) fn image_row(tag: &str, cwd: &Path) -> Line {
     let Some((name, path)) = tag.split_once("] ") else { return vec![span("  ⎿ ", MUTED), span(tag, PLAIN)] };
-    vec![span("  ⎿ ", MUTED), span(format!("{name}]"), PLAIN), span(format!(" {path}"), MUTED)]
+    let mut path_span = span(format!(" {path}"), MUTED);
+    if let Some(uri) = super::file_links::resolve_to_uri(path, cwd, None, None) {
+        path_span.link = Some(uri);
+        path_span.link_id = Some(super::render::next_link_id());
+    }
+    vec![span("  ⎿ ", MUTED), span(format!("{name}]"), PLAIN), path_span]
 }
 
 pub(super) fn system_lines(icon: &str, source: &str, text: &str, style: Style, width: usize) -> Vec<Line> {
