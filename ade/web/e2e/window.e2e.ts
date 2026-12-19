@@ -300,7 +300,7 @@ test("The files tab opens a file in the editor, saves an edit, and takes an outs
   git("init", "-q");
   git("add", "src/a.txt");
   git("commit", "-qm", "Initial text");
-  seedIndex(home, [{ id: "t", title: "T", cwd: folder, updated: 1, command: [process.env.ADE_APP!, "--fake-agent"] }]);
+  seedIndex(home, [{ id: "t", title: "T", cwd: folder, updated: 1, command: [] }]);
   const app = await launch(home);
   await app.page.locator('[data-tab="files"]').click();
   const files = app.page.getByTestId("files");
