@@ -15,10 +15,12 @@ pub mod cron;
 pub mod goal;
 pub mod guard;
 pub mod hashline;
+pub mod notebook;
 pub mod page;
 pub mod pdf;
 pub mod plan;
 pub mod rtk;
+pub mod sandbox;
 #[cfg(unix)]
 pub mod shell_snapshot;
 pub mod todo;
@@ -54,12 +56,13 @@ pub struct Facts {
 }
 
 #[rustfmt::skip]
-const FACTS: [Facts; 35] = [
+const FACTS: [Facts; 38] = [
     Facts { name: "Read",             asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
     Facts { name: "Bash",             asks: true,  plan_blocked: false, changes_files: true,  root_only: false, needs_ui: false },
     Facts { name: "Write",            asks: true,  plan_blocked: true,  changes_files: true,  root_only: false, needs_ui: false },
     Facts { name: "ReplaceLines",     asks: true,  plan_blocked: true,  changes_files: true,  root_only: false, needs_ui: false },
     Facts { name: "Edit",             asks: true,  plan_blocked: true,  changes_files: true,  root_only: false, needs_ui: false },
+    Facts { name: "NotebookEdit",     asks: true,  plan_blocked: true,  changes_files: true,  root_only: false, needs_ui: false },
     Facts { name: "InsertLines",      asks: true,  plan_blocked: true,  changes_files: true,  root_only: false, needs_ui: false },
     Facts { name: "Todo",             asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
     Facts { name: "Goal",             asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
@@ -86,9 +89,11 @@ const FACTS: [Facts; 35] = [
     Facts { name: "EnterWorktree",    asks: true,  plan_blocked: true,  changes_files: false, root_only: true,  needs_ui: false },
     Facts { name: "ExitWorktree",     asks: true,  plan_blocked: true,  changes_files: false, root_only: true,  needs_ui: false },
     Facts { name: "Grep",             asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
-    Facts { name: "WebSearch",        asks: true,  plan_blocked: false, changes_files: false, root_only: true,  needs_ui: false },
-    Facts { name: "WebFetch",         asks: true,  plan_blocked: false, changes_files: false, root_only: true,  needs_ui: false },
-    Facts { name: "GetSearchContent", asks: false, plan_blocked: false, changes_files: false, root_only: true,  needs_ui: false },
+    Facts { name: "Glob",             asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
+    Facts { name: "LSP",              asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
+    Facts { name: "WebSearch",        asks: true,  plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
+    Facts { name: "WebFetch",         asks: true,  plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
+    Facts { name: "GetSearchContent", asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
     Facts { name: "Video",            asks: true,  plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
     Facts { name: "ImageGenerate",    asks: true,  plan_blocked: true,  changes_files: true,  root_only: false, needs_ui: false },
     Facts { name: "ExitPlanMode",     asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
@@ -173,8 +178,10 @@ pub fn run(name: &str, input: &Value, cwd: &Path, anchors: &mut Anchors, rtk: &R
         "Write" => write(input, cwd, anchors.editor.as_deref()),
         "ReplaceLines" => anchors.replace(input),
         "Edit" => anchors.replace_match(cwd, input),
+        "NotebookEdit" => notebook::edit(input, cwd, anchors.editor.as_deref()),
         "InsertLines" => anchors.insert(input),
         "Grep" => rg(input, cwd, anchors, abort),
+        "Glob" => glob(input, cwd, abort),
         _ => Err(format!("Tool {name} not found")),
     };
     match result {
@@ -217,6 +224,24 @@ pub trait EditorTerminal: Send + Sync {
     fn run(&self, call: &str, script: &str, cwd: &Path, abort: &AtomicBool, deadline: Option<Instant>) -> Result<(String, i32, Option<Killed>), String>;
 }
 
+/// Runs a foreground Bash command that can be detached to `terminals` mid-run via `background` (Ctrl+B).
+#[allow(clippy::too_many_arguments)]
+pub fn bash_foreground(
+    input: &Value,
+    cwd: &Path,
+    rtk: &Rtk,
+    abort: &AtomicBool,
+    background: &AtomicBool,
+    terminals: &std::sync::Mutex<bg::Terminals>,
+    follow_ups: &std::sync::Arc<std::sync::Mutex<Vec<crate::agent::FollowUp>>>,
+    sandbox: Option<(&sandbox::Config, &Path)>,
+) -> (String, bool) {
+    match bash_impl(input, cwd, rtk, abort, None, Some((background, terminals, follow_ups)), sandbox) {
+        Ok(text) => (text, false),
+        Err(text) => (text, true),
+    }
+}
+
 /// Bash call `call` in the editor's terminal; the model gets the same text as from `run`.
 pub fn bash_in_terminal(terminal: &dyn EditorTerminal, call: &str, input: &Value, cwd: &Path, rtk: &Rtk, abort: &AtomicBool) -> (String, bool) {
     match bash(input, cwd, rtk, abort, Some((terminal, call))) {
@@ -227,6 +252,20 @@ pub fn bash_in_terminal(terminal: &dyn EditorTerminal, call: &str, input: &Value
 
 /// Runs a foreground Bash call, in the editor's `terminal` when one is given. Touches no session state, so a Code script's calls run it side by side.
 pub fn bash(input: &Value, cwd: &Path, rtk: &Rtk, abort: &AtomicBool, terminal: Option<(&dyn EditorTerminal, &str)>) -> Result<String, String> {
+    bash_impl(input, cwd, rtk, abort, terminal, None, None)
+}
+
+type BackgroundHandoff<'a> = (&'a AtomicBool, &'a std::sync::Mutex<bg::Terminals>, &'a std::sync::Arc<std::sync::Mutex<Vec<crate::agent::FollowUp>>>);
+
+fn bash_impl(
+    input: &Value,
+    cwd: &Path,
+    rtk: &Rtk,
+    abort: &AtomicBool,
+    terminal: Option<(&dyn EditorTerminal, &str)>,
+    bg_handoff: Option<BackgroundHandoff<'_>>,
+    sandbox: Option<(&sandbox::Config, &Path)>,
+) -> Result<String, String> {
     let shell = process::Shell::active();
     let raw = str_arg(input, "command")?;
     let command = if shell == process::Shell::Bash { rtk.rewrite(raw) } else { raw.to_owned() };
@@ -245,13 +284,36 @@ pub fn bash(input: &Value, cwd: &Path, rtk: &Rtk, abort: &AtomicBool, terminal: 
             (code, killed)
         }
         None => {
-            let mut runner = shell.command(&script, false)?;
+            let mut runner = match sandbox {
+                Some((cfg, home)) if cfg.enabled() => sandbox::wrap_shell(cfg, cwd, home, shell, &script)?,
+                _ => shell.command(&script, false)?,
+            };
             if shell != process::Shell::Bash {
                 runner.stderr(Stdio::piped());
             }
             let child = runner.current_dir(cwd).stdout(Stdio::piped()).spawn().map_err(|e| format!("Cannot start {shell:?}: {e}"))?;
-            let (status, killed) = wait_streaming(child, abort, deadline, |chunk| capture.push(chunk))?;
-            (exit_code(status), killed)
+            let bg_flag = bg_handoff.map(|(flag, _, _)| flag);
+            match wait_streaming_bg(child, abort, bg_flag, deadline, |chunk| capture.push(chunk))? {
+                WaitResult::Finished(status, killed) => (exit_code(status), killed),
+                WaitResult::Backgrounded {
+                    child,
+                    #[cfg(windows)]
+                    job,
+                    chunks,
+                } => {
+                    let (_, terminals, follow_ups) = bg_handoff.expect("bg_flag implies bg_handoff");
+                    return terminals.lock().unwrap().adopt_foreground(
+                        raw,
+                        cwd,
+                        child,
+                        #[cfg(windows)]
+                        job,
+                        &capture.text,
+                        chunks,
+                        follow_ups,
+                    );
+                }
+            }
         }
     };
     let output = truncate_tail(rtk.strip(String::from_utf8_lossy(&capture.text).into_owned()), rtk.max_bytes, rtk.max_lines, capture.spilled());
@@ -261,7 +323,14 @@ pub fn bash(input: &Value, cwd: &Path, rtk: &Rtk, abort: &AtomicBool, terminal: 
         None => {}
     }
     if code != 0 {
-        return Err(append_status(&output, &format!("Command exited with code {code}")));
+        let mut msg = append_status(&output, &format!("Command exited with code {code}"));
+        if let Some((cfg, _)) = sandbox
+            && let Some(hint) = sandbox::denial_hint(cfg, &output)
+        {
+            msg.push('\n');
+            msg.push_str(&hint);
+        }
+        return Err(msg);
     }
     Ok(if output.is_empty() { "(no output)".into() } else { output })
 }
@@ -273,9 +342,27 @@ fn exit_code(status: ExitStatus) -> i32 {
 /// How long output may keep arriving after the command exits, so `server &` cannot hold the call.
 const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(500);
 
-/// Feeds `child`'s stdout to `sink` until the child exits, or kills its process group once `abort` is set or
-/// `deadline` passes.
-fn wait_streaming(mut child: Child, abort: &AtomicBool, deadline: Option<Instant>, mut sink: impl FnMut(&[u8])) -> Result<(ExitStatus, Option<Killed>), String> {
+enum WaitResult {
+    Finished(ExitStatus, Option<Killed>),
+    Backgrounded {
+        child: Child,
+        #[cfg(windows)]
+        job: Option<process::CommandJob>,
+        chunks: mpsc::Receiver<Vec<u8>>,
+    },
+}
+
+/// Feeds `child`'s stdout to `sink` until the child exits, or kills its process group once `abort` is set or `deadline` passes.
+fn wait_streaming(child: Child, abort: &AtomicBool, deadline: Option<Instant>, sink: impl FnMut(&[u8])) -> Result<(ExitStatus, Option<Killed>), String> {
+    match wait_streaming_bg(child, abort, None, deadline, sink)? {
+        WaitResult::Finished(status, killed) => Ok((status, killed)),
+        WaitResult::Backgrounded { .. } => unreachable!("background flag is None"),
+    }
+}
+
+/// Feeds `child`'s stdout to `sink` until the child exits, detaches to background when `background` is set,
+/// or kills its process group once `abort` is set or `deadline` passes.
+fn wait_streaming_bg(mut child: Child, abort: &AtomicBool, background: Option<&AtomicBool>, deadline: Option<Instant>, mut sink: impl FnMut(&[u8])) -> Result<WaitResult, String> {
     const POLL: Duration = Duration::from_millis(10);
     #[cfg(windows)]
     let job = process::CommandJob::attach(&child);
@@ -296,6 +383,14 @@ fn wait_streaming(mut child: Child, abort: &AtomicBool, deadline: Option<Instant
             Ok(chunk) => sink(&chunk),
             Err(mpsc::RecvTimeoutError::Disconnected) => std::thread::sleep(POLL),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if background.is_some_and(|flag| flag.swap(false, Ordering::Relaxed)) {
+            return Ok(WaitResult::Backgrounded {
+                child,
+                #[cfg(windows)]
+                job,
+                chunks,
+            });
         }
         if abort.load(Ordering::Relaxed) {
             break Some(Killed::Aborted);
@@ -324,7 +419,7 @@ fn wait_streaming(mut child: Child, abort: &AtomicBool, deadline: Option<Instant
     {
         sink(&chunk);
     }
-    Ok((status, killed))
+    Ok(WaitResult::Finished(status, killed))
 }
 
 /// Reads `pipe` on its own thread until EOF. It keeps reading after the receiver is gone, so a background job that
@@ -492,6 +587,36 @@ fn rg(input: &Value, cwd: &Path, anchors: &mut Anchors, abort: &AtomicBool) -> R
     // rg refuses --json next to --files-with-matches or --count, so those modes return its plain rows.
     let rows = if args[0] == "--json" { rg_rows(&output, cwd, anchors)? } else { output };
     Ok(if rows.is_empty() { "No matches found".into() } else { truncate_search(rows, "rg") })
+}
+
+/// Fast glob file matching via `rg --files --glob`, sorted by modification time (newest first).
+fn glob(input: &Value, cwd: &Path, abort: &AtomicBool) -> Result<String, String> {
+    let pattern = str_arg(input, "pattern")?;
+    if pattern.trim().is_empty() {
+        return Err("Glob pattern must not be empty.".into());
+    }
+    let dir = match input["path"].as_str().map(str::trim).filter(|p| !p.is_empty()) {
+        Some(path) => resolve(cwd, path),
+        None => cwd.to_path_buf(),
+    };
+    let args = vec!["--files".into(), "--glob".into(), pattern.to_string(), dir.display().to_string()];
+    let output = search("rg", &args, cwd, abort, RG_OK)?;
+    if output.trim().is_empty() {
+        return Ok("No files found.".into());
+    }
+    let mut entries: Vec<(std::time::SystemTime, String)> = output
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let full = Path::new(line);
+            let mtime = std::fs::metadata(full).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+            let shown = full.strip_prefix(cwd).unwrap_or(full).display().to_string();
+            (mtime, shown)
+        })
+        .collect();
+    entries.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let rows = entries.into_iter().map(|(_, path)| path).collect::<Vec<_>>().join("\n");
+    Ok(truncate_search(rows, "glob"))
 }
 
 /// rg's JSON events as `path:anchor│line` rows, `path-anchor│line` for context, so an edit can follow without a read.
@@ -794,9 +919,10 @@ mod tests {
         assert_eq!(undeclared("Grep", json!({"pattern": "x", "-n": true})), None);
         assert_eq!(undeclared("TaskOutput", json!({"task_id": "bt-1", "block": true, "timeout": 300000})), None);
         assert_eq!(undeclared("TaskOutput", json!({"task_id": "bt-1", "tail": 5})).unwrap(), "TaskOutput does not take `tail`.");
-        let edits = json!({"file_path": "a", "edits": [{"old_string": "a", "new_string": "b", "replace_all": true}, {"old_string": "c", "new_string": "d", "replace_all": true}]});
-        assert_eq!(undeclared("Edit", edits).unwrap(), "Edit does not take `edits.replace_all`.");
-        assert_eq!(undeclared("Agent", json!({"tasks": [{"description": "a", "prompt": "x", "subagent_type": "Explore"}]})).unwrap(), "Agent does not take `tasks.subagent_type`.");
+        let edits = json!({"file_path": "a", "edits": [{"old_string": "a", "new_string": "b", "bogus_opt": true}, {"old_string": "c", "new_string": "d", "bogus_opt": true}]});
+        assert_eq!(undeclared("Edit", edits).unwrap(), "Edit does not take `edits.bogus_opt`.");
+        assert_eq!(undeclared("Edit", json!({"file_path": "a", "old_string": "a", "new_string": "b", "replace_all": true})), None);
+        assert_eq!(undeclared("Agent", json!({"tasks": [{"description": "a", "prompt": "x", "bogus_field": "Explore"}]})).unwrap(), "Agent does not take `tasks.bogus_field`.");
         assert_eq!(undeclared("ListAgents", json!({"all": true})).unwrap(), "ListAgents does not take `all`.");
     }
 
@@ -1055,5 +1181,41 @@ mod tests {
         assert_eq!(rg.join(" "), "--json --ignore-case --context 20 --glob *.rs --max-count 1000 -- -x src");
         let rg = rg_args(&json!({"pattern": "x", "-A": 3, "-B": 1})).unwrap();
         assert!(rg.join(" ").contains("--after-context 3 --before-context 1"), "{rg:?}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn ctrl_b_moves_running_foreground_command_to_background_without_killing_it() {
+        let abort = AtomicBool::new(false);
+        let bg_flag = std::sync::Arc::new(AtomicBool::new(false));
+        let terminals = std::sync::Mutex::new(bg::Terminals::default());
+        let follow_ups = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let trigger = bg_flag.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            trigger.store(true, Ordering::Relaxed);
+        });
+        let (msg, is_error) = bash_foreground(&json!({"command": "sleep 0.3 && echo bg_done"}), Path::new("/tmp"), &Rtk::OFF, &abort, &bg_flag, &terminals, &follow_ups, None);
+        assert!(!is_error && msg.contains("Moved foreground command to background as bt-1"), "{msg}");
+        // Wait for the backgrounded child to finish and confirm its output arrived intact.
+        let term = terminals.lock().unwrap().find("bt-1").unwrap();
+        bg::wait_for_exit(&term, Duration::from_secs(5), &abort).unwrap();
+        let out = term.log();
+        assert!(out.contains("bg_done"), "{out}");
+    }
+
+    #[test]
+    fn glob_matches_files_and_respects_pattern() {
+        let dir = std::env::temp_dir().join(format!("agent-glob-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/a.rs"), "fn a() {}").unwrap();
+        std::fs::write(dir.join("src/b.txt"), "text").unwrap();
+        let mut anchors = Anchors::new("s");
+        let abort = AtomicBool::new(false);
+        let (out, is_error) = run("Glob", &json!({"pattern": "**/*.rs"}), &dir, &mut anchors, &Rtk::OFF, &abort);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!is_error, "{out}");
+        assert!(out.contains("a.rs") && !out.contains("b.txt"), "{out}");
     }
 }

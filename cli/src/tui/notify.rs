@@ -1,5 +1,5 @@
 /// Every variable `sequence`, `progress` and `palette::palette` read: a client sends them, since the session server's own came from whichever terminal started it.
-pub const TERMINAL_VARS: [&str; 14] = [
+pub const TERMINAL_VARS: [&str; 20] = [
     "KITTY_WINDOW_ID",
     "TERM",
     "GHOSTTY_RESOURCES_DIR",
@@ -14,6 +14,12 @@ pub const TERMINAL_VARS: [&str; 14] = [
     "TMUX",
     "COLORTERM",
     "NO_COLOR",
+    "VSCODE_IPC_HOOK_CLI",
+    "ZED_TERM",
+    "ALACRITTY_SOCKET",
+    "ALACRITTY_LOG",
+    "SSH_CONNECTION",
+    "SSH_TTY",
 ];
 
 /// The escape sequence that shows a desktop notification in the terminal we run in.

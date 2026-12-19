@@ -1,7 +1,56 @@
+use std::cell::{Cell, RefCell};
 use std::io::Write;
 
+use super::file_links::FileLinkMode;
 use super::palette::{Palette, Theme, color_code};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+thread_local! {
+    /// `(ascii_glyphs, ambiguous_wide)` for the current thread's frame render.
+    static GLYPH_MODE: Cell<(bool, bool)> = const { Cell::new((false, false)) };
+    /// Per-client policy for emitting OSC 8 `file://` hyperlinks.
+    static FILE_LINK_MODE: RefCell<FileLinkMode> = const { RefCell::new(FileLinkMode::Direct) };
+}
+
+pub fn set_file_link_mode(mode: FileLinkMode) {
+    FILE_LINK_MODE.with(|cell| *cell.borrow_mut() = mode);
+}
+
+/// Sets how glyphs are rendered and measured for the current frame.
+pub fn set_glyph_mode(ascii: bool, ambiguous_wide: bool) {
+    GLYPH_MODE.with(|mode| mode.set((ascii, !ascii && ambiguous_wide)));
+}
+
+pub fn char_width(ch: char) -> usize {
+    if GLYPH_MODE.with(|mode| mode.get().1) { ch.width_cjk().unwrap_or(0) } else { ch.width().unwrap_or(0) }
+}
+
+/// Replaces Unicode UI decoration glyphs with ASCII equivalents when `glyphs: "ascii"` is active.
+pub fn to_ascii_glyphs(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '•' | '⏺' | '●' | '○' | '◌' => out.push('*'),
+            '✓' | '✔' => out.push('v'),
+            '✗' | '✘' | '✕' => out.push('x'),
+            '❯' | '▸' | '▶' | '⏵' => out.push('>'),
+            '└' => out.push_str("\\-"),
+            '├' => out.push_str("|-"),
+            '│' | '┃' | '▏' | '▎' | '▍' | '▌' | '▋' | '▊' | '▉' => out.push('|'),
+            '─' | '━' | '═' => out.push('-'),
+            '…' => out.push_str("..."),
+            '↑' => out.push('^'),
+            '↓' => out.push('v'),
+            '→' => out.push_str("->"),
+            '←' => out.push_str("<-"),
+            '·' => out.push('.'),
+            '░' | '▒' | '▓' | '█' => out.push('#'),
+            '\u{2800}'..='\u{28FF}' => out.push('*'),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
 
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
 pub enum Color {
@@ -16,7 +65,7 @@ pub enum Color {
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
 pub struct Style {
     pub fg: Color,
-    pub bg: Option<u8>,
+    pub bg: Option<Color>,
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
@@ -43,7 +92,10 @@ impl Style {
         Style { underline: true, ..self }
     }
     pub const fn on(self, bg: u8) -> Style {
-        Style { bg: Some(bg), ..self }
+        Style { bg: Some(Color::Ansi(bg)), ..self }
+    }
+    pub const fn on_rgb(self, rgb: u32) -> Style {
+        Style { bg: Some(Color::Rgb(rgb)), ..self }
     }
 
     fn sgr(&self, palette: Palette) -> String {
@@ -53,7 +105,7 @@ impl Style {
         let (fg, bg) = match self.selected {
             _ if selection_reversed => (Color::Default, None),
             true => (Color::Exact(0), Some(Color::Exact(0xffffff))),
-            false => (self.fg, self.bg.map(Color::Ansi)),
+            false => (self.fg, self.bg),
         };
         let bg = bg.and_then(|bg| color_code(bg, true, palette));
         // 16 colors often put green text on a green background: on one, the terminal's own text color.
@@ -81,10 +133,10 @@ impl Style {
 }
 
 pub const PLAIN: Style = Style { fg: Color::Default, bg: None, bold: false, italic: false, underline: false, strikethrough: false, reverse: false, selected: false };
-pub const BRIGHT: Style = Style::fg(255);
-pub const MUTED: Style = Style::fg(245);
-pub const DIM: Style = Style::fg(241);
-pub const ACTIVE_TAB: Style = BRIGHT.bold().on(240);
+pub const BRIGHT: Style = Style::rgb(0xffffff);
+pub const MUTED: Style = Style::rgb(0x9e9e9e);
+pub const DIM: Style = Style::rgb(0x6e6e6e);
+pub const ACTIVE_TAB: Style = Style { reverse: true, ..Style::rgb(0x58a6ff).bold() };
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Span {
@@ -100,11 +152,13 @@ pub type Line = Vec<Span>;
 
 /// Tabs become four spaces here, so `width` measures what `to_ansi` draws.
 pub fn span(text: impl Into<String>, style: Style) -> Span {
-    Span { text: text.into().replace('\t', "    "), style, link: None, run_on: None }
+    let text = text.into().replace('\t', "    ");
+    let text = if GLYPH_MODE.with(|mode| mode.get().0) { to_ascii_glyphs(&text) } else { text };
+    Span { text, style, link: None, run_on: None }
 }
 
 pub fn width(text: &str) -> usize {
-    UnicodeWidthStr::width(text)
+    if GLYPH_MODE.with(|mode| mode.get().1) { UnicodeWidthStr::width_cjk(text) } else { UnicodeWidthStr::width(text) }
 }
 
 pub fn line_width(line: &Line) -> usize {
@@ -159,7 +213,7 @@ pub fn wrap(spans: &[Span], max: usize, indent: &Line) -> Vec<Line> {
             continue;
         }
         for ch in piece.text.chars() {
-            let w = ch.width().unwrap_or(0);
+            let w = char_width(ch);
             if used + w > room {
                 rows.push((run_on, std::mem::take(&mut current)));
                 run_on = Some("");
@@ -244,7 +298,7 @@ pub fn truncate(line: &Line, max: usize) -> Line {
     for s in line {
         let mut text = String::new();
         for ch in s.text.chars() {
-            let w = ch.width().unwrap_or(0);
+            let w = char_width(ch);
             if used + w + 1 > max {
                 out.push(span(text, s.style));
                 out.push(span("…", s.style));
@@ -264,7 +318,7 @@ fn split_columns(line: &Line, from: usize, to: usize) -> [Line; 3] {
     let mut column = 0;
     for s in line {
         for ch in s.text.chars() {
-            let w = ch.width().unwrap_or(0);
+            let w = char_width(ch);
             // A wide glyph that crosses `from` goes in the middle, or the part before would end past `from`.
             let part = if column + w <= from {
                 0
@@ -359,11 +413,21 @@ fn to_ansi(line: &Line, palette: Palette) -> String {
 }
 
 fn push_link(out: &mut String, style: Style, text: &str, url: &str, palette: Palette) {
-    // is_web_link rejects control characters, so the URL cannot end the sequence early.
-    if text.is_empty() || !crate::api::oauth::is_web_link(url) {
+    // is_osc8_url rejects control characters and spaces, so the URL cannot end the sequence early.
+    if text.is_empty() || !super::file_links::is_osc8_url(url) {
         return push_styled(out, style, text, palette);
     }
-    out.push_str(&format!("\x1b]8;;{url}\x1b\\"));
+    let effective = if let Some(rest) = url.strip_prefix("file://") {
+        let mode = FILE_LINK_MODE.with(|cell| cell.borrow().clone());
+        match mode {
+            FileLinkMode::Suppress => return push_styled(out, style, text, palette),
+            FileLinkMode::WithHost(host) if rest.starts_with('/') => format!("file://{host}{rest}"),
+            _ => url.to_string(),
+        }
+    } else {
+        url.to_string()
+    };
+    out.push_str(&format!("\x1b]8;;{effective}\x1b\\"));
     push_styled(out, style, text, palette);
     out.push_str("\x1b]8;;\x1b\\");
 }
@@ -395,7 +459,7 @@ pub fn link_at(line: &Line, column: usize) -> Option<String> {
     let mut col = 0;
     for s in line {
         let start = col;
-        col += s.text.width();
+        col += width(&s.text);
         if !(start..col).contains(&column) {
             continue;
         }
@@ -411,8 +475,8 @@ fn url_at(text: &str, column: usize) -> Option<&str> {
     let mut rest = text;
     let mut col = 0;
     while let Some((before, url, after)) = split_link(rest) {
-        let start = col + before.width();
-        col = start + url.width();
+        let start = col + width(before);
+        col = start + width(url);
         if (start..col).contains(&column) {
             return Some(url);
         }
@@ -570,5 +634,18 @@ mod tests {
         let line = vec![span("ąę中文abc", PLAIN)];
         assert_eq!(text(&[truncate(&line, 6)]), ["ąę中…"]);
         assert!(truncate(&line, 0).is_empty());
+    }
+
+    #[test]
+    fn ambiguous_wide_and_ascii_glyph_modes() {
+        set_glyph_mode(false, false);
+        assert_eq!(width("• ok"), 4);
+        set_glyph_mode(false, true);
+        assert_eq!(width("• ok"), 5);
+        set_glyph_mode(true, false);
+        let s = span("• ✓ ✗ ❯ └ … ─", PLAIN);
+        assert!(s.text.is_ascii(), "{}", s.text);
+        assert_eq!(s.text, "* v x > \\- ... -");
+        set_glyph_mode(false, false);
     }
 }

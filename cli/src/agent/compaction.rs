@@ -100,6 +100,18 @@ impl Agent {
     /// Summarizes everything before a recent assistant message and keeps the rest verbatim, like pi.
     /// Returns None when there is nothing old enough to summarize.
     pub fn compact(&mut self, focus: Option<&str>) -> Result<Option<String>, String> {
+        let cfg = self.hook_config();
+        if cfg.has_active("PreCompact") {
+            let payload = json!({
+                "session_id": self.session.id,
+                "trigger": if focus.is_some() { "manual" } else { "auto" },
+                "custom_instructions": focus.unwrap_or_default(),
+            });
+            let outcome = cfg.run("PreCompact", None, &payload, &self.cwd);
+            if let Some(reason) = outcome.blocked {
+                return Err(reason);
+            }
+        }
         let (summary, cut) = match self.take_precomputed(focus) {
             Some(precomputed) => precomputed,
             None => {

@@ -117,6 +117,129 @@ impl Lsp {
         };
         format!("[lsp] {command} {why}, no {} diagnostics in this session.", key.0)
     }
+
+    /// Runs an LSP code-intelligence query (`goToDefinition`, `findReferences`, `hover`, `documentSymbol`, `workspaceSymbol`, `goToImplementation`).
+    pub fn query(&mut self, input: &Value, cwd: &Path, abort: &AtomicBool) -> Result<String, String> {
+        let operation = input["operation"].as_str().ok_or("Missing `operation`.")?;
+        let raw_path = input["filePath"].as_str().ok_or("Missing `filePath`.")?;
+        let resolved = crate::tools::hashline::resolve(cwd, raw_path);
+        let file = crate::process::canonicalize(&resolved).map_err(|e| format!("Cannot read {}: {e}", resolved.display()))?;
+        let extension = file.extension().and_then(|ext| ext.to_str()).unwrap_or_default();
+        let Some((language, server)) = self.languages.iter().find(|(_, server)| !server.command.trim().is_empty() && server.extensions.iter().any(|known| known == extension)) else {
+            return Err(format!("No LSP server configured for .{extension} files."));
+        };
+        if self.off.contains(language) {
+            return Err(format!("LSP server for {language} is disabled for this session."));
+        }
+        let (language, server_cfg) = (language.clone(), server.clone());
+        let deadline = Instant::now() + TIMEOUT;
+        self.stop_idle();
+        let key = (language.clone(), root(&file, &server_cfg.roots));
+        if !self.servers.contains_key(&key) {
+            match Server::start(&server_cfg.command, &key.1, deadline, abort) {
+                Ok(started) => self.servers.insert(key.clone(), started),
+                Err(Stop::Aborted) => return Err("Aborted.".into()),
+                Err(stop) => return Err(self.turn_off(&key, &server_cfg.command, stop)),
+            };
+        }
+        let text = std::fs::read_to_string(&file).map_err(|e| format!("Cannot read {}: {e}", file.display()))?;
+        let uri = file_uri(&file);
+        let server = self.servers.get_mut(&key).expect("started above");
+        if let Err(stop) = server.sync_document(&file, &uri, &text, language_id(&language, extension)) {
+            return Err(match stop {
+                Stop::Aborted => "Aborted.".into(),
+                other => self.turn_off(&key, &server_cfg.command, other),
+            });
+        }
+        let pos = || -> Result<Value, String> {
+            let line = input["line"].as_u64().filter(|&n| n >= 1).ok_or("`line` (1-based) is required.")? - 1;
+            let character = input["character"].as_u64().filter(|&n| n >= 1).ok_or("`character` (1-based) is required.")? - 1;
+            Ok(json!({"line": line, "character": character}))
+        };
+        let (method, params) = match operation {
+            "goToDefinition" => ("textDocument/definition", json!({"textDocument": {"uri": uri}, "position": pos()?})),
+            "goToImplementation" => ("textDocument/implementation", json!({"textDocument": {"uri": uri}, "position": pos()?})),
+            "findReferences" => ("textDocument/references", json!({"textDocument": {"uri": uri}, "position": pos()?, "context": {"includeDeclaration": true}})),
+            "hover" => ("textDocument/hover", json!({"textDocument": {"uri": uri}, "position": pos()?})),
+            "documentSymbol" => ("textDocument/documentSymbol", json!({"textDocument": {"uri": uri}})),
+            "workspaceSymbol" => ("workspace/symbol", json!({"query": input["query"].as_str().unwrap_or_default()})),
+            other => return Err(format!("Unknown LSP operation \"{other}\".")),
+        };
+        let reply = match server.request(method, params, deadline, abort) {
+            Ok(reply) => reply,
+            Err(Stop::Aborted) => return Err("Aborted.".into()),
+            Err(stop) => return Err(self.turn_off(&key, &server_cfg.command, stop)),
+        };
+        if let Some(error) = reply.get("error").filter(|e| !e.is_null()) {
+            return Err(format!("LSP error: {}", error["message"].as_str().unwrap_or(&error.to_string())));
+        }
+        let result = &reply["result"];
+        let formatted = match operation {
+            "hover" => format_hover(result),
+            "documentSymbol" | "workspaceSymbol" => format_symbols(result, cwd),
+            _ => format_locations(result, cwd),
+        };
+        Ok(if formatted.is_empty() { format!("No results for {operation}.") } else { formatted })
+    }
+}
+
+fn format_locations(result: &Value, cwd: &Path) -> String {
+    let items: Vec<&Value> = match result {
+        Value::Array(list) => list.iter().collect(),
+        Value::Object(_) => vec![result],
+        _ => return String::new(),
+    };
+    let mut lines = Vec::new();
+    for item in items.into_iter().take(100) {
+        let uri = item["uri"].as_str().or_else(|| item["targetUri"].as_str()).unwrap_or_default();
+        let start = if item["range"].is_object() { &item["range"]["start"] } else { &item["targetSelectionRange"]["start"] };
+        let (Some(line), Some(col)) = (start["line"].as_u64(), start["character"].as_u64()) else { continue };
+        lines.push(format!("{}:{}:{}", display_uri(uri, cwd), line + 1, col + 1));
+    }
+    lines.join("\n")
+}
+
+fn format_hover(result: &Value) -> String {
+    let contents = &result["contents"];
+    match contents {
+        Value::String(s) => s.trim().to_string(),
+        Value::Object(map) => map.get("value").and_then(Value::as_str).unwrap_or_default().trim().to_string(),
+        Value::Array(parts) => parts.iter().filter_map(|p| p.as_str().or_else(|| p["value"].as_str())).map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n"),
+        _ => String::new(),
+    }
+}
+
+fn format_symbols(result: &Value, cwd: &Path) -> String {
+    let mut lines = Vec::new();
+    collect_symbols(result, cwd, 0, &mut lines);
+    lines.truncate(200);
+    lines.join("\n")
+}
+
+fn collect_symbols(value: &Value, cwd: &Path, depth: usize, out: &mut Vec<String>) {
+    for sym in value.as_array().into_iter().flatten() {
+        let name = sym["name"].as_str().unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        let indent = "  ".repeat(depth);
+        if let Some(uri) = sym["location"]["uri"].as_str() {
+            let line = sym["location"]["range"]["start"]["line"].as_u64().unwrap_or(0) + 1;
+            out.push(format!("{indent}{name} ({}:{line})", display_uri(uri, cwd)));
+        } else {
+            let line = sym["selectionRange"]["start"]["line"].as_u64().or_else(|| sym["range"]["start"]["line"].as_u64()).unwrap_or(0) + 1;
+            out.push(format!("{indent}{name} (line {line})"));
+        }
+        if sym["children"].is_array() {
+            collect_symbols(&sym["children"], cwd, depth + 1, out);
+        }
+    }
+}
+
+fn display_uri(uri: &str, cwd: &Path) -> String {
+    let path = uri.strip_prefix("file://").unwrap_or(uri);
+    let p = Path::new(path);
+    p.strip_prefix(cwd).unwrap_or(p).display().to_string()
 }
 
 /// The nearest directory above `file` with one of `markers` or `.git`, else the file's own directory.
@@ -230,12 +353,8 @@ impl Server {
         Ok(server)
     }
 
-    /// Sends the whole text as a new version, then returns the diagnostics for that version.
-    fn diagnostics(&mut self, file: &Path, text: &str, language_id: &str, deadline: Instant, abort: &AtomicBool) -> Result<Value, Stop> {
-        let uri = file_uri(file);
+    fn sync_document(&mut self, file: &Path, uri: &str, text: &str, language_id: &str) -> Result<u64, Stop> {
         let version = self.versions.get(file).map_or(1, |version| version + 1);
-        // Diagnostics queued for an earlier version carry no version on some servers and would pass as this one's.
-        while self.inbox.try_recv().is_ok() {}
         if version == 1 {
             self.notify("textDocument/didOpen", json!({"textDocument": {"uri": uri, "languageId": language_id, "version": version, "text": text}}))?;
         } else {
@@ -243,6 +362,15 @@ impl Server {
         }
         self.versions.insert(file.to_path_buf(), version);
         self.last_used = Instant::now();
+        Ok(version)
+    }
+
+    /// Sends the whole text as a new version, then returns the diagnostics for that version.
+    fn diagnostics(&mut self, file: &Path, text: &str, language_id: &str, deadline: Instant, abort: &AtomicBool) -> Result<Value, Stop> {
+        let uri = file_uri(file);
+        // Diagnostics queued for an earlier version carry no version on some servers and would pass as this one's.
+        while self.inbox.try_recv().is_ok() {}
+        let version = self.sync_document(file, &uri, text, language_id)?;
         if self.pull {
             let reply = self.request("textDocument/diagnostic", json!({"textDocument": {"uri": uri}}), deadline, abort)?;
             // An error reply has no items; returning Null would read as "no errors".
@@ -427,5 +555,16 @@ mod tests {
         lsp.servers.insert(("typescript".into(), "/recent".into()), server(Instant::now()));
         lsp.stop_idle();
         assert_eq!(lsp.servers.into_keys().collect::<Vec<_>>(), [("typescript".to_string(), PathBuf::from("/recent"))]);
+    }
+
+    #[test]
+    fn lsp_formatters_render_locations_hover_and_symbols() {
+        let cwd = Path::new("/repo");
+        let locs = json!([{"uri": "file:///repo/src/lib.rs", "range": {"start": {"line": 9, "character": 4}}}]);
+        assert_eq!(format_locations(&locs, cwd), "src/lib.rs:10:5");
+        let hover = json!({"contents": {"kind": "markdown", "value": "```rust\nfn main()\n```"}});
+        assert_eq!(format_hover(&hover), "```rust\nfn main()\n```");
+        let syms = json!([{"name": "Foo", "selectionRange": {"start": {"line": 2}}, "children": [{"name": "bar", "selectionRange": {"start": {"line": 5}}}]}]);
+        assert_eq!(format_symbols(&syms, cwd), "Foo (line 3)\n  bar (line 6)");
     }
 }

@@ -1,19 +1,28 @@
+import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Composer } from "./composer";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Composer, type ComposerHandle } from "./composer";
 import { DiffTab } from "./diff-tab";
 import { FilesTab, type OpenFile } from "./files-tab";
 import {
+  fileSessions,
+  chooseSessionFolder,
+  folderMissing,
   markSeen,
   openLink,
+  copyThread,
+  setupToAsk,
+  type SetupAsk,
   rewindSession,
   sessionRecords,
   showThread,
   warmSession,
   type SessionInfo,
+  type SessionRecord,
   type Tab,
 } from "./ipc";
-import { onRecords } from "./live";
+import { onRecords, recordsReady } from "./live";
 import { foldLive, openRequest, storedThread, type LiveThread } from "./thread";
 import { TerminalView } from "./terminal-view";
 import { ThreadView } from "./thread-view";
@@ -31,7 +40,13 @@ export function TabContent({ tab, session, openSession, openFile }: Props) {
   if ((tab.kind === "chat" || tab.kind === "lane") && session)
     return (
       <div data-testid={label} data-thread={session.id} className="h-full">
-        <SessionThread key={session.id} id={session.id} openSession={openSession} />
+        <SessionThread
+          key={session.id}
+          id={session.id}
+          archived={session.archived}
+          cwd={session.cwd}
+          openSession={openSession}
+        />
       </div>
     );
   if (tab.kind === "diff" && session)
@@ -61,9 +76,79 @@ export function TabContent({ tab, session, openSession, openFile }: Props) {
 }
 
 /** A stored session's thread, with the records its agent adds while it shows, over its composer. */
-function SessionThread({ id, openSession }: { id: string; openSession?: (id: string) => void }) {
-  const records = useQuery({ queryKey: ["records", id], queryFn: () => sessionRecords(id) });
+function SessionThread({
+  id,
+  archived,
+  cwd,
+  openSession,
+}: {
+  id: string;
+  archived: boolean;
+  cwd: string;
+  openSession?: (id: string) => void;
+}) {
+  const [setup, setSetup] = useState<{ ask: SetupAsk; turns: number; quote: string | null } | null>(null);
+  const [creationError, setCreationError] = useState("");
+  const fork = async (turns: number, quote: string | null) => {
+    setCreationError("");
+    const ask = await setupToAsk(cwd).catch(() => null);
+    if (ask) setSetup({ ask, turns, quote });
+    else await copyThread(id, turns, quote, false);
+  };
+  const startFork = (consent: string | null) => {
+    if (!setup) return;
+    void copyThread(id, setup.turns, setup.quote, false, consent).catch((error) => setCreationError(String(error)));
+    setSetup(null);
+  };
+  const records = useQuery({
+    queryKey: ["records", id],
+    queryFn: async () => {
+      await recordsReady();
+      return sessionRecords(id);
+    },
+  });
   const client = useQueryClient();
+  const folder = useQuery({
+    queryKey: ["folder-missing", id, cwd],
+    queryFn: () => folderMissing(id),
+    refetchInterval: 5000,
+    enabled: !archived,
+  });
+  const [choosing, setChoosing] = useState(false);
+  const [folderError, setFolderError] = useState("");
+  const chooseFolder = async () => {
+    setChoosing(true);
+    setFolderError("");
+    try {
+      await chooseSessionFolder(id, cwd);
+      await Promise.all(
+        ["sessions", "sidebar", "records", "folder-missing"].map((key) =>
+          client.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
+    } catch (error) {
+      setFolderError(String(error));
+    } finally {
+      setChoosing(false);
+    }
+  };
+  const remote = !!records.data?.remote_host;
+  useEffect(() => {
+    if (!remote) return;
+    let active = true;
+    const refresh = () => client.invalidateQueries({ queryKey: ["records", id] });
+    const listening = listen<string>("session-link", ({ payload }) => {
+      if (active && payload === id) void refresh();
+    });
+    // Refresh after subscribing so a link transition during the initial read cannot be lost.
+    void listening.then(() => {
+      if (active) void refresh();
+    });
+    return () => {
+      active = false;
+      void listening.then((stop) => stop());
+    };
+  }, [client, id, remote]);
   const stored = useMemo<LiveThread>(
     () => ({
       thread: storedThread(records.data?.records ?? [], records.data?.seen ?? null),
@@ -72,11 +157,25 @@ function SessionThread({ id, openSession }: { id: string; openSession?: (id: str
     }),
     [records.data],
   );
-  // The live state folds onto the stored records it was made from; a refetch starts it over from the new ones.
-  const [live, setLive] = useState({ from: stored, live: stored });
-  const current = live.from === stored ? live.live : stored;
-  const storedRef = useRef(stored);
-  storedRef.current = stored;
+  const [current, setCurrent] = useState(stored);
+  const applied = useRef(records.data);
+  const duringRead = useRef<SessionRecord[]>([]);
+  useLayoutEffect(() => {
+    applied.current = records.data;
+    const tail = duringRead.current;
+    duringRead.current = [];
+    setCurrent(foldLive(stored, tail));
+  }, [records.data, stored]);
+  useLayoutEffect(() => {
+    const key = ["records", id];
+    return onRecords(id, (batch) => {
+      // A disk snapshot can arrive after newer events. Keep only the batches that overlap a
+      // read or arrive between its cache update and React committing that snapshot.
+      if (client.getQueryState(key)?.fetchStatus === "fetching" || client.getQueryData(key) !== applied.current)
+        duringRead.current.push(...batch);
+      setCurrent((previous) => foldLive(previous, batch));
+    });
+  }, [id, client]);
   useEffect(() => {
     void showThread(id, true).then(() =>
       Promise.all([
@@ -84,22 +183,15 @@ function SessionThread({ id, openSession }: { id: string; openSession?: (id: str
         client.invalidateQueries({ queryKey: ["activity"] }),
       ]),
     );
-    const stop = onRecords(id, (batch) => {
-      setLive((old) => {
-        const from = storedRef.current;
-        return { from, live: foldLive(old.from === from ? old.live : from, batch) };
-      });
-    });
     return () => {
-      stop();
       void showThread(id, false);
     };
   }, [id, client]);
   // A new session's agent starts now, so its pickers show before the first prompt.
-  const empty = records.data?.records.length === 0;
+  const shouldWarm = records.data?.records.length === 0 || remote;
   useEffect(() => {
-    if (empty) void warmSession(id);
-  }, [id, empty]);
+    if (shouldWarm && !archived && folder.data === false) void warmSession(id);
+  }, [id, shouldWarm, archived, folder.data]);
   // Leaving the thread marks its last record seen, for the visit line the next time it opens.
   const last = useRef(-1);
   last.current = current.seq;
@@ -116,40 +208,116 @@ function SessionThread({ id, openSession }: { id: string; openSession?: (id: str
     if (url.startsWith("ade://session/")) openSession?.(url.slice("ade://session/".length));
     else void openLink(id, url);
   };
+  const composer = useRef<ComposerHandle>(null);
   const onRewind = async (nth: number) => {
     await rewindSession(id, nth);
     await client.invalidateQueries({ queryKey: ["records", id] });
   };
+  const host = records.data?.unreachable ? records.data.remote_host : null;
+  const readOnly = archived || !!host || folder.data === true;
   const request = current.working ? openRequest(current.thread.rows) : undefined;
+  const fresh =
+    !!records.data && !readOnly && !current.working && !records.data.waiting && current.thread.rows.length === 0;
   const said = useAnnouncement(request ? "needs_you" : current.working ? "working" : "idle");
   return (
-    <div className="flex h-full flex-col">
+    <div
+      className={fresh ? "mx-auto flex h-full w-full max-w-[760px] flex-col justify-center" : "flex h-full flex-col"}
+    >
       {/* Read by VoiceOver, NVDA and Orca as the turn's status changes, without moving focus. */}
       <p role="status" className="sr-only">
         {said}
       </p>
-      <div className="min-h-0 flex-1">
-        <ThreadView
-          rows={current.thread.rows}
-          live={current.working}
-          onLink={onLink}
-          onRewind={(nth) => void onRewind(nth)}
-        />
-      </div>
-      {records.data && (
-        <Composer
-          id={id}
-          draft={records.data.draft}
-          working={current.working}
-          enterSends={records.data.enter_sends}
-          config={current.thread.config}
-          commands={current.thread.commands}
-          agent={records.data.command}
-          onAgentSwitched={() => client.invalidateQueries({ queryKey: ["records", id] })}
-          usage={current.thread.usage}
-          cost={current.thread.cost}
-          request={request}
-        />
+      {fresh ? (
+        <h2 className="mb-4 px-4 text-center text-lg font-medium">
+          {records.data?.project_name
+            ? `What should we build in ${records.data.project_name}?`
+            : "What should we work on?"}
+        </h2>
+      ) : (
+        <div className="min-h-0 flex-1">
+          <ThreadView
+            rows={current.thread.rows}
+            live={current.working}
+            waiting={records.data?.waiting}
+            onLink={onLink}
+            onFork={readOnly ? undefined : fork}
+            onSideChat={readOnly ? undefined : (turns, text) => copyThread(id, turns, text, true)}
+            onEditPrompt={readOnly ? undefined : (text) => composer.current?.editPrompt(text)}
+            onQuote={readOnly ? undefined : (text, comment) => composer.current?.quoteReply(text, comment)}
+            onRewind={readOnly ? undefined : (nth) => void onRewind(nth)}
+          />
+        </div>
+      )}
+      {setup && (
+        <Dialog open onOpenChange={(open) => !open && setSetup(null)}>
+          <DialogPopup>
+            <DialogHeader title="Run worktree setup?" description={setup.ask.file} />
+            <DialogBody>
+              <pre className="overflow-auto whitespace-pre-wrap">{setup.ask.script}</pre>
+              <div className="mt-4 flex justify-end gap-3">
+                <button onClick={() => startFork(null)}>Skip</button>
+                <button onClick={() => startFork(setup.ask.script)}>Run</button>
+              </div>
+            </DialogBody>
+          </DialogPopup>
+        </Dialog>
+      )}
+      {creationError && <p role="alert">{creationError}</p>}
+      {archived ? (
+        <div className="mx-4 mb-4 flex items-center justify-between rounded border border-border px-4 py-2 text-sm">
+          <span>This session is archived.</span>
+          <button
+            type="button"
+            onClick={async () => {
+              await fileSessions([id], null, false);
+              await client.invalidateQueries({ queryKey: ["records", id] });
+              await Promise.all(
+                ["sessions", "sidebar", "activity"].map((key) => client.invalidateQueries({ queryKey: [key] })),
+              );
+            }}
+          >
+            Unarchive
+          </button>
+        </div>
+      ) : folder.data ? (
+        <div role="alert" className="mx-4 mb-4 rounded border border-border px-4 py-2 text-sm">
+          <p className="font-medium">Folder missing</p>
+          <p>The folder {cwd} is missing. The agent cannot start there.</p>
+          <div className="mt-2 flex gap-3">
+            <button type="button" onClick={() => void folder.refetch()}>
+              Check again
+            </button>
+            <button type="button" disabled={choosing} onClick={() => void chooseFolder()}>
+              Choose folder
+            </button>
+          </div>
+          {folderError && <p>{folderError}</p>}
+        </div>
+      ) : host ? (
+        <div className="mx-4 mb-4 flex items-center justify-between gap-2 rounded border border-border px-4 py-2 text-sm">
+          <span role="status">{host} is unreachable. The thread is read-only until the connection returns.</span>
+          <button type="button" onClick={() => void warmSession(id)}>
+            Retry connection
+          </button>
+        </div>
+      ) : null}
+      {!archived && !host && records.data && (
+        <div className={folder.data ? "hidden" : "contents"}>
+          <Composer
+            ref={composer}
+            id={id}
+            draft={records.data.draft}
+            working={current.working}
+            enterSends={records.data.enter_sends}
+            config={current.thread.config}
+            commands={current.thread.commands}
+            agent={records.data.command}
+            onAgentSwitched={() => client.invalidateQueries({ queryKey: ["records", id] })}
+            usage={current.thread.usage}
+            cost={current.thread.cost}
+            request={request}
+          />
+        </div>
       )}
     </div>
   );

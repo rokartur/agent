@@ -6,7 +6,10 @@ import { TabContent } from "./tab-content";
 
 export function PopOut({ tab }: { tab: Tab }) {
   const list = useQuery({ queryKey: ["sessions"], queryFn: sessions });
-  const session = tab.kind === "lane" ? list.data?.find((session) => session.id === tab.session) : list.data?.[0];
+  const session =
+    tab.kind === "lane"
+      ? list.data?.find((session) => session.id === tab.session)
+      : list.data?.find((session) => !session.archived);
   return (
     <main className="flex h-screen flex-col bg-background text-foreground">
       <header

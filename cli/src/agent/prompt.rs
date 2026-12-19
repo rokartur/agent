@@ -490,6 +490,7 @@ pub fn expand_template(template: &Template, args: &str) -> Result<String, String
 type Builtin = (&'static str, &'static str);
 pub const PLAN: Builtin = ("plan", include_str!("plan-prompt.md"));
 pub const CODE_REVIEW: Builtin = ("code-review", include_str!("code-review-prompt.md"));
+pub const INIT: Builtin = ("init", include_str!("init-prompt.md"));
 const EVAL_BUILDER: Builtin = ("eval-builder", include_str!("eval-builder-prompt.md"));
 const EVAL_REVIEWER: Builtin = ("eval-reviewer", include_str!("eval-reviewer-prompt.md"));
 

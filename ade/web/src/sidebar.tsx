@@ -51,12 +51,14 @@ export function Sidebar({ current, open, openInLane, openPage }: Props) {
   const [undo, setUndo] = useState<{ message: string; filed: Filed[] } | null>(null);
   const listing = useQuery({ queryKey: ["sidebar", view], queryFn: () => sidebar(view) });
   const queryClient = useQueryClient();
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["sidebar"] });
+  const refresh = async () => {
+    await Promise.all(["sidebar", "sessions"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+  };
   const dismissUndo = useCallback(() => setUndo(null), []);
   const newSession = async (cwd: string) => {
     // An empty command starts the default agent, `agent acp`, with the first prompt.
     const id = await startSession([], cwd);
-    await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: ["sessions"] })]);
+    await refresh();
     open(id);
   };
   const [setup, setSetup] = useState<{ project: string; script: string; file: string } | null>(null);

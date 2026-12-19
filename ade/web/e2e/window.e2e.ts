@@ -246,14 +246,26 @@ test("The diff tab shows every changed and untracked file of the session's repos
   writeFileSync(join(repo, "a.txt"), "one\ntwo\n");
   git("add", ".");
   git("commit", "-q", "-m", "init");
+  git("tag", "initial");
+  writeFileSync(join(repo, "committed.txt"), "a committed change\n");
+  git("add", "committed.txt");
+  git("commit", "-q", "-m", "second");
   writeFileSync(join(repo, "a.txt"), "one\nTWO\n");
   writeFileSync(join(repo, "new.txt"), "fresh\n");
   seedIndex(home, [{ id: "t", title: "T", cwd: repo, updated: 1, command: [process.env.ADE_APP!, "--fake-agent"] }]);
   const app = await launch(home);
   const diff = app.page.getByTestId("diff");
-  await expect(diff.getByText("main", { exact: true })).toBeVisible();
+  await expect(
+    diff
+      .locator("span")
+      .filter({ hasText: /^main$/ })
+      .first(),
+  ).toBeVisible();
   // The right dock is narrower than the file tree's 768px, so the files show as their headers.
   await expect(diff.locator("[data-slot=diff-review-file]")).toHaveText([/a\.txt/, /new\.txt/]);
+  await diff.getByRole("combobox", { name: "Diff base" }).selectOption("initial");
+  await expect(diff.locator("[data-slot=diff-review-file]")).toHaveText([/a\.txt/, /committed\.txt/, /new\.txt/]);
+  await diff.getByRole("combobox", { name: "Diff base" }).selectOption("");
   const changed = diff.getByText("TWO", { exact: true });
   await expect(changed).toBeVisible();
   await expect(diff.getByRole("button", { name: /^(Accept|Reject)/ })).toHaveCount(0);
@@ -263,6 +275,10 @@ test("The diff tab shows every changed and untracked file of the session's repos
   await app.page.keyboard.press("c");
   await app.page.keyboard.type("say why");
   await diff.getByRole("button", { name: "Send comment" }).click();
+  await diff.getByRole("combobox", { name: "Diff base" }).selectOption("initial");
+  await expect(diff.locator("[data-slot=diff-review-file-header]")).toHaveCount(3);
+  await expect(diff.getByRole("button", { name: "Send 1 comment" })).toHaveCount(0);
+  await diff.getByRole("combobox", { name: "Diff base" }).selectOption("");
   await diff.getByRole("button", { name: "Send 1 comment" }).click();
   await expect(diff.getByRole("button", { name: "Send 1 comment" })).toHaveCount(0);
   const prompt = readSession(home, "t")

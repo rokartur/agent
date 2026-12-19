@@ -8,9 +8,11 @@
 | `openai-codex` | ChatGPT OAuth | `api/codex.rs`, `api/oauth.rs` |
 | `openrouter` | `OPENROUTER_API_KEY` or a saved key | `api/openai_chat.rs` |
 | `github-copilot` | device flow, short-lived Copilot token | `api/copilot.rs` |
+| `xai-grok` | xAI OAuth or saved key | `api/xai.rs` |
+| `usagefleet` | Usagefleet pool device token | `api/accounts.rs`, `api/mod.rs` |
 | custom | `custom_providers` in settings: a `PRESETS` name, or `base_url` plus `api_key_env` | `api/models.rs`, `api/openai_chat.rs` |
 
-`PROVIDERS` in `api/models.rs` is the fixed list; `PRESETS` the 40 OpenAI-compatible servers a custom provider can name without a URL.
+See `PROVIDERS` and `PRESETS` in `api/models.rs` for the live built-in provider list and OpenAI-compatible custom-provider presets.
 
 ## Accounts
 

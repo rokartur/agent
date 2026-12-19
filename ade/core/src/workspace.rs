@@ -377,10 +377,9 @@ pub fn worktrees_of(root: &Path, repo: &Path) -> PathBuf {
 
 /// The start-from choices: local branches, then remote ones, then tags, most recent commit first.
 pub fn start_points(repo: &Path) -> Result<Vec<String>, String> {
-    let refs = git(repo, &["for-each-ref", "--sort=-committerdate", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"])?;
-    let names = refs.lines().filter(|name| !name.ends_with("/HEAD"));
-    let short = |name: &str| ["refs/heads/", "refs/remotes/", "refs/tags/"].iter().find_map(|prefix| name.strip_prefix(prefix)).unwrap_or(name).to_string();
-    Ok(names.map(short).collect())
+    // Git qualifies colliding short names (e.g. heads/v1 and tags/v1) so both choices resolve.
+    let refs = git(repo, &["-c", "core.warnAmbiguousRefs=true", "for-each-ref", "--sort=-committerdate", "--format=%(refname)%09%(refname:short)", "refs/heads", "refs/remotes", "refs/tags"])?;
+    Ok(refs.lines().filter_map(|line| line.split_once('\t')).filter(|(name, _)| !name.ends_with("/HEAD")).map(|(_, short)| short.to_owned()).collect())
 }
 
 /// The linked worktrees of `repo`, the main checkout left out.
@@ -512,6 +511,13 @@ pub struct Creation {
     /// The branch name after the project's prefix: the session id.
     pub name: String,
     pub start_from: String,
+}
+
+/// Plans a fork from the source worktree's own HEAD. Outside a repository with a commit, the fork shares its folder.
+pub fn fork_creation(cwd: &Path, root: &Path, id: &str) -> Option<Creation> {
+    let repo = repo_of(cwd).ok()?;
+    let head = git(cwd, &["rev-parse", "HEAD"]).ok()?;
+    Some(Creation { path: worktree_path(root, &repo, id), repo, name: id.to_owned(), start_from: head.trim().to_owned() })
 }
 
 /// `create` on its own thread; the receiver hears each step and the result, and closes when the thread ends.
@@ -1800,6 +1806,19 @@ mod tests {
         let repo = repo("tags");
         git(&repo, &["tag", "v1"]).unwrap();
         assert_eq!(start_points(&repo).unwrap(), ["main", "v1"]);
+    }
+
+    #[test]
+    fn start_points_disambiguate_a_branch_and_tag_with_the_same_name() {
+        let repo = repo("ambiguous-start");
+        let before = git(&repo, &["rev-parse", "HEAD"]).unwrap();
+        git(&repo, &["tag", "v1"]).unwrap();
+        commit_all_with(&repo, "next.txt");
+        git(&repo, &["branch", "v1"]).unwrap();
+        let refs = start_points(&repo).unwrap();
+        assert!(refs.contains(&"heads/v1".to_string()) && refs.contains(&"tags/v1".to_string()));
+        assert_eq!(merge_base(&repo, "tags/v1").unwrap(), before);
+        assert_eq!(merge_base(&repo, "heads/v1").unwrap(), git(&repo, &["rev-parse", "HEAD"]).unwrap());
     }
 
     #[test]

@@ -6,7 +6,7 @@
 |---|---|---|---|
 | interactive | none | TUI in a session server, `tui::run` | ask in any attached terminal |
 | print | `-p` | the answer on stdout | fail: `Agent.interactive` is false |
-| json | `--json` | the answer, then one JSON summary | fail |
+| json | `--json` | suppresses text streaming; prints one JSON summary (`Agent::summary`: `session_id`, `model`, `turns`, `tool_calls`, `usage`, `final_output`, or `{"error"}`) | fail |
 | headless | `--headless` | JSONL: `tool`, `session`, `usage`, `done`, `error` | fail |
 | acp | `agent acp` | JSON-RPC 2.0 lines, `acp.rs` | forwarded to the editor |
 

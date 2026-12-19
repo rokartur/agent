@@ -70,17 +70,28 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
     let size = terminal::size().map_err(|e| format!("Cannot read the terminal size: {e}"))?;
     // The key reader and the answers to the server's requests both write lines.
     let sender = Arc::new(Mutex::new(sender));
-    writeln!(sender.lock().unwrap(), "{}", wire::hello(size, place, light_background())).map_err(|e| format!("Cannot reach the session: {e}"))?;
+    writeln!(sender.lock().unwrap(), "{}", wire::hello(size, place, light_background(), measure_ambiguous_wide())).map_err(|e| format!("Cannot reach the session: {e}"))?;
     // Stops with the session, so after /env or a reconnect the next reader is the only one taking keys from the terminal.
     let stop = Arc::new(AtomicBool::new(false));
+    let paused = Arc::new(AtomicBool::new(false));
+    let key_lock = Arc::new(Mutex::new(()));
     let keys = std::thread::spawn({
-        let (stop, sender) = (stop.clone(), sender.clone());
+        let (stop, paused, key_lock, sender) = (stop.clone(), paused.clone(), key_lock.clone(), sender.clone());
         move || {
             while !stop.load(Ordering::Relaxed) {
+                if paused.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
+                let _guard = key_lock.lock().unwrap();
+                if paused.load(Ordering::Acquire) {
+                    continue;
+                }
                 if !event::poll(INPUT_POLL).unwrap_or(false) {
                     continue;
                 }
                 let Ok(burst) = read_burst() else { return };
+                drop(_guard);
                 // The system may have switched to light or dark while another window had focus.
                 let refocused = burst.contains(&event::Event::FocusGained);
                 let mut lines: String = typed_paste(burst).iter().filter_map(input_message).map(|message| format!("{message}\n")).collect();
@@ -94,12 +105,21 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
         }
     });
     let ending = show(BufReader::new(reader), &mut std::io::stdout(), |request| {
-        let answer = match request["forget"].as_str() {
-            Some(name) => crate::home().and_then(|home| forget_environment(&home, name, &place.environment)).unwrap_or_else(|error| json!({"failed": error})),
-            None => match serve_request(request) {
+        let answer = if request["suspend"] == true {
+            suspend_terminal(&paused, &key_lock)
+        } else if request["edit"].is_object() {
+            edit_in_external_editor(&paused, &key_lock, &request["edit"])
+        } else if let Some(text) = request["dump_scrollback"].as_str() {
+            dump_to_scrollback(&paused, &key_lock, text)
+        } else if let Some(uri) = request["open_file"].as_str() {
+            open_local_file(&paused, &key_lock, uri)
+        } else if let Some(name) = request["forget"].as_str() {
+            crate::home().and_then(|home| forget_environment(&home, name, &place.environment)).unwrap_or_else(|error| json!({"failed": error}))
+        } else {
+            match serve_request(request) {
                 Some(answer) => answer,
                 None => return,
-            },
+            }
         };
         // A failed write means the connection is gone; reading it then ends the session.
         let _ = writeln!(sender.lock().unwrap(), "{answer}");
@@ -107,6 +127,299 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
     stop.store(true, Ordering::Relaxed);
     let _ = keys.join();
     ending
+}
+
+/// Temporarily leaves raw mode and the alternate screen while the key reader is paused, runs `body`, and re-enters.
+fn with_terminal_suspended<T>(paused: &AtomicBool, key_lock: &Mutex<()>, body: impl FnOnce() -> T) -> T {
+    paused.store(true, Ordering::Release);
+    let _guard = key_lock.lock().unwrap();
+    super::leave(&mut std::io::stdout());
+    let result = body();
+    let _ = super::enter(&mut std::io::stdout());
+    paused.store(false, Ordering::Release);
+    result
+}
+
+#[cfg(unix)]
+fn suspend_terminal(paused: &AtomicBool, key_lock: &Mutex<()>) -> Value {
+    with_terminal_suspended(paused, key_lock, || {
+        // SAFETY: SIGTSTP suspends only this terminal client process; the session server keeps running.
+        unsafe { libc::raise(libc::SIGTSTP) };
+    });
+    json!({"redraw": true})
+}
+
+#[cfg(not(unix))]
+fn suspend_terminal(_paused: &AtomicBool, _key_lock: &Mutex<()>) -> Value {
+    json!({"redraw": true})
+}
+
+fn dump_to_scrollback(paused: &AtomicBool, key_lock: &Mutex<()>, text: &str) -> Value {
+    with_terminal_suspended(paused, key_lock, || {
+        let mut out = std::io::stdout();
+        let _ = writeln!(out, "\n{text}\n");
+        let _ = out.flush();
+    });
+    json!({"redraw": true})
+}
+
+/// Routes a clicked `file://` URI to the editor (with optional line number), desktop default app, or file manager.
+fn open_local_file(paused: &AtomicBool, key_lock: &Mutex<()>, uri: &str) -> Value {
+    use super::file_links::{FileRoute, route_file_link};
+    let route = match route_file_link(uri) {
+        Ok(route) => route,
+        Err(error) => return json!({"failed": error}),
+    };
+    let target_path = match &route {
+        FileRoute::Editor { path, .. } | FileRoute::Desktop(path) | FileRoute::Reveal(path) => path,
+    };
+    if !target_path.exists() {
+        return json!({"failed": format!("File no longer exists: {}", target_path.display())});
+    }
+    match route {
+        FileRoute::Editor { path, line } => {
+            let Some((program, mut args)) = resolve_editor_command() else {
+                return json!({"failed": "No editor found. Set VISUAL or EDITOR."});
+            };
+            if let Some(n) = line {
+                let base = Path::new(&program).file_name().and_then(|s| s.to_str()).unwrap_or(&program).to_ascii_lowercase();
+                if matches!(base.as_str(), "code" | "code.cmd" | "cursor" | "windsurf") {
+                    args.push("--goto".into());
+                    let target = format!("{}:{n}", path.display());
+                    let res = with_terminal_suspended(paused, key_lock, || run_editor_on_file(&program, &args, Path::new(&target)));
+                    return match res {
+                        Ok(_) => json!({"redraw": true}),
+                        Err(e) => json!({"failed": e}),
+                    };
+                }
+                args.push(format!("+{n}"));
+            }
+            let res = with_terminal_suspended(paused, key_lock, || run_editor_on_file(&program, &args, &path));
+            match res {
+                Ok(_) => json!({"redraw": true}),
+                Err(e) => json!({"failed": e}),
+            }
+        }
+        FileRoute::Desktop(path) => match open_desktop_path(&path, false) {
+            Ok(()) => json!({"redraw": true}),
+            Err(e) => json!({"failed": e}),
+        },
+        FileRoute::Reveal(path) => match open_desktop_path(&path, true) {
+            Ok(()) => json!({"redraw": true}),
+            Err(e) => json!({"failed": e}),
+        },
+    }
+}
+
+fn open_desktop_path(path: &Path, reveal: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let status = {
+        let mut cmd = crate::process::command("open");
+        if reveal {
+            cmd.arg("-R");
+        }
+        cmd.arg(path).status()
+    };
+    #[cfg(windows)]
+    let status =
+        { if reveal { crate::process::command("explorer").arg(format!("/select,{}", path.display())).status() } else { crate::process::command("cmd").args(["/c", "start", ""]).arg(path).status() } };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let status = {
+        let target = if reveal { path.parent().unwrap_or(path) } else { path };
+        crate::process::command("xdg-open").arg(target).status()
+    };
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("Cannot open {}: opener exited with {s}.", path.display())),
+        Err(e) => Err(format!("Cannot open {}: {e}", path.display())),
+    }
+}
+
+/// Opens either a prompt text (via a private 0600 temp `.md` file) or an existing file path in `$VISUAL`/`$EDITOR`.
+fn edit_in_external_editor(paused: &AtomicBool, key_lock: &Mutex<()>, spec: &Value) -> Value {
+    let Some((program, args)) = resolve_editor_command() else {
+        return json!({"edited": {"error": "No editor found. Set VISUAL or EDITOR (for example `code --wait` or `nano`)."}});
+    };
+    if let Some(path) = spec["path"].as_str() {
+        let target = Path::new(path);
+        let outcome = with_terminal_suspended(paused, key_lock, || run_editor_on_file(&program, &args, target));
+        return match outcome {
+            Ok(_) => json!({"edited": {"path": path}}),
+            Err(error) => json!({"edited": {"error": error}}),
+        };
+    }
+    let initial = spec["text"].as_str().unwrap_or_default();
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let temp_path = std::env::temp_dir().join(format!("agent-prompt-{}-{stamp}.md", std::process::id()));
+    let write_res = crate::process::private_file().create(true).write(true).truncate(true).open(&temp_path).and_then(|mut file| file.write_all(initial.as_bytes()));
+    if let Err(error) = write_res {
+        return json!({"edited": {"error": format!("Cannot create temporary prompt file: {error}")}});
+    }
+    let outcome = with_terminal_suspended(paused, key_lock, || run_editor_on_file(&program, &args, &temp_path));
+    let read_res = std::fs::read_to_string(&temp_path);
+    let _ = std::fs::remove_file(&temp_path);
+    if spec["readonly"] == true {
+        return match outcome {
+            Ok(_) => json!({"redraw": true}),
+            Err(error) => json!({"edited": {"error": error}}),
+        };
+    }
+    match (outcome, read_res) {
+        (Err(error), _) => json!({"edited": {"error": error}}),
+        (Ok(_), Err(error)) => json!({"edited": {"error": format!("Cannot read edited prompt: {error}")}}),
+        (Ok(elapsed), Ok(raw)) => {
+            let text = raw.replace("\r\n", "\n").replace('\r', "\n");
+            let unchanged_fast = text == initial && elapsed < Duration::from_millis(300);
+            json!({"edited": {"text": text, "unchanged_fast": unchanged_fast}})
+        }
+    }
+}
+
+fn run_editor_on_file(program: &str, args: &[String], path: &Path) -> Result<Duration, String> {
+    let started = Instant::now();
+    // The external editor needs the user's foreground terminal, unlike background child processes.
+    #[allow(clippy::disallowed_methods)]
+    let status = std::process::Command::new(program)
+        .args(args)
+        .arg(path)
+        .stdin(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::inherit())
+        .status()
+        .map_err(|error| format!("Cannot launch editor `{program}`: {error}"))?;
+    if !status.success() {
+        return Err(format!("Editor `{program}` exited with {status}."));
+    }
+    Ok(started.elapsed())
+}
+
+fn resolve_editor_command() -> Option<(String, Vec<String>)> {
+    for var in ["VISUAL", "EDITOR"] {
+        if let Ok(value) = std::env::var(var)
+            && let Some(cmd) = split_editor_command(&value)
+        {
+            return Some(cmd);
+        }
+    }
+    #[cfg(windows)]
+    {
+        Some(("notepad.exe".into(), Vec::new()))
+    }
+    #[cfg(not(windows))]
+    {
+        if command_in_path("code") {
+            return Some(("code".into(), vec!["--wait".into()]));
+        }
+        for candidate in ["nano", "vi"] {
+            if command_in_path(candidate) {
+                return Some((candidate.into(), Vec::new()));
+            }
+        }
+        Some(("vi".into(), Vec::new()))
+    }
+}
+
+#[cfg(not(windows))]
+fn command_in_path(name: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
+}
+
+/// Splits an editor command line like `code --wait` or `"C:\Program Files\App\ed.exe" --wait` into `(program, args)`.
+fn split_editor_command(raw: &str) -> Option<(String, Vec<String>)> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut quote = None;
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some(open) if ch == open => quote = None,
+            Some('\'') => current.push(ch),
+            Some('"') => {
+                if ch == '\\' && !cfg!(windows) {
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                } else {
+                    current.push(ch);
+                }
+            }
+            None if ch == '\'' || ch == '"' => quote = Some(ch),
+            None if ch.is_whitespace() => {
+                if !current.is_empty() {
+                    parts.push(std::mem::take(&mut current));
+                }
+            }
+            None if ch == '\\' && !cfg!(windows) => {
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            }
+            _ => current.push(ch),
+        }
+    }
+    if !current.is_empty() {
+        parts.push(current);
+    }
+    let mut iter = parts.into_iter();
+    let program = iter.next()?;
+    Some((program, iter.collect()))
+}
+
+/// Probes whether the terminal renders East-Asian-ambiguous `•` two columns wide by writing `\r•\x1b[6n`
+/// and reading the DSR cursor position report before the key reader starts. Never leaks bytes on timeout.
+fn measure_ambiguous_wide() -> bool {
+    let mut out = std::io::stdout();
+    if out.write_all(b"\r\xe2\x80\xa2\x1b[6n").is_err() || out.flush().is_err() {
+        return false;
+    }
+    let col = read_dsr_column(Duration::from_millis(80));
+    let _ = out.write_all(b"\r\x1b[K");
+    let _ = out.flush();
+    col.is_some_and(|c| c >= 3)
+}
+
+#[cfg(unix)]
+fn read_dsr_column(timeout: Duration) -> Option<u16> {
+    use std::os::fd::AsRawFd;
+    let fd = std::io::stdin().as_raw_fd();
+    let deadline = Instant::now() + timeout;
+    let mut buf = Vec::with_capacity(32);
+    let mut byte = [0u8; 1];
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        let ms = left.as_millis().min(i32::MAX as u128) as i32;
+        // SAFETY: `pfd` points to one valid pollfd struct.
+        let ready = unsafe { libc::poll(&mut pfd, 1, ms) };
+        if ready <= 0 {
+            break;
+        }
+        // SAFETY: `fd` is stdin and `byte` is a 1-byte buffer.
+        let n = unsafe { libc::read(fd, byte.as_mut_ptr().cast(), 1) };
+        if n <= 0 {
+            break;
+        }
+        buf.push(byte[0]);
+        if byte[0] == b'R' || buf.len() >= 32 {
+            break;
+        }
+    }
+    parse_dsr_column(&buf)
+}
+
+#[cfg(not(unix))]
+fn read_dsr_column(_timeout: Duration) -> Option<u16> {
+    // Windows console API reports cursor position directly without raw DSR escape parsing.
+    crossterm::cursor::position().ok().map(|(col, _)| col + 1)
+}
+
+/// Parses `\x1b[<row>;<col>R` and returns the 1-based column number.
+#[cfg_attr(not(any(unix, test)), allow(dead_code))]
+fn parse_dsr_column(bytes: &[u8]) -> Option<u16> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let start = text.rfind("\x1b[")?;
+    let body = text[start + 2..].strip_suffix('R')?;
+    let (_, col) = body.split_once(';')?;
+    col.parse().ok()
 }
 
 /// Whether the terminal's background is light: its answer to OSC 11, else COLORFGBG; None when neither tells.
@@ -192,7 +505,10 @@ fn serve_request(request: &Value) -> Option<Value> {
     } else if request["paste_image"] == true {
         return Some(json!({"image": wire::image(image::from_clipboard(), None)}));
     } else {
-        return None;
+        let raw = request["raw_mouse"].as_bool()?;
+        let mut out = std::io::stdout();
+        let res = if raw { crossterm::execute!(out, crossterm::event::DisableMouseCapture) } else { crossterm::execute!(out, crossterm::event::EnableMouseCapture) };
+        return res.err().map(|error| json!({"failed": format!("Cannot toggle mouse capture: {error}")}));
     };
     done.err().map(|error| json!({"failed": error}))
 }
@@ -453,6 +769,26 @@ mod tests {
         assert_eq!(answer["place"]["environment"], "laptop");
         assert_eq!(answer["place"]["saved"], json!(["laptop"]));
         assert!(answer["place"]["environments"].as_array().unwrap().contains(&json!("laptop")));
+    }
+
+    #[test]
+    fn parse_dsr_column_detects_ambiguous_wide_advance() {
+        assert_eq!(parse_dsr_column(b"\x1b[1;3R"), Some(3));
+        assert_eq!(parse_dsr_column(b"\x1b[12;2R"), Some(2));
+        assert_eq!(parse_dsr_column(b"junk\x1b[5;3R"), Some(3));
+        assert_eq!(parse_dsr_column(b""), None);
+        assert_eq!(parse_dsr_column(b"\x1b[1;2"), None);
+    }
+
+    #[test]
+    fn split_editor_command_handles_args_and_quoted_paths() {
+        assert_eq!(split_editor_command("code --wait"), Some(("code".into(), vec!["--wait".into()])));
+        assert_eq!(
+            split_editor_command("  \"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code\" --wait "),
+            Some(("/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code".into(), vec!["--wait".into()]))
+        );
+        assert_eq!(split_editor_command("nvim"), Some(("nvim".into(), Vec::new())));
+        assert_eq!(split_editor_command("   "), None);
     }
 
     #[test]

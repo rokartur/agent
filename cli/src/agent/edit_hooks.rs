@@ -22,6 +22,7 @@ pub struct Hook {
 pub fn edited_files(tool: &str, input: &Value, cwd: &Path, anchors: &Anchors) -> Vec<PathBuf> {
     let anchor_keys: &[&str] = match tool {
         "Write" | "Edit" | "ImageGenerate" if input["file_path"].is_string() => return input["file_path"].as_str().map(|path| hashline::resolve(cwd, path)).into_iter().collect(),
+        "NotebookEdit" if input["notebook_path"].is_string() => return input["notebook_path"].as_str().map(|path| hashline::resolve(cwd, path)).into_iter().collect(),
         "ReplaceLines" | "Edit" => &["remove_from", "replace_from"],
         "InsertLines" => &["anchor"],
         _ => return Vec::new(),

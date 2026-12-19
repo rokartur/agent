@@ -2,7 +2,7 @@ use super::*;
 
 /// The bottom panel that takes over the keys while it is open.
 pub(super) enum Panel {
-    Resume(ResumePanel),
+    Resume(Box<ResumePanel>),
     Memory(Box<memory::MemoryPanel>),
     /// /attach: the other sessions running on this session's computer.
     Running {
@@ -11,12 +11,18 @@ pub(super) enum Panel {
         /// `x` was pressed once on the selected session; a second `x` stops it.
         confirm: bool,
     },
-    /// The Config tab. An open search owns spaces and cursor keys.
+    /// The Config tab. Arrow keys move vertically between Tabs, Search and List.
     Settings {
         row: Setting,
         query: Option<Editor>,
-        /// Left and Right switch tabs while the tab strip has focus, and change `row`'s value while the row has it.
-        tabs_focused: bool,
+        focus: SettingsFocus,
+    },
+    SettingChoices {
+        row: Setting,
+        options: SettingOptions,
+        index: usize,
+        query: Option<Editor>,
+        focus: SettingsFocus,
     },
     SettingsInfo(settings_info::Info),
     Effort {
@@ -246,8 +252,7 @@ impl App {
             Panel::Workflows { .. } | Panel::WorkflowRun { .. } | Panel::WorkflowSave { .. } => self.workflow_key(key.code),
             Panel::PluginSettings { .. } => self.plugin_settings_key(key),
             Panel::Plugin { .. } => self.plugin_key(key.code),
-            Panel::Resume(_)
-            | Panel::SettingsInfo(_)
+            Panel::SettingsInfo(_)
             | Panel::Todos { .. }
             | Panel::Skills { .. }
             | Panel::Mcp { .. }
@@ -263,8 +268,9 @@ impl App {
             {
                 self.panel = None
             }
-            Panel::Resume(_) => self.resume_key(key.code),
+            Panel::Resume(_) => self.resume_key(key),
             Panel::Settings { .. } => self.settings_key(key),
+            Panel::SettingChoices { .. } => self.setting_choices_key(key.code),
             Panel::SettingsInfo(_) => self.info_key(key),
             Panel::Todos { .. } => self.todos_key(key.code),
             Panel::Permissions(_) => self.permissions_key(key),
@@ -375,7 +381,9 @@ impl App {
 
     fn ask_key(&mut self, key: KeyEvent) {
         let Some(Panel::Ask(ask)) = self.panel.as_mut() else { return };
-        if key.code == KeyCode::Char('v') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        if key.code == KeyCode::Char('v') && (ctrl || (cfg!(windows) && alt && !ctrl)) {
             self.ask_terminal(json!({"paste_image": true}));
         } else if ask.key(key) {
             self.panel = None;
@@ -409,7 +417,8 @@ impl App {
             Panel::Memory(memory) => memory.render(self.settings.memory_mode, &self.home, &self.cwd, width, height),
             Panel::Resume(resume) => self.resume_panel(resume, width),
             Panel::Running { index, sessions, confirm } => self.running_panel(index, sessions, confirm, width),
-            Panel::Settings { row, query, tabs_focused } => self.settings_panel(*row, query.as_ref(), *tabs_focused, width, height),
+            Panel::Settings { row, query, focus } => self.settings_panel(*row, query.as_ref(), *focus, width, height),
+            Panel::SettingChoices { row, index, options, .. } => options.render(*row, *index, width, height),
             Panel::SettingsInfo(info) => self.settings_info(info, width, height),
             Panel::Effort { level, ultracode, opened } => self.effort_panel(level, *ultracode, *opened, width),
             Panel::Models { row, query, index, effort, .. } => self.models_panel(row, query, index, *effort, width),

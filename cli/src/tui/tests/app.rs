@@ -194,7 +194,7 @@ fn edit_hooks_show_a_count_and_their_commands_and_failures_only_when_expanded() 
     app.agent_event(Event::EditHook { label: "tsc".into(), failure: Some("error TS2322".into()) });
     let rows = |app: &mut App, expanded| {
         app.expanded = expanded;
-        app.transcript_tail(80, 1000).0.iter().map(text).skip_while(|row| !row.contains("edit-hooks")).collect::<Vec<_>>()
+        app.transcript_tail(80, 1000).0.iter().map(text).skip_while(|row| !row.contains("edit-hooks:")).collect::<Vec<_>>()
     };
     assert_eq!(rows(&mut app, false), ["✗ edit-hooks: 2 ran, 1 failed (ctrl+o to expand)"]);
     assert_eq!(rows(&mut app, true), ["✗ edit-hooks: 2 ran, 1 failed", "  ✓ fmt --no-error-on-unmatched-pattern a.md", "  ✗ tsc", "    error TS2322"]);
@@ -255,7 +255,7 @@ fn fast_and_config_arguments_set_the_value_they_name() {
     }
     assert_eq!(saved(&home), before);
     app.submit("/config Speed".into(), false);
-    assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::Speed, query: None, tabs_focused: false })));
+    assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::Speed, query: None, focus: SettingsFocus::List })));
     app.panel = None;
     app.submit("/config".into(), false);
     assert!(matches!(app.panel, Some(Panel::Settings { query: None, .. })));
@@ -278,30 +278,37 @@ fn a_command_run_from_the_slash_menu_goes_to_history() {
 }
 
 #[test]
-fn code_mode_and_the_parent_show_under_the_editor() {
+fn code_mode_and_the_parent_show_in_the_top_right_corner() {
     let home = std::env::temp_dir().join(format!("agent-tui-code-mode-{}", std::process::id()));
     let mut app = test_app(&home);
-    let screen = |app: &mut App| app.frame(80, 20).0.iter().map(text).collect::<Vec<_>>();
-    assert!(text(&app.modes()).is_empty());
+    let screen = |app: &mut App| app.frame(120, 24).0.iter().map(text).collect::<Vec<_>>();
+    assert_eq!(text(&app.modes()), "permission: ask");
 
     app.submit("/code-mode".into(), false);
     assert!(app.settings.code_mode);
     app.started_by = Some("122d9a8d".into());
+    app.settings.skill_profiles.insert("rust".into(), vec![]);
+    app.settings.active_profiles = vec!["rust".into()];
     let rows = screen(&mut app);
-    let editor = rows.iter().position(|row| row.contains("Ask, /command")).unwrap();
-    assert!(rows[editor + 1].starts_with("code · parent 122d9a8d ") && rows[editor + 1].ends_with("? shortcuts"), "{rows:#?}");
+    let corner = rows[..12].join("\n");
+    assert!(corner.contains("╭") && corner.contains("╰"), "{corner}");
+    assert!(corner.contains("permission: ask") && corner.contains("code mode") && corner.contains("skill profile: rust") && corner.contains("parent 122d9a8d"), "{corner}");
+    assert!(corner.contains("ctx 0%"), "{corner}");
+
     app.started_by = None;
+    app.settings.active_profiles.clear();
     app.git.branch = Some("fix".into());
     app.git.main = Some(crate::worktree::Worktree { path: app.cwd.clone(), branch: "main".into() });
     app.git.changed = 3;
     app.git.ahead = 1;
     let rows = screen(&mut app);
-    assert!(rows[2].contains("│ fix → main  3 changed ↑1 "), "{rows:#?}");
+    let corner = rows[..12].join("\n");
+    assert!(corner.contains("fix → main") && corner.contains("3 changed ↑1"), "{corner}");
 
     app.submit("/code-mode".into(), false);
     std::fs::remove_dir_all(&home).ok();
     assert!(!app.settings.code_mode);
-    assert!(text(&app.modes()).is_empty());
+    assert_eq!(text(&app.modes()), "permission: ask");
 }
 
 #[test]
@@ -322,10 +329,14 @@ fn shift_tab_cycles_permission_modes_through_plan_for_this_session_only() {
     let alt_t_changed_thinking = app.settings.thinking != thinking;
     app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT));
     std::fs::remove_dir_all(&home).ok();
-    let row = |mode: &str| format!("⏵⏵ {mode} (shift+tab to cycle)");
     assert_eq!(
         seen,
-        [(Mode::AcceptEdits, false, row("accept edits")), (Mode::AcceptEdits, true, format!("{} · plan", row("accept edits"))), (Mode::Auto, false, row("auto")), (Mode::Ask, false, String::new()),]
+        [
+            (Mode::AcceptEdits, false, "⏵⏵ accept edits".into()),
+            (Mode::AcceptEdits, true, "⏸ plan · ⏵⏵ accept edits".into()),
+            (Mode::Auto, false, "⏵⏵ auto".into()),
+            (Mode::Ask, false, "permission: ask".into()),
+        ]
     );
     assert_eq!(saved, before, "Shift+Tab does not save the mode");
     assert!(alt_t_changed_thinking);
@@ -468,9 +479,9 @@ fn the_scheduled_pill_lists_jobs_and_x_cancels_one() {
     assert!(matches!(app.panel, Some(Panel::Tasks { tab: TaskTab::Scheduled, index: 0 })));
     let Some(Panel::Tasks { tab, index }) = app.panel else { unreachable!() };
     let rows: Vec<String> = tasks_panel(&[], &[], &[], app.crons.lock().unwrap().jobs(), &[], tab, index, 80).iter().map(text).collect();
-    assert!(rows[4].starts_with("→ ■ cr-1   in 59"), "{}", rows[4]);
+    assert!(rows[4].starts_with("  → ■ cr-1   in 59"), "{}", rows[4]);
     assert!(rows[4].ends_with("s · check CI"), "{}", rows[4]);
-    assert_eq!(rows.last().unwrap(), "↑/↓ to select · Tab to switch · x to cancel · Esc to close");
+    assert_eq!(rows.last().unwrap(), "  ↑/↓ to select · tab to switch · x to cancel · esc to close");
     app.key(KeyEvent::from(KeyCode::Char('x')));
     assert!(app.crons.lock().unwrap().jobs().is_empty());
 }
@@ -502,13 +513,20 @@ fn ctrl_c_on_context_windows_goes_back_to_its_settings_row() {
 }
 
 #[test]
-fn question_mark_on_an_empty_prompt_lists_the_shortcuts() {
+fn question_mark_on_an_empty_prompt_toggles_the_shortcuts_drawer() {
     let home = std::env::temp_dir().join(format!("agent-tui-shortcuts-{}", std::process::id()));
     let mut app = test_app(&home);
     std::fs::remove_dir_all(&home).ok();
     app.key(KeyEvent::from(KeyCode::Char('?')));
-    assert!(app.editor.is_empty() && matches!(app.entries.last().map(|entry| &entry.item), Some(Item::Lines(_))), "? on an empty prompt lists the shortcuts");
+    assert!(app.editor.is_empty() && app.show_shortcuts, "? on an empty prompt opens the inline shortcuts sheet");
+    let shown = app.frame(110, 30).0.iter().map(text).collect::<Vec<_>>().join("\n");
+    assert!(shown.contains("! for shell mode") && shown.contains("shift+tab cycle permission/plan") && shown.contains("ctrl+v paste images"), "{shown}");
+    app.key(KeyEvent::from(KeyCode::Char('?')));
+    assert!(!app.show_shortcuts, "second ? closes the inline shortcuts sheet");
+    app.key(KeyEvent::from(KeyCode::Char('?')));
+    assert!(app.show_shortcuts);
     app.key(KeyEvent::from(KeyCode::Char('a')));
+    assert!(!app.show_shortcuts, "typing closes the inline shortcuts sheet");
     app.key(KeyEvent::from(KeyCode::Char('?')));
     assert_eq!(app.editor.text(), "a?");
 }
@@ -520,7 +538,7 @@ fn settings_hide_the_editor_and_the_footer() {
     std::fs::remove_dir_all(&home).ok();
     let screen = |app: &mut App| app.frame(80, 40).0.iter().map(text).collect::<Vec<_>>().join("\n");
     assert!(screen(&mut app).contains("Ask, /command, @file"));
-    app.panel = Some(Panel::Settings { row: Setting::Model, query: None, tabs_focused: false });
+    app.panel = Some(Panel::Settings { row: Setting::Model, query: None, focus: SettingsFocus::List });
     let shown = screen(&mut app);
     assert!(shown.contains("Settings") && !shown.contains("Ask, /command, @file"), "{shown}");
     assert!(shown.ends_with("esc close"), "{shown}");
@@ -1112,7 +1130,7 @@ fn login_and_nested_editors_own_the_cursor_and_leave_the_draft_intact() {
     app.panel = Some(Panel::Headroom { row: Setting::HeadroomUrl, input: Editor::from_text("https://example.org") });
     let (rows, cursor) = app.frame(80, 24);
     let (x, y) = cursor.unwrap();
-    assert_eq!(text(&rows[y as usize]), "> https://example.org");
+    assert_eq!(text(&rows[y as usize]), "  ⌕ https://example.org");
     assert_eq!(x as usize, line_width(&rows[y as usize]));
     assert!(!app.selecting_input && app.layout.input_rows == 0);
     assert!(!rows.iter().any(|line| text(line).contains("unfinished draft") || text(line).starts_with("code")));
@@ -1170,4 +1188,190 @@ fn memory_panel_edits_selected_instructions_and_opens_the_project_memory_index()
     assert!(screen(&mut app).contains("File changed on disk"));
     assert_eq!(std::fs::read_to_string(file).unwrap(), "newer note");
     std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn ctrl_s_stashes_and_restores_draft_with_pastes_and_images_and_ctrl_g_requests_editor() {
+    let home = std::env::temp_dir().join(format!("agent-tui-stash-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let (client, sent) = server::Client::fake(1);
+    app.add_client(client);
+    app.typing_client = Some(1);
+    app.editor.insert("check ");
+    app.editor.paste("line1\nline2\nline3\nline4");
+    app.attach(Ok(json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "abc"}})));
+    assert!(app.editor.text().contains("[Pasted text #1 +4 lines]"));
+    assert!(app.editor.text().contains("[Image #1]"));
+
+    // Ctrl+G asks the attached terminal to open the expanded prompt text.
+    app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
+    let req: Value = serde_json::from_str(&sent.try_recv().unwrap()).unwrap();
+    let edit_text = req["edit"]["text"].as_str().unwrap();
+    assert!(edit_text.contains("line1\nline2\nline3\nline4") && edit_text.contains("[Image #1]"), "{edit_text}");
+
+    // Ctrl+S stashes the draft (with pastes and images) and shows the modes hint.
+    app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    assert!(app.editor.is_empty());
+    assert!(app.images.is_empty());
+    assert!(app.modes().iter().map(|s| s.text.as_str()).collect::<String>().contains("stashed draft (ctrl+s)"));
+
+    // Ctrl+S on an empty editor restores the draft with its paste and image intact.
+    app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    assert!(app.editor.text().contains("[Pasted text #1 +4 lines]"));
+    assert!(app.editor.text().contains("[Image #1]"));
+    assert_eq!(app.images.len(), 1);
+    assert_eq!(app.editor.expanded_text(), "check line1\nline2\nline3\nline4[Image #1] ");
+
+    // Stash again, send a quick prompt, and verify the draft auto-restores.
+    app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    app.editor.insert("quick question");
+    app.key(KeyCode::Enter.into());
+    assert!(app.editor.text().contains("[Pasted text #1 +4 lines]"));
+    assert_eq!(app.images.len(), 1);
+
+    // Msg::Edited replaces the editor text with the external editor's result.
+    app.handle(Msg::Edited { id: 1, text: Some("from external editor".into()), path: None, unchanged_fast: false, error: None });
+    assert_eq!(app.editor.text(), "from external editor");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn init_command_expands_builtin_prompt_and_memory_e_opens_external_editor() {
+    let home = std::env::temp_dir().join(format!("agent-tui-init-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    let (commands, sent_cmds) = mpsc::channel();
+    app.commands = commands;
+    let (client, sent_term) = server::Client::fake(1);
+    app.add_client(client);
+    app.typing_client = Some(1);
+
+    app.submit("/init focus on tests".into(), false);
+    let Ok(Command::Prompt(prompt, _)) = sent_cmds.try_recv() else { panic!("/init sent no Prompt command") };
+    assert!(prompt.contains("AGENTS.md") && prompt.contains("focus on tests"), "{prompt}");
+
+    // /memory -> Down to User instructions -> `e` asks the terminal to open the file in $EDITOR.
+    app.open_memory();
+    app.key(KeyCode::Down.into());
+    app.key(KeyCode::Char('e').into());
+    let req: Value = serde_json::from_str(&sent_term.try_recv().unwrap()).unwrap();
+    assert!(req["edit"]["path"].as_str().is_some_and(|p| p.ends_with("AGENTS.md")), "{req}");
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn transcript_select_mode_scrollback_dump_editor_and_raw_mode() {
+    let home = std::env::temp_dir().join(format!("agent-tui-nav-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    let (client, sent) = server::Client::fake(1);
+    app.add_client(client);
+    app.typing_client = Some(1);
+    app.push(Item::User("hello world".into()));
+    app.push(Item::Assistant { text: "answer paragraph".into(), thinking: String::new() });
+    let _ = app.frame(80, 24);
+
+    // Enter transcript mode with Ctrl+T, dump to scrollback with `[`, open in editor with `v`, exit with `q`.
+    app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+    assert!(app.transcript_nav.active);
+    app.key(KeyCode::Char('[').into());
+    let req: Value = serde_json::from_str(&sent.try_recv().unwrap()).unwrap();
+    let dump = req["dump_scrollback"].as_str().unwrap();
+    assert!(dump.contains("hello world") && dump.contains("answer paragraph"), "{dump}");
+
+    app.key(KeyCode::Char('v').into());
+    let req: Value = serde_json::from_str(&sent.try_recv().unwrap()).unwrap();
+    assert_eq!(req["edit"]["readonly"], true);
+    assert!(req["edit"]["text"].as_str().unwrap().contains("answer paragraph"));
+
+    app.key(KeyCode::Char('q').into());
+    assert!(!app.transcript_nav.active);
+
+    // `/raw` toggles raw mouse capture off and on.
+    app.submit("/raw".into(), false);
+    assert!(app.raw_mode);
+    let req: Value = serde_json::from_str(&sent.try_recv().unwrap()).unwrap();
+    assert_eq!(req["raw_mouse"], true);
+
+    app.submit("/raw".into(), false);
+    assert!(!app.raw_mode);
+    let req: Value = serde_json::from_str(&sent.try_recv().unwrap()).unwrap();
+    assert_eq!(req["raw_mouse"], false);
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn prompt_suggestion_renders_as_dim_ghost_and_tab_accepts_or_esc_dismisses() {
+    let home = std::env::temp_dir().join(format!("agent-tui-suggest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    app.handle(Msg::Suggestion("run the tests".into()));
+    assert_eq!(app.editor.ghost(), Some("run the tests"));
+    assert_eq!(app.editor.text(), "");
+
+    // Esc dismisses the ghost suggestion.
+    app.key(KeyCode::Esc.into());
+    assert_eq!(app.editor.ghost(), None);
+
+    // Tab accepts the ghost suggestion into the editor.
+    app.handle(Msg::Suggestion("run the tests".into()));
+    app.key(KeyCode::Tab.into());
+    assert_eq!(app.editor.text(), "run the tests");
+    assert_eq!(app.editor.ghost(), None);
+
+    // Setting prompt_suggestions = false ignores incoming suggestions.
+    app.editor.set("");
+    app.settings.prompt_suggestions = false;
+    app.handle(Msg::Suggestion("ignored".into()));
+    assert_eq!(app.editor.ghost(), None);
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn vim_mode_toggle_esc_to_normal_and_motions_and_operators() {
+    let home = std::env::temp_dir().join(format!("agent-tui-vim-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    app.submit("/vim".into(), false);
+    assert_eq!(app.settings.editor_mode, "vim");
+    assert!(app.modes().iter().map(|s| s.text.as_str()).collect::<String>().contains("-- INSERT --"));
+
+    app.editor.insert("alpha beta gamma");
+    // Esc enters NORMAL mode instead of triggering rewind hint.
+    app.key(KeyCode::Esc.into());
+    assert_eq!(app.editor.vim_mode(), editor::VimMode::Normal);
+    assert!(app.modes().iter().map(|s| s.text.as_str()).collect::<String>().contains("-- NORMAL --"));
+
+    // 0 moves to start, dw deletes "alpha", u undoes, dd deletes line.
+    app.key(KeyCode::Char('0').into());
+    app.key(KeyCode::Char('d').into());
+    app.key(KeyCode::Char('w').into());
+    assert_eq!(app.editor.text(), " beta gamma");
+    app.key(KeyCode::Char('u').into());
+    assert_eq!(app.editor.text(), "alpha beta gamma");
+    app.key(KeyCode::Char('d').into());
+    app.key(KeyCode::Char('d').into());
+    assert_eq!(app.editor.text(), "");
+    app.key(KeyCode::Char('p').into());
+    assert_eq!(app.editor.text(), "alpha beta gamma");
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn mode_indicators_render_in_top_right_corner_not_under_editor() {
+    let home = std::env::temp_dir().join(format!("agent-tui-corner-modes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    app.settings.permission_mode = Mode::AcceptEdits;
+    app.settings.code_mode = true;
+    let (lines, _) = app.frame(120, 24);
+    let top: String = lines.iter().take(10).map(text).collect::<Vec<_>>().join("\n");
+    let bottom: String = lines.iter().skip(lines.len().saturating_sub(4)).map(text).collect::<Vec<_>>().join("\n");
+    assert!(top.contains("accept edits") && top.contains("code"), "expected indicators in top-right corner:\n{top}");
+    assert!(!bottom.contains("accept edits") && !bottom.contains("code"), "expected no mode indicators under editor:\n{bottom}");
+    let _ = std::fs::remove_dir_all(&home);
 }

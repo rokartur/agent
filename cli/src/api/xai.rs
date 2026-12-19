@@ -51,7 +51,7 @@ fn tokens(data: Value, previous: &str) -> Result<Tokens, String> {
 /// The Codex Responses body without its OpenAI-only fields: xAI rejects a reasoning summary, and takes the cache key
 /// as the `x-grok-conv-id` header. Reasoning a ChatGPT turn encrypted is OpenAI's to read.
 pub fn request(anthropic: &Value, cache_key: &str) -> Value {
-    let mut body = super::codex::request(anthropic, cache_key, &[]);
+    let mut body = super::codex::request(anthropic, cache_key, &[], false);
     body["input"].as_array_mut().expect("input is an array").retain(|item| item["type"] != "reasoning");
     let id = body["model"].as_str().unwrap_or_default();
     body["model"] = json!(id.strip_prefix("xai-grok/").unwrap_or(id));

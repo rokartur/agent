@@ -74,7 +74,7 @@ impl App {
         let matches = matching_voice_models(&query.text());
         let delete = key.code == KeyCode::Char('d') && key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
-            KeyCode::Esc => return self.panel = Some(Panel::Settings { row: Setting::VoiceModel, query: None, tabs_focused: false }),
+            KeyCode::Esc => return self.panel = Some(Panel::Settings { row: Setting::VoiceModel, query: None, focus: SettingsFocus::List }),
             KeyCode::Up => return *index = index.saturating_sub(1),
             KeyCode::Down => return *index = (*index + 1).min(matches.len().saturating_sub(1)),
             KeyCode::Enter => {}
@@ -93,7 +93,7 @@ impl App {
         if !delete {
             if path.exists() {
                 self.use_voice_model(model.name);
-                self.panel = Some(Panel::Settings { row: Setting::VoiceModel, query: None, tabs_focused: false });
+                self.panel = Some(Panel::Settings { row: Setting::VoiceModel, query: None, focus: SettingsFocus::List });
             } else if downloading.is_none() {
                 self.download_voice_model(model);
             }
