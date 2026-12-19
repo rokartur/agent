@@ -52,4 +52,16 @@ A continue that fails with a code in `THREAD_LOST`, or with a 400 that names no 
 
 ## Cost
 
-`agent/usage.rs`. OpenRouter replies carry what was billed and that amount wins; other providers are priced at list prices from the catalog. The top-right corner shows the exact figure, never an estimate.
+`agent/usage.rs`. OpenRouter replies carry what was billed (`billed`) and that reported amount always wins; other providers are priced as catalog list-price estimates (`models::price`, accounting for `long_prompt` tiers and 1h cache writes at 2× input). When a model has neither a reported `billed` amount nor a catalog price, cost is omitted (`None`) rather than shown as `$0`.
+
+## Routing, cache TTL, local persistence and data destinations
+
+- **Native HTTP vs external CLI execution:** All built-in providers (`anthropic`, `openai-codex`, `openrouter`, `github-copilot`, `xai-grok`, `usagefleet`, and `custom_providers`) are called directly over HTTPS by `agent`'s own `api::Client` (no external `claude` or `codex` binary is invoked to execute turns). Selecting a different model switches the destination provider, auth account, and wire translation (`Anthropic Messages` vs `Codex`/`xAI Responses` vs `OpenAI Chat`).
+- **Data destinations per feature:**
+  - Model turns go to the selected provider endpoint, overridden by `ANTHROPIC_BASE_URL` / `OPENROUTER_BASE_URL` / `headroom` (`HEADROOM_URL` or `headroom_url`) or the `usagefleet` pool URL.
+  - Web search uses the provider's native search when supported, or local/configured SearXNG / DuckDuckGo fallback (`tools/web/`).
+  - Session journals, usage logs, snapshots, accounts, and history are persisted locally under `~/.agents/` (with `0600` permissions for `accounts.json` and `settings.json`). `agent` sends no built-in product telemetry; optional Usagefleet uploads run only when the `usagefleet` plugin/account is configured.
+- **Compaction, idle behavior and cache TTL:**
+  - `condense` advances the cleared-tool cut (`cleared_through`) only when the prompt cache is cold (`cache_ttl` elapsed since the last reply), keeping warm-cache prefixes stable (`agent/condense.rs`).
+  - Anthropic `message_threads` continue only within `THREAD_IDLE` when model, thinking, effort, system, tools, speed, and account are unchanged; compaction, rewind, or model/account switches start a fresh thread.
+  - Idle session servers with no attached terminals, active turn, or background work exit after `unload_idle_sessions_after_minutes` (default 30, `0` disables).
