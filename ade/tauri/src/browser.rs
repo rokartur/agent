@@ -324,7 +324,7 @@ pub async fn browser_action(webview: Webview, id: String, action: Action) -> Res
                 if let Some(slot) = slot {
                     *slot.lock().unwrap() = Some(token.clone());
                 }
-                child.eval(&design_script(&token))
+                child.eval(design_script(&token))
             } else {
                 if let Some(slot) = slot {
                     *slot.lock().unwrap() = None;
