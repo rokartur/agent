@@ -1,8 +1,9 @@
+import { ComposerAddMenu } from "./window-snapshot";
+import { DictationControls } from "./dictation";
 import { Button } from "@rokartur/ui/button";
 import {
   PromptInput,
   PromptInputActions,
-  PromptInputAddMenu,
   PromptInputAttachments,
   PromptInputBody,
   PromptInputContextUsage,
@@ -135,6 +136,7 @@ export function Composer({
     setText(draft);
   }
   const [sending, setSending] = useState(false);
+  const [speechError, setSpeechError] = useState<string | null>(null);
   // Listed once the prompt has an `@`, and again after a minute.
   const files = useQuery({
     queryKey: ["files", id],
@@ -169,6 +171,11 @@ export function Composer({
   return (
     <div ref={root} className="flex flex-none flex-col gap-2 px-4 pb-4">
       {request && <Request id={id} request={request} />}
+      {speechError && (
+        <p role="alert" className="text-warning text-xs">
+          Dictation stopped: {speechError}
+        </p>
+      )}
       <PromptInput
         aria-label="Composer"
         value={text}
@@ -195,7 +202,7 @@ export function Composer({
         </PromptInputBody>
         <PromptInputFooter>
           <PromptInputTools>
-            <PromptInputAddMenu />
+            <ComposerAddMenu />
             {(agents.data?.length ?? 0) > 0 && (
               <PromptInputSelect
                 label="Agent"
@@ -222,6 +229,14 @@ export function Composer({
             ))}
           </PromptInputTools>
           <PromptInputActions>
+            <DictationControls
+              onTranscript={(spoken) =>
+                setText((current) =>
+                  current && !current.endsWith(" ") ? `${current} ${spoken} ` : `${current}${spoken} `,
+                )
+              }
+              onError={setSpeechError}
+            />
             {usage && usage.size > 0 && (
               <PromptInputContextUsage used={usage.used} limit={usage.size} cost={cost ?? undefined} />
             )}

@@ -14,6 +14,7 @@ tauri-build = { version = "=3.0.0-alpha.5", features = [] }
 [dependencies]
 ade-core = { path = "../core", features = ["specta"] }
 async-channel = "2"
+tempfile = "3"
 base64 = "0.23"
 cef = "=156.6.1"
 open = "5"
@@ -27,7 +28,13 @@ tauri-plugin-notification = "=3.0.0-alpha.3"
 tauri-runtime-cef = "=3.0.0-alpha.8"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSUserDefaults"] }
+block2 = "0.6"
+cpal = "0.15"
+objc2 = "0.6"
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat"] }
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioBuffer", "AVAudioFormat", "AVAudioTypes"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSString", "NSUserDefaults"] }
+objc2-speech = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFSpeechRecognitionMetadata", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognizer", "SFTranscription"] }
 
 # The bindings test writes the TypeScript side of the IPC contract. Tauri Specta would type the commands too, but
 # collect_commands! needs tauri-apps/tauri#15326, in Tauri 3.0.0-alpha.7 and later, not adopted here yet.
