@@ -187,11 +187,18 @@ test("design mode attaches the picked element from both a local page and an HTTP
       };
 
       const pickOnTarget = async (urlPrefix: string, selector: string) => {
-        const target = async () =>
-          (await devtools.send("Target.getTargets")).targetInfos.find((t) => t.url.startsWith(urlPrefix));
-        await expect.poll(async () => !!(await target())).toBe(true);
+        let targetId = "";
+        await expect
+          .poll(async () => {
+            const info = (await devtools.send("Target.getTargets")).targetInfos.find(
+              (t) => t.type === "page" && t.url.startsWith(urlPrefix) && Boolean(t.title),
+            );
+            targetId = info?.targetId ?? "";
+            return Boolean(targetId);
+          })
+          .toBe(true);
         const { sessionId } = await devtools.send("Target.attachToTarget", {
-          targetId: (await target())!.targetId,
+          targetId,
           flatten: false,
         });
         await expect
