@@ -4,6 +4,7 @@ import type {
   ActivityEntry,
   Card_Serialize as Card,
   Changes,
+  DictationEvent,
   FileListing,
   Form,
   ForgeAction,
@@ -120,6 +121,17 @@ export async function saveAttachment(file: File) {
   // A header holds ASCII only.
   const name = file.name.replace(/[^\w.-]/g, "_");
   return invoke<string>("save_attachment", new Uint8Array(await file.arrayBuffer()), { headers: { name } });
+}
+
+export const snapshotWindows = () => invoke<[number, string][]>("snapshot_windows");
+export async function snapshotWindow(id: number) {
+  const files = await invoke<[string, string][]>("snapshot_window", { id });
+  return files.map(
+    ([name, data]) =>
+      new File([Uint8Array.fromBase64(data)], name, {
+        type: name.endsWith(".png") ? "image/png" : "text/markdown",
+      }),
+  );
 }
 
 export const cancelTurn = (id: string) => invoke("cancel_turn", { id });
@@ -336,3 +348,16 @@ export const setProject = (path: string, change: { hidden?: boolean; pinned?: bo
 
 /** The branch of `cwd` and the pull request open from it. */
 export const sessionCard = (cwd: string) => invoke<Card>("session_card", { cwd });
+
+/** Whether on-device dictation is available on this OS (cached in Rust). */
+export const dictationAvailable = () => invoke<boolean>("dictation_available");
+
+/** Starts on-device dictation and streams events until stopped or finished. */
+export const dictationStart = (onEvent: (event: DictationEvent) => void) => {
+  const channel = new Channel<DictationEvent>();
+  channel.onmessage = onEvent;
+  return invoke("dictation_start", { channel });
+};
+
+/** Stops the active dictation session and flushes any final transcript. */
+export const dictationStop = () => invoke("dictation_stop");

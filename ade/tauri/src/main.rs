@@ -1,14 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod browser;
 mod files;
 mod folder_dialog;
 mod forge;
 mod ipc;
+mod local_page;
 mod os;
 mod projects;
 mod review;
 mod settings;
 mod sidebar;
+mod speech;
 mod term;
 mod thread;
 mod window;
@@ -166,6 +169,13 @@ fn main() {
         }
     };
     let app = tauri::Builder::default()
+        .manage(local_page::LocalPages::default())
+        .manage(browser::BrowserDesign::default())
+        .register_asynchronous_uri_scheme_protocol("adefile", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let tab = ctx.webview_label().to_owned();
+            tauri::async_runtime::spawn_blocking(move || responder.respond(app.state::<local_page::LocalPages>().serve(&tab, &request)));
+        })
         .runtime(cef)
         .manage(sidebar::Missing(ade_core::sidebar::missing(&store)))
         .manage(std::sync::Mutex::new(store))
@@ -173,6 +183,7 @@ fn main() {
         .manage(Launch { started: Instant::now(), bench })
         .manage(os::Inbox::new(os::from_args(&instance.args, &instance.cwd)))
         .manage(ipc::Sessions::default())
+        .manage(speech::Speech::new())
         .manage(term::Terminals::default())
         .manage(files::Watches::default())
         .invoke_handler(tauri::generate_handler![
@@ -196,6 +207,11 @@ fn main() {
             ipc::setup_to_ask,
             ipc::start_in_worktree,
             ipc::save_attachment,
+            os::snapshot_windows,
+            os::snapshot_window,
+            speech::dictation_available,
+            speech::dictation_start,
+            speech::dictation_stop,
             ipc::agents_on_path,
             ipc::switch_agent,
             thread::open_terminal_link,
@@ -227,6 +243,11 @@ fn main() {
             settings::add_mcp_server,
             settings::remove_mcp_server,
             settings::start_triage,
+            browser::browser_servers,
+            browser::browser_recent,
+            browser::browser_open,
+            browser::browser_place,
+            browser::browser_action,
             forge::forge_list,
             forge::forge_item,
             forge::forge_act,
@@ -271,6 +292,8 @@ fn main() {
     match app {
         // macOS hands links to the running app as an open URLs event, as does CEF for a second launch with a link.
         Ok(app) => app.run(|app, event| match event {
+            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } => app.state::<local_page::LocalPages>().close_window(&label),
+            // macOS hands links to the running app as an open URLs event, as does CEF for a second launch with a link.
             tauri::RunEvent::Opened { urls } => os::deliver(app, os::from_args(&urls.iter().map(ToString::to_string).collect::<Vec<_>>(), Path::new("/"))),
             // A quit from the menu or the OS while a turn runs waits for the page's held key, as cmd-q in the page does.
             tauri::RunEvent::ExitRequested { code: None, api, .. } if !app.state::<std::sync::Mutex<ade_core::store::Store>>().lock().unwrap().running().is_empty() => {

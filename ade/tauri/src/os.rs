@@ -78,6 +78,32 @@ pub fn take_opened(inbox: tauri::State<Inbox>) -> Vec<Opened> {
     std::mem::take(&mut *inbox.0.lock().unwrap())
 }
 
+/// Windows a person can select for a composer attachment, excluding ADE itself.
+#[tauri::command]
+pub async fn snapshot_windows() -> Result<Vec<(u32, String)>, String> {
+    tauri::async_runtime::spawn_blocking(|| ade_core::snap::windows().into_iter().map(|window| (window.id, window.label())).collect()).await.map_err(|error| error.to_string())
+}
+
+/// Captures only a still-listed window. The draft's usual upload keeps the files selected for the prompt.
+#[tauri::command]
+pub async fn snapshot_window(id: u32) -> Result<Vec<(String, String)>, String> {
+    use base64::Engine as _;
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = ade_core::snap::windows().into_iter().find(|window| window.id == id).ok_or("The window has closed.")?;
+        let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let stem = format!("snapshot-{}", ade_core::store::now_ms());
+        ade_core::snap::take(&target, temp.path(), &stem)?
+            .into_iter()
+            .map(|path| {
+                let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+                Ok((path.file_name().unwrap().to_string_lossy().into_owned(), base64::engine::general_purpose::STANDARD.encode(bytes)))
+            })
+            .collect()
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 /// Posts a system notification for `session` and plays `sound`: a system sound's name or a file's path, "" for none.
 /// The page decides when, from the session's attention and the notification settings.
 #[tauri::command]

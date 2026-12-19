@@ -224,7 +224,7 @@ function GroupView({ group, workspace, change, place, popOut, startDrag }: NodeP
 
 /** Terminals and lanes close; the chat, diff, files and overview tabs only move. */
 export function closable(tab: Tab) {
-  return tab.kind === "terminal" || tab.kind === "lane";
+  return tab.kind === "terminal" || tab.kind === "lane" || tab.kind === "browser";
 }
 
 /** Whether `tab` may close: a terminal whose program runs asks first. */
@@ -306,18 +306,20 @@ function Handle({ axis, resized }: { axis: "row" | "column"; resized: (delta: nu
         event.preventDefault();
         const parent = ref.current!.parentElement!.getBoundingClientRect();
         const extent = row ? parent.width : parent.height;
-        let last = row ? event.clientX : event.clientY;
+        const start = row ? event.clientX : event.clientY;
+        event.currentTarget.setPointerCapture(event.pointerId);
         const move = (move: globalThis.PointerEvent) => {
           const at = row ? move.clientX : move.clientY;
-          resized(at - last, extent);
-          last = at;
+          resized(at - start, extent);
         };
         const up = () => {
           removeEventListener("pointermove", move);
           removeEventListener("pointerup", up);
+          removeEventListener("pointercancel", up);
         };
         addEventListener("pointermove", move);
         addEventListener("pointerup", up);
+        addEventListener("pointercancel", up);
       }}
     />
   );

@@ -1,8 +1,10 @@
+import { ComposerAddMenu } from "./window-snapshot";
+import { DictationControls } from "./dictation";
 import { Button } from "@rokartur/ui/button";
 import {
+  MenuItem,
   PromptInput,
   PromptInputActions,
-  PromptInputAddMenu,
   PromptInputAttachments,
   PromptInputBody,
   PromptInputContextUsage,
@@ -13,8 +15,11 @@ import {
   PromptInputSubmit,
   PromptInputTextarea,
   PromptInputTools,
+  usePromptInput,
   type PromptMessage,
 } from "@rokartur/ui/prompt-input";
+import { AnnotateDialog } from "./annotate-dialog";
+import { onComposerAttach } from "./composer-attachments";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import {
@@ -135,6 +140,7 @@ export function Composer({
     setText(draft);
   }
   const [sending, setSending] = useState(false);
+  const [speechError, setSpeechError] = useState<string | null>(null);
   // Listed once the prompt has an `@`, and again after a minute.
   const files = useQuery({
     queryKey: ["files", id],
@@ -169,6 +175,11 @@ export function Composer({
   return (
     <div ref={root} className="flex flex-none flex-col gap-2 px-4 pb-4">
       {request && <Request id={id} request={request} />}
+      {speechError && (
+        <p role="alert" className="text-warning text-xs">
+          Dictation stopped: {speechError}
+        </p>
+      )}
       <PromptInput
         aria-label="Composer"
         value={text}
@@ -181,6 +192,7 @@ export function Composer({
         globalDrop
       >
         <PromptInputQueue />
+        <ComposerAttachmentBridge sessionId={id} />
         <PromptInputAttachments />
         <PromptInputBody>
           <PromptInputTextarea placeholder="Ask anything. @ files, $ skills, / commands" />
@@ -195,7 +207,7 @@ export function Composer({
         </PromptInputBody>
         <PromptInputFooter>
           <PromptInputTools>
-            <PromptInputAddMenu />
+            <ComposerAddWithAnnotate />
             {(agents.data?.length ?? 0) > 0 && (
               <PromptInputSelect
                 label="Agent"
@@ -222,6 +234,14 @@ export function Composer({
             ))}
           </PromptInputTools>
           <PromptInputActions>
+            <DictationControls
+              onTranscript={(spoken) =>
+                setText((current) =>
+                  current && !current.endsWith(" ") ? `${current} ${spoken} ` : `${current}${spoken} `,
+                )
+              }
+              onError={setSpeechError}
+            />
             {usage && usage.size > 0 && (
               <PromptInputContextUsage used={usage.used} limit={usage.size} cost={cost ?? undefined} />
             )}
@@ -230,6 +250,42 @@ export function Composer({
         </PromptInputFooter>
       </PromptInput>
     </div>
+  );
+}
+
+function ComposerAttachmentBridge({ sessionId }: { sessionId: string }) {
+  const { addFiles } = usePromptInput();
+  useEffect(() => onComposerAttach(sessionId, addFiles), [sessionId, addFiles]);
+  return null;
+}
+
+function ComposerAddWithAnnotate() {
+  const { addFiles } = usePromptInput();
+  const [image, setImage] = useState<File | null>(null);
+  const pickImage = () => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/png,image/jpeg,image/webp,image/gif";
+    input.onchange = () => {
+      const picked = input.files?.[0] ?? null;
+      if (picked) setImage(picked);
+    };
+    input.click();
+  };
+  return (
+    <>
+      <ComposerAddMenu>
+        <MenuItem onSelect={pickImage}>Annotate an image</MenuItem>
+      </ComposerAddMenu>
+      <AnnotateDialog
+        file={image}
+        onClose={() => setImage(null)}
+        onDone={(annotated) => {
+          addFiles([annotated]);
+          setImage(null);
+        }}
+      />
+    </>
   );
 }
 

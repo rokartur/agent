@@ -236,9 +236,18 @@ dependencies = [
  "ade-core",
  "async-channel",
  "base64 0.23.1",
+ "block2 0.6.2",
+ "cap-std",
  "cef",
+ "cpal",
+ "mime_guess",
+ "objc2 0.6.5",
+ "objc2-av-foundation",
+ "objc2-avf-audio",
  "objc2-foundation 0.3.2",
+ "objc2-speech",
  "open",
+ "percent-encoding",
  "portable-pty",
  "serde",
  "serde_json",
@@ -250,6 +259,8 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-notification",
  "tauri-runtime-cef",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]
