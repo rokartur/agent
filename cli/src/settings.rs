@@ -640,7 +640,7 @@ fn from_json(own: &Value) -> Settings {
             if items.is_empty() { ["cwd", "git", "model", "context", "cost"].into_iter().map(String::from).collect() } else { items }
         },
         footer_cost: own["footer_cost"].as_bool().unwrap_or(true),
-        footer_account: own["footer_account"].as_bool().unwrap_or(false),
+        footer_account: own["footer_account"].as_bool().unwrap_or(true),
         glyphs: level(&own["glyphs"], &["auto", "unicode", "ascii"], "auto"),
         condense: own["condense"]["enabled"].as_bool().unwrap_or(true),
         subagent_concurrency: own["subagents"]["concurrency"].as_u64().unwrap_or(4) as usize,
@@ -690,7 +690,7 @@ fn from_json(own: &Value) -> Settings {
         environments: string_list(&own["environments"]),
         default_environment: own["default_environment"].as_str().filter(|name| !name.is_empty()).unwrap_or(crate::tailnet::LOCAL).to_string(),
         mid_turn: level(&own["mid_turn"], &MID_TURN, "steering"),
-        working_animation: level(&own["working_animation"], &WORKING_ANIMATIONS, "star"),
+        working_animation: level(&own["working_animation"], &WORKING_ANIMATIONS, "flower"),
         theme: level(&own["theme"], &THEMES, "auto"),
         syntax_theme: level(&own["syntax_theme"], &SYNTAX_THEMES, "auto"),
         group_tools: level(&own["group_tools"], &GROUP_TOOLS, "run"),

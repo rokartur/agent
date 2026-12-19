@@ -17,7 +17,7 @@ import {
   type PromptMessage,
 } from "@rokartur/ui/prompt-input";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import {
   agentsOnPath,
   answer,
@@ -34,7 +34,13 @@ import {
 } from "./ipc";
 import type { openRequest } from "./thread";
 
+export type ComposerHandle = {
+  editPrompt: (text: string) => void;
+  quoteReply: (selection: string, comment?: string) => void;
+};
+
 type Props = {
+  ref?: Ref<ComposerHandle>;
   id: string;
   /** The stored draft: the text left in the composer, or the prompt a rewind took back. */
   draft: string;
@@ -76,6 +82,7 @@ const SHORTCUTS: Record<string, string> = { model: "mod+shift+m", thought_level:
 
 /** The prompt box under a thread: Enter sends, a prompt sent while the agent works waits in the queue. */
 export function Composer({
+  ref,
   id,
   draft,
   working,
@@ -98,6 +105,31 @@ export function Composer({
     await warmSession(id);
   };
   const [text, setText] = useState(draft);
+  const root = useRef<HTMLDivElement>(null);
+  useImperativeHandle(
+    ref,
+    () => ({
+      editPrompt(text) {
+        setText(text);
+        root.current?.querySelector("textarea")?.focus();
+      },
+      quoteReply(selection, comment = "") {
+        const quote =
+          selection
+            .trim()
+            .split(/\r?\n/)
+            .map((line) => `> ${line}`)
+            .join("\n") +
+          "\n\n" +
+          comment;
+        setText((draft) =>
+          draft ? draft + (draft.endsWith("\n\n") ? "" : draft.endsWith("\n") ? "\n" : "\n\n") + quote : quote,
+        );
+        root.current?.querySelector("textarea")?.focus();
+      },
+    }),
+    [],
+  );
   const [shownDraft, setShownDraft] = useState(draft);
   if (draft !== shownDraft) {
     setShownDraft(draft);
@@ -137,7 +169,7 @@ export function Composer({
   };
 
   return (
-    <div className="flex flex-none flex-col gap-2 px-4 pb-4">
+    <div ref={root} className="flex flex-none flex-col gap-2 px-4 pb-4">
       {request && <Request id={id} request={request} />}
       {speechError && (
         <p role="alert" className="text-warning text-xs">

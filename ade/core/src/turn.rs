@@ -6,6 +6,18 @@ use serde_json::Value;
 
 use crate::event::{Event, Record, Tokens};
 
+/// Copies the visible history through `turns` user prompts for a new independent session.
+pub fn fork_events(records: &[Record], turns: usize) -> Vec<Event> {
+    let end = records.iter().enumerate().filter(|(_, record)| matches!(record.event, Event::User { .. })).nth(turns).map_or(records.len(), |(at, _)| at);
+    // Without `Started`, which names the agent session the copy must not resume, and without the source's title.
+    let copied = |record: &&Record| !matches!(record.event, Event::Started { .. } | Event::Replay | Event::Title { .. });
+    let mut events: Vec<Event> = records[..end].iter().filter(copied).map(|record| record.event.clone()).collect();
+    if Turn::of(&records[..end]).open {
+        events.push(Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None });
+    }
+    events
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Turn {
     /// The last Turn started and has not ended.
@@ -157,6 +169,26 @@ mod tests {
 
     fn tool(title: &str) -> Event {
         Event::ToolCall { id: title.into(), title: title.into(), kind: String::new(), status: String::new(), input: Value::Null, content: Vec::new(), locations: Vec::new(), parent: String::new() }
+    }
+
+    #[test]
+    fn copied_history_leaves_the_source_agent_behind_and_closes_an_open_turn() {
+        let prompt = |text: &str| Event::User { text: text.into(), attachments: Vec::new() };
+        let source = records(vec![
+            Event::Started { agent_session: "original".into(), resumed: false, version: String::new() },
+            Event::Title { title: "Source".into() },
+            Event::Replay,
+            prompt("first"),
+            Event::TurnStart,
+            end("end_turn"),
+            prompt("second"),
+            Event::TurnStart,
+        ]);
+        assert_eq!(fork_events(&source, 1), vec![prompt("first"), Event::TurnStart, end("end_turn")]);
+        let copied = fork_events(&source, 2);
+        assert!(matches!(copied.last(), Some(Event::TurnEnd { .. })));
+        assert!(!Turn::of(&records(copied)).open);
+        assert!(Turn::of(&source).open);
     }
 
     #[test]

@@ -43,6 +43,7 @@ struct State {
     replaying: bool,
     /// The window let go; the reader stops instead of reconnecting.
     closed: bool,
+    reader_finished: bool,
 }
 
 /// Starts `agent serve` in `cwd`, or finds the one that runs the agent session `resume`, and attaches to it.
@@ -165,6 +166,11 @@ impl Attach {
         self.state.lock().unwrap().closed = true;
         self.writer.lock().unwrap().shutdown();
         std::thread::spawn(|| {})
+    }
+
+    /// The reader has exhausted its reconnect attempts and a fresh attachment is needed.
+    pub fn reader_finished(&self) -> bool {
+        self.state.lock().unwrap().reader_finished
     }
 
     /// The pid of the server this window is attached to.
@@ -342,7 +348,11 @@ fn read(link: &Link, mut reader: Reader, writer: &Mutex<Connection>, state: &Mut
             None => break,
         }
     }
-    let prompt = state.lock().unwrap().prompt.take();
+    let prompt = {
+        let mut state = state.lock().unwrap();
+        state.reader_finished = true;
+        state.prompt.take()
+    };
     if let Some(prompt) = prompt {
         let _ = prompt.send_blocking(Err("The session server stopped.".into()));
     }

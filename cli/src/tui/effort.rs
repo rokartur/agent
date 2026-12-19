@@ -153,9 +153,9 @@ impl App {
             context.push_str(&format!(" · {default} (default)"));
         }
 
-        let title = vec![span(" Effort", BRIGHT.bold())];
-        let context = vec![span(format!("{context} "), DIM)];
-        let mut lines = vec![vec![], vec![span("─".repeat(columns), BRIGHT)]];
+        let title = vec![span("  Effort", BRIGHT.bold())];
+        let context = vec![span(format!("{context}  "), DIM)];
+        let mut lines = vec![vec![span("─".repeat(columns), PROMPT_BORDER)]];
         if line_width(&title) + line_width(&context) < columns {
             lines.extend([view::spread(title, context, columns), vec![]]);
         } else {
@@ -231,11 +231,11 @@ impl App {
             "←/→ to adjust · s to use this session only · enter to save · esc to cancel"
         };
         if width(hints) <= inner {
-            lines.push(vec![span(format!(" {hints}"), MUTED)]);
+            lines.push(vec![span(format!("  {hints}"), MUTED.italic())]);
         } else {
             let action = if selected == "max" || !self.settings.default_thinking.is_empty() { "enter session only" } else { "s session · enter save" };
-            lines.push(center(vec![span("←/→ adjust · esc cancel", MUTED)]));
-            lines.push(center(vec![span(action, MUTED)]));
+            lines.push(center(vec![span("←/→ adjust · esc cancel", MUTED.italic())]));
+            lines.push(center(vec![span(action, MUTED.italic())]));
         }
         if !color {
             for part in lines.iter_mut().flatten() {

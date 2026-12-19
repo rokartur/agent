@@ -16,7 +16,7 @@ use ade_core::workspace::{self, Creation, Progress, Script};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State, Window};
+use tauri::{AppHandle, Emitter, Manager, State, Window};
 
 /// One frame at 120 Hz: a burst of records reaches the page at most this often (mechanic 1 in `plans/ade.md`).
 const FRAME: Duration = Duration::from_millis(8);
@@ -93,6 +93,43 @@ pub fn start_session(store: State<Mutex<Store>>, command: Vec<String>, cwd: Stri
     let id = new_id();
     store.lock().unwrap().save_session(SessionMeta { id: id.clone(), cwd, command, updated: store::now_ms(), ..SessionMeta::default() })?;
     Ok(id)
+}
+
+/// A remote session's path is on its host; a worktree being prepared may not exist yet.
+#[tauri::command]
+pub async fn folder_missing(app: AppHandle, id: String) -> Result<bool, String> {
+    let store = app.state::<Mutex<Store>>().inner().lock().unwrap();
+    let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+    let sessions = app.state::<Sessions>();
+    let starting = sessions.live.lock().unwrap().get(&id).is_some_and(|live| live.starting.lock().unwrap().is_some());
+    let remote = agents::attaches(&meta.command) && agents::attach::host(&meta.command).is_some();
+    Ok(!(starting || remote || Path::new(&meta.cwd).is_dir()))
+}
+
+/// Relocates only the session whose missing directory prompted the dialog. Cancelling leaves the store untouched.
+#[tauri::command]
+pub async fn choose_session_folder(app: AppHandle, window: tauri::WebviewWindow, id: String, cwd: String) -> Result<(), String> {
+    let Some(folder) = crate::folder_dialog::pick(&window).await? else { return Ok(()) };
+    if !Path::new(&folder).is_dir() {
+        return Err("The selected directory is unavailable".into());
+    }
+    let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
+    let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+    if meta.cwd != cwd || Path::new(&meta.cwd).is_dir() {
+        return Err("The session folder has already changed or returned".into());
+    }
+    let live = live(&app, &store, &id)?;
+    if store.running().contains(&id) || live.starting.lock().unwrap().is_some() {
+        return Err("The session is busy".into());
+    }
+    meta.cwd = folder.clone();
+    store.save_session(meta)?;
+    *live.refused.lock().unwrap() = None;
+    if let Some(agent) = live.agent.lock().unwrap().take() {
+        agent.close();
+    }
+    let _ = live.events.send_blocking(Event::Notice { text: format!("Moved to {folder}") });
+    Ok(())
 }
 
 /// Keeps a file pasted or dropped into the composer in the store's blobs, under the name in the `name` header, and
@@ -174,12 +211,17 @@ pub fn start_in_worktree(app: AppHandle, project: String, consent: Option<String
     let path = workspace::worktree_path(&store.root, &repo, &id);
     let meta = SessionMeta { id: id.clone(), cwd: path.to_string_lossy().into_owned(), project: project.clone(), updated: store::now_ms(), ..SessionMeta::default() };
     store.save_session(meta)?;
-    let live = live(&app, &store, &id)?;
+    let creation = Creation { repo, path, name: id.clone(), start_from: start_from.trim().to_string() };
+    prepare_worktree(&app, &store, &project, creation, consent)?;
+    Ok(id)
+}
+
+pub(crate) fn prepare_worktree(app: &AppHandle, store: &Store, project: &str, creation: Creation, consent: Option<String>) -> Result<(), String> {
+    let live = live(app, store, &creation.name)?;
     // The agent waits on this gate, as on another caller's start, until the worktree is made.
     let (done, gate) = async_channel::bounded::<()>(1);
     *live.starting.lock().unwrap() = Some(gate);
-    let creation = Creation { repo, path, name: id.clone(), start_from: start_from.trim().to_string() };
-    let steps = workspace::create_in_background(creation, store.root.clone(), store.layers(&project), consent);
+    let steps = workspace::create_in_background(creation, store.root.clone(), store.layers(project), consent);
     std::thread::spawn(move || {
         while let Ok(progress) = steps.recv_blocking() {
             let event = match progress {
@@ -198,7 +240,7 @@ pub fn start_in_worktree(app: AppHandle, project: String, consent: Option<String
         *live.starting.lock().unwrap() = None;
         drop(done);
     });
-    Ok(id)
+    Ok(())
 }
 
 /// Sends a text prompt to session `id`, starting or resuming its agent, and resolves with the stop reason when the turn
@@ -208,6 +250,12 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: 
     let (meta, launch, live, history) = {
         let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
         let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+        if store.unreachable().contains(&id) {
+            return Err("The session host is unreachable".into());
+        }
+        if meta.archived {
+            return Err("This session is archived".into());
+        }
         if store.running().contains(&id) {
             return Err("A turn is running".into());
         }
@@ -221,8 +269,8 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: 
         } else {
             String::new()
         };
-        if meta.handoff || meta.archived {
-            (meta.handoff, meta.archived) = (false, false);
+        if meta.handoff {
+            meta.handoff = false;
             store.save_session(meta.clone())?;
         }
         (SessionMeta { command, ..meta }, launch, live, history)
@@ -384,8 +432,13 @@ async fn agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result<Arc<A
             if let Some(reason) = live.refused.lock().unwrap().clone() {
                 return Err(reason);
             }
-            if let Some(agent) = live.agent.lock().unwrap().clone() {
-                return Ok(agent);
+            let mut cached = live.agent.lock().unwrap();
+            if let Some(agent) = cached.as_ref() {
+                if !matches!(agent.as_ref(), Agent::Attach(attach) if attach.reader_finished()) {
+                    return Ok(agent.clone());
+                }
+                agent.close();
+                cached.take();
             }
             let other = starting.clone();
             if other.is_none() {
@@ -409,6 +462,7 @@ async fn start_agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result
     let mut started = agents::start(&meta.command, launch, &meta.cwd, &meta.agent_session, live.events.clone()).await;
     if let Err(error) = &started
         && !meta.agent_session.is_empty()
+        && agents::attach::host(&meta.command).is_none()
     {
         let _ = live.events.send(Event::Notice { text: format!("Could not resume the agent's session ({error}); started a new one without its history.") }).await;
         started = agents::start(&meta.command, launch, &meta.cwd, "", live.events.clone()).await;
@@ -422,7 +476,14 @@ fn record_events(app: &AppHandle, id: &str, log: &Log, mut next: u64, turn: &Mut
     while let Ok(first) = received.recv_blocking() {
         let mut events = vec![first];
         events.extend(std::iter::from_fn(|| received.try_recv().ok()));
-        // shortcut: a remote session's link state is dropped, not shown; it comes with remote threads.
+        // Connection state is transient. A reopened thread reads it from the store, independently of its history.
+        if let Some(up) = events.iter().rev().find_map(|event| match event {
+            Event::Link { up } => Some(*up),
+            _ => None,
+        }) {
+            app.state::<Mutex<Store>>().lock().unwrap().set_unreachable(id, !up);
+            let _ = app.emit("session-link", id);
+        }
         events.retain(|event| !matches!(event, Event::Link { .. }));
         let records: Vec<Record> = events
             .into_iter()

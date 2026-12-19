@@ -1,5 +1,14 @@
 use super::*;
 
+/// Which vertical zone of `/config` currently holds keyboard focus.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub(super) enum SettingsFocus {
+    Tabs,
+    Search,
+    #[default]
+    List,
+}
+
 /// One row of the settings panel.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Setting {
@@ -114,7 +123,7 @@ impl Setting {
     }
 }
 
-const SETTINGS_TABS: [&str; 5] = ["Status", "Config", "Usage", "Stats", "Profiles"];
+const SETTINGS_TABS: [&str; 5] = ["Status", "Config", "Usage", "Stats", "Skill Profiles"];
 pub(super) const CONFIG_TAB: usize = 1;
 pub(super) const USAGE_TAB: usize = 2;
 const PROFILES_TAB: usize = 4;
@@ -122,6 +131,13 @@ pub(super) const CONFIG_ROWS: &[Setting] = {
     use Setting::*;
     &[
         AutoCompact,
+        Model,
+        Thinking,
+        PermissionMode,
+        Theme,
+        OutputStyle,
+        Notifications,
+        SyntaxTheme,
         ContextWindow,
         PrecomputeCompaction,
         CompactionReserve,
@@ -129,10 +145,7 @@ pub(super) const CONFIG_ROWS: &[Setting] = {
         Condense,
         CacheTtl,
         MessageThreads,
-        Model,
-        Thinking,
         Speed,
-        PermissionMode,
         SubagentEffort,
         SubagentModel,
         MaxSubagents,
@@ -143,7 +156,6 @@ pub(super) const CONFIG_ROWS: &[Setting] = {
         WhenAllOverLimit,
         FallbackModel,
         ProviderOrder,
-        OutputStyle,
         Ponytail,
         Caveman,
         Rtk,
@@ -159,7 +171,6 @@ pub(super) const CONFIG_ROWS: &[Setting] = {
         GroupTools,
         FooterCost,
         FooterAccount,
-        Notifications,
         ProgressBar,
         ScrollLines,
         MenuRows,
@@ -168,8 +179,6 @@ pub(super) const CONFIG_ROWS: &[Setting] = {
         PruneSessions,
         MidTurn,
         WorkingAnimation,
-        Theme,
-        SyntaxTheme,
         VoiceModel,
         VoiceLanguage,
     ]
@@ -184,6 +193,32 @@ pub(super) const SWITCH_AT_PERCENT: [u64; 6] = [70, 80, 90, 95, 100, 0];
 pub(super) const MAX_SUBAGENTS: [Option<usize>; 5] = [None, Some(8), Some(16), Some(32), Some(64)];
 pub(super) const MAX_SESSIONS: [Option<usize>; 5] = [None, Some(2), Some(4), Some(8), Some(16)];
 
+type ApplySettingChoice = Box<dyn FnOnce(&mut App, usize)>;
+
+/// The displayed options and their typed values stay together until the picker closes.
+pub(super) struct SettingOptions {
+    rows: Vec<list::Row>,
+    current: Option<usize>,
+    apply: ApplySettingChoice,
+}
+
+impl SettingOptions {
+    fn new<T: Copy + 'static, V: PartialEq<T>, L: ToString>(values: Vec<T>, current: &V, label: impl Fn(T) -> L, save: impl FnOnce(&mut App, T) + 'static) -> Self {
+        let current = values.iter().position(|v| current == v);
+        let rows = values.iter().enumerate().map(|(i, &v)| list::Row { left: label(v).to_string(), right: if Some(i) == current { vec![span("✓", OK)] } else { vec![] } }).collect();
+        Self { rows, current, apply: Box::new(move |app, index| save(app, values[index])) }
+    }
+
+    fn field<T: Copy + 'static, V: From<T> + PartialEq<T> + 'static, L: ToString>(settings: &mut Settings, values: &[T], label: impl Fn(T) -> L, field: fn(&mut Settings) -> &mut V) -> Self {
+        Self::new(values.to_vec(), field(settings), label, move |app, value| app.update_settings(|s| *field(s) = value.into()))
+    }
+
+    pub(super) fn render(&self, row: Setting, index: usize, width: usize, height: usize) -> Vec<Line> {
+        list::List { title: row.name().into(), tabs: &[], tab: 0, search: None, rows: &self.rows, selected: index, empty: "", hint: "↑↓ navigate     enter select     esc back" }
+            .render(width, PANEL_ROWS.min(height.saturating_sub(8)).max(1))
+    }
+}
+
 impl App {
     pub(super) fn open_settings_tab(&mut self, tab: usize) {
         if matches!(tab, USAGE_TAB | 3)
@@ -197,7 +232,7 @@ impl App {
             return;
         }
         self.panel = Some(match tab {
-            CONFIG_TAB => Panel::Settings { row: CONFIG_ROWS[0], query: None, tabs_focused: true },
+            CONFIG_TAB => Panel::Settings { row: CONFIG_ROWS[0], query: None, focus: SettingsFocus::List },
             PROFILES_TAB => Panel::Profiles { index: 0, naming: None, confirm: false },
             _ => Panel::SettingsInfo(settings_info::Info { tab, ..Default::default() }),
         });
@@ -221,80 +256,119 @@ impl App {
     }
 
     pub(super) fn settings_key(&mut self, key: KeyEvent) {
-        let Some(Panel::Settings { row, query, tabs_focused }) = self.panel.as_mut() else { return };
-        if *tabs_focused {
-            match key.code {
-                KeyCode::Esc => self.panel = None,
-                KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab => self.settings_tab_key(CONFIG_TAB, key.code),
-                KeyCode::Up => {}
-                KeyCode::Down | KeyCode::Enter | KeyCode::Char(' ') => *tabs_focused = false,
-                // Typing searches and Home, End, Page Down move, from the tab strip too.
-                _ => {
-                    *tabs_focused = false;
-                    self.settings_key(key);
-                }
-            }
-            return;
-        }
+        let Some(Panel::Settings { row, query, focus }) = self.panel.as_mut() else { return };
         let rows = matching_settings(&query.as_ref().map_or_else(String::new, Editor::text));
         let index = rows.iter().position(|v| v == row);
-        match key.code {
-            KeyCode::Esc if query.is_some() => *query = None,
-            KeyCode::Esc => self.panel = None,
-            KeyCode::Up if query.is_none() && index.is_none_or(|i| i == 0) => *tabs_focused = true,
-            KeyCode::Left | KeyCode::Right if query.is_none() => {
-                let row = *row;
-                let opens_panel = matches!(
-                    row,
-                    Setting::Model
-                        | Setting::FallbackModel
-                        | Setting::ReviewerModel
-                        | Setting::SubagentModel
-                        | Setting::SmallModel
-                        | Setting::ContextWindow
-                        | Setting::VoiceModel
-                        | Setting::HeadroomUrl
-                        | Setting::HeadroomToken
-                );
-                if !opens_panel || key.code == KeyCode::Right {
-                    self.change_setting(row, key.code == KeyCode::Right);
+        match *focus {
+            SettingsFocus::Tabs => match key.code {
+                KeyCode::Esc => self.panel = None,
+                KeyCode::Down => *focus = SettingsFocus::Search,
+                KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab => self.settings_tab_key(CONFIG_TAB, key.code),
+                KeyCode::Char('/') => {
+                    *focus = SettingsFocus::Search;
+                    query.get_or_insert_with(Editor::new);
                 }
-            }
-            KeyCode::Tab | KeyCode::BackTab => self.settings_tab_key(CONFIG_TAB, key.code),
-            KeyCode::Char('/') if query.is_none() => *query = Some(Editor::new()),
-            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown if !rows.is_empty() => {
-                let step = if matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) { self.size.1.saturating_sub(11).max(1) } else { 1 };
-                let i = index.unwrap_or(0);
-                *row = rows[if matches!(key.code, KeyCode::Up | KeyCode::PageUp) { i.saturating_sub(step) } else { (i + step).min(rows.len() - 1) }];
-            }
-            KeyCode::Home if query.is_none() => *row = CONFIG_ROWS[0],
-            KeyCode::End if query.is_none() => *row = *CONFIG_ROWS.last().unwrap(),
-            KeyCode::Enter if *row == Setting::ProviderOrder && index.is_some() => self.panel = Some(Panel::ProviderOrder { tab: 0, index: 0 }),
-            KeyCode::Enter | KeyCode::Char(' ') if index.is_some() && (query.is_none() || key.code == KeyCode::Enter) => {
-                let row = *row;
-                self.change_setting(row, true);
-            }
-            _ => {
-                if query.is_none() && !matches!(key.code, KeyCode::Char(_)) {
-                    return;
+                KeyCode::Char(_) => {
+                    *focus = SettingsFocus::Search;
+                    let input = query.get_or_insert_with(Editor::new);
+                    if input.edit_key(key)
+                        && let Some(&first) = matching_settings(&input.text()).first()
+                    {
+                        *row = first;
+                    }
                 }
-                let input = query.get_or_insert_with(Editor::new);
-                if input.edit_key(key)
-                    && let Some(&first) = matching_settings(&input.text()).first()
-                {
-                    *row = first;
+                _ => {}
+            },
+            SettingsFocus::Search => match key.code {
+                KeyCode::Esc if query.as_ref().is_some_and(|q| !q.is_empty()) => {
+                    *query = None;
+                    *focus = SettingsFocus::List;
                 }
-            }
+                KeyCode::Esc => self.panel = None,
+                KeyCode::Up => *focus = SettingsFocus::Tabs,
+                KeyCode::Down if !rows.is_empty() => {
+                    if query.as_ref().is_some_and(Editor::is_empty) {
+                        *query = None;
+                    }
+                    *focus = SettingsFocus::List;
+                    if index.is_none() {
+                        *row = rows[0];
+                    }
+                }
+                KeyCode::Tab | KeyCode::BackTab => self.settings_tab_key(CONFIG_TAB, key.code),
+                KeyCode::Enter if *row == Setting::ProviderOrder && index.is_some() => self.panel = Some(Panel::ProviderOrder { tab: 0, index: 0 }),
+                KeyCode::Enter if index.is_some() => {
+                    let row = *row;
+                    if let Some(options) = self.setting_options(row) {
+                        let Some(Panel::Settings { query, focus, .. }) = self.panel.take() else { unreachable!() };
+                        self.panel = Some(Panel::SettingChoices { row, index: options.current.unwrap_or(0), options, query, focus });
+                    } else {
+                        self.change_setting(row, true);
+                    }
+                }
+                _ => {
+                    let input = query.get_or_insert_with(Editor::new);
+                    if input.edit_key(key)
+                        && let Some(&first) = matching_settings(&input.text()).first()
+                    {
+                        *row = first;
+                    }
+                }
+            },
+            SettingsFocus::List => match key.code {
+                KeyCode::Esc if query.is_some() => *query = None,
+                KeyCode::Esc => self.panel = None,
+                KeyCode::Up if index.unwrap_or(0) == 0 => *focus = SettingsFocus::Search,
+                KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown if !rows.is_empty() => {
+                    let step = if matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) { self.size.1.saturating_sub(11).max(1) } else { 1 };
+                    let i = index.unwrap_or(0);
+                    *row = rows[if matches!(key.code, KeyCode::Up | KeyCode::PageUp) { i.saturating_sub(step) } else { (i + step).min(rows.len() - 1) }];
+                }
+                KeyCode::Home if !rows.is_empty() => *row = rows[0],
+                KeyCode::End if !rows.is_empty() => *row = *rows.last().unwrap(),
+                KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab => self.settings_tab_key(CONFIG_TAB, key.code),
+                KeyCode::Char('/') => {
+                    *focus = SettingsFocus::Search;
+                    query.get_or_insert_with(Editor::new);
+                }
+                KeyCode::Enter if *row == Setting::ProviderOrder && index.is_some() => self.panel = Some(Panel::ProviderOrder { tab: 0, index: 0 }),
+                KeyCode::Enter | KeyCode::Char(' ') if index.is_some() => {
+                    let row = *row;
+                    if key.code == KeyCode::Enter
+                        && let Some(options) = self.setting_options(row)
+                    {
+                        let Some(Panel::Settings { query, focus, .. }) = self.panel.take() else { unreachable!() };
+                        self.panel = Some(Panel::SettingChoices { row, index: options.current.unwrap_or(0), options, query, focus });
+                    } else {
+                        self.change_setting(row, true);
+                    }
+                }
+                KeyCode::Char(_) => {
+                    *focus = SettingsFocus::Search;
+                    let input = query.get_or_insert_with(Editor::new);
+                    if input.edit_key(key)
+                        && let Some(&first) = matching_settings(&input.text()).first()
+                    {
+                        *row = first;
+                    }
+                }
+                _ => {}
+            },
         }
     }
 
-    pub(super) fn settings_panel(&self, row: Setting, query: Option<&Editor>, tabs_focused: bool, width: usize, height: usize) -> Vec<Line> {
+    pub(super) fn settings_panel(&self, row: Setting, query: Option<&Editor>, focus: SettingsFocus, width: usize, height: usize) -> Vec<Line> {
         let rows = matching_settings(&query.map_or_else(String::new, Editor::text));
         let selected = rows.iter().position(|r| *r == row).unwrap_or(0);
         let mut lines = settings_header(CONFIG_TAB, width);
-        let accent = Style::rgb(0x9caaff).bold();
-        let search = match query {
-            Some(input) => {
+        if focus != SettingsFocus::Tabs {
+            for piece in lines.iter_mut().flatten().filter(|s| s.style.reverse) {
+                piece.style.fg = BRIGHT.fg;
+            }
+        }
+        let accent = PERMISSION.bold();
+        let search = match (focus == SettingsFocus::Search, query) {
+            (true, Some(input)) if !input.is_empty() => {
                 let field = input.field(None);
                 let before = input.before_cursor();
                 let mut start = before.len();
@@ -306,17 +380,44 @@ impl App {
                 }
                 vec![span("  ⌕ ", accent), span(&field[start..], BRIGHT)]
             }
-            None => vec![span("  ⌕ Search settings…", MUTED)],
+            (true, _) => vec![span("  ⌕ ", accent), span(format!("{}{}", render::CURSOR, "Search settings…"), MUTED)],
+            (false, Some(input)) if !input.is_empty() => vec![span("  ⌕ ", MUTED), span(input.text(), MUTED)],
+            (false, _) => vec![span("  ⌕ Search settings…", MUTED)],
         };
         lines.extend([truncate(&search, width), vec![]]);
-        let wide = width >= 72;
-        let hint = match (query.is_some(), tabs_focused) {
-            (true, _) if wide => "  ↑↓ navigate · tab tabs · enter change · esc back",
-            (true, _) => "  enter change · esc back",
-            (false, true) if wide => "  ←→ tabs · ↓ settings · type to search · esc close",
-            (false, true) => "  ←→ tabs · ↓ rows · esc close",
-            (false, false) if wide => "  ↑↓ navigate · ←→ change · tab tabs · / search · esc close",
-            (false, false) => "  ←→ change · tab tabs · esc close",
+        let has_query = query.is_some_and(|q| !q.is_empty());
+        let hint = match focus {
+            SettingsFocus::Tabs => {
+                if width >= 54 {
+                    "  ←→ tabs · ↓ search · esc close".into()
+                } else {
+                    "  ←→ tabs · ↓ · esc close".into()
+                }
+            }
+            SettingsFocus::Search => {
+                let esc = if has_query { "esc back" } else { "esc close" };
+                if width >= 72 {
+                    format!("  ↑ tabs · ↓ settings · enter change · {esc}")
+                } else if width >= 38 {
+                    format!("  enter change · {esc}")
+                } else {
+                    format!("enter change · {esc}")
+                }
+            }
+            SettingsFocus::List => {
+                let action = if has_query { "enter change · esc back" } else { "enter edit · / search · esc close" };
+                if width >= 72 {
+                    format!("  ↑↓ navigate · ←→ tabs · {action}")
+                } else if width >= 40 && !has_query {
+                    "  ↑↓ rows · ←→ tabs · enter · esc close".into()
+                } else if width >= 38 {
+                    format!("  {action}")
+                } else if has_query {
+                    "enter change · esc back".into()
+                } else {
+                    "/ search · esc close".into()
+                }
+            }
         };
         let capacity = height.saturating_sub(lines.len() + 5).max(1);
         let first = selected.saturating_sub(capacity / 2).min(rows.len().saturating_sub(capacity));
@@ -328,10 +429,12 @@ impl App {
             lines.push(vec![span("    No matching settings.", MUTED)]);
         }
         let split = (width / 2).min(54);
+        let list_active = focus == SettingsFocus::List || (focus == SettingsFocus::Search && has_query);
         for &setting in &rows[first..end] {
-            let active = setting == row && !tabs_focused;
-            let mut line = vec![if active { span("  → ", OK) } else { span("    ", PLAIN) }];
-            line.extend(truncate(&vec![span(setting.name(), if active { BRIGHT.bold() } else { PLAIN })], split.saturating_sub(5)));
+            let active = setting == row;
+            let mut line = vec![if active { span("  → ", if list_active { OK } else { MUTED }) } else { span("    ", PLAIN) }];
+            let label_style = if active && list_active { BRIGHT.bold() } else { PLAIN };
+            line.extend(truncate(&vec![span(setting.name(), label_style)], split.saturating_sub(5)));
             line.push(span(" ".repeat(split.saturating_sub(line_width(&line))), PLAIN));
             line.extend(self.setting_value(setting));
             lines.push(truncate(&line, width));
@@ -339,18 +442,77 @@ impl App {
         if end < rows.len() {
             lines.push(vec![span(format!("    ↓ {} more", rows.len() - end), MUTED)]);
         }
-        lines.extend([vec![], truncate(&vec![span(hint, MUTED)], width)]);
+        lines.extend([vec![], truncate(&vec![span(hint, MUTED.italic())], width)]);
         lines
+    }
+
+    fn setting_options(&mut self, row: Setting) -> Option<SettingOptions> {
+        use Setting::*;
+        let s = &mut self.settings;
+        Some(match row {
+            Thinking => {
+                let efforts = self.efforts();
+                SettingOptions::new(efforts.levels, &efforts.current, |v| v, |app, value| app.pick_effort(value, false, None))
+            }
+            PermissionMode => SettingOptions::field(s, &MODES, |v| v.label(), |s| &mut s.permission_mode),
+            CompactionReserve => SettingOptions::field(s, &RESERVE_TOKENS, tokens, |s| &mut s.reserve_tokens),
+            KeepRecent => SettingOptions::field(s, &KEEP_RECENT_TOKENS, tokens, |s| &mut s.keep_recent_tokens),
+            SwitchAt => SettingOptions::field(s, &SWITCH_AT_PERCENT, switch_label, |s| &mut s.switch_at_percent),
+            WhenAllOverLimit => SettingOptions::field(s, &Policy::ALL, |v| v.label(), |s| &mut s.when_all_over_limit),
+            Ponytail => SettingOptions::field(s, &PONYTAIL_LEVELS, |v| v, |s| &mut s.ponytail),
+            Caveman => SettingOptions::field(s, &CAVEMAN_LEVELS, |v| v, |s| &mut s.caveman),
+            ContextSource => SettingOptions::field(s, &settings::ContextSource::ALL, |v| v.label(), |s| &mut s.context_source),
+            SubagentEffort => SettingOptions::field(s, &THINKING_LEVELS, |v| v, |s| &mut s.subagent_effort),
+            ScrollLines => SettingOptions::field(s, &SCROLL_LINES, |v| v, |s| &mut s.scroll_lines),
+            UpdateChannel => SettingOptions::field(s, &crate::update::CHANNELS, |v| v, |s| &mut s.update_channel),
+            MenuRows => SettingOptions::field(s, &MENU_ROWS, |v| v, |s| &mut s.menu_rows),
+            PruneSessions => SettingOptions::field(s, &PRUNE_SESSIONS, |v| v, |s| &mut s.prune_sessions),
+            ProviderOrder => SettingOptions::field(s, &PROVIDER_SORTS, |v| v, |s| &mut s.provider_sort),
+            ConflictPriority => SettingOptions::field(s, &CONFLICT_PRIORITIES, |v| v, |s| &mut s.conflict_priority),
+            Speed => SettingOptions::field(s, &SPEEDS, |v| v, |s| &mut s.speed),
+            CacheTtl => SettingOptions::field(s, &CACHE_TTLS, |v| v, |s| &mut s.cache_ttl),
+            MidTurn => SettingOptions::field(s, &MID_TURN, |v| v, |s| &mut s.mid_turn),
+            WorkingAnimation => SettingOptions::field(s, &WORKING_ANIMATIONS, |v| v, |s| &mut s.working_animation),
+            Theme => SettingOptions::field(s, &settings::THEMES, |v| v, |s| &mut s.theme),
+            SyntaxTheme => SettingOptions::field(s, &settings::SYNTAX_THEMES, |v| v, |s| &mut s.syntax_theme),
+            GroupTools => SettingOptions::field(s, &GROUP_TOOLS, |v| v, |s| &mut s.group_tools),
+            OutputStyle => SettingOptions::field(s, &OUTPUT_STYLES, |v| v, |s| &mut s.output_style),
+            MaxSubagents => SettingOptions::field(s, &MAX_SUBAGENTS, limit_label, |s| &mut s.max_subagents),
+            MaxSessions => SettingOptions::field(s, &MAX_SESSIONS, limit_label, |s| &mut s.max_sessions),
+            VoiceLanguage => SettingOptions::field(s, &voice_models::VOICE_LANGUAGES, |v| v, |s| &mut s.voice_language),
+            _ => return None,
+        })
+    }
+
+    pub(super) fn setting_choices_key(&mut self, code: KeyCode) {
+        let Some(Panel::SettingChoices { options, index, .. }) = self.panel.as_mut() else { return };
+        let last = options.rows.len() - 1;
+        match code {
+            KeyCode::Up => *index = index.saturating_sub(1),
+            KeyCode::Down => *index = (*index + 1).min(last),
+            KeyCode::Home => *index = 0,
+            KeyCode::End => *index = last,
+            KeyCode::Esc | KeyCode::Enter => {
+                let Some(Panel::SettingChoices { row, options, index, query, focus }) = self.panel.take() else { unreachable!() };
+                if code == KeyCode::Enter && options.current != Some(index) {
+                    (options.apply)(self, index);
+                }
+                self.panel = Some(Panel::Settings { row, query, focus });
+            }
+            _ => {}
+        }
     }
 
     /// Moves setting `row` to its next (or previous) value, then saves and applies it.
     pub(super) fn change_setting(&mut self, row: Setting, forward: bool) {
         use Setting::*;
+        if let Some(options) = self.setting_options(row) {
+            let count = options.rows.len();
+            let index = options.current.map_or(0, |i| if forward { (i + 1) % count } else { (i + count - 1) % count });
+            (options.apply)(self, index);
+            return;
+        }
         match row {
-            Thinking => {
-                let efforts = self.efforts();
-                return self.pick_effort(step(&efforts.levels, &efforts.current, forward), false, None);
-            }
             Model | FallbackModel | ReviewerModel | SubagentModel | SmallModel => return self.open_models(row, "", ModelsBack::Settings),
             ContextWindow => return self.open_context_windows(),
             VoiceModel => return self.open_voice_models(),
@@ -376,7 +538,7 @@ impl App {
         };
         use Setting::*;
         match row {
-            _ if value.is_empty() => self.panel = Some(Panel::Settings { row, query: None, tabs_focused: false }),
+            _ if value.is_empty() => self.panel = Some(Panel::Settings { row, query: None, focus: SettingsFocus::List }),
             Thinking => self.effort_command(value),
             Model => self.open_models(row, value, ModelsBack::Close),
             FallbackModel | ReviewerModel | SubagentModel | SmallModel | ContextWindow | HeadroomUrl | HeadroomToken | VoiceModel => {
@@ -504,7 +666,7 @@ impl App {
         let row = *row;
         let back = match back {
             ModelsBack::Close => None,
-            ModelsBack::Settings => Some(Panel::Settings { row, query: None, tabs_focused: false }),
+            ModelsBack::Settings => Some(Panel::Settings { row, query: None, focus: SettingsFocus::List }),
             ModelsBack::PlanFresh => Some(Panel::PlanFresh { index: 0 }),
         };
         let catalog = self.client.catalog();
@@ -605,7 +767,7 @@ impl App {
         let catalog = self.client.catalog();
         let targets = context_window_targets(&catalog, &self.settings, *tab, &query.text());
         match key.code {
-            KeyCode::Esc => self.panel = Some(Panel::Settings { row: Setting::ContextWindow, query: None, tabs_focused: false }),
+            KeyCode::Esc => self.panel = Some(Panel::Settings { row: Setting::ContextWindow, query: None, focus: SettingsFocus::List }),
             KeyCode::Tab | KeyCode::BackTab => {
                 *tab = 1 - *tab;
                 *index = 0;
@@ -671,7 +833,7 @@ impl App {
                 return;
             }
         }
-        self.panel = Some(Panel::Settings { row, query: None, tabs_focused: false });
+        self.panel = Some(Panel::Settings { row, query: None, focus: SettingsFocus::List });
     }
 
     pub(super) fn headroom_panel(&self, row: &Setting, input: &Editor, width: usize) -> Vec<Line> {
@@ -697,7 +859,7 @@ impl App {
         let providers = PROVIDER_LISTS[*tab];
         let last = providers.len() - 1;
         match key.code {
-            KeyCode::Esc => self.panel = Some(Panel::Settings { row: Setting::ProviderOrder, query: None, tabs_focused: false }),
+            KeyCode::Esc => self.panel = Some(Panel::Settings { row: Setting::ProviderOrder, query: None, focus: SettingsFocus::List }),
             KeyCode::Tab | KeyCode::BackTab => {
                 *tab = 1 - *tab;
                 *index = 0;
@@ -767,7 +929,7 @@ impl App {
         let renaming = self.settings.skill_profiles.keys().nth(*index);
         if let Some(input) = naming {
             let view = list::List {
-                title: renaming.map_or("New profile".into(), |profile| format!("Rename {profile}")),
+                title: renaming.map_or("New skill profile".into(), |profile| format!("Rename {profile}")),
                 tabs: &[],
                 tab: 0,
                 search: Some(input.field(None)),
@@ -782,11 +944,11 @@ impl App {
         // Measure the whole list so scrolling and toggling a profile never shift the columns.
         let digits = profiles.iter().map(|(_, n)| n.to_string().len()).max().unwrap_or(1);
         let longest = profiles.iter().map(|(name, _)| render::width(name)).max().unwrap_or(0);
-        let name_width = longest.max("New profile".len()).min(width.saturating_sub(2 + 4 + 3 + 4 + digits + " skills".len()));
+        let name_width = longest.max("New skill profile".len()).min(width.saturating_sub(4 + 4 + 3 + 4 + digits + " skills".len()));
         let hint = match renaming {
             Some(profile) if *confirm => format!("d again deletes {profile}     any other key keeps it"),
             Some(_) => "←→ tabs     ↑↓ navigate     space on/off     enter edit skills     r rename     d delete     esc close".into(),
-            None => "←→ tabs     ↑↓ navigate     enter new profile     esc close".into(),
+            None => "←→ tabs     ↑↓ navigate     enter new skill profile     esc close".into(),
         };
         let mut lines = settings_header(PROFILES_TAB, width);
         let selected = (*index).min(profiles.len());
@@ -796,7 +958,7 @@ impl App {
                 let unit = if count == 1 { "skill" } else { "skills" };
                 (name.as_str(), format!("{state:<3}    {count:>digits$} {unit}"))
             } else {
-                ("New profile", "enter name".into())
+                ("New skill profile", "enter name".into())
             };
             let mut left = truncate(&vec![span(name, if selected == i { BRIGHT.bold() } else { PLAIN })], name_width);
             left.push(span(" ".repeat(name_width - line_width(&left) + 4), PLAIN));
@@ -864,7 +1026,7 @@ impl App {
             }
         });
         let view = list::List {
-            title: format!("Profile {profile}"),
+            title: format!("Skill profile {profile}"),
             tabs: &[],
             tab: 0,
             search: Some(query.field(None)),
@@ -889,7 +1051,7 @@ pub(super) fn matching_settings(query: &str) -> Vec<Setting> {
 }
 
 pub(super) fn settings_header(tab: usize, width: usize) -> Vec<Line> {
-    let mut lines = vec![vec![span("─".repeat(width), BRIGHT)]];
+    let mut lines = vec![vec![span("─".repeat(width), PROMPT_BORDER)]];
     let compact = width < 56;
     let mut line = vec![span("  Settings", BRIGHT.bold())];
     if compact {
@@ -897,7 +1059,7 @@ pub(super) fn settings_header(tab: usize, width: usize) -> Vec<Line> {
     }
     for (i, name) in SETTINGS_TABS.iter().enumerate() {
         line.push(span(" ", PLAIN));
-        let style = if tab == i { Style { reverse: true, ..Style::rgb(0xb1b9f9).bold() } } else { PLAIN };
+        let style = if tab == i { ACTIVE_TAB } else { PLAIN };
         line.push(span(if compact { name.to_string() } else { format!(" {name} ") }, style));
     }
     lines.extend(wrap(&line, width, &vec![]));
