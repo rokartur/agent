@@ -314,15 +314,15 @@
   },
   {
     "name": "Goal",
-    "description": "A goal the agent keeps working toward across turns. create only on explicit user request; get reads objective, status, tokens used and budget; complete marks it done once its done criteria are met, with the evidence that shows it.",
+    "description": "A goal the agent keeps working toward across turns. create only on explicit user request; get reads objective, status, tokens used, decision source and evidence; complete marks it done once its done criteria are met and requires non-empty evidence; impossible stops pursuing the goal with a non-empty explanation when it cannot be satisfied.",
     "input_schema": {
       "type": "object",
       "required": ["action"],
       "properties": {
-        "action": { "type": "string", "enum": ["create", "get", "complete"] },
+        "action": { "type": "string", "enum": ["create", "get", "complete", "impossible"] },
         "objective": { "type": "string", "description": "create: full objective; preserve ordered steps and done criteria." },
         "token_budget": { "type": "integer", "minimum": 1, "description": "create: whole-token budget, only if supplied by the user." },
-        "evidence": { "type": "string", "description": "complete: commands and results that prove the done criteria are met." }
+        "evidence": { "type": "string", "description": "complete: required commands and results proving the done criteria are met. impossible: required explanation of why the goal cannot be satisfied." }
       }
     }
   },

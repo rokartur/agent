@@ -608,12 +608,16 @@ impl Agent {
             }
             "complete" => {
                 let goal = goal.as_mut().ok_or("No goal.")?;
-                goal.status = GoalStatus::Complete;
-                goal.evidence = input["evidence"].as_str().map(String::from);
-                "Goal marked complete.".into()
+                goal.complete_by_model(input["evidence"].as_str())?;
+                "Goal marked complete (acting model, evidence recorded).".into()
+            }
+            "impossible" => {
+                let goal = goal.as_mut().ok_or("No goal.")?;
+                goal.mark_impossible_by_model(input["evidence"].as_str())?;
+                "Goal marked impossible (acting model, reason recorded).".into()
             }
             "get" => return Ok(goal.as_ref().map_or("No goal.".into(), Goal::summary)),
-            other => return Err(format!("Unknown action {other:?}; use create, get or complete.")),
+            other => return Err(format!("Unknown action {other:?}; use create, get, complete or impossible.")),
         };
         self.session.append(&Goal::entry(goal.as_ref()))?;
         Ok(text)

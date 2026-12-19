@@ -44,6 +44,16 @@ A background run's answer queues as a `FollowUp` for the next turn; `WaitForAgen
 
 Each session server listens on `~/.agents/peers/<pid>.sock` and describes itself in `<pid>.json` (`agent/peers.rs`). `ListAgents` reads the json files; `SendMessage` to a session writes one JSON line to its socket, which arrives as a message or, with `notify_when_idle`, as a notice when that session goes idle.
 
+## Goals (`/goal`)
+
+`/goal <objective>` (or `Goal(action: "create")`) keeps re-prompting the agent across turns until the goal reaches a terminal state (`tools/goal.rs`).
+
+- **Completion contract:** `agent` relies on the acting model rather than a separate evaluator. Calling `Goal(action: "complete", evidence: "...")` requires non-empty `evidence` (commands, checks, or outputs proving the done criteria); an empty or missing `evidence` field is rejected and leaves the goal `active`.
+- **Impossible goals:** `Goal(action: "impossible", evidence: "...")` requires a non-empty explanation of the blocking condition, marks the goal `impossible`, and stops further re-prompting.
+- **User override:** `/goal done` marks the goal `complete` with decision source `user (/goal)`.
+- **Visibility & resume:** `Goal(action: "get")`, `/goal` (with no arguments), and resumed session journals show the `status`, `decision_source` (`acting model (self-reported)` or `user (/goal)`), and `evidence` (legacy completed entries without recorded evidence render as `unverified`).
+- **Pausing & background work:** `Esc` or reaching `token_budget` pauses the goal (`paused`); running background shells or subagents put the goal in a waiting state until they report back.
+
 ## TUI
 
 `tui/mod.rs`: `App` holds the transcript, the editor, the open `Panel` and the settings. The event loop takes `Msg` from one channel (attached terminals and their input events, agent events, worker results, plugin and MCP changes) and sends `Command`s to the worker. Slash commands are the `COMMANDS` table: each is `MidTurn::Runs` (works while the agent works) or `MidTurn::Waits` (queued until the turn ends). `/hotkeys` prints the key table from the same source the handler uses.

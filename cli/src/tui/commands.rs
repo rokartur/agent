@@ -661,7 +661,7 @@ impl App {
                 Some(("Goal resumed.", true))
             }
             ("done", Some(goal)) => {
-                goal.status = GoalStatus::Complete;
+                goal.complete_by_user();
                 Some(("Goal marked done.", false))
             }
             ("stop", Some(_)) => {
