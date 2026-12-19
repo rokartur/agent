@@ -13,7 +13,7 @@ fn a_narrow_permission_prompt_wraps_its_options_and_key_hints() {
     assert!(rows.iter().all(|row| width(row) <= 40), "{rows:#?}");
     let always = rows.iter().position(|row| row.starts_with("  → 2. Yes, and don't")).expect("the selected option");
     assert!(rows[always + 1].starts_with("       ") && rows[always + 1].contains("exact"), "{rows:#?}");
-    assert!(rows.contains(&"↑↓ move     enter choose".to_string()) && rows.contains(&"tab add a note     1-4 pick     esc deny".to_string()), "{rows:#?}");
+    assert!(rows.iter().any(|row| row.contains("↑/↓ to navigate")) && rows.iter().any(|row| row.contains("esc to deny")), "{rows:#?}");
 }
 
 #[test]
@@ -113,14 +113,14 @@ fn tasks_list_shells_and_agents_on_separate_tabs() {
     (script.label, script.launch.script) = ("script".into(), true);
     let runs = [Arc::new(done), Arc::new(running), Arc::new(script)];
     let rows: Vec<String> = tasks_panel(&[], &runs, &[], &[], &[sonnet], TaskTab::Agents, 1, 80).iter().map(text).collect();
-    assert_eq!(rows[1..3], ["Background  Shells 0   Agents 3 ", "2 active agents"]);
-    assert_eq!(rows[4], "  ✓ scan       done · 0 tools · opus high");
-    assert_eq!(rows[5], "→ ● recon 1a   running · 0 tools · sonnet 5 medium");
-    assert_eq!(rows[6], "  ● script     running · 0 tools", "a script run has no model");
-    assert_eq!(rows.last().unwrap(), "↑/↓ to select · Tab to switch · Enter to view · x to stop · Esc to close");
+    assert_eq!(rows[1..3], ["  Background  Shells 0   Agents 3 ", "  2 active agents"]);
+    assert_eq!(rows[4], "    ✓ scan       done · 0 tools · opus high");
+    assert_eq!(rows[5], "  → ● recon 1a   running · 0 tools · sonnet 5 medium");
+    assert_eq!(rows[6], "    ● script     running · 0 tools", "a script run has no model");
+    assert_eq!(rows.last().unwrap(), "  ↑/↓ to select · tab to switch · enter to view · x to stop · esc to close");
     let shells: Vec<String> = tasks_panel(&[], &runs, &[], &[], &[], TaskTab::Shells, 0, 80).iter().map(text).collect();
-    assert_eq!(shells[1], "Background   Shells 0   Agents 3");
-    assert_eq!(shells[4], "  No shells yet.");
+    assert_eq!(shells[1], "  Background   Shells 0   Agents 3");
+    assert_eq!(shells[4], "    No shells yet.");
     let peer = |session: &str, title: &str, busy| Peer {
         pid: 1,
         session: session.into(),
@@ -133,25 +133,25 @@ fn tasks_list_shells_and_agents_on_separate_tabs() {
     };
     let sessions = [peer("abc123", "review #320", true), peer("def456", "", false)];
     let started: Vec<String> = tasks_panel(&[], &runs, &sessions, &[], &[], TaskTab::Sessions, 0, 80).iter().map(text).collect();
-    assert_eq!(started[1..3], ["Background  Shells 0  Agents 3   Sessions 2 ", "2 active agents · 1 working session"]);
-    assert_eq!(started[4], "→ ● review #320   working · /repo");
-    assert_eq!(started[5], "  ■ def456        idle · /repo", "an untitled session shows its id");
-    assert_eq!(started.last().unwrap(), "↑/↓ to select · Tab to switch · Enter to view, /back there returns · x to stop · Esc to close");
+    assert_eq!(started[1..3], ["  Background  Shells 0  Agents 3   Sessions 2 ", "  2 active agents · 1 working session"]);
+    assert_eq!(started[4], "  → ● review #320   working · /repo");
+    assert_eq!(started[5], "    ■ def456        idle · /repo", "an untitled session shows its id");
+    assert_eq!(started.last().unwrap(), "  ↑/↓ to select · tab to switch · enter to view (/back returns) · x to stop · esc to close");
 }
 
 #[test]
-fn background_rows_show_shells_agents_and_sessions_pills() {
-    let rows = |shells, agents, viewed, focus| background_rows(shells, agents, 0, 0, viewed, focus, 40).iter().map(text).collect::<Vec<_>>();
-    assert_eq!(rows(2, 13, None, None), ["2 shells · 13 agents · ↓ to view"]);
-    assert_eq!(rows(0, 1, None, Some(0)), ["1 agent · Enter to view"]);
-    assert_eq!(rows(1, 0, Some("scan"), None), ["1 shell · ↓ to view", "viewing scan · Esc back"]);
-    assert_eq!(rows(0, 0, Some("scan"), None), ["viewing scan · Esc back"]);
-    assert!(rows(0, 0, None, None).is_empty());
-    assert_eq!(background_rows(0, 1, 4, 0, None, None, 40).iter().map(text).collect::<Vec<_>>(), ["1 agent · 4 sessions · ↓ to view"]);
-    assert_eq!(background_rows(0, 0, 0, 2, None, None, 40).iter().map(text).collect::<Vec<_>>(), ["2 scheduled · ↓ to view"]);
-    let focused = background_rows(2, 13, 0, 0, None, Some(1), 40);
-    assert_eq!(focused[0][0].style, Style::fg(45));
-    assert_eq!(focused[0][2].style, Style::fg(16).on(45));
+fn background_line_shows_shells_agents_sessions_and_viewed_on_one_row() {
+    let row = |shells, agents, viewed, focus| text(&background_line(shells, agents, 0, 0, viewed, focus));
+    assert_eq!(row(2, 13, None, None), "  2 shells · 13 agents · ↓ to view");
+    assert_eq!(row(0, 1, None, Some(0)), "  1 agent · Enter to view");
+    assert_eq!(row(1, 0, Some("scan"), None), "  1 shell · ↓ to view · viewing scan · Esc back");
+    assert_eq!(row(0, 0, Some("scan"), None), "  viewing scan · Esc back");
+    assert!(row(0, 0, None, None).is_empty());
+    assert_eq!(text(&background_line(0, 1, 4, 0, None, None)), "  1 agent · 4 sessions · ↓ to view");
+    assert_eq!(text(&background_line(0, 0, 0, 2, None, None)), "  2 scheduled · ↓ to view");
+    let focused = background_line(2, 13, 0, 0, None, Some(1));
+    assert_eq!(focused[1].style, BG_PILL);
+    assert_eq!(focused[3].style, Style { reverse: true, ..BG_PILL });
 }
 
 #[test]
@@ -163,15 +163,16 @@ fn short_path_cuts_every_folder_but_the_last() {
 }
 
 #[test]
-fn prompt_box_puts_the_modes_under_the_editor_and_wraps_them_beside_the_hint() {
-    let boxed = |modes: &str, hint: &str, width| {
-        let lines = prompt_box(vec![vec![span("❯ hi", PLAIN)]], vec![span(modes, MUTED)], vec![span(hint, DIM)], width);
+fn prompt_box_renders_two_compact_lines_with_indicators_and_shortcuts() {
+    let boxed = |left: &str, right: &str, width| {
+        let left = if left.is_empty() { Vec::new() } else { vec![span(left, BG_PILL)] };
+        let right = if right.is_empty() { Vec::new() } else { vec![span(right, MUTED)] };
+        let lines = prompt_box(vec![vec![span("❯ hi", PLAIN)]], left, right, width);
         lines.iter().map(|line| text(line).trim_end().to_string()).collect::<Vec<_>>()
     };
-    assert_eq!(boxed("code · plan", "? keys", 18), ["❯ hi", "code · plan ? keys"]);
-    assert_eq!(boxed("code · plan", "? keys", 13), ["❯ hi", "code · ? keys", "plan"]);
-    assert_eq!(boxed("", "? keys", 13), ["❯ hi", "       ? keys"]);
-    assert_eq!(boxed("", "", 13), ["❯ hi", ""]);
+    assert_eq!(boxed("", "? for shortcuts", 24), ["❯ hi", "  ? for shortcuts"]);
+    assert_eq!(boxed("  1 agent", "? shortcuts", 28), ["❯ hi", "  1 agent      ? shortcuts"]);
+    assert_eq!(boxed("  2 shells · 1 agent", "? for shortcuts", 22), ["❯ hi", "  2 shells · 1 agent"]);
 }
 
 #[test]
@@ -202,8 +203,10 @@ fn every_working_animation_but_the_star_moves_at_a_steady_width() {
 
 #[test]
 fn done_mark_flashes_bright_then_rests_gray() {
-    assert_eq!((done_mark("radar", Duration::ZERO).text.as_str(), done_mark("radar", Duration::ZERO).style), ("◉", Style::fg(255)));
+    assert_eq!((done_mark("radar", Duration::ZERO).text.as_str(), done_mark("radar", Duration::ZERO).style), ("◉", BRIGHT));
     assert_eq!((done_mark("radar", DONE_FLASH).text.as_str(), done_mark("radar", DONE_FLASH).style), ("●", MUTED));
+    assert_eq!((done_mark("flower", Duration::ZERO).text.as_str(), done_mark("flower", Duration::ZERO).style), ("✽", CLAUDE_SHIMMER));
+    assert_eq!((done_mark("flower", DONE_FLASH).text.as_str(), done_mark("flower", DONE_FLASH).style), ("✻", MUTED));
     assert_eq!((done_mark("star", Duration::ZERO).text.as_str(), done_mark("star", Duration::ZERO).style), ("✧", DIM));
 }
 
@@ -214,9 +217,9 @@ fn done_rows_follow_the_working_animation_setting() {
     std::fs::remove_dir_all(&home).ok();
     app.push(Item::Done { took: Duration::from_secs(83), usage: Usage::default(), total: Duration::from_secs(600) });
     let first = |app: &mut App| text(&app.transcript_tail(80, 1).0[0]);
-    assert!(first(&mut app).starts_with("✧ 1m 23s"), "{}", first(&mut app));
+    assert!(first(&mut app).starts_with("✻ Worked for 1m 23s"), "{}", first(&mut app));
     app.settings.working_animation = "diamond".into();
-    assert!(first(&mut app).starts_with("◆ 1m 23s"), "{}", first(&mut app));
+    assert!(first(&mut app).starts_with("◆ Worked for 1m 23s"), "{}", first(&mut app));
 }
 
 #[test]
@@ -239,8 +242,8 @@ fn recording_line_shows_minutes_and_seconds() {
 fn hotkeys_list_groups_with_keys_in_one_column() {
     let rows: Vec<String> = hotkeys_lines(&keybindings::Keymap::default()).iter().map(text).collect();
     assert_eq!(rows[0], "ℹ hotkeys");
-    assert_eq!(rows[1], "  Send");
-    assert!(rows[2].starts_with("    Enter  "), "{rows:?}");
+    assert_eq!(rows[1], "  Send & Prompts");
+    assert!(rows[2].starts_with("    !  "), "{rows:?}");
     let column = |row: &String| row.trim_start().len() - row.trim_start().split("  ").skip(1).collect::<Vec<_>>().join("  ").trim_start().len();
     let starts: Vec<usize> = rows.iter().filter(|row| row.starts_with("    ")).map(|row| row.len() - row.trim_start().len() + column(row)).collect();
     assert!(starts.windows(2).all(|pair| pair[0] == pair[1]), "{rows:?}");
@@ -325,7 +328,7 @@ fn log_lines_drop_colors_and_keep_the_last_progress_redraw() {
 fn full_screen_starts_short_output_under_the_header() {
     let lines = vec![vec![span("a", PLAIN)], vec![span("b", PLAIN)]];
     let rows: Vec<String> = full_screen(vec![span("head", PLAIN)], &lines, &mut 0, 7, "esc back").iter().map(text).collect();
-    assert_eq!(rows, ["head", "a", "b", "", "", "", "esc back"]);
+    assert_eq!(rows, ["head", "a", "b", "", "", "", "  esc back"]);
 }
 
 #[test]
@@ -335,12 +338,6 @@ fn screen_header_shows_the_position_only_among_several() {
 }
 
 #[test]
-fn logo_art_fits_its_box_and_skips_a_small_one() {
-    for (width, height) in [(80, 30), (200, 60), (56, 16)] {
-        let art = logo_art(width, height);
-        assert!(!art.is_empty() && art.len() <= height, "{width}x{height}");
-        assert!(art.iter().all(|line| line_width(line) == line_width(&art[0]) && line_width(line) <= width), "{width}x{height}");
-    }
-    assert!(logo_art(40, 30).is_empty());
-    assert!(logo_art(80, 10).is_empty());
+fn effort_glyph_matches_claude_codes_levels() {
+    assert_eq!(["off", "minimal", "low", "medium", "high", "xhigh", "max"].map(effort_glyph), ["○", "○", "○", "◐", "●", "◉", "◈"]);
 }

@@ -255,7 +255,7 @@ fn fast_and_config_arguments_set_the_value_they_name() {
     }
     assert_eq!(saved(&home), before);
     app.submit("/config Speed".into(), false);
-    assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::Speed, query: None, tabs_focused: false })));
+    assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::Speed, query: None, focus: SettingsFocus::List })));
     app.panel = None;
     app.submit("/config".into(), false);
     assert!(matches!(app.panel, Some(Panel::Settings { query: None, .. })));
@@ -281,28 +281,34 @@ fn a_command_run_from_the_slash_menu_goes_to_history() {
 fn code_mode_and_the_parent_show_in_the_top_right_corner() {
     let home = std::env::temp_dir().join(format!("agent-tui-code-mode-{}", std::process::id()));
     let mut app = test_app(&home);
-    let screen = |app: &mut App| app.frame(80, 20).0.iter().map(text).collect::<Vec<_>>();
-    assert!(text(&app.modes()).is_empty());
+    let screen = |app: &mut App| app.frame(120, 24).0.iter().map(text).collect::<Vec<_>>();
+    assert_eq!(text(&app.modes()), "permission: ask");
 
     app.submit("/code-mode".into(), false);
     assert!(app.settings.code_mode);
     app.started_by = Some("122d9a8d".into());
+    app.settings.skill_profiles.insert("rust".into(), vec![]);
+    app.settings.active_profiles = vec!["rust".into()];
     let rows = screen(&mut app);
-    let editor = rows.iter().position(|row| row.contains("Ask, /command")).unwrap();
-    assert!(rows.iter().take(6).any(|row| row.contains("│ code · parent 122d9a8d")), "{rows:#?}");
-    assert!(!rows[editor + 1].contains("code") && rows[editor + 1].ends_with("? shortcuts"), "{rows:#?}");
+    let corner = rows[..12].join("\n");
+    assert!(corner.contains("╭") && corner.contains("╰"), "{corner}");
+    assert!(corner.contains("permission: ask") && corner.contains("code mode") && corner.contains("skill profile: rust") && corner.contains("parent 122d9a8d"), "{corner}");
+    assert!(corner.contains("ctx 0%"), "{corner}");
+
     app.started_by = None;
+    app.settings.active_profiles.clear();
     app.git.branch = Some("fix".into());
     app.git.main = Some(crate::worktree::Worktree { path: app.cwd.clone(), branch: "main".into() });
     app.git.changed = 3;
     app.git.ahead = 1;
     let rows = screen(&mut app);
-    assert!(rows[2].contains("│ fix → main  3 changed ↑1 "), "{rows:#?}");
+    let corner = rows[..12].join("\n");
+    assert!(corner.contains("fix → main") && corner.contains("3 changed ↑1"), "{corner}");
 
     app.submit("/code-mode".into(), false);
     std::fs::remove_dir_all(&home).ok();
     assert!(!app.settings.code_mode);
-    assert!(text(&app.modes()).is_empty());
+    assert_eq!(text(&app.modes()), "permission: ask");
 }
 
 #[test]
@@ -323,10 +329,14 @@ fn shift_tab_cycles_permission_modes_through_plan_for_this_session_only() {
     let alt_t_changed_thinking = app.settings.thinking != thinking;
     app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT));
     std::fs::remove_dir_all(&home).ok();
-    let row = |mode: &str| format!("⏵⏵ {mode} (shift+tab to cycle)");
     assert_eq!(
         seen,
-        [(Mode::AcceptEdits, false, row("accept edits")), (Mode::AcceptEdits, true, format!("{} · plan", row("accept edits"))), (Mode::Auto, false, row("auto")), (Mode::Ask, false, String::new()),]
+        [
+            (Mode::AcceptEdits, false, "⏵⏵ accept edits".into()),
+            (Mode::AcceptEdits, true, "⏸ plan · ⏵⏵ accept edits".into()),
+            (Mode::Auto, false, "⏵⏵ auto".into()),
+            (Mode::Ask, false, "permission: ask".into()),
+        ]
     );
     assert_eq!(saved, before, "Shift+Tab does not save the mode");
     assert!(alt_t_changed_thinking);
@@ -469,9 +479,9 @@ fn the_scheduled_pill_lists_jobs_and_x_cancels_one() {
     assert!(matches!(app.panel, Some(Panel::Tasks { tab: TaskTab::Scheduled, index: 0 })));
     let Some(Panel::Tasks { tab, index }) = app.panel else { unreachable!() };
     let rows: Vec<String> = tasks_panel(&[], &[], &[], app.crons.lock().unwrap().jobs(), &[], tab, index, 80).iter().map(text).collect();
-    assert!(rows[4].starts_with("→ ■ cr-1   in 59"), "{}", rows[4]);
+    assert!(rows[4].starts_with("  → ■ cr-1   in 59"), "{}", rows[4]);
     assert!(rows[4].ends_with("s · check CI"), "{}", rows[4]);
-    assert_eq!(rows.last().unwrap(), "↑/↓ to select · Tab to switch · x to cancel · Esc to close");
+    assert_eq!(rows.last().unwrap(), "  ↑/↓ to select · tab to switch · x to cancel · esc to close");
     app.key(KeyEvent::from(KeyCode::Char('x')));
     assert!(app.crons.lock().unwrap().jobs().is_empty());
 }
@@ -503,13 +513,20 @@ fn ctrl_c_on_context_windows_goes_back_to_its_settings_row() {
 }
 
 #[test]
-fn question_mark_on_an_empty_prompt_lists_the_shortcuts() {
+fn question_mark_on_an_empty_prompt_toggles_the_shortcuts_drawer() {
     let home = std::env::temp_dir().join(format!("agent-tui-shortcuts-{}", std::process::id()));
     let mut app = test_app(&home);
     std::fs::remove_dir_all(&home).ok();
     app.key(KeyEvent::from(KeyCode::Char('?')));
-    assert!(app.editor.is_empty() && matches!(app.entries.last().map(|entry| &entry.item), Some(Item::Lines(_))), "? on an empty prompt lists the shortcuts");
+    assert!(app.editor.is_empty() && app.show_shortcuts, "? on an empty prompt opens the inline shortcuts sheet");
+    let shown = app.frame(110, 30).0.iter().map(text).collect::<Vec<_>>().join("\n");
+    assert!(shown.contains("! for shell mode") && shown.contains("shift+tab cycle permission/plan") && shown.contains("ctrl+v paste images"), "{shown}");
+    app.key(KeyEvent::from(KeyCode::Char('?')));
+    assert!(!app.show_shortcuts, "second ? closes the inline shortcuts sheet");
+    app.key(KeyEvent::from(KeyCode::Char('?')));
+    assert!(app.show_shortcuts);
     app.key(KeyEvent::from(KeyCode::Char('a')));
+    assert!(!app.show_shortcuts, "typing closes the inline shortcuts sheet");
     app.key(KeyEvent::from(KeyCode::Char('?')));
     assert_eq!(app.editor.text(), "a?");
 }
@@ -521,7 +538,7 @@ fn settings_hide_the_editor_and_the_footer() {
     std::fs::remove_dir_all(&home).ok();
     let screen = |app: &mut App| app.frame(80, 40).0.iter().map(text).collect::<Vec<_>>().join("\n");
     assert!(screen(&mut app).contains("Ask, /command, @file"));
-    app.panel = Some(Panel::Settings { row: Setting::Model, query: None, tabs_focused: false });
+    app.panel = Some(Panel::Settings { row: Setting::Model, query: None, focus: SettingsFocus::List });
     let shown = screen(&mut app);
     assert!(shown.contains("Settings") && !shown.contains("Ask, /command, @file"), "{shown}");
     assert!(shown.ends_with("esc close"), "{shown}");
@@ -1113,7 +1130,7 @@ fn login_and_nested_editors_own_the_cursor_and_leave_the_draft_intact() {
     app.panel = Some(Panel::Headroom { row: Setting::HeadroomUrl, input: Editor::from_text("https://example.org") });
     let (rows, cursor) = app.frame(80, 24);
     let (x, y) = cursor.unwrap();
-    assert_eq!(text(&rows[y as usize]), "> https://example.org");
+    assert_eq!(text(&rows[y as usize]), "  ⌕ https://example.org");
     assert_eq!(x as usize, line_width(&rows[y as usize]));
     assert!(!app.selecting_input && app.layout.input_rows == 0);
     assert!(!rows.iter().any(|line| text(line).contains("unfinished draft") || text(line).starts_with("code")));
@@ -1196,7 +1213,7 @@ fn ctrl_s_stashes_and_restores_draft_with_pastes_and_images_and_ctrl_g_requests_
     app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
     assert!(app.editor.is_empty());
     assert!(app.images.is_empty());
-    assert!(app.modes().iter().map(|s| s.text.as_str()).collect::<String>().contains("stashed draft (ctrl+s to restore)"));
+    assert!(app.modes().iter().map(|s| s.text.as_str()).collect::<String>().contains("stashed draft (ctrl+s)"));
 
     // Ctrl+S on an empty editor restores the draft with its paste and image intact.
     app.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));

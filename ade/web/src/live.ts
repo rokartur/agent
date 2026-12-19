@@ -6,9 +6,14 @@ const listeners = new Map<string, Set<Listener>>();
 const everyListeners = new Set<Listener>();
 let subscribed: Promise<unknown> | null = null;
 
+/** Register the window's channel before taking a transcript snapshot. */
+export function recordsReady() {
+  return (subscribed ??= subscribe(dispatch));
+}
+
 /** Calls `listener` with each batch of session `id`'s new records; returns the call that stops it. */
 export function onRecords(id: string, listener: Listener) {
-  subscribed ??= subscribe(dispatch);
+  void recordsReady();
   const own = listeners.get(id) ?? new Set();
   own.add(listener);
   listeners.set(id, own);
@@ -17,7 +22,7 @@ export function onRecords(id: string, listener: Listener) {
 
 /** Calls `listener` with each batch of any session's new records; returns the call that stops it. */
 export function onEveryRecord(listener: Listener) {
-  subscribed ??= subscribe(dispatch);
+  void recordsReady();
   everyListeners.add(listener);
   return () => void everyListeners.delete(listener);
 }

@@ -15,6 +15,7 @@ pub mod cron;
 pub mod goal;
 pub mod guard;
 pub mod hashline;
+pub mod notebook;
 pub mod page;
 pub mod pdf;
 pub mod plan;
@@ -55,12 +56,13 @@ pub struct Facts {
 }
 
 #[rustfmt::skip]
-const FACTS: [Facts; 35] = [
+const FACTS: [Facts; 38] = [
     Facts { name: "Read",             asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
     Facts { name: "Bash",             asks: true,  plan_blocked: false, changes_files: true,  root_only: false, needs_ui: false },
     Facts { name: "Write",            asks: true,  plan_blocked: true,  changes_files: true,  root_only: false, needs_ui: false },
     Facts { name: "ReplaceLines",     asks: true,  plan_blocked: true,  changes_files: true,  root_only: false, needs_ui: false },
     Facts { name: "Edit",             asks: true,  plan_blocked: true,  changes_files: true,  root_only: false, needs_ui: false },
+    Facts { name: "NotebookEdit",     asks: true,  plan_blocked: true,  changes_files: true,  root_only: false, needs_ui: false },
     Facts { name: "InsertLines",      asks: true,  plan_blocked: true,  changes_files: true,  root_only: false, needs_ui: false },
     Facts { name: "Todo",             asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
     Facts { name: "Goal",             asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
@@ -87,9 +89,11 @@ const FACTS: [Facts; 35] = [
     Facts { name: "EnterWorktree",    asks: true,  plan_blocked: true,  changes_files: false, root_only: true,  needs_ui: false },
     Facts { name: "ExitWorktree",     asks: true,  plan_blocked: true,  changes_files: false, root_only: true,  needs_ui: false },
     Facts { name: "Grep",             asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
-    Facts { name: "WebSearch",        asks: true,  plan_blocked: false, changes_files: false, root_only: true,  needs_ui: false },
-    Facts { name: "WebFetch",         asks: true,  plan_blocked: false, changes_files: false, root_only: true,  needs_ui: false },
-    Facts { name: "GetSearchContent", asks: false, plan_blocked: false, changes_files: false, root_only: true,  needs_ui: false },
+    Facts { name: "Glob",             asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
+    Facts { name: "LSP",              asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
+    Facts { name: "WebSearch",        asks: true,  plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
+    Facts { name: "WebFetch",         asks: true,  plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
+    Facts { name: "GetSearchContent", asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
     Facts { name: "Video",            asks: true,  plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
     Facts { name: "ImageGenerate",    asks: true,  plan_blocked: true,  changes_files: true,  root_only: false, needs_ui: false },
     Facts { name: "ExitPlanMode",     asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
@@ -174,8 +178,10 @@ pub fn run(name: &str, input: &Value, cwd: &Path, anchors: &mut Anchors, rtk: &R
         "Write" => write(input, cwd, anchors.editor.as_deref()),
         "ReplaceLines" => anchors.replace(input),
         "Edit" => anchors.replace_match(cwd, input),
+        "NotebookEdit" => notebook::edit(input, cwd, anchors.editor.as_deref()),
         "InsertLines" => anchors.insert(input),
         "Grep" => rg(input, cwd, anchors, abort),
+        "Glob" => glob(input, cwd, abort),
         _ => Err(format!("Tool {name} not found")),
     };
     match result {
@@ -583,6 +589,36 @@ fn rg(input: &Value, cwd: &Path, anchors: &mut Anchors, abort: &AtomicBool) -> R
     Ok(if rows.is_empty() { "No matches found".into() } else { truncate_search(rows, "rg") })
 }
 
+/// Fast glob file matching via `rg --files --glob`, sorted by modification time (newest first).
+fn glob(input: &Value, cwd: &Path, abort: &AtomicBool) -> Result<String, String> {
+    let pattern = str_arg(input, "pattern")?;
+    if pattern.trim().is_empty() {
+        return Err("Glob pattern must not be empty.".into());
+    }
+    let dir = match input["path"].as_str().map(str::trim).filter(|p| !p.is_empty()) {
+        Some(path) => resolve(cwd, path),
+        None => cwd.to_path_buf(),
+    };
+    let args = vec!["--files".into(), "--glob".into(), pattern.to_string(), dir.display().to_string()];
+    let output = search("rg", &args, cwd, abort, RG_OK)?;
+    if output.trim().is_empty() {
+        return Ok("No files found.".into());
+    }
+    let mut entries: Vec<(std::time::SystemTime, String)> = output
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let full = Path::new(line);
+            let mtime = std::fs::metadata(full).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+            let shown = full.strip_prefix(cwd).unwrap_or(full).display().to_string();
+            (mtime, shown)
+        })
+        .collect();
+    entries.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let rows = entries.into_iter().map(|(_, path)| path).collect::<Vec<_>>().join("\n");
+    Ok(truncate_search(rows, "glob"))
+}
+
 /// rg's JSON events as `path:anchor│line` rows, `path-anchor│line` for context, so an edit can follow without a read.
 /// A file the anchors cannot track (binary, not UTF-8) shows line numbers instead, and so does every file past the
 /// MAX_LINES rows the page shows, so anchoring them costs nothing. Past SEARCH_ANCHOR_BUDGET new anchors in one call
@@ -883,8 +919,9 @@ mod tests {
         assert_eq!(undeclared("Grep", json!({"pattern": "x", "-n": true})), None);
         assert_eq!(undeclared("TaskOutput", json!({"task_id": "bt-1", "block": true, "timeout": 300000})), None);
         assert_eq!(undeclared("TaskOutput", json!({"task_id": "bt-1", "tail": 5})).unwrap(), "TaskOutput does not take `tail`.");
-        let edits = json!({"file_path": "a", "edits": [{"old_string": "a", "new_string": "b", "replace_all": true}, {"old_string": "c", "new_string": "d", "replace_all": true}]});
-        assert_eq!(undeclared("Edit", edits).unwrap(), "Edit does not take `edits.replace_all`.");
+        let edits = json!({"file_path": "a", "edits": [{"old_string": "a", "new_string": "b", "bogus_opt": true}, {"old_string": "c", "new_string": "d", "bogus_opt": true}]});
+        assert_eq!(undeclared("Edit", edits).unwrap(), "Edit does not take `edits.bogus_opt`.");
+        assert_eq!(undeclared("Edit", json!({"file_path": "a", "old_string": "a", "new_string": "b", "replace_all": true})), None);
         assert_eq!(undeclared("Agent", json!({"tasks": [{"description": "a", "prompt": "x", "bogus_field": "Explore"}]})).unwrap(), "Agent does not take `tasks.bogus_field`.");
         assert_eq!(undeclared("ListAgents", json!({"all": true})).unwrap(), "ListAgents does not take `all`.");
     }
@@ -1165,5 +1202,20 @@ mod tests {
         bg::wait_for_exit(&term, Duration::from_secs(5), &abort).unwrap();
         let out = term.log();
         assert!(out.contains("bg_done"), "{out}");
+    }
+
+    #[test]
+    fn glob_matches_files_and_respects_pattern() {
+        let dir = std::env::temp_dir().join(format!("agent-glob-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/a.rs"), "fn a() {}").unwrap();
+        std::fs::write(dir.join("src/b.txt"), "text").unwrap();
+        let mut anchors = Anchors::new("s");
+        let abort = AtomicBool::new(false);
+        let (out, is_error) = run("Glob", &json!({"pattern": "**/*.rs"}), &dir, &mut anchors, &Rtk::OFF, &abort);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!is_error, "{out}");
+        assert!(out.contains("a.rs") && !out.contains("b.txt"), "{out}");
     }
 }

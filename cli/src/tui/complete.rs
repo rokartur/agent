@@ -140,17 +140,23 @@ impl App {
         if matches.is_empty() {
             return Vec::new();
         }
+        let slash = self.file_query().is_none() && self.workspace_query().is_none();
         let selected = self.menu_index.min(matches.len() - 1);
         let menu_rows = self.settings.menu_rows;
         let first = (selected + 1).saturating_sub(menu_rows);
         let mut rows = vec![Vec::new()];
         for (index, (name, description)) in matches.iter().enumerate().skip(first).take(menu_rows) {
-            let (marker, style) = if index == selected { ("→ ", TOOL_NAME) } else { ("  ", TOOL_ARGS) };
-            let row = vec![span(marker, if index == selected { OK } else { TOOL_ARGS }), span(format!("{name:<31} "), style), span(description.lines().next().unwrap_or_default(), style)];
+            let is_selected = index == selected;
+            let (marker, marker_style, name_style, desc_style) = if is_selected { ("  → ", OK, BRIGHT.bold(), BRIGHT) } else { ("    ", MUTED, MUTED, MUTED) };
+            let label = if slash { format!("/{name}") } else { name.clone() };
+            let row = vec![span(marker, marker_style), span(format!("{label:<31} "), name_style), span(description.lines().next().unwrap_or_default(), desc_style)];
             rows.push(truncate(&row, width));
         }
-        if matches.len() > menu_rows {
-            rows.extend([Vec::new(), vec![span(format!("  {}/{}", selected + 1, matches.len()), DIM)]]);
+        let remaining = matches.len().saturating_sub(first + menu_rows);
+        if remaining > 0 {
+            rows.push(vec![span(format!("    ↓ {remaining} more"), DIM)]);
+        } else if matches.len() > menu_rows {
+            rows.push(vec![span(format!("    {}/{}", selected + 1, matches.len()), DIM)]);
         }
         rows
     }

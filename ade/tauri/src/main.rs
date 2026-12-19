@@ -2,6 +2,7 @@
 
 mod browser;
 mod files;
+mod folder_dialog;
 mod forge;
 mod ipc;
 mod local_page;
@@ -197,6 +198,8 @@ fn main() {
             ipc::close_session,
             ipc::show_thread,
             ipc::warm_session,
+            ipc::folder_missing,
+            ipc::choose_session_folder,
             ipc::set_option,
             ipc::setup_to_ask,
             ipc::start_in_worktree,
@@ -211,6 +214,7 @@ fn main() {
             files::search_files,
             files::search_sessions,
             review::review_prompt,
+            review::review_images,
             term::term_open,
             term::term_write,
             term::term_close,
@@ -257,6 +261,7 @@ fn main() {
             thread::session_records,
             thread::mark_seen,
             thread::rename_session,
+            thread::copy_thread,
             thread::rewind_session,
             thread::save_draft,
             thread::session_files,

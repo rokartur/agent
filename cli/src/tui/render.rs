@@ -65,7 +65,7 @@ pub enum Color {
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
 pub struct Style {
     pub fg: Color,
-    pub bg: Option<u8>,
+    pub bg: Option<Color>,
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
@@ -92,7 +92,10 @@ impl Style {
         Style { underline: true, ..self }
     }
     pub const fn on(self, bg: u8) -> Style {
-        Style { bg: Some(bg), ..self }
+        Style { bg: Some(Color::Ansi(bg)), ..self }
+    }
+    pub const fn on_rgb(self, rgb: u32) -> Style {
+        Style { bg: Some(Color::Rgb(rgb)), ..self }
     }
 
     fn sgr(&self, palette: Palette) -> String {
@@ -102,7 +105,7 @@ impl Style {
         let (fg, bg) = match self.selected {
             _ if selection_reversed => (Color::Default, None),
             true => (Color::Exact(0), Some(Color::Exact(0xffffff))),
-            false => (self.fg, self.bg.map(Color::Ansi)),
+            false => (self.fg, self.bg),
         };
         let bg = bg.and_then(|bg| color_code(bg, true, palette));
         // 16 colors often put green text on a green background: on one, the terminal's own text color.
@@ -130,10 +133,10 @@ impl Style {
 }
 
 pub const PLAIN: Style = Style { fg: Color::Default, bg: None, bold: false, italic: false, underline: false, strikethrough: false, reverse: false, selected: false };
-pub const BRIGHT: Style = Style::fg(255);
-pub const MUTED: Style = Style::fg(245);
-pub const DIM: Style = Style::fg(241);
-pub const ACTIVE_TAB: Style = BRIGHT.bold().on(240);
+pub const BRIGHT: Style = Style::rgb(0xffffff);
+pub const MUTED: Style = Style::rgb(0x9e9e9e);
+pub const DIM: Style = Style::rgb(0x6e6e6e);
+pub const ACTIVE_TAB: Style = Style { reverse: true, ..Style::rgb(0x58a6ff).bold() };
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Span {

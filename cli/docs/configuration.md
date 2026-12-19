@@ -18,7 +18,7 @@ Everything lives under `~/.agents` (the agent dir) and, per project, under `.age
 | `modes/` | cached ponytail and caveman rule files, `agent/modes.rs` |
 | `plugins/<name>/` | `plugins.rs` |
 | `mcp.json`, `mcp-auth.json` | `mcp/config.rs`, `mcp/oauth.rs` |
-| `web-search.json` | web search provider keys, `tools/web/providers.rs` |
+| `web-search.json` | optional SearXNG URL and search provider settings, `tools/web/providers.rs` |
 | `workflows/` | saved workflow scripts and run logs, `agent/workflow.rs` |
 | `history.jsonl`, `skill-usage.jsonl` | prompt history, `/skill-usage` |
 | `peers/<pid>.sock`, `<pid>.json` | cross-session messaging, `agent/peers.rs` |

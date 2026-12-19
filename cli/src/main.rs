@@ -758,7 +758,7 @@ fn run(options: Options) -> Result<(), String> {
         if options.parent.is_some() {
             let web = |name: &str| options.web && matches!(name, "WebSearch" | "WebFetch" | "GetSearchContent");
             let root_only = |name: &str| tools::facts(name).is_some_and(|facts| facts.root_only);
-            let keep = |name: &str| if options.explore { matches!(name, "Read" | "Grep") } else { !root_only(name) || web(name) };
+            let keep = |name: &str| if options.explore { matches!(name, "Read" | "Grep" | "Glob" | "LSP") } else { !root_only(name) || web(name) };
             if let Some(tools) = agent.tools.as_array_mut() {
                 tools.retain(|tool| keep(tool["name"].as_str().unwrap_or_default()));
                 // Only the root starts background work: a terminal, or a script, which runs in a child of its own.
