@@ -29,6 +29,7 @@ function useServers(session: string | undefined, enabled: boolean) {
 export function ServersStatus({ session, open }: { session?: string; open: (url: string) => void }) {
   const { data } = useServers(session, true);
   const servers = data ?? [];
+  if (servers.length === 0) return null;
   const items = servers.map(({ port, command }) => ({
     id: String(port),
     label: `Open localhost:${port} (${command})`,
@@ -39,17 +40,15 @@ export function ServersStatus({ session, open }: { session?: string; open: (url:
       aria-label="Worktree status"
       className="flex h-5 flex-none justify-end border-t border-border-subtle px-3 text-xs"
     >
-      {servers.length > 0 && (
-        <ContextMenuRoot label="Local servers" items={items}>
-          <ContextMenuTrigger>
-            <button type="button" aria-label="Local servers in this worktree">
-              :{servers[0]!.port}
-              {servers.length > 1 ? ` +${servers.length - 1}` : ""}
-            </button>
-          </ContextMenuTrigger>
-          <ContextMenuPanel />
-        </ContextMenuRoot>
-      )}
+      <ContextMenuRoot label="Local servers" items={items}>
+        <ContextMenuTrigger>
+          <button type="button" aria-label="Local servers in this worktree">
+            :{servers[0]!.port}
+            {servers.length > 1 ? ` +${servers.length - 1}` : ""}
+          </button>
+        </ContextMenuTrigger>
+        <ContextMenuPanel />
+      </ContextMenuRoot>
     </footer>
   );
 }

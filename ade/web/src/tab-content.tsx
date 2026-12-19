@@ -241,7 +241,7 @@ function SessionThread({
         {said}
       </p>
       {fresh ? (
-        <h2 className="mb-4 px-4 text-center text-lg font-medium">
+        <h2 className="mb-4 px-4 text-center text-lg font-medium text-foreground">
           {records.data?.project_name
             ? `What should we build in ${records.data.project_name}?`
             : "What should we work on?"}
