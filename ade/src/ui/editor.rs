@@ -20,51 +20,7 @@ const AUTOSAVE: Duration = Duration::from_millis(800);
 /// Larger files open in the system's app: the kit editor holds about 50,000 lines.
 const EDITOR_LIMIT: u64 = 4 << 20;
 
-/// Who last changed one line, from `git blame`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Blame {
-    pub author: String,
-    /// Unix seconds.
-    pub time: u64,
-    pub summary: String,
-    /// The line is not committed yet.
-    pub uncommitted: bool,
-}
-
-/// Each line's last change in `path` of `dir`'s repository, as the working tree holds it.
-pub fn blame(dir: &Path, path: &str) -> Result<Vec<Blame>, String> {
-    let porcelain = crate::workspace::git(dir, &["blame", "--porcelain", "--", path])?;
-    Ok(parse_blame(&porcelain))
-}
-
-/// `git blame --porcelain`: a header per line, `<sha> <old line> <new line>`, then the commit's fields the first time
-/// the commit shows, then the line after a tab.
-fn parse_blame(porcelain: &str) -> Vec<Blame> {
-    let mut commits: std::collections::HashMap<&str, Blame> = std::collections::HashMap::new();
-    let mut lines = Vec::new();
-    let mut sha = "";
-    for line in porcelain.lines() {
-        if line.starts_with('\t') {
-            lines.push(commits.get(sha).cloned().expect("git names a commit before its line"));
-            continue;
-        }
-        let (key, value) = line.split_once(' ').unwrap_or((line, ""));
-        if key.len() == 40 && key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            sha = key;
-            let uncommitted = key.bytes().all(|byte| byte == b'0');
-            commits.entry(key).or_insert_with(|| Blame { author: String::new(), time: 0, summary: String::new(), uncommitted });
-            continue;
-        }
-        let Some(commit) = commits.get_mut(sha) else { continue };
-        match key {
-            "author" => commit.author = value.to_string(),
-            "author-time" => commit.time = value.parse().unwrap_or_default(),
-            "summary" => commit.summary = value.to_string(),
-            _ => {}
-        }
-    }
-    lines
-}
+pub use ade_core::files::{Blame, blame};
 
 /// The 0-based first and last line of each Markdown block of `text`: blocks end at a blank line outside a code fence.
 pub fn blocks(text: &str) -> Vec<(usize, usize)> {

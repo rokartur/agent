@@ -33,6 +33,16 @@ export type Bench =
 /**  `--bench-terminal`: a terminal printing 10 MB/s, the key to painted echo time, then 16 full terminals. */
 "terminal";
 
+/**  Who last changed one line, from `git blame`. */
+export type Blame = {
+	author: string,
+	/**  Unix seconds. */
+	time: number,
+	summary: string,
+	/**  The line is not committed yet. */
+	uncommitted: boolean,
+};
+
 /**  What a row's hover card adds to the index record, read when the card opens. */
 export type Card = Card_Serialize | Card_Deserialize;
 

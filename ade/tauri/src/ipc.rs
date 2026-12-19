@@ -42,6 +42,7 @@ pub struct Sessions {
 struct Live {
     events: async_channel::Sender<Event>,
     agent: Mutex<Option<Arc<Agent>>>,
+    cancel: Mutex<Option<async_channel::Sender<()>>>,
     /// Closed once the agent being started is up or failed: a second caller waits on it rather than starting another.
     starting: Mutex<Option<async_channel::Receiver<()>>>,
     /// Why the agent must not start: its worktree was not made.
@@ -247,6 +248,7 @@ pub(crate) fn prepare_worktree(app: &AppHandle, store: &Store, project: &str, cr
 /// ends. Refused while a turn runs.
 #[tauri::command]
 pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: Vec<String>) -> Result<String, String> {
+    let (cancel, stopped) = async_channel::bounded(1);
     let (meta, launch, live, history) = {
         let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
         let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
@@ -260,7 +262,6 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: 
             return Err("A turn is running".into());
         }
         let live = live(&app, &store, &id)?;
-        store.set_running(&id, true);
         let (command, launch) = launch_of(&store, &meta);
         // Mechanic 16: after a rewind or a switch the next prompt carries the history the new agent session lacks.
         let history = if meta.handoff {
@@ -273,6 +274,8 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: 
             meta.handoff = false;
             store.save_session(meta.clone())?;
         }
+        *live.cancel.lock().unwrap() = Some(cancel);
+        store.set_running(&id, true);
         (SessionMeta { command, ..meta }, launch, live, history)
     };
     let mut blocks = prompt_blocks(&text, &attachments);
@@ -283,7 +286,8 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: 
     let _ = events.send(Event::User { text, attachments }).await;
     let _ = events.send(Event::TurnStart).await;
     let ended = match agent(&live, &meta, &launch).await {
-        Ok(agent) => agent.prompt(blocks).await,
+        Ok(_) if stopped.try_recv().is_ok() => Ok(("cancelled".into(), None)),
+        Ok(agent) => prompt_until_stopped(&agent, blocks, stopped).await,
         Err(error) => Err(error),
     };
     let (stop_reason, tokens) = match ended {
@@ -297,8 +301,31 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: 
     // Through the intake, so the turn ends after every event the agent sent before its answer.
     let _ = events.send(Event::TurnEnd { stop_reason: stop_reason.clone(), tokens }).await;
     // At once, not when the intake reaches the end: a prompt queued in the page goes as soon as this answers.
+    live.cancel.lock().unwrap().take();
     app.state::<Mutex<Store>>().lock().unwrap().set_running(&id, false);
     Ok(stop_reason)
+}
+
+/// Poll the prompt first so a stop never reaches the protocol before its prompt request.
+async fn prompt_until_stopped(agent: &Agent, blocks: Vec<Value>, stopped: async_channel::Receiver<()>) -> Result<(String, Option<event::Tokens>), String> {
+    use std::future::{Future, poll_fn};
+    use std::pin::pin;
+    use std::task::Poll;
+
+    let mut prompt = pin!(agent.prompt(blocks));
+    let mut stop = pin!(stopped.recv());
+    let completed = poll_fn(|cx| {
+        if let Poll::Ready(result) = prompt.as_mut().poll(cx) {
+            return Poll::Ready(Some(result));
+        }
+        stop.as_mut().poll(cx).map(|_| None)
+    })
+    .await;
+    if let Some(result) = completed {
+        return result;
+    }
+    agent.cancel()?;
+    prompt.await
 }
 
 /// Starts session `id`'s agent before its first prompt, so the composer shows its pickers (mechanic 22).
@@ -350,8 +377,10 @@ pub fn cancel_turn(sessions: State<Sessions>, id: String) -> Result<(), String> 
         };
         answer_with(&live, None, request, answer)?;
     }
-    let agent = live.agent.lock().unwrap().clone();
-    agent.map_or(Ok(()), |agent| agent.cancel())
+    if let Some(cancel) = live.cancel.lock().unwrap().as_ref() {
+        let _ = cancel.try_send(());
+    }
+    Ok(())
 }
 
 /// Answers the permission request or question `request` of an `Event::Permission` or `Event::Question`.
@@ -418,7 +447,7 @@ fn live(app: &AppHandle, store: &Store, id: &str) -> Result<Arc<Live>, String> {
     let next = records.last().map_or(0, |record| record.seq + 1);
     let (app, session, folded) = (app.clone(), id.to_string(), turn.clone());
     std::thread::spawn(move || record_events(&app, &session, &log, next, &folded, &received));
-    let live = Arc::new(Live { events, agent: Mutex::new(None), starting: Mutex::new(None), refused: Mutex::new(None), turn });
+    let live = Arc::new(Live { events, agent: Mutex::new(None), cancel: Mutex::new(None), starting: Mutex::new(None), refused: Mutex::new(None), turn });
     all.insert(id.to_string(), live.clone());
     Ok(live)
 }
@@ -587,6 +616,7 @@ mod tests {
                 .register::<crate::review::Changes>()
                 .register::<crate::files::FileListing>()
                 .register::<ade_core::files::Found>()
+                .register::<ade_core::files::Blame>()
                 .register::<crate::files::SessionHit>()
                 .register::<crate::settings::SettingsView>()
                 .register::<crate::settings::Triage>()

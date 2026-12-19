@@ -127,6 +127,7 @@ const metrics =
       }
     : {
         term_p95_ms: report.flood_frame_p95_ms,
+        flood_mb_per_s: report.flood_mb_per_s,
         echo_p95_ms: report.echo_p95_ms,
         terms_rss_mb: sample("terminals_full").rssMb,
       };

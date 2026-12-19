@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  Blame,
   ActivityEntry,
   Card_Serialize as Card,
   Changes,
@@ -196,6 +197,18 @@ export const reviewImages = (id: string, against: string | null, path: string, o
   invoke<[string | null, string | null]>("review_images", { id, against, path, oldPath: oldPath ?? null });
 
 /** Session `id`'s files with the git status of each changed one. */
+let watchToken = 0;
+export function watchFiles(id: string, notify: () => void) {
+  const token = ++watchToken;
+  const changed = new Channel<void>();
+  changed.onmessage = notify;
+  const ready = invoke("watch_files", { id, token, changed }).catch((error) =>
+    console.error("Cannot watch files", error),
+  );
+  return () => {
+    void ready.then(() => invoke("unwatch_files", { token }));
+  };
+}
 export const sessionListing = (id: string) => invoke<FileListing>("session_listing", { id });
 
 /** The lines of session `id`'s files that hold `query`, case aside. */
@@ -204,10 +217,15 @@ export const searchFiles = (id: string, query: string) => invoke<Found[]>("searc
 /** The sessions whose prompts or replies hold `query`, with the first line that does. */
 export const searchSessions = (query: string) => invoke<SessionHit[]>("search_sessions", { query });
 
-export const readTextFile = (id: string, path: string) => invoke<string>("read_text_file", { id, path });
+export const fileBlame = (id: string, path: string, line: number) =>
+  invoke<Blame | null>("file_blame", { id, path, line });
+
+export const readImageFile = (id: string, path: string) => invoke<string>("read_image_file", { id, path });
+
+export const readTextFile = (id: string, path: string) => invoke<string | null>("read_text_file", { id, path });
 
 /** Saves `text` to `path` unless the disk no longer holds `expected`; then it fails with "<path> changed on disk.". */
-export const writeTextFile = (id: string, path: string, expected: string, text: string) =>
+export const writeTextFile = (id: string, path: string, expected: string | null, text: string) =>
   invoke("write_text_file", { id, path, expected, text });
 
 /** The diff comments as one prompt, anchored by path and line. */
@@ -280,7 +298,7 @@ export const keybindings = () => invoke<Record<string, string | null>>("keybindi
 
 /** Sets command `id`'s key, none when null; `isDefault` goes back to the default key. */
 export const setKeybinding = (id: string, key: string | null, isDefault: boolean) =>
-  invoke("set_keybinding", { id, key, default: isDefault });
+  invoke<Record<string, string | null>>("set_keybinding", { id, key, default: isDefault });
 
 /** The stored sessions, the most recently updated first. */
 export const sessions = () => invoke<SessionInfo[]>("sessions");

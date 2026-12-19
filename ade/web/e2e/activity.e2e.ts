@@ -57,3 +57,27 @@ test("a session opened from the bell stops waiting", async ({ launch }) => {
   await expect.poll(() => unread(home, "first")).toBe(false);
   await app.quit();
 });
+
+test("selected activity entries can be marked read or archived together", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("first", 1, { unread: true }), session("second", 2, { unread: true }), session("chat", 3)]);
+  for (const id of ["first", "second"]) {
+    seedSession(home, id, records([{ type: "turn_start" }, { type: "turn_end", stop_reason: "end_turn" }]));
+  }
+  const app = await launch(home);
+  await app.page.getByRole("button", { name: "Notifications, 2 waiting" }).click();
+  await app.page.getByRole("button", { name: "Show activity" }).click();
+  const page = app.page.getByRole("region", { name: "Activity" });
+  const first = page.getByRole("button", { name: /^FIRST,/ });
+  const second = page.getByRole("button", { name: /^SECOND,/ });
+  await first.click();
+  await second.click({ modifiers: ["Shift"] });
+  await expect(page.getByText("2 selected")).toBeVisible();
+  await page.getByRole("button", { name: "Mark read" }).click();
+  await expect.poll(() => [unread(home, "first"), unread(home, "second")]).toEqual([false, false]);
+  await first.click();
+  await second.click({ modifiers: ["ControlOrMeta"] });
+  await page.getByRole("button", { name: "Archive" }).click();
+  await expect(page.getByText("No activity yet")).toBeVisible();
+  await app.quit();
+});

@@ -1,11 +1,13 @@
+import { ContextTarget } from "./context-target";
 // The sidebar: every session in the index, grouped by project or sorted by attention into sections, as
 // ade-core's sidebar module lists them. Rows pick with cmd-click and shift-click, file by menu or drag, and an archive
 // can be undone for 5 s.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { ContextMenuPanel, ContextMenuRoot, ContextMenuTrigger } from "@rokartur/ui/context-menu";
+import { ContextMenuPanel, ContextMenuRoot } from "@rokartur/ui/context-menu";
 import { HoverCardContent, HoverCardRoot, HoverCardTrigger } from "@rokartur/ui/hover-card";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
+import { selectRows } from "./selection";
 import { Bell } from "./bell";
 import { Icon, IconButton } from "./icon";
 import {
@@ -91,16 +93,7 @@ export function Sidebar({ current, open, openInLane, openPage }: Props) {
       open(id);
       return;
     }
-    setPicked((picked) => {
-      const start = picked.length === 0 && current && order.includes(current) && current !== id ? [current] : picked;
-      const from = order.indexOf(start.at(-1) ?? "");
-      const to = order.indexOf(id);
-      if (event.shiftKey && from >= 0 && to >= 0) {
-        const range = order.slice(Math.min(from, to), Math.max(from, to) + 1);
-        return [...start, ...range.filter((row) => !start.includes(row))];
-      }
-      return start.includes(id) ? start.filter((row) => row !== id) : [...start, id];
-    });
+    setPicked((picked) => selectRows(picked, current, order, id, event.shiftKey));
   };
 
   return (
@@ -217,17 +210,24 @@ function GroupView({ group, view, ...props }: GroupProps) {
   // Rows take a drop where it has a meaning: within a project, or into a stored section.
   const dropSection: Section | null | undefined =
     kind.kind === "project" ? null : kind.kind === "section" && kind.section ? kind.section : undefined;
-  const heading = (
-    <div className="group/heading flex h-7 items-center gap-1.5 px-2 text-xs text-secondary">
-      <button
-        aria-expanded={!folded}
-        onClick={() => props.toggle("folded", group.title)}
-        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-      >
-        {kind.kind === "project" && <Monogram letter={kind.monogram} />}
-        <span className="truncate font-medium">{kind.kind === "project" ? kind.label : group.title}</span>
-        <span>{group.rows.length}</span>
-      </button>
+  const heading = (target?: ComponentProps<"div">) => (
+    <div
+      {...target}
+      role="button"
+      tabIndex={0}
+      aria-label={kind.kind === "project" ? `${kind.label} project` : undefined}
+      aria-expanded={!folded}
+      onClick={() => props.toggle("folded", group.title)}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        props.toggle("folded", group.title);
+      }}
+      className="group/heading flex h-7 items-center gap-1.5 px-2 text-xs text-secondary"
+    >
+      {kind.kind === "project" && <Monogram letter={kind.monogram} />}
+      <span className="truncate font-medium">{kind.kind === "project" ? kind.label : group.title}</span>
+      <span className="flex-1">{group.rows.length}</span>
       <Icon name={folded ? "chevron-right" : "chevron-down"} className="size-3.5" />
     </div>
   );
@@ -255,11 +255,11 @@ function GroupView({ group, view, ...props }: GroupProps) {
             },
           ]}
         >
-          <ContextMenuTrigger>{heading}</ContextMenuTrigger>
+          <ContextTarget>{heading}</ContextTarget>
           <ContextMenuPanel />
         </ContextMenuRoot>
       ) : (
-        heading
+        heading()
       )}
       {!folded && (
         <ul className="flex flex-col gap-0.5">
@@ -310,82 +310,86 @@ function RowView({
   return (
     <li className={cn(row.nested && "ml-3 border-l border-border-subtle pl-1")}>
       <ContextMenuRoot label={`${row.title} session`} items={items}>
-        <ContextMenuTrigger>
-          <HoverCardRoot openDelay={500}>
-            <HoverCardTrigger>
-              <div
-                role="button"
-                tabIndex={0}
-                data-session={row.id}
-                aria-current={row.id === current ? "true" : undefined}
-                aria-pressed={isPicked}
-                draggable
-                // The context menu's trigger opens on a plain click and the hover card's at once: a click here opens the
-                // session, so neither sees it.
-                onClick={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  click(row.id, event);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter") return;
-                  event.stopPropagation();
-                  click(row.id, event);
-                }}
-                onDragStart={(event) => event.dataTransfer.setData("application/x-ade-session", row.id)}
-                onDragOver={(event) => {
-                  if (dropSection === undefined || !event.dataTransfer.types.includes("application/x-ade-session"))
-                    return;
-                  event.preventDefault();
-                  setOver(true);
-                }}
-                onDragLeave={() => setOver(false)}
-                onDrop={(event) => {
-                  setOver(false);
-                  const dragged = event.dataTransfer.getData("application/x-ade-session");
-                  if (!dragged || dropSection === undefined) return;
-                  event.preventDefault();
-                  void dropSession(dragged, row.id, dropSection, !!view.by_project).then(refresh);
-                }}
-                className={cn(
-                  "flex cursor-default flex-col gap-0.5 rounded-lg border border-transparent p-2 select-none",
-                  active
-                    ? "bg-foreground/7 dark:bg-foreground/8"
-                    : "hover:bg-foreground/4.5 dark:hover:bg-foreground/5",
-                  over && "border-accent",
-                )}
-              >
-                <div className="flex items-center gap-1.5 text-xs text-secondary">
-                  <Monogram letter={row.monogram} />
-                  <span className="min-w-0 flex-1 truncate">{row.project_label}</span>
-                  <span className="flex-none">{row.ago}</span>
-                </div>
+        <ContextTarget>
+          {(target) => (
+            <HoverCardRoot openDelay={500}>
+              <HoverCardTrigger>
                 <div
+                  {...target}
+                  role="button"
+                  tabIndex={0}
+                  data-session={row.id}
+                  aria-current={row.id === current ? "true" : undefined}
+                  aria-pressed={isPicked}
+                  draggable
+                  // The context menu's trigger opens on a plain click and the hover card's at once: a click here opens the
+                  // session, so neither sees it.
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    click(row.id, event);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" && event.key !== " ") return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    click(row.id, event);
+                  }}
+                  onDragStart={(event) => event.dataTransfer.setData("application/x-ade-session", row.id)}
+                  onDragOver={(event) => {
+                    if (dropSection === undefined || !event.dataTransfer.types.includes("application/x-ade-session"))
+                      return;
+                    event.preventDefault();
+                    setOver(true);
+                  }}
+                  onDragLeave={() => setOver(false)}
+                  onDrop={(event) => {
+                    setOver(false);
+                    const dragged = event.dataTransfer.getData("application/x-ade-session");
+                    if (!dragged || dropSection === undefined) return;
+                    event.preventDefault();
+                    void dropSession(dragged, row.id, dropSection, !!view.by_project).then(refresh);
+                  }}
                   className={cn(
-                    "flex min-w-0 items-center gap-1.5 text-sm",
-                    active ? "text-foreground" : "text-foreground/85",
-                    row.status === "done" && "font-medium",
+                    "flex cursor-default flex-col gap-0.5 rounded-lg border border-transparent p-2 select-none",
+                    active
+                      ? "bg-foreground/7 dark:bg-foreground/8"
+                      : "hover:bg-foreground/4.5 dark:hover:bg-foreground/5",
+                    over && "border-accent",
                   )}
                 >
-                  {row.coordinator && (
-                    <span className="flex size-4 flex-none items-center justify-center rounded-full bg-accent text-[9px] text-accent-foreground">
-                      {row.title.charAt(0).toUpperCase()}
-                    </span>
-                  )}
-                  <span className="min-w-0 flex-1 truncate">{row.title}</span>
+                  <div className="flex items-center gap-1.5 text-xs text-secondary">
+                    <Monogram letter={row.monogram} />
+                    <span className="min-w-0 flex-1 truncate">{row.project_label}</span>
+                    <span className="flex-none">{row.ago}</span>
+                  </div>
+                  <div
+                    className={cn(
+                      "flex min-w-0 items-center gap-1.5 text-sm",
+                      active ? "text-foreground" : "text-foreground/85",
+                      row.status === "done" && "font-medium",
+                    )}
+                  >
+                    {row.coordinator && (
+                      <span className="flex size-4 flex-none items-center justify-center rounded-full bg-accent text-[9px] text-accent-foreground">
+                        {row.title.charAt(0).toUpperCase()}
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate">{row.title}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-xs text-secondary">
+                    <Glyph status={row.status} />
+                    <span className="min-w-0 flex-1 truncate">{row.state}</span>
+                    <span className="flex-none">{row.agent}</span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5 text-xs text-secondary">
-                  <Glyph status={row.status} />
-                  <span className="min-w-0 flex-1 truncate">{row.state}</span>
-                  <span className="flex-none">{row.agent}</span>
-                </div>
-              </div>
-            </HoverCardTrigger>
-            <HoverCardContent side="right" align="start">
-              <SessionCard row={row} />
-            </HoverCardContent>
-          </HoverCardRoot>
-        </ContextMenuTrigger>
+              </HoverCardTrigger>
+              <HoverCardContent side="right" align="start">
+                <SessionCard row={row} />
+              </HoverCardContent>
+            </HoverCardRoot>
+          )}
+        </ContextTarget>
         <ContextMenuPanel />
       </ContextMenuRoot>
       {row.children > 0 && (
