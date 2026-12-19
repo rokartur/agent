@@ -268,6 +268,7 @@ mod tests {
 
     #[test]
     fn rewind_restores_shell_edit_and_keeps_concurrent_user_edit_while_clone_preserves_original() {
+        let _index = super::super::snapshots::tests::SNAPSHOT_INDEX.lock().unwrap();
         let root = std::env::temp_dir().join(format!("agent-rewind-handoff-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let repo = root.join("repo");
