@@ -64,12 +64,20 @@ impl App {
                 let point = self.layout.transcript_point(self.scroll, row, mouse.column);
                 let line = self.transcript_line(point.line);
                 let Some(url) = link_at(&line, point.column) else { return };
-                self.ask_terminal(json!({"open": url}));
+                if url.starts_with("file://") {
+                    self.ask_terminal(json!({"open_file": url}));
+                } else {
+                    self.ask_terminal(json!({"open": url}));
+                }
             }
             MouseEventKind::Up(MouseButton::Left) => {
                 let Some(line) = self.layout.panel_line(row) else { return };
                 let Some(url) = link_at(line, mouse.column as usize) else { return };
-                self.ask_terminal(json!({"open": url}));
+                if url.starts_with("file://") {
+                    self.ask_terminal(json!({"open_file": url}));
+                } else {
+                    self.ask_terminal(json!({"open": url}));
+                }
             }
             _ => {}
         }
@@ -174,8 +182,8 @@ impl App {
                 query.insert(&line);
                 *index = 0;
             }
-            Some(Panel::Settings { row, query, tabs_focused }) => {
-                *tabs_focused = false;
+            Some(Panel::Settings { row, query, focus }) => {
+                *focus = SettingsFocus::Search;
                 let query = query.get_or_insert_with(Editor::new);
                 query.insert(&line);
                 if let Some(&first) = matching_settings(&query.text()).first() {
@@ -194,6 +202,7 @@ impl App {
     }
 
     pub(super) fn key(&mut self, key: KeyEvent) {
+        self.user_active_for_suggestion = true;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
@@ -201,16 +210,55 @@ impl App {
             self.git_sidebar_key(key);
             return;
         }
-        if std::mem::take(&mut self.ctrl_x) && matches!(key.code, KeyCode::Char('o' | 'y')) && self.panel.is_none() {
-            return self.allow_denied(self.auto_denials.len() - 1, key.code == KeyCode::Char('y'));
+        if self.panel.is_none()
+            && let Some((first, at)) = self.pending_chord.take()
+            && at.elapsed() <= keybindings::CHORD_TIMEOUT
+            && let Some(action) = self.keymap.resolve_chord(first, key)
+        {
+            self.run_key_action(action, alt);
+            return;
         }
-        if ctrl && key.code == KeyCode::Char('x') && self.panel.is_none() && !self.auto_denials.is_empty() {
+        if std::mem::take(&mut self.ctrl_x) && self.panel.is_none() {
+            if ctrl && key.code == KeyCode::Char('e') {
+                self.open_external_editor();
+                return;
+            }
+            if matches!(key.code, KeyCode::Char('o' | 'y')) && !self.auto_denials.is_empty() {
+                return self.allow_denied(self.auto_denials.len() - 1, key.code == KeyCode::Char('y'));
+            }
+        }
+        if self.panel.is_none() && self.keymap.starts_chord(key) && !(ctrl && key.code == KeyCode::Char('x') && !self.auto_denials.is_empty()) {
+            self.pending_chord = Some((key, Instant::now()));
+            return;
+        }
+        if ctrl && key.code == KeyCode::Char('x') && self.panel.is_none() {
             self.ctrl_x = true;
             return;
         }
         if self.panel.is_some() {
             self.panel_key(key);
             return;
+        }
+        if self.transcript_nav.active {
+            self.transcript_nav_key(key);
+            return;
+        }
+        if self.settings.editor_mode == "vim" && self.recording.is_none() {
+            if self.editor.vim_mode() == editor::VimMode::Insert && key.code == KeyCode::Esc {
+                self.editor.set_vim_mode(editor::VimMode::Normal);
+                return;
+            }
+            if self.editor.vim_mode() == editor::VimMode::Normal {
+                match self.editor.vim_normal_key(key, self.layout.width) {
+                    editor::VimAction::Handled => return,
+                    editor::VimAction::Submit => {
+                        self.submit_editor(alt);
+                        self.editor.set_vim_mode(editor::VimMode::Insert);
+                        return;
+                    }
+                    editor::VimAction::Passthrough => {}
+                }
+            }
         }
         if self.recording.is_some() {
             match key.code {
@@ -261,6 +309,7 @@ impl App {
         if self.editor.text() != before {
             self.menu_index = 0;
             self.input_selection = Selection::default();
+            self.show_shortcuts = false;
         }
     }
 
@@ -271,27 +320,27 @@ impl App {
     }
 
     pub(super) fn edit_key(&mut self, key: KeyEvent, ctrl: bool, alt: bool, shift: bool) {
+        if let Some(action) = self.keymap.resolve_override_single(key) {
+            self.run_key_action(action, alt);
+            return;
+        }
         match key.code {
-            KeyCode::Enter if shift || (alt && self.working.is_none()) => self.editor.newline(),
-            KeyCode::Char('j') if ctrl => self.editor.newline(),
-            KeyCode::Enter => {
-                if self.editor.text().trim().is_empty() {
-                    return;
+            KeyCode::Enter if shift || (alt && self.working.is_none()) => {
+                if !self.keymap.is_overridden(keybindings::Action::ChatNewline) {
+                    self.editor.newline();
                 }
-                let text = self.editor.take();
-                if let Some(view) = &self.viewed {
-                    match view.run.message(&text) {
-                        Ok(()) => self.hint = Some((format!("Sent to {}", view.run.label), Instant::now())),
-                        Err(error) => {
-                            self.editor.set(&text);
-                            self.hint = Some((error, Instant::now()));
-                        }
-                    }
-                    return;
-                }
-                self.save_history(&text);
-                self.submit(text, alt);
             }
+            KeyCode::Char('j') if ctrl => {
+                if !self.keymap.is_overridden(keybindings::Action::ChatNewline) {
+                    self.editor.newline();
+                }
+            }
+            KeyCode::Enter => {
+                if !self.keymap.is_overridden(keybindings::Action::ChatSubmit) {
+                    self.submit_editor(alt);
+                }
+            }
+            KeyCode::Esc if self.show_shortcuts => self.show_shortcuts = false,
             KeyCode::Esc if self.viewed.is_some() => self.view_run(None),
             // Queued messages build on the prompt, so Esc keeps it and they go out after the abort.
             KeyCode::Esc if self.working.is_some() && self.editor.is_empty() && !answered(&self.entries) && self.steering.lock().unwrap().is_empty() && self.queued_commands.is_empty() => {
@@ -306,6 +355,12 @@ impl App {
             KeyCode::Esc if self.hint.as_ref().is_some_and(|(text, _)| text == REWIND_HINT) => {
                 self.hint = None;
                 let _ = self.commands.send(Command::RewindPoints);
+            }
+            KeyCode::Tab | KeyCode::Right if self.editor.ghost().is_some() => {
+                self.editor.accept_ghost();
+            }
+            KeyCode::Esc if self.editor.ghost().is_some() => {
+                self.editor.set_ghost(None);
             }
             KeyCode::Esc => self.hint = Some((REWIND_HINT.into(), Instant::now())),
             KeyCode::Char('c') if ctrl => self.ctrl_c(),
@@ -323,17 +378,29 @@ impl App {
                 self.expanded = !self.expanded;
             }
             KeyCode::Char('l') if ctrl => self.invalidate_screens(),
+            KeyCode::Char('g') if ctrl && !alt => self.open_external_editor(),
+            KeyCode::Char('b') if ctrl && !alt && self.working.is_some() => {
+                self.background_request.store(true, Ordering::Relaxed);
+                self.hint = Some(("Moving running job to background...".into(), Instant::now()));
+            }
+            KeyCode::Char('t') if ctrl && !alt => self.enter_transcript_nav(),
+            KeyCode::Up if shift && self.editor.is_empty() => self.enter_transcript_nav(),
+            KeyCode::Char('s') if ctrl && !alt => self.toggle_stash_draft(),
             KeyCode::Char('r') if ctrl => self.open_history(),
             KeyCode::BackTab => self.cycle_permission_mode(),
             KeyCode::Char('m') if alt && !ctrl => self.cycle_permission_mode(),
             KeyCode::Char('t') if alt && !ctrl => self.cycle_thinking(),
             KeyCode::Char('p') if alt && !ctrl => self.open_models(Setting::Model, "", ModelsBack::Close),
+            KeyCode::Char('P') if alt && !ctrl => self.cycle_model(),
             KeyCode::Char('o') if alt && !ctrl => self.submit("/fast".into(), false),
             // Option+T and Option+P type these on a US Mac layout unless the terminal sends Option as Meta. Option+O's ø is a
             // Danish and Norwegian letter, so it stays text.
             KeyCode::Char('†') if cfg!(target_os = "macos") => self.cycle_thinking(),
             KeyCode::Char('π') if cfg!(target_os = "macos") => self.open_models(Setting::Model, "", ModelsBack::Close),
-            KeyCode::Char('p') if ctrl => self.cycle_model(),
+            KeyCode::Char('p') if ctrl => self.editor.up(self.layout.width),
+            KeyCode::Char('n') if ctrl => self.editor.down(self.layout.width),
+            #[cfg(unix)]
+            KeyCode::Char('z') if ctrl && !alt && !key.modifiers.contains(KeyModifiers::SUPER) => self.ask_terminal(json!({"suspend": true})),
             KeyCode::Up if alt => {
                 let steering = std::mem::take(&mut *self.steering.lock().unwrap());
                 let draft = self.editor.text();
@@ -360,10 +427,290 @@ impl App {
                 self.panel = Some(Panel::Agents { row: 1 });
             }
             KeyCode::Down => self.editor.down(self.layout.width),
-            KeyCode::Char('?') if self.editor.is_empty() => self.push(Item::Lines(hotkeys_lines())),
-            KeyCode::Char('v') if ctrl => self.ask_terminal(json!({"paste_image": true})),
+            KeyCode::Char('?') if self.editor.is_empty() => self.show_shortcuts = !self.show_shortcuts,
+            KeyCode::Char('v') if ctrl || (cfg!(windows) && alt && !ctrl) => self.ask_terminal(json!({"paste_image": true})),
             _ => _ = self.editor.edit_key(key),
         }
+    }
+
+    fn submit_editor(&mut self, alt: bool) {
+        if self.editor.text().trim().is_empty() {
+            return;
+        }
+        let text = self.editor.take();
+        if let Some(view) = &self.viewed {
+            match view.run.message(&text) {
+                Ok(()) => self.hint = Some((format!("Sent to {}", view.run.label), Instant::now())),
+                Err(error) => {
+                    self.editor.set(&text);
+                    self.hint = Some((error, Instant::now()));
+                }
+            }
+            return;
+        }
+        self.save_history(&text);
+        self.submit(text, alt);
+        if self.editor.is_empty() && self.images.is_empty() && self.stashed_draft.is_some() {
+            self.restore_stashed_draft();
+        }
+    }
+
+    fn run_key_action(&mut self, action: keybindings::Action, alt: bool) {
+        use keybindings::Action;
+        match action {
+            Action::ChatSubmit => self.submit_editor(alt),
+            Action::ChatNewline => self.editor.newline(),
+            Action::ChatExternalEditor => self.open_external_editor(),
+            Action::ChatStashDraft => self.toggle_stash_draft(),
+            Action::ChatCycleMode => self.cycle_permission_mode(),
+            Action::ChatCycleThinking => self.cycle_thinking(),
+            Action::ChatOpenModels => self.open_models(Setting::Model, "", ModelsBack::Close),
+            Action::ChatCyclePinnedModel => self.cycle_model(),
+            Action::ChatFast => self.submit("/fast".into(), false),
+            Action::ChatHistorySearch => self.open_history(),
+            Action::ChatPasteImage => self.ask_terminal(json!({"paste_image": true})),
+            Action::ChatHistoryPrev => self.editor.up(self.layout.width),
+            Action::ChatHistoryNext => self.editor.down(self.layout.width),
+            Action::TranscriptExpand => self.expanded = !self.expanded,
+            Action::AppRedraw => self.invalidate_screens(),
+            Action::AppSuspend => {
+                #[cfg(unix)]
+                self.ask_terminal(json!({"suspend": true}));
+            }
+            Action::ChatBackground => {
+                if self.working.is_some() {
+                    self.background_request.store(true, Ordering::Relaxed);
+                    self.hint = Some(("Moving running job to background...".into(), Instant::now()));
+                }
+            }
+        }
+    }
+
+    fn enter_transcript_nav(&mut self) {
+        let total = self.layout.transcript_total;
+        self.transcript_nav = TranscriptNav { active: true, line: total.saturating_sub(1), col: 0, anchor: None };
+        self.selection = Selection::default();
+    }
+
+    fn transcript_nav_key(&mut self, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        let total = self.layout.transcript_total;
+        let max_line = total.saturating_sub(1);
+        let visible = self.layout.transcript_rows.max(1);
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.transcript_nav.active = false;
+                self.transcript_nav.anchor = None;
+                self.selection = Selection::default();
+                return;
+            }
+            KeyCode::Char('[') => {
+                let plain = self.plain_transcript();
+                self.ask_terminal(json!({"dump_scrollback": plain}));
+                return;
+            }
+            KeyCode::Char('v') if !shift => {
+                let plain = self.plain_transcript();
+                self.ask_terminal(json!({"edit": {"text": plain, "readonly": true}}));
+                return;
+            }
+            KeyCode::Char('V') => {
+                if self.transcript_nav.anchor.is_some() {
+                    self.transcript_nav.anchor = None;
+                    self.selection = Selection::default();
+                } else {
+                    self.transcript_nav.anchor = Some((self.transcript_nav.line, 0, true));
+                    self.sync_nav_selection();
+                }
+                return;
+            }
+            KeyCode::Char('s') | KeyCode::Char(' ') => {
+                if self.transcript_nav.anchor.is_some() {
+                    self.transcript_nav.anchor = None;
+                    self.selection = Selection::default();
+                } else {
+                    self.transcript_nav.anchor = Some((self.transcript_nav.line, self.transcript_nav.col, false));
+                    self.sync_nav_selection();
+                }
+                return;
+            }
+            KeyCode::Char('y') => {
+                if self.transcript_nav.anchor.is_none() {
+                    self.transcript_nav.anchor = Some((self.transcript_nav.line, 0, true));
+                    self.sync_nav_selection();
+                }
+                let text = self.selected_text();
+                if !text.is_empty() {
+                    self.copy_selection(&text);
+                }
+                self.transcript_nav.anchor = None;
+                self.selection = Selection::default();
+                return;
+            }
+            KeyCode::Enter | KeyCode::Char(']') if key.code == KeyCode::Enter || ctrl => {
+                let line = self.transcript_line(self.transcript_nav.line);
+                if let Some(url) = link_at(&line, self.transcript_nav.col).or_else(|| {
+                    line.iter().find_map(|s| s.link.clone()).or_else(|| {
+                        let full: String = line.iter().map(|s| s.text.as_str()).collect();
+                        render::split_link(&full).map(|(_, u, _)| u.to_string())
+                    })
+                }) {
+                    if url.starts_with("file://") {
+                        self.ask_terminal(json!({"open_file": url}));
+                    } else {
+                        self.ask_terminal(json!({"open": url}));
+                    }
+                }
+                return;
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                if shift && self.transcript_nav.anchor.is_none() {
+                    self.transcript_nav.anchor = Some((self.transcript_nav.line, self.transcript_nav.col, false));
+                }
+                self.transcript_nav.line = self.transcript_nav.line.saturating_sub(1);
+            }
+            KeyCode::Char('j') | KeyCode::Down => {
+                if shift && self.transcript_nav.anchor.is_none() {
+                    self.transcript_nav.anchor = Some((self.transcript_nav.line, self.transcript_nav.col, false));
+                }
+                self.transcript_nav.line = (self.transcript_nav.line + 1).min(max_line);
+            }
+            KeyCode::Char('h') | KeyCode::Left => {
+                if shift && self.transcript_nav.anchor.is_none() {
+                    self.transcript_nav.anchor = Some((self.transcript_nav.line, self.transcript_nav.col, false));
+                }
+                self.transcript_nav.col = self.transcript_nav.col.saturating_sub(1);
+            }
+            KeyCode::Char('l') | KeyCode::Right => {
+                if shift && self.transcript_nav.anchor.is_none() {
+                    self.transcript_nav.anchor = Some((self.transcript_nav.line, self.transcript_nav.col, false));
+                }
+                self.transcript_nav.col += 1;
+            }
+            KeyCode::Char('w') => {
+                let text = self.transcript_line(self.transcript_nav.line).iter().map(|s| s.text.as_str()).collect::<String>();
+                let chars: Vec<char> = text.chars().collect();
+                let mut c = self.transcript_nav.col.min(chars.len());
+                while c < chars.len() && !chars[c].is_whitespace() {
+                    c += 1;
+                }
+                while c < chars.len() && chars[c].is_whitespace() {
+                    c += 1;
+                }
+                self.transcript_nav.col = c;
+            }
+            KeyCode::Char('b') => {
+                let text = self.transcript_line(self.transcript_nav.line).iter().map(|s| s.text.as_str()).collect::<String>();
+                let chars: Vec<char> = text.chars().collect();
+                let mut c = self.transcript_nav.col.min(chars.len());
+                while c > 0 && chars[c - 1].is_whitespace() {
+                    c -= 1;
+                }
+                while c > 0 && !chars[c - 1].is_whitespace() {
+                    c -= 1;
+                }
+                self.transcript_nav.col = c;
+            }
+            KeyCode::Char('{') => {
+                for l in (0..self.transcript_nav.line).rev() {
+                    let row = self.transcript_line(l).iter().map(|s| s.text.as_str()).collect::<String>();
+                    if row.trim_start().starts_with('❯') || row.trim_start().starts_with('>') {
+                        self.transcript_nav.line = l;
+                        self.transcript_nav.col = 0;
+                        break;
+                    }
+                }
+            }
+            KeyCode::Char('}') => {
+                for l in (self.transcript_nav.line + 1)..=max_line {
+                    let row = self.transcript_line(l).iter().map(|s| s.text.as_str()).collect::<String>();
+                    if row.trim_start().starts_with('❯') || row.trim_start().starts_with('>') {
+                        self.transcript_nav.line = l;
+                        self.transcript_nav.col = 0;
+                        break;
+                    }
+                }
+            }
+            KeyCode::PageUp => self.transcript_nav.line = self.transcript_nav.line.saturating_sub(visible),
+            KeyCode::PageDown => self.transcript_nav.line = (self.transcript_nav.line + visible).min(max_line),
+            _ => return,
+        }
+        // Keep cursor line scrolled into view.
+        if total > visible {
+            let max_scroll = total - visible;
+            let top = max_scroll.saturating_sub(self.scroll);
+            let bottom = top + visible - 1;
+            if self.transcript_nav.line < top {
+                self.scroll = max_scroll.saturating_sub(self.transcript_nav.line);
+            } else if self.transcript_nav.line > bottom {
+                self.scroll = max_scroll.saturating_sub(self.transcript_nav.line.saturating_sub(visible - 1));
+            }
+        }
+        self.sync_nav_selection();
+    }
+
+    fn sync_nav_selection(&mut self) {
+        let Some((a_line, a_col, whole_line)) = self.transcript_nav.anchor else { return };
+        let (start_line, end_line) = if a_line <= self.transcript_nav.line { (a_line, self.transcript_nav.line) } else { (self.transcript_nav.line, a_line) };
+        if whole_line {
+            let start = selection::Point { line: start_line, column: 0 };
+            let end = selection::Point { line: end_line, column: usize::MAX / 2 };
+            self.selection.press(start, "");
+            self.selection.drag(end, "");
+        } else {
+            let start = selection::Point { line: a_line, column: a_col };
+            let end = selection::Point { line: self.transcript_nav.line, column: self.transcript_nav.col };
+            self.selection.press(start, "");
+            self.selection.drag(end, "");
+        }
+    }
+
+    /// Formats the conversation transcript as plain Markdown for `[` scrollback dump and `v` external editor.
+    pub(super) fn plain_transcript(&self) -> String {
+        let mut out = Vec::new();
+        for entry in &self.entries {
+            match &entry.item {
+                Item::User(text) => out.push(format!("## You\n\n{text}")),
+                Item::Assistant { text, .. } if !text.trim().is_empty() => out.push(format!("## Agent\n\n{}", text.trim())),
+                Item::Tool { name, input, result, .. } => {
+                    let status = match result {
+                        None => "running",
+                        Some((_, false)) => "ok",
+                        Some((_, true)) => "error",
+                    };
+                    out.push(format!("- `{name}` ({status}) {}", input));
+                }
+                Item::System { source, text, .. } => out.push(format!("* [{source}] {text}")),
+                Item::Error(text) => out.push(format!("! Error: {text}")),
+                _ => {}
+            }
+        }
+        out.join("\n\n")
+    }
+
+    pub(super) fn open_external_editor(&mut self) {
+        self.ask_terminal(json!({"edit": {"text": self.editor.expanded_text()}}));
+    }
+
+    pub(super) fn toggle_stash_draft(&mut self) {
+        if !self.editor.is_empty() || !self.images.is_empty() {
+            let (text, pastes) = self.editor.take_draft();
+            let images = std::mem::take(&mut self.images);
+            let previous = self.stashed_draft.replace(StashedDraft { text, pastes, images });
+            if let Some(prev) = previous {
+                self.editor.restore_draft(&prev.text, prev.pastes);
+                self.images = prev.images;
+            }
+        } else {
+            self.restore_stashed_draft();
+        }
+    }
+
+    fn restore_stashed_draft(&mut self) {
+        let Some(stashed) = self.stashed_draft.take() else { return };
+        self.editor.restore_draft(&stashed.text, stashed.pastes);
+        self.images = stashed.images;
     }
 
     pub(super) fn attach(&mut self, image: Result<Value, String>) {

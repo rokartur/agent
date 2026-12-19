@@ -7,6 +7,7 @@ pub mod badge;
 pub mod document;
 pub mod event;
 pub mod fake;
+pub mod file_watch;
 pub mod files;
 pub mod forge;
 pub mod instance;

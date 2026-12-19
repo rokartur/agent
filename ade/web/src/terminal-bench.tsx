@@ -24,13 +24,14 @@ while time.time() - start < 5:
 `;
 
 const ECHO = `
-import sys
+import os, tty
+tty.setraw(0)
+os.write(1, b"ready")
 while True:
-    c = sys.stdin.read(1)
+    c = os.read(0, 1)
     if not c:
         break
-    sys.stdout.write(c)
-    sys.stdout.flush()
+    os.write(1, c)
 `;
 
 /** `--bench-terminal`: the terminal budgets of ADR 0008, measured with the terminal #495 picked. */
@@ -57,58 +58,99 @@ function open(parent: HTMLElement) {
   return { term, element };
 }
 
-/** Runs `command` in terminal `term`; `painted` runs in the frame after each output message is written. */
-async function attach(term: Terminal, command: string[], painted?: () => void) {
+async function attach(term: Terminal, command: string[]) {
   const id = nextId++;
-  const received: number[] = [];
   let bytes = 0;
-  await openTerminal(id, command, null, OPTIONS.cols, OPTIONS.rows, (output) => {
-    received.push(performance.now());
-    bytes += output.byteLength;
-    term.write(new Uint8Array(output));
-    if (painted) requestAnimationFrame(painted);
+  let lastByte = 0;
+  let finish!: (how: string) => void;
+  const exited = new Promise<string>((resolve) => {
+    finish = resolve;
   });
-  return { id, received, bytes: () => bytes };
+  await openTerminal(
+    id,
+    command,
+    null,
+    OPTIONS.cols,
+    OPTIONS.rows,
+    (output) => {
+      bytes += output.byteLength;
+      lastByte = performance.now();
+      term.write(new Uint8Array(output));
+    },
+    finish,
+  );
+  return { id, exited, bytes: () => bytes, lastByte: () => lastByte };
 }
 
 async function flood(shown: HTMLElement) {
   const { term, element } = open(shown);
   const frames = frameIntervals();
   const started = performance.now();
-  const { id, received, bytes } = await attach(term, ["python3", "-u", "-c", FLOOD]);
-  // The program prints for 5 s; then the stream stops and the last chunk paints.
-  while (performance.now() - started < 5_000 || performance.now() - (received.at(-1) ?? 0) < 500) await sleep(100);
-  const lastByte = received.at(-1) ?? started;
-  await new Promise<void>((resolve) => term.write("", resolve));
-  const intervals = frames.stop();
-  await closeTerminal(id);
-  term.dispose();
-  element.remove();
-  return {
-    flood_frame_p95_ms: percentile(intervals, 95),
-    flood_mb_per_s: bytes() / 1e6 / ((lastByte - started) / 1000),
-  };
+  const pty = await attach(term, ["python3", "-u", "-c", FLOOD]);
+  try {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("flood producer timed out")), 30_000);
+    });
+    const how = await Promise.race([pty.exited, timeout]).finally(() => clearTimeout(timer));
+    if (how !== "Exited with code 0." || !pty.bytes()) throw new Error(`flood producer: ${how} (${pty.bytes()} bytes)`);
+    await new Promise<void>((resolve) => term.write("", resolve));
+    return {
+      flood_frame_p95_ms: percentile(frames.stop(), 95),
+      flood_mb_per_s: pty.bytes() / 1e6 / ((pty.lastByte() - started) / 1000),
+    };
+  } finally {
+    frames.stop();
+    await closeTerminal(pty.id);
+    term.dispose();
+    element.remove();
+  }
+}
+
+/** xterm fires onRender after drawing. Match the buffer too, so another row redraw cannot acknowledge this key. */
+function rendered(term: Terminal, matches: () => boolean) {
+  return new Promise<number>((resolve, reject) => {
+    const listener = term.onRender(() => {
+      if (!matches()) return;
+      clearTimeout(timer);
+      listener.dispose();
+      resolve(performance.now());
+    });
+    const timer = setTimeout(() => {
+      listener.dispose();
+      reject(new Error("the terminal did not render the expected echo within 5 seconds"));
+    }, 5_000);
+  });
 }
 
 async function echo(shown: HTMLElement) {
   const { term, element } = open(shown);
-  let onPainted = () => {};
-  const { id } = await attach(term, ["python3", "-u", "-c", ECHO], () => onPainted());
-  await sleep(1_000);
-  const times: number[] = [];
-  for (let n = 0; n < 200; n++) {
-    const painted = new Promise<number>((resolve) => {
-      onPainted = () => resolve(performance.now());
-    });
-    const typed = performance.now();
-    await writeTerminal(id, "a");
-    times.push((await painted) - typed);
-    await sleep(30);
+  const buffer = term.buffer.active;
+  const line = () => buffer.getLine(buffer.baseY + buffer.cursorY);
+  const ready = rendered(term, () => line()?.translateToString(true) === "ready");
+  const [pty] = await Promise.all([attach(term, ["python3", "-u", "-c", ECHO]), ready]);
+  try {
+    const times: number[] = [];
+    for (let n = 0; n < 200; n++) {
+      const key = n % 2 ? "b" : "a";
+      const painted = rendered(
+        term,
+        () =>
+          line()
+            ?.getCell(buffer.cursorX - 1)
+            ?.getChars() === key,
+      );
+      const typed = performance.now();
+      const [, at] = await Promise.all([writeTerminal(pty.id, key), painted]);
+      times.push(at - typed);
+      await sleep(30 + ((n * 7) % 17));
+    }
+    return { echo_p95_ms: percentile(times, 95) };
+  } finally {
+    await closeTerminal(pty.id);
+    term.dispose();
+    element.remove();
   }
-  await closeTerminal(id);
-  term.dispose();
-  element.remove();
-  return { echo_p95_ms: percentile(times, 95) };
 }
 
 /** 16 terminals of 6,000 compiler lines, one shown; `bench/run.ts` samples the RSS at the mark. */

@@ -4,7 +4,8 @@ import { Button } from "@rokartur/ui/button";
 import { Markdown } from "@rokartur/ui/markdown";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { activity, setUnread } from "./ipc";
+import { selectRows } from "./selection";
+import { activity, fileSessions, setUnread } from "./ipc";
 
 const KIND_LABELS = { needs_you: "Needs you", finished: "Finished", failed: "Failed", new_worktree: "New worktree" };
 const KIND_COLORS = {
@@ -17,25 +18,42 @@ const KIND_COLORS = {
 export function ActivityPage({ open, close }: { open: (id: string) => void; close: () => void }) {
   const feed = useQuery({ queryKey: ["activity"], queryFn: activity });
   const [picked, setPicked] = useState<string>();
+  const [selected, setSelected] = useState<string[]>([]);
   const client = useQueryClient();
   const entries = feed.data ?? [];
   const shown = entries.find((entry) => entry.id === picked) ?? entries[0];
   // A session that needs an answer stays unread until it gets one.
   const unread = entries.filter((entry) => entry.unread && entry.kind !== "needs_you").map((entry) => entry.id);
-  const markAllRead = async () => {
-    await setUnread(unread, false);
+  const selectedIds = selected.filter((id) => entries.some((entry) => entry.id === id));
+  const readIds = selectedIds.length ? unread.filter((id) => selectedIds.includes(id)) : unread;
+  const update = async (archive: boolean) => {
+    if (archive) await fileSessions(selectedIds, null, true);
+    else await setUnread(readIds, false);
+    setSelected([]);
     await Promise.all([
       client.invalidateQueries({ queryKey: ["activity"] }),
       client.invalidateQueries({ queryKey: ["sidebar"] }),
+      client.invalidateQueries({ queryKey: ["sessions"] }),
     ]);
   };
   return (
     <section aria-label="Activity" className="flex min-h-0 flex-1 flex-col gap-4 p-4">
       <header className="flex items-center gap-2">
         <h1 className="flex-1 text-lg font-medium">Activity</h1>
-        <Button variant="secondary" disabled={unread.length === 0} onClick={() => void markAllRead()}>
-          Mark all read
+        <Button variant="secondary" disabled={readIds.length === 0} onClick={() => void update(false)}>
+          {selectedIds.length ? "Mark read" : "Mark all read"}
         </Button>
+        {selectedIds.length > 0 && (
+          <>
+            <span className="text-xs text-secondary">{selectedIds.length} selected</span>
+            <Button variant="secondary" onClick={() => void update(true)}>
+              Archive
+            </Button>
+            <Button variant="ghost" onClick={() => setSelected([])}>
+              Clear selection
+            </Button>
+          </>
+        )}
         <Button variant="ghost" onClick={close}>
           Done
         </Button>
@@ -53,8 +71,24 @@ export function ActivityPage({ open, close }: { open: (id: string) => void; clos
                 <button
                   aria-current={entry.id === shown?.id ? "true" : undefined}
                   aria-label={`${entry.title}, ${KIND_LABELS[entry.kind]}${entry.unread ? ", unread" : ""}`}
-                  onClick={() => setPicked(entry.id)}
-                  className="flex w-full items-start gap-2 rounded-md px-2 py-1 text-left aria-current:bg-surface-muted"
+                  aria-pressed={selectedIds.includes(entry.id)}
+                  onClick={(event) => {
+                    if (event.shiftKey || (navigator.userAgent.includes("Mac") ? event.metaKey : event.ctrlKey)) {
+                      setSelected(
+                        selectRows(
+                          selectedIds,
+                          shown?.id,
+                          entries.map((item) => item.id),
+                          entry.id,
+                          event.shiftKey,
+                        ),
+                      );
+                    } else {
+                      setSelected([]);
+                      setPicked(entry.id);
+                    }
+                  }}
+                  className="flex w-full items-start gap-2 rounded-md px-2 py-1 text-left aria-current:bg-surface-muted aria-pressed:bg-surface-muted"
                 >
                   <span className={`mt-1.5 size-2 flex-none rounded-full ${entry.unread ? "bg-accent" : ""}`} />
                   <span className="flex min-w-0 flex-1 flex-col">

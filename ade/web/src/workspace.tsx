@@ -18,13 +18,15 @@ import {
   sessions,
   sidebar,
   startSession,
+  warmSession,
   working,
   type ForgeKind,
   type SessionInfo,
-  type Status,
+  type Row,
   type Tab,
 } from "./ipc";
 import {
+  addRightTab,
   addTerminal,
   allTabs,
   fromSaved,
@@ -101,6 +103,18 @@ export function WorkspacePage() {
     const unlisten = listen<Tab>("popped_in", (event) => setWorkspace((old) => old && restoreTab(old, event.payload)));
     return () => void unlisten.then((stop) => stop());
   }, []);
+  useEffect(() => {
+    const unlisten = listen<[string, boolean]>("thread-copy-opened", async ({ payload: [id, side] }) => {
+      const shown = client.getQueryData<SessionInfo[]>(["sessions"])?.find((session) => !session.archived);
+      setCurrent((current) => (side ? (current ?? shown?.id) : id));
+      await Promise.all(["sessions", "sidebar"].map((key) => client.invalidateQueries({ queryKey: [key] })));
+      setWorkspace(
+        (old) => old && (side ? addRightTab(old, { kind: "lane", session: id }) : showTab(old, { kind: "chat" })),
+      );
+      void warmSession(id);
+    });
+    return () => void unlisten.then((stop) => stop());
+  }, [client]);
   // The tabs last shown in front, newest first, for ctrl-tab.
   const recent = useRef<string[]>([]);
   useEffect(() => {
@@ -111,10 +125,10 @@ export function WorkspacePage() {
     queryFn: () => sidebar(JUMP_VIEW),
     enabled: palette === "sessions",
   });
-  const statuses = new Map<string, Status>();
-  for (const group of listed.data?.groups ?? []) for (const row of group.rows) statuses.set(row.id, row.status);
+  const jumpRows = new Map<string, Row>();
+  for (const group of listed.data?.groups ?? []) for (const row of group.rows) jumpRows.set(row.id, row);
   const holding = useQuitHold(keys.get("ade::Quit") ?? null);
-  const chat = list.data?.find((session) => session.id === current) ?? list.data?.[0];
+  const chat = list.data?.find((session) => session.id === current) ?? list.data?.find((session) => !session.archived);
   const listing = useQuery({
     queryKey: ["listing", chat?.id],
     queryFn: () => sessionListing(chat!.id),
@@ -230,7 +244,9 @@ export function WorkspacePage() {
             setWorkspace(removeTab(workspace, tabKey(tab)));
             void popOut(tab, tab.kind === "lane" ? (place(tab)?.title ?? "Lane") : title(tab));
           }}
-          content={(tab) => <TabContent tab={tab} session={place(tab)} openSession={setCurrent} openFile={openFile} />}
+          content={(tab, visible) => (
+            <TabContent visible={visible} tab={tab} session={place(tab)} openSession={setCurrent} openFile={openFile} />
+          )}
         />
       </div>
       {page && (
@@ -265,9 +281,9 @@ export function WorkspacePage() {
         close={() => setPalette(null)}
         keys={keys}
         run={run}
-        sessions={list.data ?? []}
+        sessions={list.data?.filter((session) => !session.archived) ?? []}
         openSession={setCurrent}
-        statuses={statuses}
+        rows={jumpRows}
         chat={chat?.id}
         files={listing.data?.paths ?? []}
         openFile={(path) => {

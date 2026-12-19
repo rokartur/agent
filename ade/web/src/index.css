@@ -44,11 +44,26 @@
   background-color: var(--selection);
 }
 
+::highlight(diff-whitespace) {
+  background-color: color-mix(in srgb, var(--color-danger) 25%, transparent);
+}
+
 /* Find in thread, the gpui ADE's warning color at 25% and 60%. */
-::highlight(find) {
+::highlight(find),
+::highlight(diff-find) {
   background-color: color-mix(in srgb, var(--color-warning) 25%, transparent);
 }
 
-::highlight(find-current) {
+::highlight(find-current),
+::highlight(diff-find-current) {
   background-color: color-mix(in srgb, var(--color-warning) 60%, transparent);
+}
+
+/* Unwrapped unified lines are one line high. CEF can skip laying out their
+   gutters and syntax spans offscreen while keeping line anchors in the DOM. */
+@media screen {
+  .diff-large-file [data-slot="diff-review-hunk"] .overflow-x-auto [data-line^="unified:"] {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 1.5rem;
+  }
 }

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeTarget, expect, invoke, newHome, pageTargets, readIndex, readSession, seedIndex, test } from "./app";
 import type { Page } from "@playwright/test";
@@ -246,14 +246,26 @@ test("The diff tab shows every changed and untracked file of the session's repos
   writeFileSync(join(repo, "a.txt"), "one\ntwo\n");
   git("add", ".");
   git("commit", "-q", "-m", "init");
+  git("tag", "initial");
+  writeFileSync(join(repo, "committed.txt"), "a committed change\n");
+  git("add", "committed.txt");
+  git("commit", "-q", "-m", "second");
   writeFileSync(join(repo, "a.txt"), "one\nTWO\n");
   writeFileSync(join(repo, "new.txt"), "fresh\n");
   seedIndex(home, [{ id: "t", title: "T", cwd: repo, updated: 1, command: [process.env.ADE_APP!, "--fake-agent"] }]);
   const app = await launch(home);
   const diff = app.page.getByTestId("diff");
-  await expect(diff.getByText("main", { exact: true })).toBeVisible();
+  await expect(
+    diff
+      .locator("span")
+      .filter({ hasText: /^main$/ })
+      .first(),
+  ).toBeVisible();
   // The right dock is narrower than the file tree's 768px, so the files show as their headers.
   await expect(diff.locator("[data-slot=diff-review-file]")).toHaveText([/a\.txt/, /new\.txt/]);
+  await diff.getByRole("combobox", { name: "Diff base" }).selectOption("initial");
+  await expect(diff.locator("[data-slot=diff-review-file]")).toHaveText([/a\.txt/, /committed\.txt/, /new\.txt/]);
+  await diff.getByRole("combobox", { name: "Diff base" }).selectOption("");
   const changed = diff.getByText("TWO", { exact: true });
   await expect(changed).toBeVisible();
   await expect(diff.getByRole("button", { name: /^(Accept|Reject)/ })).toHaveCount(0);
@@ -263,6 +275,10 @@ test("The diff tab shows every changed and untracked file of the session's repos
   await app.page.keyboard.press("c");
   await app.page.keyboard.type("say why");
   await diff.getByRole("button", { name: "Send comment" }).click();
+  await diff.getByRole("combobox", { name: "Diff base" }).selectOption("initial");
+  await expect(diff.locator("[data-slot=diff-review-file-header]")).toHaveCount(3);
+  await expect(diff.getByRole("button", { name: "Send 1 comment" })).toHaveCount(0);
+  await diff.getByRole("combobox", { name: "Diff base" }).selectOption("");
   await diff.getByRole("button", { name: "Send 1 comment" }).click();
   await expect(diff.getByRole("button", { name: "Send 1 comment" })).toHaveCount(0);
   const prompt = readSession(home, "t")
@@ -279,6 +295,11 @@ test("The files tab opens a file in the editor, saves an edit, and takes an outs
   const folder = join(home, "work");
   mkdirSync(join(folder, "src"), { recursive: true });
   writeFileSync(join(folder, "src", "a.txt"), "first\n");
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=Ann", "-c", "user.email=ann@example.com", ...args], { cwd: folder });
+  git("init", "-q");
+  git("add", "src/a.txt");
+  git("commit", "-qm", "Initial text");
   seedIndex(home, [{ id: "t", title: "T", cwd: folder, updated: 1, command: [] }]);
   const app = await launch(home);
   await app.page.locator('[data-tab="files"]').click();
@@ -287,6 +308,7 @@ test("The files tab opens a file in the editor, saves an edit, and takes an outs
   await files.getByRole("treeitem", { name: /a\.txt/ }).click();
   const editor = files.locator(".cm-content");
   await expect(editor).toHaveText("first");
+  await expect(files.getByText("Line 1: Ann · Initial text")).toBeVisible();
 
   await editor.click();
   await app.page.keyboard.press("ControlOrMeta+End");
@@ -294,20 +316,56 @@ test("The files tab opens a file in the editor, saves an edit, and takes an outs
   await expect.poll(() => readFileSync(join(folder, "src", "a.txt"), "utf8")).toBe("first\nmine");
   await expect(files.getByText("Saved", { exact: true })).toBeVisible();
 
-  // Saved, so an agent's write replaces the text when the window comes back.
+  // An outside write shows while the window stays focused.
   writeFileSync(join(folder, "src", "a.txt"), "agent\n");
-  await app.page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(editor).toHaveText("agent");
 
   // Unsaved text stays, and the conflict asks which one wins.
   await app.page.keyboard.press("ControlOrMeta+End");
   await app.page.keyboard.type("draft");
   writeFileSync(join(folder, "src", "a.txt"), "agent again\n");
-  await app.page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(files.getByRole("alert")).toBeVisible();
   await expect(editor).toHaveText("agentdraft");
   await files.getByRole("button", { name: "Keep mine" }).click();
   await expect.poll(() => readFileSync(join(folder, "src", "a.txt"), "utf8")).toBe("agent\ndraft");
+
+  const path = join(folder, "src", "a.txt");
+  await editor.click();
+  await app.page.keyboard.press("ControlOrMeta+End");
+  await app.page.keyboard.type(" kept");
+  unlinkSync(path);
+  const conflict = files.getByRole("alert");
+  await expect(conflict).toContainText("deleted on disk");
+  // Exercise an autosave/blur while the conflict is open.
+  await conflict.getByRole("button", { name: "Restore my version" }).focus();
+  await expect(editor).toContainText("draft kept");
+  expect(existsSync(path)).toBe(false);
+  await conflict.getByRole("button", { name: "Restore my version" }).click();
+  await expect.poll(() => (existsSync(path) ? readFileSync(path, "utf8") : null)).toBe("agent\ndraft kept");
+  unlinkSync(path);
+  await conflict.getByRole("button", { name: "Discard and close" }).click();
+  await expect(files.locator(".cm-content")).toHaveCount(0);
+  expect(existsSync(path)).toBe(false);
+  writeFileSync(join(folder, "new.txt"), "added by the agent");
+  await expect(files.getByRole("treeitem", { name: /new\.txt/ })).toHaveText(/new\.txt\s*U/);
+  writeFileSync(
+    join(folder, "diagram.svg"),
+    '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="9"><rect width="13" height="9"/></svg>',
+  );
+  await files.getByRole("treeitem", { name: /diagram\.svg/ }).click();
+  const image = files.getByRole("img", { name: "diagram.svg" });
+  await expect.poll(() => image.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(13);
+  await files.getByRole("button", { name: "Back to the files" }).click();
+  if (process.platform === "win32") {
+    // Windows ReadDirectoryChangesW holds an open handle on the watched folder; switch away to release it before deleting.
+    await app.page.locator('[data-tab="diff"]').click();
+    rmSync(folder, { recursive: true, maxRetries: 20, retryDelay: 100 });
+    await app.page.locator('[data-tab="files"]').click();
+  } else {
+    rmSync(folder, { recursive: true });
+  }
+  await expect(files).toContainText("Cannot read");
+  await expect(files.getByRole("treeitem")).toHaveCount(0);
   await app.quit();
 });
 

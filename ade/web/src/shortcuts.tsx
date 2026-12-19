@@ -17,15 +17,29 @@ export function ShortcutSheet({
   const client = useQueryClient();
   const [recording, setRecording] = useState<CommandId | null>(null);
   const [error, setError] = useState("");
-  const save = async (id: CommandId, key: string | null, isDefault: boolean) => {
+  const save = async (id: CommandId, key: string | null, isDefault: boolean, stroke: Stroke | null) => {
+    const conflict =
+      stroke && COMMANDS.find((other) => other.id !== id && sameStroke(keys.get(other.id) ?? null, stroke));
+    if (conflict && stroke) {
+      setError(
+        `${label(stroke)} is already assigned to ${conflict.title}. Choose another shortcut or remove that binding first.`,
+      );
+      return;
+    }
     setRecording(null);
+    const query = ["keybindings"];
+    const next = { ...client.getQueryData<Record<string, string | null>>(query) };
+    if (isDefault) delete next[id];
+    else next[id] = key;
+    const pending = client.setQueryData(query, next);
     try {
-      await setKeybinding(id, key, isDefault);
+      const overrides = await setKeybinding(id, key, isDefault);
+      if (client.getQueryData(query) === pending) client.setQueryData(query, overrides);
       setError("");
     } catch (failure) {
+      await client.invalidateQueries({ queryKey: query });
       setError(String(failure));
     }
-    await client.invalidateQueries({ queryKey: ["keybindings"] });
   };
   return (
     <Dialog open={open} onOpenChange={(next) => !next && close()}>
@@ -59,7 +73,10 @@ export function ShortcutSheet({
                       event.stopPropagation();
                       if (event.key === "Escape") return setRecording(null);
                       const text = recorded(event.nativeEvent);
-                      if (text) void save(command.id, text, sameStroke(parse(text), fallback));
+                      if (!text) return;
+                      const stroke = parse(text);
+                      if (!stroke) return;
+                      void save(command.id, text, sameStroke(stroke, fallback), stroke);
                     }}
                     className="min-w-20 rounded-md border border-border px-2 py-0.5 text-xs text-secondary hover:text-foreground data-recording:border-accent data-recording:text-foreground"
                   >
@@ -67,14 +84,14 @@ export function ShortcutSheet({
                   </button>
                   <button
                     disabled={!key}
-                    onClick={() => void save(command.id, null, fallback === null)}
+                    onClick={() => void save(command.id, null, fallback === null, null)}
                     className="rounded-md px-1.5 py-0.5 text-xs text-secondary hover:text-foreground disabled:opacity-40"
                   >
                     Remove
                   </button>
                   <button
                     disabled={!changed}
-                    onClick={() => void save(command.id, null, true)}
+                    onClick={() => void save(command.id, null, true, fallback)}
                     className="rounded-md px-1.5 py-0.5 text-xs text-secondary hover:text-foreground disabled:opacity-40"
                   >
                     Reset

@@ -22,6 +22,17 @@ impl Page {
             if source.agents() {
                 let path = prompt::CONTEXT_FILES.iter().map(|name| dir.join(name)).find(|path| path.is_file()).unwrap_or_else(|| dir.join("AGENTS.md"));
                 entries.push((label.into(), Target::File(path)));
+                if global {
+                    let append = dir.join("APPEND_SYSTEM.md");
+                    if append.is_file() {
+                        entries.push(("User append prompt".into(), Target::File(append)));
+                    }
+                } else {
+                    let override_file = dir.join("AGENTS.override.md");
+                    if override_file.is_file() && !entries.iter().any(|(_, t)| matches!(t, Target::File(p) if p == &override_file)) {
+                        entries.push(("Project override".into(), Target::File(override_file)));
+                    }
+                }
             }
             if source.claude() {
                 if global {
@@ -158,23 +169,47 @@ impl MemoryPanel {
                 let right = match target {
                     Target::Toggle => vec![span(if enabled { "on" } else { "off" }, BRIGHT)],
                     Target::File(path) | Target::Folder(path) if self.pages.len() == 1 => {
-                        let path = if let Ok(local) = path.strip_prefix(project) {
-                            Path::new(".").join(local)
-                        } else if let Ok(local) = path.strip_prefix(home) {
-                            Path::new("~").join(local)
-                        } else {
-                            path.clone()
-                        };
-                        vec![span(path.display().to_string(), MUTED)]
+                        let shown = display_memory_path(path, home, project);
+                        let size =
+                            matches!(target, Target::File(_)).then(|| fs::metadata(path).ok().filter(|m| m.is_file()).map(|m| format!("  {}", format_bytes(m.len())))).flatten().unwrap_or_default();
+                        vec![span(format!("{shown}{size}"), MUTED)]
+                    }
+                    Target::File(path) => {
+                        let size = fs::metadata(path).ok().filter(|m| m.is_file()).map(|m| format_bytes(m.len())).unwrap_or_default();
+                        if size.is_empty() { Vec::new() } else { vec![span(size, MUTED)] }
                     }
                     _ => Vec::new(),
                 };
                 list::Row { left: label.clone(), right }
             })
             .collect();
-        list::List { title: page.title.clone(), tabs: &[], tab: 0, search: None, rows: &rows, selected: page.index, empty: "No Markdown files", hint: "↑↓ navigate     enter select     esc back" }
-            .render(width, PANEL_ROWS)
+        list::List {
+            title: page.title.clone(),
+            tabs: &[],
+            tab: 0,
+            search: None,
+            rows: &rows,
+            selected: page.index,
+            empty: "No Markdown files",
+            hint: "↑↓ navigate     enter open     e edit in $EDITOR     esc back",
+        }
+        .render(width, PANEL_ROWS)
     }
+}
+
+fn display_memory_path(path: &Path, home: &Path, project: &Path) -> String {
+    if let Ok(local) = path.strip_prefix(project) {
+        return Path::new(".").join(local).display().to_string();
+    }
+    if let Ok(local) = path.strip_prefix(home) {
+        let prefix = if cfg!(windows) { "%USERPROFILE%" } else { "~" };
+        return Path::new(prefix).join(local).display().to_string();
+    }
+    path.display().to_string()
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes >= 1024 { format!("{:.1} KB", bytes as f64 / 1024.0) } else { format!("{bytes} B") }
 }
 
 impl App {
@@ -214,6 +249,12 @@ impl App {
             }
             KeyCode::Up => page.index = page.index.saturating_sub(1),
             KeyCode::Down => page.index = (page.index + 1).min(page.entries.len().saturating_sub(1)),
+            KeyCode::Char('e') | KeyCode::Char('g') if key.code == KeyCode::Char('e') || key.modifiers.contains(KeyModifiers::CONTROL) => {
+                if let Some(Target::File(path)) = page.entries.get(page.index).map(|(_, target)| target) {
+                    let path = path.display().to_string();
+                    self.ask_terminal(json!({"edit": {"path": path}}));
+                }
+            }
             KeyCode::Enter | KeyCode::Char(' ') => match page.entries.get(page.index).map(|(_, target)| target) {
                 Some(Target::Toggle) => self.update_settings(|s| s.memory_mode = !s.memory_mode),
                 Some(Target::File(path)) if key.code == KeyCode::Enter => match Document::open(path) {

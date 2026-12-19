@@ -313,8 +313,47 @@ fn start_server(exe: &Path, args: &[String], cwd: &Path, piped: bool, user_devic
     Ok(child.id())
 }
 
+/// Removes leftover serve and peer files for a dead server whose pid may have been reused.
+pub fn remove_stale(home: &Path, pid: u32) {
+    let _ = std::fs::remove_file(socket(home, pid));
+    let _ = std::fs::remove_file(shown_path(home, pid));
+    let log_path = log(home, pid);
+    let remove_log = log_path.metadata().is_ok_and(|metadata| metadata.len() == 0 || metadata.modified().is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age > CRASH_LOG_AGE)));
+    if remove_log {
+        let _ = std::fs::remove_file(log_path);
+    }
+    peers::remove_files(home, pid);
+    if !crate::process::alive(pid) {
+        let _ = std::fs::remove_dir_all(crate::tools::spill_dir_of(pid));
+    }
+}
+
+fn is_stale_socket_error(error: &std::io::Error) -> bool {
+    let basic = matches!(error.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound);
+    #[cfg(unix)]
+    {
+        basic || error.raw_os_error() == Some(libc::ENOTSOCK)
+    }
+    #[cfg(not(unix))]
+    {
+        basic
+    }
+}
+
 pub fn connect(home: &Path, pid: u32) -> Result<local_socket::Stream, String> {
     local_socket::connect(&socket(home, pid)).map_err(|e| format!("Cannot reach session server {pid}: {e}"))
+}
+
+/// Connects to session server `pid`, or removes its stale serve/peers files and returns `Ok(None)` when nothing listens.
+pub fn try_connect(home: &Path, pid: u32) -> Result<Option<local_socket::Stream>, String> {
+    match local_socket::connect(&socket(home, pid)) {
+        Ok(stream) => Ok(Some(stream)),
+        Err(error) if is_stale_socket_error(&error) => {
+            remove_stale(home, pid);
+            Ok(None)
+        }
+        Err(error) => Err(format!("Cannot reach session server {pid}: {error}")),
+    }
 }
 
 /// Stops the session server `pid`. On Unix it ends its turn and children on SIGTERM (`process::exit_on_signal`);
@@ -427,7 +466,8 @@ fn goto(home: &Path, settings: &Settings, environment: &str, target: &Target) ->
     match (environment == LOCAL, target) {
         (true, Target::Session(id)) => {
             let peer = find(home, id)?.ok_or_else(|| format!("Session {id} has just ended."))?;
-            Ok(Stream::Local(connect(home, peer.pid)?))
+            let stream = try_connect(home, peer.pid)?.ok_or_else(|| format!("Session {id} has just ended."))?;
+            Ok(Stream::Local(stream))
         }
         (true, Target::New(cwd)) => Ok(Stream::Local(start(home, &[], Path::new(cwd), false, None)?)),
         (false, Target::Session(id)) => tailnet::attach(settings, environment, id),
@@ -509,7 +549,8 @@ pub fn attach_command(args: &[String]) -> Result<(), String> {
             return tailnet::attach(&settings, &listed.environment, &listed.session);
         }
         let peer = find(&home, &listed.session)?.ok_or_else(|| format!("Session {} has just ended.", listed.session))?;
-        Ok(Stream::Local(connect(&home, peer.pid)?))
+        let stream = try_connect(&home, peer.pid)?.ok_or_else(|| format!("Session {} has just ended.", listed.session))?;
+        Ok(Stream::Local(stream))
     })
 }
 
@@ -735,6 +776,33 @@ mod tests {
         assert!(check_project(&home, &home.join("plain")).is_err());
         assert!(check_project(&home, &home).is_err());
         assert_eq!(check_project(&home, &home.join("repo")), Ok(()));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn try_connect_removes_stale_files_when_reused_pid_is_not_listening() {
+        let home = std::env::temp_dir().join(format!("agent-serve-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(dir(&home)).unwrap();
+        std::fs::create_dir_all(peers::dir(&home)).unwrap();
+        // This process's own pid is alive, standing in for a reused pid whose old server died.
+        let pid = std::process::id();
+        let serve_sock = socket(&home, pid);
+        let serve_shown = shown_path(&home, pid);
+        let serve_log = log(&home, pid);
+        let peer_card = peers::dir(&home).join(format!("{pid}.json"));
+        let peer_sock = peers::dir(&home).join(format!("{pid}.sock"));
+        for path in [&serve_sock, &serve_shown, &serve_log, &peer_card, &peer_sock] {
+            std::fs::write(path, "").unwrap();
+        }
+        assert!(try_connect(&home, pid).unwrap().is_none());
+        assert_eq!([serve_sock.exists(), serve_shown.exists(), serve_log.exists(), peer_card.exists(), peer_sock.exists()], [false, false, false, false, false]);
+
+        // A live listener still connects and keeps its files.
+        let _listener = local_socket::bind(&serve_sock).unwrap();
+        std::fs::write(&peer_card, "{}").unwrap();
+        assert!(try_connect(&home, pid).unwrap().is_some());
+        assert!(serve_sock.exists() && peer_card.exists());
         std::fs::remove_dir_all(&home).unwrap();
     }
 

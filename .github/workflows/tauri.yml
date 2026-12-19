@@ -135,6 +135,7 @@ jobs:
       # --bench-start prints the milliseconds to the first painted frame and the user agent, then quits, so a window that
       # never paints fails here. Then the end to end suite drives the packaged app's window over CDP: one engine, one suite.
       - name: First paint and end to end tests
+        id: window-tests
         working-directory: ade
         run: |
           case "${{ runner.os }}" in
@@ -154,6 +155,14 @@ jobs:
           jq -rR 'fromjson? | .user_agent | capture("Chrome/(?<v>[0-9.]+)").v | "chromium \(.)"' first-paint.json | tee -a "$GITHUB_STEP_SUMMARY"
           cd web
           ADE_APP=$exe "${display[@]}" bun run e2e
+      - name: Window state from failed end to end tests
+        if: failure() && steps.window-tests.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ade-window-errors-${{ matrix.os }}
+          path: ade/web/test-results/**/error-context.md
+          if-no-files-found: ignore
+          retention-days: 7
       - if: steps.signing.outputs.identity
         working-directory: ade
         run: scripts/notarize.sh dist/tauri/ADE.app dist/tauri/ADE-macos-arm64.zip

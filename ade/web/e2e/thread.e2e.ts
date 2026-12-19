@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
 import type { Page } from "@playwright/test";
@@ -32,6 +32,361 @@ const reply = [
   "",
   "[the other session](ade://session/u)",
 ].join("\n");
+
+test("read aloud can stop a long reply and finishes a short reply", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("speech", 1)]);
+  seedSession(home, "speech", records(pairs(2, (n) => (n ? "Done." : "One more sentence. ".repeat(140)))));
+  const app = await launch(home);
+  try {
+    const available = await app.page.evaluate(async () => {
+      const speech = window.speechSynthesis;
+      if (!speech) return false;
+      if (!speech.getVoices().length) {
+        await new Promise<void>((resolve) => {
+          speech.addEventListener("voiceschanged", () => resolve(), { once: true });
+          setTimeout(resolve, 2000);
+        });
+      }
+      if (!speech.getVoices().length) return false;
+      const speaks = await new Promise<boolean>((resolve) => {
+        const probe = new SpeechSynthesisUtterance("a");
+        probe.volume = 0;
+        probe.rate = 10;
+        const timer = setTimeout(() => {
+          speech.cancel();
+          resolve(false);
+        }, 3000);
+        probe.onend = () => {
+          clearTimeout(timer);
+          resolve(true);
+        };
+        probe.onerror = () => {
+          clearTimeout(timer);
+          resolve(false);
+        };
+        speech.speak(probe);
+      });
+      if (!speaks) return false;
+      const speak = speech.speak.bind(speech);
+      speech.speak = (utterance) => {
+        utterance.volume = 0;
+        speak(utterance);
+      };
+      return true;
+    });
+    test.skip(!available, "This host has no system speech voice.");
+    const thread = app.page.getByTestId("chat");
+    const replies = thread.getByRole("button", { name: "Read aloud" });
+    const stop = thread.getByRole("button", { name: "Stop reading" });
+    await replies.first().click();
+    await expect(stop).toBeVisible();
+    await expect.poll(() => app.page.evaluate(() => speechSynthesis.speaking)).toBe(true);
+    await stop.click();
+    await expect(stop).toHaveCount(0);
+    await expect.poll(() => app.page.evaluate(() => speechSynthesis.speaking)).toBe(false);
+    await replies.last().click();
+    await expect(stop).toBeVisible();
+    await expect(stop).toHaveCount(0, { timeout: 10000 });
+    await expect(thread.getByRole("alert")).toHaveCount(0);
+  } finally {
+    await app.quit();
+  }
+});
+
+test("a missing session folder can return without losing the conversation or draft", async ({ launch }) => {
+  const home = newHome();
+  const cwd = join(home, "missing");
+  seedIndex(home, [{ ...session("t", 1), cwd, draft: "resume here", command: fakeAgent() }]);
+  seedSession(home, "t", records(pairs(1)));
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  await expect(thread.getByRole("alert")).toContainText(cwd);
+  await expect(thread.getByRole("button", { name: "Choose folder" })).toBeVisible();
+  await expect(thread.getByText("reply 0")).toBeVisible();
+  mkdirSync(cwd);
+  await thread.getByRole("button", { name: "Check again" }).click();
+  const input = thread.getByRole("textbox", { name: "Message" });
+  await expect(input).toHaveValue("resume here");
+  await input.press("Enter");
+  await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
+  await app.quit();
+});
+
+test("the newest HTML render keeps its document while scrolling into the mini player and back", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("player", 1)]);
+  seedSession(
+    home,
+    "player",
+    records([
+      { type: "agent_html", uri: "ui://old", html: "<p>Older preview</p>" },
+      ...pairs(6),
+      {
+        type: "agent_html",
+        uri: "ui://latest",
+        html: '<label>Preview note <input value="Original"></label><script>document.querySelector("input").value = "Script ran"</script>',
+      },
+      ...pairs(35),
+    ]),
+  );
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  const player = thread.getByRole("toolbar", { name: "HTML preview" });
+  await expect(player).toBeInViewport();
+  await thread.getByRole("log").focus();
+  await app.page.keyboard.press("ControlOrMeta+f");
+  const find = thread.getByRole("textbox", { name: "Find in thread" });
+  await find.click();
+  await find.press("Escape");
+  const frame = thread.locator('[data-row="html"] iframe').last();
+  await expect(frame).toHaveAttribute("sandbox", "");
+  const input = frame.contentFrame().getByRole("textbox", { name: "Preview note" });
+  await expect(input).toHaveValue("Original");
+  expect(await frame.evaluate((element: HTMLIFrameElement) => element.contentDocument === null)).toBe(true);
+  await input.fill("keep this value");
+  await player.getByRole("button", { name: "Scroll to the render" }).click();
+  await expect(player).toHaveCount(0);
+  await expect(frame).toBeInViewport();
+  await expect(input).toHaveValue("keep this value");
+  const log = thread.getByRole("log");
+  await log.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect(player).toBeInViewport();
+  await expect(input).toHaveValue("keep this value");
+  await player.getByRole("button", { name: "Close the mini player" }).click();
+  await expect(player).toHaveCount(0);
+  await expect(frame).not.toBeInViewport();
+  await app.quit();
+});
+
+test("the first prompt opens a centered project composer, then moves the conversation into the thread", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const project = join(home, "workshop");
+  mkdirSync(project);
+  seedIndex(home, [{ ...session("new", 1), cwd: project, command: fakeAgent() }]);
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  const heading = thread.getByRole("heading", { name: "What should we build in workshop?" });
+  await expect(heading).toBeVisible();
+  const form = thread.getByRole("form", { name: "Composer" });
+  const bounds = (await thread.boundingBox())!;
+  const top = (await heading.boundingBox())!.y;
+  const box = (await form.boundingBox())!;
+  expect(Math.abs((top + box.y + box.height) / 2 - (bounds.y + bounds.height / 2))).toBeLessThan(12);
+  await thread.getByRole("textbox", { name: "Message" }).fill("first prompt");
+  await thread.getByRole("textbox", { name: "Message" }).press("Enter");
+  await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
+  await expect(heading).toHaveCount(0);
+  await app.quit();
+});
+
+test("a scratch thread uses the project-free heading and a waiting thread ends with its PR status", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const scratch = join(home, ".agents", "app", "scratch");
+  const cwd = join(scratch, "new");
+  mkdirSync(cwd, { recursive: true });
+  seedIndex(home, [
+    { ...session("new", 2), cwd, project: scratch, command: fakeAgent() },
+    { ...session("waiting", 1), wake: { label: "api#212", waiting: "checks" } },
+  ]);
+  seedSession(home, "waiting", records(pairs(2)));
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  await expect(thread.getByRole("heading", { name: "What should we work on?" })).toBeVisible();
+  await app.page.locator('[data-session="waiting"]').click();
+  const transcript = thread.getByRole("log");
+  const status = transcript.getByRole("status");
+  await expect(status).toHaveText("Waiting on api#212 checks");
+  expect((await status.boundingBox())!.y).toBeGreaterThan((await transcript.getByText("reply 1").boundingBox())!.y);
+  await app.quit();
+});
+
+for (const selection of [false, true]) {
+  test(`fork from a ${selection ? "selection" : "message"} uses the source worktree HEAD and keeps edits isolated`, async ({
+    launch,
+  }) => {
+    const home = newHome();
+    const repo = join(home, "repo");
+    const source = join(home, "source");
+    mkdirSync(repo);
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=ADE", "-c", "user.email=ade@example.test", ...args], {
+        cwd,
+        encoding: "utf8",
+      }).trim();
+    git(repo, "init", "-q");
+    writeFileSync(join(repo, "agent.json"), JSON.stringify({ scripts: { setup: "echo ready > setup-ran" } }));
+    writeFileSync(join(repo, "tracked"), "base");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "base");
+    git(repo, "worktree", "add", "-qb", "source", source);
+    writeFileSync(join(source, "tracked"), "committed on source");
+    git(source, "commit", "-qam", "source");
+    const head = git(source, "rev-parse", "HEAD");
+    writeFileSync(join(source, "tracked"), "source edit");
+    seedIndex(home, [
+      { ...session("original", 1), cwd: source, project: repo, command: fakeAgent(), draft: "source draft" },
+    ]);
+    seedSession(home, "original", records(pairs(3)));
+    const app = await launch(home);
+    const thread = app.page.getByTestId("chat");
+    if (selection) {
+      await thread.getByText("reply 1", { exact: true }).evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const selected = window.getSelection()!;
+        selected.removeAllRanges();
+        selected.addRange(range);
+      });
+      await thread.getByRole("button", { name: "Fork", exact: true }).click();
+    } else {
+      await thread.locator('[data-row="user"]').nth(1).getByRole("button", { name: "Fork from here" }).click();
+    }
+    const dialog = app.page.getByRole("dialog");
+    await expect(dialog.getByText("echo ready > setup-ran")).toBeVisible();
+    await dialog.getByRole("button", { name: selection ? "Run" : "Skip", exact: true }).click();
+    await expect(thread.getByText(/Worktree ready on/)).toBeVisible({ timeout: 30_000 });
+    const child = await thread.getAttribute("data-thread");
+    expect(child).not.toBe("original");
+    const meta = readIndex(home).findLast((record) => record.id === child)!;
+    expect(meta.forked_from).toBe("original");
+    const cwd = String(meta.cwd);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(git(cwd, "branch", "--show-current")).not.toBe("source");
+    expect(readFileSync(join(cwd, "tracked"), "utf8")).toBe("committed on source");
+    writeFileSync(join(cwd, "tracked"), "fork edit");
+    expect(readFileSync(join(source, "tracked"), "utf8")).toBe("source edit");
+    expect(existsSync(join(cwd, "setup-ran"))).toBe(selection);
+    await expect(thread.locator('[data-row="user"]')).toHaveText([/prompt 0/, /prompt 1/]);
+    await expect(thread.getByRole("textbox", { name: "Message" })).toHaveValue(selection ? "> reply 1\n\n" : "");
+    expect(readSession(home, "original")).toHaveLength(6);
+    await app.quit();
+  });
+}
+
+test("Side chat copies history through the selected reply and sends independently in the right dock", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [
+    { ...session("source", 1), command: fakeAgent(), agent_session: "source-agent", draft: "main draft" },
+  ]);
+  seedSession(
+    home,
+    "source",
+    records([{ type: "started", agent_session: "source-agent", resumed: false, version: "1" }, ...pairs(3)]),
+  );
+  const app = await launch(home);
+  const main = app.page.getByTestId("chat");
+  await main.getByText("reply 1", { exact: true }).evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await main.getByRole("button", { name: "Side chat" }).click();
+  const lane = app.page.locator('[data-testid^="lane-"]');
+  await expect(lane.getByRole("textbox", { name: "Message" })).toHaveValue("> reply 1\n\n");
+  await expect(lane.locator('[data-row="user"]')).toHaveText([/prompt 0/, /prompt 1/]);
+  await expect(lane.getByText("reply 2")).toHaveCount(0);
+  await expect(main).toHaveAttribute("data-thread", "source");
+  await expect(main.getByRole("textbox", { name: "Message" })).toHaveValue("main draft");
+  const side = (await lane.getAttribute("data-thread"))!;
+  const meta = readIndex(home).findLast((record) => record.id === side)!;
+  expect(meta).toMatchObject({ forked_from: "source", side: true, cwd: process.cwd(), handoff: true });
+  expect(meta.parent ?? "").toBe("");
+  expect(meta.agent_session).not.toBe("source-agent");
+  await expect(app.page.locator(`[data-dock="right"] [data-tab="lane:${side}"]`)).toBeVisible();
+  expect(await lane.evaluate((el) => el.getBoundingClientRect().left)).toBeGreaterThan(
+    await main.evaluate((el) => el.getBoundingClientRect().left),
+  );
+  const input = lane.getByRole("textbox", { name: "Message" });
+  await input.fill("side question");
+  await input.press("Enter");
+  await expect(lane.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
+  await expect(main.getByText("side question")).toHaveCount(0);
+  await expect(main.getByRole("textbox", { name: "Message" })).toHaveValue("main draft");
+  expect(readSession(home, "source")).toHaveLength(7);
+  await expect.poll(() => readIndex(home).findLast((record) => record.id === side)?.handoff ?? false).toBe(false);
+  await app.quit();
+});
+
+test("a remote thread stays readable offline and Retry reconnects the original session", async ({ launch }) => {
+  test.skip(process.platform === "win32", "The test relay is a POSIX executable");
+  const home = newHome();
+  const relay = join(home, "test-relay");
+  writeFileSync(
+    relay,
+    [
+      "#!/bin/sh",
+      'echo "$@" >> "$HOME/relay-calls"',
+      '[ -f "$HOME/online" ] || exit 1',
+      "read -r hello || exit 1",
+      'echo \'{"server":123,"client":1}\'',
+      'echo \'{"session":"original"}\'',
+      'echo "$$" > "$HOME/relay-pid"',
+      "while read -r message; do :; done",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  seedIndex(home, [
+    {
+      ...session("t", 1),
+      agent_session: "original",
+      draft: "saved note",
+      command: [relay, "serve", "--on", "studio-test"],
+    },
+  ]);
+  seedSession(home, "t", records(pairs(1)));
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  await expect(thread.getByText("reply 0")).toBeVisible();
+  await expect(thread.getByText(/studio-test is unreachable/)).toBeVisible();
+  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+  await expect(thread.getByRole("button", { name: "Rewind to here" })).toHaveCount(0);
+  writeFileSync(join(home, "online"), "");
+  await thread.getByRole("button", { name: "Retry connection" }).click();
+  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveValue("saved note");
+  await expect(thread.getByText(/studio-test is unreachable/)).toHaveCount(0);
+  const calls = readFileSync(join(home, "relay-calls"), "utf8").trim().split("\n");
+  expect(calls.length).toBeGreaterThanOrEqual(2);
+  for (const call of calls) expect(call).toContain("--on studio-test --session original");
+  await thread.getByRole("textbox", { name: "Message" }).fill("edited before disconnect");
+  unlinkSync(join(home, "online"));
+  process.kill(Number(readFileSync(join(home, "relay-pid"), "utf8")), "SIGTERM");
+  await expect(thread.getByText(/studio-test is unreachable/)).toBeVisible();
+  await expect(thread.getByText("reply 0")).toBeVisible();
+  writeFileSync(join(home, "online"), "");
+  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveValue("edited before disconnect");
+  expect(readFileSync(join(home, "relay-calls"), "utf8")).toContain("--on studio-test --server 123");
+  await app.quit();
+});
+
+test("an archived thread opens read-only from its link and unarchives with its saved draft", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("active", 1), { ...session("past", 2), archived: true, draft: "saved draft" }]);
+  seedSession(home, "active", records([{ type: "agent_text", text: "[Past thread](ade://session/past)" }]));
+  seedSession(home, "past", records(pairs(1)));
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  await thread.getByRole("link", { name: "Past thread" }).click();
+  await expect(thread).toHaveAttribute("data-thread", "past");
+  await expect(thread.getByText("reply 0")).toBeVisible();
+  await expect(thread.getByText("This session is archived.")).toBeVisible();
+  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+  await expect(thread.getByRole("button", { name: "Rewind to here" })).toHaveCount(0);
+  await thread.getByRole("button", { name: "Unarchive" }).click();
+  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveValue("saved draft");
+  await expect(thread.getByRole("button", { name: "Rewind to here" })).toHaveCount(1);
+  await app.quit();
+});
 
 test("a stored session's thread shows its rows, a call's detail, and a session link opens that session", async ({
   launch,
@@ -148,11 +503,31 @@ test("opening a row at the end keeps its trigger at the same y, and the pill scr
   const trigger = thread.getByRole("button", { name: "1 tool call: cargo build" });
   await expect(trigger).toBeInViewport();
   await frames(app.page);
-  const before = (await trigger.boundingBox())!.y;
+  // Measure inside the renderer. Playwright's next boundingBox() can run after a later frame
+  // has already corrected a one-frame jump.
+  await trigger.evaluate((button) => {
+    button.addEventListener(
+      "click",
+      () => {
+        const before = button.getBoundingClientRect().y;
+        let maxDrift = 0;
+        let expandedFrames = 0;
+        const sample = () => {
+          maxDrift = Math.max(maxDrift, Math.abs(button.getBoundingClientRect().y - before));
+          if (button.getAttribute("aria-expanded") === "true" && ++expandedFrames === 2) {
+            button.dataset.disclosureDrift = String(maxDrift);
+            return;
+          }
+          requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      },
+      { capture: true, once: true },
+    );
+  });
   await trigger.click();
+  await expect(trigger).toHaveAttribute("data-disclosure-drift", "0");
   await expect(thread.getByRole("button", { name: "cargo build", exact: true })).toBeVisible();
-  await frames(app.page);
-  expect((await trigger.boundingBox())!.y).toBe(before);
 
   const pill = thread.getByRole("button", { name: "Scroll to bottom" });
   await expect(pill).toHaveCount(0);
@@ -162,6 +537,58 @@ test("opening a row at the end keeps its trigger at the same y, and the pill scr
   await pill.click();
   await expect(thread.getByRole("button", { name: "cargo build", exact: true })).toBeInViewport();
   await expect(pill).toHaveCount(0);
+  await app.quit();
+});
+
+test("quoting selected reply lines keeps the unsent draft and focuses the composer", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("quote", 1)]);
+  seedSession(
+    home,
+    "quote",
+    records([
+      { type: "user", text: "first prompt", attachments: [] },
+      { type: "agent_text", text: "first line  \nsecond line" },
+    ]),
+  );
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  const composer = thread.getByRole("textbox", { name: "Message" });
+  await composer.fill("My draft");
+  const toolbar = thread.getByRole("toolbar", { name: "Reply selection" });
+  await expect(toolbar).toHaveCount(0);
+  const paragraph = thread.locator('[data-row="text"] p').first();
+  const selectLines = () =>
+    paragraph.evaluate((paragraph) => {
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return selection.toString().trim();
+    });
+  expect(await selectLines()).toBe("first line\nsecond line");
+  await toolbar.getByRole("button", { name: "Quote" }).click();
+  await expect(composer).toHaveValue("My draft\n\n> first line\n> second line\n\n");
+  await expect(composer).toBeFocused();
+  await expect(toolbar).toHaveCount(0);
+  await selectLines();
+  await toolbar.getByRole("button", { name: "Comment" }).click();
+  const note = thread.getByRole("textbox", { name: "Comment on selected text" });
+  await expect(note).toBeFocused();
+  await expect(thread.getByRole("button", { name: "Add to draft" })).toBeDisabled();
+  await note.fill("discard me");
+  await note.press("Escape");
+  await expect(note).toHaveCount(0);
+  await expect(composer).toHaveValue("My draft\n\n> first line\n> second line\n\n");
+  await selectLines();
+  await toolbar.getByRole("button", { name: "Comment" }).click();
+  await note.fill("Please explain the second line");
+  await thread.getByRole("button", { name: "Add to draft" }).click();
+  await expect(composer).toHaveValue(
+    "My draft\n\n> first line\n> second line\n\n> first line\n> second line\n\nPlease explain the second line",
+  );
+  await expect(composer).toBeFocused();
   await app.quit();
 });
 
@@ -183,6 +610,13 @@ test("rewind to here retires that prompt and all after it and drafts it; copy ta
 
   const prompt = thread.locator('[data-index="2"]');
   await prompt.hover();
+  await prompt.getByRole("button", { name: "Edit as a new prompt" }).click();
+  const draft = thread.getByRole("textbox", { name: "Message" });
+  await expect(draft).toHaveValue("prompt 1");
+  await expect(draft).toBeFocused();
+  await draft.fill("edited prompt");
+  await expect(prompt.getByText("prompt 1", { exact: true })).toBeVisible();
+  await expect.poll(kinds).toEqual(["user", "text", "user", "text", "user", "text"]);
   await prompt.getByRole("button", { name: "Rewind to here" }).click();
   await expect.poll(kinds).toEqual(["user", "text", "divider"]);
   await expect(thread.getByRole("separator")).toHaveText("Rewound the conversation");
@@ -236,6 +670,20 @@ test("a click on the title renames the session; Escape keeps the old name", asyn
   const titles = readIndex(home).flatMap((record) => (record.id === "t" ? [record.title] : []));
   expect(titles.at(-1)).toBe("Renamed");
   expect(titles).not.toContain("Discarded");
+  for (const [region, name] of [
+    ["right", "Right panel"],
+    ["bottom", "Bottom panel"],
+  ]) {
+    const button = app.page.getByRole("button", { name, exact: true });
+    const panel = app.page.locator(`[data-dock="${region}"]`);
+    const open = (await button.getAttribute("aria-pressed")) === "true";
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", String(!open));
+    await expect(panel).toBeVisible({ visible: !open });
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", String(open));
+    await expect(panel).toBeVisible({ visible: open });
+  }
   await app.quit();
 });
 
@@ -323,7 +771,17 @@ test("a prompt sent while the agent works waits in the queue, and Stop ends the 
   launch,
 }) => {
   const home = newHome();
-  seedIndex(home, [{ ...session("t", 1), command: fakeAgent() }]);
+  const ready = join(home, "start-agent");
+  // Hold the fake agent before its handshake so Stop always happens during a cold launch.
+  const gate = `
+    const [ready, exe, ...args] = process.argv.slice(1);
+    const timer = setInterval(() => {
+      if (!require("node:fs").existsSync(ready)) return;
+      clearInterval(timer);
+      process.exit(require("node:child_process").spawnSync(exe, args, { stdio: "inherit" }).status ?? 1);
+    }, 20);
+  `;
+  seedIndex(home, [{ ...session("t", 1), cwd: home, command: [process.execPath, "-e", gate, ready, ...fakeAgent()] }]);
   const app = await launch(home);
   const thread = app.page.getByTestId("chat");
   const composer = thread.getByRole("textbox", { name: "Message" });
@@ -336,6 +794,7 @@ test("a prompt sent while the agent works waits in the queue, and Stop ends the 
   await composer.press("Enter");
   await expect(thread.getByRole("list", { name: "Queued messages" })).toHaveText(/next/);
   await thread.getByRole("button", { name: "Stop" }).click();
+  writeFileSync(ready, "");
   await expect(thread.locator('[data-row="user"]')).toHaveText([/hold/, /next/]);
   await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
   await expect(thread.getByRole("button", { name: "Send message" })).toBeVisible();
@@ -386,7 +845,8 @@ test("a file added to the composer goes with the prompt, kept in the store", asy
   await thread
     .locator('input[type="file"]')
     .setInputFiles({ name: "../notes.md", mimeType: "text/markdown", buffer: Buffer.from("# notes") });
-  await expect(thread.getByText("notes.md")).toBeVisible();
+  const attachment = thread.getByRole("form", { name: "Composer" }).locator('[data-slot="attachment"]');
+  await expect(attachment).toHaveAttribute("data-state", "done");
   const composer = thread.getByRole("textbox", { name: "Message" });
   await composer.fill("read this");
   await composer.press("Enter");
@@ -401,6 +861,10 @@ test("a file added to the composer goes with the prompt, kept in the store", asy
 
   // An image in the prompt shows as its thumbnail in the prompt's row.
   await thread.locator('input[type="file"]').setInputFiles({ name: "dot.png", mimeType: "image/png", buffer: PNG });
+  await expect(attachment.filter({ has: app.page.getByRole("button", { name: "Remove dot.png" }) })).toHaveAttribute(
+    "data-state",
+    "done",
+  );
   await composer.fill("and this");
   await composer.press("Enter");
   await expect(thread.getByRole("img", { name: "dot.png" })).toHaveAttribute("src", /^data:image\/png;base64,/);

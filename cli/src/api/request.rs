@@ -3,7 +3,39 @@ use super::*;
 /// The tools nearly every coding turn calls. Anthropic's tool search loads any other when the model asks for it,
 /// so their definitions stay out of the context until then: about 6.5k tokens for the built-in ones alone.
 /// `Code` is in the list only once the user turned Code mode on, and a model that cannot read its description never writes a script.
-const CORE_TOOLS: [&str; 9] = ["Read", "Bash", "Write", "ReplaceLines", "Edit", "InsertLines", "Grep", "Code", "wait"];
+const CORE_TOOLS: [&str; 12] = ["Read", "Bash", "Write", "ReplaceLines", "Edit", "InsertLines", "Grep", "Glob", "Code", "wait", "web_search", "web_fetch"];
+
+/// Anthropic server-side web tool tier: newest dynamic-filtering versions first, downgrading to basic or local on refusal.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum AnthropicWebTools {
+    #[default]
+    Latest,
+    Basic,
+    Local,
+}
+
+/// Replaces local `WebSearch` and `WebFetch` with Anthropic's server-side tools, keeping any cache breakpoint.
+pub(super) fn use_anthropic_web_tools(body: &mut Value, mode: AnthropicWebTools) {
+    let (search_type, fetch_type) = match mode {
+        AnthropicWebTools::Latest => ("web_search_20260209", "web_fetch_20260309"),
+        AnthropicWebTools::Basic => ("web_search_20250305", "web_fetch_20250910"),
+        AnthropicWebTools::Local => return,
+    };
+    let Some(tools) = body.get_mut("tools").and_then(Value::as_array_mut) else { return };
+    for tool in tools.iter_mut() {
+        let replacement = match tool["name"].as_str() {
+            Some("WebSearch") => Some(json!({"type": search_type, "name": "web_search", "max_uses": 5})),
+            Some("WebFetch") => Some(json!({"type": fetch_type, "name": "web_fetch", "max_uses": 5})),
+            _ => None,
+        };
+        if let Some(mut next) = replacement {
+            if let Some(cache_control) = tool.get("cache_control").cloned() {
+                next["cache_control"] = cache_control;
+            }
+            *tool = next;
+        }
+    }
+}
 
 /// The tool an async-tools model calls to wait for a late result, for as long as TaskOutput's `block` may.
 pub fn wait_tool() -> Value {

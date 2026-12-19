@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  Blame,
   ActivityEntry,
   Card_Serialize as Card,
   Changes,
@@ -46,6 +47,7 @@ export type SessionInfo = SessionInfo_Serialize;
 export type SidebarGroup = Group_Serialize;
 export type Row = Row_Serialize;
 export type {
+  SetupAsk,
   ActivityEntry,
   Card,
   Command,
@@ -137,12 +139,23 @@ export const startInWorktree = (project: string, consent: string | null) =>
   invoke<string>("start_in_worktree", { project, consent });
 
 /** Starts session `id`'s agent before its first prompt, so its pickers show (mechanic 22). */
+export const folderMissing = (id: string) => invoke<boolean>("folder_missing", { id });
+export const chooseSessionFolder = (id: string, cwd: string) => invoke<void>("choose_session_folder", { id, cwd });
+
 export const warmSession = (id: string) => invoke("warm_session", { id });
 
 export const setOption = (id: string, option: ConfigOption, value: string) =>
   invoke("set_option", { id, option, value });
 
 export const saveDraft = (id: string, draft: string) => invoke("save_draft", { id, draft });
+
+export const copyThread = (
+  id: string,
+  turns: number,
+  quote: string | null,
+  side: boolean,
+  consent: string | null = null,
+) => invoke<void>("copy_thread", { id, turns, quote, side, consent });
 
 /** A stored session's records, without those a rewind retired, and the last one its thread showed. */
 export const sessionRecords = (id: string) => invoke<Transcript>("session_records", { id });
@@ -177,9 +190,25 @@ export function openTerminal(
 }
 
 /** Session `id`'s worktree changes against the commit it started from; null outside a git repository. */
-export const sessionChanges = (id: string) => invoke<Changes | null>("session_changes", { id });
+export const sessionChanges = (id: string, against: string | null = null) =>
+  invoke<Changes | null>("session_changes", { id, against });
+
+export const reviewImages = (id: string, against: string | null, path: string, oldPath?: string) =>
+  invoke<[string | null, string | null]>("review_images", { id, against, path, oldPath: oldPath ?? null });
 
 /** Session `id`'s files with the git status of each changed one. */
+let watchToken = 0;
+export function watchFiles(id: string, notify: () => void) {
+  const token = ++watchToken;
+  const changed = new Channel<void>();
+  changed.onmessage = notify;
+  const ready = invoke("watch_files", { id, token, changed }).catch((error) =>
+    console.error("Cannot watch files", error),
+  );
+  return () => {
+    void ready.then(() => invoke("unwatch_files", { token }));
+  };
+}
 export const sessionListing = (id: string) => invoke<FileListing>("session_listing", { id });
 
 /** The lines of session `id`'s files that hold `query`, case aside. */
@@ -188,10 +217,15 @@ export const searchFiles = (id: string, query: string) => invoke<Found[]>("searc
 /** The sessions whose prompts or replies hold `query`, with the first line that does. */
 export const searchSessions = (query: string) => invoke<SessionHit[]>("search_sessions", { query });
 
-export const readTextFile = (id: string, path: string) => invoke<string>("read_text_file", { id, path });
+export const fileBlame = (id: string, path: string, line: number) =>
+  invoke<Blame | null>("file_blame", { id, path, line });
+
+export const readImageFile = (id: string, path: string) => invoke<string>("read_image_file", { id, path });
+
+export const readTextFile = (id: string, path: string) => invoke<string | null>("read_text_file", { id, path });
 
 /** Saves `text` to `path` unless the disk no longer holds `expected`; then it fails with "<path> changed on disk.". */
-export const writeTextFile = (id: string, path: string, expected: string, text: string) =>
+export const writeTextFile = (id: string, path: string, expected: string | null, text: string) =>
   invoke("write_text_file", { id, path, expected, text });
 
 /** The diff comments as one prompt, anchored by path and line. */
@@ -264,9 +298,9 @@ export const keybindings = () => invoke<Record<string, string | null>>("keybindi
 
 /** Sets command `id`'s key, none when null; `isDefault` goes back to the default key. */
 export const setKeybinding = (id: string, key: string | null, isDefault: boolean) =>
-  invoke("set_keybinding", { id, key, default: isDefault });
+  invoke<Record<string, string | null>>("set_keybinding", { id, key, default: isDefault });
 
-/** The sessions not archived, the most recently updated first. */
+/** The stored sessions, the most recently updated first. */
 export const sessions = () => invoke<SessionInfo[]>("sessions");
 
 /** Shows `tab` in a window of its own; it comes back as a `popped_in` event when that window closes. */

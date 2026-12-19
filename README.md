@@ -48,7 +48,7 @@ With a ChatGPT login, `/model` lists the models available to your account, inclu
 
 Prefer pay as you go? Save an Anthropic or OpenRouter API key in `/login`. OpenRouter models appear in `/model` with a saved OpenRouter key or `OPENROUTER_API_KEY`. With Google's Antigravity CLI (`agy`) installed and signed in, its models are in `/model` as `antigravity/...` and run on your Google AI plan the way Google allows. The same goes for Meta's Muse Code CLI (`muse`), as `muse-code/...` on a Muse Code subscription; a Model API key in `MODEL_API_KEY` with `{"name": "meta"}` in `custom_providers` runs the same models pay as you go.
 
-Several Claude subscriptions? Connect them to a [usagefleet](https://usagefleet.com) server, hosted or your own. With the usagefleet plugin (`agent plugin install usagefleet`), add its pool in `/login` as "UsageFleet (Proxy)" with the server URL and a device token: `/account` shows one account whose limits are all of them stacked.
+Several Claude subscriptions? Connect them to a [usagefleet](https://usagefleet.com) server, hosted or your own. With the usagefleet plugin (`agent plugin install usagefleet`), add its pool in `/login` as "UsageFleet (Proxy)" with the server URL and a device token: `/account` shows one account whose limits are all of them stacked. Large pool requests upload in small chunks. Sessions on the same machine take turns uploading to the same pool so long conversations can run over a VPN.
 
 ## Features
 

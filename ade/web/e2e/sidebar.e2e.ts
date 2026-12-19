@@ -113,26 +113,34 @@ test("New session in a worktree runs the approved setup script in a worktree of 
   git("commit", "-q", "-m", "init");
   seedIndex(home, [session("a", 1, { cwd: repo })]);
   const app = await launch(home);
-  // A failed start rejects in the page with no UI yet; its message tells why the chat stayed.
-  const errors: string[] = [];
-  app.page.on("pageerror", (error) => errors.push(error.message));
   await app.page.getByRole("button", { name: "Group by project" }).click();
-  await app.page.getByLabel("repo project").click({ button: "right" });
-  let asked = "";
-  app.page.once("dialog", (dialog) => {
-    asked = dialog.message();
-    void dialog.accept();
-  });
-  await app.page.getByRole("menuitem", { name: "New session in a worktree" }).click();
   const chat = app.page.getByTestId("chat");
-  await expect(chat)
-    .not.toHaveAttribute("data-thread", "a")
-    .catch((error: unknown) => {
-      throw new Error(`Page errors: ${errors.join("\n") || "none"}\n${String(error)}`);
-    });
-  expect(asked).toContain("echo made > made.txt");
+  const setup = app.page.getByRole("dialog", { name: "Run the worktree setup script?" });
+  const ask = async () => {
+    await app.page.getByLabel("repo project", { exact: true }).click({ button: "right" });
+    await app.page.getByRole("menuitem", { name: "New session in a worktree" }).click();
+    await expect(setup).toContainText("echo made > made.txt");
+  };
+  await ask();
+  await setup.getByRole("button", { name: "Cancel" }).click();
+  await expect(setup).toBeHidden();
+  await expect(chat).toHaveAttribute("data-thread", "a");
+  expect(readIndex(home).filter((record) => record.kind === undefined)).toHaveLength(1);
+
+  await ask();
+  await setup.getByRole("button", { name: "Skip setup" }).click();
   await expect(chat.getByText(/Worktree ready on /)).toBeVisible({ timeout: 30_000 });
-  const made = readIndex(home).find((record) => record.kind === undefined && record.id !== "a")!;
+  const skipped = await chat.getAttribute("data-thread");
+  const skippedRecord = readIndex(home).find((record) => record.id === skipped)!;
+  expect(existsSync(join(skippedRecord.cwd as string, "made.txt"))).toBe(false);
+
+  await ask();
+  await setup.getByRole("button", { name: "Run setup" }).click();
+  await expect(chat).not.toHaveAttribute("data-thread", skipped!);
+  await expect(chat.getByText(/Worktree ready on /)).toBeVisible({ timeout: 30_000 });
+  const made = readIndex(home).find(
+    (record) => record.kind === undefined && record.id !== "a" && record.id !== skipped,
+  )!;
   expect(made.project).toBe(repo);
   expect(existsSync(join(made.cwd as string, "made.txt"))).toBe(true);
   await app.quit();

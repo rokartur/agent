@@ -258,14 +258,7 @@ impl Session {
     /// The events of the first `turns` turns and what came before them: a fork's copy. A turn the copy cuts open is
     /// closed, so the fork does not show it as aborted.
     pub fn fork_events(&self, turns: usize) -> Vec<Event> {
-        let end = self.records.iter().enumerate().filter(|(_, record)| matches!(record.event, Event::User { .. })).nth(turns).map_or(self.records.len(), |(at, _)| at);
-        // Without `Started`, which names the agent session the copy must not resume, and without the source's title.
-        let copied = |record: &&Record| !matches!(record.event, Event::Started { .. } | Event::Replay | Event::Title { .. });
-        let mut events: Vec<Event> = self.records[..end].iter().filter(copied).map(|record| record.event.clone()).collect();
-        if Turn::of(&self.records[..end]).open {
-            events.push(Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None });
-        }
-        events
+        ade_core::turn::fork_events(&self.records, turns)
     }
 
     /// "Rewind to here" on the `nth` prompt shown: that prompt and all after it are retired (mechanic 5), the agent

@@ -117,6 +117,12 @@ pub(super) fn parse_stream(reader: &mut dyn BufRead, abort: &AtomicBool, on_delt
                     }
                     "signature_delta" => append(&mut block["signature"], delta["signature"].as_str().unwrap_or_default()),
                     "input_json_delta" => partial.push_str(delta["partial_json"].as_str().unwrap_or_default()),
+                    "citations_delta" if let Some(citation) = delta.get("citation") => {
+                        if !block["citations"].is_array() {
+                            block["citations"] = json!([]);
+                        }
+                        block["citations"].as_array_mut().unwrap().push(citation.clone());
+                    }
                     _ => {}
                 }
             }
@@ -127,6 +133,17 @@ pub(super) fn parse_stream(reader: &mut dyn BufRead, abort: &AtomicBool, on_delt
                     && !partial.is_empty()
                 {
                     block["input"] = parse_tool_input(block["id"].as_str().unwrap_or_default(), partial, &mut bad_tool_inputs);
+                    if block["type"] == "server_tool_use" {
+                        match block["name"].as_str() {
+                            Some("web_search") if let Some(query) = block["input"]["query"].as_str().filter(|q| !q.is_empty()) => {
+                                on_delta(Delta::Notice(&format!("web_search: {query}")));
+                            }
+                            Some("web_fetch") if let Some(url) = block["input"]["url"].as_str().filter(|u| !u.is_empty()) => {
+                                on_delta(Delta::Notice(&format!("web_fetch: {url}")));
+                            }
+                            _ => {}
+                        }
+                    }
                 }
             }
             "message_delta" => {

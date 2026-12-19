@@ -1,10 +1,29 @@
-use super::render::{CURSOR, Line, PLAIN, Style, select, span, split_link};
+use super::render::{CURSOR, Line, PLAIN, Style, select, span, split_link, width as display_width};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 const PROMPT: Style = Style::rgb(0x58a6ff).bold();
 const SHELL_PROMPT: Style = Style::rgb(0xff5fb4).bold();
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum VimMode {
+    #[default]
+    Insert,
+    Normal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VimAction {
+    Handled,
+    Submit,
+    Passthrough,
+}
+
+#[derive(Default)]
+struct VimState {
+    mode: VimMode,
+    pending: Option<char>,
+}
 
 /// Multi-line prompt editor. `col` counts chars, not bytes.
 #[derive(Default)]
@@ -20,6 +39,13 @@ pub struct Editor {
     typing_at: Option<(usize, usize)>,
     /// Long pastes; `[Pasted text #n ...]` in the text refers to `pastes[n - 1]`.
     pastes: Vec<String>,
+    /// Killed text ring for Ctrl+Y yank and Alt+Y yank-pop (newest last).
+    kill_ring: Vec<String>,
+    /// `(start_row, start_col, char_len, ring_index)` of the immediately preceding yank.
+    last_yank: Option<(usize, usize, usize, usize)>,
+    /// Dim next-prompt suggestion shown when the editor is empty (Tab / Right accepts, Esc dismisses).
+    ghost: Option<String>,
+    vim: VimState,
 }
 
 const PASTE_LINES: usize = 3;
@@ -79,6 +105,193 @@ impl Editor {
         self.lines.len() == 1 && self.lines[0].is_empty()
     }
 
+    pub fn set_ghost(&mut self, text: Option<String>) {
+        self.ghost = text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    }
+
+    pub fn ghost(&self) -> Option<&str> {
+        self.is_empty().then_some(self.ghost.as_deref()).flatten()
+    }
+
+    pub fn accept_ghost(&mut self) -> bool {
+        if !self.is_empty() {
+            return false;
+        }
+        let Some(text) = self.ghost.take() else { return false };
+        self.insert(&text);
+        true
+    }
+
+    pub fn vim_mode(&self) -> VimMode {
+        self.vim.mode
+    }
+
+    pub fn set_vim_mode(&mut self, mode: VimMode) {
+        self.vim.mode = mode;
+        self.vim.pending = None;
+        if mode == VimMode::Normal {
+            let len = self.lines[self.row].chars().count();
+            if self.col >= len && len > 0 {
+                self.col = len - 1;
+            }
+        }
+    }
+
+    /// Handles a key in Vim NORMAL mode. Returns `Submit` on Enter, `Passthrough` on Ctrl/Esc shortcuts.
+    pub fn vim_normal_key(&mut self, key: KeyEvent, width: usize) -> VimAction {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let cmd = key.modifiers.contains(KeyModifiers::SUPER);
+        if ctrl || alt || cmd || key.code == KeyCode::Esc {
+            self.vim.pending = None;
+            return VimAction::Passthrough;
+        }
+        if key.code == KeyCode::Enter {
+            self.vim.pending = None;
+            return VimAction::Submit;
+        }
+        let KeyCode::Char(ch) = key.code else {
+            self.vim.pending = None;
+            match key.code {
+                KeyCode::Left => self.left(),
+                KeyCode::Right => self.right(),
+                KeyCode::Up => self.up(width),
+                KeyCode::Down => self.down(width),
+                KeyCode::Home => self.home(),
+                KeyCode::End => self.end(),
+                _ => return VimAction::Passthrough,
+            }
+            return VimAction::Handled;
+        };
+        if let Some(op) = self.vim.pending.take() {
+            match (op, ch) {
+                ('g', 'g') => {
+                    self.row = 0;
+                    self.col = 0;
+                }
+                ('d', 'd') => self.delete_current_line(),
+                ('c', 'c') => {
+                    self.checkpoint();
+                    let killed = std::mem::take(&mut self.lines[self.row]);
+                    self.push_kill(killed);
+                    self.col = 0;
+                    self.vim.mode = VimMode::Insert;
+                }
+                ('y', 'y') => {
+                    let line = self.lines[self.row].clone();
+                    self.push_kill(line);
+                }
+                ('d', 'w') => self.delete_word_forward(),
+                ('c', 'w') => {
+                    self.delete_word_forward();
+                    self.vim.mode = VimMode::Insert;
+                }
+                ('d', '$') => self.kill_to_end(),
+                ('c', '$') => {
+                    self.kill_to_end();
+                    self.vim.mode = VimMode::Insert;
+                }
+                ('d', '0') => self.kill_to_start(),
+                _ => {}
+            }
+            return VimAction::Handled;
+        }
+        match ch {
+            'h' => self.left(),
+            'l' => self.right(),
+            'k' => self.up(width),
+            'j' => self.down(width),
+            'w' => self.word_right(),
+            'b' => self.word_left(),
+            'e' => {
+                self.word_right();
+                if self.col > 0 {
+                    self.col -= 1;
+                }
+            }
+            '0' => self.home(),
+            '^' => {
+                let first = self.lines[self.row].chars().take_while(|c| c.is_whitespace()).count();
+                self.col = first;
+            }
+            '$' => self.end(),
+            'G' => {
+                self.row = self.lines.len().saturating_sub(1);
+                self.col = 0;
+            }
+            'i' => self.vim.mode = VimMode::Insert,
+            'I' => {
+                self.col = self.lines[self.row].chars().take_while(|c| c.is_whitespace()).count();
+                self.vim.mode = VimMode::Insert;
+            }
+            'a' => {
+                let len = self.lines[self.row].chars().count();
+                if self.col < len {
+                    self.col += 1;
+                }
+                self.vim.mode = VimMode::Insert;
+            }
+            'A' => {
+                self.end();
+                self.vim.mode = VimMode::Insert;
+            }
+            'o' => {
+                self.end();
+                self.newline();
+                self.vim.mode = VimMode::Insert;
+            }
+            'O' => {
+                self.home();
+                self.checkpoint();
+                self.lines.insert(self.row, String::new());
+                self.col = 0;
+                self.vim.mode = VimMode::Insert;
+            }
+            'x' => self.delete(),
+            'X' => self.backspace(),
+            'D' => self.kill_to_end(),
+            'C' => {
+                self.kill_to_end();
+                self.vim.mode = VimMode::Insert;
+            }
+            'p' => {
+                let len = self.lines[self.row].chars().count();
+                if self.col < len {
+                    self.col += 1;
+                }
+                self.yank();
+            }
+            'P' => self.yank(),
+            'u' => self.undo(),
+            'J' if self.row + 1 < self.lines.len() => {
+                self.checkpoint();
+                let next = self.lines.remove(self.row + 1);
+                if !self.lines[self.row].is_empty() && !next.is_empty() {
+                    self.lines[self.row].push(' ');
+                }
+                self.lines[self.row].push_str(next.trim_start());
+            }
+            'd' | 'c' | 'y' | 'g' => self.vim.pending = Some(ch),
+            _ => {}
+        }
+        VimAction::Handled
+    }
+
+    fn delete_current_line(&mut self) {
+        self.checkpoint();
+        let killed = if self.lines.len() > 1 {
+            let removed = self.lines.remove(self.row);
+            if self.row >= self.lines.len() {
+                self.row = self.lines.len() - 1;
+            }
+            removed
+        } else {
+            std::mem::take(&mut self.lines[0])
+        };
+        self.col = 0;
+        self.push_kill(killed);
+    }
+
     pub fn before_cursor(&self) -> &str {
         &self.lines[self.row][..self.byte_at(self.col)]
     }
@@ -90,12 +303,40 @@ impl Editor {
         self.col = self.lines[self.row].chars().count();
     }
 
-    /// Returns the text with pastes expanded and clears the editor; non-empty text goes to history.
-    pub fn take(&mut self) -> String {
+    /// Returns the text with `[Pasted text #n ...]` tags expanded, without clearing the editor.
+    pub fn expanded_text(&self) -> String {
         let mut text = self.text();
-        for (index, paste) in std::mem::take(&mut self.pastes).iter().enumerate() {
+        for (index, paste) in self.pastes.iter().enumerate() {
             text = text.replace(&paste_tag(index + 1, paste), paste);
         }
+        text
+    }
+
+    /// Snapshots `(raw_text, pastes)` and clears the editor for Ctrl+S draft stashing.
+    pub fn take_draft(&mut self) -> (String, Vec<String>) {
+        let text = self.text();
+        let pastes = std::mem::take(&mut self.pastes);
+        self.set("");
+        self.undo.clear();
+        (text, pastes)
+    }
+
+    /// Restores a previously stashed `(raw_text, pastes)` into the editor.
+    pub fn restore_draft(&mut self, text: &str, pastes: Vec<String>) {
+        self.pastes = pastes;
+        self.set(text);
+    }
+
+    /// Replaces the editor text from an external editor (pastes were expanded before editing).
+    pub fn set_from_external(&mut self, text: &str) {
+        self.pastes.clear();
+        self.set(text);
+    }
+
+    /// Returns the text with pastes expanded and clears the editor; non-empty text goes to history.
+    pub fn take(&mut self) -> String {
+        let text = self.expanded_text();
+        self.pastes.clear();
         self.remember(&text);
         self.set("");
         self.undo.clear();
@@ -163,6 +404,68 @@ impl Editor {
             self.undo.remove(0);
         }
         self.typing_at = None;
+        self.last_yank = None;
+        self.ghost = None;
+    }
+
+    fn push_kill(&mut self, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        self.kill_ring.push(text);
+        if self.kill_ring.len() > 32 {
+            self.kill_ring.remove(0);
+        }
+    }
+
+    pub fn yank(&mut self) {
+        let Some(text) = self.kill_ring.last().cloned() else { return };
+        let ring_index = self.kill_ring.len() - 1;
+        let (start_row, start_col) = (self.row, self.col);
+        self.insert(&text);
+        let char_len = text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ").chars().count();
+        self.last_yank = Some((start_row, start_col, char_len, ring_index));
+    }
+
+    pub fn yank_pop(&mut self) {
+        let Some((start_row, start_col, char_len, ring_index)) = self.last_yank else { return };
+        if self.kill_ring.len() < 2 {
+            return;
+        }
+        let next_index = if ring_index == 0 { self.kill_ring.len() - 1 } else { ring_index - 1 };
+        let replacement = self.kill_ring[next_index].clone();
+        self.checkpoint();
+        // Replace the just-yanked text (same line or multi-line via flat range).
+        let start_offset = self.flat_char_offset(start_row, start_col);
+        let full = self.text();
+        let start_byte = full.char_indices().nth(start_offset).map_or(full.len(), |(i, _)| i);
+        let end_byte = full.char_indices().nth(start_offset + char_len).map_or(full.len(), |(i, _)| i);
+        let norm = replacement.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ");
+        let new_len = norm.chars().count();
+        let mut updated = String::with_capacity(full.len() - (end_byte - start_byte) + norm.len());
+        updated.push_str(&full[..start_byte]);
+        updated.push_str(&norm);
+        updated.push_str(&full[end_byte..]);
+        self.lines = updated.split('\n').map(String::from).collect();
+        let (end_row, end_col) = self.pos_from_flat_offset(start_offset + new_len);
+        (self.row, self.col) = (end_row, end_col);
+        self.last_yank = Some((start_row, start_col, new_len, next_index));
+    }
+
+    fn flat_char_offset(&self, row: usize, col: usize) -> usize {
+        self.lines[..row].iter().map(|line| line.chars().count() + 1).sum::<usize>() + col
+    }
+
+    fn pos_from_flat_offset(&self, mut offset: usize) -> (usize, usize) {
+        for (row, line) in self.lines.iter().enumerate() {
+            let len = line.chars().count();
+            if offset <= len {
+                return (row, offset);
+            }
+            offset = offset.saturating_sub(len + 1);
+        }
+        let last = self.lines.len().saturating_sub(1);
+        (last, self.lines[last].chars().count())
     }
 
     fn break_line(&mut self) {
@@ -321,7 +624,21 @@ impl Editor {
         let end = self.col;
         self.word_left();
         let (from, to) = (self.byte_at(self.col), self.byte_at(end));
+        let killed = self.lines[self.row][from..to].to_string();
         self.lines[self.row].replace_range(from..to, "");
+        self.push_kill(killed);
+    }
+
+    fn delete_word_forward(&mut self) {
+        self.checkpoint();
+        let start = self.col;
+        self.word_right();
+        let end = self.col;
+        self.col = start;
+        let (from, to) = (self.byte_at(start), self.byte_at(end));
+        let killed = self.lines[self.row][from..to].to_string();
+        self.lines[self.row].replace_range(from..to, "");
+        self.push_kill(killed);
     }
 
     /// Deletes to the line start; at the start it joins the line to the previous one, like Cmd+Backspace on macOS.
@@ -332,8 +649,10 @@ impl Editor {
             return;
         }
         let at = self.byte_at(self.col);
+        let killed = self.lines[self.row][..at].to_string();
         self.lines[self.row].replace_range(..at, "");
         self.col = 0;
+        self.push_kill(killed);
     }
 
     /// The line-editing keys every text input shares; false when the key is not one of them.
@@ -341,10 +660,12 @@ impl Editor {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let cmd = key.modifiers.contains(KeyModifiers::SUPER);
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         match key.code {
             KeyCode::Backspace if cmd => self.kill_to_start(),
             KeyCode::Backspace if alt || ctrl => self.delete_word_back(),
             KeyCode::Backspace => self.backspace(),
+            KeyCode::Delete if alt || ctrl => self.delete_word_forward(),
             KeyCode::Delete => self.delete(),
             KeyCode::Left if alt || ctrl => self.word_left(),
             KeyCode::Right if alt || ctrl => self.word_right(),
@@ -354,7 +675,10 @@ impl Editor {
             KeyCode::Right => self.right(),
             KeyCode::Home => self.home(),
             KeyCode::End => self.end(),
-            KeyCode::Char('z') if ctrl || cmd => self.undo(),
+            // Unix: Ctrl+Z suspends the client; undo is Ctrl+_ / Ctrl+Shift+- (and Cmd+Z on macOS). Windows keeps Ctrl+Z as undo.
+            KeyCode::Char('_') if ctrl => self.undo(),
+            KeyCode::Char('-') if ctrl && shift => self.undo(),
+            KeyCode::Char('z') if cmd || (cfg!(windows) && ctrl) => self.undo(),
             KeyCode::Char('a') if ctrl => self.home(),
             KeyCode::Char('e') if ctrl => self.end(),
             KeyCode::Char('w') if ctrl => self.delete_word_back(),
@@ -362,6 +686,11 @@ impl Editor {
             KeyCode::Char('h') if ctrl => self.delete_word_back(),
             KeyCode::Char('u') if ctrl => self.kill_to_start(),
             KeyCode::Char('k') if ctrl => self.kill_to_end(),
+            KeyCode::Char('y') if ctrl => self.yank(),
+            KeyCode::Char('y') if alt && !ctrl => self.yank_pop(),
+            KeyCode::Char('¥') if cfg!(target_os = "macos") => self.yank_pop(),
+            KeyCode::Char('d') if alt && !ctrl => self.delete_word_forward(),
+            KeyCode::Char('∂') if cfg!(target_os = "macos") => self.delete_word_forward(),
             KeyCode::Char('b') if alt => self.word_left(),
             KeyCode::Char('f') if alt => self.word_right(),
             KeyCode::Char(ch) if types_text(&key) => self.insert(&ch.to_string()),
@@ -384,7 +713,9 @@ impl Editor {
     fn kill_to_end(&mut self) {
         self.checkpoint();
         let at = self.byte_at(self.col);
+        let killed = self.lines[self.row][at..].to_string();
         self.lines[self.row].truncate(at);
+        self.push_kill(killed);
     }
 
     fn byte_at(&self, col: usize) -> usize {
@@ -406,7 +737,7 @@ impl Editor {
         let (rows, spots) = self.wrap(width);
         let cursor = self.cursor_spot(&spots);
         let first = self.prefix();
-        let indent = " ".repeat(first.width());
+        let indent = " ".repeat(display_width(first));
         let style = if self.lines[0].starts_with('!') { SHELL_PROMPT } else { PROMPT };
         let mut lines = Vec::new();
         let mut carry = String::new();
@@ -422,11 +753,30 @@ impl Editor {
             line.extend(spans);
             lines.push(line);
         }
+        if self.is_empty()
+            && let Some(ghost) = &self.ghost
+            && let Some(first_line) = lines.first_mut()
+        {
+            let room = width.saturating_sub(display_width(first)).max(1);
+            let mut shown = String::new();
+            let mut used = 0;
+            for ch in ghost.chars() {
+                let w = super::render::char_width(ch);
+                if used + w > room {
+                    break;
+                }
+                used += w;
+                shown.push(ch);
+            }
+            if !shown.is_empty() {
+                first_line.push(span(shown, super::render::DIM));
+            }
+        }
         if let Some(tag_length) = self.tag_ahead() {
             let tag_end = self.col + tag_length;
             let end = spots.iter().find(|spot| spot.line == self.row && spot.col == tag_end).expect("a tag ends inside the text");
             for (row, line) in lines.iter_mut().enumerate().take(end.row + 1).skip(cursor.row) {
-                let from = if row == cursor.row { cursor.x } else { first.width() };
+                let from = if row == cursor.row { cursor.x } else { display_width(first) };
                 let to = if row == end.row { end.x } else { usize::MAX };
                 *line = select(line, from, to);
             }
@@ -448,7 +798,7 @@ impl Editor {
     /// Wraps the text to `width` and returns the rows plus the screen spot of every cursor position.
     fn wrap(&self, width: usize) -> (Vec<(usize, String)>, Vec<Spot>) {
         let shell = !self.document && self.lines[0].starts_with('!');
-        let prefix = self.prefix().width();
+        let prefix = display_width(self.prefix());
         let room = width.saturating_sub(prefix).max(1);
         let mut rows = Vec::new();
         let mut spots: Vec<Spot> = Vec::new();
@@ -460,7 +810,7 @@ impl Editor {
             let mut col = 0;
             // By grapheme: an emoji of several code points, like 👨‍👩‍👧, is one glyph two columns wide.
             for grapheme in line.graphemes(true) {
-                let w = grapheme.width();
+                let w = display_width(grapheme);
                 if used + w > room {
                     match after_space.take() {
                         Some((bytes, spot_count, width)) if grapheme != " " => {
@@ -772,5 +1122,26 @@ mod tests {
         assert_eq!(editor.render(80).1, (4, 1));
         editor.click(80, 0, 0);
         assert_eq!(editor.render(80).1, (2, 0));
+    }
+
+    #[test]
+    fn readline_kill_ring_yank_alt_d_and_ctrl_underscore_undo() {
+        let mut editor = Editor::new();
+        editor.insert("alpha beta gamma");
+        // Move to start and delete "alpha" with Alt+D
+        editor.home();
+        assert!(editor.edit_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::ALT)));
+        assert_eq!(editor.text(), " beta gamma");
+        // Kill rest of line with Ctrl+K
+        assert!(editor.edit_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL)));
+        assert_eq!(editor.text(), "");
+        // Ctrl+Y yanks newest kill (" beta gamma"), Alt+Y cycles to "alpha"
+        assert!(editor.edit_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL)));
+        assert_eq!(editor.text(), " beta gamma");
+        assert!(editor.edit_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::ALT)));
+        assert_eq!(editor.text(), "alpha");
+        // Ctrl+_ undoes the yank-pop back to " beta gamma"
+        assert!(editor.edit_key(KeyEvent::new(KeyCode::Char('_'), KeyModifiers::CONTROL)));
+        assert_eq!(editor.text(), " beta gamma");
     }
 }
