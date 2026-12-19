@@ -39,7 +39,26 @@ bun run tauri build
 cd .. && cargo clippy -p ade-tauri --all-targets --locked -- -D warnings
 ```
 
+
+On a Mac Studio with a logged-in desktop, BetterDisplay and macOS Accessibility permission for the test process, build and test the current checkout on a dedicated virtual display:
+
+```sh
+ade/scripts/test-studio.sh
+```
+
+To test an existing bundle, set `ADE_APP` to the absolute path of its executable inside `Contents/MacOS`.
+
+The runner accepts Playwright filters and prints the directory containing the test report and window positions. Set `ADE_TEST_DISPLAY` to choose another virtual display name.
+
 `bun run tauri dev` starts the app on the Vite dev server: a change to the web code reloads in the window without restarting the Rust side.
+
+### Bundled Chromium updates
+
+The CEF updates workflow checks the ADE lockfile against cef-rs releases and the
+desktop Chromium stable channels every day. Triage each desktop security
+release within one day and ship the patched CEF build within seven calendar
+days of the Chromium release. If upstream has no patched build, record the
+blocker and affected platforms in the update issue and check upstream daily.
 
 ## Pull requests
 

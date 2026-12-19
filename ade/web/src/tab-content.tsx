@@ -28,13 +28,14 @@ import { TerminalView } from "./terminal-view";
 import { ThreadView } from "./thread-view";
 
 type Props = {
+  visible?: boolean;
   tab: Tab;
   session: SessionInfo | undefined;
   openSession?: (id: string) => void;
   openFile?: OpenFile;
 };
 
-export function TabContent({ tab, session, openSession, openFile }: Props) {
+export function TabContent({ visible = true, tab, session, openSession, openFile }: Props) {
   const label =
     tab.kind === "lane" ? `lane-${tab.session}` : tab.kind === "terminal" ? `terminal-${tab.terminal}` : tab.kind;
   if ((tab.kind === "chat" || tab.kind === "lane") && session)
@@ -58,7 +59,7 @@ export function TabContent({ tab, session, openSession, openFile }: Props) {
   if (tab.kind === "files" && session)
     return (
       <div data-testid={label} className="h-full">
-        <FilesTab key={session.id} session={session} request={openFile} />
+        <FilesTab visible={visible} key={session.id} session={session} request={openFile} />
       </div>
     );
   if (tab.kind === "terminal")

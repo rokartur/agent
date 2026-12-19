@@ -8,7 +8,7 @@ import {
 } from "@rokartur/ui/command-palette";
 import { Dialog, DialogPopup, DialogTitle } from "@rokartur/ui/dialog";
 import { useEffect, useRef, useState } from "react";
-import { searchFiles, searchSessions, type SessionInfo, type Status } from "./ipc";
+import { searchFiles, searchSessions, type Row, type SessionInfo } from "./ipc";
 import { STATUS_LABELS } from "./sidebar";
 import { COMMANDS, label, type CommandId, type Stroke } from "./keys";
 
@@ -38,7 +38,7 @@ export function Palette({
   run,
   sessions,
   openSession,
-  statuses,
+  rows,
   chat,
   files,
   openFile,
@@ -50,7 +50,7 @@ export function Palette({
   sessions: SessionInfo[];
   openSession: (id: string) => void;
   /** Each session's status as the sidebar shows it; typing a status filters by it. */
-  statuses: Map<string, Status>;
+  rows: Map<string, Row>;
   /** The chat's session, whose folder quick open and the file search read. */
   chat: string | undefined;
   /** The chat session's files, `/`-separated. */
@@ -58,6 +58,10 @@ export function Palette({
   openFile: (path: string) => void;
 }) {
   const [found, setFound] = useState<CommandItem[]>([]);
+  const [filters, setFilters] = useState<JumpFilters>({});
+  useEffect(() => {
+    if (kind !== "sessions") setFilters({});
+  }, [kind]);
   const latest = useRef("");
   const search = async (query: string) => {
     latest.current = query;
@@ -70,10 +74,11 @@ export function Palette({
     const key = keys.get(command.id);
     return { id: command.id, label: command.title, shortcut: key ? label(key) : undefined };
   });
-  const jumps = sessions.map((session) => {
-    const status = statuses.get(session.id);
-    const description = status ? `${STATUS_LABELS[status]} · ${session.folder}` : session.folder;
-    return { id: session.id, label: session.title, description };
+  const jumps = sessions.flatMap((session) => {
+    const row = rows.get(session.id);
+    if (FILTERS.some((field) => filters[field] && filters[field]!.value !== row?.[field])) return [];
+    const description = row ? `${STATUS_LABELS[row.status]} · ${row.project_label} / ${row.agent}` : session.folder;
+    return [{ id: session.id, label: session.title, description, keywords: [session.folder] }];
   });
   const paths = files.map((path) => {
     const cut = path.lastIndexOf("/");
@@ -97,12 +102,63 @@ export function Palette({
           <CommandPaletteRoot key={kind} autoFocus items={items[kind]} onClose={close} onSelect={pick}>
             <CommandPaletteHeader placeholder={PLACEHOLDERS[kind]} />
             {(kind === "search" || kind === "found") && <QueryWatch onQuery={(query) => void search(query)} />}
+            {kind === "sessions" && <JumpChips rows={rows} filters={filters} setFilters={setFilters} />}
             <CommandPaletteList />
           </CommandPaletteRoot>
         )}
       </DialogPopup>
     </Dialog>
   );
+}
+
+const FILTERS = ["status", "agent", "project"] as const;
+type JumpFilters = Partial<Record<(typeof FILTERS)[number], { value: string; label: string }>>;
+
+function JumpChips({
+  rows,
+  filters,
+  setFilters,
+}: {
+  rows: Map<string, Row>;
+  filters: JumpFilters;
+  setFilters: (next: JumpFilters) => void;
+}) {
+  const {
+    state: { inputRef },
+    actions: { setActiveIndex },
+  } = useCommandPalette();
+  return FILTERS.map((field) => {
+    const options = new Map<string, string>();
+    const selected = filters[field];
+    for (const row of rows.values()) {
+      options.set(
+        row[field],
+        field === "status" ? STATUS_LABELS[row.status] : field === "project" ? row.project_label : row.agent,
+      );
+    }
+    if (selected) options.set(selected.value, selected.label);
+    if (!selected && options.size < 2) return null;
+    return (
+      <div key={field} role="group" aria-label={`Filter by ${field}`} className="flex flex-wrap gap-1 px-3 py-1">
+        {[...options]
+          .sort((a, b) => a[1].localeCompare(b[1]))
+          .map(([value, name]) => (
+            <button
+              key={value}
+              aria-pressed={selected?.value === value}
+              onClick={() => {
+                setFilters({ ...filters, [field]: selected?.value === value ? undefined : { value, label: name } });
+                setActiveIndex(0);
+                inputRef.current?.focus();
+              }}
+              className="rounded px-2 py-1 text-xs text-secondary aria-pressed:bg-surface-muted aria-pressed:text-foreground"
+            >
+              {name}
+            </button>
+          ))}
+      </div>
+    );
+  });
 }
 
 /** Calls `onQuery` once typing pauses: the palette filters its items itself and has no query callback. */

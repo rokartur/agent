@@ -194,7 +194,7 @@ fn edit_hooks_show_a_count_and_their_commands_and_failures_only_when_expanded() 
     app.agent_event(Event::EditHook { label: "tsc".into(), failure: Some("error TS2322".into()) });
     let rows = |app: &mut App, expanded| {
         app.expanded = expanded;
-        app.transcript_tail(80, 1000).0.iter().map(text).skip_while(|row| !row.contains("edit-hooks")).collect::<Vec<_>>()
+        app.transcript_tail(80, 1000).0.iter().map(text).skip_while(|row| !row.contains("edit-hooks:")).collect::<Vec<_>>()
     };
     assert_eq!(rows(&mut app, false), ["✗ edit-hooks: 2 ran, 1 failed (ctrl+o to expand)"]);
     assert_eq!(rows(&mut app, true), ["✗ edit-hooks: 2 ran, 1 failed", "  ✓ fmt --no-error-on-unmatched-pattern a.md", "  ✗ tsc", "    error TS2322"]);
