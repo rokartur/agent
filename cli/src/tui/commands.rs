@@ -36,6 +36,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("auto-review", MidTurn::Runs, "List calls the auto-mode reviewer denied; <n> allows one once, <n> session for the session"),
     ("thinking", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
     ("effort", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
+    ("init", MidTurn::Waits, "Explore the repo and create or update AGENTS.md; ~/.agents/prompts/init.md overrides the prompt"),
     ("memory", MidTurn::Runs, "Manage auto-memory, instructions and saved notes"),
     ("code-mode", MidTurn::Runs, "Turn Code mode on or off: the model writes one script for many tool calls"),
     ("fast", MidTurn::Runs, "Step speed, or on (fast), off (standard), ultrafast; quicker output, billed higher, on models that offer it"),
@@ -49,6 +50,13 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("session", MidTurn::Runs, "Show the session id, file and context use"),
     ("status", MidTurn::Runs, "Show version, session, model, account, permissions, MCP servers and context"),
     ("hotkeys", MidTurn::Runs, "Show all keyboard shortcuts"),
+    ("raw", MidTurn::Runs, "Toggle raw mode (disable mouse capture for native terminal selection)"),
+    ("vim", MidTurn::Runs, "Toggle Vim editing mode for the composer"),
+    ("statusline", MidTurn::Runs, "[toggle <item> | command <cmd> | reset]: Configure status corner items or custom status line command"),
+    ("hooks", MidTurn::Runs, "List configured lifecycle hooks (PreToolUse, PostToolUse, UserPromptSubmit, Stop, ...) and before_tool rules"),
+    ("sandbox", MidTurn::Runs, "[off | workspace-write | read-only | network on|off]: Configure OS sandbox for shell commands"),
+    ("keybindings", MidTurn::Runs, "Open ~/.agents/keybindings.json in your editor and reload on save"),
+    ("terminal-setup", MidTurn::Runs, "[apply]: Check or install Shift+Enter newline and Option-as-Meta setup for this terminal"),
     ("compact", MidTurn::Waits, "[note]: Summarize older messages"),
     ("handoff", MidTurn::Waits, "[next task]: Summarize this conversation and continue in a fresh session"),
     ("plan", MidTurn::Waits, "[task | export [file] | implement | exit]: Plan mode, read-only until you pick what to do with the plan; ~/.agents/prompts/plan.md overrides the prompt"),
@@ -77,6 +85,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("skill-usage", MidTurn::Runs, "Show how often each skill was used, least used first"),
     ("rtk", MidTurn::Runs, "Show rtk token savings"),
     ("tasks", MidTurn::Runs, "Show background shells, subagent runs and scheduled tasks"),
+    ("agents", MidTurn::Runs, "[new <name> | edit <name>]: List custom Markdown subagents (.agents/agents, .claude/agents), create or edit one"),
     ("ps", MidTurn::Runs, "Alias of /tasks"),
     ("workflows", MidTurn::Runs, "Show workflow runs: progress, pause, stop, save as a command"),
     ("goal", MidTurn::Runs, "[objective | pause | resume | stop | done]: Set a goal the agent keeps working toward, or manage it"),
@@ -272,6 +281,28 @@ impl App {
                 }
             }
             "permissions" if args.is_empty() => self.open_permissions(),
+            "sandbox" => {
+                if args.is_empty() {
+                    self.system("sandbox", crate::tools::sandbox::status_report(&self.settings.sandbox, &self.cwd));
+                } else if let Some(rest) = args.strip_prefix("network") {
+                    match rest.trim() {
+                        "on" | "allow" | "true" => {
+                            self.update_settings(|s| s.sandbox.network = true);
+                            self.system("sandbox", crate::tools::sandbox::status_report(&self.settings.sandbox, &self.cwd));
+                        }
+                        "off" | "block" | "deny" | "false" => {
+                            self.update_settings(|s| s.sandbox.network = false);
+                            self.system("sandbox", crate::tools::sandbox::status_report(&self.settings.sandbox, &self.cwd));
+                        }
+                        _ => self.push(Item::Error("Usage: /sandbox network <on|off>".into())),
+                    }
+                } else if let Some(mode) = crate::tools::sandbox::Mode::parse(args) {
+                    self.update_settings(|s| s.sandbox.mode = mode);
+                    self.system("sandbox", crate::tools::sandbox::status_report(&self.settings.sandbox, &self.cwd));
+                } else {
+                    self.push(Item::Error(format!("Unknown sandbox mode `{args}`. Use: {}", crate::tools::sandbox::MODES.join(", "))));
+                }
+            }
             "permissions" => match Mode::parse(args) {
                 Some(mode) => {
                     self.update_settings(|s| s.permission_mode = mode);
@@ -304,14 +335,49 @@ impl App {
             {
                 self.system("tasks", "No background tasks yet. The agent starts them with Bash run_in_background, Agent, StartSession, CronCreate or ScheduleWakeup.");
             }
+            "agents" => {
+                let trusted = crate::agent::prompt::is_trusted(&self.settings.trusted_projects, &self.cwd);
+                let defs = crate::agent::agents::load(&self.home, &self.cwd, trusted, &self.settings.conflict_priority);
+                let mut parts = args.split_whitespace();
+                match (parts.next(), parts.next()) {
+                    (Some("new"), Some(name)) => match crate::agent::agents::create_template(&self.home, name) {
+                        Ok(path) => {
+                            let display = path.display().to_string();
+                            self.system("agents", format!("Created {display}; opening in editor."));
+                            self.ask_terminal(json!({"edit": {"path": display}}));
+                        }
+                        Err(e) => self.push(Item::Error(e)),
+                    },
+                    (Some("edit"), Some(name)) => match defs.iter().find(|a| a.name.eq_ignore_ascii_case(name)) {
+                        Some(agent) => self.ask_terminal(json!({"edit": {"path": agent.path.display().to_string()}})),
+                        None => self.push(Item::Error(format!("No custom agent named `{name}`."))),
+                    },
+                    _ => {
+                        if defs.is_empty() {
+                            self.system("agents", "No custom subagents found in ~/.agents/agents, .agents/agents, ~/.claude/agents or .claude/agents. Create one with `/agents new <name>`.");
+                        } else {
+                            let lines: Vec<String> = defs
+                                .iter()
+                                .map(|a| {
+                                    let status = if a.skipped_untrusted { " [skipped: untrusted project]" } else { "" };
+                                    let tools = a.tools.as_ref().map(|t| format!(" tools:[{}]", t.join(","))).unwrap_or_default();
+                                    let model = a.model.as_ref().map(|m| format!(" model:{m}")).unwrap_or_default();
+                                    format!("- {} ({}){model}{tools}{status}: {}", a.name, a.source, a.description)
+                                })
+                                .collect();
+                            self.system("agents", format!("{}\n\nUse `/agents new <name>` or `/agents edit <name>`.", lines.join("\n")));
+                        }
+                    }
+                }
+            }
             "tasks" => {
                 let tab = self.pill_tabs().first().copied().unwrap_or(if self.subagents.lock().unwrap().list.is_empty() { TaskTab::Shells } else { TaskTab::Agents });
                 self.open_tasks(tab);
             }
             "workflows" => self.open_workflows(),
             "login" => self.panel = Some(Panel::Login(login::Login::Kind { index: 0, providers: self.plugins.providers() })),
-            "theme" => self.panel = Some(Panel::Settings { row: Setting::Theme, query: None, tabs_focused: false }),
-            "voice" if args == "settings" => self.panel = Some(Panel::Settings { row: Setting::VoiceModel, query: None, tabs_focused: false }),
+            "theme" => self.panel = Some(Panel::Settings { row: Setting::Theme, query: None, focus: SettingsFocus::List }),
+            "voice" if args == "settings" => self.panel = Some(Panel::Settings { row: Setting::VoiceModel, query: None, focus: SettingsFocus::List }),
             "voice" => match voice::start(&self.home, &self.settings.voice_model, &self.settings.voice_language) {
                 Ok(recording) => self.recording = Some(recording),
                 Err(e) => self.push(Item::Error(e)),
@@ -369,7 +435,105 @@ impl App {
                 let info = format!("{}\nFile: {file}\nContext: {} of {} ({percent}%)", self.session_id, tokens(self.context_tokens), tokens(window));
                 self.system("session", info);
             }
-            "hotkeys" => self.push(Item::Lines(hotkeys_lines())),
+            "hotkeys" => self.push(Item::Lines(hotkeys_lines(&self.keymap))),
+            "raw" => {
+                self.raw_mode = !self.raw_mode;
+                self.ask_terminal(json!({"raw_mouse": self.raw_mode}));
+                let msg = if self.raw_mode { "Raw mode on: mouse capture disabled for native terminal selection. Run `/raw` again to re-enable." } else { "Raw mode off: mouse capture re-enabled." };
+                self.system("raw", msg);
+            }
+            "vim" => {
+                let enable = self.settings.editor_mode != "vim";
+                let next = if enable { "vim" } else { "normal" };
+                self.update_settings(|s| s.editor_mode = next.into());
+                self.editor.set_vim_mode(editor::VimMode::Insert);
+                self.system("vim", if enable { "Vim mode on (Esc enters NORMAL, i/a/o returns to INSERT)." } else { "Vim mode off." });
+            }
+            "hooks" => {
+                let trusted = crate::agent::prompt::is_trusted(&self.settings.trusted_projects, &self.cwd);
+                let cfg = crate::agent::hooks::HookConfig::load(&self.home, &self.cwd, trusted, &self.settings.hooks);
+                let mut lines = Vec::new();
+                for entry in &cfg.entries {
+                    let matcher = if entry.matcher.is_empty() { "*" } else { &entry.matcher };
+                    let skipped = if entry.skipped_untrusted { " [skipped: untrusted project]" } else { "" };
+                    lines.push(format!("- {} [{}] ({}){skipped}: {}", entry.event, matcher, entry.source, entry.command));
+                }
+                for bt in &self.settings.before_tool {
+                    lines.push(format!("- before_tool [{}]: {}", bt.matches, bt.command));
+                }
+                if lines.is_empty() {
+                    self.system("hooks", "No lifecycle hooks configured in settings.json or .claude/settings.json.");
+                } else {
+                    self.system("hooks", lines.join("\n"));
+                }
+            }
+            "statusline" => {
+                let trimmed = args.trim();
+                if let Some(item) = trimmed.strip_prefix("toggle ").map(str::trim) {
+                    if !statusline::DEFAULT_ITEMS.contains(&item) {
+                        self.push(Item::Error(format!("Unknown status item `{item}`. Valid: {}.", statusline::DEFAULT_ITEMS.join(", "))));
+                    } else {
+                        let name = item.to_string();
+                        self.update_settings(|s| {
+                            if let Some(pos) = s.status_items.iter().position(|i| i == &name) {
+                                s.status_items.remove(pos);
+                            } else {
+                                s.status_items.push(name.clone());
+                            }
+                        });
+                        self.system("statusline", format!("Status items: {}", self.settings.status_items.join(", ")));
+                    }
+                } else if let Some(cmd) = trimmed.strip_prefix("command ").map(str::trim) {
+                    let cmd = cmd.to_string();
+                    self.update_settings(|s| s.status_line_command = cmd.clone());
+                    self.custom_status_lines.clear();
+                    self.refresh_status_line();
+                    self.system("statusline", if cmd.is_empty() { "Cleared custom status line command.".into() } else { format!("Set status line command: {cmd}") });
+                } else if trimmed == "reset" {
+                    self.update_settings(|s| {
+                        s.status_items = statusline::DEFAULT_ITEMS.iter().map(|i| (*i).to_string()).collect();
+                        s.status_line_command.clear();
+                    });
+                    self.custom_status_lines.clear();
+                    self.system("statusline", "Reset status line to defaults.");
+                } else {
+                    let cmd = if !self.settings.status_line_command.is_empty() {
+                        self.settings.status_line_command.clone()
+                    } else if let Some(c) = statusline::claude_status_line_command(&self.home) {
+                        format!("{c} (from ~/.claude/settings.json)")
+                    } else {
+                        "(none)".into()
+                    };
+                    self.system(
+                        "statusline",
+                        format!(
+                            "Items: {} (available: {})\nCommand: {cmd}\nUsage: /statusline toggle <item> | /statusline command <cmd> | /statusline reset",
+                            self.settings.status_items.join(", "),
+                            statusline::DEFAULT_ITEMS.join(", ")
+                        ),
+                    );
+                }
+            }
+            "keybindings" => match keybindings::Keymap::ensure_file(&self.home) {
+                Ok(path) => {
+                    let display = path.display().to_string();
+                    self.system("keybindings", format!("Opening {display} (reloads on save)."));
+                    self.ask_terminal(json!({"edit": {"path": display}}));
+                }
+                Err(err) => self.push(Item::Error(err)),
+            },
+            "terminal-setup" => {
+                let env = |name: &str| self.clients.iter().find(|c| Some(c.id) == self.typing_client).or_else(|| self.clients.last()).and_then(|c| c.env(name)).or_else(|| std::env::var(name).ok());
+                let term = terminal_setup::detect(env);
+                if args.trim().eq_ignore_ascii_case("apply") {
+                    match terminal_setup::apply(&term, &self.home) {
+                        Ok(msg) => self.system("terminal-setup", msg),
+                        Err(err) => self.push(Item::Error(err)),
+                    }
+                } else {
+                    self.system("terminal-setup", terminal_setup::plan(&term, &self.home));
+                }
+            }
             "help" => {
                 let mut lines: Vec<String> = self.slash_commands.iter().map(|(name, description)| format!("/{name:<14}\t{description}")).collect();
                 lines.push(format!("/{:<14}\trun a skill ({} loaded)", "skill:<name>", self.enabled_skills().count()));
@@ -379,6 +543,7 @@ impl App {
             }
             "resume" => self.open_resume(),
             "code-review" => self.send_expanded(&text, crate::agent::prompt::expand_builtin(&self.templates, crate::agent::prompt::CODE_REVIEW, args)),
+            "init" => self.send_expanded(&text, crate::agent::prompt::expand_builtin(&self.templates, crate::agent::prompt::INIT, args)),
             "eval-builder" => self.send_expanded(&text, crate::agent::prompt::expand_eval_builder(&self.templates, args)),
             skill
                 if let Some(skill) = skill.strip_prefix("skill:")

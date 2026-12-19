@@ -3,43 +3,90 @@ use super::*;
 impl App {
     pub(super) fn open_resume(&mut self) {
         let sessions: Vec<SessionInfo> = Session::list(&self.sessions_dir).into_iter().filter(|s| s.id != self.session_id).collect();
-        self.panel = Some(Panel::Resume(ResumePanel { all: false, index: 0, sessions }));
+        self.panel = Some(Panel::Resume(Box::new(ResumePanel::new(sessions, self.git.branch.clone()))));
     }
 
-    pub(super) fn resume_key(&mut self, code: KeyCode) {
+    pub(super) fn resume_key(&mut self, key: KeyEvent) {
         let cwd = self.cwd.display().to_string();
+        let sessions_dir = self.sessions_dir.clone();
         let Some(Panel::Resume(resume)) = self.panel.as_mut() else { return };
-        if let Some(id) = resume.key(code, &cwd) {
-            self.panel = None;
-            self.start(Command::Resume(id));
+        match resume.key(key, &cwd, &sessions_dir) {
+            ResumeAction::None => {}
+            ResumeAction::Close => self.panel = None,
+            ResumeAction::Resume(id) => {
+                self.panel = None;
+                self.start(Command::Resume(id));
+            }
         }
     }
 
     pub(super) fn resume_panel(&self, resume: &ResumePanel, width: usize) -> Vec<Line> {
-        let ResumePanel { all, index, .. } = resume;
-        let rows: Vec<list::Row> = resume
-            .visible(&self.cwd.display().to_string())
-            .into_iter()
+        let visible = resume.visible(&self.cwd.display().to_string());
+        let rows: Vec<list::Row> = visible
+            .iter()
             .enumerate()
             .map(|(row, s)| {
                 let workspace = Path::new(&s.cwd).file_name().map_or(s.cwd.clone(), |n| n.to_string_lossy().into_owned());
                 let turns = if s.turns == 1 { "1 turn".to_string() } else { format!("{} turns", s.turns) };
                 let title: String = s.name.clone().unwrap_or_else(|| s.title.clone()).chars().take(40).collect();
-                let style = if row == *index { BRIGHT.bold() } else { MUTED };
-                list::Row { left: title, right: vec![span(format!("{workspace} · {} · {turns}", age(s.modified)), style)] }
+                let style = if row == resume.index { BRIGHT.bold() } else { MUTED };
+                let mut meta = vec![workspace];
+                if !s.branch.is_empty() {
+                    meta.push(s.branch.clone());
+                }
+                if !s.model.is_empty() {
+                    let short = s.model.rsplit('/').next().unwrap_or(&s.model);
+                    meta.push(short.to_string());
+                }
+                meta.push(age(s.modified));
+                meta.push(turns);
+                list::Row { left: title, right: vec![span(meta.join(" · "), style)] }
             })
             .collect();
-        let view = list::List {
-            title: format!("Sessions {}", rows.len()),
-            tabs: &["Current workspace", "All workspaces"],
-            tab: usize::from(*all),
-            search: None,
-            rows: &rows,
-            selected: *index,
-            empty: "No saved sessions.",
-            hint: "↑↓ navigate     tab scope     enter resume     esc close",
+        let branch_tag = if resume.branch_only
+            && let Some(branch) = &resume.current_branch
+        {
+            format!(" · branch:{branch}")
+        } else {
+            String::new()
         };
-        view.render(width, PANEL_ROWS)
+        let hint = if resume.renaming.is_some() {
+            "enter save name     esc cancel"
+        } else if resume.confirm_delete.is_some() {
+            "d or enter again deletes     esc keeps it"
+        } else {
+            "↑↓ move  type search  tab scope  ctrl+p preview  ctrl+r rename  ctrl+d delete  ctrl+b branch  enter resume"
+        };
+        let search = if let Some((_, editor)) = &resume.renaming { Some(format!("Rename: {}", editor.field(None))) } else { Some(resume.query.field(None)) };
+        let view = list::List {
+            title: format!("Sessions {}{branch_tag}", rows.len()),
+            tabs: &["Current workspace", "All workspaces"],
+            tab: usize::from(resume.all),
+            search,
+            rows: &rows,
+            selected: resume.index,
+            empty: "No matching sessions.",
+            hint,
+        };
+        let mut lines = view.render(width, PANEL_ROWS);
+        if let Some(error) = &resume.error {
+            lines.extend(wrap(&[span(format!("  {error}"), ERROR)], width, &vec![span("  ", PLAIN)]));
+        }
+        if let Some((preview_id, messages)) = &resume.preview
+            && visible.get(resume.index).is_some_and(|s| &s.id == preview_id)
+        {
+            lines.push(vec![span("  Preview:", MUTED.bold())]);
+            if messages.is_empty() {
+                lines.push(vec![span("  (no messages)", DIM)]);
+            } else {
+                for (role, text) in messages {
+                    let label = if role == "user" { "you" } else { "agent" };
+                    let style = if role == "user" { BRIGHT } else { MUTED };
+                    lines.push(truncate(&vec![span(format!("  {label}: "), DIM), span(text, style)], width));
+                }
+            }
+        }
+        lines
     }
 
     pub(super) fn open_running(&mut self) {
@@ -718,29 +765,173 @@ pub(super) fn account_detail(a: &AccountView, labels: &[(String, HashMap<String,
     lines
 }
 
+pub(super) enum ResumeAction {
+    None,
+    Close,
+    Resume(String),
+}
+
 pub(super) struct ResumePanel {
     pub(super) all: bool,
+    pub(super) branch_only: bool,
+    pub(super) current_branch: Option<String>,
+    pub(super) query: Editor,
     pub(super) index: usize,
     pub(super) sessions: Vec<SessionInfo>,
+    pub(super) preview: Option<(String, Vec<(String, String)>)>,
+    pub(super) renaming: Option<(String, Editor)>,
+    pub(super) confirm_delete: Option<String>,
+    pub(super) error: Option<String>,
 }
 
 impl ResumePanel {
-    /// The sessions the open tab lists: those started in `cwd`, or all of them.
-    pub(super) fn visible(&self, cwd: &str) -> Vec<&SessionInfo> {
-        self.sessions.iter().filter(|s| self.all || s.cwd == cwd).collect()
+    pub(super) fn new(sessions: Vec<SessionInfo>, current_branch: Option<String>) -> Self {
+        Self { all: false, branch_only: false, current_branch, query: Editor::new(), index: 0, sessions, preview: None, renaming: None, confirm_delete: None, error: None }
     }
 
-    /// The id of the session Enter picked.
-    pub(super) fn key(&mut self, code: KeyCode, cwd: &str) -> Option<String> {
-        let count = self.visible(cwd).len();
-        match code {
-            KeyCode::Up => self.index = self.index.saturating_sub(1),
-            KeyCode::Down => self.index = (self.index + 1).min(count.saturating_sub(1)),
-            KeyCode::Tab | KeyCode::BackTab => (self.all, self.index) = (!self.all, 0),
-            KeyCode::Enter => return self.visible(cwd).get(self.index).map(|session| session.id.clone()),
-            _ => {}
+    /// The sessions matching scope, optional branch filter, and case-insensitive search query.
+    pub(super) fn visible(&self, cwd: &str) -> Vec<&SessionInfo> {
+        let needle = self.query.text().trim().to_lowercase();
+        let terms: Vec<&str> = needle.split_whitespace().collect();
+        self.sessions
+            .iter()
+            .filter(|s| self.all || s.cwd == cwd)
+            .filter(|s| !self.branch_only || self.current_branch.as_deref().is_none_or(|b| s.branch == b))
+            .filter(|s| {
+                if terms.is_empty() {
+                    return true;
+                }
+                let hay = format!("{} {} {} {} {}", s.name.as_deref().unwrap_or_default(), s.title, s.id, s.branch, s.model).to_lowercase();
+                terms.iter().all(|t| hay.contains(t))
+            })
+            .collect()
+    }
+
+    fn selected_id(&self, cwd: &str) -> Option<String> {
+        self.visible(cwd).get(self.index).map(|s| s.id.clone())
+    }
+
+    fn refresh_preview(&mut self, cwd: &str, sessions_dir: &Path) {
+        if self.preview.is_some() {
+            self.preview = self.selected_id(cwd).map(|id| {
+                let messages = Session::preview(sessions_dir, &id, 4);
+                (id, messages)
+            });
         }
-        None
+    }
+
+    pub(super) fn key(&mut self, key: KeyEvent, cwd: &str, sessions_dir: &Path) -> ResumeAction {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        self.error = None;
+
+        // Active rename input captures keys.
+        if let Some((id, editor)) = &mut self.renaming {
+            match key.code {
+                KeyCode::Esc => self.renaming = None,
+                KeyCode::Enter => {
+                    let id = id.clone();
+                    let name = editor.text().trim().to_string();
+                    self.renaming = None;
+                    if !name.is_empty() {
+                        match Session::rename_at(sessions_dir.join(format!("{id}.jsonl")), &name) {
+                            Ok(()) => {
+                                if let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) {
+                                    session.name = Some(name);
+                                }
+                            }
+                            Err(e) => self.error = Some(e),
+                        }
+                    }
+                }
+                _ => {
+                    editor.edit_key(key);
+                }
+            }
+            return ResumeAction::None;
+        }
+
+        // Delete confirmation step.
+        if let Some(pending) = self.confirm_delete.take() {
+            let confirmed = matches!(key.code, KeyCode::Enter | KeyCode::Char('d')) || (ctrl && key.code == KeyCode::Char('d'));
+            if confirmed {
+                match Session::delete(sessions_dir, &pending) {
+                    Ok(()) => {
+                        self.sessions.retain(|s| s.id != pending);
+                        let count = self.visible(cwd).len();
+                        self.index = self.index.min(count.saturating_sub(1));
+                        self.refresh_preview(cwd, sessions_dir);
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+            }
+            return ResumeAction::None;
+        }
+
+        let count = self.visible(cwd).len();
+        let empty_query = self.query.is_empty();
+        match key.code {
+            KeyCode::Esc if self.preview.is_some() => self.preview = None,
+            KeyCode::Esc => return ResumeAction::Close,
+            KeyCode::Up => {
+                self.index = self.index.saturating_sub(1);
+                self.refresh_preview(cwd, sessions_dir);
+            }
+            KeyCode::Down => {
+                self.index = (self.index + 1).min(count.saturating_sub(1));
+                self.refresh_preview(cwd, sessions_dir);
+            }
+            KeyCode::Tab | KeyCode::BackTab => {
+                (self.all, self.index) = (!self.all, 0);
+                self.refresh_preview(cwd, sessions_dir);
+            }
+            KeyCode::Char('a') if ctrl => {
+                (self.all, self.index) = (!self.all, 0);
+                self.refresh_preview(cwd, sessions_dir);
+            }
+            KeyCode::Char('b') if ctrl => {
+                if self.current_branch.is_some() {
+                    (self.branch_only, self.index) = (!self.branch_only, 0);
+                    self.refresh_preview(cwd, sessions_dir);
+                }
+            }
+            KeyCode::Char('p') if ctrl => {
+                if self.preview.is_some() {
+                    self.preview = None;
+                } else if let Some(id) = self.selected_id(cwd) {
+                    self.preview = Some((id.clone(), Session::preview(sessions_dir, &id, 4)));
+                }
+            }
+            KeyCode::Char(' ') if empty_query => {
+                if self.preview.is_some() {
+                    self.preview = None;
+                } else if let Some(id) = self.selected_id(cwd) {
+                    self.preview = Some((id.clone(), Session::preview(sessions_dir, &id, 4)));
+                }
+            }
+            KeyCode::Char('r') if ctrl => {
+                if let Some(session) = self.visible(cwd).get(self.index) {
+                    let initial = session.name.clone().unwrap_or_else(|| session.title.clone());
+                    self.renaming = Some((session.id.clone(), Editor::from_text(&initial)));
+                }
+            }
+            KeyCode::Char('d') if ctrl => {
+                if let Some(id) = self.selected_id(cwd) {
+                    self.confirm_delete = Some(id);
+                }
+            }
+            KeyCode::Enter => {
+                if let Some(id) = self.selected_id(cwd) {
+                    return ResumeAction::Resume(id);
+                }
+            }
+            _ => {
+                if self.query.edit_key(key) {
+                    self.index = 0;
+                    self.refresh_preview(cwd, sessions_dir);
+                }
+            }
+        }
+        ResumeAction::None
     }
 }
 
@@ -832,17 +1023,69 @@ mod tests {
     use super::*;
 
     fn session(id: &str, cwd: &str) -> SessionInfo {
-        SessionInfo { id: id.into(), cwd: cwd.into(), name: None, title: String::new(), turns: 1, modified: std::time::SystemTime::UNIX_EPOCH, parent: None }
+        SessionInfo {
+            id: id.into(),
+            cwd: cwd.into(),
+            name: None,
+            title: String::new(),
+            model: "anthropic/claude-opus".into(),
+            branch: "main".into(),
+            turns: 1,
+            modified: std::time::SystemTime::UNIX_EPOCH,
+            parent: None,
+        }
     }
 
     #[test]
     fn resume_picks_from_the_list_the_open_tab_shows() {
-        let mut resume = ResumePanel { all: false, index: 0, sessions: vec![session("other", "/b"), session("here", "/a"), session("here too", "/a")] };
-        assert_eq!(resume.key(KeyCode::Down, "/a"), None);
-        assert_eq!(resume.key(KeyCode::Down, "/a"), None);
-        assert_eq!(resume.key(KeyCode::Enter, "/a").as_deref(), Some("here too"));
-        assert_eq!(resume.key(KeyCode::Tab, "/a"), None);
-        assert_eq!(resume.key(KeyCode::Enter, "/a").as_deref(), Some("other"));
+        let dir = std::env::temp_dir();
+        let mut resume = ResumePanel::new(vec![session("other", "/b"), session("here", "/a"), session("here too", "/a")], Some("main".into()));
+        assert!(matches!(resume.key(KeyCode::Down.into(), "/a", &dir), ResumeAction::None));
+        assert!(matches!(resume.key(KeyCode::Down.into(), "/a", &dir), ResumeAction::None));
+        assert!(matches!(resume.key(KeyCode::Enter.into(), "/a", &dir), ResumeAction::Resume(id) if id == "here too"));
+        assert!(matches!(resume.key(KeyCode::Tab.into(), "/a", &dir), ResumeAction::None));
+        assert!(matches!(resume.key(KeyCode::Enter.into(), "/a", &dir), ResumeAction::Resume(id) if id == "other"));
+    }
+
+    #[test]
+    fn resume_filters_by_query_diacritics_and_branch_and_refuses_deleting_open_session() {
+        let dir = std::env::temp_dir().join(format!("agent-resume-panel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let open = Session::start(&dir, true, Path::new("/a"), "anthropic/claude").unwrap();
+        open.append(&json!({"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "Zażółć gęślą"}]}})).unwrap();
+        let closed = Session::start(&dir, true, Path::new("/a"), "anthropic/claude").unwrap();
+        let closed_id = closed.id.clone();
+        closed.append(&json!({"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "Fix auth"}]}})).unwrap();
+        drop(closed);
+
+        let mut s1 = session(&open.id, "/a");
+        s1.title = "Zażółć gęślą".into();
+        s1.branch = "feat".into();
+        let mut s2 = session(&closed_id, "/a");
+        s2.title = "Fix auth".into();
+        s2.branch = "main".into();
+
+        let mut resume = ResumePanel::new(vec![s1, s2], Some("feat".into()));
+        // Case-insensitive search including Polish diacritics
+        for ch in "zażółć".chars() {
+            resume.key(KeyCode::Char(ch).into(), "/a", &dir);
+        }
+        assert_eq!(resume.visible("/a").len(), 1);
+        assert_eq!(resume.visible("/a")[0].id, open.id);
+        // Clear search and test branch filter (Ctrl+B)
+        resume.query.set("");
+        resume.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL), "/a", &dir);
+        assert_eq!(resume.visible("/a").len(), 1);
+        assert_eq!(resume.visible("/a")[0].id, open.id);
+        // Preview (Ctrl+P)
+        resume.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL), "/a", &dir);
+        assert!(resume.preview.as_ref().is_some_and(|(_, msgs)| msgs.iter().any(|(_, t)| t.contains("Zażółć"))));
+        // Deleting open session is refused
+        assert!(Session::delete(&dir, &open.id).is_err());
+        // Deleting closed session succeeds
+        assert!(Session::delete(&dir, &closed_id).is_ok());
+        drop(open);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

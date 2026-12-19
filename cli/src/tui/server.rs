@@ -28,6 +28,8 @@ pub struct Client {
     pub place: wire::Place,
     /// Whether the terminal's background is light, as it last said; None when it cannot tell.
     pub light: Option<bool>,
+    /// Whether this terminal renders East-Asian-ambiguous glyphs (•, ✓, ❯) two columns wide.
+    pub ambiguous_wide: bool,
     env: HashMap<String, String>,
     screen: Screen,
     /// Escape sequences (title, notifications, progress) that go out ahead of the next frame.
@@ -71,6 +73,8 @@ impl Client {
     /// Draws `rows` in the colors the `theme` setting picks for this terminal.
     pub fn draw(&mut self, rows: Vec<Line>, cursor: Option<(u16, u16)>, theme: &str) {
         let palette = palette::palette(theme, self.light, |name| self.env(name));
+        let host = std::env::var("HOSTNAME").ok().or_else(|| self.env("HOSTNAME"));
+        super::render::set_file_link_mode(super::file_links::link_mode(|name| self.env(name), cfg!(windows), host.as_deref()));
         let mut out = std::mem::take(&mut self.pending).into_bytes();
         self.screen.draw(&mut out, rows, cursor, palette).expect("a Vec takes every write");
         self.send(json!({"output": String::from_utf8_lossy(&out)}));
@@ -123,6 +127,7 @@ impl Client {
             focused: None,
             place: wire::place(&json!({})),
             light: None,
+            ambiguous_wide: false,
             env: HashMap::new(),
             screen: Screen::new(),
             pending: String::new(),
@@ -196,6 +201,7 @@ fn serve_client(id: u64, stream: crate::local_socket::Stream, events: &Sender<Ms
         focused: None,
         place: wire::place(&hello),
         light: hello["light"].as_bool(),
+        ambiguous_wide: hello["ambiguous_wide"] == true,
         env,
         screen: Screen::new(),
         pending: String::new(),
@@ -235,6 +241,19 @@ fn from_terminal(id: u64, message: &Value) -> Option<Msg> {
     }
     if message["copied"] == true {
         return Some(Msg::TerminalCopied);
+    }
+    if message["redraw"] == true {
+        return Some(Msg::Redraw(id));
+    }
+    if message["edited"].is_object() {
+        let edited = &message["edited"];
+        return Some(Msg::Edited {
+            id,
+            text: edited["text"].as_str().map(String::from),
+            path: edited["path"].as_str().map(String::from),
+            unchanged_fast: edited["unchanged_fast"] == true,
+            error: edited["error"].as_str().map(String::from),
+        });
     }
     if message["place"].is_object() {
         return Some(Msg::Place(id, wire::place(&message["place"])));

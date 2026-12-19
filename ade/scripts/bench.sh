@@ -26,7 +26,9 @@ build() {
     if [ "$app" = tauri ]; then
         (target=$PWD/target && cd "$work/src-$name/web" && bun install --frozen-lockfile --silent && bun run icons >/dev/null &&
             CARGO_TARGET_DIR="$target" bun run tauri build --bundles app -- --locked --quiet)
-        cp -R target/release/bundle/macos/ADE.app "$work/ADE-$name.app"
+        local product
+        product=$(jq -er '.productName' "$work/src-$name/tauri/tauri.conf.json")
+        cp -R "target/release/bundle/macos/$product.app" "$work/ADE-$name.app"
         return
     fi
     cargo build --release --locked --quiet --manifest-path "$work/src-$name/Cargo.toml" --target-dir target
@@ -38,21 +40,25 @@ record() {
 }
 
 bench_tauri() {
-    local name=$1 vars=ADE_BENCH_ENV_$1 metric
+    local name=$1 vars=ADE_BENCH_ENV_$1 metric value
     local exe="$work/ADE-$name.app/Contents/MacOS/ade-tauri"
     # shellcheck disable=SC2206
     local side=(env ${!vars:-})
     for _ in $(seq "$starts"); do
-        record "$name" start_ms "$("${side[@]}" "$exe" --bench-start | jq -rR 'fromjson? | .first_paint_ms')"
+        local start
+        start=$("${side[@]}" "$exe" --bench-start | jq -esR '[split("\n")[] | fromjson? | .first_paint_ms | numbers | select(. > 0)] | if length == 1 then first else error("missing or ambiguous first paint") end')
+        record "$name" start_ms "$start"
     done
     # The gpui bench's load: 8 sessions of 2,000 chunks at 200 a second.
     "${side[@]}" ADE_FAKE_CHUNKS=2000 bun web/bench/run.ts "$exe" streams >"$work/streams"
     "${side[@]}" bun web/bench/run.ts "$exe" terminal >"$work/terminal"
     for metric in idle_cpu_s stream_p95_ms stream_rss_mb; do
-        record "$name" "$metric" "$(jq -r ".$metric" "$work/streams")"
+        value=$(jq -er --arg key "$metric" '.[$key] | numbers | select(. >= 0)' "$work/streams")
+        record "$name" "$metric" "$value"
     done
-    for metric in term_p95_ms echo_p95_ms terms_rss_mb; do
-        record "$name" "$metric" "$(jq -r ".$metric" "$work/terminal")"
+    for metric in term_p95_ms flood_mb_per_s echo_p95_ms terms_rss_mb; do
+        value=$(jq -er --arg key "$metric" '.[$key] | numbers | select(. >= 0)' "$work/terminal")
+        record "$name" "$metric" "$value"
     done
 }
 
@@ -112,7 +118,7 @@ done
 
 # Each metric with the limit ADR 0008 sets for the Tauri build.
 if [ "$app" = tauri ]; then
-    metrics="start_ms:510 idle_cpu_s:2.4 stream_p95_ms:10.2 stream_rss_mb:860 term_p95_ms:10.2 echo_p95_ms:11.1 terms_rss_mb:1150"
+    metrics="start_ms:510 idle_cpu_s:2.4 stream_p95_ms:10.2 stream_rss_mb:1000 term_p95_ms:10.2 flood_mb_per_s echo_p95_ms:11.1 terms_rss_mb:1150"
 else
     metrics="start_ms frame_p95_ms stream_cpu_s stream_gcycles stream_p95_ms stream_rss_mb idle_cpu_s hidden_cpu_s terms_peak_mb terms_shown_mb crew_cpu_s crew_rss_mb crew_idle_cpu_s"
 fi

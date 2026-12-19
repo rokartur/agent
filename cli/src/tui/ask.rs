@@ -2,10 +2,10 @@ use crossterm::event::{KeyCode, KeyEvent};
 use serde_json::Value;
 use std::sync::mpsc::Sender;
 
-use super::OK;
 use super::editor::Editor;
 use super::list;
 use super::render::{ACTIVE_TAB, BRIGHT, Line, MUTED, PLAIN, Style, span, wrap};
+use super::{OK, PERMISSION};
 use crate::tools::ask::{Answer, Question, TYPE_SOMETHING};
 
 const PREVIEW_LINES: usize = 8;
@@ -107,9 +107,9 @@ impl AskPanel {
     pub fn render(&self, width: usize) -> Vec<Line> {
         let question = &self.questions[self.current];
         let draft = &self.drafts[self.current];
-        let mut lines = vec![Vec::new()];
-        lines.extend(wrap(&self.tabs(), width, &Vec::new()));
-        lines.extend(wrap(&[span(question.question.clone(), PLAIN.bold())], width, &Vec::new()));
+        let mut lines = vec![vec![span("─".repeat(width), PERMISSION)]];
+        lines.extend(wrap(&self.tabs(), width, &vec![span("  ", PLAIN)]));
+        lines.extend(wrap(&[span(question.question.clone(), BRIGHT.bold())], width, &vec![span("  ", PLAIN)]));
         lines.push(Vec::new());
         // As wide as the widest `lead`, so wrapped text lines up under the labels.
         let indent = vec![span(" ".repeat(4 + format!("{}. ", question.options.len() + 1).len()), PLAIN)];
@@ -178,7 +178,7 @@ fn referenced_images(images: Vec<Value>, answers: &[Option<Answer>]) -> Vec<Valu
 }
 
 fn lead(focused: usize, row: usize) -> Line {
-    vec![span("  ", PLAIN), span(if row == focused { "→ " } else { "  " }, OK), span(format!("{}. ", row + 1), MUTED)]
+    vec![span("  ", PLAIN), span(if row == focused { "→ " } else { "  " }, OK), span(format!("{}. ", row + 1), if row == focused { BRIGHT.bold() } else { MUTED })]
 }
 
 fn style(focused: usize, row: usize) -> Style {
@@ -283,6 +283,6 @@ mod tests {
         let mut panel = AskPanel::new(crate::tools::ask::parse(&input).unwrap(), reply);
         panel.key(KeyCode::Enter.into());
         let text: Vec<String> = panel.render(40).iter().map(|l| l.iter().map(|s| s.text.as_str()).collect()).collect();
-        assert_eq!(text[1], "✓ One    Two ", "{text:#?}");
+        assert_eq!(text[1], "  ✓ One    Two ", "{text:#?}");
     }
 }

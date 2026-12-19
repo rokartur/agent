@@ -1,7 +1,8 @@
+import { ContextTarget } from "./context-target";
 // The window's panes: splits with handles to resize them, groups of tabs, docks on three sides. A tab's content lives in
 // one layer over the panes and is placed over its group, so a hidden or moved tab keeps its state.
 import { cn } from "cn";
-import { ContextMenuPanel, ContextMenuRoot, ContextMenuTrigger } from "@rokartur/ui/context-menu";
+import { ContextMenuPanel, ContextMenuRoot } from "@rokartur/ui/context-menu";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent } from "react";
 import type { SessionInfo, Tab } from "./ipc";
 import {
@@ -175,28 +176,35 @@ function GroupView({ group, workspace, change, place, popOut, startDrag }: NodeP
           if (closable(tab)) items.push({ id: "close", label: "Close", onSelect: () => close(tab) });
           return (
             <ContextMenuRoot key={key} label={`${title(tab)} tab`} items={items}>
-              <ContextMenuTrigger>
-                <button
-                  role="tab"
-                  data-tab={key}
-                  aria-selected={index === group.active}
-                  onPointerDown={(event) => {
-                    if (event.button !== 0) return;
-                    change(activate(workspace, group.id, index));
-                    startDrag(key, event);
-                  }}
-                  // The context menu's trigger opens on a plain click too; a tab's opens on a right click only.
-                  onClick={(event) => event.stopPropagation()}
-                  className={cn(
-                    "h-7 max-w-48 truncate rounded-t-md px-2.5 text-sm select-none",
-                    index === group.active
-                      ? "bg-surface-raised text-foreground"
-                      : "text-secondary hover:text-foreground",
-                  )}
-                >
-                  <TabLabel tab={tab} place={place} />
-                </button>
-              </ContextMenuTrigger>
+              <ContextTarget>
+                {(target) => (
+                  <div
+                    {...target}
+                    tabIndex={0}
+                    role="tab"
+                    data-tab={key}
+                    aria-selected={index === group.active}
+                    onPointerDown={(event) => {
+                      if (event.button !== 0) return;
+                      change(activate(workspace, group.id, index));
+                      startDrag(key, event);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter" && event.key !== " ") return;
+                      event.preventDefault();
+                      change(activate(workspace, group.id, index));
+                    }}
+                    className={cn(
+                      "h-7 max-w-48 truncate rounded-t-md px-2.5 text-sm select-none",
+                      index === group.active
+                        ? "bg-surface-raised text-foreground"
+                        : "text-secondary hover:text-foreground",
+                    )}
+                  >
+                    <TabLabel tab={tab} place={place} />
+                  </div>
+                )}
+              </ContextTarget>
               <ContextMenuPanel />
             </ContextMenuRoot>
           );

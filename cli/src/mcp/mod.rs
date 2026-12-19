@@ -202,8 +202,13 @@ impl Mcp {
         tools
     }
 
-    /// Runs a tool: None when `name` is no ready server's tool, else the text and whether it is an error.
+    #[cfg(test)]
     pub fn tool(&self, name: &str, input: &Value, abort: &AtomicBool) -> Option<(String, bool)> {
+        self.tool_with_progress(name, input, abort, &mut |_| {})
+    }
+
+    /// Runs a tool, forwarding live `notifications/progress` updates to `on_progress`.
+    pub fn tool_with_progress(&self, name: &str, input: &Value, abort: &AtomicBool, on_progress: &mut dyn FnMut(String)) -> Option<(String, bool)> {
         let (client, tool) = {
             let state = self.state.lock().unwrap();
             state.servers.iter().find_map(|entry| {
@@ -212,7 +217,7 @@ impl Mcp {
                 Some((client.clone(), tool.name.clone()))
             })?
         };
-        Some(client.call(&tool, input, abort))
+        Some(client.call_with_progress(&tool, input, abort, on_progress))
     }
 
     /// The servers for /mcp, and why `mcp.json` could not be read.

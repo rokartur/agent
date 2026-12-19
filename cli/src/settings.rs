@@ -46,10 +46,22 @@ pub struct Settings {
     pub expand_tools: bool,
     /// Ctrl+O shows all of the thinking, not only its first lines.
     pub expand_thinking: bool,
+    /// Show compact coloured diffs inline under Edit / ReplaceLines / InsertLines calls.
+    pub inline_diffs: bool,
+    /// Suggest a short next prompt as dim ghost text after a turn ends (Tab or Right accepts).
+    pub prompt_suggestions: bool,
+    /// Composer editing mode: "normal" or "vim".
+    pub editor_mode: String,
+    /// Optional custom status-line command (Claude Code `statusLine` compatible).
+    pub status_line_command: String,
+    /// Visible items in the top-right status corner (`/statusline`).
+    pub status_items: Vec<String>,
     /// The session's cost after the context tokens in the top-right corner.
     pub footer_cost: bool,
     /// The name of the account the current model's provider uses, after the model in the top-right corner.
     pub footer_account: bool,
+    /// Terminal glyph rendering: "auto" (measure ambiguous width), "unicode", or "ascii".
+    pub glyphs: String,
     /// Old tool results are cleared: a note takes the place of each.
     pub condense: bool,
     pub subagent_concurrency: usize,
@@ -153,6 +165,10 @@ pub struct Settings {
     pub on_start: Vec<String>,
     /// Commands that run before a matching tool call; one that fails refuses the call.
     pub before_tool: Vec<ToolHook>,
+    /// Lifecycle hooks compatible with Claude Code (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, etc.).
+    pub hooks: Value,
+    /// OS sandbox configuration for shell commands (`/sandbox`).
+    pub sandbox: crate::tools::sandbox::Config,
     /// Language name to the server that checks a file after each edit; an empty command turns the language off.
     pub lsp: BTreeMap<String, LspServer>,
     /// OpenAI- or Anthropic-compatible endpoints; a preset name (`ollama`) fills in `base_url` and `api_key_env`.
@@ -615,8 +631,17 @@ fn from_json(own: &Value) -> Settings {
         keep_recent_tokens: own["keep_recent_tokens"].as_u64().unwrap_or(20_000),
         expand_tools: own["expand_tools"].as_bool().unwrap_or(false),
         expand_thinking: own["expand_thinking"].as_bool().unwrap_or(true),
+        inline_diffs: own["inline_diffs"].as_bool().unwrap_or(true),
+        prompt_suggestions: own["prompt_suggestions"].as_bool().unwrap_or(true),
+        editor_mode: level(&own["editor_mode"], &["normal", "vim"], "normal"),
+        status_line_command: own["status_line"]["command"].as_str().or_else(|| own["statusLine"]["command"].as_str()).unwrap_or_default().trim().to_string(),
+        status_items: {
+            let items = string_list(&own["status_items"]);
+            if items.is_empty() { ["cwd", "git", "model", "context", "cost"].into_iter().map(String::from).collect() } else { items }
+        },
         footer_cost: own["footer_cost"].as_bool().unwrap_or(true),
-        footer_account: own["footer_account"].as_bool().unwrap_or(false),
+        footer_account: own["footer_account"].as_bool().unwrap_or(true),
+        glyphs: level(&own["glyphs"], &["auto", "unicode", "ascii"], "auto"),
         condense: own["condense"]["enabled"].as_bool().unwrap_or(true),
         subagent_concurrency: own["subagents"]["concurrency"].as_u64().unwrap_or(4) as usize,
         subagent_effort: level(&own["subagents"]["implementation_effort"], &THINKING_LEVELS, "medium"),
@@ -665,7 +690,7 @@ fn from_json(own: &Value) -> Settings {
         environments: string_list(&own["environments"]),
         default_environment: own["default_environment"].as_str().filter(|name| !name.is_empty()).unwrap_or(crate::tailnet::LOCAL).to_string(),
         mid_turn: level(&own["mid_turn"], &MID_TURN, "steering"),
-        working_animation: level(&own["working_animation"], &WORKING_ANIMATIONS, "star"),
+        working_animation: level(&own["working_animation"], &WORKING_ANIMATIONS, "flower"),
         theme: level(&own["theme"], &THEMES, "auto"),
         syntax_theme: level(&own["syntax_theme"], &SYNTAX_THEMES, "auto"),
         group_tools: level(&own["group_tools"], &GROUP_TOOLS, "run"),
@@ -677,6 +702,13 @@ fn from_json(own: &Value) -> Settings {
             .flatten()
             .map(|hook| ToolHook { matches: hook["match"].as_str().unwrap_or_default().into(), command: hook["command"].as_str().unwrap_or_default().into() })
             .collect(),
+        hooks: if own["hooks"].is_object() { own["hooks"].clone() } else { json!({}) },
+        sandbox: crate::tools::sandbox::Config {
+            mode: own["sandbox"]["mode"].as_str().and_then(crate::tools::sandbox::Mode::parse).unwrap_or(crate::tools::sandbox::Mode::Off),
+            network: own["sandbox"]["network"].as_bool().unwrap_or(false),
+            allow_write: string_list(&own["sandbox"]["allow_write"]),
+            allow_domains: string_list(&own["sandbox"]["allow_domains"]),
+        },
         lsp: lsp_servers(&own["lsp"]),
         custom_providers: custom_providers(&own["custom_providers"]),
     }
@@ -785,8 +817,14 @@ fn to_json(settings: &Settings) -> Value {
         "keep_recent_tokens": settings.keep_recent_tokens,
         "expand_tools": settings.expand_tools,
         "expand_thinking": settings.expand_thinking,
+        "inline_diffs": settings.inline_diffs,
+        "prompt_suggestions": settings.prompt_suggestions,
+        "editor_mode": settings.editor_mode,
+        "status_line": { "command": settings.status_line_command },
+        "status_items": settings.status_items,
         "footer_cost": settings.footer_cost,
         "footer_account": settings.footer_account,
+        "glyphs": settings.glyphs,
         "context_windows": settings.context_windows,
         "provider_sort": settings.provider_sort,
         "provider_order": settings.provider_order,
@@ -831,6 +869,13 @@ fn to_json(settings: &Settings) -> Value {
         "group_tools": settings.group_tools,
         "on_start": settings.on_start,
         "before_tool": settings.before_tool.iter().map(|hook| json!({"match": hook.matches, "command": hook.command})).collect::<Vec<_>>(),
+        "hooks": settings.hooks,
+        "sandbox": {
+            "mode": settings.sandbox.mode.label(),
+            "network": settings.sandbox.network,
+            "allow_write": settings.sandbox.allow_write,
+            "allow_domains": settings.sandbox.allow_domains,
+        },
         "custom_providers": settings.custom_providers.iter().map(|p| json!({
             "name": p.name,
             "base_url": p.base_url,

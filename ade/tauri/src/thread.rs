@@ -9,7 +9,7 @@ use ade_core::event::{self, Event, Record};
 use ade_core::store::{self, Store};
 use base64::Engine as _;
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 #[derive(Debug, Serialize, specta::Type)]
 pub struct Transcript {
@@ -19,6 +19,10 @@ pub struct Transcript {
     /// The composer's text when the session was last left, or the prompt a rewind took back.
     pub draft: String,
     pub working: bool,
+    pub project_name: Option<String>,
+    pub waiting: Option<String>,
+    pub remote_host: Option<String>,
+    pub unreachable: bool,
     /// Enter sends the prompt; otherwise mod+Enter does.
     pub enter_sends: bool,
     /// The command line of the session's agent, `agent acp` when it stores none.
@@ -33,7 +37,23 @@ pub fn session_records(store: State<Mutex<Store>>, id: String) -> Result<Transcr
     let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
     let (working, enter_sends) = (store.running().contains(&id), store.settings(Some(meta.project())).enter_sends);
     let command = crate::ipc::command_of(&meta);
-    Ok(Transcript { records: event::retire(store::read_records(&store.session_log(&id))), seen: meta.seen, draft: meta.draft, working, enter_sends, command })
+    let remote_host = ade_core::agents::attach::host(&command).filter(|_| ade_core::agents::attaches(&command)).map(str::to_owned);
+    let unreachable = remote_host.is_some() && store.unreachable().contains(&id);
+    let project = meta.project();
+    let project_name = (!project.is_empty() && Path::new(project) != ade_core::workspace::scratch_root(&store.root)).then(|| ade_core::projects::name_of(project));
+    let waiting = meta.wake.as_ref().map(ade_core::wake::Wake::status);
+    Ok(Transcript {
+        project_name,
+        waiting,
+        remote_host,
+        unreachable,
+        records: event::retire(store::read_records(&store.session_log(&id))),
+        seen: meta.seen,
+        draft: meta.draft,
+        working,
+        enter_sends,
+        command,
+    })
 }
 
 /// Remembers `seq` as the last record session `id`'s thread showed, when the thread is left.
@@ -88,6 +108,50 @@ pub fn save_draft(store: State<Mutex<Store>>, id: String, draft: String) -> Resu
     store.save_session(meta)
 }
 
+/// Copies through the chosen turn, beside the source in its folder or as a fork from its current commit.
+#[tauri::command]
+pub async fn copy_thread(app: AppHandle, store: State<'_, Mutex<Store>>, id: String, turns: usize, quote: Option<String>, side: bool, consent: Option<String>) -> Result<(), String> {
+    let mut store = store.lock().unwrap();
+    let source = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+    let (_, records) = store.open_session(&id)?;
+    let records = event::retire(records);
+    let at = store::now_ms();
+    let copied: Vec<_> = ade_core::turn::fork_events(&records, turns).into_iter().enumerate().map(|(seq, event)| Record { seq: seq as u64, at, event }).collect();
+    let child = crate::ipc::new_id();
+    let project = source.project().to_owned();
+    let creation = if side { None } else { ade_core::workspace::fork_creation(Path::new(&source.cwd), &store.root, &child) };
+    let cwd = creation.as_ref().map(|plan| plan.path.to_string_lossy().into_owned()).unwrap_or(source.cwd);
+    let kind = if side { "Side chat" } else { "Fork" };
+    let draft = quote.map(|text| text.trim().lines().map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n") + "\n\n").unwrap_or_default();
+    let title = if source.title.is_empty() { "New session" } else { &source.title };
+    let meta = store::SessionMeta {
+        id: child.clone(),
+        title: format!("{kind} of {title}"),
+        project: project.clone(),
+        cwd,
+        command: source.command,
+        forked_from: id,
+        side,
+        handoff: true,
+        draft,
+        updated: at,
+        ..Default::default()
+    };
+    let (mut log, _) = store.open_session(&child)?;
+    if let Err(error) = log.append(&copied).and_then(|()| store.save_session(meta))
+        && store.session(&child).is_none()
+    {
+        drop(log);
+        let _ = std::fs::remove_file(store.session_log(&child));
+        return Err(error);
+    }
+    if let Some(plan) = creation {
+        crate::ipc::prepare_worktree(&app, &store, &project, plan, consent)?;
+    }
+    drop(store);
+    app.emit_to("main", "thread-copy-opened", (child, side)).map_err(|error| error.to_string())
+}
+
 /// "Rewind to here" on the `nth` prompt the thread shows: it and all after it are retired (mechanic 5), the next prompt
 /// starts a new agent session with the history that is left (mechanic 16), and the prompt goes back into the draft.
 #[tauri::command]
@@ -96,6 +160,12 @@ pub fn rewind_session(store: State<Mutex<Store>>, sessions: State<crate::ipc::Se
     let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
     if store.running().contains(&id) {
         return Err("A turn is running".into());
+    }
+    if meta.archived {
+        return Err("This session is archived".into());
+    }
+    if store.unreachable().contains(&id) {
+        return Err("The session host is unreachable".into());
     }
     // The agent remembers the rewound turns, so the next prompt starts a new one.
     sessions.forget(&id);

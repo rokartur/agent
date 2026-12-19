@@ -50,6 +50,13 @@ pub fn dir(home: &Path) -> PathBuf {
     home.join(".agents/peers")
 }
 
+/// Removes the card and socket left behind by a session server that exited without cleaning up.
+pub fn remove_files(home: &Path, pid: u32) {
+    let dir = dir(home);
+    let _ = std::fs::remove_file(dir.join(format!("{pid}.json")));
+    let _ = std::fs::remove_file(dir.join(format!("{pid}.sock")));
+}
+
 /// Binds this process's socket; each message becomes a follow-up, which starts a turn when idle.
 pub fn open(home: &Path, follow_ups: &Arc<Mutex<Vec<FollowUp>>>) -> Result<Inbox, String> {
     let dir = dir(home);

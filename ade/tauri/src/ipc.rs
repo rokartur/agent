@@ -16,7 +16,7 @@ use ade_core::workspace::{self, Creation, Progress, Script};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State, Window};
+use tauri::{AppHandle, Emitter, Manager, State, Window};
 
 /// One frame at 120 Hz: a burst of records reaches the page at most this often (mechanic 1 in `plans/ade.md`).
 const FRAME: Duration = Duration::from_millis(8);
@@ -42,6 +42,7 @@ pub struct Sessions {
 struct Live {
     events: async_channel::Sender<Event>,
     agent: Mutex<Option<Arc<Agent>>>,
+    cancel: Mutex<Option<async_channel::Sender<()>>>,
     /// Closed once the agent being started is up or failed: a second caller waits on it rather than starting another.
     starting: Mutex<Option<async_channel::Receiver<()>>>,
     /// Why the agent must not start: its worktree was not made.
@@ -93,6 +94,43 @@ pub fn start_session(store: State<Mutex<Store>>, command: Vec<String>, cwd: Stri
     let id = new_id();
     store.lock().unwrap().save_session(SessionMeta { id: id.clone(), cwd, command, updated: store::now_ms(), ..SessionMeta::default() })?;
     Ok(id)
+}
+
+/// A remote session's path is on its host; a worktree being prepared may not exist yet.
+#[tauri::command]
+pub async fn folder_missing(app: AppHandle, id: String) -> Result<bool, String> {
+    let store = app.state::<Mutex<Store>>().inner().lock().unwrap();
+    let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+    let sessions = app.state::<Sessions>();
+    let starting = sessions.live.lock().unwrap().get(&id).is_some_and(|live| live.starting.lock().unwrap().is_some());
+    let remote = agents::attaches(&meta.command) && agents::attach::host(&meta.command).is_some();
+    Ok(!(starting || remote || Path::new(&meta.cwd).is_dir()))
+}
+
+/// Relocates only the session whose missing directory prompted the dialog. Cancelling leaves the store untouched.
+#[tauri::command]
+pub async fn choose_session_folder(app: AppHandle, window: tauri::WebviewWindow, id: String, cwd: String) -> Result<(), String> {
+    let Some(folder) = crate::folder_dialog::pick(&window).await? else { return Ok(()) };
+    if !Path::new(&folder).is_dir() {
+        return Err("The selected directory is unavailable".into());
+    }
+    let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
+    let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+    if meta.cwd != cwd || Path::new(&meta.cwd).is_dir() {
+        return Err("The session folder has already changed or returned".into());
+    }
+    let live = live(&app, &store, &id)?;
+    if store.running().contains(&id) || live.starting.lock().unwrap().is_some() {
+        return Err("The session is busy".into());
+    }
+    meta.cwd = folder.clone();
+    store.save_session(meta)?;
+    *live.refused.lock().unwrap() = None;
+    if let Some(agent) = live.agent.lock().unwrap().take() {
+        agent.close();
+    }
+    let _ = live.events.send_blocking(Event::Notice { text: format!("Moved to {folder}") });
+    Ok(())
 }
 
 /// Keeps a file pasted or dropped into the composer in the store's blobs, under the name in the `name` header, and
@@ -174,12 +212,17 @@ pub fn start_in_worktree(app: AppHandle, project: String, consent: Option<String
     let path = workspace::worktree_path(&store.root, &repo, &id);
     let meta = SessionMeta { id: id.clone(), cwd: path.to_string_lossy().into_owned(), project: project.clone(), updated: store::now_ms(), ..SessionMeta::default() };
     store.save_session(meta)?;
-    let live = live(&app, &store, &id)?;
+    let creation = Creation { repo, path, name: id.clone(), start_from: start_from.trim().to_string() };
+    prepare_worktree(&app, &store, &project, creation, consent)?;
+    Ok(id)
+}
+
+pub(crate) fn prepare_worktree(app: &AppHandle, store: &Store, project: &str, creation: Creation, consent: Option<String>) -> Result<(), String> {
+    let live = live(app, store, &creation.name)?;
     // The agent waits on this gate, as on another caller's start, until the worktree is made.
     let (done, gate) = async_channel::bounded::<()>(1);
     *live.starting.lock().unwrap() = Some(gate);
-    let creation = Creation { repo, path, name: id.clone(), start_from: start_from.trim().to_string() };
-    let steps = workspace::create_in_background(creation, store.root.clone(), store.layers(&project), consent);
+    let steps = workspace::create_in_background(creation, store.root.clone(), store.layers(project), consent);
     std::thread::spawn(move || {
         while let Ok(progress) = steps.recv_blocking() {
             let event = match progress {
@@ -198,21 +241,27 @@ pub fn start_in_worktree(app: AppHandle, project: String, consent: Option<String
         *live.starting.lock().unwrap() = None;
         drop(done);
     });
-    Ok(id)
+    Ok(())
 }
 
 /// Sends a text prompt to session `id`, starting or resuming its agent, and resolves with the stop reason when the turn
 /// ends. Refused while a turn runs.
 #[tauri::command]
 pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: Vec<String>) -> Result<String, String> {
+    let (cancel, stopped) = async_channel::bounded(1);
     let (meta, launch, live, history) = {
         let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
         let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
+        if store.unreachable().contains(&id) {
+            return Err("The session host is unreachable".into());
+        }
+        if meta.archived {
+            return Err("This session is archived".into());
+        }
         if store.running().contains(&id) {
             return Err("A turn is running".into());
         }
         let live = live(&app, &store, &id)?;
-        store.set_running(&id, true);
         let (command, launch) = launch_of(&store, &meta);
         // Mechanic 16: after a rewind or a switch the next prompt carries the history the new agent session lacks.
         let history = if meta.handoff {
@@ -221,10 +270,12 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: 
         } else {
             String::new()
         };
-        if meta.handoff || meta.archived {
-            (meta.handoff, meta.archived) = (false, false);
+        if meta.handoff {
+            meta.handoff = false;
             store.save_session(meta.clone())?;
         }
+        *live.cancel.lock().unwrap() = Some(cancel);
+        store.set_running(&id, true);
         (SessionMeta { command, ..meta }, launch, live, history)
     };
     let mut blocks = prompt_blocks(&text, &attachments);
@@ -235,7 +286,8 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: 
     let _ = events.send(Event::User { text, attachments }).await;
     let _ = events.send(Event::TurnStart).await;
     let ended = match agent(&live, &meta, &launch).await {
-        Ok(agent) => agent.prompt(blocks).await,
+        Ok(_) if stopped.try_recv().is_ok() => Ok(("cancelled".into(), None)),
+        Ok(agent) => prompt_until_stopped(&agent, blocks, stopped).await,
         Err(error) => Err(error),
     };
     let (stop_reason, tokens) = match ended {
@@ -249,8 +301,31 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: 
     // Through the intake, so the turn ends after every event the agent sent before its answer.
     let _ = events.send(Event::TurnEnd { stop_reason: stop_reason.clone(), tokens }).await;
     // At once, not when the intake reaches the end: a prompt queued in the page goes as soon as this answers.
+    live.cancel.lock().unwrap().take();
     app.state::<Mutex<Store>>().lock().unwrap().set_running(&id, false);
     Ok(stop_reason)
+}
+
+/// Poll the prompt first so a stop never reaches the protocol before its prompt request.
+async fn prompt_until_stopped(agent: &Agent, blocks: Vec<Value>, stopped: async_channel::Receiver<()>) -> Result<(String, Option<event::Tokens>), String> {
+    use std::future::{Future, poll_fn};
+    use std::pin::pin;
+    use std::task::Poll;
+
+    let mut prompt = pin!(agent.prompt(blocks));
+    let mut stop = pin!(stopped.recv());
+    let completed = poll_fn(|cx| {
+        if let Poll::Ready(result) = prompt.as_mut().poll(cx) {
+            return Poll::Ready(Some(result));
+        }
+        stop.as_mut().poll(cx).map(|_| None)
+    })
+    .await;
+    if let Some(result) = completed {
+        return result;
+    }
+    agent.cancel()?;
+    prompt.await
 }
 
 /// Starts session `id`'s agent before its first prompt, so the composer shows its pickers (mechanic 22).
@@ -302,8 +377,10 @@ pub fn cancel_turn(sessions: State<Sessions>, id: String) -> Result<(), String> 
         };
         answer_with(&live, None, request, answer)?;
     }
-    let agent = live.agent.lock().unwrap().clone();
-    agent.map_or(Ok(()), |agent| agent.cancel())
+    if let Some(cancel) = live.cancel.lock().unwrap().as_ref() {
+        let _ = cancel.try_send(());
+    }
+    Ok(())
 }
 
 /// Answers the permission request or question `request` of an `Event::Permission` or `Event::Question`.
@@ -370,7 +447,7 @@ fn live(app: &AppHandle, store: &Store, id: &str) -> Result<Arc<Live>, String> {
     let next = records.last().map_or(0, |record| record.seq + 1);
     let (app, session, folded) = (app.clone(), id.to_string(), turn.clone());
     std::thread::spawn(move || record_events(&app, &session, &log, next, &folded, &received));
-    let live = Arc::new(Live { events, agent: Mutex::new(None), starting: Mutex::new(None), refused: Mutex::new(None), turn });
+    let live = Arc::new(Live { events, agent: Mutex::new(None), cancel: Mutex::new(None), starting: Mutex::new(None), refused: Mutex::new(None), turn });
     all.insert(id.to_string(), live.clone());
     Ok(live)
 }
@@ -384,8 +461,13 @@ async fn agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result<Arc<A
             if let Some(reason) = live.refused.lock().unwrap().clone() {
                 return Err(reason);
             }
-            if let Some(agent) = live.agent.lock().unwrap().clone() {
-                return Ok(agent);
+            let mut cached = live.agent.lock().unwrap();
+            if let Some(agent) = cached.as_ref() {
+                if !matches!(agent.as_ref(), Agent::Attach(attach) if attach.reader_finished()) {
+                    return Ok(agent.clone());
+                }
+                agent.close();
+                cached.take();
             }
             let other = starting.clone();
             if other.is_none() {
@@ -409,6 +491,7 @@ async fn start_agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result
     let mut started = agents::start(&meta.command, launch, &meta.cwd, &meta.agent_session, live.events.clone()).await;
     if let Err(error) = &started
         && !meta.agent_session.is_empty()
+        && agents::attach::host(&meta.command).is_none()
     {
         let _ = live.events.send(Event::Notice { text: format!("Could not resume the agent's session ({error}); started a new one without its history.") }).await;
         started = agents::start(&meta.command, launch, &meta.cwd, "", live.events.clone()).await;
@@ -422,7 +505,14 @@ fn record_events(app: &AppHandle, id: &str, log: &Log, mut next: u64, turn: &Mut
     while let Ok(first) = received.recv_blocking() {
         let mut events = vec![first];
         events.extend(std::iter::from_fn(|| received.try_recv().ok()));
-        // shortcut: a remote session's link state is dropped, not shown; it comes with remote threads.
+        // Connection state is transient. A reopened thread reads it from the store, independently of its history.
+        if let Some(up) = events.iter().rev().find_map(|event| match event {
+            Event::Link { up } => Some(*up),
+            _ => None,
+        }) {
+            app.state::<Mutex<Store>>().lock().unwrap().set_unreachable(id, !up);
+            let _ = app.emit("session-link", id);
+        }
         events.retain(|event| !matches!(event, Event::Link { .. }));
         let records: Vec<Record> = events
             .into_iter()

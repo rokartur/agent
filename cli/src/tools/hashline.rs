@@ -587,13 +587,19 @@ fn replace_once(file: &mut Text, first: usize, last: usize, edit: &Value, path: 
             .unwrap_or_default();
         return Err(format!("[E_NO_MATCH] old_string was not found in lines {}-{} of {}.{hint} Copy the fragment exactly from the file.", first + 1, last + 1, path.display()));
     }
-    if matches > 1 {
-        return Err(format!("[E_AMBIGUOUS] old_string occurs {matches} times in lines {}-{} of {}. Add surrounding text or narrow the range so it occurs once.", first + 1, last + 1, path.display()));
+    let replace_all = edit["replace_all"].as_bool().unwrap_or(false);
+    if matches > 1 && !replace_all {
+        return Err(format!(
+            "[E_AMBIGUOUS] old_string occurs {matches} times in lines {}-{} of {}. Add surrounding text, narrow the range, or set replace_all: true.",
+            first + 1,
+            last + 1,
+            path.display()
+        ));
     }
     let new = new.replace("\r\n", "\n");
     let mut lines: Vec<String> = region.replace(old, &new).split('\n').map(String::from).collect();
     // Like replace: a trailing break ends the last line written instead of adding a blank one.
-    let at = region.find(old).expect("counted above");
+    let (at, _) = region.match_indices(old).last().expect("counted above");
     if new.ends_with('\n') && at + old.len() == region.len() {
         lines.pop();
         file.final_newline |= last + 1 == file.lines.len();
@@ -901,6 +907,8 @@ mod tests {
         let error = anchors.replace_match(Path::new("/"), &json!({"replace_from": a[0], "replace_to": a[0], "old_string": "foo", "new_string": "bar"})).unwrap_err();
         assert!(error.starts_with("[E_AMBIGUOUS]"), "{error}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "foo(foo)\n");
+        anchors.replace_match(Path::new("/"), &json!({"file_path": path, "old_string": "foo", "new_string": "bar", "replace_all": true})).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "bar(bar)\n");
     }
 
     #[test]

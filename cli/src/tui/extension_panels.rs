@@ -38,7 +38,7 @@ impl App {
             if self.settings.disabled_skills.contains(&skill.name) {
                 ("[ ]", span("disabled", MUTED))
             } else if !self.settings.skill_enabled(skill) {
-                ("[ ]", span("profile off", MUTED))
+                ("[ ]", span("skill profile off", MUTED))
             } else {
                 ("[x]", span("enabled", PLAIN))
             }

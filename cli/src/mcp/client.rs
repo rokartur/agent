@@ -42,10 +42,13 @@ struct Process {
     /// A writer thread owns stdin, so a server that stops reading never blocks the agent.
     stdin: SyncSender<String>,
     pending: Pending,
+    progress: ProgressWaiters,
 }
 
 /// Reply senders by request id; `None` once the server's stdout closed.
 type Pending = Arc<Mutex<Option<HashMap<u64, Sender<Value>>>>>;
+/// Progress notification senders keyed by `progressToken`.
+type ProgressWaiters = Arc<Mutex<HashMap<String, Sender<String>>>>;
 
 struct Http {
     url: String,
@@ -95,9 +98,17 @@ impl Client {
         }
     }
 
-    /// Runs a tool until it answers, `abort` is set or `TOOL_TIMEOUT` ends: the text and whether it is an error.
+    #[cfg(test)]
     pub fn call(&self, tool: &str, input: &Value, abort: &AtomicBool) -> (String, bool) {
-        match self.request("tools/call", json!({"name": tool, "arguments": input}), TOOL_TIMEOUT, abort) {
+        self.call_with_progress(tool, input, abort, &mut |_| {})
+    }
+
+    /// Runs a tool until it answers, `abort` is set or `TOOL_TIMEOUT` ends, streaming live progress updates.
+    pub fn call_with_progress(&self, tool: &str, input: &Value, abort: &AtomicBool, on_progress: &mut dyn FnMut(String)) -> (String, bool) {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let token = format!("p-{id}");
+        let params = json!({"name": tool, "arguments": input, "_meta": {"progressToken": token}});
+        match self.request_with_id(id, "tools/call", params, TOOL_TIMEOUT, abort, Some(&token), Some(on_progress)) {
             Ok(result) => (result_text(&result), result["isError"] == true),
             Err(error) => (error, true),
         }
@@ -115,14 +126,31 @@ impl Client {
     /// The `result` of a request, or the error message.
     fn request(&self, method: &str, params: Value, timeout: Duration, abort: &AtomicBool) -> Result<Value, String> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        self.request_with_id(id, method, params, timeout, abort, None, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn request_with_id(
+        &self,
+        id: u64,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        abort: &AtomicBool,
+        progress_token: Option<&str>,
+        mut on_progress: Option<&mut dyn FnMut(String)>,
+    ) -> Result<Value, String> {
         let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         let start = Instant::now();
         let answer = match &self.transport {
-            Transport::Stdio(process) => process.request(id, &message, method, timeout, abort),
-            Transport::Http(http) => match http.request(id, &message, method, timeout, abort) {
+            Transport::Stdio(process) => process.request(id, &message, method, timeout, abort, progress_token, on_progress),
+            Transport::Http(http) => match http.request(id, &message, method, timeout, abort, on_progress.as_deref_mut()) {
                 Ok(Some(answer)) => Ok(answer),
                 // Streamable HTTP: after a 404 to a session the client must initialize a new one.
-                Ok(None) => self.handshake().and_then(|()| http.request(id, &message, method, timeout, abort)?.ok_or(format!("The server dropped its new session during {method}."))),
+                Ok(None) => match self.handshake() {
+                    Ok(()) => http.request(id, &message, method, timeout, abort, on_progress)?.ok_or(format!("The server dropped its new session during {method}.")),
+                    Err(e) => Err(e),
+                },
                 Err(error) => Err(error),
             },
         };
@@ -145,7 +173,7 @@ impl Client {
                 Ok(())
             }
             // A notification gets 202 and no body, so the id is never read.
-            Transport::Http(http) => http.prepare(&message).send(0).map(drop),
+            Transport::Http(http) => http.prepare(&message).send(0, None).map(drop),
         }
     }
 
@@ -156,38 +184,118 @@ impl Client {
             Transport::Stdio(process) => _ = process.stdin.try_send(message.to_string()),
             Transport::Http(http) => {
                 let request = http.prepare(&message);
-                std::thread::spawn(move || request.send(0));
+                std::thread::spawn(move || request.send(0, None));
             }
         }
     }
 }
 
 impl Process {
-    fn request(&self, id: u64, message: &Value, method: &str, timeout: Duration, abort: &AtomicBool) -> Result<Value, String> {
+    #[allow(clippy::too_many_arguments)]
+    fn request(
+        &self,
+        id: u64,
+        message: &Value,
+        method: &str,
+        timeout: Duration,
+        abort: &AtomicBool,
+        progress_token: Option<&str>,
+        on_progress: Option<&mut dyn FnMut(String)>,
+    ) -> Result<Value, String> {
         let (reply, answer) = mpsc::channel();
         match self.pending.lock().unwrap().as_mut() {
             Some(pending) => pending.insert(id, reply),
             None => return Err(format!("The server exited before {method}.")),
         };
+        let (token_key, progress_rx) = match progress_token {
+            Some(token) if on_progress.is_some() => {
+                let (tx, rx) = mpsc::channel();
+                self.progress.lock().unwrap().insert(token.to_string(), tx);
+                (Some(token.to_string()), Some(rx))
+            }
+            _ => (None, None),
+        };
         let _ = self.stdin.try_send(message.to_string());
-        let answer = wait(&answer, method, timeout, abort);
+        let answer = wait_with_progress(&answer, progress_rx.as_ref(), on_progress, method, timeout, abort);
         if let Some(pending) = self.pending.lock().unwrap().as_mut() {
             pending.remove(&id);
+        }
+        if let Some(token) = token_key {
+            self.progress.lock().unwrap().remove(&token);
         }
         answer
     }
 }
 
-fn wait<T>(answer: &Receiver<T>, method: &str, timeout: Duration, abort: &AtomicBool) -> Result<T, String> {
+fn wait_with_progress<T>(
+    answer: &Receiver<T>,
+    progress_rx: Option<&Receiver<String>>,
+    mut on_progress: Option<&mut (dyn FnMut(String) + '_)>,
+    method: &str,
+    timeout: Duration,
+    abort: &AtomicBool,
+) -> Result<T, String> {
     let start = Instant::now();
+    let mut last_sent = String::new();
+    let mut drain = || {
+        if let (Some(rx), Some(cb)) = (progress_rx, on_progress.as_deref_mut()) {
+            let mut latest = None;
+            while let Ok(text) = rx.try_recv() {
+                latest = Some(text);
+            }
+            if let Some(text) = latest
+                && text != last_sent
+            {
+                last_sent = text.clone();
+                cb(text);
+            }
+        }
+    };
     loop {
+        drain();
         match answer.recv_timeout(Duration::from_millis(100)) {
-            Ok(answer) => return Ok(answer),
+            Ok(answer) => {
+                drain();
+                return Ok(answer);
+            }
             Err(RecvTimeoutError::Disconnected) => return Err(format!("The server exited during {method}.")),
             Err(RecvTimeoutError::Timeout) if abort.load(Ordering::Relaxed) => return Err(crate::agent::ABORTED.into()),
             Err(RecvTimeoutError::Timeout) if start.elapsed() >= timeout => return Err(format!("The server did not answer {method}.")),
             Err(RecvTimeoutError::Timeout) => {}
         }
+    }
+}
+
+/// Formats an MCP `notifications/progress` payload into a single-line status string.
+pub(crate) fn format_progress(params: &Value) -> String {
+    let message = params["message"]
+        .as_str()
+        .map(|s| s.replace(['\r', '\n'], " ").chars().filter(|c| !c.is_control()).collect::<String>())
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty());
+    let progress = params["progress"].as_f64();
+    let total = params["total"].as_f64().filter(|t| *t > 0.0);
+    let metric = match (progress, total) {
+        (Some(p), Some(t)) => {
+            let pct = ((p / t) * 100.0).clamp(0.0, 100.0).round() as u64;
+            Some(format!("{pct}%"))
+        }
+        (Some(p), None) => Some(format!("{p}")),
+        _ => None,
+    };
+    match (message, metric) {
+        (Some(msg), Some(m)) => format!("{msg} ({m})"),
+        (Some(msg), None) => msg,
+        (None, Some(m)) => format!("Working ({m})"),
+        (None, None) => "Working".into(),
+    }
+}
+
+fn progress_token_string(params: &Value) -> Option<String> {
+    match &params["progressToken"] {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
     }
 }
 
@@ -217,14 +325,28 @@ fn spawn(command: &str, args: &[String], env: &[(String, String)], cwd: &Path, e
         lines.map(|line| String::from_utf8_lossy(&line).trim().to_string()).filter(|line| !line.is_empty()).last()
     });
     let pending: Pending = Arc::new(Mutex::new(Some(HashMap::new())));
-    let (reader_pending, replies) = (pending.clone(), lines.clone());
+    let progress: ProgressWaiters = Arc::new(Mutex::new(HashMap::new()));
+    let (reader_pending, reader_progress, replies) = (pending.clone(), progress.clone(), lines.clone());
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
             let Ok(message) = serde_json::from_slice::<Value>(&line) else { continue };
-            match (message["id"].as_u64(), message.get("method")) {
+            match (message["id"].as_u64(), message["method"].as_str()) {
                 (Some(id), None) => {
                     if let Some(reply) = reader_pending.lock().unwrap().as_mut().and_then(|pending| pending.remove(&id)) {
                         let _ = reply.send(message);
+                    }
+                }
+                (None, Some("notifications/progress")) => {
+                    let text = format_progress(&message["params"]);
+                    let waiters = reader_progress.lock().unwrap();
+                    if let Some(token) = progress_token_string(&message["params"])
+                        && let Some(tx) = waiters.get(&token)
+                    {
+                        let _ = tx.send(text);
+                    } else if waiters.len() == 1
+                        && let Some(tx) = waiters.values().next()
+                    {
+                        let _ = tx.send(text);
                     }
                 }
                 (_, Some(_)) if message.get("id").is_some() => {
@@ -236,7 +358,7 @@ fn spawn(command: &str, args: &[String], env: &[(String, String)], cwd: &Path, e
         *reader_pending.lock().unwrap() = None;
         exited(last_error.join().unwrap_or_default().unwrap_or_default());
     });
-    Ok(Process { child, stdin: lines, pending })
+    Ok(Process { child, stdin: lines, pending, progress })
 }
 
 /// Servers may ping the client; it offers nothing else (no roots, sampling or elicitation).
@@ -267,13 +389,19 @@ enum Reply {
 
 impl Http {
     /// The answer to `message`, or `None` when the server no longer knows the session.
-    fn request(&self, id: u64, message: &Value, method: &str, timeout: Duration, abort: &AtomicBool) -> Result<Option<Value>, String> {
+    fn request(&self, id: u64, message: &Value, method: &str, timeout: Duration, abort: &AtomicBool, on_progress: Option<&mut (dyn FnMut(String) + '_)>) -> Result<Option<Value>, String> {
         let request = self.prepare(message);
         let (reply, answer) = mpsc::channel();
+        let (progress_tx, progress_rx) = if on_progress.is_some() {
+            let (tx, rx) = mpsc::channel();
+            (Some(tx), Some(rx))
+        } else {
+            (None, None)
+        };
         std::thread::spawn(move || {
-            let _ = reply.send(request.send(id));
+            let _ = reply.send(request.send(id, progress_tx.as_ref()));
         });
-        match wait(&answer, method, timeout, abort)?? {
+        match wait_with_progress(&answer, progress_rx.as_ref(), on_progress, method, timeout, abort)?? {
             Reply::Answer(answer, session) => {
                 if session.is_some() {
                     *self.session.lock().unwrap() = session;
@@ -303,7 +431,7 @@ impl Http {
 
 impl HttpRequest {
     /// Runs on its own thread, so the token refresh in `bearer` also gives way to an abort.
-    fn send(self, id: u64) -> Result<Reply, String> {
+    fn send(self, id: u64, progress: Option<&Sender<String>>) -> Result<Reply, String> {
         let has_authorization = self.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("authorization"));
         let token = if has_authorization { None } else { super::oauth::bearer(&self.home, &self.url, None)? };
         let mut response = self.post(token.as_deref())?;
@@ -334,7 +462,7 @@ impl HttpRequest {
             return Ok(Reply::Answer(Value::Null, session));
         }
         let answer = if content_type.to_ascii_lowercase().starts_with("text/event-stream") {
-            read_reply(reader, id)?
+            read_reply(reader, id, progress)?
         } else {
             serde_json::from_reader(reader).map_err(|e| format!("The response is not JSON: {e}."))?
         };
@@ -353,9 +481,9 @@ impl HttpRequest {
     }
 }
 
-/// The JSON-RPC answer to `id` in a server-sent event stream: the first matching event, which
-/// may come after the server's own notifications.
-fn read_reply(reader: impl BufRead, id: u64) -> Result<Value, String> {
+/// The JSON-RPC answer to `id` in a server-sent event stream: forwards `notifications/progress`
+/// notifications live and returns the first matching JSON-RPC answer.
+fn read_reply(reader: impl BufRead, id: u64, progress: Option<&Sender<String>>) -> Result<Value, String> {
     let mut data = String::new();
     for line in reader.lines() {
         let line = line.map_err(|e| format!("The event stream broke: {e}."))?;
@@ -369,6 +497,12 @@ fn read_reply(reader: impl BufRead, id: u64) -> Result<Value, String> {
         }
         let message: Value = serde_json::from_str(&data).unwrap_or_default();
         data.clear();
+        if message["method"] == "notifications/progress"
+            && let Some(tx) = progress
+        {
+            let _ = tx.send(format_progress(&message["params"]));
+            continue;
+        }
         if message["id"] == id && message.get("method").is_none() {
             return Ok(message);
         }
@@ -401,10 +535,35 @@ mod tests {
 
     #[test]
     fn an_event_stream_answers_with_the_event_for_the_request() {
-        let stream =
-            concat!("event: message\n", "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\n", "data: {\"jsonrpc\":\"2.0\",\n", "data: \"id\":7,\"result\":{\"ok\":true}}\n\n",);
-        assert_eq!(read_reply(Cursor::new(stream), 7).unwrap()["result"]["ok"], true);
-        assert!(read_reply(Cursor::new("data: {\"id\":1}\n\n"), 7).is_err());
+        let stream = concat!(
+            "event: message\n",
+            "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"message\":\"Indexing\\r\\nfiles\",\"progress\":1,\"total\":2}}\n\n",
+            "data: {\"jsonrpc\":\"2.0\",\n",
+            "data: \"id\":7,\"result\":{\"ok\":true}}\n\n",
+        );
+        let (tx, rx) = mpsc::channel();
+        assert_eq!(read_reply(Cursor::new(stream), 7, Some(&tx)).unwrap()["result"]["ok"], true);
+        assert_eq!(rx.try_recv().unwrap(), "Indexing files (50%)");
+        assert!(read_reply(Cursor::new("data: {\"id\":1}\n\n"), 7, None).is_err());
+    }
+
+    #[test]
+    fn format_progress_and_wait_deduplicate_updates() {
+        assert_eq!(format_progress(&json!({"message": "Build\r\nstep", "progress": 3, "total": 4})), "Build step (75%)");
+        assert_eq!(format_progress(&json!({"message": "Waiting for input"})), "Waiting for input");
+        assert_eq!(format_progress(&json!({"progress": 2, "total": 5})), "Working (40%)");
+        assert_eq!(format_progress(&json!({})), "Working");
+
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let (prog_tx, prog_rx) = mpsc::channel();
+        prog_tx.send("step 1".into()).unwrap();
+        prog_tx.send("step 1".into()).unwrap();
+        reply_tx.send(42).unwrap();
+        let mut seen = Vec::new();
+        let mut cb = |text: String| seen.push(text);
+        let res = wait_with_progress(&reply_rx, Some(&prog_rx), Some(&mut cb), "tools/call", Duration::from_secs(1), &NEVER).unwrap();
+        assert_eq!(res, 42);
+        assert_eq!(seen, ["step 1"]);
     }
 
     /// Writes a non-UTF-8 line to stdout and stderr, answers like a server, and exits on `tools/call`.
@@ -435,9 +594,9 @@ for line in sys.stdin:
             stopper.store(true, Ordering::Relaxed);
         });
 
-        assert_eq!(client.call("t", &json!({}), &abort), ("The server exited during tools/call.".into(), true));
+        assert_eq!(client.call_with_progress("t", &json!({}), &abort, &mut |_| {}), ("The server exited during tools/call.".into(), true));
         assert_eq!(exit.recv_timeout(Duration::from_secs(5)).unwrap(), "last words");
-        assert_eq!(client.call("t", &json!({}), &abort), ("The server exited before tools/call.".into(), true));
+        assert_eq!(client.call_with_progress("t", &json!({}), &abort, &mut |_| {}), ("The server exited before tools/call.".into(), true));
     }
 
     #[test]

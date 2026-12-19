@@ -14,7 +14,7 @@ fn plugin_rows_keep_the_status_when_a_narrow_terminal_cuts_the_description() {
     std::fs::remove_dir_all(&home).ok();
     let lines: Vec<String> = app.render_panel(&Panel::Plugins { index: 0, confirm: false }, 40, 40).iter().map(text).collect();
     let version = crate::plugins::Plugins::new(&home).list()[0].version.clone();
-    assert!(lines[2].starts_with(&format!("→ usagefleet  {version}    available  ")), "{lines:?}");
+    assert!(lines[2].starts_with(&format!("  → usagefleet  {version}    available  ")), "{lines:?}");
 }
 
 #[test]
@@ -107,12 +107,12 @@ fn voice_settings_browse_models_with_meters_and_ctrl_d_deletes_on_the_second_pre
     assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::VoiceModel, .. })));
     app.key(KeyEvent::from(KeyCode::Enter));
     let lines: Vec<String> = app.render_panel(app.panel.as_ref().unwrap(), 120, 40).iter().map(text).collect();
-    assert_eq!(lines[3].trim_end(), "→ large-v3-turbo-q5_0    speed ●●●○○  accuracy ●●●●○   574 MB  ✓ in use", "{lines:?}");
+    assert_eq!(lines[3].trim_end(), "  → large-v3-turbo-q5_0    speed ●●●○○  accuracy ●●●●○   574 MB  ✓ in use", "{lines:?}");
     for key in "small-q5".chars() {
         app.key(KeyEvent::from(KeyCode::Char(key)));
     }
     let lines: Vec<String> = app.render_panel(app.panel.as_ref().unwrap(), 120, 40).iter().map(text).collect();
-    assert!(lines[3].starts_with("→ small-q5_1") && lines[3].ends_with("190 MB  installed"), "{lines:?}");
+    assert!(lines[3].starts_with("  → small-q5_1") && lines[3].ends_with("190 MB  installed"), "{lines:?}");
     let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
     app.key(ctrl_d);
     assert!(models.join("ggml-small-q5_1.bin").exists());
@@ -432,36 +432,15 @@ fn effort_slider_tracks_the_label_and_confirms_ultracode_only_for_the_session() 
 }
 
 #[test]
-fn settings_arrows_switch_tabs_on_the_strip_and_change_values_on_a_row() {
+fn settings_arrows_navigate_without_changing_values() {
     let home = std::env::temp_dir().join(format!("agent-settings-arrows-{}", std::process::id()));
     let mut app = test_app(&home);
     app.settings.skill_profiles.insert("test".into(), vec![]);
     let before = app.settings.auto_compact;
     app.submit("/settings".into(), false);
-    let focus = |app: &App| match &app.panel {
-        Some(Panel::Settings { row, tabs_focused, .. }) => Some((*row, *tabs_focused)),
-        _ => None,
-    };
-    let screen = |app: &mut App, width| app.frame(width, 30).0.iter().map(text).collect::<Vec<_>>().join("\n");
-    assert_eq!(focus(&app), Some((Setting::AutoCompact, true)));
-    assert!(screen(&mut app, 100).contains("←→ tabs · ↓ settings") && !screen(&mut app, 100).contains("→ Auto-compact"));
-    assert!(screen(&mut app, 40).contains("←→ tabs · ↓ rows · esc close"));
-    app.key(KeyCode::Up.into());
-    assert_eq!(focus(&app), Some((Setting::AutoCompact, true)), "Up on the tab strip stays there");
     app.key(KeyCode::Down.into());
-    assert_eq!(focus(&app), Some((Setting::AutoCompact, false)));
-    assert_eq!(app.settings.auto_compact, before, "Down only enters the list");
-    assert!(screen(&mut app, 100).contains("→ Auto-compact") && screen(&mut app, 100).contains("←→ change · tab tabs"));
-    app.key(KeyCode::Down.into());
-    assert_eq!(focus(&app), Some((Setting::ContextWindow, false)));
+    assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::Model, .. })));
     app.key(KeyCode::Up.into());
-    app.key(KeyCode::Right.into());
-    assert_eq!((app.settings.auto_compact, settings::load(&home).unwrap().auto_compact), (!before, !before), "Right changes and saves the row");
-    app.key(KeyCode::Left.into());
-    assert_eq!(app.settings.auto_compact, before);
-    assert_eq!(focus(&app), Some((Setting::AutoCompact, false)));
-    app.key(KeyCode::Up.into());
-    assert_eq!(focus(&app), Some((Setting::AutoCompact, true)), "Up from the first row goes to the tab strip");
     app.key(KeyCode::Left.into());
     assert_eq!(app.settings.auto_compact, before);
     assert!(matches!(app.panel, Some(Panel::SettingsInfo(ref info)) if info.tab == 0));
@@ -476,11 +455,20 @@ fn settings_arrows_switch_tabs_on_the_strip_and_change_values_on_a_row() {
         app.key(key.into());
     }
     assert!(matches!(app.panel, Some(Panel::Settings { query: Some(ref input), .. }) if input.text() == "ca"));
-    let found = focus(&app).unwrap().0;
     app.key(KeyCode::Esc.into());
-    assert_eq!(focus(&app), Some((found, false)), "Esc clears the search and keeps the row it found");
-    app.key(KeyCode::Tab.into());
+    app.key(KeyCode::Right.into());
     assert!(matches!(app.panel, Some(Panel::SettingsInfo(ref info)) if info.tab == 2));
+    // Up/Down moves cleanly between List <-> Search <-> Tabs.
+    app.key(KeyCode::Left.into());
+    assert!(matches!(app.panel, Some(Panel::Settings { focus: SettingsFocus::List, .. })));
+    app.key(KeyCode::Up.into());
+    assert!(matches!(app.panel, Some(Panel::Settings { focus: SettingsFocus::Search, .. })));
+    app.key(KeyCode::Up.into());
+    assert!(matches!(app.panel, Some(Panel::Settings { focus: SettingsFocus::Tabs, .. })));
+    app.key(KeyCode::Down.into());
+    assert!(matches!(app.panel, Some(Panel::Settings { focus: SettingsFocus::Search, .. })));
+    app.key(KeyCode::Down.into());
+    assert!(matches!(app.panel, Some(Panel::Settings { focus: SettingsFocus::List, .. })));
     std::fs::remove_dir_all(home).unwrap();
 }
 
@@ -489,7 +477,6 @@ fn config_scrolls_and_search_owns_spaces_until_escape() {
     let home = std::env::temp_dir().join(format!("agent-579-config-{}", std::process::id()));
     let mut app = test_app(&home);
     app.submit("/config".into(), false);
-    app.key(KeyCode::Down.into());
     let screen = |app: &mut App, w, h| app.frame(w, h).0.iter().map(text).collect::<Vec<_>>().join("\n");
     let wide = screen(&mut app, 108, 32);
     assert!(wide.contains("Search settings…") && wide.contains("→ Auto-compact") && wide.contains("↓ ") && wide.contains("Thinking level"), "{wide}");
@@ -507,14 +494,43 @@ fn config_scrolls_and_search_owns_spaces_until_escape() {
     assert!(filtered.contains("→ Thinking level") && !filtered.contains("Auto-compact"), "{filtered}");
     let before = app.settings.thinking.clone();
     app.key(KeyCode::Enter.into());
-    assert_ne!(before, app.settings.thinking);
+    assert_eq!(before, app.settings.thinking);
+    assert!(matches!(app.panel, Some(Panel::SettingChoices { row: Setting::Thinking, .. })));
+    app.key(KeyCode::Home.into());
+    app.key(KeyCode::Down.into());
+    app.key(KeyCode::Enter.into());
+    assert_eq!(app.settings.thinking, app.efforts().levels[1]);
+    assert!(matches!(app.panel, Some(Panel::Settings { query: Some(ref input), .. }) if input.text() == "thinking level"));
     app.key(KeyCode::Esc.into());
-    assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::Thinking, query: None, tabs_focused: false })));
+    assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::Thinking, query: None, focus: SettingsFocus::List })));
     app.key(KeyCode::BackTab.into());
     assert!(screen(&mut app, 80, 24).contains("Version"));
     app.key(KeyCode::Tab.into());
     app.key(KeyCode::Esc.into());
     assert!(app.panel.is_none());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn config_theme_picker_browses_before_saving_and_returns_to_search() {
+    let home = std::env::temp_dir().join(format!("agent-config-theme-{}", std::process::id()));
+    let mut app = test_app(&home);
+    app.submit("/settings".into(), false);
+    app.paste("Theme");
+    let before = app.settings.theme.clone();
+    app.key(KeyCode::Enter.into());
+    let lines = app.frame(44, 18).0;
+    assert!(lines.iter().any(|line| text(line).contains(&format!("→ {before}")) && text(line).contains('✓')));
+    app.key(KeyCode::End.into());
+    app.key(KeyCode::Esc.into());
+    assert_eq!(app.settings.theme, before);
+    assert_eq!(settings::load(&home).unwrap().theme, before);
+    assert!(matches!(app.panel, Some(Panel::Settings { row: Setting::Theme, query: Some(ref input), .. }) if input.text() == "Theme"));
+    app.key(KeyCode::Enter.into());
+    app.key(KeyCode::End.into());
+    app.key(KeyCode::Enter.into());
+    assert_eq!(app.settings.theme, "ansi");
+    assert_eq!(settings::load(&home).unwrap().theme, "ansi");
     std::fs::remove_dir_all(home).unwrap();
 }
 
@@ -582,7 +598,7 @@ fn settings_stats_switches_models_ranges_and_scrolls_to_the_last_row() {
     assert!(plot.contains("Tokens per day") && plot.contains("older (50.0%)"), "{plot}");
     app.key(KeyCode::Char('r').into());
     let week = screen(&mut app, 90, 35);
-    assert!(week.contains("recent (100.0%)") && !week.contains("older"), "{week}");
+    assert!(week.contains("recent (100.0%)") && !week.contains("older ("), "{week}");
     screen(&mut app, 40, 16);
     for _ in 0..3 {
         app.key(KeyCode::PageDown.into());

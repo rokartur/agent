@@ -27,8 +27,8 @@ impl App {
                 (skill, mark, right)
             })
             .collect();
-        // The panel puts `→ ` before a row and four spaces before its right side.
-        let room = columns.saturating_sub(2 + 4 + skills.iter().map(|(_, _, right)| render::width(&right.text)).max().unwrap_or(0));
+        // The panel puts `  → ` before a row and four spaces before its right side.
+        let room = columns.saturating_sub(4 + 4 + skills.iter().map(|(_, _, right)| render::width(&right.text)).max().unwrap_or(0));
         let mut rows = Vec::new();
         for (skill, mark, right) in skills {
             let description = skill.description.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -42,11 +42,11 @@ impl App {
 
     pub(super) fn toggle_profile(&mut self, profile: &str) {
         if !self.settings.skill_profiles.contains_key(profile) {
-            return self.push(Item::Error(format!("No profile {profile}. Add it to skill_profiles in ~/.agents/settings.json.")));
+            return self.push(Item::Error(format!("No skill profile {profile}. Add it to skill_profiles in ~/.agents/settings.json.")));
         }
         self.update_settings(|s| s.toggle_profile(profile));
         let on = self.settings.active_profiles.iter().any(|active| active == profile);
-        self.system("profile", format!("{profile} {}: {}", if on { "on" } else { "off" }, self.profile_skills(profile)));
+        self.system("skill profile", format!("{profile} {}: {}", if on { "on" } else { "off" }, self.profile_skills(profile)));
     }
 
     /// Every skill, the disabled ones too: /skills lists them, `enabled_skills` filters by `Settings.skill_enabled`.

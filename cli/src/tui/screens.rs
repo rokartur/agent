@@ -5,7 +5,7 @@ impl App {
         let Some(Panel::Diff { files, index, scroll, lines }) = self.panel.as_mut() else { unreachable!("frame checks the panel") };
         let lines: Vec<Line> = lines.iter().map(|line| truncate(line, width)).collect();
         let header = screen_header(vec![span(&files[*index].path, BRIGHT.bold())], *index, files.len());
-        full_screen(header, &lines, scroll, height, "↑↓ scroll     ←→ file     esc back")
+        full_screen(header, &lines, scroll, height, "↑/↓ to scroll · ←/→ to switch file · esc to go back")
     }
 
     pub(super) fn diff_key(&mut self, code: KeyCode) {
@@ -57,7 +57,7 @@ impl App {
         let label = vec![mark, span(" ", PLAIN), span(&terminal.title, BRIGHT.bold()), span(about, DIM)];
         let count = self.terminals.lock().unwrap().list.len();
         let header = screen_header(label, *index, count);
-        full_screen(header, lines, scroll, height, "↑↓ scroll     ←→ shell     x stop     esc back")
+        full_screen(header, lines, scroll, height, "↑/↓ to scroll · ←/→ to switch shell · x to stop · esc to go back")
     }
 
     pub(super) fn terminal_key(&mut self, code: KeyCode) {
@@ -121,7 +121,7 @@ pub(super) fn full_screen(header: Line, lines: &[Line], scroll: &mut usize, heig
     let mut rows = vec![header];
     rows.extend_from_slice(&lines[start..end]);
     rows.resize(room + 2, Vec::new());
-    rows.push(vec![span(hint, MUTED)]);
+    rows.push(vec![span(format!("  {hint}"), MUTED.italic())]);
     rows
 }
 
@@ -169,7 +169,7 @@ pub(super) fn subagent_lines(path: &Path, width: usize, cwd: &Path) -> Result<Ve
     let mut lines = Vec::new();
     let mut previous_run = None;
     for entry in &mut entries {
-        let item_lines = entry.lines(width, false, false, cwd).clone();
+        let item_lines = entry.lines(width, false, false, true, cwd).clone();
         if item_lines.is_empty() {
             continue;
         }

@@ -46,7 +46,7 @@ pub struct Run {
     pub task: String,
     pub model: String,
     pub thinking: String,
-    pub background: bool,
+    pub background: AtomicBool,
     /// The Workflow run this agent belongs to; its answer goes to the script, not to the model.
     pub workflow: Option<String>,
     started: Instant,
@@ -202,6 +202,8 @@ pub struct Launch {
     pub on: Option<(String, Settings)>,
     /// `task` is a Code script the child runs with no model: `Code` with `run_in_background`.
     pub script: bool,
+    /// Optional explicit `--tools` allowlist from a custom Markdown subagent definition.
+    pub only_tools: Option<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -261,7 +263,7 @@ pub fn spawn(runs: &Arc<Mutex<Runs>>, launch: Launch, background: bool, workflow
             task: launch.task.clone(),
             model: launch.model.clone(),
             thinking: launch.thinking.clone(),
-            background,
+            background: AtomicBool::new(background),
             workflow,
             started: Instant::now(),
             worker: Mutex::default(),
@@ -348,6 +350,10 @@ fn start(run: &Arc<Run>, message: &str, resume: Option<&str>, runs: &Arc<Mutex<R
     }
     if launch.script {
         args.push("--script");
+    }
+    let tools_csv = launch.only_tools.as_ref().filter(|t| !t.is_empty()).map(|t| t.join(","));
+    if let Some(csv) = tools_csv.as_deref() {
+        args.extend(["--tools", csv]);
     }
     if let Some(session) = resume {
         args.extend(["--resume", session]);
@@ -466,7 +472,7 @@ pub fn hand_over(runs: &Runs) -> Value {
         let state = run.state.lock().unwrap();
         let launch = &run.launch;
         list.push(serde_json::json!({
-            "id": run.id, "background": run.background, "elapsed_ms": run.started.elapsed().as_millis() as u64,
+            "id": run.id, "background": run.background.load(Ordering::Relaxed), "elapsed_ms": run.started.elapsed().as_millis() as u64,
             "pid": pid, "stdin": stdin, "stdout": stdout,
             "resumed": run.resumed.load(Ordering::Relaxed), "reply_to": *run.reply_to.lock().unwrap(),
             "tool_calls": state.tool_calls, "last_tool": state.last_tool, "session": state.session,
@@ -505,6 +511,7 @@ pub fn adopt(runs: &Arc<Mutex<Runs>>, handed: &Value, settings: &Settings, follo
             client_mcp: saved["client_mcp"].clone(),
             on: saved["on"].as_str().map(|environment| (environment.to_string(), settings.clone())),
             script: saved["script"] == true,
+            only_tools: None,
         };
         let fds = [item["stdin"].as_i64().unwrap_or(-1) as i32, item["stdout"].as_i64().unwrap_or(-1) as i32];
         // SAFETY: hand_over duplicated these descriptors for this process, and nothing else here owns them.
@@ -525,7 +532,7 @@ pub fn adopt(runs: &Arc<Mutex<Runs>>, handed: &Value, settings: &Settings, follo
             task: launch.task.clone(),
             model: launch.model.clone(),
             thinking: launch.thinking.clone(),
-            background: item["background"] == true,
+            background: AtomicBool::new(item["background"] == true),
             workflow: None,
             started: Instant::now().checked_sub(elapsed).unwrap_or_else(Instant::now),
             worker: Mutex::new(Some(worker)),
@@ -583,10 +590,17 @@ fn read_events(stdout: impl BufRead, run: &Run, on_message: &mut dyn FnMut(&str,
     result
 }
 
-/// Waits for foreground runs; setting `abort` (Esc) stops them, and kills the ones still running 2 s later.
-pub fn wait(runs: &[Arc<Run>], abort: &AtomicBool) {
+/// Waits for foreground runs; `background` (Ctrl+B) detaches them to background without killing them,
+/// while `abort` (Esc) stops them (SIGTERM, then SIGKILL 2 s later). Returns `true` if moved to background.
+pub fn wait_or_background(runs: &[Arc<Run>], abort: &AtomicBool, background: &AtomicBool) -> bool {
     let mut aborted_at = None;
     while runs.iter().any(|r| r.is_running()) {
+        if background.swap(false, Ordering::Relaxed) {
+            for run in runs {
+                run.background.store(true, Ordering::Relaxed);
+            }
+            return true;
+        }
         if abort.load(Ordering::Relaxed) {
             let since = *aborted_at.get_or_insert_with(Instant::now);
             let signal = if since.elapsed() < Duration::from_secs(2) { crate::process::SIGTERM } else { crate::process::SIGKILL };
@@ -596,6 +610,7 @@ pub fn wait(runs: &[Arc<Run>], abort: &AtomicBool) {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    false
 }
 
 /// Records a run's answer; a background or resumed run also queues it as a follow-up for the next turn.
@@ -609,7 +624,7 @@ fn finish(run: &Run, result: Result<String, String>, follow_ups: &Mutex<Vec<Foll
         state.result = Some(result);
     }
     let answers_main = run.workflow.is_none() && run.reply_to.lock().unwrap().is_none();
-    if answers_main && (run.background || run.resumed.load(Ordering::Relaxed)) {
+    if answers_main && (run.background.load(Ordering::Relaxed) || run.resumed.load(Ordering::Relaxed)) {
         let text = format!("Subagent {} ({}) finished.\n\n{}", run.id, run.label, run.result_text());
         queued.push(FollowUp { source: run.id.clone(), text });
     }
@@ -640,15 +655,17 @@ pub struct Task {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub explore: bool,
+    pub subagent_type: Option<String>,
 }
 
-/// The `Agent` input: `{description, prompt, model?, effort?, explore?}` or `{tasks: [...]}`.
+/// The `Agent` input: `{description, prompt, model?, effort?, explore?, subagent_type?}` or `{tasks: [...]}`.
 pub fn tasks(input: &Value) -> Result<Vec<Task>, String> {
     let one = |item: &Value| -> Result<Task, String> {
         let label = item["description"].as_str().filter(|l| !l.trim().is_empty()).ok_or("Each task needs a description.")?;
         let prompt = item["prompt"].as_str().filter(|p| !p.trim().is_empty()).ok_or("Each task needs a prompt.")?;
         let model = item["model"].as_str().filter(|m| *m != "inherit").map(String::from);
-        Ok(Task { label: label.to_string(), prompt: prompt.to_string(), model, effort: effort(item)?, explore: item["explore"].as_bool() == Some(true) })
+        let subagent_type = item["subagent_type"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+        Ok(Task { label: label.to_string(), prompt: prompt.to_string(), model, effort: effort(item)?, explore: item["explore"].as_bool() == Some(true), subagent_type })
     };
     match input["tasks"].as_array() {
         Some(list) if !list.is_empty() => list.iter().map(one).collect(),
@@ -675,7 +692,7 @@ pub(crate) fn scan_run() -> Run {
         task: "scan".into(),
         model: "opus".into(),
         thinking: "high".into(),
-        background: true,
+        background: AtomicBool::new(true),
         workflow: None,
         started: Instant::now(),
         worker: Mutex::new(None),
@@ -713,6 +730,7 @@ pub fn test_launch() -> Launch {
         client_mcp: Value::Null,
         on: None,
         script: false,
+        only_tools: None,
     }
 }
 
@@ -740,7 +758,7 @@ mod tests {
     #[test]
     fn single_and_parallel_task_shapes() {
         let one = tasks(&json!({"description": "scout", "prompt": "look", "model": "inherit", "effort": "low", "explore": true})).unwrap();
-        assert_eq!(one, [Task { label: "scout".into(), prompt: "look".into(), model: None, effort: Some("low".into()), explore: true }]);
+        assert_eq!(one, [Task { label: "scout".into(), prompt: "look".into(), model: None, effort: Some("low".into()), explore: true, subagent_type: None }]);
         assert_eq!(tasks(&json!({"tasks": [{"description": "a", "prompt": "x"}, {"description": "b", "prompt": "y"}]})).unwrap().len(), 2);
         assert!(tasks(&json!({"description": "a", "prompt": "x", "effort": "huge"})).unwrap_err().starts_with("Unknown effort huge;"));
         assert_eq!(tasks(&json!({"tasks": [{"description": " ", "prompt": "x"}]})).unwrap_err(), "Each task needs a description.");

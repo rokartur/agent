@@ -1,6 +1,6 @@
 # Tools
 
-Built-in tools are defined in `tools/mod.rs` (`schemas` gives the JSON schema list the model sees, `run` dispatches by name). MCP tools arrive as `mcp__<server>__<tool>`, plugin tools as `<plugin>__<tool>`.
+Built-in tools are defined in `tools/mod.rs` (`TOOLS` holds per-tool facts, `schemas` loads `tools/tools.json`, `run` dispatches by name). MCP tools arrive as `mcp__<server>__<tool>`, plugin tools as `<plugin>__<tool>`.
 
 | Group | Tools | Code |
 |---|---|---|
@@ -11,14 +11,15 @@ Built-in tools are defined in `tools/mod.rs` (`schemas` gives the JSON schema li
 | User | `AskUserQuestion`, `PushNotification`, `Page` | `tools/ask.rs`, `tui/notify.rs`, `tools/page.rs` |
 | Time | `ScheduleWakeup`, `CronCreate`, `CronDelete`, `CronList` | `tools/cron.rs` |
 | Web | `WebSearch`, `WebFetch`, `GetSearchContent` | `tools/web/` |
+| Media | `Video`, `ImageGenerate` | `tools/video.rs`, `tools/image.rs` |
 | Git | `EnterWorktree`, `ExitWorktree` | `worktree.rs` |
 | Scripts | `Code` | `agent/code.rs` |
 
-`--tools a,b` (print, headless, acp) and `--parent` (subagents) narrow the list; `Agent.only_tools` is the filter.
+See `TOOLS` in `tools/mod.rs` and `tools/tools.json` for the live inventory and schemas. `--tools a,b` (print, json, headless, acp) and `--parent` (subagents) narrow the list; `Agent.only_tools` is the filter.
 
 ## Line anchors
 
-`Read` and `Grep` serve each line with a 4-letter anchor (`ABCD│text`). `Edit`, `ReplaceLines` and `InsertLines` address lines by anchor, never by number or content. The registry (`tools/hashline.rs`) is session-wide: an anchor names one line of one file at one version, and an edit that replaces lines retires their anchors. An edit naming a retired or unknown anchor is refused, which is how a file changed since the last read cannot be overwritten silently.
+`Read` and `Grep` serve each line with a 4-letter anchor (`ABCD│text`). `ReplaceLines` and `InsertLines` address lines by anchor. `Edit` replaces exact `old_string` with `new_string` (or applies an `edits` array all-or-none), either by `file_path` without a prior read or scoped between `replace_from` and `replace_to` anchors. The anchor registry (`tools/hashline.rs`) is session-wide: an anchor names one line of one file at one version, and an edit that replaces lines retires their anchors. An edit naming a retired or unknown anchor is refused, which is how a file changed since the last read cannot be overwritten silently.
 
 Every anchor is four ASCII letters so a long session can hold one per line read without growing the context much.
 
@@ -30,7 +31,7 @@ Every anchor is four ASCII letters so a long session can hold one per line read 
 
 `Bash` runs `sh -c` with the command first passed through `rtk rewrite` when `rtk` is on and installed (`tools/rtk.rs`): rtk exits 0 or 3 with a replacement, 1 when it has none, 2 when it refuses. Output loses ANSI sequences and keeps its last `max_bytes`; the full log lands in a temp file named at the end.
 
-`tools/guard.rs` refuses three command shapes before they run: a blind `sleep` loop, `gh pr merge` chained after `gh pr checks` with `;` or a pipe (drops the exit status), and plain file reads (`cat`, `head`, `sed -n`) mixed with other commands. A command that is only file reads runs as `Read` in the same turn so the lines come back with anchors.
+`tools/guard.rs` refuses destructive or wasteful command shapes before they run (in every permission mode): catastrophic deletion of `/`, home, or top-level system folders (bypassable only via `AGENT_ALLOW_DANGEROUS_RM`), recursive PowerShell `Remove-Item`, a blind `sleep` (>= 15 s outside a loop), `gh pr merge` chained after `gh pr checks` with `;` or a pipe (drops the exit status), and one-file in-place `sed -i` / `perl -i` edits outside scratch dirs. A direct Bash call that is only plain file reads (`cat`, `head`, `sed -n`) runs as `Read` in the same turn so the lines come back with anchors.
 
 `run_in_background: true` starts the command in its own process group tracked by `tools/bg.rs`; its exit arrives as a follow-up message, `TaskOutput` peeks, or with `block` waits for the exit up to `timeout` ms, `TaskStop` sends SIGTERM then SIGKILL; on Windows it ends the process tree with taskkill at once.
 
@@ -50,7 +51,7 @@ Limits: 10 minutes of the script's own work, its JavaScript and its tool calls, 
 
 ## Permissions
 
-`agent/permissions.rs`. Three modes: `Ask`, `Auto` (a reviewer model approves), `FullAccess`. `request_for(tool, input, files)` decides which calls need approval and under which `Kind`: `Command` (Bash), `Edit` (every file an edit call touches), `Subagent`, `Workflow`, `Web` (WebFetch, WebSearch with `includeContent`), `Mcp`, `Plugin`, and worktree moves. Everything else runs in every mode.
+`agent/permissions.rs`. Four modes: `Ask`, `AcceptEdits` (edits in the workspace run without prompting), `Auto` (edits in the workspace run, a reviewer model approves the rest), `FullAccess`. `request_for(tool, input, files)` decides which calls need approval and under which `Kind`: `Command` (Bash), `Edit` (every file an edit call touches), `Subagent`, `Workflow`, `Web` (WebFetch, WebSearch with `includeContent`), `Mcp`, `Plugin`, and worktree moves. Everything else runs in every mode.
 
 "Don't ask again" stores a `Grant` keyed by the request's key (a command prefix, a file, a workflow path) for the session. In `Auto` the reviewer sees the request capped at `REVIEW_DETAIL_CHARS`; a longer call is denied unreviewed, since a cut would hide its tail.
 

@@ -159,7 +159,7 @@ impl Agent {
             "Bash" if input["run_in_background"] == true => {
                 // A script's call ids are its own, not the API's, so its terminals report as text.
                 let call = (!self.in_script && self.client.async_tools(&self.model)).then_some(id);
-                self.terminals.lock().unwrap().start(input, &self.cwd, call, &self.follow_ups)
+                self.terminals.lock().unwrap().start_with_sandbox(input, &self.cwd, call, &self.follow_ups, Some((&self.sandbox, &self.home)))
             }
             "TaskOutput" => self.task_output(input),
             "TaskStop" => self.task_stop(input),
@@ -177,16 +177,39 @@ impl Agent {
             "CronList" => Ok(self.crons.lock().unwrap().list()),
             "PushNotification" => self.push_notification(input, emit),
             "WebSearch" | "WebFetch" | "GetSearchContent" => self.web.run(name, input),
+            "LSP" => self.lsp.query(input, &self.cwd, &self.abort),
             "AskUserQuestion" => self.ask_user(input, emit),
             "Video" => self.video(id, input, emit),
             "ImageGenerate" => self.generate_image(input),
             "Page" => self.page(id, input, emit),
-            _ => return self.plugins.tool(name, input, &self.plugin_context(), &self.abort).or_else(|| self.mcp.tool(name, input, &self.abort)).unwrap_or_else(|| self.run_file_tool(id, name, input)),
+            _ => {
+                return self
+                    .plugins
+                    .tool(name, input, &self.plugin_context(), &self.abort)
+                    .or_else(|| self.mcp.tool_with_progress(name, input, &self.abort, &mut |text| emit(Event::ToolProgress { id: id.into(), text })))
+                    .unwrap_or_else(|| self.run_file_tool(id, name, input));
+            }
         };
-        match result {
+        let (mut output, is_error) = match result {
             Ok(text) => (text, false),
             Err(text) => (text, true),
+        };
+        let hooks = self.hook_config();
+        if hooks.has_active("PostToolUse") {
+            let payload = json!({
+                "session_id": self.session.id,
+                "transcript_path": self.session.display_path(),
+                "tool_name": name,
+                "tool_input": input,
+                "tool_response": { "output": output, "is_error": is_error },
+            });
+            let outcome = hooks.run("PostToolUse", Some(name), &payload, &self.cwd);
+            if !outcome.additional_context.is_empty() {
+                output.push_str("\n\n");
+                output.push_str(&outcome.additional_context.join("\n"));
+            }
         }
+        (output, is_error)
     }
 
     /// Why the turn's state keeps a call from running: the user stopped the turn, or plan mode blocks the call.
@@ -208,8 +231,24 @@ impl Agent {
             {
                 return Some(reason);
             }
-            if let Some(reason) = guard::bash(command).or_else(|| conflicts::commit_blocked(command, &self.cwd)) {
+            if let Some(reason) = guard::bash(command, &self.cwd).or_else(|| conflicts::commit_blocked(command, &self.cwd)) {
                 return Some(reason);
+            }
+        }
+        let hooks = self.hook_config();
+        if hooks.has_active("PreToolUse") {
+            let payload = json!({
+                "session_id": self.session.id,
+                "transcript_path": self.session.display_path(),
+                "tool_name": name,
+                "tool_input": input,
+            });
+            let outcome = hooks.run("PreToolUse", Some(name), &payload, &self.cwd);
+            if let Some(reason) = outcome.blocked {
+                return Some(reason);
+            }
+            if outcome.allow {
+                return None;
             }
         }
         self.check_permission(Some(id), name, input, targets, emit)
@@ -218,6 +257,7 @@ impl Agent {
     fn run_file_tool(&mut self, id: &str, name: &str, input: &Value) -> (String, bool) {
         let (mut output, is_error) = match &self.editor_terminal {
             Some(terminal) if name == "Bash" => tools::bash_in_terminal(terminal.as_ref(), id, input, &self.cwd, &self.rtk, &self.abort),
+            None if name == "Bash" => tools::bash_foreground(input, &self.cwd, &self.rtk, &self.abort, &self.background_request, &self.terminals, &self.follow_ups, Some((&self.sandbox, &self.home))),
             _ => tools::run(name, input, &self.cwd, &mut self.anchors, &self.rtk, &self.abort),
         };
         if name == "Bash"
@@ -293,6 +333,9 @@ impl Agent {
             (self.memory_mode && matches!(tool, "Write" | "Edit" | "ReplaceLines" | "InsertLines") && memory::Directories::new(&self.home, &self.cwd).allows(files, self.context_source))
                 .then_some(Verdict::Allow)
         });
+        // When an OS sandbox is active, Ask mode stops prompting for shell commands that run inside it
+        // (explicit deny/ask rules in settings.json still take precedence).
+        let verdict = verdict.or_else(|| (tool == "Bash" && tools::sandbox::is_active(&self.sandbox)).then_some(Verdict::Allow));
         // A deny rule refuses the call without running the user's hooks.
         let hook_refusal = if matches!(verdict, Some(Verdict::Deny(_))) { None } else { self.before_tool_refusal(rule_tool, input, &subjects) };
         let decided = permissions::decide(permissions::Call {

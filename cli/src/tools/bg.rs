@@ -88,7 +88,19 @@ impl Terminals {
         self.list.iter().map(|t| t.describe()).collect::<Vec<_>>().join("\n")
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn start(&mut self, input: &Value, cwd: &Path, call: Option<&str>, follow_ups: &Arc<Mutex<Vec<FollowUp>>>) -> Result<String, String> {
+        self.start_with_sandbox(input, cwd, call, follow_ups, None)
+    }
+
+    pub fn start_with_sandbox(
+        &mut self,
+        input: &Value,
+        cwd: &Path,
+        call: Option<&str>,
+        follow_ups: &Arc<Mutex<Vec<FollowUp>>>,
+        sandbox: Option<(&super::sandbox::Config, &Path)>,
+    ) -> Result<String, String> {
         let command = input["command"].as_str().unwrap_or_default().trim();
         if command.is_empty() {
             return Err("command must not be empty.".into());
@@ -106,7 +118,12 @@ impl Terminals {
         let (command, use_sh) = (script.as_str(), !super::shell_snapshot::active());
         #[cfg(windows)]
         let use_sh = true;
-        let child = crate::process::Shell::active().command(command, use_sh)?.current_dir(cwd).stdout(stdout_file).stderr(stderr_file).spawn().map_err(|e| format!("Cannot start shell: {e}"))?;
+        let shell = crate::process::Shell::active();
+        let mut runner = match sandbox {
+            Some((cfg, home)) if cfg.enabled() => super::sandbox::wrap_shell(cfg, cwd, home, shell, command)?,
+            _ => shell.command(command, use_sh)?,
+        };
+        let child = runner.current_dir(cwd).stdout(stdout_file).stderr(stderr_file).spawn().map_err(|e| format!("Cannot start shell: {e}"))?;
         let pid = child.id();
         self.counter += 1;
         let id = format!("bt-{}", self.counter);
@@ -133,6 +150,58 @@ impl Terminals {
             title = terminal.title,
             pid = terminal.pid,
             cwd = terminal.cwd.display()
+        ))
+    }
+
+    /// Adopts an already-running foreground `Bash` child into background tracking (Ctrl+B), keeping its pipes alive.
+    #[allow(clippy::too_many_arguments)]
+    pub fn adopt_foreground(
+        &mut self,
+        command: &str,
+        cwd: &Path,
+        child: std::process::Child,
+        #[cfg(windows)] job: Option<crate::process::CommandJob>,
+        initial_output: &[u8],
+        chunks: std::sync::mpsc::Receiver<Vec<u8>>,
+        follow_ups: &Arc<Mutex<Vec<FollowUp>>>,
+    ) -> Result<String, String> {
+        use std::io::Write;
+        let title: String = command.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_TITLE_CHARS).collect();
+        let (mut stdout_file, stdout) = super::private_file("bg", "stdout")?;
+        let (_stderr_file, stderr) = super::private_file("bg", "stderr")?;
+        let _ = stdout_file.write_all(initial_output);
+        let _ = stdout_file.flush();
+        std::thread::spawn(move || {
+            for chunk in chunks {
+                if stdout_file.write_all(&chunk).is_err() {
+                    break;
+                }
+                let _ = stdout_file.flush();
+            }
+        });
+        let pid = child.id();
+        self.counter += 1;
+        let id = format!("bt-{}", self.counter);
+        let terminal = Arc::new(Terminal {
+            #[cfg(windows)]
+            job,
+            id,
+            title,
+            cwd: cwd.to_path_buf(),
+            pid,
+            call: None,
+            started: Instant::now(),
+            stdout,
+            stderr,
+            state: Mutex::default(),
+        });
+        self.list.push(terminal.clone());
+        let (watched, follow_ups) = (terminal.clone(), follow_ups.clone());
+        std::thread::spawn(move || watch(&watched, Some(child), &follow_ups));
+        Ok(format!(
+            "Moved foreground command to background as {id} \"{title}\" (pid {pid}). Use TaskOutput(task_id: \"{id}\") to read output or wait for exit, TaskStop to stop it.",
+            id = terminal.id,
+            title = terminal.title,
         ))
     }
 
