@@ -18,10 +18,19 @@ const AVAILABILITY_TTL: Duration = Duration::from_secs(2);
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DictationEvent {
     Started,
-    Level { level: f32 },
-    Partial { text: String },
-    Final { text: String },
-    Error { message: String },
+    Level {
+        level: f32,
+    },
+    Partial {
+        text: String,
+    },
+    Final {
+        text: String,
+    },
+    #[allow(dead_code)]
+    Error {
+        message: String,
+    },
     Stopped,
 }
 
