@@ -12,6 +12,23 @@
 
 `-c` and `-r` resume in every mode, and in the interactive one attach to the session when its server still runs; `--no-session` skips the journal; `--tools` narrows the tool list; `--account` pins an account; `--trust` trusts the project for the run.
 
+## Automation contracts and Claude Code migration
+
+Scripts migrating from Claude Code's `-p` / `--output-format json|stream-json` map onto `agent`'s non-interactive modes as follows:
+
+| Surface | Claude Code | `agent` CLI | Notes |
+|---|---|---|---|
+| Plain text | `-p` | `-p` (or piped stdin without `--json`/`--headless`) | Streams assistant text to `stdout`; tool calls (`· Name …`), notices, edit-hook reports and permission denials go to `stderr`. |
+| Final JSON | `-p --output-format json` | `--json` | Suppresses text streaming; emits one JSON line on `stdout`: `Agent::summary` (`session_id`, `model`, `turns`, `tool_calls`, `usage`, `final_output`) on success, or `{"error": "..."}` on failure/cancellation. |
+| Incremental JSONL | `-p --output-format stream-json` | `--headless` | Emits one JSON object per line on `stdout`: `session` (`path`), `tool` (`name`), `progress` (`id`, `text`), `message` (`to`, `text`), `usage`, and terminal `done` (`answer`) or `error` (`message`). |
+| Editor / host RPC | SDK / IDE bridge | `agent acp` | Bidirectional JSON-RPC 2.0 over stdin/stdout; host approves tools via ACP permission requests. |
+| Exit status | `0` ok, non-zero error | `0` ok, `1` runtime/model/cancelled error, `2` CLI flag/usage error | Once the session starts, `--json` and `--headless` emit a parseable terminal JSON error line on `stdout` before exit `1`; pre-loop startup/auth errors write to `stderr` and exit `1`. |
+| Stdin | Prompt text / stream-json | `-p` / `--json`: prompt text when no positional prompt is given. `--headless --parent`: JSON string lines (first line = task, subsequent lines = steering messages). | Empty prompt in `--headless` emits `{"type":"error","message":"Headless mode needs a message."}` and exits `1`. |
+| Host approvals | Approval callbacks / `--permission-mode` | `-p` / `--json`: permission prompts are auto-denied (`stderr` notice; use `--auto` or `--full-access`). `--headless`: permission prompts return `NO_ONE_TO_ASK` redirect so the turn can continue without hanging. `agent acp`: forwarded to the host. | Deny/ask rules in `settings.json` still apply in every mode. |
+| Budget limits | `--max-budget-usd` / `--max-turns` | Per-goal `token_budget` (`Goal(action: "create", token_budget: N)`), `PRINT_BACKGROUND_CEILING` (600 s idle wait for background subagents in `-p`/`--json`), and account quota limits (`accounts.switch_at_percent`). | No `--max-budget-usd` or `--max-turns` CLI flag yet. |
+
+**Unsupported Claude Code SDK features (adapter decision):** Schema-constrained structured output (`--json-schema`), `--output-format stream-json` token-by-token text deltas, and external HTTP/stdio approval callbacks in `-p`/`--json` are not implemented. Scripts needing interactive host approvals should use `agent acp` rather than adding a bespoke `-p` callback protocol; a thin wrapper script can translate `--headless` JSONL events if a caller expects Claude Code's `stream-json` envelope.
+
 ## Session servers
 
 An interactive `agent` starts `agent serve` with the same flags (`serve.rs`) and attaches to it. The server runs the session and the whole TUI, and listens on `~/.agents/serve/<pid>.sock`, mode `0600` in a private directory (on Windows, the profile directory's ACL). Each terminal sends a hello with its size and terminal variables, then one JSON line per key, mouse, paste, resize or focus event; the server answers with `{"server": pid}`, then `{"output": ...}` frames, a `{"ping": true}` after 5 s without one and, at the end, `{"exit": ...}` with the text the terminal prints after leaving the screen (`tui/wire.rs`, `tui/server.rs`, `tui/client.rs`). What happens on the user's computer, the terminal does, since in a remote session that is not the server's: the server asks it to `{"copy": text}`, `{"open": url}` or `{"paste_image": true}` (Ctrl+V), and a pasted path of an image file, or one the terminal types as keys (VS Code's drop), arrives as a paste with the file's bytes, read where it was dropped. The server rebuilds each image block from the bytes before it reaches the model. Every attached terminal gets the same frame, sized to the smallest of them, and shares one editor; a permission prompt answered in one closes in all.
