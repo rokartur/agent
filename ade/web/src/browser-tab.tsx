@@ -73,6 +73,8 @@ export function BrowserTab({
   const [phrase, setPhrase] = useState("");
   const [design, setDesign] = useState(false);
   const [notice, setNotice] = useState("");
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
   const addressField = useRef<HTMLInputElement>(null);
   const lastNavigation = useRef("");
   const [zoom, setZoom] = useState(1);
@@ -187,7 +189,7 @@ export function BrowserTab({
         setDesign(false);
         const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
         const file = new File([bytes], filename, { type: "text/markdown" });
-        if (session && attachToComposer(session, [file])) {
+        if (sessionRef.current && attachToComposer(sessionRef.current, [file])) {
           setNotice(`Attached ${selector}`);
         } else {
           setNotice(`Picked ${selector}`);
@@ -199,7 +201,7 @@ export function BrowserTab({
       void pickListener.then((stop) => stop());
       enqueue(() => action("close"));
     };
-  }, [id, session]);
+  }, [id]);
   const find = (text: string, forward: boolean, next: boolean) =>
     enqueue(() => action({ find: { text, forward, next } }));
   const closeFind = () => {

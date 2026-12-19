@@ -135,7 +135,7 @@ test("local HTML loads its stylesheet and image in the native browser", async ({
       (await devtools.send("Target.getTargets")).targetInfos.find((t) => t.url.startsWith("http://adefile.localhost/"))
         ?.title;
     await expect.poll(title).toBe("yes 17");
-    const file = pathToFileURL(page).href;
+    const file = pathToFileURL(page).href.replace(/%7E/gi, "~");
     await expect(address).toHaveValue(file);
     await pane.getByRole("button", { name: "Browser home" }).click();
     await pane.getByRole("button", { name: file, exact: true }).click();
