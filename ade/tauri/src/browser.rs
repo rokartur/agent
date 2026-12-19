@@ -48,7 +48,7 @@ impl DesignPick {
 
 fn design_script(nonce: &str) -> String {
     format!(
-        r#"(() => {{
+        r##"(() => {{
   const NONCE = {nonce_json};
   const PROPERTIES = [
     "display", "position", "top", "right", "bottom", "left", "width", "height", "margin", "padding", "border",
@@ -117,7 +117,7 @@ fn design_script(nonce: &str) -> String {
   }};
   window.__adeDesign = {{ start, stop }};
   start();
-}})();"#,
+}})();"##,
         nonce_json = serde_json::to_string(nonce).unwrap()
     )
 }
