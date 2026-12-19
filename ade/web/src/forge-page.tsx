@@ -63,11 +63,14 @@ type GhItem = {
 export function ForgePage({ session, kind: first, close }: { session: string; kind: ForgeKind; close: () => void }) {
   const [kind, setKind] = useState(first);
   const [filter, setFilter] = useState("");
+  const [groupFilter, setGroupFilter] = useState("");
   const [shown, setShown] = useState<number>();
   const list = useQuery({ queryKey: ["forge", session, kind], queryFn: () => forgeList(session, kind) });
   const wanted = (row: ForgeRow) =>
     `#${row.number} ${row.title} ${row.author}`.toLowerCase().includes(filter.trim().toLowerCase());
-  const rows = (list.data ?? []).filter(wanted);
+  const rows = (list.data ?? []).filter(
+    (row) => wanted(row) && (kind === "issues" || !groupFilter || row.group === groupFilter),
+  );
   const pick = (next: ForgeKind) => {
     setKind(next);
     setShown(undefined);
@@ -79,6 +82,18 @@ export function ForgePage({ session, kind: first, close }: { session: string; ki
           <KindTab label="Pull requests" selected={kind === "pull_requests"} onSelect={() => pick("pull_requests")} />
           <KindTab label="Issues" selected={kind === "issues"} onSelect={() => pick("issues")} />
         </div>
+        {kind === "pull_requests" && (
+          <select
+            aria-label="Review status"
+            value={groupFilter}
+            onChange={(event) => setGroupFilter(event.target.value)}
+          >
+            <option value="">All review statuses</option>
+            {GROUPS.map((group) => (
+              <option key={group}>{group}</option>
+            ))}
+          </select>
+        )}
         <Input
           label="Filter"
           placeholder="Filter by title, author or number"

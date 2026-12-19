@@ -1,8 +1,10 @@
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { expect, newHome, readIndex, seedIndex, test } from "./app";
 
-test.skip(process.platform === "win32", "the fake gh is a sh script");
+const ghName = process.platform === "win32" ? "gh.exe" : "gh";
+let compiledGh: string | undefined;
 
 const PR = {
   number: 7,
@@ -41,16 +43,17 @@ function ghHome(answers: [string, unknown][]) {
   const home = newHome();
   const bin = join(home, "bin");
   mkdirSync(bin);
-  let script = "#!/bin/sh\n";
-  answers.forEach(([args, reply], at) => {
-    const file = join(bin, `answer-${at}`);
-    writeFileSync(file, typeof reply === "string" ? reply : JSON.stringify(reply));
-    script += `case "$*" in '${args}'*) cat '${file}'; exit 0;; esac\n`;
+  if (!compiledGh) {
+    compiledGh = join(newHome(), ghName);
+    execFileSync("rustc", ["e2e/fixtures/gh.rs", "-o", compiledGh]);
+  }
+  copyFileSync(compiledGh, join(bin, ghName));
+  writeFileSync(join(bin, "commands"), answers.map(([prefix]) => prefix).join("\n"));
+  answers.forEach(([, reply], index) => {
+    writeFileSync(join(bin, `answer-${index}`), typeof reply === "string" ? reply : JSON.stringify(reply));
   });
-  writeFileSync(join(bin, "gh"), `${script}echo "no answer for $*" >&2; exit 1\n`);
-  chmodSync(join(bin, "gh"), 0o755);
   seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: [process.env.ADE_APP!, "--fake-agent"] }]);
-  return { home, env: { PATH: `${bin}:${process.env.PATH}` } };
+  return { home, env: { PATH: `${bin}${delimiter}${process.env.PATH}` } };
 }
 
 const PR_ANSWERS: [string, unknown][] = [
@@ -71,6 +74,10 @@ test("with a fake gh the pull request page lists the checks and the merge menu n
   await app.page.keyboard.press("Enter");
   const page = app.page.getByRole("region", { name: "Pull requests and issues" });
   await expect(page.getByText("Waiting for review (1)")).toBeVisible();
+  const status = page.getByRole("combobox", { name: "Review status" });
+  await status.selectOption("Approved");
+  await expect(page.getByRole("button", { name: /#7 Add API/ })).toHaveCount(0);
+  await status.selectOption("Waiting for review");
   await page.getByRole("button", { name: /#7 Add API/ }).click();
   await expect(page.getByRole("status").filter({ hasText: "required" })).toHaveText("1 required check failed.");
   await page.getByRole("button", { name: "Checks: 1 passed, 1 failed, 0 running" }).click();
@@ -81,6 +88,42 @@ test("with a fake gh the pull request page lists the checks and the merge menu n
   await expect(app.page.getByRole("menuitem", { name: "Squash and merge" })).toBeDisabled();
   await expect(app.page.getByRole("menuitem", { name: "Merge when ready (auto-merge)" })).toBeEnabled();
   await app.quit();
+});
+
+test("the selected pull request keeps its own path through a branching stack", async ({ launch }) => {
+  const parent = { ...PR, number: 3, title: "Foundation", headRefName: "foundation" };
+  const sibling = { ...PR, number: 4, title: "Sibling", headRefName: "sibling", baseRefName: "foundation" };
+  const selected = { ...PR, baseRefName: "foundation" };
+  const child = { ...PR, number: 8, title: "Client", headRefName: "client", baseRefName: "api" };
+  const { home, env } = ghHome([
+    ["pr list", [parent, sibling, selected, child]],
+    ["pr view 7", selected],
+    ["pr view 8", child],
+    ["pr diff", DIFF],
+    ["api graphql", THREADS],
+  ]);
+  const app = await launch(home, env);
+  try {
+    await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+    await app.page.keyboard.press("ControlOrMeta+k");
+    await app.page.keyboard.type("Show pull requests");
+    await app.page.keyboard.press("Enter");
+    const page = app.page.getByRole("region", { name: "Pull requests and issues" });
+    const row = page.getByRole("button", { name: /#7 Add API/ });
+    await expect(row).toContainText("2/3");
+    await row.click();
+    await page.getByRole("button", { name: "2/3", exact: true }).click();
+    const stack = app.page.getByRole("list", { name: "Stack" });
+    await expect(stack.getByRole("button")).toHaveText([
+      "#3 Foundation onto main",
+      "#7 Add API onto foundation",
+      "#8 Client onto api",
+    ]);
+    await stack.getByRole("button", { name: /#8 Client/ }).click();
+    await expect(page.getByRole("button", { name: "3/3", exact: true })).toBeVisible();
+  } finally {
+    await app.quit();
+  }
 });
 
 test("a fake side turn with three stops steps the diff to each file and line", async ({ launch }) => {
