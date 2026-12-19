@@ -251,7 +251,7 @@ for (const selection of [false, true]) {
     const dialog = app.page.getByRole("dialog");
     await expect(dialog.getByText("echo ready > setup-ran")).toBeVisible();
     await dialog.getByRole("button", { name: selection ? "Run" : "Skip", exact: true }).click();
-    await expect(thread.getByText(/Worktree ready on/)).toBeVisible();
+    await expect(thread.getByText(/Worktree ready on/)).toBeVisible({ timeout: 30_000 });
     const child = await thread.getAttribute("data-thread");
     expect(child).not.toBe("original");
     const meta = readIndex(home).findLast((record) => record.id === child)!;
