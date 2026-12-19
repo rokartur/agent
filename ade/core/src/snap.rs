@@ -91,7 +91,17 @@ fn text(window: &Window) -> Option<Vec<String>> {
     // SAFETY: any pid makes an element; a gone process answers every attribute with an error.
     let app = unsafe { AXUIElement::new_application(window.pid) };
     let windows = children(&app, "AXWindows");
-    let shown = windows.iter().find(|element| string(element, "AXTitle").is_some_and(|title| title == window.title)).or(windows.first());
+    // Without Screen Recording, CoreGraphics may omit every window title. Never attach text from a different window.
+    let shown = if window.title.is_empty() {
+        match windows.as_slice() {
+            [only] => Some(only),
+            _ => None,
+        }
+    } else {
+        let mut matches = windows.iter().filter(|element| string(element, "AXTitle").is_some_and(|title| title == window.title));
+        let first = matches.next();
+        first.filter(|_| matches.next().is_none())
+    };
     let mut lines = Vec::new();
     let (mut nodes, mut size) = (0, 0);
     let mut stack: Vec<_> = shown.into_iter().cloned().collect();
