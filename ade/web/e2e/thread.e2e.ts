@@ -49,6 +49,25 @@ test("read aloud can stop a long reply and finishes a short reply", async ({ lau
         });
       }
       if (!speech.getVoices().length) return false;
+      const speaks = await new Promise<boolean>((resolve) => {
+        const probe = new SpeechSynthesisUtterance("a");
+        probe.volume = 0;
+        probe.rate = 10;
+        const timer = setTimeout(() => {
+          speech.cancel();
+          resolve(false);
+        }, 3000);
+        probe.onend = () => {
+          clearTimeout(timer);
+          resolve(true);
+        };
+        probe.onerror = () => {
+          clearTimeout(timer);
+          resolve(false);
+        };
+        speech.speak(probe);
+      });
+      if (!speaks) return false;
       const speak = speech.speak.bind(speech);
       speech.speak = (utterance) => {
         utterance.volume = 0;
