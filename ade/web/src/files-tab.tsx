@@ -3,42 +3,64 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { FileEditor } from "./file-editor";
 import { IconButton } from "./icon";
-import { sessionListing, type SessionInfo } from "./ipc";
-import { onRecords } from "./live";
+import { readImageFile, sessionListing, watchFiles, type SessionInfo } from "./ipc";
 
 /** The files tab: the session folder's files as a tree with their git status; a picked file opens in the editor. */
 /** A file quick open asks this tab to show; a new request object opens it again. */
-export type OpenFile = { path: string };
+export type OpenFile = { path: string; line?: number };
 
-export function FilesTab({ session, request }: { session: SessionInfo; request?: OpenFile }) {
-  const listing = useQuery({ queryKey: ["listing", session.id], queryFn: () => sessionListing(session.id) });
+export function FilesTab({
+  session,
+  request,
+  visible,
+}: {
+  session: SessionInfo;
+  request?: OpenFile;
+  visible: boolean;
+}) {
+  const listing = useQuery({
+    queryKey: ["listing", session.id],
+    queryFn: () => sessionListing(session.id),
+    enabled: visible,
+    retry: false,
+  });
   const client = useQueryClient();
-  const [open, setOpen] = useState<string | null>(request?.path ?? null);
+  const [open, setOpen] = useState<OpenFile | null>(request ?? null);
   const [taken, setTaken] = useState(request);
   if (request !== taken) {
     setTaken(request);
-    if (request) setOpen(request.path);
+    if (request) setOpen(request);
   }
-  // shortcut: the listing reads again when a turn ends or the window gets focus, not on each write (mechanic 14's
-  // watcher); a shell's writes show on the next focus.
-  useEffect(
-    () =>
-      onRecords(session.id, (batch) => {
-        if (batch.some(({ event }) => event.type === "turn_end"))
-          void client.invalidateQueries({ queryKey: ["listing", session.id] });
-      }),
-    [session.id, client],
-  );
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (!visible || listing.isError) return;
+    // A hidden editor can miss changes while its root has no listeners.
+    setRevision((n) => n + 1);
+    return watchFiles(session.id, () => {
+      setRevision((n) => n + 1);
+      void client.invalidateQueries({ queryKey: ["listing", session.id] });
+    });
+  }, [session.id, client, visible, listing.isError]);
   const nodes = useMemo(() => fileTree(listing.data?.paths ?? []), [listing.data?.paths]);
-  if (listing.isError) return <p className="p-4 text-sm text-danger">{String(listing.error)}</p>;
+  if (!open && listing.isError) return <p className="p-4 text-sm text-danger">{String(listing.error)}</p>;
   if (open)
     return (
       <div className="flex h-full flex-col">
         <div className="flex flex-none items-center gap-1 border-b border-border-subtle px-1 py-0.5">
           <IconButton label="Back to the files" icon="chevron-left" onClick={() => setOpen(null)} />
-          <span className="truncate font-mono text-xs">{open}</span>
+          <span className="truncate font-mono text-xs">{open.path}</span>
         </div>
-        <FileEditor key={open} session={session.id} path={open} />
+        {/\.(?:png|jpe?g|gif|webp|bmp|ico|svg)$/i.test(open.path) ? (
+          <ImagePreview session={session.id} path={open.path} revision={revision} />
+        ) : (
+          <FileEditor
+            key={open.path}
+            session={session.id}
+            file={open}
+            revision={revision}
+            onClose={() => setOpen(null)}
+          />
+        )}
       </div>
     );
   const changes = listing.data?.changes ?? {};
@@ -48,7 +70,7 @@ export function FilesTab({ session, request }: { session: SessionInfo; request?:
         nodes={nodes}
         aria-label="Files"
         onSelect={(node) => {
-          if (!node.children) setOpen(node.id);
+          if (!node.children) setOpen({ path: node.id });
         }}
         renderItem={(row) => (
           <TreeViewItem {...row}>
@@ -62,6 +84,20 @@ export function FilesTab({ session, request }: { session: SessionInfo; request?:
       {listing.data && nodes.length === 0 && <p className="p-3 text-sm text-secondary">No files.</p>}
     </div>
   );
+}
+
+function ImagePreview({ session, path, revision }: { session: string; path: string; revision: number }) {
+  const { data, error, refetch } = useQuery({
+    queryKey: ["file-image", session, path],
+    queryFn: () => readImageFile(session, path),
+    retry: false,
+    gcTime: 0,
+  });
+  useEffect(() => {
+    if (revision) void refetch();
+  }, [revision, refetch]);
+  if (error) return <p role="alert">{String(error)}</p>;
+  return data && <img className="min-h-0 flex-1 object-contain p-2" src={data} alt={path} />;
 }
 
 type Folder = { folders: Map<string, Folder>; files: string[] };

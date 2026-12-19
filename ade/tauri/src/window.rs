@@ -132,6 +132,7 @@ pub fn pop_out(app: AppHandle, tab: Tab, title: String) -> Result<(), String> {
             && !EXITING.load(Ordering::Relaxed)
         {
             let _ = main.emit_to("main", "popped_in", &tab);
+            main.state::<crate::files::Watches>().forget(&label, None);
         }
     });
     Ok(())

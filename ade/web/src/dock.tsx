@@ -29,7 +29,7 @@ type Props = {
   /** The session a tab works in: the chat's for the chat and its panes, its own for a lane. */
   place: (tab: Tab) => SessionInfo | undefined;
   popOut: (tab: Tab) => void;
-  content: (tab: Tab) => ReactNode;
+  content: (tab: Tab, visible: boolean) => ReactNode;
 };
 
 type Drop = { group: string; zone: Zone; index?: number; rect: DOMRect };
@@ -93,7 +93,7 @@ export function DockView({ workspace, change, place, popOut, content }: Props) {
             }
           }
         >
-          {content(tab)}
+          {content(tab, shown && !!slots[group])}
         </div>
       ))}
       {drop && (

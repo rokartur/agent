@@ -244,7 +244,9 @@ export function WorkspacePage() {
             setWorkspace(removeTab(workspace, tabKey(tab)));
             void popOut(tab, tab.kind === "lane" ? (place(tab)?.title ?? "Lane") : title(tab));
           }}
-          content={(tab) => <TabContent tab={tab} session={place(tab)} openSession={setCurrent} openFile={openFile} />}
+          content={(tab, visible) => (
+            <TabContent visible={visible} tab={tab} session={place(tab)} openSession={setCurrent} openFile={openFile} />
+          )}
         />
       </div>
       {page && (
