@@ -271,6 +271,56 @@ fn rare_tools_load_through_tool_search_and_the_breakpoint_moves_to_a_loaded_tool
 }
 
 #[test]
+fn anthropic_native_web_tools_replace_local_tools_and_stay_loaded() {
+    let tools = json!([{"name": "Read"}, {"name": "Agent"}, {"name": "WebSearch"}, {"name": "WebFetch"}]);
+    let mut latest = request("m", 1000, "high", "5m", "sys", "", &tools, &[]);
+    request::use_anthropic_web_tools(&mut latest, request::AnthropicWebTools::Latest);
+    defer_rare_tools(&mut latest);
+    let search = latest["tools"].as_array().unwrap().iter().find(|t| t["name"] == "web_search").expect("native web_search");
+    let fetch = latest["tools"].as_array().unwrap().iter().find(|t| t["name"] == "web_fetch").expect("native web_fetch");
+    assert_eq!((&search["type"], &fetch["type"]), (&json!("web_search_20260209"), &json!("web_fetch_20260309")));
+    assert!(search.get("defer_loading").is_none() && fetch.get("defer_loading").is_none());
+    assert_eq!(fetch["cache_control"]["type"], "ephemeral");
+
+    let mut basic = request("m", 1000, "high", "5m", "sys", "", &tools, &[]);
+    request::use_anthropic_web_tools(&mut basic, request::AnthropicWebTools::Basic);
+    let search = basic["tools"].as_array().unwrap().iter().find(|t| t["name"] == "web_search").expect("basic web_search");
+    let fetch = basic["tools"].as_array().unwrap().iter().find(|t| t["name"] == "web_fetch").expect("basic web_fetch");
+    assert_eq!((&search["type"], &fetch["type"]), (&json!("web_search_20250305"), &json!("web_fetch_20250910")));
+}
+
+#[test]
+fn stream_parses_anthropic_web_search_blocks_and_citations() {
+    let events = [
+        r#"{"type":"message_start","message":{"id":"msg_ws","usage":{"input_tokens":10,"output_tokens":0}}}"#,
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{}}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":\"rust 1.90\"}"}}"#,
+        r#"{"type":"content_block_stop","index":0}"#,
+        r#"{"type":"content_block_start","index":1,"content_block":{"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[]}}"#,
+        r#"{"type":"content_block_stop","index":1}"#,
+        r#"{"type":"content_block_start","index":2,"content_block":{"type":"text","text":""}}"#,
+        r#"{"type":"content_block_delta","index":2,"delta":{"type":"text_delta","text":"Released."}}"#,
+        r#"{"type":"content_block_delta","index":2,"delta":{"type":"citations_delta","citation":{"type":"web_search_result_location","url":"https://rust-lang.org"}}}"#,
+        r#"{"type":"content_block_stop","index":2}"#,
+        r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}"#,
+        r#"{"type":"message_stop"}"#,
+    ];
+    let body: String = events.iter().map(|e| format!("data: {e}\n\n")).collect();
+    let mut notices = Vec::new();
+    let reply = parse_stream(&mut body.as_bytes(), &AtomicBool::new(false), &mut |delta| {
+        if let Delta::Notice(text) = delta {
+            notices.push(text.to_string());
+        }
+    })
+    .ok()
+    .unwrap();
+    assert_eq!(notices, ["web_search: rust 1.90"]);
+    assert_eq!(reply.message["content"][0]["input"], json!({"query": "rust 1.90"}));
+    assert_eq!(reply.message["content"][1]["type"], "web_search_tool_result");
+    assert_eq!(reply.message["content"][2]["citations"][0]["url"], "https://rust-lang.org");
+}
+
+#[test]
 fn request_marks_cache_breakpoints() {
     let tools = json!([{"name": "a"}, {"name": "b"}]);
     let messages = [json!({"role": "user", "content": [{"type": "text", "text": "1"}, {"type": "text", "text": "2"}]})];
@@ -544,9 +594,10 @@ fn a_usagefleet_pool_gets_plain_messages_at_its_own_server_and_reports_stacked_w
                 head.push_str(&header.to_lowercase());
                 header.clear();
             }
+            let started = Instant::now();
             let mut body = vec![0; length];
             std::io::Read::read_exact(&mut reader, &mut body).unwrap();
-            let _ = seen.send((head, String::from_utf8(body).unwrap()));
+            let _ = seen.send((head, String::from_utf8(body).unwrap(), started.elapsed()));
             let headers = "anthropic-ratelimit-unified-7d-utilization: 0.4\r\nx-usagefleet-pool-accounts: 2\r\n";
             write!(stream, "HTTP/1.1 200 X\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n{PONG}", PONG.len()).unwrap();
         }
@@ -559,12 +610,15 @@ fn a_usagefleet_pool_gets_plain_messages_at_its_own_server_and_reports_stacked_w
     client.reload(vec![Account { provider: accounts::POOL.into(), name: "fleet".into(), secret: Secret::Pool { url, token: "uf_1".into() } }]);
     *client.catalog.write().unwrap() = vec![Model { provider: accounts::POOL.into(), id: "usagefleet/claude/claude".into(), ..Model::default() }].into();
 
-    let mut request = turn(&[user("ls")]);
+    let history = "x".repeat(300 * 1024);
+    let mut request = turn(&[user(&history)]);
     request["model"] = json!("usagefleet/claude/claude");
     client.send_in_thread(&request, &mut MessageThread::default(), &AtomicBool::new(false), true, &mut |_| {}).unwrap();
     std::fs::remove_dir_all(&home).ok();
 
-    let (head, body) = requests.recv().unwrap();
+    let (head, body, elapsed) = requests.recv().unwrap();
+    assert!(body.contains(&history));
+    assert!(elapsed >= Duration::from_millis(850), "large upload arrived in {elapsed:?}");
     assert!(head.starts_with("post /api/v1/pool/v1/messages "), "{head}");
     assert!(head.contains("x-api-key: uf_1\r\n") && head.contains(&format!("x-session-id: {}\r\n", client.cache_key)) && !head.contains("content-encoding"), "{head}");
     let body: Value = serde_json::from_str(&body).unwrap();

@@ -1,5 +1,5 @@
 // settings::to_json's json! literal outgrows the default limit of 128.
-#![recursion_limit = "256"]
+#![recursion_limit = "512"]
 
 mod acp;
 mod agent;
@@ -74,7 +74,7 @@ Flags:
   --model <id>                Model id, e.g. claude-opus-5-5
   --thinking, --effort <level> off, minimal, low, medium, high, xhigh, max
   -p, --print                 Run the message, print the answer and exit
-  --json                      Like --print, then print one JSON summary
+  --json                      Non-interactive: suppress streamed text and print one JSON summary
   --headless                  Run the message, print JSONL events (tool, session, usage, done, error)
   -c, --continue              Continue the latest session in this directory
   -r, --resume [id]           Open a session by id or id prefix, or pick one from the list
@@ -599,11 +599,13 @@ fn local_session(home: &std::path::Path, options: &Options, args: &[String], cwd
         Some(Resume::Latest) => Some(Session::latest(&home.join(".agents/sessions"), cwd)?),
         Some(Resume::Pick) | None => None,
     };
-    if let Some(running) = resumed.map(|id| serve::find(home, &id)).transpose()?.flatten() {
+    if let Some(running) = resumed.map(|id| serve::find(home, &id)).transpose()?.flatten()
+        && let Some(stream) = serve::try_connect(home, running.pid)?
+    {
         if options.prompt.is_some() || piped {
             return Err(format!("Session {} is running in another terminal; attach to it with `agent attach {}` and send the message there.", running.session, running.session));
         }
-        return serve::connect(home, running.pid);
+        return Ok(stream);
     }
     if piped && std::io::stderr().is_terminal() {
         // An inherited pipe that never closes (IDE task, ssh) would otherwise hang here silently.
@@ -756,7 +758,7 @@ fn run(options: Options) -> Result<(), String> {
         if options.parent.is_some() {
             let web = |name: &str| options.web && matches!(name, "WebSearch" | "WebFetch" | "GetSearchContent");
             let root_only = |name: &str| tools::facts(name).is_some_and(|facts| facts.root_only);
-            let keep = |name: &str| if options.explore { matches!(name, "Read" | "Grep") } else { !root_only(name) || web(name) };
+            let keep = |name: &str| if options.explore { matches!(name, "Read" | "Grep" | "Glob" | "LSP") } else { !root_only(name) || web(name) };
             if let Some(tools) = agent.tools.as_array_mut() {
                 tools.retain(|tool| keep(tool["name"].as_str().unwrap_or_default()));
                 // Only the root starts background work: a terminal, or a script, which runs in a child of its own.
@@ -918,6 +920,7 @@ fn headless_mode(agent: &mut Agent, prompt: &str, script: bool) -> Result<(), St
     }
     let mut on_event = |event| match event {
         Event::ToolStart { name, .. } => line(serde_json::json!({"type": "tool", "name": name})),
+        Event::ToolProgress { id, text } => line(serde_json::json!({"type": "progress", "id": id, "text": text})),
         Event::Outbox { to, text } => line(serde_json::json!({"type": "message", "to": to, "text": text})),
         Event::Permission { reply, .. } => _ = reply.send(Decision::Redirect(agent::permissions::NO_ONE_TO_ASK.into())),
         _ => {}

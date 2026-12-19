@@ -236,6 +236,8 @@ pub struct SessionInfo {
     pub name: Option<String>,
     /// First line of the first prompt.
     pub title: String,
+    pub model: String,
+    pub branch: String,
     pub turns: usize,
     pub modified: std::time::SystemTime,
     /// The session whose subagent this is.
@@ -250,6 +252,8 @@ impl SessionInfo {
             cwd: summary["cwd"].as_str()?.to_string(),
             name: summary["name"].as_str().map(String::from),
             title: summary["title"].as_str()?.to_string(),
+            model: summary["model"].as_str().unwrap_or_default().to_string(),
+            branch: summary["branch"].as_str().unwrap_or_default().to_string(),
             turns: summary["turns"].as_u64()? as usize,
             modified,
             parent: summary["parent"].as_str().map(String::from),
@@ -278,7 +282,8 @@ impl Session {
         if save {
             std::fs::create_dir_all(dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
         }
-        session.append(&json!({"type": "session", "id": session.id, "cwd": cwd, "model": model, "timestamp": now_ms()}))?;
+        let branch = current_git_branch(cwd);
+        session.append(&json!({"type": "session", "id": session.id, "cwd": cwd, "model": model, "branch": branch, "timestamp": now_ms()}))?;
         if let Some(path) = &session.path {
             let file = lock_file(path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
             file.try_lock().map_err(|e| format!("Cannot lock {}: {e}", path.display()))?;
@@ -469,6 +474,52 @@ impl Session {
         Session { id: String::new(), path: Some(path), forked_from: None, lock: None }.rename(name)
     }
 
+    /// Deletes a saved session if no process holds its lock; refuses open sessions cleanly.
+    pub fn delete(dir: &Path, id: &str) -> Result<(), String> {
+        let id = resolve_id(dir, id)?;
+        let path = dir.join(format!("{id}.jsonl"));
+        let file = lock_file(&path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
+        match file.try_lock() {
+            Ok(()) => {
+                std::fs::remove_file(&path).map_err(|e| format!("Cannot delete {}: {e}", path.display()))?;
+                let _ = std::fs::remove_dir_all(path.with_extension(""));
+                #[cfg(windows)]
+                let _ = std::fs::remove_file(path.with_extension("lock"));
+                drop(file);
+                Ok(())
+            }
+            Err(TryLockError::WouldBlock) => Err(format!("Session {id} is open in another process and cannot be deleted.")),
+            Err(TryLockError::Error(e)) => Err(format!("Cannot lock {}: {e}", path.display())),
+        }
+    }
+
+    /// Reads the last `limit` user/assistant text snippets from a saved session for `/resume` preview.
+    pub fn preview(dir: &Path, id: &str, limit: usize) -> Vec<(String, String)> {
+        let path = dir.join(format!("{id}.jsonl"));
+        let Ok(text) = std::fs::read_to_string(&path) else { return Vec::new() };
+        let mut messages = Vec::new();
+        for line in text.lines() {
+            if !line.contains(r#""type":"message""#) {
+                continue;
+            }
+            let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
+            let Some(role) = entry["message"]["role"].as_str() else { continue };
+            let snippet = entry["message"]["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|block| block["type"] == "text")
+                .and_then(|block| block["text"].as_str())
+                .and_then(|t| t.lines().find(|l| !l.trim().is_empty()))
+                .map(|l| l.trim().chars().take(120).collect::<String>());
+            if let Some(snippet) = snippet {
+                messages.push((role.to_string(), snippet));
+            }
+        }
+        let start = messages.len().saturating_sub(limit);
+        messages.split_off(start)
+    }
+
     pub fn append(&self, entry: &Value) -> Result<(), String> {
         let Some(path) = &self.path else { return Ok(()) };
         let mut file = crate::process::private_file().create(true).read(true).append(true).open(path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
@@ -514,17 +565,44 @@ fn write_new_private(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// Bump when `summarize` changes what it keeps, so `Session::list` reads every file again instead of trusting an older index.
-const SESSION_INDEX_VERSION: u64 = 4;
+const SESSION_INDEX_VERSION: u64 = 5;
+
+/// Reads the current git branch from `.git/HEAD` without spawning a subprocess; empty outside git or detached.
+fn current_git_branch(cwd: &Path) -> String {
+    let mut dir = Some(cwd);
+    while let Some(here) = dir {
+        let dot_git = here.join(".git");
+        let head_path = if dot_git.is_dir() {
+            Some(dot_git.join("HEAD"))
+        } else if dot_git.is_file() {
+            std::fs::read_to_string(&dot_git).ok().and_then(|text| text.trim().strip_prefix("gitdir:").map(|p| p.trim().to_string())).map(|gitdir| {
+                let p = PathBuf::from(gitdir);
+                if p.is_absolute() { p.join("HEAD") } else { here.join(p).join("HEAD") }
+            })
+        } else {
+            None
+        };
+        if let Some(head_path) = head_path {
+            return std::fs::read_to_string(head_path).ok().and_then(|head| head.trim().strip_prefix("ref: refs/heads/").map(String::from)).unwrap_or_default();
+        }
+        dir = here.parent();
+    }
+    String::new()
+}
 
 /// What /resume shows of one session file; null for one without a prompt yet.
 fn summarize(text: &str) -> Value {
-    let (mut cwd, mut name, mut title, mut turns) = (String::new(), None, String::new(), 0);
+    let (mut cwd, mut name, mut title, mut model, mut branch, mut turns) = (String::new(), None, String::new(), String::new(), String::new(), 0);
     let mut parent = None;
     // Tool results and replies are about 95% of the bytes and never count here: skipped before parsing, the first list of 1.3 GB took 13 s.
     let kept = text.lines().filter(|line| !line.contains(r#""type":"tool_result""#) && !line.contains(r#""role":"assistant""#));
     for entry in kept.filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
         match entry["type"].as_str() {
-            Some("session") => cwd = entry["cwd"].as_str().unwrap_or_default().to_string(),
+            Some("session") => {
+                cwd = entry["cwd"].as_str().unwrap_or_default().to_string();
+                model = entry["model"].as_str().unwrap_or_default().to_string();
+                branch = entry["branch"].as_str().unwrap_or_default().to_string();
+            }
             Some("session_info") => name = entry["name"].as_str().map(String::from),
             // `Session::list` leaves subagent sessions out of /resume and --continue; /tasks opens them.
             Some("parent") => parent = Some(entry["session"].as_str().unwrap_or_default().to_string()),
@@ -541,7 +619,7 @@ fn summarize(text: &str) -> Value {
     if turns == 0 {
         return Value::Null;
     }
-    json!({"cwd": cwd, "name": name, "title": title, "turns": turns, "parent": parent})
+    json!({"cwd": cwd, "name": name, "title": title, "model": model, "branch": branch, "turns": turns, "parent": parent})
 }
 
 /// The summaries `Session::list` saved by session id; empty when missing, unreadable or from another index version.

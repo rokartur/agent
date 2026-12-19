@@ -59,6 +59,9 @@ impl Layout {
 impl App {
     /// The session: transcript, then status, open panel or slash menu, editor and footer pinned to the last rows.
     pub(super) fn frame(&mut self, width: usize, height: usize) -> (Vec<Line>, Option<(u16, u16)>) {
+        let ascii = self.settings.glyphs == "ascii";
+        let ambiguous_wide = !ascii && self.settings.glyphs == "auto" && self.clients.iter().any(|client| client.ambiguous_wide);
+        render::set_glyph_mode(ascii, ambiguous_wide);
         if matches!(self.panel, Some(Panel::Diff { .. })) {
             return (self.diff_view(width, height), None);
         }
@@ -114,7 +117,7 @@ impl App {
         let mut panel_view = (0, Vec::new());
         match &self.panel {
             Some(panel) => {
-                if matches!(panel, Panel::Settings { .. } | Panel::SettingsInfo(_)) {
+                if matches!(panel, Panel::Settings { .. } | Panel::SettingChoices { .. } | Panel::SettingsInfo(_)) {
                     bottom.clear();
                 }
                 let mut lines = self.render_panel(panel, width, height);
@@ -131,10 +134,6 @@ impl App {
                 bottom.extend(menu);
             }
         }
-        // Queued prompts, todos and the menu lead with a blank line; without them the editor needs its own gap.
-        if bottom.is_empty() {
-            bottom.push(Vec::new());
-        }
         // shortcut: about 4 chars per token for the request still streaming; tool inputs are not counted until its usage arrives.
         self.shown_output = count_toward(self.shown_output, self.prompt_usage.output + self.streamed_chars as u64 / 4);
         // "turn" draws this status in the transcript, as the row the turn folds to.
@@ -143,8 +142,10 @@ impl App {
             if bottom.last().is_some_and(|line| !line.is_empty()) {
                 bottom.push(Vec::new());
             }
-            status.push(span(format!(" · {stats}"), DIM));
+            status.push(span(format!(" ({stats})"), MUTED));
             bottom.push(status);
+        }
+        if bottom.is_empty() {
             bottom.push(Vec::new());
         }
         if self.layout.width != width {
@@ -154,12 +155,9 @@ impl App {
         let box_top = bottom.len();
         let (input_rows, editor_first, below, cursor) = if show_composer {
             let (mut editor_rows, (cursor_x, cursor_row)) = self.editor.render(width);
-            let hint = if self.editor.text().is_empty() {
+            if self.editor.text().is_empty() {
                 editor_rows[0].push(span("Ask, /command, @file", DIM));
-                vec![span("?", MUTED), span(" shortcuts", DIM)]
-            } else {
-                Vec::new()
-            };
+            }
             let shown = editor_rows.len().min(EDITOR_ROWS);
             let editor_first = self.layout.editor_first.clamp((cursor_row + 1).saturating_sub(shown), cursor_row).min(editor_rows.len() - shown);
             let below = editor_rows.len() - editor_first - shown;
@@ -170,14 +168,19 @@ impl App {
                     *line = select(line, from, to);
                 }
             }
-            bottom.extend(prompt_box(editor_rows, self.modes(), hint, width));
-            let cursor = Some((cursor_x, box_top + cursor_row - editor_first));
             let focus = match self.panel {
                 Some(Panel::Agents { row }) => Some(row.min(pills + workflows.len())),
                 _ => None,
             };
             let pill_focus = focus.filter(|row| (1..=pills).contains(row)).map(|row| row - 1);
-            bottom.extend(background_rows(shells, agents, sessions, scheduled, self.viewed.as_ref().map(|view| view.run.label.as_str()), pill_focus, width));
+            let bg = background_line(shells, agents, sessions, scheduled, self.viewed.as_ref().map(|view| view.run.label.as_str()), pill_focus);
+            if self.show_shortcuts {
+                bottom.extend(editor_rows);
+                bottom.extend(shortcuts_rows(width));
+            } else {
+                bottom.extend(prompt_box(editor_rows, bg, self.footer_hint(), width));
+            }
+            let cursor = Some((cursor_x, box_top + cursor_row - editor_first));
             let workflow_focus = focus.and_then(|row| row.checked_sub(1 + pills));
             bottom.extend(workflow_rows(&workflows, workflow_focus, width));
             (shown, editor_first, below, cursor)
@@ -213,7 +216,7 @@ impl App {
         // Sticky header: the prompt of the turn at the top of the view, once its first line scrolls out above.
         if let Some(&(_, index)) = prompts.iter().find(|(top, _)| *top >= self.scroll + visible) {
             // shortcut: clicks and selection on the pinned rows hit the transcript lines under them.
-            let prompt = self.entries[index].lines(content_width, self.expanded, self.expanded && self.settings.expand_thinking, &self.cwd);
+            let prompt = self.entries[index].lines(content_width, self.expanded, self.expanded && self.settings.expand_thinking, self.settings.inline_diffs, &self.cwd);
             pin_prompt(&mut rows, prompt, content_width);
         }
         for (row, line) in rows.iter_mut().enumerate() {
@@ -223,36 +226,22 @@ impl App {
         }
         // Padded first so a short transcript still puts the pill row right above the editor.
         rows.resize(room, Vec::new());
-        // shortcut: clicks and selection under the corner hit the transcript text it covers.
-        let mut corner = framed(self.corner(), content_width.saturating_sub(1));
-        if room < corner.len() && matches!(self.panel, Some(Panel::Settings { .. } | Panel::SettingsInfo(_))) {
+        // Floating top-right corner box with directory, git, model/effort/account, usage and active modes.
+        let corner_rows = self.corner();
+        let mut corner = if corner_rows.is_empty() { Vec::new() } else { framed(corner_rows, content_width.saturating_sub(1)) };
+        if room < corner.len() && matches!(self.panel, Some(Panel::Settings { .. } | Panel::SettingChoices { .. } | Panel::SettingsInfo(_) | Panel::Profiles { .. } | Panel::ProfileSkills { .. })) {
             corner.clear();
         }
         for (row, line) in rows.iter_mut().zip(&corner) {
             *row = overlay_right(row, [vec![span(" ", PLAIN)], line.clone()].concat(), content_width);
         }
-        // Floats over the transcript top, under the corner, so a hint appearing or expiring does not shift the layout.
-        if let (Some((hint, _)), Some(row)) = (&self.hint, rows.get_mut(corner.len())) {
-            *row = overlay_right(row, vec![span(format!(" {hint} "), Style { selected: true, ..PLAIN })], content_width);
-        }
-        // Startup notices are entries too, so the chat counts as empty until the first prompt; the logo goes under them.
-        if self.viewed.is_none() && !self.entries.iter().any(|entry| matches!(entry.item, Item::User(_))) {
-            let mut art = logo_art(content_width, room - visible);
-            if !art.is_empty() {
-                art.extend([Vec::new(), vec![span(format!("Run /help for commands · v{}", env!("CARGO_PKG_VERSION")), MUTED)]]);
-            }
-            let top = visible + (room - visible - art.len()) / 2;
-            for (row, art_row) in rows[top..].iter_mut().zip(art) {
-                *row = overlay_center(row, art_row, content_width);
-            }
-        }
         let jump_row = rows.len().saturating_sub(1);
         if let (true, Some(row)) = (self.scroll > 0, rows.get_mut(jump_row)) {
-            *row = overlay_center(row, vec![span(jump_pill(), BRIGHT.on(240))], content_width);
+            *row = overlay_center(row, vec![span(jump_pill(), BRIGHT.on_rgb(0x373737))], content_width);
         }
         for (row, glyph) in scrollbar(total, visible, self.scroll).into_iter().enumerate() {
             let pad = content_width.saturating_sub(line_width(&rows[row]));
-            rows[row].push(span(format!("{} {glyph}", " ".repeat(pad)), MUTED));
+            rows[row].push(span(format!("{} {glyph}", " ".repeat(pad)), DIM));
         }
         let (panel_top, panel_lines) = panel_view;
         self.layout = Layout {
@@ -294,7 +283,8 @@ impl App {
         let runs = if expanded {
             Vec::new()
         } else {
-            let drawn: Vec<bool> = self.entries.iter_mut().map(|entry| !entry.lines(width, expanded, thinking, &self.cwd).is_empty()).collect();
+            let inline_diffs = self.settings.inline_diffs;
+            let drawn: Vec<bool> = self.entries.iter_mut().map(|entry| !entry.lines(width, expanded, thinking, inline_diffs, &self.cwd).is_empty()).collect();
             folded_runs(&self.entries.iter().map(|entry| &entry.item).zip(drawn).collect::<Vec<_>>(), &self.settings.group_tools)
         };
         let mut folded_into = vec![None; self.entries.len()];
@@ -357,14 +347,14 @@ impl App {
                 // "turn" folds the answer's thinking too: the live preview showed it as it streamed, ctrl+o shows it whole.
                 None if turn && !expanded => match &self.entries[index].item {
                     Item::Assistant { thinking: reasoning, .. } if !reasoning.trim().is_empty() => {
-                        let lines = self.entries[index].lines(width, expanded, thinking, &self.cwd);
+                        let lines = self.entries[index].lines(width, expanded, thinking, self.settings.inline_diffs, &self.cwd);
                         // Thinking rows always carry their indent, so the first empty row is the gap before the answer; rewrapping the thinking every frame cost 9 ms at 300 turns.
                         let above = lines.iter().position(Vec::is_empty).map_or(lines.len(), |gap| gap + 1);
                         Cow::Borrowed(&lines[above..])
                     }
-                    _ => Cow::Borrowed(self.entries[index].lines(width, expanded, thinking, &self.cwd).as_slice()),
+                    _ => Cow::Borrowed(self.entries[index].lines(width, expanded, thinking, self.settings.inline_diffs, &self.cwd).as_slice()),
                 },
-                None => Cow::Borrowed(self.entries[index].lines(width, expanded, thinking, &self.cwd).as_slice()),
+                None => Cow::Borrowed(self.entries[index].lines(width, expanded, thinking, self.settings.inline_diffs, &self.cwd).as_slice()),
             };
             if lines.is_empty() {
                 continue;
@@ -377,9 +367,10 @@ impl App {
             }
             if count < needed {
                 let mut lines = lines.to_vec();
-                // Rows are cached, so the running tool's icon turns here, on every frame.
-                if let (Some(started), Some(frame)) = (running, spinner) {
-                    lines[0][0] = span(frame, MUTED);
+                // Rows are cached, so the running tool's dot pulses in Claude terracotta on every frame.
+                if let (Some(started), Some(_)) = (running, spinner) {
+                    let pulse = ((started.map_or(0, |at| at.elapsed().as_millis()) / 400) % 2) == 0;
+                    lines[0][0] = span(CIRCLE, if pulse { CLAUDE } else { DIM });
                     lines[0].extend(running_seconds(started));
                 }
                 // Drawn here so a changed working_animation setting reaches rows already cached.
@@ -394,45 +385,24 @@ impl App {
             }
             below = Some(index);
         }
+        // Claude Code's 3-line top-left welcome header sits at the top of the transcript and scrolls naturally with it.
+        let header = self.welcome_header(width);
+        if below.is_some() {
+            if count < needed {
+                chunks.push(vec![Vec::new()]);
+            }
+            count += 1;
+        }
+        if count < needed {
+            chunks.push(header.clone());
+        }
+        count += header.len();
         (chunks.into_iter().rev().flatten().collect(), count, prompts)
     }
 }
 
 pub(super) const TODO_ROWS: usize = 5;
 pub(super) const PINNED_PROMPT_ROWS: usize = 3;
-
-/// The site/favicon.svg logo as a dim dot grid, for the empty chat; none when `width` x `height` is too small for it.
-/// One dot per two columns and one per row, so the dots stay square in a 1:2 terminal cell.
-pub(super) fn logo_art(width: usize, height: usize) -> Vec<Line> {
-    // Four bars of 3 dots brightening to the right, a 1-dot gap, then a triangle 6 dots deep; 11 rows keep its tip on a row.
-    const ROWS: usize = 11;
-    const DOTS: usize = 19;
-    if ROWS + 2 > height || DOTS * 2 + 4 > width {
-        return Vec::new();
-    }
-    let mut art = Vec::new();
-    for row in 0..ROWS {
-        let triangle = 6 - row.abs_diff(ROWS / 2);
-        let mut line = Vec::new();
-        for dot in 0..DOTS {
-            let grey = match dot {
-                0..12 => 235 + 2 * (dot / 3) as u8,
-                12 => 0,
-                _ if dot - 13 < triangle => 241,
-                _ => 0,
-            };
-            if grey == 0 {
-                line.push(span("  ", PLAIN));
-                continue;
-            }
-            // A fixed one-step grey jitter per dot, like the dithered mock.
-            let jitter = ((row * 7919) ^ (dot * 104_729)) % 3;
-            line.push(span("▪ ", Style::fg(grey + jitter as u8)));
-        }
-        art.push(line);
-    }
-    art
-}
 
 /// Draws a prompt over the top transcript rows, cut to three rows with "…".
 pub(super) fn pin_prompt(rows: &mut [Line], prompt: &[Line], width: usize) {
@@ -547,9 +517,16 @@ pub(super) fn context_lines(split: agent::context::PerPart, instructions: &[(Str
     lines
 }
 
-pub(super) fn hotkeys_lines() -> Vec<Line> {
-    let key_width = HOTKEYS.iter().flat_map(|(_, keys)| keys.iter()).map(|(key, _)| key.len()).max().unwrap_or(0);
+pub(super) fn hotkeys_lines(keymap: &keybindings::Keymap) -> Vec<Line> {
+    let custom = keymap.overrides_summary();
+    let key_width = HOTKEYS.iter().flat_map(|(_, keys)| keys.iter().map(|(key, _)| key.len())).chain(custom.iter().map(|(key, _)| key.len())).max().unwrap_or(0);
     let mut lines = vec![vec![span("ℹ", SYSTEM), span(" ", PLAIN), span("hotkeys", SYSTEM)]];
+    if keymap.has_overrides() {
+        lines.push(vec![span("  Custom (~/.agents/keybindings.json)", TOOL_NAME.bold())]);
+        for (key, action) in &custom {
+            lines.push(vec![span(format!("    {key:key_width$}   "), TOOL_NAME), span(action, TOOL_ARGS)]);
+        }
+    }
     for (group, keys) in HOTKEYS {
         lines.push(vec![span(format!("  {group}"), TOOL_NAME.bold())]);
         for (key, action) in keys {
@@ -621,7 +598,7 @@ pub(super) fn tasks_panel(
     let summary = if counts.is_empty() { "nothing running".to_string() } else { counts.join(" · ") };
     let tab = |label: String, this: TaskTab| if this == shown_tab { span(format!(" {label} "), ACTIVE_TAB) } else { span(label, MUTED) };
     let mut header = vec![
-        span("Background", SYSTEM.bold()),
+        span("  Background", BRIGHT.bold()),
         span("  ", PLAIN),
         tab(format!("Shells {}", terminals.len()), TaskTab::Shells),
         span("  ", PLAIN),
@@ -645,7 +622,7 @@ pub(super) fn tasks_panel(
     let name_width = names.iter().map(|name| width(name)).max().unwrap_or(0).min(TASK_NAME_WIDTH);
     let name = |text: &str, index: usize, running: bool| {
         let style = if index == selected {
-            SYSTEM
+            BRIGHT.bold()
         } else if running {
             PLAIN
         } else {
@@ -700,33 +677,33 @@ pub(super) fn tasks_panel(
             }
         }
     }
-    let mut lines = vec![Vec::new(), header, vec![span(summary, MUTED)], Vec::new()];
+    let mut lines = vec![vec![span("─".repeat(columns), PROMPT_BORDER)], header, vec![span(format!("  {summary}"), MUTED)], Vec::new()];
     if rows.is_empty() {
         let empty = match shown_tab {
-            TaskTab::Shells => "  No shells yet.",
-            TaskTab::Agents => "  No agents yet.",
-            TaskTab::Sessions => "  No started sessions run.",
-            TaskTab::Scheduled => "  Nothing scheduled.",
+            TaskTab::Shells => "    No shells yet.",
+            TaskTab::Agents => "    No agents yet.",
+            TaskTab::Sessions => "    No started sessions run.",
+            TaskTab::Scheduled => "    Nothing scheduled.",
         };
         lines.push(vec![span(empty, MUTED)]);
     }
     let shown = PANEL_ROWS + 3;
     let first = (selected + 1).saturating_sub(shown);
     for (index, row) in rows.iter().enumerate().skip(first).take(shown) {
-        let marker = if index == selected { span("→ ", OK) } else { span("  ", PLAIN) };
+        let marker = if index == selected { span("  → ", OK) } else { span("    ", PLAIN) };
         let mut line = vec![marker];
         line.extend(row.iter().cloned());
         lines.push(truncate(&line, columns));
     }
     if rows.len() > shown {
-        lines.extend([Vec::new(), vec![span(format!("  {}/{}", selected + 1, rows.len()), DIM)]]);
+        lines.extend([Vec::new(), vec![span(format!("    {}/{}", selected + 1, rows.len()), DIM)]]);
     }
     let hint = match shown_tab {
-        TaskTab::Sessions => "Enter to view, /back there returns · x to stop",
+        TaskTab::Sessions => "enter to view (/back returns) · x to stop",
         TaskTab::Scheduled => "x to cancel",
-        _ => "Enter to view · x to stop",
+        _ => "enter to view · x to stop",
     };
-    lines.extend([Vec::new(), vec![span(format!("↑/↓ to select · Tab to switch · {hint} · Esc to close"), MUTED.italic())]]);
+    lines.extend([Vec::new(), vec![span(format!("  ↑/↓ to select · tab to switch · {hint} · esc to close"), MUTED.italic())]]);
     lines
 }
 
@@ -757,17 +734,30 @@ pub(super) fn duration(d: Duration) -> String {
     }
 }
 
-/// fx's "Permission needed" prompt.
+/// Claude Code's "Permission needed" dialog: top rule, question, command/detail, numbered options with `→`.
 pub(super) fn permission_lines(request: &Request, selected: usize, note: Option<&Editor>, width: usize) -> Vec<Line> {
-    let title = vec![span("  ", PLAIN), span("Permission needed · Choose one", PLAIN.bold())];
+    let title = vec![span("  ", PLAIN), span(request.kind.label(), PERMISSION.bold())];
     let always = request.kind.always();
-    let mut lines = vec![Vec::new(), spread(title, vec![span(request.kind.label(), MUTED)], width), Vec::new()];
-    lines.extend(wrap(&[span(request.question, PLAIN.bold())], width, &vec![span("  ", PLAIN)]));
+    let mut lines = vec![vec![span("─".repeat(width), PERMISSION)], spread(title, vec![span("Permission needed  ", MUTED)], width), Vec::new()];
+    lines.extend(wrap(&[span(request.question, BRIGHT.bold())], width, &vec![span("  ", PLAIN)]));
     lines.push(Vec::new());
     let prefix = if request.kind == Kind::Command { crate::process::Shell::active().prompt() } else { "" };
     for (index, line) in request.detail.lines().enumerate() {
         let lead = if index == 0 { prefix } else { "  " };
-        lines.extend(wrap(&[span(format!("{lead}{line}"), BRIGHT.bold())], width, &vec![span("  ", PLAIN)]));
+        let style = if request.kind == Kind::Edit && index > 0 {
+            if line.starts_with('+') {
+                OK.on_rgb(0x1b4d2e)
+            } else if line.starts_with('-') {
+                ERROR.on_rgb(0x5c1f28)
+            } else if line.starts_with("@@") || line.starts_with('…') {
+                MUTED
+            } else {
+                TOOL_ARGS
+            }
+        } else {
+            BRIGHT
+        };
+        lines.extend(wrap(&[span(format!("{lead}{line}"), style)], width, &vec![span("  ", PLAIN)]));
     }
     lines.push(Vec::new());
     for (index, option) in ["Yes", always, "No", "No, and tell the agent what to do instead"].iter().enumerate() {
@@ -780,7 +770,8 @@ pub(super) fn permission_lines(request: &Request, selected: usize, note: Option<
             lines.extend(note.document_rows(width.saturating_sub(7), 6).into_iter().map(|row| [vec![span("       ", PLAIN)], row].concat()));
         }
     }
-    let hints = if note.is_some() { "enter send     esc back" } else { "↑↓ move     enter choose     tab add a note     1-4 pick     esc deny" };
+    lines.push(Vec::new());
+    let hints = if note.is_some() { "enter to send · esc to go back" } else { "↑/↓ to navigate · enter to confirm · tab to add note · 1-4 to pick · esc to deny" };
     lines.extend(list::hints(hints, width));
     lines
 }
@@ -797,12 +788,13 @@ pub(super) fn plan_file_name(plan: &str) -> String {
 }
 
 pub(super) fn plan_lines(selected: usize, width: usize) -> Vec<Line> {
-    let mut lines = vec![Vec::new(), vec![span("  ", PLAIN), span("Plan ready · Choose one", PLAIN.bold())], Vec::new()];
+    let mut lines = vec![vec![span("─".repeat(width), PLAN_MODE)], vec![span("  ", PLAIN), span("Plan ready · Choose one", PLAN_MODE.bold())], Vec::new()];
     for (index, option) in PLAN_OPTIONS.iter().enumerate() {
         let label = format!("{}. {option}", index + 1);
         lines.push(if index == selected { vec![span("  ", PLAIN), span("→ ", OK), span(label, BRIGHT.bold())] } else { vec![span(format!("    {label}"), PLAIN)] });
     }
-    lines.extend(list::hints("↑↓ move     enter choose     1-3 pick     esc keep planning", width));
+    lines.push(Vec::new());
+    lines.extend(list::hints("↑/↓ to navigate · enter to confirm · 1-3 to pick · esc to keep planning", width));
     lines
 }
 
@@ -836,7 +828,7 @@ impl App {
             Some(Item::Assistant { text, thinking }) if text.is_empty() => thinking.lines().map(|line| line.trim().trim_matches('*')).find(|line| !line.is_empty())?.to_string(),
             _ => return None,
         };
-        let mut row = vec![span("└ ", MUTED), span(now, MUTED)];
+        let mut row = vec![span("  ⎿ ", MUTED), span(now, MUTED)];
         if let Some(Item::Tool { progress: Some(progress), .. }) = last {
             row.push(span(format!(" · {progress}"), DIM));
         }
@@ -853,8 +845,11 @@ pub(super) fn working_label(last: Option<&Item>) -> &'static str {
 }
 
 /// `tick` counts 80 ms steps; `animation` is one of WORKING_ANIMATIONS.
+/// `"flower"` matches Claude Code's signature terracotta pulsing asterisk and warm peach shimmer wave.
 pub(super) fn shimmer_line(label: &str, tick: usize, animation: &str) -> Line {
-    let head = (tick % (label.len() + 10)) as isize - 3;
+    let label_with_dots = if animation == "flower" && !label.ends_with('…') { format!("{label}…") } else { label.to_string() };
+    let len = label_with_dots.chars().count();
+    let head = (tick % (len + 10)) as isize - 3;
     let level = |column: usize| match (column as isize - head).unsigned_abs() {
         distance @ 0..=2 => 255 - 4 * distance as u8,
         _ => 245,
@@ -862,8 +857,14 @@ pub(super) fn shimmer_line(label: &str, tick: usize, animation: &str) -> Line {
     let mut line = vec![span(" ", PLAIN)];
     line.extend(working_mark(animation, tick, head));
     line.push(span(" ", PLAIN));
-    for (index, letter) in label.chars().enumerate() {
-        let style = if animation == "rainbow" { Style::rgb(pastel(tick * 6 + index * 28 + 28)) } else { Style::fg(level(index + 2)) };
+    for (index, letter) in label_with_dots.chars().enumerate() {
+        let style = if animation == "rainbow" {
+            Style::rgb(pastel(tick * 6 + index * 28 + 28))
+        } else if animation == "flower" {
+            if (index as isize - head).unsigned_abs() <= 1 { CLAUDE_SHIMMER } else { CLAUDE }
+        } else {
+            Style::fg(level(index + 2))
+        };
         line.push(span(letter.to_string(), style));
     }
     line
@@ -871,6 +872,11 @@ pub(super) fn shimmer_line(label: &str, tick: usize, animation: &str) -> Line {
 
 /// The glyphs before the working label; `head` is where the shimmer band is, which lights the star.
 fn working_mark(animation: &str, tick: usize, head: isize) -> Vec<Span> {
+    if animation == "flower" {
+        const FLOWER: [&str; 12] = ["·", "✢", "✳", "✶", "✻", "✽", "✽", "✻", "✶", "✳", "✢", "·"];
+        let glyph = FLOWER[tick * 80 / 120 % FLOWER.len()];
+        return vec![span(glyph, CLAUDE)];
+    }
     if let Some((frames, frame_ms, _)) = frames(animation) {
         let (glyph, gray) = frames[tick * 80 / frame_ms % frames.len()];
         return vec![span(glyph, Style::fg(gray))];
@@ -936,9 +942,9 @@ pub(super) fn done_mark(animation: &str, since_end: Duration) -> Span {
         },
     };
     match since_end.as_millis() / 100 {
-        0 => span(opening, Style::fg(255)),
-        1 => span(resting, Style::fg(255)),
-        2 => span(resting, Style::fg(252)),
+        0 => span(opening, if animation == "flower" { CLAUDE_SHIMMER } else { BRIGHT }),
+        1 => span(resting, if animation == "flower" { CLAUDE } else { BRIGHT }),
+        2 => span(resting, if animation == "flower" { CLAUDE } else { Style::fg(252) }),
         3 => span(resting, Style::fg(248)),
         _ => span(resting, MUTED),
     }

@@ -181,6 +181,10 @@ export function restoreTab(workspace: Workspace, tab: Tab): Workspace {
       group.id === first.id ? { ...group, tabs: [tab, ...group.tabs], active: 0 } : group,
     );
   }
+  return addRightTab(workspace, tab);
+}
+
+export function addRightTab(workspace: Workspace, tab: Tab): Workspace {
   const right = workspace.right ?? {
     node: { kind: "group", id: nextId(), tabs: [], active: 0 },
     size: 360,

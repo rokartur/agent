@@ -2,7 +2,7 @@ import { completeMarkdown, Markdown } from "@rokartur/ui/markdown";
 import { useSmoothText } from "@rokartur/ui/streaming";
 import { TextShimmer } from "@rokartur/ui/text-shimmer";
 import { useQuery } from "@tanstack/react-query";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IconName } from "../icons";
@@ -21,6 +21,8 @@ import {
   type TurnEnd,
 } from "./thread";
 
+import { useReadAloud } from "./use-read-aloud";
+
 const FOLD_AFTER = 12;
 const FOLDED_LINES = 8;
 const OUTPUT_TAIL = 40;
@@ -35,28 +37,78 @@ type Props = {
   onLink: (url: string) => void;
   /** "Rewind to here" on the `nth` prompt shown; without it prompts offer no rewind. */
   onRewind?: (nth: number) => void;
+  onFork?: (turns: number, quote: string | null) => Promise<void>;
+  waiting?: string | null;
+  onSideChat?: (turns: number, quote: string) => Promise<void>;
+  onEditPrompt?: (text: string) => void;
+  onQuote?: (text: string, comment?: string) => void;
 };
 
 /** A session's transcript: a virtualized list that follows new output while it is scrolled to the end. */
-export function ThreadView({ rows, live, onLink, onRewind }: Props) {
+export function ThreadView({
+  rows,
+  live,
+  onLink,
+  onRewind,
+  onEditPrompt,
+  onQuote,
+  onSideChat,
+  onFork,
+  waiting,
+}: Props) {
+  const speech = useReadAloud();
+  const [actionError, setActionError] = useState("");
+  const fork = (index: number, quote: string | null) => {
+    window.getSelection()?.removeAllRanges();
+    setSelection(null);
+    setActionError("");
+    void onFork?.(promptsBefore(rows, index + 1), quote).catch((error) => setActionError(String(error)));
+  };
   const scroller = useRef<HTMLDivElement>(null);
+  const [selection, setSelection] = useState<{ row: number; text: string } | null>(null);
+  const [comment, setComment] = useState<{ row: number; quote: string; note: string } | null>(null);
+  useEffect(() => {
+    const changed = () => {
+      const range = window.getSelection();
+      const ancestor =
+        range?.rangeCount === 1 && !range.isCollapsed ? range.getRangeAt(0).commonAncestorContainer : null;
+      const element = ancestor instanceof Element ? ancestor : ancestor?.parentElement;
+      const reply = element?.closest<HTMLElement>("[data-reply]");
+      const text = reply && scroller.current?.contains(reply) ? range!.toString().trim() : "";
+      setSelection(text && reply ? { row: Number(reply.dataset.reply), text } : null);
+    };
+    document.addEventListener("selectionchange", changed);
+    return () => document.removeEventListener("selectionchange", changed);
+  }, []);
   const following = useRef(true);
+  const holdingDisclosure = useRef(false);
   const [behind, setBehind] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [find, setFind] = useState<{ query: string; at: number } | null>(null);
   const findInput = useRef<HTMLInputElement>(null);
   const matches = useMemo(() => (find ? findMatches(rows, find.query) : []), [rows, find?.query]);
   const current = find ? matches[find.at] : undefined;
+  const lastHtml = useMemo(() => rows.findLastIndex((row) => row.kind === "html"), [rows]);
+  const [closedPlayer, setClosedPlayer] = useState<number | null>(null);
   const list = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroller.current,
     estimateSize: () => 64,
     getItemKey: (ix) => rows[ix].id,
+    rangeExtractor: useCallback(
+      (range: Parameters<typeof defaultRangeExtractor>[0]) => {
+        const visible = defaultRangeExtractor(range);
+        // Keep the frame mounted as its row moves from the transcript into the player.
+        return lastHtml >= 0 && lastHtml < visible[0] ? [lastHtml, ...visible] : visible;
+      },
+      [lastHtml],
+    ),
     overscan: 6,
     paddingStart: 16,
   });
   // Mechanic 10: a row opened or closed keeps its trigger where it was, so the follow stops; it resumes at the end.
   const toggle = useCallback((key: string) => {
+    holdingDisclosure.current = true;
     following.current = false;
     setOpen((open) => {
       const next = new Set(open);
@@ -121,6 +173,7 @@ export function ThreadView({ rows, live, onLink, onRewind }: Props) {
     list.scrollToIndex(ix, { align: "start" });
   };
   const toEnd = () => {
+    holdingDisclosure.current = false;
     following.current = true;
     setBehind(false);
     scroller.current!.scrollTop = scroller.current!.scrollHeight;
@@ -150,24 +203,35 @@ export function ThreadView({ rows, live, onLink, onRewind }: Props) {
         aria-busy={live}
         // Focusable, so a click in the thread gives it the keys: the arrows scroll it and mod+f finds in it.
         tabIndex={0}
-        className="h-full overflow-y-auto"
+        className="isolate h-full overflow-y-auto"
         // Only the user stops the follow: the list moves its own scrollTop when a row above the view measures other
         // than its estimate, which on a slow machine left the follow off before the thread reached its end.
         onWheel={(event) => {
+          if (event.deltaY !== 0) holdingDisclosure.current = false;
           if (event.deltaY < 0) following.current = false;
         }}
-        onTouchMove={() => (following.current = false)}
+        onTouchMove={() => {
+          holdingDisclosure.current = false;
+          following.current = false;
+        }}
         onKeyDown={(event) => {
+          if (["ArrowUp", "PageUp", "Home", "ArrowDown", "PageDown", "End", " "].includes(event.key))
+            holdingDisclosure.current = false;
           if (["ArrowUp", "PageUp", "Home"].includes(event.key)) following.current = false;
         }}
         onPointerDown={(event) => {
           // A press on the scrollbar lands on the scroller itself.
-          if (event.target === event.currentTarget) following.current = false;
+          if (event.target === event.currentTarget) {
+            holdingDisclosure.current = false;
+            following.current = false;
+          }
         }}
         onScroll={(event) => {
           const element = event.currentTarget;
           const atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_SLACK;
-          if (atEnd) following.current = true;
+          // Measuring an expanded row can deliver a scroll event inside FOLLOW_SLACK.
+          // Only new scroll input may resume following after the disclosure.
+          if (atEnd && !holdingDisclosure.current) following.current = true;
           setBehind(!atEnd);
         }}
         onClick={click}
@@ -176,26 +240,171 @@ export function ThreadView({ rows, live, onLink, onRewind }: Props) {
         <div className="relative w-full" style={{ height: list.getTotalSize() }}>
           {list.getVirtualItems().map((item) => {
             const row = rows[item.index];
+            const mini =
+              item.index === lastHtml && row.id !== closedPlayer && item.index < (list.range?.startIndex ?? 0);
             return (
               <div
                 key={item.key}
                 data-index={item.index}
                 data-row={row.kind}
                 ref={list.measureElement}
-                className="absolute top-0 left-0 flex w-full justify-center"
-                style={{ transform: `translateY(${item.start}px)` }}
+                className={cn(
+                  "flex w-full justify-center",
+                  mini ? "pointer-events-none sticky top-3 z-10" : "absolute top-0 left-0",
+                )}
+                style={mini ? undefined : { transform: `translateY(${item.start}px)` }}
               >
-                <div className="group relative w-full max-w-[760px] px-6 pb-6">
-                  <RowView
-                    row={row}
-                    streaming={item.index === streamed}
-                    openKeys={keysOf(open, row.id)}
-                    toggle={toggle}
-                  />
+                <div
+                  className={cn(
+                    "group relative w-full",
+                    mini ? "pr-10 pl-6" : "max-w-[760px] px-6",
+                    row.kind === "text" || row.kind === "user" ? "pb-1" : "pb-6",
+                  )}
+                >
+                  {row.kind === "html" ? (
+                    <div className="h-[360px]">
+                      <div
+                        className={cn(
+                          "flex flex-col overflow-hidden rounded-lg",
+                          mini
+                            ? "pointer-events-auto ml-auto h-60 w-80 max-w-full border border-border bg-background shadow-md"
+                            : "h-full",
+                        )}
+                      >
+                        {mini && (
+                          <div role="toolbar" aria-label="HTML preview" className="flex justify-end gap-1 p-1">
+                            <IconButton
+                              label="Scroll to the render"
+                              icon="arrow-up"
+                              onClick={() => showRow(item.index)}
+                            />
+                            <IconButton
+                              label="Close the mini player"
+                              icon="close"
+                              onClick={() => setClosedPlayer(row.id)}
+                            />
+                          </div>
+                        )}
+                        <iframe
+                          title="Agent frame"
+                          sandbox=""
+                          srcDoc={row.html}
+                          className="min-h-0 w-full flex-1 border-0"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <RowView
+                      row={row}
+                      streaming={item.index === streamed}
+                      openKeys={keysOf(open, row.id)}
+                      toggle={toggle}
+                    />
+                  )}
+                  {onQuote && !comment && selection?.row === row.id && row.kind === "text" && (
+                    <div role="toolbar" aria-label="Reply selection" className="mt-1 flex gap-1">
+                      <button
+                        type="button"
+                        className="rounded border border-border px-2 py-1 text-xs"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          window.getSelection()?.removeAllRanges();
+                          onQuote(selection.text);
+                          setSelection(null);
+                        }}
+                      >
+                        Quote
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded border border-border px-2 py-1 text-xs"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          setComment({ row: row.id, quote: selection.text, note: "" });
+                          window.getSelection()?.removeAllRanges();
+                        }}
+                      >
+                        Comment
+                      </button>
+                      {onFork && (
+                        <button
+                          type="button"
+                          className="rounded border border-border px-2 py-1 text-xs"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => fork(item.index, selection.text)}
+                        >
+                          Fork
+                        </button>
+                      )}
+                      {onSideChat && (
+                        <button
+                          type="button"
+                          className="rounded border border-border px-2 py-1 text-xs"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => {
+                            window.getSelection()?.removeAllRanges();
+                            setSelection(null);
+                            setActionError("");
+                            void onSideChat(promptsBefore(rows, item.index + 1), selection.text).catch((error) =>
+                              setActionError(String(error)),
+                            );
+                          }}
+                        >
+                          Side chat
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {onQuote && comment?.row === row.id && row.kind === "text" && (
+                    <form
+                      className="mt-2 grid gap-2"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (!comment.note.trim()) return;
+                        onQuote(comment.quote, comment.note.trim());
+                        setComment(null);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                          event.stopPropagation();
+                          setComment(null);
+                        }
+                      }}
+                    >
+                      <blockquote className="max-h-20 overflow-auto whitespace-pre-wrap border-l-2 border-border pl-2 text-sm">
+                        {comment.quote}
+                      </blockquote>
+                      <textarea
+                        autoFocus
+                        aria-label="Comment on selected text"
+                        className="rounded border border-border px-2 py-1 text-sm"
+                        value={comment.note}
+                        onChange={(event) => setComment({ ...comment, note: event.target.value })}
+                      />
+                      <div className="flex gap-2 text-sm">
+                        <button type="submit" disabled={!comment.note.trim()}>
+                          Add to draft
+                        </button>
+                        <button type="button" onClick={() => setComment(null)}>
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
                   {(row.kind === "user" || row.kind === "text") && (
                     <RowActions
                       side={row.kind === "user" ? "end" : "start"}
                       text={rowText(row)}
+                      onFork={onFork ? () => fork(item.index, null) : undefined}
+                      onRead={
+                        row.kind === "text" && window.speechSynthesis
+                          ? () => {
+                              setActionError("");
+                              speech.read(rowText(row), setActionError);
+                            }
+                          : undefined
+                      }
+                      onEdit={row.kind === "user" && onEditPrompt ? () => onEditPrompt(row.text) : undefined}
                       onRewind={
                         row.kind === "user" && onRewind ? () => onRewind(promptsBefore(rows, item.index)) : undefined
                       }
@@ -206,7 +415,19 @@ export function ThreadView({ rows, live, onLink, onRewind }: Props) {
             );
           })}
         </div>
+        {waiting && !live && (
+          <p role="status" className="mx-auto w-full max-w-[760px] px-6 pb-3 text-xs text-secondary">
+            {waiting}
+          </p>
+        )}
       </div>
+      {speech.reading && (
+        <div className="absolute bottom-3 left-3 z-10 flex items-center gap-2 rounded-md border border-border bg-surface px-2 text-sm">
+          <span role="status">Reading aloud</span>
+          <IconButton label="Stop reading" icon="square" onClick={speech.stop} />
+        </div>
+      )}
+      {actionError && <p role="alert">{actionError}</p>}
       <Minimap rows={rows} onPick={showRow} />
       {find && (
         <FindBar
@@ -240,15 +461,32 @@ function promptsBefore(rows: Row[], ix: number) {
 }
 
 /** Under a prompt or a reply on hover or focus: copy, and on a prompt, rewind to it. */
-function RowActions({ side, text, onRewind }: { side: "start" | "end"; text: string; onRewind?: () => void }) {
+function RowActions({
+  side,
+  text,
+  onFork,
+  onEdit,
+  onRead,
+  onRewind,
+}: {
+  onRead?: () => void;
+  onEdit?: () => void;
+  onFork?: () => void;
+  side: "start" | "end";
+  text: string;
+  onRewind?: () => void;
+}) {
   return (
     <div
       className={cn(
-        "absolute bottom-0 flex opacity-0 group-hover:opacity-100 focus-within:opacity-100",
-        side === "end" ? "right-6" : "left-6",
+        "flex opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+        side === "end" ? "justify-end" : "justify-start",
       )}
     >
       <IconButton label="Copy" icon="copy" onClick={() => void navigator.clipboard.writeText(text)} />
+      {onFork && <IconButton label="Fork from here" icon="git-branch" onClick={onFork} />}
+      {onRead && <IconButton label="Read aloud" icon="volume-2" onClick={onRead} />}
+      {onEdit && <IconButton label="Edit as a new prompt" icon="pencil" onClick={onEdit} />}
       {onRewind && <IconButton label="Rewind to here" icon="undo-2" onClick={onRewind} />}
     </div>
   );
@@ -351,7 +589,7 @@ const RowView = memo(function RowView({ row, streaming, openKeys, toggle }: RowP
     case "user":
       return <UserRow text={row.text} attachments={row.attachments} open={isOpen()} onFold={() => flip()} />;
     case "text":
-      return <TextRow text={row.text} streaming={streaming} />;
+      return <TextRow id={row.id} text={row.text} streaming={streaming} />;
     case "thought":
       return (
         <div>
@@ -363,11 +601,6 @@ const RowView = memo(function RowView({ row, streaming, openKeys, toggle }: RowP
       return <ImageRow src={`data:${row.mime};base64,${row.data}`} />;
     case "tools":
       return <ToolsRow calls={row.calls} isOpen={isOpen} flip={flip} />;
-    case "html":
-      // Opaque origin: an agent's frame runs no script against the app.
-      return (
-        <iframe title="Agent frame" sandbox="" srcDoc={row.html} className="h-[360px] w-full rounded-lg border-0" />
-      );
     case "report":
       return (
         <Card>
@@ -583,12 +816,12 @@ function Chip({ icon, label }: { icon: IconName; label: string }) {
 }
 
 /** Mechanic 3: text streams into its last block; every finished block renders once. Mechanic 2: the reveal is paced. */
-function TextRow({ text, streaming }: { text: string; streaming: boolean }) {
+function TextRow({ id, text, streaming }: { id: number; text: string; streaming: boolean }) {
   const paced = useSmoothText(text, { streaming });
   const busy = streaming || paced.animating;
   const { finished, tail } = useMemo(() => finishedBlocks(paced.text), [paced.text]);
   return (
-    <div className="flex flex-col gap-3 text-sm/[1.6]">
+    <div data-reply={id} className="flex flex-col gap-3 text-sm/[1.6]">
       {finished.map(([key, block]) => (
         <Block key={key} text={block} />
       ))}
@@ -873,13 +1106,7 @@ function message(step: Call) {
 /** The turn's last row while it runs, the time so far; once it ends, its first row: how long it took, how it ended,
  * its tokens and its cost. */
 function FooterRow({ started, ended, compacted }: { started: number; ended: TurnEnd | null; compacted: boolean }) {
-  const now = useSecond(ended === null);
-  if (ended === null)
-    return (
-      <p className="text-xs text-secondary">
-        <TextShimmer active>{`Working ${seconds(now - started)}`}</TextShimmer>
-      </p>
-    );
+  if (ended === null) return <WorkingFooter started={started} />;
   const took = seconds(ended.at - started);
   const label =
     ended.reason === "end_turn"
@@ -899,15 +1126,29 @@ function FooterRow({ started, ended, compacted }: { started: number; ended: Turn
   );
 }
 
-/** Mechanic 9: the clock ticks only while a running footer is on screen. */
-function useSecond(running: boolean) {
-  const [now, setNow] = useState(Date.now);
+/** Only a visible, running footer with motion enabled needs the one-second clock. */
+function WorkingFooter({ started }: { started: number }) {
+  const [motion] = useState(() => matchMedia("(prefers-reduced-motion: reduce)"));
+  const [now, setNow] = useState<number | null>(() => (motion.matches ? null : Date.now()));
   useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [running]);
-  return now;
+    let timer: number | undefined;
+    const update = () => {
+      window.clearInterval(timer);
+      setNow(motion.matches ? null : Date.now());
+      if (!motion.matches) timer = window.setInterval(() => setNow(Date.now()), 1000);
+    };
+    motion.addEventListener("change", update);
+    update();
+    return () => {
+      motion.removeEventListener("change", update);
+      window.clearInterval(timer);
+    };
+  }, [motion]);
+  return (
+    <p className="text-xs text-secondary">
+      {now === null ? "Working" : <TextShimmer active>{`Working ${seconds(now - started)}`}</TextShimmer>}
+    </p>
+  );
 }
 
 function seconds(ms: number) {

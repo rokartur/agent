@@ -32,6 +32,36 @@ impl App {
                 Some(Copied::Line(text)) => self.system("copy", text),
                 None => {}
             },
+            Msg::Redraw(id) => {
+                if let Some(client) = self.clients.iter_mut().find(|client| client.id == id) {
+                    client.invalidate();
+                }
+            }
+            Msg::Edited { id, text, path, unchanged_fast, error } => {
+                if let Some(client) = self.clients.iter_mut().find(|client| client.id == id) {
+                    client.invalidate();
+                }
+                if let Some(error) = error {
+                    self.push(Item::Error(error));
+                } else if let Some(text) = text {
+                    self.editor.set_from_external(&text);
+                    if unchanged_fast {
+                        self.hint = Some(("Editor returned immediately unchanged; for GUI editors use e.g. VISUAL=\"code --wait\"".into(), Instant::now()));
+                    }
+                } else if let Some(path) = path {
+                    if path.ends_with("keybindings.json") {
+                        let (keymap, warnings) = keybindings::Keymap::load(&self.home);
+                        self.keymap = keymap;
+                        for warning in warnings {
+                            self.system("keybindings", warning);
+                        }
+                        self.system("keybindings", format!("Reloaded {path}."));
+                    } else {
+                        let _ = self.commands.send(Command::Apply(Box::new(self.settings.clone())));
+                        self.system("editor", format!("Closed {path}; changes apply on the next turn."));
+                    }
+                }
+            }
             Msg::TerminalFailed(error) => self.push(Item::Error(error)),
             Msg::Place(id, place) => self.replace_place(id, place),
             Msg::Background(id, light) => {
@@ -41,6 +71,12 @@ impl App {
             }
             Msg::Agent(event) => self.agent_event(event),
             Msg::Done(result) => self.done(result),
+            Msg::Suggestion(text) => {
+                if self.working.is_none() && self.editor.is_empty() && self.settings.prompt_suggestions {
+                    self.editor.set_ghost(Some(text));
+                }
+            }
+            Msg::StatusLine(lines) => self.custom_status_lines = lines,
             Msg::Reload(command) => {
                 // Typed or delivered while the update downloaded, they live only in this process.
                 let waiting = !self.queued_commands.is_empty() || !self.deferred_commands.is_empty() || !self.steering.lock().unwrap().is_empty() || !self.follow_ups.lock().unwrap().is_empty();
@@ -442,8 +478,20 @@ impl App {
         if self.working.is_some() {
             self.stream.turn_end(self.abort.load(Ordering::Relaxed), result.as_ref().err().map(String::as_str));
         }
+        let suggest_answer = match &result {
+            Ok(answer) if !self.abort.load(Ordering::Relaxed) && !answer.trim().is_empty() => Some(answer.clone()),
+            _ => None,
+        };
         if let Err(error) = result {
             self.push(Item::Error(error));
+        }
+        if let Some(answer) = suggest_answer
+            && self.settings.prompt_suggestions
+            && self.user_active_for_suggestion
+            && self.editor.is_empty()
+        {
+            self.user_active_for_suggestion = false;
+            self.spawn_prompt_suggestion(answer);
         }
         if let Some(started) = self.working.take() {
             let usage = std::mem::take(&mut self.prompt_usage);
@@ -461,6 +509,83 @@ impl App {
             self.panel = Some(Panel::Plan { index: 0 });
         }
         self.git_due = Some(Instant::now());
+        self.refresh_status_line();
+    }
+
+    pub(super) fn refresh_status_line(&self) {
+        let cmd = if !self.settings.status_line_command.is_empty() {
+            self.settings.status_line_command.clone()
+        } else if let Some(claude_cmd) = statusline::claude_status_line_command(&self.home) {
+            claude_cmd
+        } else {
+            return;
+        };
+        let window = self.context_window();
+        let used_pct = (self.context_tokens * 100).checked_div(window).unwrap_or(0);
+        let cost = usage::total_cost(&self.session_usage, &self.client.catalog()).unwrap_or(0.0);
+        let payload = json!({
+            "session_id": self.session_id,
+            "version": env!("CARGO_PKG_VERSION"),
+            "workspace": { "current_dir": self.cwd },
+            "model": { "id": self.settings.model, "display_name": self.model().as_ref().map_or(self.settings.model.clone(), models::short_label) },
+            "context_window": { "context_window_size": window, "used_tokens": self.context_tokens, "used_percentage": used_pct },
+            "cost": { "total_cost_usd": cost },
+            "git_branch": self.git.branch.as_deref().unwrap_or_default(),
+            "permission_mode": self.settings.permission_mode.label(),
+        });
+        let cwd = self.cwd.clone();
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            if let Ok(lines) = statusline::run_command(&cmd, &cwd, &payload, statusline::TIMEOUT) {
+                let _ = events.send(Msg::StatusLine(lines));
+            }
+        });
+    }
+
+    fn spawn_prompt_suggestion(&self, answer: String) {
+        let model = if !self.settings.small_model.is_empty() {
+            self.settings.small_model.clone()
+        } else if !self.settings.model.is_empty() {
+            self.settings.model.clone()
+        } else {
+            return;
+        };
+        let last_user = self
+            .entries
+            .iter()
+            .rev()
+            .find_map(|e| match &e.item {
+                Item::User(text) => Some(text.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let prompt = format!("User: {}\n\nAssistant: {}", last_user.chars().take(600).collect::<String>(), answer.chars().take(1200).collect::<String>());
+        let client = self.client.clone();
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            const SYSTEM: &str = "Suggest one short, concrete follow-up prompt (3 to 8 words, no quotes, no punctuation at the end) the user might type next. Reply with only the prompt text.";
+            let req = crate::api::plain_request(&model, SYSTEM, &prompt, 48);
+            let abort = AtomicBool::new(false);
+            if let Ok(reply) = client.send_quiet(&req, &abort) {
+                let text = reply
+                    .message
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .find_map(|b| (b["type"] == "text").then(|| b["text"].as_str()).flatten())
+                    .unwrap_or_default()
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .trim_matches(['"', '\'', '`'])
+                    .to_string();
+                if !text.is_empty() && text.chars().count() <= 80 {
+                    let _ = events.send(Msg::Suggestion(text));
+                }
+            }
+        });
     }
 }
 

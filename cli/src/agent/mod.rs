@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 pub mod condense;
 pub mod context;
 pub mod edit_hooks;
+pub mod hooks;
 pub mod lsp;
 pub mod modes;
 pub mod peers;
@@ -24,6 +25,7 @@ pub mod usage;
 pub mod workflow;
 
 mod agent_tools;
+pub mod agents;
 mod code;
 mod compaction;
 pub(crate) mod memory;
@@ -223,6 +225,8 @@ pub struct Agent {
     message_thread: api::MessageThread,
     /// Set from the UI thread to stop the stream and kill a running bash command.
     pub abort: Arc<AtomicBool>,
+    /// Set by Ctrl+B in the TUI to detach a running foreground command or subagent to the background.
+    pub background_request: Arc<AtomicBool>,
     /// Messages typed while the agent works; delivered with the next tool results.
     pub steering: Steering,
     /// Blocks the running call returns after its text: AskUserQuestion's pasted images, or Video's frames and the speech between them.
@@ -251,6 +255,8 @@ pub struct Agent {
     /// `settings.permissions`: a deny rule refuses a call in every mode.
     pub permission_rules: permissions::Rules,
     pub before_tool: Vec<crate::settings::ToolHook>,
+    pub hooks: Value,
+    pub sandbox: tools::sandbox::Config,
     /// Shared with the UI, which shows it and lets the user edit it in /todos.
     pub todos: Arc<Mutex<Todos>>,
     /// Shared with the UI for the footer and /goal pause, which must work mid-turn.
@@ -495,6 +501,7 @@ impl Agent {
             tool_calls: 0,
             message_thread: api::MessageThread::default(),
             abort: Arc::default(),
+            background_request: Arc::default(),
             steering: Arc::new(Mutex::new(Vec::new())),
             result_blocks: Vec::new(),
             late_results: Vec::new(),
@@ -511,6 +518,8 @@ impl Agent {
             grants: Arc::default(),
             permission_rules: settings.permissions.clone(),
             before_tool: settings.before_tool.clone(),
+            hooks: settings.hooks.clone(),
+            sandbox: settings.sandbox.clone(),
             todos: Arc::default(),
             goal: Arc::default(),
             user_requests: Vec::new(),
@@ -581,8 +590,39 @@ impl Agent {
 
     /// `typed` is false for a prompt the agent wrote itself, as a goal continuation is.
     fn turn(&mut self, text: &str, typed: bool, emit: &mut dyn FnMut(Event)) -> Result<String, String> {
-        let text = &self.plugin_input(text, emit).inspect_err(|error| self.report_to_orchestrator(&format!("The turn failed: {error}"), emit))?;
-        let result = self.answer_prompt(text, typed, emit);
+        let mut prompt_text = self.plugin_input(text, emit).inspect_err(|error| self.report_to_orchestrator(&format!("The turn failed: {error}"), emit))?;
+        if typed && !prompt_text.is_empty() {
+            let cfg = self.hook_config();
+            if cfg.has_active("UserPromptSubmit") {
+                let payload = json!({
+                    "session_id": self.session.id,
+                    "prompt": prompt_text,
+                });
+                let outcome = cfg.run("UserPromptSubmit", None, &payload, &self.cwd);
+                if let Some(reason) = outcome.blocked {
+                    self.report_to_orchestrator(&format!("The turn failed: {reason}"), emit);
+                    return Err(reason);
+                }
+                if !outcome.additional_context.is_empty() {
+                    prompt_text.push_str("\n\n");
+                    prompt_text.push_str(&outcome.additional_context.join("\n"));
+                }
+            }
+        }
+        let result = self.answer_prompt(&prompt_text, typed, emit);
+        let stop_event = if self.parent.is_some() { "SubagentStop" } else { "Stop" };
+        let cfg = self.hook_config();
+        if cfg.has_active(stop_event) {
+            let payload = json!({
+                "session_id": self.session.id,
+                "stop_hook_active": true,
+                "error": result.as_ref().err(),
+            });
+            let outcome = cfg.run(stop_event, None, &payload, &self.cwd);
+            if let Some(reason) = outcome.blocked {
+                emit(Event::Notice(format!("{stop_event} hook: {reason}")));
+            }
+        }
         // A title is cosmetic: on failure /resume falls back to the first prompt line, and one still naming waits for the next prompt.
         if let Some(naming) = self.pending_title.take_if(|naming| naming.is_finished())
             && let Ok(Ok(title)) = naming.join()
@@ -896,7 +936,7 @@ impl Agent {
     /// Work whose result has yet to reach the model. Follow-ups are read last: a run queues its own while it flips to done.
     pub fn has_background_work(&self) -> bool {
         self.workflows.lock().unwrap().iter().any(|run| run.is_running())
-            || self.subagents.lock().unwrap().list.iter().any(|run| run.background && run.is_running())
+            || self.subagents.lock().unwrap().list.iter().any(|run| run.background.load(Ordering::Relaxed) && run.is_running())
             || !self.follow_ups.lock().unwrap().is_empty()
     }
 
@@ -939,11 +979,17 @@ impl Agent {
         self.history.apply(entry)
     }
 
+    pub fn hook_config(&self) -> hooks::HookConfig {
+        hooks::HookConfig::load(&self.home, &self.cwd, prompt::is_trusted(&self.trusted_projects, &self.cwd), &self.hooks)
+    }
+
     /// Applies settings changed in /settings; `model` is the catalog entry for `settings.model`, `cheap_model` the `small_model` setting or its provider's cheapest.
     fn apply(&mut self, settings: &Settings, model: &Model, cheap_model: &str) {
         self.trusted_projects = settings.trusted_projects.clone();
         self.permission_rules = settings.permissions.clone();
         self.before_tool = settings.before_tool.clone();
+        self.hooks = settings.hooks.clone();
+        self.sandbox = settings.sandbox.clone();
         self.model = settings.model.clone();
         self.effort = settings.thinking.clone();
         self.speed = settings.speed.clone();

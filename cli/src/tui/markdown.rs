@@ -9,12 +9,12 @@ use syntect::parsing::ParseState;
 use super::diff::{HIGHLIGHTED_LINES, SYNTAXES, highlighted, syntax_theme};
 use super::render::{Line, MUTED, PLAIN, Span, Style, line_width, span, wrap};
 
-const BULLET: Style = Style::fg(245);
-const INLINE_CODE: Style = Style::fg(245);
-const CODE: Style = Style::fg(252);
+const BULLET: Style = Style::rgb(0x9e9e9e);
+const INLINE_CODE: Style = Style::rgb(0x58a6ff);
+const CODE: Style = Style::rgb(0xe6edf3);
 const CODE_BORDER: Style = Style::rgb(0x555555);
-const QUOTE: Style = Style::fg(245);
-const LINK: Style = Style::fg(245).underline();
+const QUOTE: Style = Style::rgb(0x9e9e9e);
+const LINK: Style = Style::rgb(0x58a6ff).underline();
 
 /// Renders assistant markdown to `width` columns with pi's indent of one space.
 pub fn render(text: &str, width: usize) -> Vec<Line> {
@@ -33,7 +33,7 @@ pub fn render(text: &str, width: usize) -> Vec<Line> {
     let base = |list_columns: usize, quote: usize| -> Line {
         let mut indent = vec![span(" ", PLAIN)];
         for _ in 0..quote {
-            indent.push(span("│ ", QUOTE));
+            indent.push(span("▎ ", QUOTE));
         }
         if list_columns > 0 {
             indent.push(span(" ".repeat(list_columns), PLAIN));

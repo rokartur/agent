@@ -2396,12 +2396,9 @@ fn session_of(thread: &Entity<ThreadView>, cx: &App) -> Entity<Session> {
 
 /// A new worktree for a fork of the session in `cwd`, from its HEAD; None outside git.
 fn fork_worktree(meta: &mut SessionMeta, cwd: &str, root: &Path) -> Option<workspace::Creation> {
-    // shortcut: two git calls on the UI thread, about 10 ms; move them off it if a fork ever stalls a frame.
-    let repo = workspace::repo_of(Path::new(cwd)).ok()?;
-    let head = workspace::git(Path::new(cwd), &["rev-parse", "HEAD"]).ok()?;
-    let path = workspace::worktree_path(root, &repo, &meta.id);
-    meta.cwd = path.to_string_lossy().into_owned();
-    Some(workspace::Creation { repo, path, name: meta.id.clone(), start_from: head.trim().to_string() })
+    let plan = workspace::fork_creation(Path::new(cwd), root, &meta.id)?;
+    meta.cwd = plan.path.to_string_lossy().into_owned();
+    Some(plan)
 }
 
 /// The surface and diff pane of the chat's `session`, and what the window listens to on them.

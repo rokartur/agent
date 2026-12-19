@@ -1,5 +1,5 @@
+use super::render::{char_width, width as display_width};
 use std::time::{Duration, Instant};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
@@ -126,7 +126,7 @@ fn word_at(point: Point, text: &str) -> Option<(Point, Point)> {
 
 /// First and last cell of the line under `point`.
 fn line_at(point: Point, text: &str) -> (Point, Point) {
-    (Point { column: 0, ..point }, Point { column: text.width().saturating_sub(1), ..point })
+    (Point { column: 0, ..point }, Point { column: display_width(text).saturating_sub(1), ..point })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -151,7 +151,7 @@ fn word_bounds(text: &str, column: usize) -> Option<(usize, usize)> {
     let mut cells: Vec<(usize, usize, Class)> = Vec::new();
     let mut col = 0;
     for ch in text.chars() {
-        let width = ch.width().unwrap_or(0);
+        let width = char_width(ch);
         let class = match cells.last() {
             Some(&(_, _, previous)) if width == 0 => previous,
             _ => class(ch),
