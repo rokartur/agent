@@ -127,16 +127,24 @@ const EDGE_SCROLL: Duration = Duration::from_millis(40);
 const PERMISSION_SETTLE: Duration = Duration::from_millis(400);
 const AUTO_DENIALS: usize = 5;
 
+const CLAUDE: Style = Style::rgb(0xff7b54);
+const CLAUDE_SHIMMER: Style = Style::rgb(0xffb088);
+const PERMISSION: Style = Style::rgb(0x58a6ff);
+const AUTO_ACCEPT: Style = Style::rgb(0xc084fc);
+const PLAN_MODE: Style = Style::rgb(0x2dd4bf);
+const BASH_BORDER: Style = Style::rgb(0xff5fb4);
+const PROMPT_BORDER: Style = Style::rgb(0x767676);
+const BG_PILL: Style = Style::rgb(0x00d9ff);
 const WARN: Style = Style::rgb(0xffb340);
 const FOOTER_SEPARATOR: &str = " · ";
 const SYSTEM: Style = Style::rgb(0x58a6ff);
 const OK: Style = Style::rgb(0x3fdc6a);
 const ERROR: Style = Style::rgb(0xff5c57);
-const TOOL_NAME: Style = Style::rgb(0xffffff);
-const TOOL_ARGS: Style = Style::rgb(0x6c6c6c);
-const NOTICE_TEXT: Style = Style::rgb(0xbbbbbb);
-const PROMPT_BG: u8 = 237;
-const PROMPT_LEAD: Style = TOOL_NAME.bold();
+const TOOL_NAME: Style = Style::rgb(0xffffff).bold();
+const TOOL_ARGS: Style = Style::rgb(0x9e9e9e);
+const NOTICE_TEXT: Style = Style::rgb(0xd0d0d0);
+const PROMPT_BG: render::Color = render::Color::Rgb(0x373737);
+const PROMPT_LEAD: Style = Style::rgb(0x58a6ff).bold();
 
 enum Msg {
     Attached(server::Client),
@@ -336,21 +344,26 @@ const EDITOR_ROWS: usize = 10;
 const SCROLL_LINES: [usize; 5] = [1, 2, 3, 5, 10];
 const ALT: &str = if cfg!(target_os = "macos") { "Option" } else { "Alt" };
 
-const HOTKEYS: [(&str, &[(&str, &str)]); 4] = [
+const HOTKEYS: [(&str, &[(&str, &str)]); 5] = [
     (
-        "Send",
+        "Send & Prompts",
         &[
-            ("Enter", "send; while working, steers the turn or waits for it to end, per Messages while working"),
+            ("!", "shell mode (run a bash command)"),
+            ("/", "commands and skills menu"),
+            ("@", "file path completion"),
+            ("/btw", "ask a side question without saving to the session"),
+            ("Enter", "send; while working, steers the turn or queues it per Messages while working"),
             (if cfg!(target_os = "macos") { "Option+Enter" } else { "Alt+Enter" }, "while working, send the other way; otherwise a new line"),
-            ("Shift+Enter", "new line (also Ctrl+J)"),
-            ("Tab", "complete a /command or /skill, or an @path"),
-            ("Up, Down", "history, menu selection"),
+            ("Shift+Enter, Ctrl+J", "new line"),
+            ("Tab", "complete a /command, /skill, @path, or accept ghost suggestion"),
+            ("Up, Down", "prompt history and menu selection"),
+            ("Ctrl+P, Ctrl+N", "previous / next history entry"),
             ("Ctrl+R", "search previous prompts"),
-            (if cfg!(target_os = "macos") { "Option+Up" } else { "Alt+Up" }, "edit queued messages"),
+            (if cfg!(target_os = "macos") { "Option+Up" } else { "Alt+Up" }, "edit queued and steering messages"),
         ],
     ),
     (
-        "Edit",
+        "Edit & Clipboard",
         &[
             (
                 if cfg!(target_os = "macos") {
@@ -365,37 +378,47 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 4] = [
             ("Ctrl+A E U K W", "line editing (kills push to kill ring)"),
             (if cfg!(target_os = "macos") { "Ctrl+Y, Option+Y" } else { "Ctrl+Y, Alt+Y" }, "yank killed text, cycle kill ring"),
             (if cfg!(target_os = "macos") { "Option+D, Ctrl+Delete" } else { "Alt+D, Ctrl+Delete" }, "delete word forward"),
-            ("Ctrl+P, Ctrl+N", "previous / next history entry"),
             ("Ctrl+G, Ctrl+X Ctrl+E", "open the prompt in $VISUAL / $EDITOR"),
             ("Ctrl+S", "stash or restore the current draft"),
             (if cfg!(windows) { "Alt+V, Ctrl+V" } else { "Ctrl+V" }, "paste image from clipboard"),
+            (if cfg!(target_os = "macos") { "Cmd+C" } else { "Ctrl+C" }, "copy selected text"),
             ("Ctrl+C", "clear the editor"),
         ],
     ),
     (
-        "View",
+        "View & Modes",
         &[
-            ("Ctrl+O", "expand tool output and thinking"),
+            ("?", "toggle inline shortcuts sheet (empty editor)"),
+            ("Ctrl+O", "expand or collapse tool output and thinking"),
+            ("Ctrl+L", "redraw the screen"),
             ("Shift+Tab", "cycle ask, accept edits, plan and auto (also Alt+M)"),
-            (if cfg!(target_os = "macos") { "Option+T" } else { "Alt+T" }, "cycle thinking level"),
+            (if cfg!(target_os = "macos") { "Option+T" } else { "Alt+T" }, "cycle thinking / effort level"),
             (if cfg!(target_os = "macos") { "Option+P" } else { "Alt+P" }, "open the model picker"),
+            (if cfg!(target_os = "macos") { "Option+Shift+P" } else { "Alt+Shift+P" }, "cycle models pinned with Tab in /model"),
             (if cfg!(target_os = "macos") { "Option+O" } else { "Alt+O" }, "step speed, as /fast"),
-            ("Left, Right", "adjust effort in /model or /effort"),
-            ("s", "apply /effort for this session only"),
-            ("Tab", "toggle Ultracode in /effort"),
-            (if cfg!(target_os = "macos") { "Option+Shift+P" } else { "Alt+Shift+P" }, "cycle the models pinned with Tab in /model"),
             ("PageUp, PageDown", "scroll the transcript"),
             (if cfg!(target_os = "macos") { "Option+Down" } else { "Alt+Down" }, "jump to the latest message"),
-            ("Down", "walk the shells and agents pills (Left/Right between them) and workflows, Enter opens one (empty editor)"),
-            (if cfg!(target_os = "macos") { "Cmd+Shift+B" } else { "Super+Shift+B" }, "switch the branch, or move the session to another worktree"),
+            ("Down", "walk shells, agents, sessions and workflows below the prompt (empty editor)"),
+            (if cfg!(target_os = "macos") { "Cmd+Shift+B" } else { "Super+Shift+B" }, "switch branch or move session to another worktree"),
+        ],
+    ),
+    (
+        "Panels",
+        &[
+            ("/effort", "Left/Right adjust · s session only · Tab toggle Ultracode"),
+            ("/model", "Tab pin · Left/Right adjust effort"),
+            ("/config", "Up/Down across tabs, search and settings · Left/Right tabs"),
+            ("/git", "Enter open diff · Left/Right fold checkout · q close sidebar"),
+            ("/voice", "Enter stop and transcribe · Esc or Ctrl+C cancel"),
+            ("Ctrl+X O / Y", "inspect or approve last auto-mode denial"),
         ],
     ),
     (
         "Stop",
         &[
-            ("Esc", "abort the running turn; before any answer, take the prompt back into the editor"),
-            ("Ctrl+B", "move a running foreground command or subagent to the background (rebindable via chat:background)"),
-            ("Esc Esc", "rewind to an earlier prompt, its files or both, as /rewind (idle)"),
+            ("Esc", "close shortcuts / panel, or abort the running turn (before any answer, retracts the prompt)"),
+            ("Ctrl+B", "move a running foreground command or subagent to the background"),
+            ("Esc Esc", "rewind to an earlier prompt, its files or both (idle)"),
             #[cfg(unix)]
             ("Ctrl+Z", "suspend to the shell (fg resumes; the session server keeps running)"),
             ("Ctrl+C Ctrl+C", "quit"),
@@ -588,6 +611,8 @@ struct App {
     /// Shift+Tab reaches full access only in a session that started in it, like Claude Code's bypass mode.
     full_access_in_cycle: bool,
     hint: Option<(String, Instant)>,
+    /// Inline Claude Code-style shortcuts sheet toggled with `?` on an empty editor.
+    show_shortcuts: bool,
     /// Shown once the terminal confirms the copy, so a clipboard that failed never reads as copied.
     pending_copy: Option<Copied>,
     /// Image blocks pasted into the editor; `[Image #n]` in the text refers to `images[n - 1]`.
@@ -967,6 +992,7 @@ impl App {
             pending_chord: None,
             full_access_in_cycle,
             hint: None,
+            show_shortcuts: false,
             pending_copy: None,
             images: Vec::new(),
             stashed_draft: None,

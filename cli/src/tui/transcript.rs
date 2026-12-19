@@ -1,7 +1,12 @@
 use super::*;
 
+#[cfg(target_os = "macos")]
+pub(super) const CIRCLE: &str = "⏺";
+#[cfg(not(target_os = "macos"))]
+pub(super) const CIRCLE: &str = "●";
+
 pub(super) fn update_todos_lines(tasks: &[Task], width: usize) -> Vec<Line> {
-    let mut lines = vec![vec![span("✓", OK), span(" Update Todos", TOOL_NAME)]];
+    let mut lines = vec![vec![span(CIRCLE, OK), span(" Update Todos", TOOL_NAME)]];
     for (index, task) in tasks.iter().enumerate() {
         let gutter = if index == 0 { "  ⎿ " } else { "    " };
         let mut row = vec![span(gutter, MUTED)];
@@ -67,30 +72,41 @@ pub(super) fn render_item_opts(item: &Item, width: usize, expanded: bool, thinki
             if !lines.is_empty() && !text.trim().is_empty() {
                 lines.push(Vec::new());
             }
-            // One column of margin, matching the thinking text above.
-            for line in markdown::render(&crate::agent::without_reminders(text), width.saturating_sub(1)) {
-                let mut indented = vec![span(" ", PLAIN)];
-                indented.extend(line);
-                lines.push(indented);
+            // Claude Code's `⏺ ` lead on the first line, 2-space hanging indent on subsequent lines.
+            let mut first_bullet = true;
+            for mut line in markdown::render(&crate::agent::without_reminders(text), width.saturating_sub(1)) {
+                if first_bullet && !line.is_empty() {
+                    if line.first().is_some_and(|s| s.text == " ") {
+                        line[0] = span(format!("{CIRCLE} "), BRIGHT);
+                    } else {
+                        line.insert(0, span(format!("{CIRCLE} "), BRIGHT));
+                    }
+                    first_bullet = false;
+                    lines.push(line);
+                } else {
+                    let mut indented = vec![span(" ", PLAIN)];
+                    indented.extend(line);
+                    lines.push(indented);
+                }
             }
             lines
         }
         Item::Tool { name, input, result, progress, calls, .. } => {
             let mut lines = render_tool_opts(name, input, result.as_ref(), width, expanded, inline_diffs, cwd);
             // A script's calls go between its code and its result.
-            let at = lines.iter().position(|line| line.first().is_some_and(|lead| lead.text == "└ ")).unwrap_or(lines.len());
+            let at = lines.iter().position(|line| line.first().is_some_and(|lead| lead.text == "  ⎿ ")).unwrap_or(lines.len());
             let rows = calls.iter().flat_map(|call| render_item_opts(call, width.saturating_sub(2), expanded, thinking_shown, inline_diffs, cwd)).map(|row| [vec![span("  ", PLAIN)], row].concat());
             lines.splice(at..at, rows);
             if let Some(progress) = progress.as_ref().filter(|_| result.is_none()) {
-                lines.push(truncate(&vec![span("└ ", MUTED), span(progress, MUTED)], width));
+                lines.push(truncate(&vec![span("  ⎿ ", MUTED), span(progress, MUTED)], width));
             }
             lines
         }
         Item::Todos(tasks) => update_todos_lines(tasks, width),
         Item::Done { took, usage, total } => {
-            let stats = format!(" ↑{} ↓{} · total {}", tokens(usage.input), tokens(usage.output), duration(*total));
+            let stats = format!(" · ↑{} ↓{} · total {}", tokens(usage.input), tokens(usage.output), duration(*total));
             // transcript_tail redraws this glyph per the working_animation setting.
-            vec![vec![done_mark("star", DONE_FLASH), span(format!(" {}", duration(*took)), MUTED), span(stats, DIM)]]
+            vec![vec![done_mark("flower", DONE_FLASH), span(format!(" Worked for {}", duration(*took)), MUTED), span(stats, DIM)]]
         }
     }
 }
@@ -123,12 +139,12 @@ fn peer_lines(source: &str, text: &str, width: usize, expanded: bool) -> Vec<Lin
 }
 
 fn more_lines(hidden: usize) -> Line {
-    vec![span(format!("  … {hidden} more lines · ctrl+o"), MUTED)]
+    vec![span(format!("    … +{hidden} lines (ctrl+o to expand)"), MUTED)]
 }
 
 pub(super) fn image_row(tag: &str) -> Line {
-    let Some((name, path)) = tag.split_once("] ") else { return vec![span("  └ ", MUTED), span(tag, PLAIN)] };
-    vec![span("  └ ", MUTED), span(format!("{name}]"), PLAIN), span(format!(" {path}"), MUTED)]
+    let Some((name, path)) = tag.split_once("] ") else { return vec![span("  ⎿ ", MUTED), span(tag, PLAIN)] };
+    vec![span("  ⎿ ", MUTED), span(format!("{name}]"), PLAIN), span(format!(" {path}"), MUTED)]
 }
 
 pub(super) fn system_lines(icon: &str, source: &str, text: &str, style: Style, width: usize) -> Vec<Line> {
@@ -211,16 +227,16 @@ pub(super) fn render_tool(name: &str, input: &Value, result: Option<&(String, bo
 fn render_tool_opts(name: &str, input: &Value, result: Option<&(String, bool)>, width: usize, expanded: bool, inline_diffs: bool, cwd: &Path) -> Vec<Line> {
     // The list itself replaces this row once the call ends; see show_todos.
     if result.is_none() && edits_todos(name, input) {
-        return vec![vec![span("•", MUTED), span(" Update Todos", TOOL_NAME)]];
+        return vec![vec![span(CIRCLE, CLAUDE), span(" Update Todos", TOOL_NAME)]];
     }
     let edits_lines = matches!(name, "ReplaceLines" | "Edit" | "InsertLines");
     // Collapsed, a multi-line success shows its first rows; one line fits the header, an edit has its diff stat, a failure its last line.
     let multi_line = result.is_some_and(|(output, is_error)| !is_error && output.lines().filter(|line| !line.trim().is_empty()).nth(1).is_some());
     let preview = !expanded && multi_line && !edits_lines && skill_name(name, input).is_none();
     let (icon, icon_style) = match result {
-        None => ("•", MUTED),
-        Some((_, false)) => ("✓", OK),
-        Some((_, true)) => ("✗", ERROR),
+        None => (CIRCLE, CLAUDE),
+        Some((_, false)) => (CIRCLE, OK),
+        Some((_, true)) => (CIRCLE, ERROR),
     };
     if let Some(answers) = result.filter(|_| name == "AskUserQuestion").and_then(|(output, _)| crate::tools::ask::answered(input, output)) {
         return answer_lines(icon, icon_style, &answers, width);
@@ -228,7 +244,7 @@ fn render_tool_opts(name: &str, input: &Value, result: Option<&(String, bool)>, 
     let header = match skill_name(name, input) {
         Some(skill) => {
             let hint = if expanded { "" } else { " (ctrl+o to expand)" };
-            vec![span(icon, icon_style), span(" Skill ", TOOL_NAME), span(skill, TOOL_ARGS), span(hint, DIM)]
+            vec![span(icon, icon_style), span(" Skill", TOOL_NAME), span(format!("({skill})"), TOOL_ARGS), span(hint, DIM)]
         }
         None => {
             let (tool, server) = match mcp_tool(name) {
@@ -238,7 +254,7 @@ fn render_tool_opts(name: &str, input: &Value, result: Option<&(String, bool)>, 
             let mut header = vec![span(icon, icon_style), span(format!(" {tool}"), TOOL_NAME)];
             let args = tool_args(name, input, cwd);
             if !args.is_empty() {
-                let mut arg_span = span(format!(" {args}"), TOOL_ARGS);
+                let mut arg_span = span(format!("({args})"), TOOL_ARGS);
                 if matches!(name, "Read" | "Write" | "Edit" | "ReplaceLines" | "InsertLines")
                     && let Some(file_path) = input["file_path"].as_str().filter(|p| !p.is_empty())
                 {
@@ -294,19 +310,19 @@ fn render_tool_opts(name: &str, input: &Value, result: Option<&(String, bool)>, 
     lines
 }
 
-/// The first `limit` rows of a tool's output under `└`, then how many more there are.
+/// The first `limit` rows of a tool's output under Claude Code's `  ⎿ `, then how many more there are.
 fn output_lines(output: &str, style: Style, is_diff: bool, limit: usize, width: usize) -> Vec<Line> {
     let pretty = serde_json::from_str::<Value>(output).ok().filter(|v| v.is_object() || v.is_array()).and_then(|v| serde_json::to_string_pretty(&v).ok());
     let output = pretty.as_deref().unwrap_or(output);
     let mut lines = Vec::new();
     for (index, line) in output.lines().take(limit).map(|line| line.trim_end_matches('\r').replace('\t', "    ")).enumerate() {
-        let lead = if index == 0 { "└ " } else { "  " };
+        let lead = if index == 0 { "  ⎿ " } else { "    " };
         let style = if is_diff && line.starts_with("@@") {
             MUTED
         } else {
             match line.chars().next() {
-                Some('+') if is_diff => OK,
-                Some('-') if is_diff => ERROR,
+                Some('+') if is_diff => OK.on_rgb(0x1b4d2e),
+                Some('-') if is_diff => ERROR.on_rgb(0x5c1f28),
                 _ => style,
             }
         };
@@ -316,7 +332,7 @@ fn output_lines(output: &str, style: Style, is_diff: bool, limit: usize, width: 
     if hidden > 0 && limit < TOOL_OUTPUT_LINES {
         lines.push(more_lines(hidden));
     } else if hidden > 0 {
-        lines.push(vec![span(format!("  … {hidden} more lines"), MUTED)]);
+        lines.push(vec![span(format!("    … +{hidden} lines"), MUTED)]);
     }
     lines
 }
@@ -358,7 +374,7 @@ pub(super) fn answer_lines(icon: &str, icon_style: Style, answers: &[(String, St
         }
         lines.extend(rows);
         let mut rows = wrap(&[span(answer, PLAIN)], width, &vec![span("    ", PLAIN)]);
-        rows[0][0] = span("  └ ", MUTED);
+        rows[0][0] = span("  ⎿ ", MUTED);
         lines.extend(rows);
     }
     lines
@@ -522,7 +538,7 @@ pub(super) fn folded_summary<'a>(items: impl Iterator<Item = &'a Item>, turn: Op
     }
     let mut text = parts.join(", ");
     let mut stats = String::new();
-    let icon = span("✓", OK);
+    let icon = span(CIRCLE, OK);
     match turn {
         None => {
             if let Some(first) = text.get(..1) {

@@ -1,5 +1,5 @@
-use super::OK;
 use super::render::{ACTIVE_TAB, BRIGHT, DIM, Line, MUTED, PLAIN, line_width, span, width, wrap};
+use super::{OK, PERMISSION, PROMPT_BORDER};
 
 pub struct Row {
     pub left: String,
@@ -39,12 +39,12 @@ pub struct List<'a> {
 
 impl List<'_> {
     pub fn render(&self, columns: usize, max_rows: usize) -> Vec<Line> {
-        let mut head = wrap(&header(&self.title, self.tabs, self.tab), columns, &Vec::new());
+        let mut head = wrap(&header(&self.title, self.tabs, self.tab), columns, &vec![span("  ", PLAIN)]);
         if let Some(search) = &self.search {
-            head.push(vec![span(format!("> {search}"), BRIGHT.bold())]);
+            head.push(vec![span("  ⌕ ", PERMISSION), span(search, BRIGHT)]);
         }
         if self.rows.is_empty() {
-            head.push(vec![span(format!("  {}", self.empty), MUTED)]);
+            head.push(vec![span(format!("    {}", self.empty), MUTED)]);
         }
         let left_width = self.rows.iter().map(|r| width(&r.left)).max().unwrap_or(0);
         // A row deleted under the selection leaves it past the end until the next key; mark the last row instead.
@@ -58,7 +58,7 @@ impl List<'_> {
     }
 }
 
-/// `Title   Tab   Tab` with the active tab on a background.
+/// `  Title   Tab   Tab` with the active tab in Claude Code inverse style.
 pub fn header(title: &str, tabs: &[&str], active: usize) -> Line {
     let mut header = vec![span(title, BRIGHT.bold())];
     for (index, tab) in tabs.iter().enumerate() {
@@ -68,15 +68,15 @@ pub fn header(title: &str, tabs: &[&str], active: usize) -> Line {
     header
 }
 
-/// A panel around rows the caller styles: a blank line, `head`, the `max_rows` rows around `selected` behind a `→`, `n/len` when they scroll, key hints.
-/// `row` gives a left column and the rest; the rest wraps to `columns`, its next lines indented under its start.
+/// Claude Code dialog panel: a full-width top divider, `head`, the `max_rows` rows around `selected` behind `  → `,
+/// `n/len` when they scroll, and dim italic key hints separated by ` · `.
 pub fn frame(head: Vec<Line>, len: usize, selected: usize, hint: &str, columns: usize, max_rows: usize, row: impl Fn(usize) -> (Line, Line)) -> Vec<Line> {
-    let mut lines = vec![Vec::new()];
+    let mut lines = if head.is_empty() { Vec::new() } else { vec![vec![span("─".repeat(columns), PROMPT_BORDER)]] };
     lines.extend(head);
     let first = (selected + 1).saturating_sub(max_rows);
     let mut rows = Vec::new();
     for index in first..len.min(first + max_rows) {
-        let marker = if index == selected { "→ " } else { "  " };
+        let marker = if index == selected { "  → " } else { "    " };
         let (left, rest) = row(index);
         let mut prefix = vec![span(marker, OK)];
         prefix.extend(left);
@@ -88,23 +88,32 @@ pub fn frame(head: Vec<Line>, len: usize, selected: usize, hint: &str, columns: 
         lines.extend(if stacked { stack(prefix, &rest, columns) } else { hang(prefix, &rest, columns) });
     }
     if len > max_rows {
-        lines.extend([Vec::new(), vec![span(format!("  {}/{len}", selected + 1), DIM)]]);
+        lines.extend([Vec::new(), vec![span(format!("    {}/{len}", selected + 1), DIM)]]);
     }
     lines.push(Vec::new());
     lines.extend(hints(hint, columns));
     lines
 }
 
-/// Key hints `key action     key action` wrapped between hints, so a key stays on the line of its action.
+/// Key hints separated by ` · ` in Claude Code's dim italic style, wrapped between hints so a key stays with its action.
 pub fn hints(hint: &str, columns: usize) -> Vec<Line> {
+    let indent = vec![span("  ", PLAIN)];
+    let room = columns.saturating_sub(2).max(1);
     let mut rows: Vec<String> = Vec::new();
-    for part in hint.split("     ") {
+    for part in hint.split("     ").flat_map(|chunk| chunk.split(" · ")) {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
         match rows.last_mut() {
-            Some(row) if width(row) + 5 + width(part) <= columns => *row = format!("{row}     {part}"),
+            Some(row) if width(row) + 3 + width(part) <= room => *row = format!("{row} · {part}"),
             _ => rows.push(part.to_string()),
         }
     }
-    rows.iter().flat_map(|row| wrap(&[span(row.as_str(), MUTED)], columns, &Vec::new())).collect()
+    if rows.is_empty() {
+        return vec![vec![span("  ", PLAIN)]];
+    }
+    rows.iter().flat_map(|row| wrap(&[span(row.as_str(), MUTED.italic())], columns, &indent)).collect()
 }
 
 /// `prefix` then `rest` wrapped to `columns`, its next lines indented to the width of `prefix`.
@@ -143,13 +152,14 @@ mod tests {
         let rows = [Row { left: "a".into(), right: vec![span("x", MUTED)] }, Row { left: "abc".into(), right: vec![span("y", MUTED)] }];
         let panel = List { title: "Sessions 2".into(), tabs: &["One", "Two"], tab: 0, search: None, rows: &rows, selected: 1, empty: "", hint: "esc close" };
         let lines = panel.render(30, 5);
-        assert_eq!(text(&lines[1]), "Sessions 2   One   Two");
-        assert_eq!(lines[1][2].style, ACTIVE_TAB);
-        assert_eq!(text(&lines[2]), "  a      x");
-        assert_eq!(text(&lines[3]), "→ abc    y");
+        assert_eq!(text(&lines[0]), "─".repeat(30));
+        assert_eq!(text(&lines[1]), "  Sessions 2   One   Two");
+        assert_eq!(lines[1][3].style, ACTIVE_TAB);
+        assert_eq!(text(&lines[2]), "    a      x");
+        assert_eq!(text(&lines[3]), "  → abc    y");
         assert_eq!(lines[3][0].style, OK);
         assert_eq!(lines[3][1].style, BRIGHT.bold());
-        assert_eq!(text(&lines[5]), "esc close");
+        assert_eq!(text(&lines[5]), "  esc close");
     }
 
     #[test]
@@ -157,15 +167,15 @@ mod tests {
         let rows = [Row { left: "a".into(), right: vec![span("x", MUTED)] }, Row { left: "abc".into(), right: vec![span("✓\u{a0}standard  fast", MUTED)] }];
         let panel = List { title: "S".into(), tabs: &[], tab: 0, search: None, rows: &rows, selected: 0, empty: "", hint: "↑↓ navigate     esc close" };
         let lines: Vec<String> = panel.render(16, 5).iter().map(text).collect();
-        assert_eq!(lines[2..], ["→ a      ", "    x", "  abc    ", "    ✓\u{a0}standard  ", "    fast", "", "↑↓ navigate", "esc close"]);
+        assert_eq!(lines[2..], ["  → a      ", "    x", "    abc    ", "    ✓\u{a0}standard  ", "    fast", "", "  ↑↓ navigate", "  esc close"]);
     }
 
     #[test]
     fn a_long_row_wraps_under_its_right_column() {
         let rows = [Row { left: "Speed".into(), right: vec![span("standard fast ultrafast", MUTED)] }];
         let panel = List { title: "Settings".into(), tabs: &[], tab: 0, search: None, rows: &rows, selected: 0, empty: "", hint: "" };
-        let lines: Vec<String> = panel.render(25, 5).iter().map(text).collect();
-        assert_eq!(lines[2..4], ["→ Speed    standard fast ", "           ultrafast"]);
+        let lines: Vec<String> = panel.render(27, 5).iter().map(text).collect();
+        assert_eq!(lines[2..4], ["  → Speed    standard fast ", "             ultrafast"]);
     }
 
     #[test]
@@ -173,7 +183,7 @@ mod tests {
         let rows: Vec<Row> = (0..5).map(|i| Row { left: i.to_string(), right: Vec::new() }).collect();
         let panel = |selected| List { title: "Settings".into(), tabs: &[], tab: 0, search: None, rows: &rows, selected, empty: "", hint: "" };
         let lines: Vec<String> = panel(3).render(40, 2).iter().map(text).collect();
-        assert_eq!(lines[..6], ["", "Settings", "  2    ", "→ 3    ", "", "  4/5"]);
+        assert_eq!(lines[1..6], ["  Settings", "    2    ", "  → 3    ", "", "    4/5"]);
         assert_eq!(panel(3).render(40, 2)[5][0].style, DIM);
         assert_eq!(panel(3).render(40, 5).len(), 9);
     }
@@ -183,7 +193,7 @@ mod tests {
         let rows = [Row { left: "a".into(), right: Vec::new() }, Row { left: "b".into(), right: Vec::new() }];
         let panel = List { title: "Todos 2".into(), tabs: &[], tab: 0, search: None, rows: &rows, selected: 2, empty: "", hint: "" };
         let lines = panel.render(40, 5);
-        assert_eq!(text(&lines[3]), "→ b    ");
+        assert_eq!(text(&lines[3]), "  → b    ");
         assert_eq!(lines[3][1].style, BRIGHT.bold());
     }
 
@@ -192,7 +202,7 @@ mod tests {
         let rows = [Row { left: "a".into(), right: Vec::new() }];
         let panel = List { title: "History".into(), tabs: &["All", "Here"], tab: 0, search: Some("fo".into()), rows: &rows, selected: 0, empty: "", hint: "" };
         let lines: Vec<String> = panel.render(40, 5).iter().map(text).collect();
-        assert_eq!(lines[1..4], ["History   All   Here", "> fo", "→ a    "]);
+        assert_eq!(lines[1..4], ["  History   All   Here", "  ⌕ fo", "  → a    "]);
     }
 
     #[test]

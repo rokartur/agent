@@ -9,7 +9,7 @@ use super::markdown;
 use super::render::{BRIGHT, Line, MUTED, PLAIN, span, wrap};
 use super::transcript::prompt_rows;
 use super::view::band;
-use super::{App, ERROR, Item, MODELS_STILL_LOADING, Msg, Panel};
+use super::{App, ERROR, Item, MODELS_STILL_LOADING, Msg, PERMISSION, PROMPT_BORDER, Panel};
 use crate::api::{self, Delta};
 
 /// pi-btw's side-question prompt.
@@ -65,24 +65,24 @@ impl Btw {
         let first = first_line(self.top, body.len());
         let end = (first + VISIBLE_LINES).min(body.len());
         let below = body.len() - end;
-        let mut title = vec![span("btw", BRIGHT.bold()), span("  side question, not saved to the session", MUTED)];
+        let mut title = vec![span("  btw", PERMISSION.bold()), span("  side question, not saved to the session", MUTED)];
         if first > 0 {
             title.push(span(format!("  ↑ {first} more"), MUTED));
         }
-        let mut lines = vec![Vec::new(), title];
+        let mut lines = vec![vec![span("─".repeat(width), PROMPT_BORDER)], title];
         lines.extend(body.into_iter().take(end).skip(first));
         if below > 0 {
-            lines.push(vec![span(format!(" ↓ {below} more"), MUTED)]);
+            lines.push(vec![span(format!("  ↓ {below} more"), MUTED)]);
         }
-        let prompt = if self.streaming { span("  answering…", MUTED) } else { span(format!("❯ {}", self.input.field(None)), BRIGHT) };
-        let mut hint = if self.streaming { "esc hide, keeps answering     ctrl+c stop" } else { "enter ask     esc close" }.to_string();
+        let prompt = if self.streaming { span("  answering…", MUTED) } else { span(format!("  ❯ {}", self.input.field(None)), BRIGHT) };
+        let mut hint = if self.streaming { "  esc to hide (keeps answering) · ctrl+c to stop" } else { "  enter to ask · esc to close" }.to_string();
         if first > 0 || below > 0 {
-            hint.push_str("     ↑↓ pgup pgdn scroll");
+            hint.push_str(" · ↑/↓ pgup/pgdn to scroll");
         }
         if !self.streaming && self.turns.last().is_some_and(|(_, answer)| !answer.is_empty()) {
-            hint.push_str("     tab insert answer into editor");
+            hint.push_str(" · tab to insert into editor");
         }
-        lines.extend([vec![prompt], vec![span(hint, MUTED)]]);
+        lines.extend([vec![prompt], vec![span(hint, MUTED.italic())]]);
         lines
     }
 

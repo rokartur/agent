@@ -182,8 +182,8 @@ impl App {
                 query.insert(&line);
                 *index = 0;
             }
-            Some(Panel::Settings { row, query, tabs_focused }) => {
-                *tabs_focused = false;
+            Some(Panel::Settings { row, query, focus }) => {
+                *focus = SettingsFocus::Search;
                 let query = query.get_or_insert_with(Editor::new);
                 query.insert(&line);
                 if let Some(&first) = matching_settings(&query.text()).first() {
@@ -309,6 +309,7 @@ impl App {
         if self.editor.text() != before {
             self.menu_index = 0;
             self.input_selection = Selection::default();
+            self.show_shortcuts = false;
         }
     }
 
@@ -339,6 +340,7 @@ impl App {
                     self.submit_editor(alt);
                 }
             }
+            KeyCode::Esc if self.show_shortcuts => self.show_shortcuts = false,
             KeyCode::Esc if self.viewed.is_some() => self.view_run(None),
             // Queued messages build on the prompt, so Esc keeps it and they go out after the abort.
             KeyCode::Esc if self.working.is_some() && self.editor.is_empty() && !answered(&self.entries) && self.steering.lock().unwrap().is_empty() && self.queued_commands.is_empty() => {
@@ -425,7 +427,7 @@ impl App {
                 self.panel = Some(Panel::Agents { row: 1 });
             }
             KeyCode::Down => self.editor.down(self.layout.width),
-            KeyCode::Char('?') if self.editor.is_empty() => self.push(Item::Lines(hotkeys_lines(&self.keymap))),
+            KeyCode::Char('?') if self.editor.is_empty() => self.show_shortcuts = !self.show_shortcuts,
             KeyCode::Char('v') if ctrl || (cfg!(windows) && alt && !ctrl) => self.ask_terminal(json!({"paste_image": true})),
             _ => _ = self.editor.edit_key(key),
         }

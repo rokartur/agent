@@ -24,11 +24,11 @@ fn unknown_tool_args_read_as_key_values() {
 }
 
 #[test]
-fn done_line_leads_with_the_dim_star() {
+fn done_line_leads_with_the_teardrop_asterisk() {
     let item = Item::Done { took: Duration::from_secs(83), usage: Usage { input: 1200, output: 300, ..Usage::default() }, total: Duration::from_secs(600) };
     let line = &render_item(&item, 80, false, false, Path::new("/repo"))[0];
-    assert!(text(line).starts_with("✧ 1m 23s ↑"), "{}", text(line));
-    assert_eq!(line[0].style, DIM);
+    assert!(text(line).starts_with("✻ Worked for 1m 23s · ↑"), "{}", text(line));
+    assert_eq!(line[0].style, MUTED);
 }
 
 #[test]
@@ -60,13 +60,13 @@ fn collapsed_tool_header_is_one_line_even_for_long_bash_and_errors() {
 fn collapsed_tool_row_ends_with_its_result_and_keeps_its_arguments_gray() {
     let row = |name: &str, input: Value, output: &str, failed: bool| render_tool(name, &input, Some(&(output.to_string(), failed)), 80, false, Path::new("/repo")).remove(0);
     let read = row("Read", json!({"file_path": "/repo/src/a.rs"}), "1\n", false);
-    assert_eq!(text(&read), "✓ Read src/a.rs · 1");
+    assert_eq!(text(&read), format!("{CIRCLE} Read(src/a.rs) · 1"));
     assert_eq!(read[2].style, TOOL_ARGS);
     let failed = row("Bash", json!({"command": "cargo test"}), "running\ntest x ... FAILED\n\n", true);
-    assert_eq!(text(&failed), "✗ Bash cargo test · test x ... FAILED");
+    assert_eq!(text(&failed), format!("{CIRCLE} Bash(cargo test) · test x ... FAILED"));
     assert_eq!(failed[0].style, ERROR);
-    assert_eq!(text(&row("Bash", json!({"command": "pwd"}), "\n/repo\n", false)), "✓ Bash pwd · /repo");
-    assert_eq!(text(&row("Bash", json!({"command": "true"}), "", false)), "✓ Bash true");
+    assert_eq!(text(&row("Bash", json!({"command": "pwd"}), "\n/repo\n", false)), format!("{CIRCLE} Bash(pwd) · /repo"));
+    assert_eq!(text(&row("Bash", json!({"command": "true"}), "", false)), format!("{CIRCLE} Bash(true)"));
     assert!(running_seconds(Some(Instant::now())).is_empty());
     assert_eq!(text(&running_seconds(Instant::now().checked_sub(Duration::from_secs(4)))), " · 4s");
 }
@@ -74,16 +74,16 @@ fn collapsed_tool_row_ends_with_its_result_and_keeps_its_arguments_gray() {
 #[test]
 fn collapsed_multi_line_output_shows_its_first_two_rows_and_how_many_more() {
     let rows = |output: &str| render_tool("Read", &json!({"file_path": "/repo/a.rs"}), Some(&(output.to_string(), false)), 80, false, Path::new("/repo")).iter().map(text).collect::<Vec<_>>();
-    assert_eq!(rows("\n1\n2\n3\n"), ["✓ Read a.rs", "└ 1", "  2", "  … 1 more lines · ctrl+o"]);
-    assert_eq!(rows("1\n2"), ["✓ Read a.rs", "└ 1", "  2"]);
+    assert_eq!(rows("\n1\n2\n3\n"), [format!("{CIRCLE} Read(a.rs)"), "  ⎿ 1".into(), "    2".into(), "    … +1 lines (ctrl+o to expand)".into()]);
+    assert_eq!(rows("1\n2"), [format!("{CIRCLE} Read(a.rs)"), "  ⎿ 1".into(), "    2".into()]);
 }
 
 #[test]
 fn thinking_shows_two_rows_under_a_mark_until_ctrl_o_shows_it_all() {
     let reply = Item::Assistant { text: "Done.".into(), thinking: "one\ntwo\nthree".into() };
     let rows = |full| render_item(&reply, 40, false, full, Path::new("/repo")).iter().map(text).collect::<Vec<_>>();
-    assert_eq!(rows(false), ["∴ one", "  two", "  … 1 more lines · ctrl+o", "", "  Done."]);
-    assert_eq!(rows(true), ["∴ one", "  two", "  three", "", "  Done."]);
+    assert_eq!(rows(false), ["∴ one", "  two", "    … +1 lines (ctrl+o to expand)", "", &format!("{CIRCLE} Done.")]);
+    assert_eq!(rows(true), ["∴ one", "  two", "  three", "", &format!("{CIRCLE} Done.")]);
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn expanded_tool_call_puts_the_output_under_a_hook() {
     let result = ("total 1\na.txt  6B\n".to_string(), false);
     let lines = render_tool("Bash", &json!({"command": "ls", "timeout": 10000}), Some(&result), 40, true, Path::new("/repo"));
     let rows: Vec<String> = lines.iter().map(text).collect();
-    assert_eq!(rows, ["✓ Bash ls (timeout 10000 ms)", "└ total 1", "  a.txt  6B"]);
+    assert_eq!(rows, [format!("{CIRCLE} Bash(ls (timeout 10000 ms))"), "  ⎿ total 1".into(), "    a.txt  6B".into()]);
 }
 
 #[test]
@@ -99,8 +99,8 @@ fn a_code_call_is_headed_by_its_first_line_and_shows_the_script_when_expanded() 
     let input = json!({"code": "\n  const files = await $`ls`;\n\tif (files) {\n    return files;\n  }\n"});
     let result = ("a.txt".to_string(), false);
     let rows = |expanded: bool| render_tool("Code", &input, Some(&result), 60, expanded, Path::new("/repo")).iter().map(text).collect::<Vec<_>>();
-    assert_eq!(rows(false), ["✓ Code const files = await $`ls`; · a.txt"]);
-    assert_eq!(rows(true), ["✓ Code const files = await $`ls`;", "      if (files) {", "      return files;", "    }", "└ a.txt"]);
+    assert_eq!(rows(false), [format!("{CIRCLE} Code(const files = await $`ls`;) · a.txt")]);
+    assert_eq!(rows(true), [format!("{CIRCLE} Code(const files = await $`ls`;)"), "      if (files) {".into(), "      return files;".into(), "    }".into(), "  ⎿ a.txt".into()]);
 }
 
 #[test]
@@ -116,8 +116,8 @@ fn a_scripts_calls_show_under_its_code_row_between_its_code_and_its_result() {
     app.agent_event(start("c10-1", "Read", json!({"file_path": "x"})));
     app.agent_event(end("c1", "1"));
     let rows = |expanded| app.entries[app.header_len..].iter().flat_map(|entry| render_item(&entry.item, 60, expanded, false, Path::new("/repo"))).map(|row| text(&row)).collect::<Vec<_>>();
-    assert_eq!(rows(false), ["✓ Code await $`ls`; · 1", "  ✓ Bash ls · a.txt", "• Read x"]);
-    assert_eq!(rows(true), ["✓ Code await $`ls`;", "  return 1;", "  ✓ Bash ls", "  └ a.txt", "└ 1", "• Read x"]);
+    assert_eq!(rows(false), [format!("{CIRCLE} Code(await $`ls`;) · 1"), format!("  {CIRCLE} Bash(ls) · a.txt"), format!("{CIRCLE} Read(x)")]);
+    assert_eq!(rows(true), [format!("{CIRCLE} Code(await $`ls`;)"), "  return 1;".into(), format!("  {CIRCLE} Bash(ls)"), "    ⎿ a.txt".into(), "  ⎿ 1".into(), format!("{CIRCLE} Read(x)")]);
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn answered_question_shows_its_answer_under_a_hook() {
     let result = ("User has answered your questions: \"Which db?\"=\"sqlite\". You can now continue.".to_string(), false);
     let lines = render_tool("AskUserQuestion", &input, Some(&result), 40, false, Path::new("/repo"));
     let rows: Vec<String> = lines.iter().map(text).collect();
-    assert_eq!(rows, ["✓ AskUserQuestion Which db?", "  └ sqlite"]);
+    assert_eq!(rows, [format!("{CIRCLE} AskUserQuestion Which db?"), "  ⎿ sqlite".into()]);
 }
 
 #[test]
@@ -134,9 +134,9 @@ fn update_todos_marks_each_task_and_strikes_through_the_done_ones() {
     let task = |subject: &str, status| Task { id: 1, subject: subject.into(), description: None, active_form: None, status };
     let lines = update_todos_lines(&[task("review", Status::Completed), task("fix", Status::InProgress), task("test", Status::Pending)], 40);
     let rows: Vec<String> = lines.iter().map(text).collect();
-    assert_eq!(rows, ["✓ Update Todos", "  ⎿ ✓ review", "    • fix", "    ○ test"]);
+    assert_eq!(rows, [format!("{CIRCLE} Update Todos"), "  ⎿ ✓ review".into(), "    • fix".into(), "    ○ test".into()]);
     let running: Vec<String> = render_tool("Todo", &json!({"action": "create", "subject": "x"}), None, 40, false, Path::new("/repo")).iter().map(text).collect();
-    assert_eq!(running, ["• Update Todos"]);
+    assert_eq!(running, [format!("{CIRCLE} Update Todos")]);
     assert!(lines[1][1].style == OK && lines[1][2].style.strikethrough && lines[2][1].style.bold && lines[3][1].style == DIM && lines[3][2].style == PLAIN);
 }
 
@@ -152,8 +152,8 @@ fn a_running_tool_shows_its_progress_under_its_row_until_it_ends() {
         calls: Vec::new(),
     };
     let rows = |item: &Item| render_item(item, 80, false, false, Path::new("/repo")).iter().map(text).collect::<Vec<_>>();
-    assert_eq!(rows(&tool(None)), ["• Video source: a.mp4", "└ transcribing 0:10 / 1:00"]);
-    assert_eq!(rows(&tool(Some(("done".into(), false)))), ["✓ Video source: a.mp4 · done"]);
+    assert_eq!(rows(&tool(None)), [format!("{CIRCLE} Video(source: a.mp4)"), "  ⎿ transcribing 0:10 / 1:00".into()]);
+    assert_eq!(rows(&tool(Some(("done".into(), false)))), [format!("{CIRCLE} Video(source: a.mp4) · done")]);
 }
 
 #[test]
@@ -181,9 +181,9 @@ fn the_collapsed_transcript_folds_a_run_of_finished_calls_into_one_row() {
         let all = app.transcript_tail(80, 100).0.iter().map(text).collect::<Vec<_>>();
         all[all.len() - rows..].to_vec()
     };
-    assert_eq!(tail(&mut app, 3), ["✓ Read 3 files, searched 1 pattern, edited 1 file · ctrl+o", "✗ Bash false · boom", "• Bash ls"]);
+    assert_eq!(tail(&mut app, 3), [format!("{CIRCLE} Read 3 files, searched 1 pattern, edited 1 file · ctrl+o"), format!("{CIRCLE} Bash(false) · boom"), format!("{CIRCLE} Bash(ls)")]);
     app.expanded = true;
-    assert_eq!(tail(&mut app, 13)[..4], ["✓ Read a.rs", "└ ok", "✓ Read b.rs, c.rs", "└ ok"]);
+    assert_eq!(tail(&mut app, 13)[..4], [format!("{CIRCLE} Read(a.rs)"), "  ⎿ ok".into(), format!("{CIRCLE} Read(b.rs, c.rs)"), "  ⎿ ok".into()]);
 }
 
 #[test]
@@ -203,9 +203,13 @@ fn group_tools_turn_folds_everything_before_the_answer() {
         let all = app.transcript_tail(80, 100).0.iter().map(text).collect::<Vec<_>>();
         all[all.len() - rows..].to_vec()
     };
-    assert_eq!(tail(&mut app, 9), ["∴ plan", "", "✓ Read a.rs · ok", "", "  checking", "", "✓ Bash ls · ok", "", "  Done."], "run folds only calls in a row");
+    assert_eq!(
+        tail(&mut app, 9),
+        ["∴ plan", "", &format!("{CIRCLE} Read(a.rs) · ok"), "", &format!("{CIRCLE} checking"), "", &format!("{CIRCLE} Bash(ls) · ok"), "", &format!("{CIRCLE} Done.")],
+        "run folds only calls in a row"
+    );
     app.settings.group_tools = "turn".into();
-    assert_eq!(tail(&mut app, 4), ["", "✓ Worked · read 1 file, ran 1 command · ctrl+o", "", "  Done."]);
+    assert_eq!(tail(&mut app, 4), ["", &format!("{CIRCLE} Worked · read 1 file, ran 1 command · ctrl+o"), "", &format!("{CIRCLE} Done.")]);
 }
 
 #[test]
@@ -223,71 +227,71 @@ fn group_tools_turn_draws_the_status_in_its_row_and_gives_it_the_done_line() {
     let live = |app: &mut App| tail(app, 1)[0].chars().skip(1).collect::<String>();
     app.push(Item::User("go".into()));
     assert_eq!(tail(&mut app, 2)[0], "");
-    assert_eq!(live(&mut app), " Working · 0s · ↓ 0 tokens");
+    assert_eq!(live(&mut app), " Working… · 0s · ↓ 0 tokens");
     app.push(Item::Assistant { text: String::new(), thinking: "plan".into() });
-    assert_eq!(tail(&mut app, 1), ["└ plan"]);
-    assert_eq!(tail(&mut app, 2)[0].chars().skip(1).collect::<String>(), " Working · 0s · ↓ 0 tokens · ctrl+o");
+    assert_eq!(tail(&mut app, 1), ["  ⎿ plan"]);
+    assert_eq!(tail(&mut app, 2)[0].chars().skip(1).collect::<String>(), " Working… · 0s · ↓ 0 tokens · ctrl+o");
     let bash = |result: Option<(String, bool)>| Item::Tool { id: String::new(), name: "Bash".into(), input: json!({"command": "ls"}), result, progress: None, started: None, calls: Vec::new() };
     app.push(bash(None));
     app.entries.last_mut().unwrap().item =
         Item::Tool { id: String::new(), name: "Bash".into(), input: json!({"command": "ls"}), result: None, progress: Some("12 files".into()), started: None, calls: Vec::new() };
-    assert_eq!(tail(&mut app, 1), ["└ Bash ls · 12 files"]);
-    assert_eq!(tail(&mut app, 2)[0].chars().skip(1).collect::<String>(), " Working · ran 1 command · 0s · ↓ 0 tokens · ctrl+o");
+    assert_eq!(tail(&mut app, 1), ["  ⎿ Bash ls · 12 files"]);
+    assert_eq!(tail(&mut app, 2)[0].chars().skip(1).collect::<String>(), " Working… · ran 1 command · 0s · ↓ 0 tokens · ctrl+o");
     let screen = app.frame(80, 30).0.iter().map(text).collect::<Vec<_>>();
     assert_eq!(screen.iter().filter(|row| row.contains("tokens")).count(), 1, "{screen:#?}");
     app.entries.last_mut().unwrap().item = bash(Some(("ok".into(), false)));
     app.push(Item::Assistant { text: String::new(), thinking: "**Checking the wait**\nwhy".into() });
-    assert_eq!(tail(&mut app, 1), ["└ Checking the wait"]);
+    assert_eq!(tail(&mut app, 1), ["  ⎿ Checking the wait"]);
     let answer = app.entries.last_mut().unwrap();
     answer.item = Item::Assistant { text: "Done.".into(), thinking: "**Checking the wait**\nwhy".into() };
     answer.cache = None;
     let rows = tail(&mut app, 3);
-    assert_eq!(rows[1..], ["", "  Done."], "the answer's thinking stays folded");
+    assert_eq!(rows[1..], ["", &format!("{CIRCLE} Done.")], "the answer's thinking stays folded");
     let answer = app.entries.last_mut().unwrap();
     answer.item = Item::Assistant { text: "Done.".into(), thinking: " \n".into() };
     answer.cache = None;
-    assert_eq!(tail(&mut app, 2), ["", "  Done."], "blank thinking cuts no answer row");
+    assert_eq!(tail(&mut app, 2), ["", &format!("{CIRCLE} Done.")], "blank thinking cuts no answer row");
     let answer = app.entries.last_mut().unwrap();
     answer.item = Item::Assistant { text: "Done.".into(), thinking: "one\n\ntwo\nthree\nfour".into() };
     answer.cache = None;
-    assert_eq!(tail(&mut app, 3)[1..], ["", "  Done."], "a blank thinking paragraph and the more-lines row stay folded");
+    assert_eq!(tail(&mut app, 3)[1..], ["", &format!("{CIRCLE} Done.")], "a blank thinking paragraph and the more-lines row stay folded");
     let answer = app.entries.last_mut().unwrap();
     answer.item = Item::Assistant { text: "Done.".into(), thinking: "**Checking the wait**\nwhy".into() };
     answer.cache = None;
     app.push(Item::Done { took: Duration::from_secs(41), usage: Usage { input: 1200, output: 300, ..Usage::default() }, total: Duration::from_secs(600) });
     app.working = None;
-    assert_eq!(tail(&mut app, 3), ["✓ Worked for 41s · ran 1 command · ↑1k ↓300 · ctrl+o", "", "  Done."]);
+    assert_eq!(tail(&mut app, 3), [format!("{CIRCLE} Worked for 41s · ran 1 command · ↑1k ↓300 · ctrl+o"), "".into(), format!("{CIRCLE} Done.")]);
 }
 
 #[test]
 fn reading_a_skill_file_shows_the_skill_name() {
     let result = ("body".to_string(), false);
     let lines = render_tool("Read", &json!({"file_path": "/x/skills/verify-web-app/SKILL.md"}), Some(&result), 80, false, Path::new("/repo"));
-    assert_eq!(text(&lines[0]), "✓ Skill verify-web-app (ctrl+o to expand)");
+    assert_eq!(text(&lines[0]), format!("{CIRCLE} Skill(verify-web-app) (ctrl+o to expand)"));
 }
 
 #[test]
 fn mcp_tool_shows_its_name_and_server() {
     let lines = render_tool("mcp__vexdock__get_service", &json!({"service_id": "s1"}), None, 80, false, Path::new("/repo"));
-    assert_eq!(text(&lines[0]), "• GetService service_id: s1 MCP: vexdock");
+    assert_eq!(text(&lines[0]), format!("{CIRCLE} GetService(service_id: s1) MCP: vexdock"));
 }
 
 #[test]
 fn tool_rows_show_paths_relative_to_the_working_directory() {
     let ok = ("body".to_string(), false);
     let row = |name: &str, input: Value| text(&render_tool(name, &input, Some(&ok), 80, false, Path::new("/repo"))[0]);
-    assert_eq!(row("Read", json!({"file_path": "/repo/src/a.rs"})), "✓ Read src/a.rs · body");
-    assert_eq!(row("Read", json!({"paths": ["/repo/a.rs", "/etc/hosts"]})), "✓ Read a.rs, /etc/hosts · body");
-    assert_eq!(row("Grep", json!({"pattern": "fn", "path": "/repo"})), "✓ Grep fn in . · body");
-    assert_eq!(row("Write", json!({"file_path": "/repository/a.rs"})), "✓ Write /repository/a.rs · body");
+    assert_eq!(row("Read", json!({"file_path": "/repo/src/a.rs"})), format!("{CIRCLE} Read(src/a.rs) · body"));
+    assert_eq!(row("Read", json!({"paths": ["/repo/a.rs", "/etc/hosts"]})), format!("{CIRCLE} Read(a.rs, /etc/hosts) · body"));
+    assert_eq!(row("Grep", json!({"pattern": "fn", "path": "/repo"})), format!("{CIRCLE} Grep(fn in .) · body"));
+    assert_eq!(row("Write", json!({"file_path": "/repository/a.rs"})), format!("{CIRCLE} Write(/repository/a.rs) · body"));
 }
 
 #[test]
 fn edit_rows_count_the_changed_lines_in_place_of_anchors() {
     let result = (" AAAA│keep\n-BBBB│old\n+CCCC│new\n+DDDD│more\n\n[lsp] 1 new error in a.rs:\n+1 more".to_string(), false);
     let row = |input: Value| text(&render_tool("ReplaceLines", &input, Some(&result), 80, false, Path::new("/repo"))[0]);
-    assert_eq!(row(json!({"file_path": "/repo/a.rs", "remove_from": "BBBB", "remove_to": "BBBB"})), "✓ ReplaceLines a.rs +2 -1");
-    assert_eq!(row(json!({"remove_from": "BBBB", "remove_to": "BBBB"})), "✓ ReplaceLines +2 -1");
+    assert_eq!(row(json!({"file_path": "/repo/a.rs", "remove_from": "BBBB", "remove_to": "BBBB"})), format!("{CIRCLE} ReplaceLines(a.rs) +2 -1"));
+    assert_eq!(row(json!({"remove_from": "BBBB", "remove_to": "BBBB"})), format!("{CIRCLE} ReplaceLines +2 -1"));
 }
 
 #[test]
@@ -330,7 +334,7 @@ fn edit_diff_colors_added_green_removed_red_context_gray() {
     let result = (" AAAA│keep\n-BBBB│old\n+CCCC│new".to_string(), false);
     let lines = render_tool("ReplaceLines", &json!({"file_path": "a.rs"}), Some(&result), 40, true, Path::new("/repo"));
     let colors: Vec<Style> = lines[1..].iter().map(|line| line[1].style).collect();
-    assert_eq!(colors, [TOOL_ARGS, ERROR, OK]);
+    assert_eq!(colors, [TOOL_ARGS, ERROR.on_rgb(0x5c1f28), OK.on_rgb(0x1b4d2e)]);
 }
 
 #[test]
@@ -397,5 +401,5 @@ fn edit_shows_compact_inline_diff_by_default_and_collapses_large_diffs() {
     let big_diff = (1..=30).map(|i| format!("+ line {i}")).collect::<Vec<_>>().join("\n");
     let big = Item::Tool { id: "2".into(), name: "Edit".into(), input: json!({"file_path": "src/a.rs"}), result: Some((big_diff, false)), progress: None, started: None, calls: Vec::new() };
     let collapsed: Vec<String> = render_item_opts(&big, 80, false, false, true, Path::new("/repo")).iter().map(text).collect();
-    assert!(collapsed.last().unwrap().contains("more lines"), "{collapsed:?}");
+    assert!(collapsed.last().unwrap().contains("+16 lines (ctrl+o to expand)"), "{collapsed:?}");
 }

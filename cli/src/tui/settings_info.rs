@@ -10,7 +10,7 @@ pub(super) struct Info {
     pub focused: bool,
 }
 
-const ACCENT: Style = Style::rgb(0xff535f).bold();
+const ACCENT: Style = CLAUDE.bold();
 
 impl App {
     pub(super) fn info_key(&mut self, key: KeyEvent) {
@@ -107,7 +107,7 @@ impl App {
                 hint = "←/→ switch · d day · w week · esc close";
             }
             _ => {
-                let active = Style { reverse: true, ..if info.focused { Style::rgb(0xf08056) } else { BRIGHT }.bold() };
+                let active = Style { reverse: true, ..if info.focused { CLAUDE } else { BRIGHT }.bold() };
                 body.extend([vec![span(" Overview ", if info.models { PLAIN } else { active }), span("  ", PLAIN), span(" Models ", if info.models { active } else { PLAIN })], vec![]]);
                 if let Some(report) = &info.totals {
                     body.extend(stats(report, info, room, now));
