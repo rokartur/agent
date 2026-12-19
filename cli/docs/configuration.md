@@ -99,7 +99,18 @@ Launch with `agent --effort low` or `agent --thinking low` to override the initi
 
 An `AGENTS.md` below cwd is attached to the first `Read` result that reaches its directory, once per session (`nested_instructions`): the file closest to the code applies.
 
-Skills are the `SKILL.md` frontmatter (`name`, `description`, `disable-model-invocation`) listed in the prompt; `/skill:name args` or the `Skill` tool expands the body in a `<skill>` block. In the TUI, `/name args` runs the skill unless a command has that name, and `/name` typed after prompt text offers skills: Tab moves the pick to the front. Templates use pi's placeholders: `$1`, `$@`, `$ARGUMENTS`, `${1:-default}`, `${@:2}`.
+Skills are the `SKILL.md` frontmatter (`name`, `description`, `disable-model-invocation`, `arguments`, `argument-hint`) listed in the prompt; `/skill:name args` or the `Skill` tool expands the body in a `<skill>` block (substituting `${CLAUDE_SKILL_DIR}`). In the TUI, `/name args` runs the skill unless a command has that name, and `/name` typed after prompt text offers skills: Tab moves the pick to the front. Templates use pi's placeholders: `$1`, `$@`, `$ARGUMENTS`, `${1:-default}`, `${@:2}`.
+
+## Migration boundaries (Claude Code → `agent`)
+
+- **Instructions & precedence:** Global (`~/.agents/AGENTS.md`, `~/.claude/CLAUDE.md`) load before ancestor-to-`cwd` project files (`AGENTS.override.md` > `AGENTS.md` > `AGENTS.MD`, plus `CLAUDE.md` and `.claude/CLAUDE.md` when `context_source` includes `.claude`). Duplicate canonical targets (e.g. symlinked `AGENTS.md` → `CLAUDE.md`) are deduplicated. `@path` imports expand relative to the importing file up to the project root (or home for global files). Nested files below `cwd` or inside `/workspace` extra dirs attach on the first `Read` into that subtree.
+- **Trust boundary:** Untrusted projects contribute only `AGENTS.md` / `CLAUDE.md` instructions; `SYSTEM.md`, `APPEND_SYSTEM.md`, project `skills/`, `prompts/`, `edit-hooks.json`, `workflows/`, and layered `settings.json` / `settings.local.json` require `/trust` or `--trust`.
+- **Skill conflict resolution:** `conflict_priority` (`project` vs `global`) chooses which skill wins when global and trusted project directories define the same skill name; the losing skill is recorded as shadowed. Changes to `context_source` or `conflict_priority` take effect on the next request/reload.
+- **Memory boundaries & limits:** When memory mode is on, each selected `MEMORY.md` (`~/.agents/memory/`, `<project-root>/.agents/memory/`, `~/.claude/projects/<project>/memory/`) is capped at the first **200 lines or 25 KiB**, whichever comes first, before every request.
+- **Settings & extensions requiring translation:**
+  - `SKILL.md` frontmatter keys beyond `name`, `description`, `disable-model-invocation`, `arguments`, and `argument-hint` (such as Claude Code `allowed-tools` or `context: fork`) are ignored unless translated to `agent` tool/permission rules.
+  - Claude Code `CLAUDE.local.md` is not auto-loaded; move local overrides to `AGENTS.override.md` or `.agents/settings.local.json`.
+  - Claude Code managed enterprise policies (`/Library/Application Support/ClaudeCode/managed-settings.json`, etc.) and plugin marketplace manifests have no automatic importer; translate allow/ask/deny rules into `~/.agents/settings.json` (`permissions`) and hooks into `before_tool` / lifecycle hooks (`/hooks`).
 
 ## `.agents/edit-hooks.json`
 

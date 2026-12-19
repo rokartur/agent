@@ -1035,4 +1035,38 @@ mod tests {
         assert_eq!(substitute_args("${@:-default}", &[]), "default");
         assert_eq!(substitute_args("$1", &["$2".into(), "no".into()]), "$2");
     }
+
+    #[test]
+    fn conflicting_skills_and_instructions_follow_priority_and_context_source() {
+        let root = std::env::temp_dir().join(format!("agent-conflict-boundaries-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, repo) = (root.join("home/.agents"), root.join("repo"));
+        let claude_home = root.join("home/.claude");
+        for dir in [home.join("skills/deploy"), repo.join(".git"), repo.join(".agents/skills/deploy"), claude_home.clone()] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(home.join("skills/deploy/SKILL.md"), "---\ndescription: global deploy\n---\n").unwrap();
+        std::fs::write(repo.join(".agents/skills/deploy/SKILL.md"), "---\ndescription: project deploy\n---\n").unwrap();
+
+        // Project priority vs global priority for conflicting skill names.
+        let project_wins = load_skills(&home, &repo, true, |_| true, false, ContextSource::Both);
+        assert_eq!(project_wins[0].description, "project deploy");
+        assert!(project_wins[0].shadows.is_some());
+        let global_wins = load_skills(&home, &repo, true, |_| true, true, ContextSource::Both);
+        assert_eq!(global_wins[0].description, "global deploy");
+        assert!(global_wins[0].shadows.is_some());
+
+        // Instruction precedence: AGENTS.override.md beats AGENTS.md in the same dir; context_source gates CLAUDE.md.
+        std::fs::write(repo.join("AGENTS.md"), "base-agents").unwrap();
+        std::fs::write(repo.join("AGENTS.override.md"), "override-agents").unwrap();
+        std::fs::write(repo.join("CLAUDE.md"), "claude-project").unwrap();
+        let both = project_context(&home, &repo, ContextSource::Both);
+        assert!(both.contains("override-agents") && !both.contains("base-agents") && both.contains("claude-project"), "{both}");
+        let agents_only = project_context(&home, &repo, ContextSource::Agents);
+        assert!(agents_only.contains("override-agents") && !agents_only.contains("claude-project"), "{agents_only}");
+        let claude_only = project_context(&home, &repo, ContextSource::Claude);
+        assert!(claude_only.contains("claude-project") && !claude_only.contains("override-agents"), "{claude_only}");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
