@@ -30,6 +30,8 @@ pub struct Client {
     pub light: Option<bool>,
     /// Whether this terminal renders East-Asian-ambiguous glyphs (•, ✓, ❯) two columns wide.
     pub ambiguous_wide: bool,
+    /// Whether an OSC 22 hand pointer cursor is currently active on this terminal.
+    pointer_active: bool,
     env: HashMap<String, String>,
     screen: Screen,
     /// Escape sequences (title, notifications, progress) that go out ahead of the next frame.
@@ -70,18 +72,32 @@ impl Client {
         self.screen.invalidate();
     }
 
+    /// Restores the default mouse pointer cursor via OSC 22 if a hand pointer was active.
+    pub fn reset_pointer(&mut self) {
+        if self.pointer_active {
+            self.queue(super::render::OSC22_DEFAULT);
+            self.pointer_active = false;
+        }
+    }
+
     /// Draws `rows` in the colors the `theme` setting picks for this terminal.
-    pub fn draw(&mut self, rows: Vec<Line>, cursor: Option<(u16, u16)>, theme: &str) {
+    pub fn draw(&mut self, rows: Vec<Line>, cursor: Option<(u16, u16)>, theme: &str, pointer: bool) {
         let palette = palette::palette(theme, self.light, |name| self.env(name));
         let host = std::env::var("HOSTNAME").ok().or_else(|| self.env("HOSTNAME"));
         super::render::set_file_link_mode(super::file_links::link_mode(|name| self.env(name), cfg!(windows), host.as_deref()));
+        let want_pointer = pointer && super::render::supports_osc22(|name| self.env(name), cfg!(windows));
+        if want_pointer != self.pointer_active {
+            self.queue(if want_pointer { super::render::OSC22_POINTER } else { super::render::OSC22_DEFAULT });
+            self.pointer_active = want_pointer;
+        }
         let mut out = std::mem::take(&mut self.pending).into_bytes();
         self.screen.draw(&mut out, rows, cursor, palette).expect("a Vec takes every write");
         self.send(json!({"output": String::from_utf8_lossy(&out)}));
     }
 
     /// Sends what is still queued and `{"exit": text}`, then waits until the writer has written it or given up.
-    pub fn finish(self, text: &str) {
+    pub fn finish(mut self, text: &str) {
+        self.reset_pointer();
         if !self.pending.is_empty() {
             self.send(json!({"output": self.pending}));
         }
@@ -128,6 +144,7 @@ impl Client {
             place: wire::place(&json!({})),
             light: None,
             ambiguous_wide: false,
+            pointer_active: false,
             env: HashMap::new(),
             screen: Screen::new(),
             pending: String::new(),
@@ -202,6 +219,7 @@ fn serve_client(id: u64, stream: crate::local_socket::Stream, events: &Sender<Ms
         place: wire::place(&hello),
         light: hello["light"].as_bool(),
         ambiguous_wide: hello["ambiguous_wide"] == true,
+        pointer_active: false,
         env,
         screen: Screen::new(),
         pending: String::new(),

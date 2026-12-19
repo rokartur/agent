@@ -259,6 +259,9 @@ fn render_tool_opts(name: &str, input: &Value, result: Option<&(String, bool)>, 
                     && let Some(file_path) = input["file_path"].as_str().filter(|p| !p.is_empty())
                 {
                     arg_span.link = super::file_links::resolve_to_uri(file_path, cwd, None, None);
+                    if arg_span.link.is_some() {
+                        arg_span.link_id = Some(super::render::next_link_id());
+                    }
                 }
                 header.push(arg_span);
             }

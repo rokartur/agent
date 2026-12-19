@@ -260,6 +260,24 @@ impl App {
         let cursor = cursor.map(|(x, y)| (x as u16, (rows.len() + y).min(height.saturating_sub(1)) as u16));
         rows.extend(bottom);
         rows.truncate(height);
+        self.pointer_hover = false;
+        if let Some((hrow, hcol)) = self.hover
+            && hrow < rows.len()
+        {
+            let on_jump_pill = self.layout.on_jump_pill(self.scroll, hrow, hcol);
+            let hovered_link = if on_jump_pill { None } else { render::link_target_at(&rows[hrow], hcol) };
+            self.pointer_hover = on_jump_pill || hovered_link.is_some();
+            if let Some((url, link_id)) = hovered_link {
+                if let Some(id) = link_id {
+                    render::highlight_link(&mut rows, id);
+                }
+                if rows.len() > 1 {
+                    let tooltip_row = if hrow > 0 { hrow - 1 } else { 1 };
+                    let tooltip = render::link_tooltip_line(&url, width.saturating_sub(2));
+                    rows[tooltip_row] = render::overlay_at(&rows[tooltip_row], tooltip, hcol, width);
+                }
+            }
+        }
         let rows = rows.iter().map(|row| truncate(row, width)).collect();
         (rows, cursor)
     }

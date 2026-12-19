@@ -61,8 +61,15 @@ impl App {
     }
 
     fn set_focus(&mut self, id: u64, focused: bool) {
+        if !focused {
+            self.hover = None;
+            self.pointer_hover = false;
+        }
         if let Some(client) = self.clients.iter_mut().find(|client| client.id == id) {
             client.focused = Some(focused);
+            if !focused {
+                client.reset_pointer();
+            }
         }
     }
 
@@ -156,7 +163,7 @@ impl App {
             }
         }
         for client in &mut self.clients {
-            client.draw(rows.clone(), cursor, &self.settings.theme);
+            client.draw(rows.clone(), cursor, &self.settings.theme, self.pointer_hover);
         }
     }
 

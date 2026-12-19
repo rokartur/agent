@@ -613,6 +613,10 @@ struct App {
     hint: Option<(String, Instant)>,
     /// Inline Claude Code-style shortcuts sheet toggled with `?` on an empty editor.
     show_shortcuts: bool,
+    /// Last mouse hover screen coordinates `(row, column)` in the fullscreen TUI.
+    hover: Option<(usize, usize)>,
+    /// Whether the hovered cell is a clickable link or button (drives OSC 22 pointer).
+    pointer_hover: bool,
     /// Shown once the terminal confirms the copy, so a clipboard that failed never reads as copied.
     pending_copy: Option<Copied>,
     /// Image blocks pasted into the editor; `[Image #n]` in the text refers to `images[n - 1]`.
@@ -810,6 +814,10 @@ fn enter(out: &mut Stdout) -> std::io::Result<()> {
 }
 
 pub(crate) fn leave(out: &mut Stdout) {
+    if render::supports_osc22(|name| std::env::var(name).ok(), cfg!(windows)) {
+        use std::io::Write;
+        let _ = out.write_all(render::OSC22_DEFAULT.as_bytes());
+    }
     #[cfg(unix)]
     let _ = execute!(out, PopKeyboardEnhancementFlags);
     let _ = execute!(out, DisableMouseCapture, DisableFocusChange, DisableBracketedPaste, LeaveAlternateScreen);
@@ -993,6 +1001,8 @@ impl App {
             full_access_in_cycle,
             hint: None,
             show_shortcuts: false,
+            hover: None,
+            pointer_hover: false,
             pending_copy: None,
             images: Vec::new(),
             stashed_draft: None,

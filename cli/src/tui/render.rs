@@ -1,9 +1,49 @@
 use std::cell::{Cell, RefCell};
 use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::file_links::FileLinkMode;
 use super::palette::{Palette, Theme, color_code};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+static NEXT_LINK_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Allocates a unique per-occurrence link identity shared across styled spans and wrapped rows.
+pub fn next_link_id() -> u64 {
+    NEXT_LINK_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+pub const OSC22_POINTER: &str = "\x1b]22;pointer\x07";
+pub const OSC22_DEFAULT: &str = "\x1b]22;default\x07";
+
+/// Whether the terminal is known to support OSC 22 mouse pointer shapes cleanly.
+pub fn supports_osc22(env: impl Fn(&str) -> Option<String>, is_windows: bool) -> bool {
+    if env("TERM").is_some_and(|t| t == "dumb") {
+        return false;
+    }
+    if env("TMUX").is_some() || env("STY").is_some() {
+        return false;
+    }
+    if is_windows && env("WT_SESSION").is_none() && env("WEZTERM_EXECUTABLE").is_none() && env("TERM_PROGRAM").is_none() {
+        return false;
+    }
+    if env("GHOSTTY_RESOURCES_DIR").is_some() || env("KITTY_WINDOW_ID").is_some() || env("WEZTERM_EXECUTABLE").is_some() {
+        return true;
+    }
+    if let Some(tp) = env("TERM_PROGRAM") {
+        let lower = tp.to_ascii_lowercase();
+        if matches!(lower.as_str(), "ghostty" | "wezterm") {
+            return true;
+        }
+    }
+    if let Some(term) = env("TERM") {
+        let lower = term.to_ascii_lowercase();
+        if lower.contains("kitty") || lower.starts_with("foot") {
+            return true;
+        }
+    }
+    false
+}
 
 thread_local! {
     /// `(ascii_glyphs, ambiguous_wide)` for the current thread's frame render.
@@ -144,6 +184,8 @@ pub struct Span {
     pub style: Style,
     /// The whole URL this text is part of, set by `wrap` so a URL split across rows opens in full.
     pub link: Option<String>,
+    /// Shared identity for all spans/rows belonging to the same link occurrence, for hover highlighting.
+    pub link_id: Option<u64>,
     /// Set only on the empty span `wrap` puts after the indent of a row that continues the row above: the text the break removed.
     pub run_on: Option<&'static str>,
 }
@@ -154,7 +196,7 @@ pub type Line = Vec<Span>;
 pub fn span(text: impl Into<String>, style: Style) -> Span {
     let text = text.into().replace('\t', "    ");
     let text = if GLYPH_MODE.with(|mode| mode.get().0) { to_ascii_glyphs(&text) } else { text };
-    Span { text, style, link: None, run_on: None }
+    Span { text, style, link: None, link_id: None, run_on: None }
 }
 
 pub fn width(text: &str) -> usize {
@@ -246,7 +288,11 @@ fn split_words(s: &Span) -> Vec<Span> {
             if !word.is_empty() {
                 out.push(Span { text: std::mem::take(&mut word), ..s.clone() });
             }
-            out.push(span(ch.to_string(), s.style));
+            if ch == ' ' && s.link.is_some() {
+                out.push(Span { text: " ".into(), style: s.style, link: s.link.clone(), link_id: s.link_id, run_on: None });
+            } else {
+                out.push(span(ch.to_string(), s.style));
+            }
         } else {
             word.push(ch);
         }
@@ -258,9 +304,12 @@ fn split_words(s: &Span) -> Vec<Span> {
 }
 
 /// Splits a word so each http(s) URL in it is its own underlined span carrying the URL.
-fn mark_links(word: Span) -> Vec<Span> {
+fn mark_links(mut word: Span) -> Vec<Span> {
     // Table rows are wrapped twice; the second pass sees each cell row's piece of a URL alone.
     if word.link.is_some() {
+        if word.link_id.is_none() {
+            word.link_id = Some(next_link_id());
+        }
         return vec![word];
     }
     let mut out = Vec::new();
@@ -269,7 +318,7 @@ fn mark_links(word: Span) -> Vec<Span> {
         if !before.is_empty() {
             out.push(span(before, word.style));
         }
-        out.push(Span { text: url.to_string(), style: word.style.underline(), link: Some(url.to_string()), run_on: None });
+        out.push(Span { text: url.to_string(), style: word.style.underline(), link: Some(url.to_string()), link_id: Some(next_link_id()), run_on: None });
         rest = after;
     }
     if !rest.is_empty() || out.is_empty() {
@@ -280,7 +329,7 @@ fn mark_links(word: Span) -> Vec<Span> {
 
 fn push_span(line: &mut Line, piece: Span) {
     match line.last_mut() {
-        Some(last) if last.style == piece.style && last.link == piece.link => last.text.push_str(&piece.text),
+        Some(last) if last.style == piece.style && last.link == piece.link && last.link_id == piece.link_id => last.text.push_str(&piece.text),
         _ => line.push(piece),
     }
 }
@@ -300,14 +349,14 @@ pub fn truncate(line: &Line, max: usize) -> Line {
         for ch in s.text.chars() {
             let w = char_width(ch);
             if used + w + 1 > max {
-                out.push(span(text, s.style));
-                out.push(span("…", s.style));
+                out.push(Span { text, ..s.clone() });
+                out.push(Span { text: "…".into(), ..s.clone() });
                 return out;
             }
             used += w;
             text.push(ch);
         }
-        out.push(span(text, s.style));
+        out.push(Span { text, ..s.clone() });
     }
     out
 }
@@ -328,8 +377,8 @@ fn split_columns(line: &Line, from: usize, to: usize) -> [Line; 3] {
                 2
             };
             match parts[part].last_mut() {
-                Some(last) if last.style == s.style => last.text.push(ch),
-                _ => parts[part].push(span(ch.to_string(), s.style)),
+                Some(last) if last.style == s.style && last.link == s.link && last.link_id == s.link_id => last.text.push(ch),
+                _ => parts[part].push(Span { text: ch.to_string(), style: s.style, link: s.link.clone(), link_id: s.link_id, run_on: None }),
             }
             column += w;
         }
@@ -454,8 +503,39 @@ pub fn split_link(text: &str) -> Option<(&str, &str, &str)> {
     Some((&text[..start], url, &text[start + url.len()..]))
 }
 
-/// The http(s) URL covering display column `column` of `line`, whole even when `wrap` split it across rows.
-pub fn link_at(line: &Line, column: usize) -> Option<String> {
+/// `line` with `overlay` drawn starting near display column `col` (clamped inside `0..width`).
+pub fn overlay_at(line: &Line, overlay: Line, col: usize, width: usize) -> Line {
+    let ow = line_width(&overlay);
+    if ow == 0 || width == 0 {
+        return line.clone();
+    }
+    let start = col.min(width.saturating_sub(ow));
+    let [mut out, _, after] = split_columns(line, start, start + ow);
+    out.push(span(" ".repeat(start.saturating_sub(line_width(&out))), PLAIN));
+    out.extend(overlay);
+    out.extend(after);
+    out
+}
+
+/// Highlights every span across `rows` that belongs to the hovered link occurrence `link_id`.
+pub fn highlight_link(rows: &mut [Line], link_id: u64) {
+    for row in rows {
+        for s in row {
+            if s.link_id == Some(link_id) {
+                s.style = Style { bold: true, underline: true, bg: Some(Color::Rgb(0x264f78)), ..s.style };
+            }
+        }
+    }
+}
+
+/// Builds a compact hover tooltip showing the target URL, truncated to fit `max_width`.
+pub fn link_tooltip_line(url: &str, max_width: usize) -> Line {
+    let style = BRIGHT.on_rgb(0x2d333b);
+    truncate(&vec![span(format!(" ↗ {url} "), style)], max_width.max(4))
+}
+
+/// The URL and optional occurrence identity covering display column `column` of `line`.
+pub fn link_target_at(line: &Line, column: usize) -> Option<(String, Option<u64>)> {
     let mut col = 0;
     for s in line {
         let start = col;
@@ -464,11 +544,16 @@ pub fn link_at(line: &Line, column: usize) -> Option<String> {
             continue;
         }
         if let Some(link) = &s.link {
-            return Some(link.clone());
+            return Some((link.clone(), s.link_id));
         }
-        return url_at(&s.text, column - start).map(str::to_string);
+        return url_at(&s.text, column - start).map(|u| (u.to_string(), None));
     }
     None
+}
+
+/// The http(s) URL covering display column `column` of `line`, whole even when `wrap` split it across rows.
+pub fn link_at(line: &Line, column: usize) -> Option<String> {
+    link_target_at(line, column).map(|(url, _)| url)
 }
 
 fn url_at(text: &str, column: usize) -> Option<&str> {
@@ -647,5 +732,56 @@ mod tests {
         assert!(s.text.is_ascii(), "{}", s.text);
         assert_eq!(s.text, "* v x > \\- ... -");
         set_glyph_mode(false, false);
+    }
+
+    #[test]
+    fn wrapped_link_hover_highlights_only_that_occurrence_and_builds_tooltip() {
+        let mut rows = wrap(&[span("first https://a.dev/very-long-path and second https://a.dev/very-long-path", PLAIN)], 20, &vec![]);
+        let (url1, id1) = rows.iter().find_map(|row| row.iter().find_map(|s| s.link.clone().map(|u| (u, s.link_id)))).expect("first link");
+        let id1 = id1.expect("first link id");
+        assert_eq!(url1, "https://a.dev/very-long-path");
+        let distinct_ids: std::collections::HashSet<u64> = rows.iter().flat_map(|row| row.iter().filter_map(|s| s.link_id)).collect();
+        assert_eq!(distinct_ids.len(), 2, "two identical URLs must have distinct occurrence IDs");
+
+        highlight_link(&mut rows, id1);
+        let highlighted_first: usize = rows.iter().flat_map(|r| r.iter()).filter(|s| s.link_id == Some(id1) && s.style.bg == Some(Color::Rgb(0x264f78))).count();
+        let highlighted_other: usize = rows.iter().flat_map(|r| r.iter()).filter(|s| s.link_id != Some(id1) && s.style.bg == Some(Color::Rgb(0x264f78))).count();
+        assert!(highlighted_first >= 2, "wrapped link spans across rows should all be highlighted");
+        assert_eq!(highlighted_other, 0, "other links with same URL must not be highlighted");
+
+        let tip = link_tooltip_line(&url1, 18);
+        assert!(line_width(&tip) <= 18);
+        let tip_text: String = tip.iter().map(|s| s.text.as_str()).collect();
+        assert!(tip_text.contains("https://"));
+    }
+
+    #[test]
+    fn styled_markdown_link_shares_one_occurrence_id_across_spans_and_wraps() {
+        let rows = super::super::markdown::render("[**bold** and *italic* link](https://example.com/docs) vs [second](https://example.com/docs)", 18);
+        let ids: std::collections::HashSet<u64> = rows.iter().flat_map(|r| r.iter().filter_map(|s| s.link_id)).collect();
+        assert_eq!(ids.len(), 2, "two markdown links to the same URL must have distinct IDs");
+        let bold_id = rows.iter().flat_map(|r| r.iter()).find(|s| s.text.contains("bold")).and_then(|s| s.link_id);
+        let italic_id = rows.iter().flat_map(|r| r.iter()).find(|s| s.text.contains("italic")).and_then(|s| s.link_id);
+        let second_id = rows.iter().flat_map(|r| r.iter()).find(|s| s.text.contains("second")).and_then(|s| s.link_id);
+        assert!(bold_id.is_some());
+        assert_eq!(bold_id, italic_id, "styled spans inside one markdown link share an occurrence ID");
+        assert_ne!(bold_id, second_id);
+    }
+
+    #[test]
+    fn osc22_pointer_gating_respects_terminals_multiplexers_and_conhost() {
+        let env = |pairs: &[(&str, &str)]| {
+            let map: Vec<(String, String)> = pairs.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect();
+            move |name: &str| map.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
+        };
+        assert!(supports_osc22(env(&[("TERM_PROGRAM", "ghostty")]), false));
+        assert!(supports_osc22(env(&[("KITTY_WINDOW_ID", "1")]), false));
+        assert!(supports_osc22(env(&[("TERM", "foot-extra")]), false));
+        assert!(supports_osc22(env(&[("WEZTERM_EXECUTABLE", "/usr/bin/wezterm")]), true));
+        assert!(!supports_osc22(env(&[("TERM_PROGRAM", "ghostty"), ("TMUX", "/tmp/tmux")]), false));
+        assert!(!supports_osc22(env(&[("TERM", "dumb")]), false));
+        assert!(!supports_osc22(env(&[("TERM_PROGRAM", "iTerm.app")]), false));
+        assert!(!supports_osc22(env(&[("TERM_PROGRAM", "Apple_Terminal")]), false));
+        assert!(!supports_osc22(env(&[]), true));
     }
 }

@@ -10,6 +10,11 @@ impl App {
         let visible = self.layout.transcript_rows;
         let row = mouse.row as usize;
         self.edge_drag = None;
+        if mouse.kind == MouseEventKind::Moved {
+            self.hover = Some((row, mouse.column as usize));
+            return;
+        }
+        self.hover = Some((row, mouse.column as usize));
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) && self.layout.on_jump_pill(self.scroll, row, mouse.column as usize) {
             self.scroll = 0;
             return;

@@ -147,8 +147,23 @@ pub fn render(text: &str, width: usize) -> Vec<Line> {
                 styles.pop();
                 let (url, start) = link.take().expect("a link ends after it starts");
                 let label: String = spans[start..].iter().map(|s| s.text.as_str()).collect();
+                let valid = super::file_links::is_osc8_url(&url);
+                let id = valid.then(super::render::next_link_id);
+                if valid {
+                    for s in &mut spans[start..] {
+                        s.link = Some(url.clone());
+                        s.link_id = id;
+                    }
+                }
                 if label != url {
-                    spans.push(span(format!(" ({url})"), MUTED));
+                    spans.push(span(" (", MUTED));
+                    let mut url_span = span(url.clone(), MUTED);
+                    if valid {
+                        url_span.link = Some(url);
+                        url_span.link_id = id;
+                    }
+                    spans.push(url_span);
+                    spans.push(span(")", MUTED));
                 }
             }
             Event::End(TagEnd::Strong | TagEnd::Emphasis | TagEnd::Strikethrough) => {
