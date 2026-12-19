@@ -340,7 +340,14 @@ test("The files tab opens a file in the editor, saves an edit, and takes an outs
   const image = files.getByRole("img", { name: "diagram.svg" });
   await expect.poll(() => image.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(13);
   await files.getByRole("button", { name: "Back to the files" }).click();
-  rmSync(folder, { recursive: true });
+  if (process.platform === "win32") {
+    // Windows ReadDirectoryChangesW holds an open handle on the watched folder; switch away to release it before deleting.
+    await app.page.locator('[data-tab="diff"]').click();
+    rmSync(folder, { recursive: true, maxRetries: 20, retryDelay: 100 });
+    await app.page.locator('[data-tab="files"]').click();
+  } else {
+    rmSync(folder, { recursive: true });
+  }
   await expect(files).toContainText("Cannot read");
   await expect(files.getByRole("treeitem")).toHaveCount(0);
   await app.quit();
