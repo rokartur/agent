@@ -20,12 +20,12 @@ pub enum FileRoute {
     Reveal(PathBuf),
 }
 
-/// Whether `url` is safe to emit in an OSC 8 sequence (`http://`, `https://`, or `file://` without controls/spaces).
+/// Whether `url` is safe to emit in an OSC 8 sequence (`http://`, `https://`, or a validated `file://` without controls/spaces).
 pub fn is_osc8_url(url: &str) -> bool {
     if crate::api::oauth::is_web_link(url) {
         return true;
     }
-    url.starts_with("file://") && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+    url.starts_with("file://") && !url.chars().any(|c| c.is_control() || c.is_whitespace()) && validate_file_uri_for_os(url, cfg!(windows)).is_ok()
 }
 
 /// Decides whether to emit direct `file:///`, `file://<host>/`, or suppress `file://` links for this terminal.
@@ -47,7 +47,13 @@ pub fn link_mode(env: impl Fn(&str) -> Option<String>, is_windows: bool, hostnam
 }
 
 /// Formats a local Unix, Windows drive (`C:\...`), or UNC (`\\server\share\...`) path as a percent-encoded `file://` URI.
-pub fn path_to_file_uri(raw_path: &str, line: Option<u32>, host: Option<&str>) -> String {
+/// Returns `None` when the target path is unsafe (e.g. Windows reserved device names, NTFS ADS, or UNC `IPC$` shares).
+pub fn path_to_file_uri(raw_path: &str, line: Option<u32>, host: Option<&str>) -> Option<String> {
+    path_to_file_uri_for_os(raw_path, line, host, cfg!(windows))
+}
+
+fn path_to_file_uri_for_os(raw_path: &str, line: Option<u32>, host: Option<&str>, is_windows: bool) -> Option<String> {
+    validate_raw_path_for_os(raw_path, is_windows).ok()?;
     let mut uri = String::from("file://");
     // Windows UNC path `\\server\share\...`
     if let Some(unc) = raw_path.strip_prefix("\\\\") {
@@ -59,7 +65,7 @@ pub fn path_to_file_uri(raw_path: &str, line: Option<u32>, host: Option<&str>) -
                 percent_encode_segment(part, &mut uri);
             }
         }
-    } else if raw_path.len() >= 2 && raw_path.as_bytes()[0].is_ascii_alphabetic() && raw_path.as_bytes()[1] == b':' {
+    } else if is_windows_drive_path(raw_path) {
         // Windows drive path `C:\Users\Jan Kowalski\a.rs` -> `file:///C:/Users/Jan%20Kowalski/a.rs`
         if let Some(h) = host {
             uri.push_str(h);
@@ -93,22 +99,26 @@ pub fn path_to_file_uri(raw_path: &str, line: Option<u32>, host: Option<&str>) -
     if let Some(n) = line {
         uri.push_str(&format!("#L{n}"));
     }
-    uri
+    validate_file_uri_for_os(&uri, is_windows).ok()?;
+    Some(uri)
 }
 
 /// Resolves a workspace-relative or absolute path string against `cwd` without touching the filesystem.
-pub fn resolve_to_uri(path: &str, cwd: &Path, line: Option<u32>, host: Option<&str>) -> String {
+/// Returns `None` if the resolved target is rejected by path safety validation.
+pub fn resolve_to_uri(path: &str, cwd: &Path, line: Option<u32>, host: Option<&str>) -> Option<String> {
+    validate_raw_path_for_os(path, cfg!(windows)).ok()?;
     let p = Path::new(path);
-    let abs = if p.is_absolute() || (path.len() >= 2 && path.as_bytes()[0].is_ascii_alphabetic() && path.as_bytes()[1] == b':') || path.starts_with("\\\\") {
-        path.to_string()
-    } else {
-        cwd.join(p).display().to_string()
-    };
+    let abs = if p.is_absolute() || is_windows_drive_path(path) || path.starts_with("\\\\") { path.to_string() } else { cwd.join(p).display().to_string() };
     path_to_file_uri(&abs, line, host)
 }
 
 /// Parses a `file://` URI and routes it by file type and line anchor.
 pub fn route_file_link(uri: &str) -> Result<FileRoute, String> {
+    route_file_link_for_os(uri, cfg!(windows))
+}
+
+fn route_file_link_for_os(uri: &str, is_windows: bool) -> Result<FileRoute, String> {
+    validate_file_uri_for_os(uri, is_windows)?;
     let rest = uri.strip_prefix("file://").ok_or_else(|| format!("Not a file link: {uri}"))?;
     let (without_frag, fragment) = match rest.split_once('#') {
         Some((p, f)) => (p, Some(f)),
@@ -144,6 +154,154 @@ pub fn route_file_link(uri: &str) -> Result<FileRoute, String> {
         return Ok(FileRoute::Desktop(path));
     }
     Ok(FileRoute::Editor { path, line: None })
+}
+
+fn is_windows_drive_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
+fn is_reserved_windows_device_name(component: &str) -> bool {
+    let trimmed = component.trim_end_matches([' ', '.']);
+    let stem = trimmed.split('.').next().unwrap_or("");
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+            | "CONIN$"
+            | "CONOUT$"
+    )
+}
+
+fn validate_windows_component(component: &str) -> Result<(), String> {
+    if component.is_empty() {
+        return Ok(());
+    }
+    if component.chars().any(|c| c.is_control() || matches!(c, '<' | '>' | '"' | '|' | '?' | '*' | ':' | '\\' | '/')) {
+        return Err(format!("Unsafe Windows path component: {component}"));
+    }
+    if component != "." && component != ".." && (component.ends_with('.') || component.ends_with(' ')) {
+        return Err(format!("Invalid trailing dot or space in Windows path component: {component}"));
+    }
+    if is_reserved_windows_device_name(component) {
+        return Err(format!("Reserved Windows device name: {component}"));
+    }
+    Ok(())
+}
+
+/// Validates a raw filesystem path before turning it into a `file://` URI.
+fn validate_raw_path_for_os(raw_path: &str, is_windows: bool) -> Result<(), String> {
+    if raw_path.is_empty() || raw_path.contains('\0') {
+        return Err("Empty or NUL-containing path".into());
+    }
+    if raw_path.starts_with(r"\\.\") || raw_path.starts_with(r"\\?\") || raw_path.starts_with("//./") || raw_path.starts_with("//?/") {
+        return Err(format!("Windows device namespace path rejected: {raw_path}"));
+    }
+    if let Some(unc) = raw_path.strip_prefix("\\\\") {
+        let mut parts = unc.split(['\\', '/']);
+        let server = percent_decode(parts.next().unwrap_or(""));
+        let share = percent_decode(parts.next().unwrap_or(""));
+        if server.is_empty() || share.is_empty() || server == "." || server == "?" {
+            return Err(format!("Malformed UNC path: {raw_path}"));
+        }
+        validate_windows_component(&server)?;
+        if share.eq_ignore_ascii_case("IPC$") {
+            return Err(format!("UNC IPC$ share rejected: {raw_path}"));
+        }
+        validate_windows_component(&share)?;
+        for part in parts.filter(|p| !p.is_empty()) {
+            validate_windows_component(&percent_decode(part))?;
+        }
+        return Ok(());
+    }
+    if is_windows_drive_path(raw_path) {
+        for part in raw_path[2..].split(['\\', '/']).filter(|p| !p.is_empty()) {
+            validate_windows_component(&percent_decode(part))?;
+        }
+        return Ok(());
+    }
+    if is_windows {
+        for part in raw_path.split(['\\', '/']).filter(|p| !p.is_empty()) {
+            validate_windows_component(&percent_decode(part))?;
+        }
+    }
+    Ok(())
+}
+
+/// Validates a `file://` URI before emitting it in OSC 8 or opening it via `route_file_link`.
+fn validate_file_uri_for_os(uri: &str, is_windows: bool) -> Result<(), String> {
+    let rest = uri.strip_prefix("file://").ok_or_else(|| format!("Not a file link: {uri}"))?;
+    let (without_frag, _) = match rest.split_once('#') {
+        Some((p, f)) => (p, Some(f)),
+        None => (rest, None),
+    };
+    let (authority, path_raw) = if let Some(after_slash) = without_frag.strip_prefix('/') {
+        ("", after_slash)
+    } else if let Some((auth, path_after_host)) = without_frag.split_once('/') {
+        (auth, path_after_host)
+    } else {
+        return Err(format!("Malformed file link: {uri}"));
+    };
+
+    let decoded_auth = percent_decode(authority);
+    if decoded_auth.chars().any(|c| c.is_control()) {
+        return Err(format!("Control character in file URI authority: {uri}"));
+    }
+    if !decoded_auth.is_empty() {
+        if decoded_auth == "." || decoded_auth == "?" {
+            return Err(format!("Windows device namespace URI rejected: {uri}"));
+        }
+        let first_seg = path_raw.split(['/', '\\']).find(|s| !s.is_empty()).map(percent_decode).unwrap_or_default();
+        if first_seg.eq_ignore_ascii_case("IPC$") {
+            return Err(format!("UNC IPC$ share URI rejected: {uri}"));
+        }
+        if is_windows {
+            if first_seg.is_empty() {
+                return Err(format!("Malformed UNC URI without share: {uri}"));
+            }
+            validate_windows_component(&decoded_auth)?;
+        }
+    }
+
+    let raw_segments: Vec<&str> = path_raw.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
+    let first_decoded = raw_segments.first().map(|s| percent_decode(s)).unwrap_or_default();
+    let is_drive_uri = is_windows_drive_path(&first_decoded) && first_decoded.len() == 2;
+    let check_windows = is_windows || is_drive_uri || (!decoded_auth.is_empty() && raw_segments.first().is_some_and(|s| percent_decode(s).eq_ignore_ascii_case("IPC$")));
+
+    let start_idx = usize::from(is_drive_uri);
+    for (idx, seg) in raw_segments.iter().enumerate().skip(start_idx) {
+        let is_last = idx + 1 == raw_segments.len();
+        // Allow an unencoded trailing `:line` anchor on the final segment, but never `%3A`.
+        let seg_for_decode = if is_last { split_trailing_line(seg).0 } else { seg };
+        let decoded = percent_decode(seg_for_decode);
+        if decoded.contains('\0') || decoded.chars().any(|c| c.is_control()) {
+            return Err(format!("Control character in file URI path: {uri}"));
+        }
+        if check_windows {
+            validate_windows_component(&decoded)?;
+        }
+    }
+    Ok(())
 }
 
 fn split_trailing_line(path: &str) -> (&str, Option<u32>) {
@@ -193,10 +351,64 @@ mod tests {
 
     #[test]
     fn formats_unix_windows_drive_and_unc_file_uris_with_escaping() {
-        assert_eq!(path_to_file_uri("/Users/alice/my file #1.rs", Some(42), None), "file:///Users/alice/my%20file%20%231.rs#L42");
-        assert_eq!(path_to_file_uri("/home/jan/zażółć.txt", None, Some("devbox")), "file://devbox/home/jan/za%C5%BC%C3%B3%C5%82%C4%87.txt");
-        assert_eq!(path_to_file_uri("C:\\Users\\Jan Kowalski\\app.rs", None, None), "file:///C:/Users/Jan%20Kowalski/app.rs");
-        assert_eq!(path_to_file_uri("\\\\fileserver\\share\\my doc.pdf", None, None), "file://fileserver/share/my%20doc.pdf");
+        assert_eq!(path_to_file_uri_for_os("/Users/alice/my file #1.rs", Some(42), None, false).as_deref(), Some("file:///Users/alice/my%20file%20%231.rs#L42"));
+        assert_eq!(path_to_file_uri_for_os("/home/jan/zażółć.txt", None, Some("devbox"), false).as_deref(), Some("file://devbox/home/jan/za%C5%BC%C3%B3%C5%82%C4%87.txt"));
+        assert_eq!(path_to_file_uri_for_os("C:\\Users\\Jan Kowalski\\app.rs", None, None, false).as_deref(), Some("file:///C:/Users/Jan%20Kowalski/app.rs"));
+        assert_eq!(path_to_file_uri_for_os("\\\\fileserver\\share\\my doc.pdf", None, None, false).as_deref(), Some("file://fileserver/share/my%20doc.pdf"));
+    }
+
+    #[test]
+    fn rejects_unsafe_windows_targets_and_preserves_unix_colon_paths() {
+        // Reserved device names, ADS, UNC IPC$, device namespaces, invalid chars, percent-encoded variants.
+        for bad in [
+            "C:\\foo\\CON",
+            "C:\\foo\\NUL.txt",
+            "C:\\foo\\com1.log",
+            "C:\\foo\\LPT9",
+            "C:\\foo\\%43%4f%4e",
+            "C:\\foo\\bar.txt:ads",
+            "C:\\foo\\bar%3aads",
+            "C:\\foo\\bad<name>.txt",
+            "C:\\foo\\trailing.",
+            "C:\\foo\\trailing ",
+            "\\\\server\\IPC$\\x",
+            "\\\\server\\ipc$\\pipe",
+            "\\\\server",
+            "\\\\.\\PhysicalDrive0",
+            "\\\\?\\C:\\Windows\\win.ini",
+        ] {
+            assert!(path_to_file_uri_for_os(bad, None, None, false).is_none(), "expected rejection on Unix for {bad}");
+            assert!(path_to_file_uri_for_os(bad, None, None, true).is_none(), "expected rejection on Windows for {bad}");
+        }
+        // Bare/relative dangerous names on Windows.
+        for bad in ["CON", "NUL.txt", "foo%3abar", "%43%4f%4e"] {
+            assert!(path_to_file_uri_for_os(bad, None, None, true).is_none(), "expected Windows rejection for {bad}");
+        }
+        // URI-level validation and routing rejection.
+        for bad_uri in [
+            "file:///C:/foo/CON",
+            "file:///C:/foo/NUL.txt",
+            "file:///C:/foo/%43%4f%4e",
+            "file:///C:/foo/bar.txt:ads",
+            "file:///C:/foo/bar%3aads",
+            "file://server/IPC$/x",
+            "file://./pipe/foo",
+            "file://?/C:/foo",
+        ] {
+            assert!(validate_file_uri_for_os(bad_uri, false).is_err(), "expected URI rejection on Unix for {bad_uri}");
+            assert!(route_file_link_for_os(bad_uri, false).is_err(), "expected route rejection on Unix for {bad_uri}");
+            assert!(route_file_link_for_os(bad_uri, true).is_err(), "expected route rejection on Windows for {bad_uri}");
+        }
+        assert!(route_file_link_for_os("file:///CON", true).is_err());
+        assert!(route_file_link_for_os("file:///foo%3abar", true).is_err());
+
+        // Valid Unix filenames with colons still work on Linux/macOS, including trailing :line anchors.
+        let unix_colon = path_to_file_uri_for_os("/tmp/a:b.log", None, None, false).expect("valid unix colon path");
+        assert_eq!(unix_colon, "file:///tmp/a:b.log");
+        assert_eq!(route_file_link_for_os(&unix_colon, false).unwrap(), FileRoute::Editor { path: PathBuf::from("/tmp/a:b.log"), line: None });
+        assert_eq!(route_file_link_for_os("file:///tmp/a:b.log:12", false).unwrap(), FileRoute::Editor { path: PathBuf::from("/tmp/a:b.log"), line: Some(12) });
+        // Valid Windows drive path with trailing :line anchor still routes to Editor.
+        assert_eq!(route_file_link_for_os("file:///C:/Users/Jan/main.rs:7", true).unwrap(), FileRoute::Editor { path: PathBuf::from("C:/Users/Jan/main.rs"), line: Some(7) });
     }
 
     #[test]

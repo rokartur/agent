@@ -258,7 +258,7 @@ fn render_tool_opts(name: &str, input: &Value, result: Option<&(String, bool)>, 
                 if matches!(name, "Read" | "Write" | "Edit" | "ReplaceLines" | "InsertLines")
                     && let Some(file_path) = input["file_path"].as_str().filter(|p| !p.is_empty())
                 {
-                    arg_span.link = Some(super::file_links::resolve_to_uri(file_path, cwd, None, None));
+                    arg_span.link = super::file_links::resolve_to_uri(file_path, cwd, None, None);
                 }
                 header.push(arg_span);
             }
