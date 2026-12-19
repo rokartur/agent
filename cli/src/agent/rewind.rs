@@ -261,3 +261,62 @@ fn changed_paths<'a>(snapshots: &Snapshots, checkpoints: impl IntoIterator<Item 
     }
     Ok(changed)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewind_restores_shell_edit_and_keeps_concurrent_user_edit_while_clone_preserves_original() {
+        let root = std::env::temp_dir().join(format!("agent-rewind-handoff-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("repo");
+        let home = root.join("home");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+
+        let git = |args: &[&str]| {
+            let status = crate::process::command("git")
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@t")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@t")
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} failed");
+        };
+        git(&["init", "-q"]);
+        std::fs::write(repo.join("shell_edited.txt"), "before-shell\n").unwrap();
+        std::fs::write(repo.join("user_edited.txt"), "before-both\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "init"]);
+
+        let snapshots = Snapshots::open(&home, &repo).unwrap();
+        let before = snapshots.take().unwrap();
+        // Simulated shell/tool edit touches both files.
+        std::fs::write(repo.join("shell_edited.txt"), "after-shell\n").unwrap();
+        std::fs::write(repo.join("user_edited.txt"), "after-tool\n").unwrap();
+        let after = snapshots.take().unwrap();
+        // Concurrent user edit modifies user_edited.txt after the checkpoint.
+        std::fs::write(repo.join("user_edited.txt"), "concurrent-user-edit\n").unwrap();
+
+        let checkpoint = Checkpoint { at: 0, before, after, head: None };
+        let outcome = restore_files(&snapshots, &[checkpoint], &[], 0).unwrap();
+        assert_eq!(std::fs::read_to_string(repo.join("shell_edited.txt")).unwrap(), "before-shell\n");
+        assert_eq!(std::fs::read_to_string(repo.join("user_edited.txt")).unwrap(), "concurrent-user-edit\n");
+        assert!(outcome.restored.iter().any(|p| p == "shell_edited.txt"), "{outcome:?}");
+        assert!(outcome.kept.iter().any(|p| p == "user_edited.txt"), "{outcome:?}");
+
+        // Session copy (backing /clone and /branch) creates a new session ID without mutating the original journal.
+        let orig = super::super::Session::start(&home, true, &repo, "anthropic/claude-sonnet-4-6").unwrap();
+        orig.append(&serde_json::json!({"type": "message", "message": {"role": "user", "content": "hi"}})).unwrap();
+        let cloned = super::super::Session::copy(&home, orig.path.as_ref().unwrap(), &repo, "anthropic/claude-sonnet-4-6").unwrap();
+        assert_ne!(orig.id, cloned.id);
+        assert!(orig.path.as_ref().unwrap().exists());
+        assert!(cloned.path.as_ref().unwrap().exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

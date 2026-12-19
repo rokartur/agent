@@ -324,7 +324,7 @@ impl Session {
     }
 
     /// A new saved session holding every entry of `from` after its header, and the pages it published.
-    fn copy(dir: &Path, from: &Path, cwd: &Path, model: &str) -> Result<Session, String> {
+    pub(super) fn copy(dir: &Path, from: &Path, cwd: &Path, model: &str) -> Result<Session, String> {
         let session = Session::start(dir, true, cwd, model)?;
         let text = std::fs::read_to_string(from).map_err(|e| format!("Cannot read {}: {e}", from.display()))?;
         for line in complete_lines(&text).lines().skip(1) {
