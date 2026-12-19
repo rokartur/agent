@@ -2,10 +2,10 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { MenuItem, PromptInputAddMenu, usePromptInput } from "@rokartur/ui/prompt-input";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { snapshotWindow, snapshotWindows } from "./ipc";
 
-export function ComposerAddMenu() {
+export function ComposerAddMenu({ children }: { children?: ReactNode }) {
   const { addFiles } = usePromptInput();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -44,6 +44,7 @@ export function ComposerAddMenu() {
             Attach a window snapshot
           </MenuItem>
         )}
+        {children}
       </PromptInputAddMenu>
       {notice && <span role="status">{notice}</span>}
       <Dialog

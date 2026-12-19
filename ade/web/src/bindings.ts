@@ -821,7 +821,7 @@ export type Stop = {
 
 export type Tab = { kind: "chat" } | { kind: "diff" } | { kind: "files" } | { kind: "overview" } | { kind: "terminal"; terminal: string } | 
 /**  Another session beside the chat, with its own transcript and composer. */
-{ kind: "lane"; session: string };
+{ kind: "lane"; session: string } | { kind: "browser" };
 
 /**  ACP's `usage` of a prompt answer. */
 export type Tokens = Tokens_Serialize | Tokens_Deserialize;

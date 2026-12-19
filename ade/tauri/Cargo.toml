@@ -12,6 +12,10 @@ path = "src/main.rs"
 tauri-build = { version = "=3.0.0-alpha.5", features = [] }
 
 [dependencies]
+cap-std = "4"
+mime_guess = "2"
+percent-encoding = "2"
+uuid = { version = "1", features = ["v4"] }
 ade-core = { path = "../core", features = ["specta"] }
 async-channel = "2"
 tempfile = "3"
@@ -22,10 +26,10 @@ portable-pty = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 specta = { version = "=2.0.0-rc.29", features = ["derive"] }
-tauri = { version = "=3.0.0-alpha.7", features = [] }
+tauri = { version = "=3.0.0-alpha.7", features = ["unstable"] }
 tauri-plugin-notification = "=3.0.0-alpha.3"
 # Depending on it selects the CEF runtime for tauri-build and the Tauri CLI as well (ADR 0008).
-tauri-runtime-cef = "=3.0.0-alpha.8"
+tauri-runtime-cef = { version = "=3.0.0-alpha.8", features = ["unstable"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

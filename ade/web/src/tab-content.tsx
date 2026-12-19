@@ -1,5 +1,6 @@
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { listen } from "@tauri-apps/api/event";
+import { BrowserTab, type BrowserRequest } from "./browser-tab";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Composer, type ComposerHandle } from "./composer";
@@ -31,11 +32,22 @@ type Props = {
   visible?: boolean;
   tab: Tab;
   session: SessionInfo | undefined;
+  covered?: boolean;
+  browserRequest?: BrowserRequest;
   openSession?: (id: string) => void;
   openFile?: OpenFile;
 };
 
-export function TabContent({ visible = true, tab, session, openSession, openFile }: Props) {
+export function TabContent({
+  visible = true,
+  tab,
+  session,
+  openSession,
+  openFile,
+  covered = false,
+  browserRequest,
+}: Props) {
+  if (tab.kind === "browser") return <BrowserTab session={session?.id} covered={covered} request={browserRequest} />;
   const label =
     tab.kind === "lane" ? `lane-${tab.session}` : tab.kind === "terminal" ? `terminal-${tab.terminal}` : tab.kind;
   if ((tab.kind === "chat" || tab.kind === "lane") && session)
@@ -229,7 +241,7 @@ function SessionThread({
         {said}
       </p>
       {fresh ? (
-        <h2 className="mb-4 px-4 text-center text-lg font-medium">
+        <h2 className="mb-4 px-4 text-center text-lg font-medium text-foreground">
           {records.data?.project_name
             ? `What should we build in ${records.data.project_name}?`
             : "What should we work on?"}
