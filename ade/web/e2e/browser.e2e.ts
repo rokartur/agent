@@ -69,10 +69,15 @@ test("a worktree server opens in a child browser, navigates and closes with its 
       await app.page.mouse.down();
       await app.page.mouse.move(divider!.x - 90, divider!.y + 10, { steps: 6 });
       await app.page.mouse.up();
-      await expect.poll(width).toBeGreaterThan(initialWidth + 70);
+      await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(initialWidth + 70);
       const resizedWidth = (await pane.boundingBox())!.width;
+      // On headless Linux (Xvfb without a WM), tauri-runtime-cef's XMoveResizeWindow does not propagate resize to innerWidth.
+      if (process.platform !== "linux") {
+        await expect.poll(width).toBeGreaterThan(initialWidth + 70);
+      }
+      const zoomBase = process.platform === "linux" ? await width() : resizedWidth;
       await pane.getByRole("button", { name: "Zoom in" }).click();
-      await expect.poll(async () => Math.abs((await width()) - resizedWidth / 1.25)).toBeLessThan(3);
+      await expect.poll(async () => Math.abs((await width()) - zoomBase / 1.25)).toBeLessThan(3);
       await pane.getByRole("button", { name: "Find on page" }).click();
       await pane.getByRole("textbox", { name: "Find text on page" }).fill("Worktree");
       await pane.getByRole("button", { name: "Next", exact: true }).click();
