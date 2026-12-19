@@ -202,6 +202,7 @@ fn main() {
             files::search_files,
             files::search_sessions,
             review::review_prompt,
+            review::review_images,
             term::term_open,
             term::term_write,
             term::term_close,

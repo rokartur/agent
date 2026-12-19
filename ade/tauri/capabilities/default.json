@@ -33,6 +33,7 @@
     "allow-search-files",
     "allow-search-sessions",
     "allow-review-prompt",
+    "allow-review-images",
     "allow-term-open",
     "allow-term-write",
     "allow-term-close",

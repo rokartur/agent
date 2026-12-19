@@ -29,6 +29,7 @@ fn main() {
         "search_files",
         "search_sessions",
         "review_prompt",
+        "review_images",
         "term_open",
         "term_write",
         "term_close",
