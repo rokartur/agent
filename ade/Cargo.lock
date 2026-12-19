@@ -235,6 +235,7 @@ dependencies = [
  "ade-core",
  "async-channel",
  "base64 0.23.1",
+ "cef",
  "objc2-foundation 0.3.2",
  "open",
  "portable-pty",

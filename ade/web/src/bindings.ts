@@ -694,6 +694,7 @@ export type SessionInfo = SessionInfo_Serialize | SessionInfo_Deserialize;
 export type SessionInfo_Deserialize = {
 	id: string,
 	title: string,
+	archived: boolean,
 	project: string,
 	cwd: string,
 	/**  `cwd` with the home folder as `~`. */
@@ -707,6 +708,7 @@ export type SessionInfo_Deserialize = {
 export type SessionInfo_Serialize = {
 	id: string,
 	title: string,
+	archived: boolean,
 	project: string,
 	cwd: string,
 	/**  `cwd` with the home folder as `~`. */
@@ -837,6 +839,10 @@ export type Transcript_Deserialize = {
 	/**  The composer's text when the session was last left, or the prompt a rewind took back. */
 	draft: string,
 	working: boolean,
+	project_name?: string | null,
+	waiting?: string | null,
+	remote_host?: string | null,
+	unreachable: boolean,
 	/**  Enter sends the prompt; otherwise mod+Enter does. */
 	enter_sends: boolean,
 	/**  The command line of the session's agent, `agent acp` when it stores none. */
@@ -850,6 +856,10 @@ export type Transcript_Serialize = {
 	/**  The composer's text when the session was last left, or the prompt a rewind took back. */
 	draft: string,
 	working: boolean,
+	project_name: string | null,
+	waiting: string | null,
+	remote_host: string | null,
+	unreachable: boolean,
 	/**  Enter sends the prompt; otherwise mod+Enter does. */
 	enter_sends: boolean,
 	/**  The command line of the session's agent, `agent acp` when it stores none. */
