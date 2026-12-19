@@ -1,10 +1,10 @@
-/** A link a terminal line shows: columns `start` to `end` (end exclusive) hold `text`. */
+/** A link in a string: UTF-16 offsets `start` to `end` (end exclusive) hold `text`. */
 export type Link = { start: number; end: number; url: string };
 
 const BOUNDS = "\"'`<>()[]{}|";
 
 /** The URLs and paths in `line`: a word with `/` or `.`, a trailing `:line:col` and punctuation dropped from what
- * opens. A column is a UTF-16 unit, so a line with wide or astral characters shifts the ones after them. */
+ * opens. */
 export function linksIn(line: string) {
   const links: Link[] = [];
   let start = 0;
@@ -24,4 +24,21 @@ function linkOf(word: string, start: number): Link | null {
   const path = token.split(":")[0]!;
   if (!path.includes("/") && !path.includes(".")) return null;
   return { start, end: start + token.length, url: path };
+}
+
+/** Convert text offsets to xterm columns, including double-width glyphs and combining marks. */
+export function linksInBuffer(line: {
+  length: number;
+  getCell(x: number): { getChars(): string; getWidth(): number } | undefined;
+}) {
+  let text = "";
+  const columns: number[] = [];
+  for (let x = 0; x < line.length; x++) {
+    const cell = line.getCell(x);
+    if (!cell || !cell.getWidth()) continue;
+    columns[text.length] = x;
+    text += cell.getChars() || " ";
+    columns[text.length] = x + cell.getWidth();
+  }
+  return linksIn(text).map(({ start, end, url }) => ({ start: columns[start]!, end: columns[end]!, url }));
 }
