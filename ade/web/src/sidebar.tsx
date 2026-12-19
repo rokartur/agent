@@ -7,6 +7,7 @@ import { cn } from "cn";
 import { ContextMenuPanel, ContextMenuRoot } from "@rokartur/ui/context-menu";
 import { HoverCardContent, HoverCardRoot, HoverCardTrigger } from "@rokartur/ui/hover-card";
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
+import { selectRows } from "./selection";
 import { Bell } from "./bell";
 import { Icon, IconButton } from "./icon";
 import {
@@ -92,16 +93,7 @@ export function Sidebar({ current, open, openInLane, openPage }: Props) {
       open(id);
       return;
     }
-    setPicked((picked) => {
-      const start = picked.length === 0 && current && order.includes(current) && current !== id ? [current] : picked;
-      const from = order.indexOf(start.at(-1) ?? "");
-      const to = order.indexOf(id);
-      if (event.shiftKey && from >= 0 && to >= 0) {
-        const range = order.slice(Math.min(from, to), Math.max(from, to) + 1);
-        return [...start, ...range.filter((row) => !start.includes(row))];
-      }
-      return start.includes(id) ? start.filter((row) => row !== id) : [...start, id];
-    });
+    setPicked((picked) => selectRows(picked, current, order, id, event.shiftKey));
   };
 
   return (
