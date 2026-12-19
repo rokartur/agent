@@ -215,22 +215,20 @@ function ComposerAttachmentBridge({ sessionId }: { sessionId: string }) {
 function ComposerAddWithAnnotate() {
   const { addFiles } = usePromptInput();
   const [image, setImage] = useState<File | null>(null);
-  const pickerRef = useRef<HTMLInputElement>(null);
+  const pickImage = () => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/png,image/jpeg,image/webp,image/gif";
+    input.onchange = () => {
+      const picked = input.files?.[0] ?? null;
+      if (picked) setImage(picked);
+    };
+    input.click();
+  };
   return (
     <>
-      <input
-        ref={pickerRef}
-        type="file"
-        accept="image/png,image/jpeg,image/webp,image/gif"
-        className="hidden"
-        onChange={(event) => {
-          const picked = event.target.files?.[0] ?? null;
-          event.target.value = "";
-          if (picked) setImage(picked);
-        }}
-      />
       <PromptInputAddMenu>
-        <MenuItem onSelect={() => pickerRef.current?.click()}>Annotate an image</MenuItem>
+        <MenuItem onSelect={pickImage}>Annotate an image</MenuItem>
       </PromptInputAddMenu>
       <AnnotateDialog
         file={image}
