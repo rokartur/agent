@@ -4,7 +4,7 @@ Built-in tools are defined in `tools/mod.rs` (`TOOLS` holds per-tool facts, `sch
 
 | Group | Tools | Code |
 |---|---|---|
-| Files | `Read`, `Write`, `Edit`, `ReplaceLines`, `InsertLines`, `Grep` | `tools/mod.rs`, anchors in `tools/hashline.rs` |
+| Files | `Read`, `Write`, `Edit`, `ReplaceLines`, `InsertLines`, `NotebookEdit`, `Grep`, `Glob`, `LSP` | `tools/mod.rs`, `tools/notebook.rs`, `agent/lsp.rs`, anchors in `tools/hashline.rs` |
 | Shell | `Bash`, `TaskOutput`, `TaskStop` | `tools/bg.rs`, `tools/rtk.rs`, `tools/guard.rs` |
 | Agents | `Agent`, `WaitForAgents`, `SendMessage`, `ListAgents`, `StartSession`, `Workflow` | `agent/subagent.rs`, `agent/workflow.rs`, `agent/peers.rs`, `serve.rs` |
 | Planning | `Todo`, `Goal`, `EnterPlanMode`, `ExitPlanMode`, `Skill` | `tools/todo.rs`, `tools/goal.rs`, `tools/plan.rs` |
@@ -96,3 +96,16 @@ A rule is `Tool` or `Tool(pattern)`; `*` in the tool name matches any run of cha
 ## Edit hooks and language servers
 
 After each edit the result carries two kinds of feedback: new diagnostics from a language server started for the file's language (`agent/lsp.rs`, configured in settings), and the output of the `onStop` commands in the nearest `.agents/edit-hooks.json` (`agent/edit_hooks.rs`, format in [configuration.md](configuration.md)). Hooks for every file edited this prompt run again when the turn ends; failures go back to the model for a bounded number of fix rounds (`edit_hooks::report`).
+
+## Tool compatibility and Claude Code migration
+
+`agent` shares tool names with Claude Code (`Read`, `Write`, `Edit`, `NotebookEdit`, `Grep`, `Glob`, `LSP`, `Bash`, `TaskOutput`, `TaskStop`, `WebSearch`, `WebFetch`, `Agent`, `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `Skill`), but several schemas, failure modes and runtime gates differ:
+
+| Area | `agent` behavior & inputs | Failure modes / gates | Replay & adapter notes |
+|---|---|---|---|
+| `Read` | Returns 4-letter line anchors (`ABCD│text`), PDF text via `pdftotext`, or image blocks. | Refuses missing/unreadable files and directories; oversized images are shrunk or rejected. | Anchors are session-wide in memory; replaying an anchor-scoped edit requires the same anchor registry state. |
+| `Edit` / `ReplaceLines` / `InsertLines` | `Edit` accepts exact `old_string`/`new_string` (with optional `replace_all: true`), batched `edits`, or anchor-bounded `replace_from`/`replace_to`. | Rejects non-unique `old_string` (without `replace_all`), missing matches, or retired/unknown anchors when a file changed since the last `Read` (stale edit protection). | Stale edits fail loudly instead of overwriting; transcripts from Claude Code using `old_string`/`new_string` map directly, while `ReplaceLines`/`InsertLines` are `agent`-specific. |
+| `Grep` / `Glob` / `LSP` | `Grep` wraps `rg` (`pattern`, `path`, `glob`, `type`, `-i`, `-A`/`-B`/`-C`, `limit`, `hidden`, `multiline`); `Glob` matches workspace files; `LSP` queries configured language servers. | `Grep` validates required `pattern` and clamps context/match limits; `LSP` requires a configured language server for the file's extension. | `Grep` output includes 4-letter anchors per matching line. |
+| `Bash`, `TaskOutput`, `TaskStop` | `Bash` runs `sh -c` (or PowerShell/cmd on Windows) with optional `run_in_background: true` (returns `bt-N`), `rtk` rewrite, and `tools/guard.rs` safety refusals. `TaskOutput` polls/blocks (`timeout` ms); `TaskStop` terminates the process group. | Destructive `rm`, blind `sleep`, `sed -i` outside scratch dirs, and chained `gh pr merge` are refused before execution. Background results arrive asynchronously as follow-up messages. | Background task IDs (`bt-N`, `sa-N`) are ephemeral per process; a resumed session does not re-attach to exited background shells. |
+| Plans, questions, todos | `EnterPlanMode`, `ExitPlanMode`, `AskUserQuestion`, `Todo`, `Goal`. | `AskUserQuestion` fails in non-interactive `-p`/`--json`/`--headless` modes (`Agent.interactive == false`); `StartSession`, `Cron*`, `ScheduleWakeup`, `PushNotification`, `Page` have `needs_ui: true` and are hidden in one-shot runs. | `Goal` requires non-empty `evidence` for `complete` and `impossible`. |
+| Web, media, pages, Code Mode | `WebSearch` (native provider search or SearXNG/DDG fallback), `WebFetch` (Anthropic native or local fetch), `GetSearchContent`, `Video`, `ImageGenerate`, `Page`, `Code`. | `ImageGenerate` is only offered when an account has an image model; `Code` requires `"code_mode": true` in global `settings.json`; `Page` requires a UI (`needs_ui: true`). | Scripts inside `Code` record only the outer `Code` call and its return value in the session journal, not each inner tool call. |

@@ -1218,4 +1218,42 @@ mod tests {
         assert!(!is_error, "{out}");
         assert!(out.contains("a.rs") && !out.contains("b.txt"), "{out}");
     }
+
+    #[test]
+    fn tool_compatibility_fixtures_cover_edit_stale_anchors_grep_and_bash_guards() {
+        let dir = std::env::temp_dir().join(format!("agent-tool-compat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sample.txt");
+        std::fs::write(&file, "alpha\nbeta\nalpha\n").unwrap();
+        let mut anchors = Anchors::new("compat");
+        let abort = AtomicBool::new(false);
+
+        // 1. Read returns anchored lines.
+        let (read_out, is_err) = run("Read", &json!({"file_path": file}), &dir, &mut anchors, &Rtk::OFF, &abort);
+        assert!(!is_err && read_out.contains("│alpha"), "{read_out}");
+        let first_anchor = read_out.lines().find_map(|l| l.split_once('│').map(|(a, _)| a.trim().to_string())).expect("anchor");
+
+        // 2. Ambiguous Edit without replace_all fails; with replace_all succeeds.
+        let (ambig, is_err) = run("Edit", &json!({"file_path": file, "old_string": "alpha", "new_string": "gamma"}), &dir, &mut anchors, &Rtk::OFF, &abort);
+        assert!(is_err, "expected non-unique Edit failure, got: {ambig}");
+        let (rep_all, is_err) = run("Edit", &json!({"file_path": file, "old_string": "alpha", "new_string": "gamma", "replace_all": true}), &dir, &mut anchors, &Rtk::OFF, &abort);
+        assert!(!is_err, "{rep_all}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "gamma\nbeta\ngamma\n");
+
+        // 3. Stale anchor edit is refused after the file was modified.
+        let (stale, is_err) = run("ReplaceLines", &json!({"file_path": file, "replace_from": first_anchor, "replace_to": first_anchor, "new_text": "stale"}), &dir, &mut anchors, &Rtk::OFF, &abort);
+        assert!(is_err, "expected stale anchor refusal, got: {stale}");
+
+        // 4. Grep validates missing pattern and matches updated content.
+        assert!(rg_args(&json!({})).is_err());
+        let (grep_out, is_err) = run("Grep", &json!({"pattern": "gamma", "path": file}), &dir, &mut anchors, &Rtk::OFF, &abort);
+        assert!(!is_err && grep_out.contains("gamma"), "{grep_out}");
+
+        // 5. Bash guard rejects destructive root deletion before execution.
+        let (guard_out, is_err) = run("Bash", &json!({"command": "rm -rf /"}), &dir, &mut anchors, &Rtk::OFF, &abort);
+        assert!(is_err && !guard_out.is_empty(), "expected guard refusal: {guard_out}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
