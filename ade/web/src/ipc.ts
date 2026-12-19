@@ -280,7 +280,7 @@ export const keybindings = () => invoke<Record<string, string | null>>("keybindi
 
 /** Sets command `id`'s key, none when null; `isDefault` goes back to the default key. */
 export const setKeybinding = (id: string, key: string | null, isDefault: boolean) =>
-  invoke("set_keybinding", { id, key, default: isDefault });
+  invoke<Record<string, string | null>>("set_keybinding", { id, key, default: isDefault });
 
 /** The stored sessions, the most recently updated first. */
 export const sessions = () => invoke<SessionInfo[]>("sessions");
