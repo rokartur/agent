@@ -176,7 +176,7 @@ pub const PLAIN: Style = Style { fg: Color::Default, bg: None, bold: false, ital
 pub const BRIGHT: Style = Style::rgb(0xffffff);
 pub const MUTED: Style = Style::rgb(0x9e9e9e);
 pub const DIM: Style = Style::rgb(0x6e6e6e);
-pub const ACTIVE_TAB: Style = Style { reverse: true, ..Style::rgb(0x58a6ff).bold() };
+pub const ACTIVE_TAB: Style = Style { reverse: true, ..Style::rgb(0xffffff).bold() };
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Span {
@@ -539,7 +539,7 @@ pub fn highlight_link(rows: &mut [Line], link_id: u64) {
     for row in rows {
         for s in row {
             if s.link_id == Some(link_id) {
-                s.style = Style { bold: true, underline: true, bg: Some(Color::Rgb(0x264f78)), ..s.style };
+                s.style = Style { bold: true, underline: true, bg: Some(Color::Rgb(0x3a3a3a)), ..s.style };
             }
         }
     }
@@ -547,7 +547,7 @@ pub fn highlight_link(rows: &mut [Line], link_id: u64) {
 
 /// Builds a compact hover tooltip showing the target URL, truncated to fit `max_width`.
 pub fn link_tooltip_line(url: &str, max_width: usize) -> Line {
-    let style = BRIGHT.on_rgb(0x2d333b);
+    let style = BRIGHT.on_rgb(0x333333);
     truncate(&vec![span(format!(" ↗ {url} "), style)], max_width.max(4))
 }
 
@@ -770,8 +770,8 @@ mod tests {
         assert_eq!(distinct_ids.len(), 2, "two identical URLs must have distinct occurrence IDs");
 
         highlight_link(&mut rows, id1);
-        let highlighted_first: usize = rows.iter().flat_map(|r| r.iter()).filter(|s| s.link_id == Some(id1) && s.style.bg == Some(Color::Rgb(0x264f78))).count();
-        let highlighted_other: usize = rows.iter().flat_map(|r| r.iter()).filter(|s| s.link_id != Some(id1) && s.style.bg == Some(Color::Rgb(0x264f78))).count();
+        let highlighted_first: usize = rows.iter().flat_map(|r| r.iter()).filter(|s| s.link_id == Some(id1) && s.style.bg == Some(Color::Rgb(0x3a3a3a))).count();
+        let highlighted_other: usize = rows.iter().flat_map(|r| r.iter()).filter(|s| s.link_id != Some(id1) && s.style.bg == Some(Color::Rgb(0x3a3a3a))).count();
         assert!(highlighted_first >= 2, "wrapped link spans across rows should all be highlighted");
         assert_eq!(highlighted_other, 0, "other links with same URL must not be highlighted");
 
