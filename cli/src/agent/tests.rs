@@ -1765,3 +1765,23 @@ fn windows_powershell_commands_and_hooks() {
     let input = json!({"command":"get-childitem ."});
     assert!(agent.check_permission(None, "Bash", &input, &[], &mut |_| {}).unwrap().contains("code 7"));
 }
+
+#[test]
+fn clear_keeps_the_search_budget_only_while_background_work_survives() {
+    let home = std::env::temp_dir().join(format!("agent-search-clear-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), false, &home, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    agent.interactive = true;
+    let ui = agent.searches.clone();
+    let original = ui.id();
+    agent.subagents.lock().unwrap().list.push(Arc::new(subagent::scan_run()));
+    agent.new_session().unwrap();
+    assert_eq!(ui.id(), original);
+    agent.subagents.lock().unwrap().list.clear();
+    agent.new_session().unwrap();
+    assert_ne!(ui.id(), original);
+    assert_eq!(ui.id(), agent.session.id);
+    std::fs::remove_dir_all(&home).unwrap();
+}

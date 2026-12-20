@@ -18,6 +18,7 @@ pub mod modes;
 pub mod peers;
 pub mod permissions;
 pub mod prompt;
+pub mod search;
 pub mod skill_usage;
 pub mod snapshots;
 pub mod subagent;
@@ -295,6 +296,7 @@ pub struct Agent {
     pub subagent_model: String,
     /// Stored web_search and fetch_content responses for get_search_content.
     pub web: tools::web::Web,
+    pub searches: search::Budget,
     pub spent: Spent,
     /// False in print mode: tools that need the user fail instead of waiting.
     pub interactive: bool,
@@ -528,6 +530,7 @@ impl Agent {
             follow_ups: Arc::default(),
             crons: Arc::default(),
             terminals: Arc::default(),
+            searches: search::Budget::new(&home, &session.id, parent.is_some()),
             web: tools::web::Web::new(&home, tools::web::store_dir()),
             subagents: {
                 let mut runs = Runs::default();
@@ -582,9 +585,20 @@ impl Agent {
         emit(Event::ToolEnd { id, output, is_error });
     }
 
+    fn record_usage(&mut self, usage: Usage) {
+        self.usage.add(usage);
+        if let Some(goal) = self.goal.lock().unwrap().as_mut().filter(|g| g.status == GoalStatus::Active) {
+            // Cache reads are left out: they re-read context an earlier request already paid for.
+            goal.tokens_used += usage.input + usage.cache_write + usage.output;
+        }
+    }
+
     /// Runs the model and its tool calls until it ends the turn; returns the last assistant text.
     /// Leaves the abort flag to the caller, so a cancel that came while the caller set up this turn still stops it.
     pub fn prompt(&mut self, text: &str, emit: &mut dyn FnMut(Event)) -> Result<String, String> {
+        if !self.interactive && self.parent.is_none() {
+            self.searches.switch(format!("turn-{}", api::oauth::random_hex(12)));
+        }
         self.turn(text, true, emit)
     }
 
@@ -810,17 +824,13 @@ impl Agent {
             };
             drop_reminders(&mut reply.message);
             self.turns += 1;
-            self.usage.add(reply.usage);
+            self.record_usage(reply.usage);
             let mut entry = usage::reply_entry(&reply, now_ms());
             // The cut moved when this differs from the previous record's: cache misses are measured against it.
             if let Some(id) = cleared_through {
                 entry["cleared_through"] = json!(id);
             }
             self.session.append(&entry)?;
-            if let Some(goal) = self.goal.lock().unwrap().as_mut().filter(|g| g.status == GoalStatus::Active) {
-                // Cache reads are left out: they re-read context an earlier request already paid for.
-                goal.tokens_used += reply.usage.input + reply.usage.cache_write + reply.usage.output;
-            }
             self.last_context_tokens = reply.context_tokens;
             self.last_reply_at = Some(Instant::now());
             emit(Event::TurnEnd { usage: reply.usage, context_tokens: reply.context_tokens, stop_reason: reply.stop_reason.clone() });

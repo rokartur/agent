@@ -183,6 +183,8 @@ impl Editor {
         }
         command
             .env("ANTHROPIC_API_KEY", "ignored")
+            .env("CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION", "2")
+            .env("CLAUDE_CODE_WEB_SEARCH_REFILLS_PER_HOUR", "1")
             .arg("acp")
             .current_dir(home.project())
             .env("HOME", &home.dir)
@@ -1209,4 +1211,32 @@ fn a_window_that_reconnects_mid_turn_gets_every_event_once() {
     assert_eq!(replayed, events.into_iter().filter(|line| line["seq"].is_u64()).collect::<Vec<_>>());
     server.kill().unwrap();
     server.wait().unwrap();
+}
+
+#[test]
+fn web_search_has_eight_uses_per_call_and_a_shared_turn_limit() {
+    let home = Home::new("web-budget");
+    let search = |n| tool_use(&format!("toolu_{n}"), "WebSearch", json!({"query":format!("query {n}")}));
+    let hits = reply(&[json!({"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[{"type":"web_search_result","url":"https://example.org/one","title":"One"}]})], "end_turn");
+    let end = reply(&[text("Done")], "end_turn");
+    let api = fake_api(vec![reply(&[search(1), search(2), search(3)], "tool_use"), hits.clone(), hits.clone(), end.clone(), reply(&[search(4)], "tool_use"), hits, end]);
+    let mut editor = Editor::start(&home, &api);
+    let id = editor.new_session(&home.project());
+    editor.prompt(&id, "first").unwrap();
+    let next = || api.requests.recv_timeout(WAIT).unwrap();
+    let first = next();
+    assert!(first["tools"].as_array().unwrap().iter().any(|t| t["name"] == "WebSearch"));
+    let isolated = |req: Value| {
+        assert_eq!(req["tools"][0]["max_uses"], 8, "{req}");
+        assert_eq!(req["messages"].as_array().unwrap().len(), 1);
+    };
+    isolated(next());
+    isolated(next());
+    let last = next()["messages"].to_string();
+    assert!(last.contains("WebSearch limit reached") && last.contains("https://example.org/one"), "{last}");
+    editor.prompt(&id, "second").unwrap();
+    next();
+    isolated(next());
+    next();
+    assert!(api.requests.try_recv().is_err());
 }

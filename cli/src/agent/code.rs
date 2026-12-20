@@ -80,6 +80,7 @@ impl Agent {
             extra_dirs: self.extra_dirs.clone(),
             trusted: prompt::is_trusted(&self.trusted_projects, &self.cwd),
             web: true,
+            search_session: self.searches.id(),
             client_mcp: self.mcp.client_list(),
             on: None,
             script: true,

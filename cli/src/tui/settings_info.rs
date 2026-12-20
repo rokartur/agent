@@ -97,6 +97,7 @@ impl App {
                 }
                 let cost = usage::total_cost(&self.session_usage, &self.client.catalog()).map_or("unavailable".into(), usage::dollars);
                 for (key, value) in [
+                    ("WebSearch", self.searches.status()),
                     ("Estimated cost", cost),
                     ("Time on tasks", duration(self.spent.time)),
                     ("Input / output", format!("{} / {}", tokens(sum.input), tokens(sum.output))),

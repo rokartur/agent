@@ -125,8 +125,10 @@ impl Web {
         let config = providers::load_config(&self.config_path, self.provider_order()?)?;
         let domains = string_list(&input["domainFilter"]);
         let include_content = input["includeContent"].as_bool().unwrap_or(false);
+        let remaining = std::sync::atomic::AtomicUsize::new(MAX_QUERIES);
         let search = |text: &str| {
             let query = providers::Query {
+                remaining: &remaining,
                 text,
                 num_results: num_results(&input["numResults"]),
                 recency: input["recencyFilter"].as_str().and_then(providers::Recency::parse),
@@ -353,7 +355,7 @@ fn select_url(urls: &[Value], input: &Value, id: &str) -> Result<usize, String> 
 }
 
 /// `query` and `queries`, trimmed; a `query` holding a JSON array of strings expands into several, as in pi.
-fn search_queries(input: &Value) -> Vec<String> {
+pub(crate) fn search_queries(input: &Value) -> Vec<String> {
     let mut queries: Vec<String> = string_list(&input["queries"]).into_iter().filter(|q| !q.trim().is_empty()).collect();
     if queries.is_empty()
         && let Some(query) = input["query"].as_str()
