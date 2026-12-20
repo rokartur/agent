@@ -196,6 +196,7 @@ pub struct Launch {
     pub trusted: bool,
     /// Keeps WebSearch, WebFetch and GetSearchContent, which Workflow agents get.
     pub web: bool,
+    pub search_session: String,
     /// The editor's MCP servers of an `agent acp` parent; null when it passed no list.
     pub client_mcp: Value,
     /// The other computer the child runs on, with the settings that reach it; None runs it here.
@@ -431,6 +432,7 @@ fn here<'a>(launch: &'a Launch, mut args: Vec<&'a str>) -> Result<Pipes, String>
         args.extend(["--account", account]);
     }
     let mut command = crate::process::command(exe);
+    command.env(super::search::ENV, &launch.search_session);
     if !launch.client_mcp.is_null() {
         command.env(crate::mcp::CLIENT_SERVERS_ENV, launch.client_mcp.to_string());
     }
@@ -478,7 +480,7 @@ pub fn hand_over(runs: &Runs) -> Value {
             "tool_calls": state.tool_calls, "last_tool": state.last_tool, "session": state.session,
             "launch": {
                 "label": launch.label, "task": launch.task, "cwd": launch.cwd, "model": launch.model, "thinking": launch.thinking,
-                "mode": launch.mode.label(), "parent_session": launch.parent_session, "explore": launch.explore, "account": launch.account,
+                "mode": launch.mode.label(), "parent_session": launch.parent_session, "search_session":launch.search_session, "explore": launch.explore, "account": launch.account,
                 "extra_dirs": launch.extra_dirs, "trusted": launch.trusted, "web": launch.web, "client_mcp": launch.client_mcp,
                 "on": launch.on.as_ref().map(|(environment, _)| environment), "script": launch.script,
             },
@@ -503,6 +505,7 @@ pub fn adopt(runs: &Arc<Mutex<Runs>>, handed: &Value, settings: &Settings, follo
             thinking: text(&saved["thinking"]),
             mode: Mode::parse(&text(&saved["mode"])).unwrap_or(Mode::Auto),
             parent_session: text(&saved["parent_session"]),
+            search_session: text(&saved["search_session"]),
             explore: saved["explore"] == true,
             account: saved["account"].as_str().map(String::from),
             extra_dirs: saved["extra_dirs"].as_array().into_iter().flatten().map(|dir| PathBuf::from(text(dir))).collect(),
@@ -722,6 +725,7 @@ pub fn test_launch() -> Launch {
         thinking: "low".into(),
         mode: Mode::Auto,
         parent_session: "parent".into(),
+        search_session: "parent".into(),
         explore: false,
         account: None,
         extra_dirs: Vec::new(),

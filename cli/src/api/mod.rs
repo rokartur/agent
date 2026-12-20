@@ -53,6 +53,7 @@ const USAGE_TTL: Duration = Duration::from_secs(60);
 const LIMITED_FOR: Duration = Duration::from_secs(60);
 /// `headroom proxy`'s default address; it serves both /v1/messages and /backend-api/codex/responses.
 pub const HEADROOM_URL: &str = "http://127.0.0.1:8787";
+pub const LOCAL_SEARCH: &str = "Native WebSearch unavailable";
 const OLLAMA: &str = "ollama";
 
 /// Talks to Anthropic, Codex and OpenRouter. Clones share the accounts, the usage cache and the current pick.
@@ -111,6 +112,7 @@ struct State {
 #[derive(Default)]
 pub struct Reply {
     pub message: Value,
+    pub codex_searched: bool,
     pub stop_reason: String,
     pub usage: Usage,
     /// The part of `usage.cache_write` cached for 1h, which bills 2x input against 1.25x for 5m; None when the API gave no split.
@@ -285,11 +287,25 @@ impl Client {
         // shortcut: a turn that clears goes without a thread, as it did under Anthropic's own edit; a thread over a cleared history is untested.
         let mut thread = thread.filter(|_| request.get("context_management").is_none());
         let mut request = request.clone();
+        let search = request["tools"][0]["type"] == "web_search_20250305";
         let mut fell_back = false;
         let mut rate_limited: Vec<String> = Vec::new();
         let mut attempt = 0;
         loop {
             let model = self.model_of(&request)?;
+            if search {
+                let state = self.state.lock().unwrap();
+                let supported = match model.provider.as_str() {
+                    "anthropic" => state.anthropic_web_tools != request::AnthropicWebTools::Local,
+                    "openai-codex" => !state.codex_web_search_refused,
+                    accounts::POOL if models::pool_claude(&model.id) => state.anthropic_web_tools != request::AnthropicWebTools::Local,
+                    accounts::POOL => !models::pool_id(&model.id).unwrap_or(&model.id).starts_with("grok") && !state.codex_web_search_refused,
+                    _ => false,
+                };
+                if !supported {
+                    return Err(LOCAL_SEARCH.to_owned());
+                }
+            }
             let account = match self.choose(&model, fell_back, on_delta)? {
                 Choice::Use(account) => match self.fresh(account.clone()) {
                     Ok(account) => account,
@@ -365,7 +381,7 @@ impl Client {
                 on_delta(Delta::Notice(&format!("{} Retrying with {label}.", error.message)));
                 continue;
             }
-            if web_error && codex_web_search {
+            if search && (web_error || lower.contains("max_tool_calls")) && codex_web_search {
                 self.state.lock().unwrap().codex_web_search_refused = true;
                 on_delta(Delta::Notice(&format!("{} Retrying with local WebSearch.", error.message)));
                 continue;

@@ -49,7 +49,7 @@ pub fn request(anthropic: &Value, cache_key: &str, efforts: &[String], native_we
         .into_iter()
         .flatten()
         .filter_map(|tool| {
-            if native_web_search && tool["name"] == "WebSearch" {
+            if native_web_search && tool["type"] == "web_search_20250305" {
                 Some(json!({"type": "web_search"}))
             } else if tool["input_schema"].is_object() {
                 // Codex CLI sends strict false too; without it every Read call filled each optional field (`paths: []`, `pages: ""`).
@@ -75,6 +75,9 @@ pub fn request(anthropic: &Value, cache_key: &str, efforts: &[String], native_we
         // With store false, the encrypted reasoning is the only way the next request sees this one's.
         "include": ["reasoning.encrypted_content"],
     });
+    if native_web_search && tools.iter().any(|t| t["type"] == "web_search") {
+        body["max_tool_calls"] = json!(8);
+    }
     if !tools.is_empty() {
         body["tools"] = json!(tools);
     }
@@ -141,6 +144,7 @@ pub fn parse_stream(reader: &mut dyn BufRead, abort: &AtomicBool, on_delta: &mut
     let mut bad_tool_inputs = Vec::new();
     let mut usage = Usage::default();
     let mut id = String::new();
+    let mut codex_searched = false;
     let mut stop_reason: String;
     let mut line = String::new();
     loop {
@@ -201,6 +205,7 @@ pub fn parse_stream(reader: &mut dyn BufRead, abort: &AtomicBool, on_delta: &mut
                     slots[index] = Some(json!({"type": "text", "text": text}));
                 }
                 Some("web_search_call") => {
+                    codex_searched = true;
                     if let Some(query) = item["action"]["query"].as_str().filter(|q| !q.is_empty()) {
                         on_delta(Delta::Notice(&format!("web_search: {query}")));
                     }
@@ -230,7 +235,7 @@ pub fn parse_stream(reader: &mut dyn BufRead, abort: &AtomicBool, on_delta: &mut
     if stop_reason == "end_turn" && blocks.iter().any(|b| b["type"] == "tool_use") {
         stop_reason = "tool_use".into();
     }
-    Ok(Reply { message: json!({"role": "assistant", "content": blocks}), stop_reason, context_tokens: usage.context_tokens(), usage, id, bad_tool_inputs, ..Reply::default() })
+    Ok(Reply { codex_searched, message: json!({"role": "assistant", "content": blocks}), stop_reason, context_tokens: usage.context_tokens(), usage, id, bad_tool_inputs, ..Reply::default() })
 }
 
 /// Classified like the Anthropic stream's `error`: a rate limit switches accounts, an overloaded server retries.
@@ -384,10 +389,13 @@ mod tests {
             ],
             "messages": [],
         });
-        let with_native = request(&anthropic, "k", &[], true);
+        let mut isolated = anthropic.clone();
+        isolated["tools"][1] = json!({"name":"web_search","type":"web_search_20250305"});
+        let with_native = request(&isolated, "k", &[], true);
+        assert_eq!(with_native["max_tool_calls"], 8);
         assert_eq!(with_native["tools"][0]["type"], "function");
         assert_eq!(with_native["tools"][1], json!({"type": "web_search"}));
-        let without_native = request(&anthropic, "k", &[], false);
+        let without_native = request(&anthropic, "k", &[], true);
         assert_eq!(without_native["tools"][1]["type"], "function");
         assert_eq!(without_native["tools"][1]["name"], "WebSearch");
     }

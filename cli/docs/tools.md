@@ -17,6 +17,14 @@ Built-in tools are defined in `tools/mod.rs` (`TOOLS` holds per-tool facts, `sch
 
 See `TOOLS` in `tools/mod.rs` and `tools/tools.json` for the live inventory and schemas. `--tools a,b` (print, json, headless, acp) and `--parent` (subagents) narrow the list; `Agent.only_tools` is the filter.
 
+## WebSearch limits
+
+Each `WebSearch` call can run up to eight backend searches. The model can call it again in the same answer. An interactive session starts with 200 calls and regains 100 per hour, up to its cap. Open `/usage` to see the remaining calls. Local workflow and Code workers share the parent counter. `WebFetch` and `GetSearchContent` cost no search calls.
+
+Set `CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION` and `CLAUDE_CODE_WEB_SEARCH_REFILLS_PER_HOUR` to positive integers before launching Agent. Invalid values and zero select the defaults. At the limit Agent skips the search and asks the model to disclose the limit and continue with available results. A fresh conversation or `/clear` starts with a full allowance unless a workflow or worker is still running. In print, JSON, headless and ACP modes the allowance starts over for each user prompt, including after resume.
+
+Simple queries use a separate model request on supported Anthropic and Codex routes. This can add token and search charges. Provider restrictions still apply. Local search options such as `domainFilter`, `includeContent` and explicit providers use the local search chain. The counter stores a timestamp and refill balance under `~/.agents/search-usage/`. It contains no query text.
+
 ## Line anchors
 
 `Read` and `Grep` serve each line with a 4-letter anchor (`ABCD│text`). `ReplaceLines` and `InsertLines` address lines by anchor. `Edit` replaces exact `old_string` with `new_string` (or applies an `edits` array all-or-none), either by `file_path` without a prior read or scoped between `replace_from` and `replace_to` anchors. The anchor registry (`tools/hashline.rs`) is session-wide: an anchor names one line of one file at one version, and an edit that replaces lines retires their anchors. An edit naming a retired or unknown anchor is refused, which is how a file changed since the last read cannot be overwritten silently.

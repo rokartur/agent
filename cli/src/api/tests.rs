@@ -272,12 +272,13 @@ fn rare_tools_load_through_tool_search_and_the_breakpoint_moves_to_a_loaded_tool
 
 #[test]
 fn anthropic_native_web_tools_replace_local_tools_and_stay_loaded() {
-    let tools = json!([{"name": "Read"}, {"name": "Agent"}, {"name": "WebSearch"}, {"name": "WebFetch"}]);
+    let tools = json!([{"name": "Read"}, {"name": "Agent"}, {"name":"WebSearch"}, {"name": "web_search","type":"web_search_20250305"}, {"name": "WebFetch"}]);
     let mut latest = request("m", 1000, "high", "5m", "sys", "", &tools, &[]);
     request::use_anthropic_web_tools(&mut latest, request::AnthropicWebTools::Latest);
     defer_rare_tools(&mut latest);
     let search = latest["tools"].as_array().unwrap().iter().find(|t| t["name"] == "web_search").expect("native web_search");
     let fetch = latest["tools"].as_array().unwrap().iter().find(|t| t["name"] == "web_fetch").expect("native web_fetch");
+    assert_eq!(search["max_uses"], 8);
     assert_eq!((&search["type"], &fetch["type"]), (&json!("web_search_20260209"), &json!("web_fetch_20260309")));
     assert!(search.get("defer_loading").is_none() && fetch.get("defer_loading").is_none());
     assert_eq!(fetch["cache_control"]["type"], "ephemeral");
@@ -286,6 +287,7 @@ fn anthropic_native_web_tools_replace_local_tools_and_stay_loaded() {
     request::use_anthropic_web_tools(&mut basic, request::AnthropicWebTools::Basic);
     let search = basic["tools"].as_array().unwrap().iter().find(|t| t["name"] == "web_search").expect("basic web_search");
     let fetch = basic["tools"].as_array().unwrap().iter().find(|t| t["name"] == "web_fetch").expect("basic web_fetch");
+    assert_eq!(search["max_uses"], 8);
     assert_eq!((&search["type"], &fetch["type"]), (&json!("web_search_20250305"), &json!("web_fetch_20250910")));
 }
 

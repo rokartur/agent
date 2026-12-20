@@ -55,6 +55,10 @@ impl Agent {
     /// Starts an empty session (unsaved if the current one is unsaved).
     pub fn new_session(&mut self) -> Result<(), String> {
         self.session = Session::start(&self.sessions_dir, self.session.path.is_some(), &self.cwd, &self.model)?;
+        let running = self.workflows.lock().unwrap().iter().any(|w| w.is_running());
+        if self.parent.is_none() && !running && self.subagents.lock().unwrap().running() == 0 {
+            self.searches.switch(self.session.id.clone());
+        }
         self.load(Saved::default());
         self.announce_session();
         Ok(())
@@ -64,6 +68,9 @@ impl Agent {
     pub fn open_session(&mut self, id: &str) -> Result<Opened, String> {
         let (session, mut saved) = Session::resume(&self.sessions_dir, id)?;
         self.session = session;
+        if self.parent.is_none() {
+            self.searches.switch(self.session.id.clone());
+        }
         let messages = saved.history.messages.clone();
         let accounts = std::mem::take(&mut saved.accounts);
         let config = saved.config.take();

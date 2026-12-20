@@ -651,6 +651,7 @@ struct App {
     session_id: String,
     /// The id this process began with, which the sessions it started report to (see `Agent::first_session`).
     first_session: String,
+    searches: crate::agent::search::Budget,
     /// The first session id of the session that started this one with StartSession, prefixed `device:` when on another computer.
     started_by: Option<String>,
     /// The running sessions on this computer that this one started, read again each second.
@@ -1031,6 +1032,7 @@ impl App {
             header_len: 0,
             session_id: agent.session.id.clone(),
             first_session: agent.first_session.clone(),
+            searches: agent.searches.clone(),
             started_by: agent.started_by.clone(),
             started_sessions: Vec::new(),
             shown: crate::serve::Shown::default(),

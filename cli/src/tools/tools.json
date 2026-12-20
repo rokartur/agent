@@ -728,7 +728,7 @@
   },
   {
     "name": "WebSearch",
-    "description": "Search the web and return bounded, source-linked results or provider answers. Full results are stored for retrieval with GetSearchContent using the returned responseId.",
+    "description": "Search the web for titles and source URLs. Each call allows up to eight backend searches. Call again for additional research. Use WebFetch to read a page. When a responseId is returned, retrieve stored results with GetSearchContent.",
     "input_schema": {
       "type": "object",
       "properties": {

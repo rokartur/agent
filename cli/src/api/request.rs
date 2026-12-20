@@ -14,7 +14,8 @@ pub(super) enum AnthropicWebTools {
     Local,
 }
 
-/// Replaces local `WebSearch` and `WebFetch` with Anthropic's server-side tools, keeping any cache breakpoint.
+/// Only isolated search requests use the lowercase server tool. The main
+/// conversation must call WebSearch locally so every invocation is metered.
 pub(super) fn use_anthropic_web_tools(body: &mut Value, mode: AnthropicWebTools) {
     let (search_type, fetch_type) = match mode {
         AnthropicWebTools::Latest => ("web_search_20260209", "web_fetch_20260309"),
@@ -24,7 +25,7 @@ pub(super) fn use_anthropic_web_tools(body: &mut Value, mode: AnthropicWebTools)
     let Some(tools) = body.get_mut("tools").and_then(Value::as_array_mut) else { return };
     for tool in tools.iter_mut() {
         let replacement = match tool["name"].as_str() {
-            Some("WebSearch") => Some(json!({"type": search_type, "name": "web_search", "max_uses": 5})),
+            Some("web_search") if tool["type"] == "web_search_20250305" => Some(json!({"type": search_type, "name": "web_search", "max_uses": 8})),
             Some("WebFetch") => Some(json!({"type": fetch_type, "name": "web_fetch", "max_uses": 5})),
             _ => None,
         };

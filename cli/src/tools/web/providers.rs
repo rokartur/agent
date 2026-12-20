@@ -13,6 +13,7 @@ const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleW
 pub const PROVIDERS: [&str; 2] = ["searxng", "ddg"];
 
 pub struct Query<'a> {
+    pub remaining: &'a std::sync::atomic::AtomicUsize,
     pub text: &'a str,
     pub num_results: usize,
     pub recency: Option<Recency>,
@@ -151,6 +152,8 @@ fn search_parallel(config: &Config, providers: &[&'static str], query: &Query, k
 }
 
 fn search_one(config: &Config, provider: &str, query: &Query) -> Result<Response, String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    query.remaining.try_update(Relaxed, Relaxed, |n| n.checked_sub(1)).map_err(|_| "WebSearch reached eight backend searches")?;
     let result = match provider {
         "searxng" => searxng(config, query),
         "ddg" => ddg(&config.settings, query),
@@ -532,7 +535,7 @@ mod tests {
             return;
         }
         let config = Config { path: PathBuf::from("/cfg.json"), order: PROVIDERS.to_vec(), settings: json!({}) };
-        let query = Query { text: "q", num_results: 5, recency: None, domains: &[], category: None };
+        let query = Query { remaining: &std::sync::atomic::AtomicUsize::new(8), text: "q", num_results: 5, recency: None, domains: &[], category: None };
         let error = search(&config, &json!("searxng"), &query).unwrap_err();
         assert!(error.contains("SEARXNG_URL"), "{error}");
     }
@@ -558,7 +561,7 @@ mod tests {
             _ = std::io::Write::write_all(&mut stream, reply.as_bytes());
         });
         let config = Config { path: PathBuf::from("/cfg.json"), order: PROVIDERS.to_vec(), settings: json!({"searxngUrl": "http://127.0.0.1:1", "ddgBaseUrl": ddg_base}) };
-        let query = Query { text: "test", num_results: 5, recency: None, domains: &[], category: None };
+        let query = Query { remaining: &std::sync::atomic::AtomicUsize::new(8), text: "test", num_results: 5, recency: None, domains: &[], category: None };
         let response = search(&config, &Value::Null, &query).unwrap();
         assert_eq!(response.providers, ["ddg"]);
         assert_eq!(response.results.len(), 1);
