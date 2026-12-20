@@ -155,7 +155,7 @@ impl App {
         let box_top = bottom.len();
         let (input_rows, editor_first, below, cursor) = if show_composer {
             let (mut editor_rows, (cursor_x, cursor_row)) = self.editor.render(width);
-            if self.editor.text().is_empty() {
+            if self.editor.is_empty() && self.editor.ghost().is_none() {
                 editor_rows[0].push(span("Ask, /command, @file", DIM));
             }
             let shown = editor_rows.len().min(EDITOR_ROWS);

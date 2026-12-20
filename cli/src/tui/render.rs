@@ -423,7 +423,24 @@ pub fn plain_text(rows: &[(&Line, usize, usize)]) -> String {
 /// `line` with `overlay` drawn over its last columns up to `width`: a longer line is cut with "…", a shorter one padded.
 pub fn overlay_right(line: &Line, overlay: Line, width: usize) -> Line {
     let start = width.saturating_sub(line_width(&overlay));
-    let mut left = truncate(line, start);
+    // Prompt rows fill the terminal with styled spaces. Only mark hidden text.
+    let mut left = line.clone();
+    let mut overflow = line_width(line).saturating_sub(start);
+    for s in left.iter_mut().rev() {
+        if overflow == 0 {
+            break;
+        }
+        let padding = s.text.len() - s.text.trim_end_matches(' ').len();
+        let cut = padding.min(overflow);
+        s.text.truncate(s.text.len() - cut);
+        overflow -= cut;
+        if !s.text.is_empty() {
+            break;
+        }
+    }
+    if overflow > 0 {
+        left = truncate(line, start);
+    }
     left.push(span(" ".repeat(start.saturating_sub(line_width(&left))), PLAIN));
     left.extend(overlay);
     left
@@ -638,6 +655,15 @@ mod tests {
         let text = |line: Line| line.iter().map(|s| s.text.as_str()).collect::<String>();
         assert_eq!(text(overlay_right(&vec![span("abcdefgh", PLAIN)], vec![span("XY", PLAIN)], 6)), "abc…XY");
         assert_eq!(text(overlay_right(&vec![span("ab", PLAIN)], vec![span("XY", PLAIN)], 6)), "ab  XY");
+    }
+
+    #[test]
+    fn right_overlay_preserves_prompt_padding_without_an_ellipsis() {
+        let bg = PLAIN.on_rgb(0x373737);
+        let row = vec![span("❯ czesc", bg), span("      ", bg)];
+        let line = overlay_right(&row, vec![span(" XY", PLAIN)], 13);
+        assert_eq!(line[1], span("   ", bg));
+        assert_eq!(text(&[line]), ["❯ czesc    XY"]);
     }
 
     #[test]
