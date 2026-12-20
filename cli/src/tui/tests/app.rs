@@ -532,6 +532,19 @@ fn question_mark_on_an_empty_prompt_toggles_the_shortcuts_drawer() {
 }
 
 #[test]
+fn prompt_suggestion_replaces_the_placeholder_until_dismissed() {
+    let home = std::env::temp_dir().join(format!("agent-tui-prompt-suggestion-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    app.editor.set_ghost(Some("Napisz, w czym mogę pomóc".into()));
+    let rows = app.frame(80, 40).0;
+    assert_eq!(text(&rows[app.layout.input_top]).trim_end(), "❯ Napisz, w czym mogę pomóc");
+    app.key(KeyEvent::from(KeyCode::Esc));
+    let rows = app.frame(80, 40).0;
+    assert!(text(&rows[app.layout.input_top]).contains("Ask, /command, @file"));
+}
+
+#[test]
 fn settings_hide_the_editor_and_the_footer() {
     let home = std::env::temp_dir().join(format!("agent-tui-settings-alone-{}", std::process::id()));
     let mut app = test_app(&home);
