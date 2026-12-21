@@ -225,7 +225,7 @@ async function fetchServerLimits(token: string, account: string): Promise<unknow
 }
 
 async function status(context: Context): Promise<StatusPart[] | null> {
-	// A pool has no group budget of its own here: the agent's reading is the whole pool's share used.
+	// The agent reads a pool's replies, which carry this token's group budget (whole pool's share on an older server).
 	if (context.provider === "usagefleet") return footer(context, null, null, Date.now());
 	const account = claudeAccount(context);
 	if (!account) return null;

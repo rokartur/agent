@@ -189,17 +189,19 @@ fn parse_claude_usage(data: &Value) -> Option<Usage> {
 
 /// Every Messages reply on a subscription carries `anthropic-ratelimit-unified-{5h,7d}-utilization` (a 0-1 fraction)
 /// and `-reset` (unix seconds), so the account in use needs no `/api/oauth/usage` poll, which allows a few calls per token.
-/// A usagefleet pool sends the same headers for all its subscriptions together and their count in `x-usagefleet-pool-accounts`.
+/// A usagefleet pool sends the same headers for all its subscriptions together and their count in `x-usagefleet-pool-accounts`,
+/// and `x-usagefleet-group-{5h,7d}-pct` for this token's group budget, which replaces the pool's numbers when present.
 pub fn parse_claude_headers(headers: &ureq::http::HeaderMap) -> Option<Usage> {
     let header = |name: String| headers.get(name)?.to_str().ok()?.parse::<f64>().ok();
-    let accounts = header("x-usagefleet-pool-accounts".into()).map_or(1, |count| (count as u32).max(1));
+    let grouped = header("x-usagefleet-group-7d-pct".into()).is_some() || header("x-usagefleet-group-5h-pct".into()).is_some();
+    let accounts = if grouped { 1 } else { header("x-usagefleet-pool-accounts".into()).map_or(1, |count| (count as u32).max(1)) };
     let usage = claude_usage(|key| {
         let window = match key {
             "five_hour" => "5h",
             "seven_day" => "7d",
             _ => return (None, None),
         };
-        let used = header(format!("anthropic-ratelimit-unified-{window}-utilization")).map(|fraction| fraction * 100.0);
+        let used = if grouped { header(format!("x-usagefleet-group-{window}-pct")) } else { header(format!("anthropic-ratelimit-unified-{window}-utilization")).map(|fraction| fraction * 100.0) };
         (used, header(format!("anthropic-ratelimit-unified-{window}-reset")).map(|secs| secs as u64 * 1000))
     })?;
     Some(Usage { accounts, ..usage })
@@ -433,6 +435,10 @@ mod tests {
         headers.insert("x-usagefleet-pool-accounts", "2".parse().unwrap());
         let pool = parse_claude_headers(&headers).unwrap();
         assert_eq!((pool.accounts, pool.percent(pool.seven_day), usage(1.0, 40.0).unwrap().percent(40.0)), (2, "182% of 200%".into(), "40%".to_string()));
+        headers.insert("x-usagefleet-group-5h-pct", "11.3".parse().unwrap());
+        headers.insert("x-usagefleet-group-7d-pct", "8.2".parse().unwrap());
+        let group = parse_claude_headers(&headers).unwrap();
+        assert_eq!((group.accounts, group.five_hour, group.percent(group.seven_day)), (1, Some(11.3), "8%".to_string()));
         assert_eq!(parse_claude_headers(&ureq::http::HeaderMap::new()), None);
     }
 
