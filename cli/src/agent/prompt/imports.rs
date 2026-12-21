@@ -10,8 +10,8 @@ pub(super) fn expand(path: &Path, content: String, root: &Path) -> String {
     Imports::new(path, root).expand(path, content, 0)
 }
 
-/// The files `path` pulls in through `@path` imports, in load order, with their import depth from 1.
-pub fn imported(path: &Path, root: &Path) -> Vec<(PathBuf, usize)> {
+/// The files `path` pulls in through `@path` imports, in load order, with their import depth from 1 and the `@token` as written.
+pub fn imported(path: &Path, root: &Path) -> Vec<(PathBuf, usize, String)> {
     let Some(content) = read_text(path) else { return Vec::new() };
     let mut imports = Imports::new(path, root);
     imports.expand(path, content, 0);
@@ -21,7 +21,7 @@ pub fn imported(path: &Path, root: &Path) -> Vec<(PathBuf, usize)> {
 struct Imports {
     root: PathBuf,
     seen: HashSet<PathBuf>,
-    loaded: Vec<(PathBuf, usize)>,
+    loaded: Vec<(PathBuf, usize, String)>,
     remaining: u64,
 }
 
@@ -30,7 +30,7 @@ impl Imports {
         Self { root: instruction_key(root), seen: HashSet::from([instruction_key(path)]), loaded: Vec::new(), remaining: 1024 * 1024 }
     }
 
-    fn load(&mut self, path: &Path, depth: usize) -> Option<String> {
+    fn load(&mut self, path: &Path, token: &str, depth: usize) -> Option<String> {
         let key = crate::process::canonicalize(path).ok()?;
         if !key.starts_with(&self.root) {
             return None;
@@ -45,7 +45,7 @@ impl Imports {
         let text = read_text(&key)?;
         self.remaining -= meta.len();
         self.seen.insert(key.clone());
-        self.loaded.push((key, depth));
+        self.loaded.push((key, depth, format!("@{token}")));
         Some(self.expand(path, text, depth))
     }
 
@@ -71,7 +71,7 @@ impl Imports {
                         if token.is_empty() || token.starts_with(['/', '\\']) {
                             continue;
                         }
-                        let Some(replacement) = self.load(&path.with_file_name(token), depth + 1) else { continue };
+                        let Some(replacement) = self.load(&path.with_file_name(token), token, depth + 1) else { continue };
                         output.push_str(&content[cursor..start]);
                         output.push_str(&replacement);
                         cursor = start + 1 + token.len();

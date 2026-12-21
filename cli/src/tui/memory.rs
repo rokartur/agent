@@ -89,10 +89,32 @@ impl Page {
 fn push_instructions(entries: &mut Vec<(String, Target)>, label: &str, path: PathBuf, scope: &Path) {
     let imported = prompt::imported(&path, scope);
     entries.push((label.into(), Target::File(path)));
-    for (path, depth) in imported {
-        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        entries.push((format!("{}@{name}", "  ".repeat(depth)), Target::File(path)));
+    for (i, (path, depth, token)) in imported.iter().enumerate() {
+        let mut branch = String::new();
+        for level in 1..=*depth {
+            let more = has_later_sibling(&imported[i + 1..], level);
+            branch.push_str(match (level == *depth, more) {
+                (true, true) => "├─ ",
+                (true, false) => "└─ ",
+                (false, true) => "│  ",
+                (false, false) => "   ",
+            });
+        }
+        entries.push((format!("{branch}{token}"), Target::File(path.clone())));
     }
+}
+
+/// Whether another import at `level` follows before the tree climbs above it.
+fn has_later_sibling(rest: &[(PathBuf, usize, String)], level: usize) -> bool {
+    for (_, depth, _) in rest {
+        if *depth < level {
+            return false;
+        }
+        if *depth == level {
+            return true;
+        }
+    }
+    false
 }
 
 struct Document {

@@ -1251,15 +1251,18 @@ fn memory_panel_lists_files_imported_by_instructions() {
     let project = app.cwd.clone();
     std::fs::create_dir(project.join(".git")).unwrap();
     std::fs::create_dir(project.join("docs")).unwrap();
-    std::fs::write(project.join("AGENTS.md"), "See @docs/rules.md and @../outside.md").unwrap();
+    std::fs::write(project.join("AGENTS.md"), "See @docs/rules.md, @docs/style.md and @../outside.md").unwrap();
     std::fs::write(project.join("docs/rules.md"), "Rules, then @more.md").unwrap();
     std::fs::write(project.join("docs/more.md"), "More rules").unwrap();
+    std::fs::write(project.join("docs/style.md"), "Style").unwrap();
     std::fs::write(home.join("outside.md"), "Outside").unwrap();
     app.settings.context_source = ContextSource::Agents;
     app.open_memory();
     let screen = |app: &mut App| app.frame(120, 25).0.iter().map(text).collect::<Vec<_>>().join("\n").replace('\\', "/");
     let menu = screen(&mut app);
-    assert!(menu.contains("  @rules.md") && menu.contains("    @more.md"), "{menu}");
+    for row in ["├─ @docs/rules.md", "│  └─ @more.md", "└─ @docs/style.md"] {
+        assert!(menu.contains(row), "{row}: {menu}");
+    }
     assert!(!menu.contains("@outside.md"), "{menu}");
     for key in [KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Enter] {
         app.key(key.into());
