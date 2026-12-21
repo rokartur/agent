@@ -140,6 +140,23 @@ pub fn asset_from_block(id: u32, path: Option<PathBuf>, block: &Value) -> Thumbn
     ThumbnailAsset { id, path, png_base64, dimensions }
 }
 
+/// The first frame of a video as a thumbnail; without ffmpeg it has no picture.
+/// shortcut: runs ffmpeg on the UI thread (a fraction of a second for a screen recording), move it to a thread if pastes stall.
+pub fn video_frame(path: &Path) -> ThumbnailAsset {
+    let mut command = crate::process::command("ffmpeg");
+    command.args(["-nostdin", "-loglevel", "error", "-i"]).arg(path).args(["-frames:v", "1", "-vf", "scale='min(640,iw)':-2", "-f", "image2pipe", "-c:v", "png", "-"]);
+    let png = command.output().ok().filter(|output| output.status.success() && !output.stdout.is_empty()).map(|output| output.stdout);
+    ThumbnailAsset { id: next_image_id(), path: Some(path.to_path_buf()), dimensions: png.as_deref().and_then(crate::image::dimensions), png_base64: png.map(|png| crate::image::base64(&png)) }
+}
+
+/// A Kitty image id that changes with the picture, above the ids `next_image_id` hands out.
+pub fn content_id(png_base64: &str) -> u32 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    png_base64.hash(&mut hasher);
+    0x8000_0000 | hasher.finish() as u32
+}
+
 fn read_local_png(path: &Path) -> Option<(String, Option<(u32, u32)>)> {
     let bytes = std::fs::read(path).ok()?;
     let dims = crate::image::dimensions(&bytes);

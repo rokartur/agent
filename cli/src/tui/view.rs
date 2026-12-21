@@ -240,6 +240,22 @@ impl App {
         for (row, line) in rows.iter_mut().zip(&corner) {
             *row = overlay_right(row, [vec![span(" ", PLAIN)], line.clone()].concat(), content_width);
         }
+        let mut composer_preview = None;
+        if show_composer && let Some((asset, png_base64)) = self.composer_preview() {
+            let (cols, image_rows) = thumbnails::fit_cells(asset.dimensions, (content_width / 3).min(32), 6);
+            if image_rows + 2 <= room && cols + 5 <= content_width {
+                // A terminal without Kitty graphics shows the file name where the picture would be.
+                let name = asset.path.as_deref().and_then(Path::file_name).map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                let mut inside = vec![vec![span(" ".repeat(cols), PLAIN)]; image_rows];
+                inside[image_rows / 2] = truncate(&vec![span(name, DIM)], cols);
+                let boxed = framed(inside, content_width);
+                let top = room - boxed.len();
+                for (row, line) in rows[top..].iter_mut().zip(boxed) {
+                    *row = overlay_right(row, line, content_width);
+                }
+                composer_preview = Some(thumbnails::KittyPlacement { id: asset.id, row: top + 1, col: content_width - cols - 2, cols, rows: image_rows, png_base64 });
+            }
+        }
         let jump_row = rows.len().saturating_sub(1);
         if let (true, Some(row)) = (self.scroll > 0, rows.get_mut(jump_row)) {
             *row = overlay_center(row, vec![span(jump_pill(), BRIGHT.on(240))], content_width);
@@ -267,6 +283,7 @@ impl App {
         rows.extend(bottom);
         rows.truncate(height);
         self.kitty_placements.clear();
+        self.kitty_placements.extend(composer_preview);
         for (r, line) in rows.iter().take(transcript_area).enumerate() {
             let plain: String = line.iter().map(|s| s.text.as_str()).collect();
             if let Some(tag) = plain.trim().strip_prefix("⎿ ")
@@ -865,6 +882,21 @@ pub(super) fn age(time: SystemTime) -> String {
 }
 
 impl App {
+    /// The picture behind the `[Image #n]` or `[Video #n]` tag at the editor's cursor.
+    fn composer_preview(&self) -> Option<(thumbnails::ThumbnailAsset, String)> {
+        let tag = self.editor.tag_at_cursor()?;
+        let asset = match tag.strip_prefix("[Image #").and_then(|rest| rest.strip_suffix(']')) {
+            Some(number) => {
+                let block = self.images.get(number.parse::<usize>().ok()?.checked_sub(1)?)?;
+                let asset = thumbnails::asset_from_block(0, block[DROPPED_PATH].as_str().map(PathBuf::from), block);
+                thumbnails::ThumbnailAsset { id: thumbnails::content_id(asset.png_base64.as_deref()?), ..asset }
+            }
+            None => self.video_frames.get(self.editor.pasted(tag)?)?.clone(),
+        };
+        let png_base64 = asset.png_base64.clone()?;
+        Some((asset, png_base64))
+    }
+
     /// While working: `label` shimmering, and its `12s · ↓ 3k tokens`.
     fn live_status(&self, label: &str) -> Option<(Line, String)> {
         let started = self.working?;

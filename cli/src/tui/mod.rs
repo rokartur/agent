@@ -517,7 +517,7 @@ enum Copied {
 /// A composer draft stashed with Ctrl+S and restored on Ctrl+S or after sending another prompt.
 struct StashedDraft {
     text: String,
-    pastes: Vec<String>,
+    pastes: Vec<(String, String)>,
     images: Vec<Value>,
 }
 
@@ -627,6 +627,8 @@ struct App {
     images: Vec<Value>,
     /// Thumbnail assets keyed by their transcript tag (e.g. `[Image #1] /path.png`), for inline Kitty thumbnails and click-to-enlarge preview.
     attached_images: HashMap<String, thumbnails::ThumbnailAsset>,
+    /// A frame of each video dropped into the editor, keyed by its path, for the `[Video #n]` preview.
+    video_frames: HashMap<String, thumbnails::ThumbnailAsset>,
     /// Kitty graphics placements computed for the latest frame.
     kitty_placements: Vec<thumbnails::KittyPlacement>,
     /// Draft stashed with Ctrl+S, restored on next Ctrl+S or after sending a prompt.
@@ -1020,6 +1022,7 @@ impl App {
             pending_copy: None,
             images: Vec::new(),
             attached_images: HashMap::new(),
+            video_frames: HashMap::new(),
             kitty_placements: Vec::new(),
             stashed_draft: None,
             transcript_nav: TranscriptNav::default(),

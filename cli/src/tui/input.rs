@@ -211,7 +211,14 @@ impl App {
                 *index = 0;
             }
             Some(_) => {}
-            None => self.editor.paste(text),
+            None => match crate::image::pasted_video(text) {
+                Some(path) => {
+                    let path = path.display().to_string();
+                    self.video_frames.entry(path.clone()).or_insert_with(|| thumbnails::video_frame(Path::new(&path)));
+                    self.editor.paste_video(&path);
+                }
+                None => self.editor.paste(text),
+            },
         }
     }
 

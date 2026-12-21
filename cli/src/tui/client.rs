@@ -465,7 +465,7 @@ fn typed_paste(mut burst: Vec<event::Event>) -> Vec<event::Event> {
     let line = text.trim_end_matches('\n');
     let paste = if line.contains('\n') {
         text
-    } else if image::pasted_path(line).is_some() {
+    } else if image::pasted_path(line).is_some() || image::pasted_video(line).is_some() {
         line.to_string()
     } else {
         return burst;

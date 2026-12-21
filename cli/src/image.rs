@@ -5,13 +5,24 @@ const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
 
 /// The image file a paste names: terminals paste a dropped file as its path, shell-escaped or quoted.
 pub fn pasted_path(text: &str) -> Option<PathBuf> {
+    let path = dropped_path(text);
+    (media_type(&path).is_some() && path.is_file()).then_some(path)
+}
+
+/// The video file a paste names, the way `pasted_path` reads it.
+pub fn pasted_video(text: &str) -> Option<PathBuf> {
+    let path = dropped_path(text);
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    (["mp4", "mov", "m4v", "mkv", "webm", "avi"].contains(&extension.as_str()) && path.is_file()).then_some(path)
+}
+
+fn dropped_path(text: &str) -> PathBuf {
     let text = text.trim();
     let quoted = ['\'', '"'].into_iter().find_map(|quote| text.strip_prefix(quote)?.strip_suffix(quote));
-    let path = match quoted {
+    match quoted {
         Some(quoted) => PathBuf::from(quoted),
         None => PathBuf::from(unescape(text)),
-    };
-    (media_type(&path).is_some() && path.is_file()).then_some(path)
+    }
 }
 
 /// Undoes shell escaping: `\x` becomes `x` for any `x`.
@@ -327,6 +338,11 @@ pub(crate) mod tests {
         assert_eq!(pasted_path(&format!("'{}'", file.display())), Some(file.clone()));
         assert_eq!(pasted_path(&format!("\"{}\"", file.display())), Some(file.clone()));
         assert_eq!(pasted_path("just some text"), None);
+        let video = dir.join("CleanShot at 12.33.49 PM.MP4");
+        std::fs::write(&video, b"mp4").unwrap();
+        assert_eq!(pasted_video(&format!("'{}'", video.display())), Some(video.clone()));
+        assert_eq!(pasted_path(&format!("'{}'", video.display())), None);
+        assert_eq!(pasted_video(&format!("'{}'", file.display())), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

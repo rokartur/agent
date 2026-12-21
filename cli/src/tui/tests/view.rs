@@ -341,3 +341,31 @@ fn screen_header_shows_the_position_only_among_several() {
 fn effort_glyph_matches_claude_codes_levels() {
     assert_eq!(["off", "minimal", "low", "medium", "high", "xhigh", "max"].map(effort_glyph), ["○", "○", "○", "◐", "●", "◉", "◈"]);
 }
+
+#[test]
+fn the_image_tag_at_the_cursor_shows_its_picture_above_the_prompt() {
+    let home = std::env::temp_dir().join(format!("agent-tui-composer-preview-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    app.attach(Ok(json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": png}})));
+    app.frame(80, 30);
+    let placement = app.kitty_placements.first().expect("a preview placement");
+    assert_eq!((placement.id, placement.rows, placement.cols), (thumbnails::content_id(png), 6, 12));
+    app.key(KeyEvent::from(KeyCode::Char('x')));
+    app.frame(80, 30);
+    assert!(app.kitty_placements.is_empty());
+}
+
+#[test]
+fn a_dropped_video_becomes_a_video_tag() {
+    let home = std::env::temp_dir().join(format!("agent-tui-dropped-video-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let video = home.join("screen recording.mp4");
+    std::fs::write(&video, b"not a video").unwrap();
+    app.paste(&format!("'{}'", video.display()));
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!(app.editor.text(), "[Video #1] ");
+    assert_eq!(app.editor.expanded_text(), format!("{} ", video.display()));
+    assert!(app.video_frames[&video.display().to_string()].png_base64.is_none());
+}

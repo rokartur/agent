@@ -37,8 +37,8 @@ pub struct Editor {
     undo: Vec<(Vec<String>, usize, usize)>,
     /// Cursor after the last typed character, so a run of typing undoes as one word.
     typing_at: Option<(usize, usize)>,
-    /// Long pastes; `[Pasted text #n ...]` in the text refers to `pastes[n - 1]`.
-    pastes: Vec<String>,
+    /// Long pastes and dropped videos as `(tag, text)`: `take` puts the text where the tag is.
+    pastes: Vec<(String, String)>,
     /// Killed text ring for Ctrl+Y yank and Alt+Y yank-pop (newest last).
     kill_ring: Vec<String>,
     /// `(start_row, start_col, char_len, ring_index)` of the immediately preceding yank.
@@ -50,12 +50,8 @@ pub struct Editor {
 
 const PASTE_LINES: usize = 3;
 
-fn paste_tag(number: usize, paste: &str) -> String {
-    format!("[Pasted text #{number} +{} lines]", paste.lines().count())
-}
-
 fn is_tag(text: &str) -> bool {
-    text.starts_with("[Image #") || text.starts_with("[Pasted text #")
+    text.starts_with("[Image #") || text.starts_with("[Pasted text #") || text.starts_with("[Video #")
 }
 
 /// Whether `key` types its character rather than being a shortcut.
@@ -307,17 +303,22 @@ impl Editor {
         self.col = self.lines[self.row].chars().count();
     }
 
-    /// Returns the text with `[Pasted text #n ...]` tags expanded, without clearing the editor.
+    /// Returns the text with `[Pasted text #n ...]` and `[Video #n]` tags expanded, without clearing the editor.
     pub fn expanded_text(&self) -> String {
         let mut text = self.text();
-        for (index, paste) in self.pastes.iter().enumerate() {
-            text = text.replace(&paste_tag(index + 1, paste), paste);
+        for (tag, paste) in &self.pastes {
+            text = text.replace(tag, paste);
         }
         text
     }
 
+    /// What a `[Pasted text #n ...]` or `[Video #n]` tag stands for.
+    pub fn pasted(&self, tag: &str) -> Option<&str> {
+        self.pastes.iter().find(|(pasted, _)| pasted == tag).map(|(_, text)| text.as_str())
+    }
+
     /// Snapshots `(raw_text, pastes)` and clears the editor for Ctrl+S draft stashing.
-    pub fn take_draft(&mut self) -> (String, Vec<String>) {
+    pub fn take_draft(&mut self) -> (String, Vec<(String, String)>) {
         let text = self.text();
         let pastes = std::mem::take(&mut self.pastes);
         self.set("");
@@ -326,7 +327,7 @@ impl Editor {
     }
 
     /// Restores a previously stashed `(raw_text, pastes)` into the editor.
-    pub fn restore_draft(&mut self, text: &str, pastes: Vec<String>) {
+    pub fn restore_draft(&mut self, text: &str, pastes: Vec<(String, String)>) {
         self.pastes = pastes;
         self.set(text);
     }
@@ -362,9 +363,39 @@ impl Editor {
             self.insert(&text);
             return;
         }
-        self.pastes.push(text);
-        let tag = paste_tag(self.pastes.len(), self.pastes.last().unwrap());
+        let tag = format!("[Pasted text #{} +{} lines]", self.numbered("[Pasted text #"), text.lines().count());
         self.insert(&tag);
+        self.pastes.push((tag, text));
+    }
+
+    /// Inserts a dropped video as a `[Video #n]` tag that `take` expands to its path.
+    pub fn paste_video(&mut self, path: &str) {
+        let tag = format!("[Video #{}]", self.numbered("[Video #"));
+        self.insert(&format!("{tag} "));
+        self.pastes.push((tag, path.to_string()));
+    }
+
+    fn numbered(&self, prefix: &str) -> usize {
+        self.pastes.iter().filter(|(tag, _)| tag.starts_with(prefix)).count() + 1
+    }
+
+    /// The `[Image #n]`, `[Video #n]` or paste tag right before or right after the cursor.
+    /// Before also means before the space a pasted tag ends with, where the cursor lands.
+    pub fn tag_at_cursor(&self) -> Option<&str> {
+        if self.document {
+            return None;
+        }
+        let line = &self.lines[self.row];
+        let at = self.byte_at(self.col);
+        let before = &line[..at];
+        let before = before.strip_suffix(' ').unwrap_or(before);
+        if let Some(open) = before.strip_suffix(']').and_then(|rest| rest.rfind('['))
+            && is_tag(&before[open..])
+        {
+            return Some(&before[open..]);
+        }
+        let after = &line[at..];
+        Some(&after[..=after.find(']')?]).filter(|tag| is_tag(tag))
     }
 
     pub fn insert(&mut self, text: &str) {
@@ -1099,6 +1130,23 @@ mod tests {
         editor.paste("1\r\n2\r\n3\r\n4");
         assert_eq!(editor.text(), "a\nb\nc[Pasted text #1 +4 lines]");
         assert_eq!(editor.take(), "a\nb\nc1\n2\n3\n4");
+    }
+
+    #[test]
+    fn a_dropped_video_shows_as_a_tag_that_take_expands_to_its_path() {
+        let mut editor = Editor::new();
+        editor.paste("1\n2\n3\n4");
+        editor.paste_video("/a b.mp4");
+        assert_eq!(editor.text(), "[Pasted text #1 +4 lines][Video #1] ");
+        assert_eq!(editor.tag_at_cursor(), Some("[Video #1]"));
+        assert_eq!(editor.pasted("[Video #1]"), Some("/a b.mp4"));
+        editor.left();
+        editor.left();
+        assert_eq!(editor.tag_at_cursor(), Some("[Pasted text #1 +4 lines]"));
+        editor.end();
+        editor.insert("x");
+        assert_eq!(editor.tag_at_cursor(), None);
+        assert_eq!(editor.take(), "1\n2\n3\n4/a b.mp4 x");
     }
 
     #[test]
