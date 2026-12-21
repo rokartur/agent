@@ -29,6 +29,8 @@ const MAX_TEXT: usize = 32_000;
 const ROOM_CONTEXT: usize = 30;
 /// The actions the history keeps.
 const MAX_LOG: usize = 1000;
+/// The jobs the file keeps.
+const MAX_KEPT: usize = 1000;
 /// How often a restart may cut a job's turn before the job waits for the user.
 pub const MAX_RESUMES: u32 = 3;
 
@@ -238,6 +240,10 @@ pub struct Job {
     /// A root's token limit for itself and all jobs below it.
     pub budget: u64,
     pub links: Vec<Link>,
+    /// The folder it works in; empty for the bot's own.
+    pub project: String,
+    /// It gets a worktree of that folder's repository.
+    pub worktree: bool,
     /// The user said not to merge; no approval lifts it.
     pub no_merge: bool,
     /// The result was not looked at yet.
@@ -320,6 +326,8 @@ pub struct Approval {
     pub verdict: Verdict,
     /// What came of it.
     pub outcome: String,
+    /// The job was told, so a restart does not tell it again.
+    pub told: bool,
     pub at: u64,
 }
 
@@ -372,6 +380,8 @@ pub enum Progress {
         state: JobState,
         report: String,
         tokens: u64,
+        /// The app closed during the turn: the job can go on.
+        cut: bool,
     },
 }
 
@@ -404,7 +414,7 @@ pub fn progress(records: &[Record], from: u64) -> Progress {
                     _ if error.is_empty() => "The turn did not finish. Open the session to see why.".into(),
                     _ => error.clone(),
                 };
-                now = Progress::Ended { state, report, tokens };
+                now = Progress::Ended { state, report, tokens, cut: stop_reason == "aborted" };
             }
             _ => {}
         }
@@ -647,6 +657,31 @@ impl Bots {
         Ok(())
     }
 
+    /// Makes a job of the turn that already runs in a session, so what the bot hands on or asks for there comes back
+    /// to it. `job.seq` is the turn's first record.
+    pub fn adopt(&mut self, job: Job, now: u64) -> Result<(), String> {
+        let (id, session, seq) = (job.id.clone(), job.session.clone(), job.seq);
+        self.add_job(job, now)?;
+        let job = self.job_mut(&id)?;
+        (job.state, job.session, job.seq) = (JobState::Working, session, seq);
+        Ok(())
+    }
+
+    /// What the user decided on the job's requests and the job does not know yet, once.
+    pub fn verdicts(&mut self, job: &str) -> Option<String> {
+        let mut text = String::new();
+        for approval in self.approvals.iter_mut().filter(|approval| approval.job == job && approval.verdict != Verdict::Open && !approval.told) {
+            // Still being done: it is told with its outcome.
+            if approval.outcome.is_empty() {
+                continue;
+            }
+            approval.told = true;
+            let word = if approval.verdict == Verdict::Approved { "approved" } else { "refused" };
+            text.push_str(&format!("- {}: {word}. {}\n", approval.title, approval.outcome));
+        }
+        (!text.is_empty()).then(|| format!("The user decided on what you asked for:\n\n{text}\nGo on from here. Do not ask for the same thing again."))
+    }
+
     fn root_of(&self, job: &Job) -> String {
         let mut root = job;
         while let Ok(parent) = self.job(&root.parent) {
@@ -711,7 +746,18 @@ impl Bots {
         }
         (job.state, job.created, job.updated) = (JobState::Queued, now, now);
         self.jobs.push(job);
+        self.prune();
         Ok(())
+    }
+
+    /// Drops the oldest requests that ended and were read, with their parts, past `MAX_KEPT` jobs.
+    fn prune(&mut self) {
+        while self.jobs.len() > MAX_KEPT {
+            let over = |root: &&Job| root.parent.is_empty() && self.family(&root.id).iter().all(|job| job.state.ended() && !job.unread);
+            let Some(root) = self.jobs.iter().find(over).map(|job| job.id.clone()) else { return };
+            let gone: Vec<String> = self.family(&root).iter().map(|job| job.id.clone()).collect();
+            self.jobs.retain(|job| !gone.contains(&job.id));
+        }
     }
 
     /// The jobs to start now. One whose dependency did not get done fails here instead of waiting for ever.
@@ -991,7 +1037,7 @@ impl Bots {
 
     /// Whether the job goes on although its turn ended: its parts or the user's decision are due.
     pub fn held(&self, id: &str) -> bool {
-        self.has_open_parts(id) || self.approvals.iter().any(|approval| approval.job == id && approval.verdict == Verdict::Open)
+        self.has_open_parts(id) || self.approvals.iter().any(|approval| approval.job == id && (approval.verdict == Verdict::Open || !approval.told))
     }
 
     /// Whether the job still has parts at work, or parts its captain was not told about.
@@ -1342,9 +1388,9 @@ mod tests {
         assert_eq!(progress(&all[..5], 3), Progress::Working);
         assert_eq!(progress(&all[..6], 3), Progress::Waiting);
         assert_eq!(progress(&all[..7], 3), Progress::Working);
-        assert_eq!(progress(&all, 3), Progress::Ended { state: JobState::Done, report: "Done.".into(), tokens: 7 });
+        assert_eq!(progress(&all, 3), Progress::Ended { state: JobState::Done, report: "Done.".into(), tokens: 7, cut: false });
         let failed = records(vec![user("x"), Event::Error { text: "No quota".into() }, ended("error")]);
-        assert_eq!(progress(&failed, 0), Progress::Ended { state: JobState::Failed, report: "No quota".into(), tokens: 7 });
+        assert_eq!(progress(&failed, 0), Progress::Ended { state: JobState::Failed, report: "No quota".into(), tokens: 7, cut: false });
     }
 
     #[test]
@@ -1409,7 +1455,8 @@ mod tests {
         assert!(bots.decide_approval("five", true).is_err(), "read only holds for the user's buttons too");
         bots.read_only = false;
         bots.decide_approval("five", false).unwrap();
-        assert!(!bots.held("j"));
+        bots.outcome("five", "Nothing was done.");
+        assert!(bots.verdicts("j").unwrap().contains("refused") && !bots.held("j"));
     }
 
     #[test]
@@ -1497,5 +1544,20 @@ mod tests {
         assert!(!bots.has_open_parts("root"));
         bots.add_job(job("b", "ana", "root"), 3).unwrap();
         assert!(bots.has_open_parts("root"));
+    }
+
+    #[test]
+    fn a_direct_turn_becomes_a_job_that_hears_its_parts_and_the_users_decision_once() {
+        let mut bots = team();
+        bots.adopt(Job { session: "s9".into(), seq: 12, ..job("j", "otto", "") }, 1).unwrap();
+        assert!(bots.ready(2).is_empty(), "its turn already runs");
+        assert_eq!((bots.job("j").unwrap().state, bots.job("j").unwrap().seq), (JobState::Working, 12));
+        bots.ask(Approval { id: "a".into(), job: "j".into(), title: "Close #4?".into(), ..Approval::default() }).unwrap();
+        assert!(bots.held("j") && bots.verdicts("j").is_none());
+        bots.decide_approval("a", true).unwrap();
+        assert!(bots.held("j") && bots.verdicts("j").is_none(), "it is told once it is done, with what came of it");
+        bots.outcome("a", "Closed.");
+        assert!(bots.verdicts("j").unwrap().contains("Close #4?: approved. Closed."));
+        assert!(bots.verdicts("j").is_none() && !bots.held("j"));
     }
 }

@@ -2,6 +2,7 @@
 
 mod automations;
 mod background;
+mod bots;
 mod branches;
 mod browser;
 mod cli_sessions;
@@ -141,6 +142,9 @@ fn main() {
     if args.get(1).is_some_and(|argument| argument == linked_hosts::mcp::FLAG) {
         return linked_hosts::mcp::run();
     }
+    if args.get(1).is_some_and(|argument| argument == bots::mcp::FLAG) {
+        return bots::mcp::run();
+    }
     if arg("--fake-agent") {
         return ade_core::fake::run();
     }
@@ -256,6 +260,7 @@ fn main() {
         .manage(onboarding::Onboarding::default())
         .manage(devices::Devices::default())
         .manage(automations::Automations::open(&root))
+        .manage(bots::Bots::open(&root))
         .manage(file_preview::Editors::default())
         .manage(environments::Environments::default())
         .manage(local_page::LocalPages::default())
@@ -293,6 +298,9 @@ fn main() {
                     eprintln!("ade: device tools unavailable: {}", ade_core::log::redact(&error.to_string()));
                 }
                 if let Err(error) = automations::start(&handle) {
+                    eprintln!("ade: {}", ade_core::log::redact(&error));
+                }
+                if let Err(error) = bots::start(&handle) {
                     eprintln!("ade: {}", ade_core::log::redact(&error));
                 }
                 background::start(&handle);

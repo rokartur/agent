@@ -1,0 +1,356 @@
+//! Starts the bots' jobs in sessions and follows them. What a job did is read from its session's records, as for the
+//! scheduled runs, and what it is to be told waits in the job (`Job::next`) until the records show it, so a restart
+//! neither loses nor repeats a message. The file is written only when something changed.
+
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use ade_core::bots::{Bot, BotState, Bots as File, Job, JobState, Link, Progress, progress};
+use ade_core::event::Record;
+use ade_core::store::{SessionMeta, Store, now_ms};
+use tauri::{AppHandle, Manager as _};
+
+use super::{Bots, report, state};
+use crate::ipc::{self, Sessions};
+
+/// Between two looks while a job runs.
+const POLL: Duration = Duration::from_secs(1);
+/// Between two looks while none does; a change wakes the engine at once.
+const REST: Duration = Duration::from_secs(60);
+/// Looks in a row without a running turn after which a job that reads as working was cut off.
+const LOST_AFTER: u32 = 3;
+const GO_ON: &str = "Agent was closed while you worked on this. Go on where you stopped. Check first what is already done: do not repeat a message, a comment or a commit.";
+
+pub fn start(app: &AppHandle) -> Result<(), String> {
+    let app = app.clone();
+    // A yes whose action the last run of the app did not finish is never done a second time.
+    let bots = state(&app);
+    if bots.load()?.approvals.iter().any(|approval| approval.verdict != ade_core::bots::Verdict::Open && approval.outcome.is_empty()) {
+        bots.change(&app, |bots| {
+            for approval in bots.approvals.iter_mut().filter(|approval| approval.verdict != ade_core::bots::Verdict::Open && approval.outcome.is_empty()) {
+                approval.outcome = "Agent closed before this was confirmed done. Check its state on the host before you ask for it again.".into();
+            }
+            Ok(())
+        })?;
+    }
+    std::thread::Builder::new()
+        .name("ade-bots".into())
+        .spawn(move || {
+            loop {
+                let bots = state(&app);
+                let active = step(&app, &bots).unwrap_or_else(|error| {
+                    report(&error);
+                    true
+                });
+                let poked = bots.poked.lock().unwrap();
+                // Changes come in bursts: a poke during work is seen a second later, never missed.
+                let (mut poked, _) = if active { bots.wake.wait_timeout(poked, POLL).unwrap() } else { bots.wake.wait_timeout_while(poked, REST, |poked| !*poked).unwrap() };
+                *poked = false;
+            }
+        })
+        .map(drop)
+        .map_err(|error| format!("the bots' engine did not start: {error}"))
+}
+
+fn records(app: &AppHandle, session: &str) -> Option<Vec<Record>> {
+    let store = app.state::<Mutex<Store>>();
+    let store = store.lock().unwrap();
+    let meta = store.session(session)?;
+    app.state::<Sessions>().records(&store, &meta).ok()
+}
+
+fn after(records: &[Record]) -> u64 {
+    records.last().map_or(0, |record| record.seq + 1)
+}
+
+pub fn next_seq(app: &AppHandle, session: &str) -> u64 {
+    records(app, session).map_or(0, |records| after(&records))
+}
+
+fn running(app: &AppHandle, session: &str) -> bool {
+    app.state::<Mutex<Store>>().lock().unwrap().running().contains(session)
+}
+
+/// One look at every job. True while one is at work, so the next look comes soon.
+fn step(app: &AppHandle, bots: &Bots) -> Result<bool, String> {
+    let _gate = bots.gate.lock().unwrap();
+    let now = now_ms();
+    let file = bots.load()?;
+    // While the bots are read only nothing new starts and nothing more is sent; what runs is still followed.
+    let mut ready = Vec::new();
+    if !file.read_only {
+        let mut looked = file.clone();
+        ready = looked.ready(now);
+        if looked != file {
+            bots.change(app, |bots| {
+                bots.ready(now);
+                Ok(())
+            })?;
+        }
+    }
+    for job in &ready {
+        if let Err(error) = open(app, &file, job) {
+            finish(app, bots, &job.id, JobState::Failed, &error, 0)?;
+        }
+    }
+    for job in file.jobs.iter().filter(|job| matches!(job.state, JobState::Working | JobState::Waiting)) {
+        follow(app, bots, &file, job)?;
+    }
+    if !file.read_only {
+        tell(app, bots)?;
+    }
+    Ok(bots.load()?.jobs.iter().any(|job| !job.state.ended() && job.state != JobState::Suggested))
+}
+
+/// Starts job `id` now when it may start, and returns its session.
+pub fn begin(app: &AppHandle, id: &str) -> Result<String, String> {
+    let bots = state(app);
+    let _gate = bots.gate.lock().unwrap();
+    let file = bots.load()?;
+    let job = file.job(id)?;
+    if job.state != JobState::Queued {
+        return if job.session.is_empty() { Err("The job ended before it started.".into()) } else { Ok(job.session.clone()) };
+    }
+    file.writable()?;
+    match open(app, &file, job) {
+        Ok(session) => Ok(session),
+        Err(error) => {
+            finish(app, &bots, id, JobState::Failed, &error, 0)?;
+            Err(error)
+        }
+    }
+}
+
+/// The job's session, made when it has none. Its id comes from the job, so a start that was cut off in between finds
+/// the session it made.
+fn open(app: &AppHandle, file: &File, job: &Job) -> Result<String, String> {
+    let bots = state(app);
+    let bot = file.bot(&job.bot)?;
+    let known = |id: &str| app.state::<Mutex<Store>>().lock().unwrap().session(id).is_some();
+    let session = if job.session.is_empty() {
+        let id = session_id(&job.id, &bot.id);
+        if !known(&id) {
+            make_session(app, bot, &id, &job.project, job.worktree, &job.title, &job.links)?;
+        }
+        id
+    } else if known(&job.session) {
+        job.session.clone()
+    } else {
+        return Err("Its session was deleted.".into());
+    };
+    let seq = next_seq(app, &session);
+    bots.change(app, |bots| bots.started(&job.id, &session, seq, now_ms()))?;
+    Ok(session)
+}
+
+fn session_id(job: &str, bot: &str) -> String {
+    format!("b-{job}-{bot}").chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect()
+}
+
+/// A session of `bot` under `id`: in `project`, in the bot's own project, or in a folder only this bot works in.
+pub fn make_session(app: &AppHandle, bot: &Bot, id: &str, project: &str, worktree: bool, title: &str, links: &[Link]) -> Result<(), String> {
+    super::check_command(bot)?;
+    if bot.state != BotState::Active {
+        return Err(format!("{} is not active. Resume it first.", bot.name));
+    }
+    let project = if project.is_empty() { bot.project.as_str() } else { project };
+    if !project.is_empty() && !Path::new(project).is_dir() {
+        return Err(format!("{project} is not a folder on this computer."));
+    }
+    let mut meta = if worktree {
+        if project.is_empty() {
+            return Err("A worktree needs a project. Choose one for the bot or for this job.".into());
+        }
+        tauri::async_runtime::block_on(ipc::worktree_session(app, project.to_string(), id.to_string()))?;
+        app.state::<Mutex<Store>>().lock().unwrap().session(id).ok_or("The worktree's session was not kept.")?
+    } else if project.is_empty() {
+        let root = app.state::<Mutex<Store>>().lock().unwrap().root.clone();
+        let home = root.join("bots").join("home").join(&bot.id);
+        std::fs::create_dir_all(&home).map_err(|error| format!("Cannot create {}: {error}", home.display()))?;
+        SessionMeta { id: id.into(), cwd: home.to_string_lossy().into_owned(), project: ade_core::workspace::scratch_root(&root).to_string_lossy().into_owned(), ..SessionMeta::default() }
+    } else {
+        SessionMeta { id: id.into(), cwd: project.into(), ..SessionMeta::default() }
+    };
+    meta.command = if bot.command.is_empty() { super::default_command() } else { bot.command.clone() };
+    (meta.bot, meta.account, meta.updated) = (bot.id.clone(), bot.account.clone(), now_ms());
+    meta.title = if title.is_empty() { meta.title } else { title.into() };
+    for link in links {
+        let link = (link.kind.clone(), link.number);
+        if !meta.links.contains(&link) {
+            meta.links.push(link);
+        }
+    }
+    app.state::<Mutex<Store>>().lock().unwrap().save_session(meta)
+}
+
+/// Sends what the job is to be told, once nothing else runs in its session.
+fn send(app: &AppHandle, bots: &Bots, bot: &Bot, job: &Job) {
+    if !bots.sending.lock().unwrap().insert(job.id.clone()) {
+        return;
+    }
+    let (app, id, session, text, model) = (app.clone(), job.id.clone(), job.session.clone(), job.next.clone(), bot.model.clone());
+    tauri::async_runtime::spawn(async move {
+        let sent = async {
+            if !model.is_empty() {
+                ipc::choose_model(app.clone(), session.clone(), model).await?;
+            }
+            ipc::send_prompt(app.clone(), session.clone(), text, Vec::new()).await
+        }
+        .await;
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let bots = state(&app);
+            if let Err(error) = sent {
+                let _gate = bots.gate.lock().unwrap();
+                // The user's own turn was quicker: the job is told after it.
+                let seq = bots.load().ok().and_then(|file| file.job(&id).ok().map(|job| job.seq)).unwrap_or_default();
+                let unsent = records(&app, &session).is_none_or(|records| progress(&records, seq) == Progress::Unsent);
+                if unsent
+                    && !running(&app, &session)
+                    && let Err(error) = finish(&app, &bots, &id, JobState::Failed, &error, 0)
+                {
+                    report(&error);
+                }
+            }
+            bots.sending.lock().unwrap().remove(&id);
+            bots.poke();
+        })
+        .await;
+    });
+}
+
+fn follow(app: &AppHandle, bots: &Bots, file: &File, job: &Job) -> Result<(), String> {
+    let now = now_ms();
+    let Some(records) = records(app, &job.session) else {
+        return finish(app, bots, &job.id, JobState::Failed, "Its session was deleted.", 0);
+    };
+    let sending = bots.sending.lock().unwrap().contains(&job.id);
+    let busy = sending || running(app, &job.session);
+    let seen = progress(&records, job.seq);
+    // The turn's last records arrive a moment after it stopped: only a few looks in a row say it was cut off.
+    let lost = {
+        let mut idle = bots.idle.lock().unwrap();
+        if busy || !matches!(seen, Progress::Working | Progress::Waiting) {
+            idle.remove(&job.id);
+            false
+        } else {
+            let looks = idle.entry(job.id.clone()).or_default();
+            *looks += 1;
+            *looks >= LOST_AFTER
+        }
+    };
+    if seen != Progress::Unsent && !job.next.is_empty() {
+        bots.change(app, |bots| bots.sent(&job.id))?;
+    }
+    match seen {
+        _ if lost => cut(app, bots, job, &records),
+        Progress::Unsent if busy || file.read_only => Ok(()),
+        // Sent and gone: the conversation was rewound past it.
+        Progress::Unsent if job.next.is_empty() => finish(app, bots, &job.id, JobState::Cancelled, "The conversation was taken back to before this job.", 0),
+        Progress::Unsent => {
+            match file.bot(&job.bot) {
+                Ok(bot) if bot.state == BotState::Active => send(app, bots, bot, job),
+                // A paused bot goes on once it is resumed.
+                Ok(_) => {}
+                Err(error) => return finish(app, bots, &job.id, JobState::Failed, &error, 0),
+            }
+            Ok(())
+        }
+        Progress::Working | Progress::Waiting => {
+            let waits = seen == Progress::Waiting;
+            if waits == (job.state == JobState::Waiting) { Ok(()) } else { bots.change(app, |bots| bots.waiting(&job.id, waits, now)) }
+        }
+        Progress::Ended { .. } if busy => Ok(()),
+        Progress::Ended { cut: true, .. } => cut(app, bots, job, &records),
+        Progress::Ended { state: JobState::Done, report, tokens, .. } => {
+            if job.state == JobState::Waiting {
+                bots.change(app, |bots| bots.waiting(&job.id, false, now))?;
+            }
+            if bots.load()?.held(&job.id) || watched(app, &job.session) {
+                return Ok(());
+            }
+            finish(app, bots, &job.id, JobState::Done, &report, tokens)
+        }
+        Progress::Ended { state, report, tokens, .. } => finish(app, bots, &job.id, state, &report, tokens),
+    }
+}
+
+/// A pull request watch still wakes the session: its job is not over while CI and reviews are out.
+fn watched(app: &AppHandle, session: &str) -> bool {
+    let root = app.state::<Mutex<Store>>().lock().unwrap().root.clone();
+    crate::forge::watching(&root, session)
+}
+
+fn cut(app: &AppHandle, bots: &Bots, job: &Job, records: &[Record]) -> Result<(), String> {
+    bots.idle.lock().unwrap().remove(&job.id);
+    let seq = after(records);
+    let ended = bots.change(app, |bots| {
+        bots.cut(&job.id, GO_ON, seq, now_ms())?;
+        Ok(bots.job(&job.id)?.state.ended())
+    })?;
+    if ended {
+        tell_task(app, &bots.load()?, &job.id);
+    }
+    Ok(())
+}
+
+/// Ends the job, stops what is over its request's limit, and tells the schedule when the job is one of its runs.
+fn finish(app: &AppHandle, bots: &Bots, id: &str, state: JobState, text: &str, tokens: u64) -> Result<(), String> {
+    let text = ade_core::log::redact(text);
+    let (ended, sessions) = bots.change(app, |bots| {
+        let open: Vec<(String, String)> = bots.jobs.iter().filter(|job| !job.state.ended()).map(|job| (job.id.clone(), job.session.clone())).collect();
+        bots.finish(id, state, &text, tokens, now_ms())?;
+        // Nobody waits any more for what a failed captain handed on.
+        if state != JobState::Done {
+            bots.cancel(id, now_ms())?;
+        }
+        let ended: Vec<(String, String)> = open.into_iter().filter(|(id, _)| bots.job(id).is_ok_and(|job| job.state.ended())).collect();
+        let sessions: Vec<String> = ended.iter().filter(|(other, _)| other != id).map(|(_, session)| session.clone()).collect();
+        Ok((ended, sessions))
+    })?;
+    super::stop(app, &sessions);
+    let file = bots.load()?;
+    for (id, _) in ended {
+        tell_task(app, &file, &id);
+    }
+    Ok(())
+}
+
+fn tell_task(app: &AppHandle, file: &File, id: &str) {
+    let Ok(job) = file.job(id) else { return };
+    let error = (job.state != JobState::Done).then(|| job.report.clone());
+    app.state::<crate::automations::Automations>().job_ended(app, id, !job.report.trim().is_empty(), error);
+}
+
+/// Gives the captains their parts' reports and every job the user's decisions, once each and between turns.
+fn tell(app: &AppHandle, bots: &Bots) -> Result<(), String> {
+    let file = bots.load()?;
+    let mut news: Vec<(String, String, u64, u64)> = Vec::new();
+    let mut looked = file.clone();
+    let reports = looked.reports();
+    for job in file.jobs.iter().filter(|job| matches!(job.state, JobState::Working | JobState::Waiting) && job.next.is_empty()) {
+        let report = reports.iter().find(|(id, _)| *id == job.id).map(|(_, text)| text.clone());
+        let verdicts = looked.verdicts(&job.id);
+        let text: Vec<String> = report.into_iter().chain(verdicts).collect();
+        if text.is_empty() || running(app, &job.session) || bots.sending.lock().unwrap().contains(&job.id) {
+            continue;
+        }
+        let Some(records) = records(app, &job.session) else { continue };
+        let Progress::Ended { tokens, cut: false, .. } = progress(&records, job.seq) else { continue };
+        news.push((job.id.clone(), text.join("\n\n"), after(&records), tokens));
+    }
+    if news.is_empty() {
+        return Ok(());
+    }
+    bots.change(app, |bots| {
+        // Marked and queued in one write: a restart in between tells it neither twice nor never.
+        for (id, text, seq, tokens) in news {
+            if let Some(captain) = bots.jobs.iter_mut().find(|job| job.id == id) {
+                captain.reported |= reports.iter().any(|(told, _)| *told == id);
+            }
+            bots.verdicts(&id);
+            bots.send(&id, &text, seq, tokens, now_ms())?;
+        }
+        Ok(())
+    })
+}

@@ -338,6 +338,12 @@ pub async fn workspace_session(app: AppHandle, source: String, id: String, pick:
     new_workspace(&app, Some(source), project, id, pick, consent).await
 }
 
+/// A new session for `project` in a worktree of its own, under an id the caller chose.
+pub(crate) async fn worktree_session(app: &AppHandle, project: String, id: String) -> Result<String, String> {
+    let pick = Pick::New { start_from: String::new(), prefix: None, repositories: Vec::new() };
+    new_workspace(app, None, project, id, pick, None).await
+}
+
 async fn new_workspace(app: &AppHandle, source: Option<String>, project: String, id: String, pick: Pick, consent: Option<String>) -> Result<String, String> {
     require_cloned(&app.state::<Mutex<Store>>().lock().unwrap().root, &project)?;
     let prepared = crate::worktrees::prepare(app, &project, pick, &id, consent).await?;
@@ -518,7 +524,7 @@ pub fn continue_after_setup(store: State<Mutex<Store>>, sessions: State<Sessions
 #[tauri::command]
 pub async fn send_prompt(app: AppHandle, id: String, text: String, mut attachments: Vec<String>) -> Result<String, String> {
     let (cancel, stopped) = async_channel::bounded(1);
-    let (meta, launch, live, history, mentions, local) = {
+    let (meta, launch, live, history, mentions, brief, local) = {
         let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
         let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
         require_cloned(&store.root, meta.project())?;
@@ -550,7 +556,8 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, mut attachmen
             store.set_running(&id, true);
         }
         let mentions = if meta.private || !text.contains("ade://session/") { Vec::new() } else { crate::branches::mention_blocks(&store, &app.state::<Sessions>(), &id, &text) };
-        (SessionMeta { command, ..meta }, launch, live, history, mentions, local)
+        let brief = crate::bots::brief(&store.root, &meta);
+        (SessionMeta { command, ..meta }, launch, live, history, mentions, brief, local)
     };
     if local {
         let _ = app.emit("session-progress", &id);
@@ -572,6 +579,9 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, mut attachmen
         blocks.splice(..0, mentions);
         if !history.is_empty() {
             blocks.insert(0, json!({"type": "text", "text": history,"_meta":{"adeContext":true}}));
+        }
+        if let Some((text, _)) = &brief {
+            blocks.insert(0, json!({"type": "text", "text": text,"_meta":{"adeContext":true}}));
         }
         let agent = {
             let mut opening = trace.as_ref().map(|span| span.child("session.agent"));
@@ -601,7 +611,12 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, mut attachmen
         let _ = events.send(Event::TurnStart).await;
         let outcome = if cancelled { Ok(("cancelled".to_string(), None)) } else { prompt_until_stopped(&agent, blocks, stopped).await };
         let (stop_reason, tokens) = match outcome {
-            Ok(ended) => ended,
+            Ok(ended) => {
+                if let Some((_, mark)) = brief {
+                    crate::bots::briefed(&mut app.state::<Mutex<Store>>().lock().unwrap(), &id, mark);
+                }
+                ended
+            }
             Err(error) => {
                 live.agent.lock().unwrap().take();
                 let _ = events.send(Event::Error { text: error }).await;
@@ -693,6 +708,17 @@ pub async fn set_option(app: AppHandle, id: String, option: ConfigOption, value:
         let _ = live.events.send(Event::Config { options }).await;
     }
     Ok(())
+}
+
+/// Puts the session on `model`, named as the agent's own picker names it. Nothing changes when it runs on it already.
+pub(crate) async fn choose_model(app: AppHandle, id: String, model: String) -> Result<(), String> {
+    let (meta, launch, live) = prepare(&app, &id)?;
+    agent(&live, &meta, &launch).await?;
+    let shown = live.state.lock().unwrap().options.iter().find(|option| option.category == "model").cloned().ok_or("The agent offers no choice of model. Clear the bot's model.")?;
+    if shown.current == model {
+        return Ok(());
+    }
+    set_option(app, id, shown, model.clone(), None).await.map_err(|error| format!("The agent does not run {model}: {error}"))
 }
 
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
@@ -1085,7 +1111,12 @@ fn launch_for_session(app: &AppHandle, store: &Store, meta: &SessionMeta) -> (Ve
     // Only the ACP adapter on this machine consumes local stdio MCP servers.
     // Never pass a device capability to a remote relay or persist it in settings.
     if !agents::attaches(&command) && !agents::speaks_codex(&command) && !meta.private {
-        launch.mcp_servers.extend(crate::devices::agent_mcp_server(app, &store.root, &meta.id));
+        // A bot reaches the one device it was given through its own tools, and no other bot's.
+        if meta.bot.is_empty() {
+            launch.mcp_servers.extend(crate::devices::agent_mcp_server(app, &store.root, &meta.id));
+        } else {
+            launch.mcp_servers.extend(crate::bots::agent_mcp_server(app, store, meta));
+        }
         launch.mcp_servers.extend(crate::linked_hosts::agent_mcp_server(app, store, meta));
     }
     (command, launch)

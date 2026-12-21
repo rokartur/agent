@@ -19,6 +19,7 @@ base64 = "0.23"
 open = "5"
 portable-pty = "0.9"
 ring = "0.17"
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 rustls = "0.23"
 rustls-native-certs = "0.8"
 webpki-roots = "1"

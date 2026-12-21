@@ -92,11 +92,30 @@ impl Host for SessionHost {
             None => SessionState::Missing,
             Some(meta) if meta.archived => SessionState::Archived,
             Some(meta) if store.running().contains(id) => SessionState::Busy { serve: ade_core::agents::attaches(&ipc::command_of(&meta)) },
-            Some(_) => SessionState::Idle,
+            Some(_) => {
+                drop(store);
+                // A bot's job may wait between two turns: for its parts, a decision or CI.
+                if crate::bots::holds(&self.app, id) { SessionState::Busy { serve: false } } else { SessionState::Idle }
+            }
         }
     }
 
     fn launch(&self, launch: &Launch) -> Result<Launched, String> {
+        // A bot's run is a job: its engine follows it over more than one turn and reports how it ended.
+        if !launch.bot.is_empty() {
+            let (session, project, title) = match &launch.target {
+                Target::New { project, title, .. } => (String::new(), project.clone(), title.clone()),
+                Target::Session { id, fresh, .. } => {
+                    if *fresh {
+                        self.fresh(id)?;
+                    }
+                    (id.clone(), String::new(), String::new())
+                }
+            };
+            let title = if title.is_empty() { launch.prompt.lines().next().unwrap_or_default().chars().take(80).collect() } else { title };
+            let session = crate::bots::run_task(&self.app, &launch.run, &launch.bot, &session, &project, &title, &launch.prompt)?;
+            return Ok(Launched { session, queued: false });
+        }
         let (session, via) = match &launch.target {
             Target::New { project, command, title } => {
                 let id = ipc::start_session(self.app.state::<Mutex<Store>>(), command.clone(), project.clone())?;

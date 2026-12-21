@@ -150,7 +150,9 @@ impl Routine {
                 match known.map(|kind| if kind == "mail" { "email" } else { kind }) {
                     Some(kind) if channels.iter().any(|channel| channel == kind) => {}
                     Some(kind) => needs.push(format!("It starts on {kind}. Connect that channel, or give it a webhook.")),
-                    None if ["webhook", "github", "gitlab", "http", "linear", "jira"].iter().any(|kind| event.contains(kind)) => needs.push("It starts on an outside event. It gets a webhook address here, which the sender must be given.".into()),
+                    None if ["webhook", "github", "gitlab", "http", "linear", "jira"].iter().any(|kind| event.contains(kind)) => {
+                        needs.push("It starts on an outside event. It gets a webhook address here, which the sender must be given.".into())
+                    }
                     None => never.push(format!("Nothing here can tell when \"{}\" happens.", self.schedule)),
                 }
             }
@@ -179,10 +181,15 @@ impl Routine {
         } else {
             Status::Restored
         };
-        let unstated: Vec<&str> = [("who does it", self.performers.is_empty()), ("the form of the result", self.output.is_empty()), ("approvals", self.approvals.is_empty()), ("what to do on an error", self.on_error.is_empty())]
-            .into_iter()
-            .filter_map(|(name, missing)| missing.then_some(name))
-            .collect();
+        let unstated: Vec<&str> = [
+            ("who does it", self.performers.is_empty()),
+            ("the form of the result", self.output.is_empty()),
+            ("approvals", self.approvals.is_empty()),
+            ("what to do on an error", self.on_error.is_empty()),
+        ]
+        .into_iter()
+        .filter_map(|(name, missing)| missing.then_some(name))
+        .collect();
         self.why = never.into_iter().chain(needs).collect();
         if !unstated.is_empty() {
             self.why.push(format!("The source does not state {}.", unstated.join(", ")));

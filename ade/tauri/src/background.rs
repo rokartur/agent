@@ -177,7 +177,9 @@ pub fn start(app: &AppHandle) {
 fn plan(store: &mut Store) -> (Vec<String>, resume::Report) {
     let (mut resumed, mut report) = (Vec::new(), resume::Report::default());
     // A private session is kept in memory only, so a start finds none; the filter says so to whoever reads this.
-    for meta in store.sessions().into_iter().filter(|meta| meta.working && !meta.private) {
+    // The bots' engine carries its jobs on itself; prompted here too, a session would do its work twice.
+    let bots = crate::bots::sessions_at_work(&store.root);
+    for meta in store.sessions().into_iter().filter(|meta| meta.working && !meta.private && !bots.contains(&meta.id)) {
         let served = ade_core::agents::attaches(&crate::ipc::launch_of(store, &meta).0);
         let records = if served { Vec::new() } else { records(store, &meta.id) };
         let candidate =

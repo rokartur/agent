@@ -604,6 +604,21 @@ pub fn agent_env(store_root: &Path, cwd: &Path) -> Vec<(String, String)> {
     settings::load(store_root).map(|settings| host::agent_env(&Cli::default(), cwd, &settings)).unwrap_or_default()
 }
 
+/// The value a `keychain:` or `op://` reference names, for the bots' channels.
+pub fn secret(reference: &str) -> Result<String, String> {
+    settings::secret(&Cli::default(), reference)
+}
+
+/// Runs curl on `config`, which it reads from stdin: a secret in it is in no argument list and no file.
+pub fn curl(config: &str) -> Result<std::process::Output, String> {
+    Cli::default().run(run::Program::Curl, &std::env::temp_dir(), &["--silent", "--show-error", "--max-time", "60", "--config", "-"], Some(config.as_bytes()), run::WRITE)
+}
+
+/// Whether a pull request watch still wakes `session`.
+pub fn watching(store_root: &Path, session: &str) -> bool {
+    watch::states(store_root).iter().any(|state| state.session == session && state.watching)
+}
+
 /// Stops the watches of a session that was stopped, settled or archived.
 pub fn stop_watches(store_root: &Path, session: &str) {
     watch::stop_session(store_root, session);

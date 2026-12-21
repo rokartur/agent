@@ -64,6 +64,8 @@ pub struct Launch {
     pub run: String,
     pub target: Target,
     pub prompt: String,
+    /// The bot whose job the run becomes; empty for a plain session.
+    pub bot: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -181,6 +183,11 @@ fn spent(task: &Task) -> bool {
     task.last_run_at.is_some_and(|at| at >= task.anchor)
 }
 
+/// When the task next runs: where the user moved it, or by its schedule.
+fn due(task: &Task) -> Option<u64> {
+    task.postponed.or_else(|| schedule::next(&task.trigger, &task.time_zone, task.anchor, spent(task)))
+}
+
 fn one_thread(task: &Task) -> bool {
     task.thread_mode != ThreadMode::NewThread
 }
@@ -278,7 +285,7 @@ impl Engine {
 
     fn task_view(data: &Data, task: &Task) -> TaskView {
         let blocked = blocked(task, &data.settings);
-        let next_run_at = (task.enabled && blocked.is_none()).then(|| schedule::next(&task.trigger, task.anchor, spent(task))).flatten();
+        let next_run_at = (task.enabled && blocked.is_none()).then(|| due(task)).flatten();
         let has_secret = data.secrets.get(&task.id).is_some_and(|secret| secret.secret.is_some());
         let active_runs = data.runs.iter().filter(|run| run.task == task.id && !run.status.ended()).count() as u32;
         TaskView { task: task.clone(), next_run_at, blocked, has_secret, active_runs }
@@ -308,6 +315,7 @@ impl Engine {
             return Err(format!("The prompt is longer than {MAX_PROMPT_CHARS} characters. Nothing was saved."));
         }
         schedule::validate(&draft.trigger)?;
+        schedule::validate_zone(&draft.time_zone)?;
         if let Trigger::Once { run_at } = draft.trigger
             && run_at <= now
         {
@@ -342,7 +350,7 @@ impl Engine {
                     id: id("task"),
                     title: String::new(),
                     prompt: String::new(),
-                    enabled: true,
+                    enabled: draft.enabled.unwrap_or(true),
                     trigger: draft.trigger.clone(),
                     project: String::new(),
                     command: Vec::new(),
@@ -351,6 +359,11 @@ impl Engine {
                     send_mode: SendMode::Queue,
                     workflow: None,
                     concurrency: None,
+                    time_zone: draft.time_zone.clone(),
+                    bot: String::new(),
+                    source: draft.source.clone(),
+                    skip_missed: false,
+                    postponed: None,
                     created_at: now,
                     updated_at: now,
                     anchor: now,
@@ -360,9 +373,10 @@ impl Engine {
                     run_count: 0,
                 },
             };
-            if task.trigger != draft.trigger {
-                task.anchor = now;
+            if task.trigger != draft.trigger || task.time_zone != draft.time_zone {
+                (task.anchor, task.postponed) = (now, None);
             }
+            (task.time_zone, task.bot, task.skip_missed) = (draft.time_zone.clone(), draft.bot.clone(), draft.skip_missed);
             let was_webhook = task.trigger.is_webhook() && existing.is_some();
             (task.title, task.prompt, task.trigger, task.project, task.command) = (title, prompt, draft.trigger.clone(), draft.project.clone(), draft.command.clone());
             (task.thread, task.thread_mode, task.send_mode, task.workflow, task.concurrency, task.updated_at) =
@@ -397,11 +411,47 @@ impl Engine {
         self.write(|data| {
             let task = data.tasks.iter_mut().find(|saved| saved.id == task).ok_or("The task no longer exists.")?;
             if enabled && !task.enabled && !matches!(task.trigger, Trigger::Once { .. }) {
-                task.anchor = now;
+                (task.anchor, task.postponed) = (now, None);
             }
             (task.enabled, task.updated_at) = (enabled, now);
             Ok(())
         })
+    }
+
+    /// Moves the next run to `at`, once; the schedule goes on after it.
+    pub fn postpone(&self, task: &str, at: u64, now: u64) -> Result<(), String> {
+        self.write(|data| {
+            let task = data.tasks.iter_mut().find(|saved| saved.id == task).ok_or("The task no longer exists.")?;
+            if at <= now {
+                return Err("Pick a time in the future.".to_string());
+            }
+            if !task.enabled || due(task).is_none() {
+                return Err("The task has no next run to move.".to_string());
+            }
+            (task.postponed, task.updated_at) = (Some(at), now);
+            Ok(())
+        })
+    }
+
+    /// Leaves out the next run and keeps a note of it. A one-time task is then done.
+    pub fn skip_next(&self, task: &str, now: u64) -> Result<(), String> {
+        self.write(|data| {
+            let index = data.tasks.iter().position(|saved| saved.id == task).ok_or("The task no longer exists.")?;
+            let next = due(&data.tasks[index]).filter(|_| data.tasks[index].enabled).ok_or("The task has no next run to skip.")?;
+            let mut run = self.new_run(&data.tasks[index], Cause::Schedule, "", now);
+            (run.status, run.ended_at, run.error) = (RunStatus::Skipped, Some(now), Some("Skipped by you.".into()));
+            let task = &mut data.tasks[index];
+            (task.anchor, task.postponed, task.updated_at) = (next.max(now), None, now);
+            if matches!(task.trigger, Trigger::Once { .. }) {
+                (task.enabled, task.last_run_at) = (false, Some(next.max(now)));
+            }
+            data.runs.push(run);
+            Ok(())
+        })
+    }
+
+    pub fn task(&self, id: &str) -> Option<Task> {
+        self.state.lock().unwrap().data.tasks.iter().find(|task| task.id == id).cloned()
     }
 
     fn drop_task(data: &mut Data, task: &str, now: u64, why: &str) -> Vec<String> {
@@ -448,6 +498,7 @@ impl Engine {
             status: RunStatus::Queued,
             project: task.project.clone(),
             command: task.command.clone(),
+            bot: task.bot.clone(),
             session: None,
             prompt,
             created_at: now,
@@ -508,6 +559,11 @@ impl Engine {
                 send_mode: SendMode::Queue,
                 workflow: Some(file.to_string()),
                 concurrency: None,
+                time_zone: String::new(),
+                bot: String::new(),
+                source: String::new(),
+                skip_missed: false,
+                postponed: None,
                 created_at: now,
                 updated_at: now,
                 anchor: now,
@@ -722,15 +778,16 @@ impl Engine {
                 if !task.enabled || blocked(&task, &data.settings).is_some() {
                     continue;
                 }
-                let Some(due) = schedule::next(&task.trigger, task.anchor, spent(&task)).filter(|due| *due <= now) else { continue };
+                let Some(due) = due(&task).filter(|due| *due <= now) else { continue };
                 let mut run = self.new_run(&task, Cause::Schedule, &task.prompt, now);
-                if task.workflow.is_some() && matches!(task.trigger, Trigger::FixedTime { .. }) && now - due > schedule::DAILY_GRACE_MS {
+                let once_late = task.skip_missed || task.workflow.is_some() && matches!(task.trigger, Trigger::FixedTime { .. });
+                if once_late && now - due > schedule::DAILY_GRACE_MS {
                     (run.status, run.ended_at, run.error) = (RunStatus::Skipped, Some(now), Some("Missed its time by more than 10 minutes while Agent was not running.".into()));
                 }
                 // Written with the run, before anything starts: a crash after this never runs the minute twice, and
                 // every run that was missed while the app was closed is this one run.
                 let saved = &mut data.tasks[index];
-                saved.anchor = now;
+                (saved.anchor, saved.postponed) = (now, None);
                 if matches!(saved.trigger, Trigger::Once { .. }) {
                     (saved.enabled, saved.last_run_at) = (false, Some(now));
                 }
@@ -807,11 +864,12 @@ impl Engine {
                     run: run.id.clone(),
                     target: Target::New { project: run.project.clone(), command: run.command.clone(), title: run.title.clone() },
                     prompt: run.prompt.clone(),
+                    bot: run.bot.clone(),
                 });
             }
         };
         let fresh = fresh && bound;
-        let launch = |via: Via| Decision::Launch(Launch { run: run.id.clone(), target: Target::Session { id: session.clone(), fresh, via }, prompt: run.prompt.clone() });
+        let launch = |via: Via| Decision::Launch(Launch { run: run.id.clone(), target: Target::Session { id: session.clone(), fresh, via }, prompt: run.prompt.clone(), bot: run.bot.clone() });
         match host.session(&session) {
             SessionState::Missing if bound => Decision::DropTask(GONE.into()),
             SessionState::Missing => Decision::Fail("The run's session was deleted.".into()),
@@ -946,7 +1004,7 @@ impl Engine {
     pub fn next_wake(&self, now: u64) -> Option<u64> {
         let state = self.state.lock().unwrap();
         let data = &state.data;
-        let due = data.tasks.iter().filter(|task| task.enabled && blocked(task, &data.settings).is_none()).filter_map(|task| schedule::next(&task.trigger, task.anchor, spent(task)));
+        let due = data.tasks.iter().filter(|task| task.enabled && blocked(task, &data.settings).is_none()).filter_map(due);
         let held = data.memory.held.iter().map(|held| held.fire_at);
         let retries = data.runs.iter().filter(|run| run.status == RunStatus::Queued).filter_map(|run| run.retry_at);
         due.chain(held).chain(retries).min().map(|at| at.max(now))

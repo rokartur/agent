@@ -42,7 +42,8 @@ pub struct Attachment {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(default)]
+// Named apart from `bots::Message` for the web; the files hold no type names.
+#[serde(default, rename = "ImportedMessage")]
 pub struct Message {
     /// The source's id, or one made from the message itself, so the same message read again is the same one.
     pub id: String,
@@ -282,7 +283,8 @@ fn conversation(value: &Value, source: &str) -> Option<Conversation> {
         return None;
     }
     let total = ["total", "message_count", "messageCount", "count"].iter().find_map(|key| value[*key].as_u64());
-    let mut made = Conversation { id: string(value, &["id", "conversation_id", "agentId", "uuid"]), title: string(value, &["title", "name"]), source: source.into(), total, messages, ..Conversation::default() };
+    let mut made =
+        Conversation { id: string(value, &["id", "conversation_id", "agentId", "uuid"]), title: string(value, &["title", "name"]), source: source.into(), total, messages, ..Conversation::default() };
     made.closed = value["complete"].as_bool().unwrap_or(total.is_some());
     if rows.len() > made.messages.len() {
         made.named_gaps.push(format!("{} rows have no author or text this app knows.", rows.len() - made.messages.len()));
@@ -732,7 +734,11 @@ fn read_copy(files: &Files) -> Result<Vec<Package>, String> {
 /// Reads a file or a folder. Each package is one bot; a single file or a folder of transcripts is one.
 pub fn read(path: &Path) -> Result<Vec<Package>, String> {
     let mut files = Files::default();
-    if path.is_dir() { walk(path, 0, &mut files)? } else { files.list.push(path.to_path_buf()) }
+    if path.is_dir() {
+        walk(path, 0, &mut files)?
+    } else {
+        files.list.push(path.to_path_buf())
+    }
     if files.list.iter().any(|path| path.extension().is_some_and(|kind| kind == "blob")) {
         return read_copy(&files);
     }
@@ -960,7 +966,10 @@ pub(super) mod tests {
         };
         blob("x.roster.last-roster", json!({"rows": [{"id": "B1", "name": "Scribe", "title": "Notes"}, {"id": "g", "name": "All", "isGroup": true}]}));
         blob("x.automations.last-listed", json!({"agents": [{"agentId": "B1", "automations": [{"id": "a", "name": "Digest", "prompt": "x", "trigger": {"type": "cron", "schedule": "0 8 * * *"}}]}]}));
-        blob("x.transcript.replicas.b1", json!({"entries": [{"kind": "message", "seq": 4, "id": "m4", "role": "user", "content": "hi", "timestampMs": 1_780_000_000_000u64}, {"kind": "send-message", "seq": 7, "id": "m7", "message": {"type": "text", "content": "hello"}}]}));
+        blob(
+            "x.transcript.replicas.b1",
+            json!({"entries": [{"kind": "message", "seq": 4, "id": "m4", "role": "user", "content": "hi", "timestampMs": 1_780_000_000_000u64}, {"kind": "send-message", "seq": 7, "id": "m7", "message": {"type": "text", "content": "hello"}}]}),
+        );
         let package = one(&folder);
         assert_eq!((package.name.as_str(), package.routines.len(), package.conversations.len()), ("Scribe", 1, 1));
         let read = &package.conversations[0];

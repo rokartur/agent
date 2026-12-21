@@ -10,7 +10,7 @@
 mod crypto;
 mod engine;
 mod listener;
-mod model;
+pub(crate) mod model;
 mod schedule;
 mod session_host;
 mod store;
@@ -119,6 +119,31 @@ impl Automations {
         self.changed(app);
     }
 
+    /// A bot's job that is the run `run` ended. Any other job's id names no run and changes nothing.
+    pub(crate) fn job_ended(&self, app: &AppHandle, run: &str, replied: bool, error: Option<String>) {
+        if self.run_open(run) {
+            self.report(app, SessionEvent::TurnEnded { run: run.into(), replied, error });
+        }
+    }
+
+    /// The task as it is now.
+    pub(crate) fn task(&self, id: &str) -> Option<model::Task> {
+        self.inner.engine.task(id)
+    }
+
+    /// Makes or changes a task for a bot's routine.
+    pub(crate) fn save(&self, app: &AppHandle, draft: TaskDraft) -> Result<model::Task, String> {
+        let saved = self.inner.engine.save_task(draft, now_ms());
+        self.changed(app);
+        saved
+    }
+
+    pub(crate) fn delete(&self, app: &AppHandle, task: &str) -> Result<(), String> {
+        let deleted = self.inner.engine.delete_task(self.inner.host()?, task, now_ms());
+        self.changed(app);
+        deleted
+    }
+
     /// After a change: the timer looks again and the windows read again.
     fn changed(&self, app: &AppHandle) {
         self.inner.poke();
@@ -199,6 +224,18 @@ pub async fn automation_task_save(app: AppHandle, draft: TaskDraft) -> Result<Vi
 #[tauri::command]
 pub async fn automation_task_enable(app: AppHandle, task: String, enabled: bool) -> Result<View, String> {
     change(app, move |inner| inner.engine.set_enabled(&task, enabled, now_ms()).and_then(|()| view(inner))).await
+}
+
+/// Moves the task's next run to `at`, in epoch milliseconds, once.
+#[tauri::command]
+pub async fn automation_task_postpone(app: AppHandle, task: String, at: u64) -> Result<View, String> {
+    change(app, move |inner| inner.engine.postpone(&task, at, now_ms()).and_then(|()| view(inner))).await
+}
+
+/// Leaves out the task's next run.
+#[tauri::command]
+pub async fn automation_task_skip(app: AppHandle, task: String) -> Result<View, String> {
+    change(app, move |inner| inner.engine.skip_next(&task, now_ms()).and_then(|()| view(inner))).await
 }
 
 /// Removes the task, its webhook address and its deliveries, and stops its runs. Their sessions stay.

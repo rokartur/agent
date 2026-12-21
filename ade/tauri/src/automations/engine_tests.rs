@@ -130,6 +130,11 @@ fn draft(title: &str, trigger: Trigger) -> TaskDraft {
         send_mode: SendMode::Queue,
         workflow: None,
         concurrency: None,
+        time_zone: String::new(),
+        bot: String::new(),
+        source: String::new(),
+        skip_missed: false,
+        enabled: None,
         secret: None,
     }
 }
@@ -185,7 +190,7 @@ fn a_due_task_runs_once_for_every_time_it_missed_and_is_marked_before_it_starts(
     assert_eq!((runs.len(), runs[0].status, runs[0].cause, runs[0].session.as_deref()), (1, RunStatus::Running, Cause::Schedule, Some("s1")));
     assert_eq!(
         lab.host.launches(),
-        [Launch { run: runs[0].id.clone(), target: Target::New { project: String::new(), command: Vec::new(), title: "Build watch".into() }, prompt: "Check the build".into() }]
+        [Launch { run: runs[0].id.clone(), target: Target::New { project: String::new(), command: Vec::new(), title: "Build watch".into() }, prompt: "Check the build".into(), bot: String::new() }]
     );
     let view = lab.task(&task.id).unwrap();
     assert_eq!((view.task.last_status, view.task.run_count, view.next_run_at, view.active_runs), (TaskStatus::Running, 1, Some(T0 + 190 * MINUTE), 1));
@@ -738,4 +743,55 @@ fn old_runs_are_dropped_past_a_hundred_per_task() {
     assert_eq!(runs.iter().filter(|run| run.status.ended()).count(), 100);
     assert_eq!(runs[0].status, RunStatus::Running, "newest first");
     assert_eq!(lab.task(&task.id).unwrap().task.run_count, 106);
+}
+
+#[test]
+fn a_moved_run_happens_once_and_the_schedule_goes_on() {
+    let lab = Lab::new("postpone");
+    let daily = Trigger::FixedTime { time_of_day: "09:00".into(), weekdays: Vec::new() };
+    let task = lab.save(TaskDraft { time_zone: "UTC".into(), ..draft("Report", daily) }, T0);
+    let nine = T0 + 9 * 60 * MINUTE;
+    assert_eq!(lab.task(&task.id).unwrap().next_run_at, Some(nine));
+    assert!(lab.engine.postpone(&task.id, T0, T0).is_err(), "not into the past");
+    lab.engine.postpone(&task.id, nine + 90 * MINUTE, T0).unwrap();
+    lab.tick(nine + MINUTE);
+    assert!(lab.runs().is_empty(), "it does not run at its old time");
+    lab.tick(nine + 90 * MINUTE);
+    lab.tick(nine + 91 * MINUTE);
+    assert_eq!(lab.runs().len(), 1);
+    assert_eq!(lab.task(&task.id).unwrap().next_run_at, Some(nine + 24 * 60 * MINUTE), "tomorrow at its own time");
+}
+
+#[test]
+fn a_skipped_run_leaves_a_note_and_does_not_start() {
+    let mut lab = Lab::new("skip-next");
+    let daily = Trigger::Cron { cron: "0 9 * * *".into() };
+    let task = lab.save(TaskDraft { time_zone: "UTC".into(), ..draft("Report", daily) }, T0);
+    let once = lab.save(draft("Once", Trigger::Once { run_at: T0 + 5 * MINUTE }), T0);
+    let nine = T0 + 9 * 60 * MINUTE;
+    lab.engine.skip_next(&task.id, T0).unwrap();
+    lab.engine.skip_next(&once.id, T0).unwrap();
+    lab.reopen();
+    lab.tick(nine + MINUTE);
+    assert!(lab.host.launches().is_empty());
+    assert!(lab.runs().iter().all(|run| run.status == RunStatus::Skipped && run.error.as_deref() == Some("Skipped by you.")));
+    assert_eq!((lab.task(&task.id).unwrap().next_run_at, lab.task(&once.id).unwrap().task.enabled), (Some(nine + 24 * 60 * MINUTE), false));
+}
+
+#[test]
+fn a_run_missed_while_the_app_was_closed_is_caught_up_once_or_left_out() {
+    let mut lab = Lab::new("missed");
+    let daily = Trigger::Cron { cron: "0 9 * * *".into() };
+    let zoned = |title: &str, skip_missed| TaskDraft { time_zone: "UTC".into(), bot: "b1".into(), skip_missed, ..draft(title, daily.clone()) };
+    lab.save(zoned("Catch up", false), T0);
+    lab.save(zoned("Leave out", true), T0);
+    lab.reopen();
+    let late = T0 + 3 * 24 * 60 * MINUTE + 12 * 60 * MINUTE;
+    lab.tick(late);
+    lab.reopen();
+    lab.tick(late + MINUTE);
+    let launches = lab.host.launches();
+    assert_eq!(launches.iter().map(|launch| launch.bot.as_str()).collect::<Vec<_>>(), ["b1"], "three missed days are one run, for the task's bot");
+    let states: Vec<_> = lab.runs().iter().map(|run| (run.title.clone(), run.status == RunStatus::Skipped)).collect();
+    assert_eq!(states, [("Catch up".to_string(), false), ("Leave out".to_string(), true)]);
 }

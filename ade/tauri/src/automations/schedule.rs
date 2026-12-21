@@ -1,8 +1,8 @@
-//! When a task is next due. The fixed times and cron fields are read in this computer's time zone by
+//! When a task is next due. The fixed times and cron fields are read in the task's or this computer's time zone by
 //! `ade_core::wake::Cron`, the same reader the app's older schedules use. The clock is always an argument, so a test
 //! moves it.
 
-use ade_core::wake::Cron;
+use ade_core::wake::{Cron, Zone};
 
 use super::model::{Filter, FilterOp, MAX_COALESCE_SECONDS, MAX_FILTERS, MIN_COALESCE_SECONDS, MIN_INTERVAL_MS, Trigger};
 use super::webhook;
@@ -32,6 +32,11 @@ fn fixed_cron(time: &str, weekdays: &[u8]) -> Result<Cron, String> {
     }
     let days = if weekdays.is_empty() { "*".to_string() } else { weekdays.iter().map(u8::to_string).collect::<Vec<_>>().join(",") };
     Cron::parse(&format!("{minute} {hour} * * {days}"))
+}
+
+/// The zone of a task: empty, or a name the zone database has.
+pub fn validate_zone(zone: &str) -> Result<(), String> {
+    if zone.is_empty() { Ok(()) } else { Zone::named(zone).map(|_| ()) }
 }
 
 /// Refuses a schedule that could never run or that the form could not show again.
@@ -81,13 +86,14 @@ fn validate_filter(filter: &Filter) -> Result<(), String> {
     }
 }
 
-/// The first time after `anchor` the trigger asks for a run. A webhook asks for none, and a one-time task for none
-/// once it ran.
-pub fn next(trigger: &Trigger, anchor: u64, ran: bool) -> Option<u64> {
+/// The first time after `anchor` the trigger asks for a run, with its fixed times read in `zone` or, when that is
+/// empty, in this computer's. A webhook asks for none, and a one-time task for none once it ran.
+pub fn next(trigger: &Trigger, zone: &str, anchor: u64, ran: bool) -> Option<u64> {
+    let after = |cron: Cron| if zone.is_empty() { cron.next_after(anchor) } else { cron.next_in(anchor, &Zone::named(zone).ok()?) };
     match trigger {
         Trigger::Interval { every_ms } => Some(anchor.saturating_add((*every_ms).max(1))),
-        Trigger::FixedTime { time_of_day, weekdays } => fixed_cron(time_of_day, weekdays).ok()?.next_after(anchor),
-        Trigger::Cron { cron } => Cron::parse(cron).ok()?.next_after(anchor),
+        Trigger::FixedTime { time_of_day, weekdays } => fixed_cron(time_of_day, weekdays).ok().and_then(after),
+        Trigger::Cron { cron } => Cron::parse(cron).ok().and_then(after),
         Trigger::Once { run_at } => (!ran).then_some(*run_at),
         Trigger::Webhook { .. } => None,
     }
@@ -120,7 +126,7 @@ mod tests {
 
     #[test]
     fn an_interval_counts_from_the_anchor_and_refuses_less_than_a_minute() {
-        assert_eq!(next(&Trigger::Interval { every_ms: 90_000 }, 1_000, false), Some(91_000));
+        assert_eq!(next(&Trigger::Interval { every_ms: 90_000 }, "", 1_000, false), Some(91_000));
         assert!(validate(&Trigger::Interval { every_ms: 59_999 }).is_err());
         assert!(validate(&Trigger::Interval { every_ms: 60_000 }).is_ok());
     }
@@ -130,11 +136,11 @@ mod tests {
     fn a_fixed_time_runs_at_its_local_minute_on_its_weekdays() {
         utc();
         let weekdays = Trigger::FixedTime { time_of_day: "09:30".into(), weekdays: vec![1, 3] };
-        let first = next(&weekdays, MONDAY, false).unwrap();
+        let first = next(&weekdays, "", MONDAY, false).unwrap();
         assert_eq!(first, MONDAY + (9 * 60 + 30) * 60_000, "Monday 09:30");
-        assert_eq!(next(&weekdays, first, false), Some(first + 2 * 24 * 3_600_000), "then Wednesday, not Tuesday");
+        assert_eq!(next(&weekdays, "", first, false), Some(first + 2 * 24 * 3_600_000), "then Wednesday, not Tuesday");
         let daily = Trigger::FixedTime { time_of_day: "9:30".into(), weekdays: Vec::new() };
-        assert_eq!(next(&daily, first, false), Some(first + 24 * 3_600_000));
+        assert_eq!(next(&daily, "", first, false), Some(first + 24 * 3_600_000));
     }
 
     #[test]
@@ -150,8 +156,8 @@ mod tests {
     #[test]
     fn a_one_time_task_is_due_at_its_time_until_it_ran() {
         let once = Trigger::Once { run_at: 5_000 };
-        assert_eq!(next(&once, 9_000, false), Some(5_000), "a time that passed is still due");
-        assert_eq!(next(&once, 9_000, true), None);
+        assert_eq!(next(&once, "", 9_000, false), Some(5_000), "a time that passed is still due");
+        assert_eq!(next(&once, "", 9_000, true), None);
     }
 
     #[cfg(unix)]
@@ -159,10 +165,24 @@ mod tests {
     fn cron_fields_are_checked_and_a_webhook_has_no_time() {
         utc();
         assert!(validate(&Trigger::Cron { cron: "*/5 * * *".into() }).is_err());
-        assert_eq!(next(&Trigger::Cron { cron: "0 12 * * *".into() }, MONDAY, false), Some(MONDAY + 12 * 3_600_000));
+        assert_eq!(next(&Trigger::Cron { cron: "0 12 * * *".into() }, "", MONDAY, false), Some(MONDAY + 12 * 3_600_000));
         let webhook = Trigger::Webhook { signature: None, replay_key: None, coalesce_key: None, coalesce_window_seconds: None, filters: Vec::new() };
-        assert_eq!(next(&webhook, MONDAY, false), None);
+        assert_eq!(next(&webhook, "", MONDAY, false), None);
         assert!(validate(&webhook).is_ok());
+    }
+
+    #[test]
+    fn a_task_keeps_its_own_zone_when_the_clocks_change() {
+        let nine = Trigger::FixedTime { time_of_day: "09:00".into(), weekdays: Vec::new() };
+        // Warsaw is UTC+1 until 2026-03-29 01:00 UTC, then UTC+2.
+        let saturday = 1_774_656_000_000;
+        assert_eq!(next(&nine, "Europe/Warsaw", saturday, false), Some(saturday + 8 * 3_600_000), "09:00 is 08:00 UTC");
+        let first = saturday + 8 * 3_600_000;
+        assert_eq!(next(&nine, "Europe/Warsaw", first, false), Some(first + 23 * 3_600_000), "the next 09:00 is 23 hours later");
+        let hidden = Trigger::Cron { cron: "30 2 * * *".into() };
+        assert_eq!(next(&hidden, "Europe/Warsaw", first, false), Some(1_774_746_000_000), "02:30 does not exist that night: it runs at 03:00");
+        assert!(validate_zone("Mars/Base").is_err() && validate_zone("").is_ok());
+        assert_eq!(next(&nine, "Mars/Base", first, false), None);
     }
 
     #[test]
