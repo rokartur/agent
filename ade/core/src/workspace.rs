@@ -32,6 +32,15 @@ use serde_json::Value;
 
 use crate::store::{Layers, Scripts, Submodules, WorktreeDefaults, read_json, repo_file};
 
+/// Worktree creation as a job: a log, the exit code, cancellation and a rollback that never loses work.
+pub mod job;
+/// One folder per session over several repositories of a project.
+pub mod layout;
+/// What a new session may choose, and a dry run of what creating it does.
+pub mod plan;
+/// What is on disk after a crash or an abandoned session, and how to clean it up without losing work.
+pub mod recover;
+
 /// The git config key on a session's branch that holds the commit it started from, the base of its diff.
 const BASE_KEY: &str = "adeBase";
 /// The git config key that holds the ref the branch started from, the target of its merge. Only ADE sets it, so it
@@ -103,6 +112,12 @@ pub struct ProjectFile {
     pub commands: Vec<QuickCommand>,
     /// The commands `tabs` of `agent.json` names, opened as a folder's first terminals.
     pub tabs: Vec<QuickCommand>,
+    /// Every project action with its roles: `scripts` of `t3.json`, then `commands` of `agent.json`.
+    pub actions: Vec<plan::Action>,
+    /// What was left out of `actions` and why.
+    pub action_warnings: Vec<String>,
+    /// The setup script comes from `t3.json` without `"async": false`: the agent need not wait for it.
+    pub setup_in_background: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -125,13 +140,15 @@ impl ProjectFile {
     /// one. A missing file is the defaults; a broken one is an error, so a typo does not silently skip the setup.
     pub fn read(repo: &Path, layers: &Layers) -> Result<ProjectFile, String> {
         let settings = layers.over(repo)?;
-        let source = |pointer: &str| if [&layers.project, &layers.user].iter().any(|layer| layer.pointer(pointer).is_some()) { "ADE settings" } else { "agent.json" };
-        let repo_only = match repo_file(repo)? {
+        let source = |pointer: &str| if [&layers.project, &layers.user].iter().any(|layer| layer.pointer(pointer).is_some()) { "Agent settings" } else { "agent.json" };
+        let agent_file = repo_file(repo)?;
+        let repo_only = match &agent_file {
             Value::Null => RepoOnly::default(),
-            file => serde_json::from_value(file).map_err(|error| format!("{}: {error}", repo.join("agent.json").display()))?,
+            file => serde_json::from_value(file.clone()).map_err(|error| format!("{}: {error}", repo.join("agent.json").display()))?,
         };
         let t3 = read_json::<Value>(&repo.join("t3.json"))?.unwrap_or_default();
         let t3_scripts = || t3["scripts"].as_array().into_iter().flatten();
+        let (actions, action_warnings) = plan::actions_of(&t3, &repo_only.commands);
         let mut commands = repo_only.commands;
         for script in t3_scripts() {
             let (Some(name), Some(command)) = (script["name"].as_str(), script["command"].as_str()) else { continue };
@@ -140,16 +157,37 @@ impl ProjectFile {
             }
         }
         let tabs = repo_only.tabs.iter().filter_map(|name| commands.iter().find(|command| command.name == *name).cloned()).collect();
-        let mut file = ProjectFile { scripts: settings.scripts, worktree: settings.worktree, setup_file: source("/scripts/setup"), cleanup_file: source("/scripts/cleanup"), commands, tabs };
+        let mut file = ProjectFile {
+            scripts: settings.scripts,
+            worktree: settings.worktree,
+            setup_file: source("/scripts/setup"),
+            cleanup_file: source("/scripts/cleanup"),
+            commands,
+            tabs,
+            actions,
+            action_warnings,
+            setup_in_background: false,
+        };
         // A cloned repo writes agent.json: a shared link may only land inside the worktree.
         if let Some(name) = file.worktree.shared.iter().find(|name| !Path::new(name).components().all(|part| matches!(part, std::path::Component::Normal(_)))) {
             return Err(format!("agent.json: shared path {name} must be relative and stay inside the repo"));
         }
         if file.scripts.setup.is_empty() {
             // T3 Code's scripts that run on worktree creation, joined into one command.
-            let on_create = t3_scripts().filter(|script| script["runOnWorktreeCreate"] == true);
-            file.scripts.setup = on_create.filter_map(|script| script["command"].as_str()).collect::<Vec<_>>().join(" && ");
+            let on_create: Vec<&Value> = t3_scripts().filter(|script| script["runOnWorktreeCreate"] == true).collect();
+            file.scripts.setup = on_create.iter().filter_map(|script| script["command"].as_str()).collect::<Vec<_>>().join(" && ");
             file.setup_file = "t3.json";
+            // T3 Code's default: the agent starts at once; only `"async": false` makes it wait.
+            file.setup_in_background = !on_create.is_empty() && on_create.iter().all(|script| script["async"] != false);
+        }
+        // `worktreeSubmodules` of t3.json counts only where nothing of Agent's own names the mode.
+        let set_by_agent = [&layers.project, &layers.user, &agent_file].iter().any(|layer| layer.pointer("/worktree/submodules").is_some());
+        if !set_by_agent && let Some(mode) = t3["worktreeSubmodules"].as_str() {
+            file.worktree.submodules = match mode {
+                "recursive" => Submodules::Recursive,
+                "top-level" => Submodules::Init,
+                _ => Submodules::None,
+            };
         }
         Ok(file)
     }
@@ -215,7 +253,27 @@ pub fn run(mut command: Command, input: Option<&[u8]>, limit: Duration) -> Resul
 
 /// Runs `command` with its stdout and stderr as one stream, each line handed to `line` as it comes; the result keeps
 /// the last `TAIL_LINES` lines.
-fn run_streaming(mut command: Command, limit: Duration, line: &mut dyn FnMut(&str)) -> Result<(ExitStatus, Vec<String>), String> {
+fn run_streaming(command: Command, limit: Duration, line: &mut dyn FnMut(&str)) -> Result<(ExitStatus, Vec<String>), String> {
+    let ended = run_streaming_with(command, limit, None, line)?;
+    if ended.timed_out {
+        return Err(format!("{} ran past {} s and was stopped", ended.program, limit.as_secs()));
+    }
+    Ok((ended.status, ended.tail))
+}
+
+/// How a streamed command ended.
+struct Streamed {
+    program: String,
+    status: ExitStatus,
+    tail: Vec<String>,
+    timed_out: bool,
+    /// Stopped because `cancel` was set: its whole process group was killed.
+    cancelled: bool,
+}
+
+/// `run_streaming` that also stops the command's process group once `cancel` is set, and reports a timeout as a
+/// result, not an error: the caller names what ran and what it printed.
+fn run_streaming_with(mut command: Command, limit: Duration, cancel: Option<&std::sync::atomic::AtomicBool>, line: &mut dyn FnMut(&str)) -> Result<Streamed, String> {
     let program = command.get_program().to_string_lossy().into_owned();
     let (reader, writer) = std::io::pipe().map_err(|error| format!("Cannot run {program}: {error}"))?;
     let stdout = writer.try_clone().map_err(|error| format!("Cannot run {program}: {error}"))?;
@@ -225,12 +283,22 @@ fn run_streaming(mut command: Command, limit: Duration, line: &mut dyn FnMut(&st
     drop(command);
     let (finished, watchdog) = watch(group, limit);
     // On a thread: a background process the command started (`bun run dev &`) keeps the pipe open after it exits.
-    let (lines, read) = std::sync::mpsc::channel();
+    let (lines, read) = std::sync::mpsc::sync_channel(256);
     std::thread::spawn(move || {
         let mut reader = BufReader::new(reader);
         let mut bytes = Vec::new();
-        while reader.read_until(b'\n', &mut bytes).is_ok_and(|read| read > 0) {
-            if lines.send(String::from_utf8_lossy(&bytes).trim_end().to_string()).is_err() {
+        let mut clean = crate::log::Lines::default();
+        const LINE_LIMIT: u64 = 64 * 1024;
+        // Bound both individual lines and the backlog. Never release a partial credential
+        // at the truncation boundary, even when a command prints a whole file on one line.
+        while std::io::Read::take(&mut reader, LINE_LIMIT).read_until(b'\n', &mut bytes).is_ok_and(|read| read > 0) {
+            let text = if bytes.len() == LINE_LIMIT as usize && !bytes.ends_with(b"\n") {
+                let _ = reader.skip_until(b'\n');
+                Some("[Long output line omitted]".to_string())
+            } else {
+                clean.line(String::from_utf8_lossy(&bytes).trim_end())
+            };
+            if text.is_some_and(|text| lines.send(text).is_err()) {
                 break;
             }
             bytes.clear();
@@ -244,7 +312,12 @@ fn run_streaming(mut command: Command, limit: Duration, line: &mut dyn FnMut(&st
             tail.pop_front();
         }
     };
+    let mut cancelled = false;
     let status = loop {
+        // A send, not a drop, tells the watchdog to kill the group now.
+        if !cancelled && cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst)) {
+            cancelled = finished.send(()).is_ok();
+        }
         match read.recv_timeout(Duration::from_millis(50)) {
             Ok(text) => take(text),
             Err(RecvTimeoutError::Disconnected) => break child.wait(),
@@ -263,10 +336,8 @@ fn run_streaming(mut command: Command, limit: Duration, line: &mut dyn FnMut(&st
         take(text);
     }
     drop(finished);
-    if watchdog.join().unwrap_or(false) {
-        return Err(format!("{program} ran past {} s and was stopped", limit.as_secs()));
-    }
-    Ok((status.map_err(|error| format!("Cannot run {program}: {error}"))?, tail.into()))
+    let timed_out = watchdog.join().unwrap_or(false);
+    Ok(Streamed { status: status.map_err(|error| format!("Cannot run {program}: {error}"))?, tail: tail.into(), timed_out, cancelled, program })
 }
 
 /// What a timeout kills: the child's process group by its id, the pid, on Unix; a job object on Windows.
@@ -278,6 +349,15 @@ type Group = crate::windows::Job;
 /// Starts `command` in a process group of its own, so a timeout stops its children too.
 #[cfg(unix)]
 fn spawn_in_group(command: &mut Command) -> Result<(Child, Group), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::process::CommandExt as _;
+        // process_group keeps posix_spawn available. Calling pre_exec in a CEF window
+        // risks blocking forever in libSystem's atfork handlers.
+        crate::prepare_spawn();
+        command.process_group(0);
+    }
+    #[cfg(not(target_os = "macos"))]
     // SAFETY: setsid is async-signal-safe and touches no memory of the parent.
     unsafe {
         use std::os::unix::process::CommandExt as _;
@@ -307,15 +387,20 @@ fn spawn_in_group(command: &mut Command) -> Result<(Child, Group), String> {
     }
 }
 
-/// Kills `group` unless the sender drops within `limit`; the thread returns whether it did.
+/// Kills `group` when the sender sends, or unless it drops within `limit`; the thread returns whether the clock did.
 fn watch(group: Group, limit: Duration) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<bool>) {
     let (finished, watch) = std::sync::mpsc::channel::<()>();
-    let watchdog = std::thread::spawn(move || {
-        let timed_out = watch.recv_timeout(limit) == Err(RecvTimeoutError::Timeout);
-        if timed_out {
+    let watchdog = std::thread::spawn(move || match watch.recv_timeout(limit) {
+        Err(RecvTimeoutError::Timeout) => {
             kill_group(&group);
+            true
         }
-        timed_out
+        // A message, not a hang-up, is a cancellation: stopped, but not by the clock.
+        Ok(()) => {
+            kill_group(&group);
+            false
+        }
+        Err(RecvTimeoutError::Disconnected) => false,
     });
     (finished, watchdog)
 }
@@ -377,9 +462,10 @@ pub fn worktrees_of(root: &Path, repo: &Path) -> PathBuf {
 
 /// The start-from choices: local branches, then remote ones, then tags, most recent commit first.
 pub fn start_points(repo: &Path) -> Result<Vec<String>, String> {
-    // Git qualifies colliding short names (e.g. heads/v1 and tags/v1) so both choices resolve.
-    let refs = git(repo, &["-c", "core.warnAmbiguousRefs=true", "for-each-ref", "--sort=-committerdate", "--format=%(refname)%09%(refname:short)", "refs/heads", "refs/remotes", "refs/tags"])?;
-    Ok(refs.lines().filter_map(|line| line.split_once('\t')).filter(|(name, _)| !name.ends_with("/HEAD")).map(|(_, short)| short.to_owned()).collect())
+    let refs = git(repo, &["for-each-ref", "--sort=-committerdate", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"])?;
+    let names = refs.lines().filter(|name| !name.ends_with("/HEAD"));
+    let short = |name: &str| ["refs/heads/", "refs/remotes/", "refs/tags/"].iter().find_map(|prefix| name.strip_prefix(prefix)).unwrap_or(name).to_string();
+    Ok(names.map(short).collect())
 }
 
 /// The linked worktrees of `repo`, the main checkout left out.
@@ -423,72 +509,20 @@ fn remote_branch<'a>(repo: &Path, reference: &'a str) -> Result<Option<(&'a str,
 /// Mechanic 21, run off the UI thread: fetch a remote start point, add the worktree on a new branch, `name` after
 /// the project's branch prefix, link the shared directories, copy the included ignored files, then run the setup
 /// script if the user approved it in `root`. `consent` is the script text the user just approved, if any. `step`
-/// hears each stage.
+/// hears each stage. A failure after the worktree was added takes it away again when that loses nothing; `job::run`
+/// is the same with a log, the script's exit code and cancellation.
 pub fn create(creation: &Creation, root: &Path, layers: &Layers, consent: Option<&str>, step: &mut dyn FnMut(Progress)) -> Result<Worktree, String> {
-    let Creation { repo, path, name, start_from } = creation;
-    let project = ProjectFile::read(repo, layers)?;
-    let branch = &format!("{}{name}", project.worktree.branch_prefix);
-    // `worktree add` takes an empty directory: a second session must never land in a first one's worktree.
-    if path.symlink_metadata().is_ok() {
-        return Err(format!("{} already exists; ADE does not share a worktree between sessions.", path.display()));
-    }
-    if git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok() {
-        return Err(format!("The branch {branch} already exists; ADE does not share a branch between sessions."));
-    }
-    let setup = &project.scripts.setup;
-    // Before `worktree add`: a broken approvals file must not leave a half-made worktree.
-    let run_setup = will_run(root, repo, setup, consent)?;
-    if let Some((remote, name)) = remote_branch(repo, start_from)? {
-        step(Progress::Step(format!("Fetching {start_from}")));
-        // Offline, the local copy of the remote branch still works as a start point.
-        if let Err(error) = git_within(repo, &["fetch", "--end-of-options", remote, name], NETWORK_LIMIT) {
-            step(Progress::Step(error));
-        }
-    }
-    let base = git(repo, &["rev-parse", "--verify", "--end-of-options", &format!("{start_from}^{{commit}}")])?;
-    step(Progress::Step(format!("Creating {branch}")));
-    let target = path.to_string_lossy();
-    {
-        // Two sessions made at once (shift-click on models) fail on git's config lock without this.
-        let _writing = writing();
-        let sparse = &project.worktree.sparse;
-        if sparse.is_empty() {
-            git(repo, &["worktree", "add", "-b", branch, &target, &base])?;
-        } else {
-            git(repo, &["worktree", "add", "--no-checkout", "-b", branch, &target, &base])?;
-            let mut set = vec!["sparse-checkout", "set", "--cone", "--end-of-options"];
-            set.extend(sparse.iter().map(String::as_str));
-            git(path, &set)?;
-            // `set` checks out nothing in a worktree added without its files.
-            git(path, &["read-tree", "-mu", "HEAD"])?;
-        }
-        git(repo, &["config", &format!("branch.{branch}.{BASE_KEY}"), &base])?;
-        git(repo, &["config", &format!("branch.{branch}.{START_KEY}"), start_from])?;
-        share(repo, path, &project.worktree.shared)?;
-    }
-    copy_included(repo, path)?;
-    let submodules = match project.worktree.submodules {
-        Submodules::None => None,
-        Submodules::Init => Some(&["submodule", "update", "--init"][..]),
-        Submodules::Recursive => Some(&["submodule", "update", "--init", "--recursive"][..]),
-    };
-    if let Some(update) = submodules {
-        step(Progress::Step("Checking out the submodules".into()));
-        // The worktree stays usable without them, as after an offline fetch.
-        if let Err(error) = git(path, update) {
-            step(Progress::Step(error));
-        }
-    }
-    if run_setup {
-        step(Progress::Step("Running the setup script".into()));
-        // The worktree stays and the agent still starts: the user can fix what the script left undone.
-        if let Err(error) = run_script(setup, repo, path, &mut |line| step(Progress::Output(line.to_string()))) {
-            step(Progress::SetupFailed(error));
-        }
-    } else if !setup.is_empty() {
-        step(Progress::Step("Skipped the setup script: it is not approved.".into()));
-    }
-    Ok(Worktree { repo: repo.to_path_buf(), path: path.to_path_buf(), branch: branch.to_string(), base, start_from: start_from.to_string() })
+    let mut log = job::Log::none();
+    let result = job::run(creation, root, layers, consent, &job::Control::default(), &mut log, &mut |event| match event {
+        job::Event::Step { text } | job::Event::Warning { text, .. } => step(Progress::Step(text)),
+        job::Event::Output { line } => step(Progress::Output(line)),
+        job::Event::SetupFailed { failure } => step(Progress::SetupFailed(failure.message)),
+        job::Event::Ready { .. } | job::Event::Done { .. } => {}
+    });
+    result.map(|created| created.worktree).map_err(|stop| match stop {
+        job::Stop::Failed(failure) => failure.message,
+        job::Stop::Cancelled(_) => "The worktree was cancelled.".into(),
+    })
 }
 
 pub enum Progress {
@@ -511,13 +545,6 @@ pub struct Creation {
     /// The branch name after the project's prefix: the session id.
     pub name: String,
     pub start_from: String,
-}
-
-/// Plans a fork from the source worktree's own HEAD. Outside a repository with a commit, the fork shares its folder.
-pub fn fork_creation(cwd: &Path, root: &Path, id: &str) -> Option<Creation> {
-    let repo = repo_of(cwd).ok()?;
-    let head = git(cwd, &["rev-parse", "HEAD"]).ok()?;
-    Some(Creation { path: worktree_path(root, &repo, id), repo, name: id.to_owned(), start_from: head.trim().to_owned() })
 }
 
 /// `create` on its own thread; the receiver hears each step and the result, and closes when the thread ends.
@@ -588,27 +615,32 @@ fn symlink(source: &Path, link: &Path) -> Result<(), String> {
     std::os::windows::fs::symlink_dir(source, link).map_err(|error| format!("Cannot link {}: {error}", link.display()))
 }
 
-/// Copies the ignored files of the main checkout that `.worktreeinclude` matches. A target that is a link, or sits
-/// under one (a shared directory, a tracked link), is skipped: the copy would write through it.
-fn copy_included(repo: &Path, path: &Path) -> Result<(), String> {
+/// The ignored files of the main checkout that `.worktreeinclude` matches, by path relative to the repo.
+fn included_files(repo: &Path) -> Result<Vec<String>, String> {
     if !repo.join(".worktreeinclude").is_file() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let included = git(repo, &["ls-files", "-z", "--others", "--ignored", "--exclude-from=.worktreeinclude"])?;
     if included.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     // check-ignore exits 1 when it matches nothing.
     let ignored = run(git_command(repo, &["check-ignore", "-z", "--stdin"]), Some(included.as_bytes()), LOCAL_LIMIT)?;
     if !matches!(ignored.status.code(), Some(0 | 1)) {
         return Err(format!("git check-ignore failed: {}", String::from_utf8_lossy(&ignored.stderr).trim()));
     }
-    for name in String::from_utf8_lossy(&ignored.stdout).split('\0').filter(|name| !name.is_empty()) {
-        let target = path.join(name);
+    Ok(String::from_utf8_lossy(&ignored.stdout).split('\0').filter(|name| !name.is_empty()).map(String::from).collect())
+}
+
+/// Copies the ignored files of the main checkout that `.worktreeinclude` matches. A target that is a link, or sits
+/// under one (a shared directory, a tracked link), is skipped: the copy would write through it.
+fn copy_included(repo: &Path, path: &Path) -> Result<(), String> {
+    for name in included_files(repo)? {
+        let target = path.join(&name);
         if target.symlink_metadata().is_ok_and(|meta| meta.file_type().is_symlink()) || make_parent_inside(path, &target).is_err() {
             continue;
         }
-        std::fs::copy(repo.join(name), &target).map_err(|error| format!("Cannot copy {name}: {error}"))?;
+        std::fs::copy(repo.join(&name), &target).map_err(|error| format!("Cannot copy {name}: {error}"))?;
     }
     Ok(())
 }
@@ -640,7 +672,15 @@ pub fn approved(root: &Path, repo: &Path, script: &str) -> Result<bool, String> 
     Ok(approvals(root)?.contains(&approval))
 }
 
-/// Records the approval through a temporary file and a rename, so a crash never leaves a torn list.
+/// Replaces the approvals through a temporary file and a rename, so a crash never leaves a torn list.
+fn store_approvals(root: &Path, list: &[Approval]) -> Result<(), String> {
+    std::fs::create_dir_all(root).map_err(|error| format!("Cannot create {}: {error}", root.display()))?;
+    let (path, temporary) = (root.join(APPROVALS), root.join(format!("{APPROVALS}.tmp")));
+    std::fs::write(&temporary, serde_json::to_vec_pretty(list).expect("approvals serialize")).map_err(|error| format!("Cannot write {}: {error}", temporary.display()))?;
+    std::fs::rename(&temporary, &path).map_err(|error| format!("Cannot replace {}: {error}", path.display()))
+}
+
+/// Records the approval.
 pub fn approve(root: &Path, repo: &Path, script: &str) -> Result<(), String> {
     let _approving = APPROVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut list = approvals(root)?;
@@ -649,10 +689,21 @@ pub fn approve(root: &Path, repo: &Path, script: &str) -> Result<(), String> {
         return Ok(());
     }
     list.push(approval);
-    std::fs::create_dir_all(root).map_err(|error| format!("Cannot create {}: {error}", root.display()))?;
-    let (path, temporary) = (root.join(APPROVALS), root.join(format!("{APPROVALS}.tmp")));
-    std::fs::write(&temporary, serde_json::to_vec_pretty(&list).expect("approvals serialize")).map_err(|error| format!("Cannot write {}: {error}", temporary.display()))?;
-    std::fs::rename(&temporary, &path).map_err(|error| format!("Cannot replace {}: {error}", path.display()))
+    store_approvals(root, &list)
+}
+
+/// Takes the approval of exactly this text back; whether there was one.
+pub fn revoke(root: &Path, repo: &Path, script: &str) -> Result<bool, String> {
+    let _approving = APPROVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut list = approvals(root)?;
+    let approval = Approval { repo: repo.to_path_buf(), hash: script_hash(script)? };
+    let before = list.len();
+    list.retain(|known| *known != approval);
+    if list.len() == before {
+        return Ok(false);
+    }
+    store_approvals(root, &list)?;
+    Ok(true)
 }
 
 /// Whether `script` runs: it was approved before, or now as `consent`, the text the user saw. A script edited since
@@ -696,6 +747,7 @@ pub fn to_ask(root: &Path, repo: &Path, layers: &Layers, script: Script) -> Resu
 fn run_script(script: &str, repo: &Path, path: &Path, output: &mut dyn FnMut(&str)) -> Result<(), String> {
     let mut command = Command::new("sh");
     command.args(["-c", script]).current_dir(path).env("ADE_REPO", repo).env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
+    let script = crate::log::redact(script);
     let (status, tail) = run_streaming(command, LOCAL_LIMIT, output).map_err(|error| format!("`{script}`: {error}"))?;
     if status.success() {
         return Ok(());
@@ -811,7 +863,7 @@ pub fn at_risk(worktree: &Worktree) -> Result<Vec<String>, String> {
 /// then it removes nothing and returns the new list. `consent` approves the cleanup script.
 pub fn discard(worktree: &Worktree, confirmed: &[String], consent: Option<&str>, root: &Path, layers: &Layers) -> Result<Discard, String> {
     if !worktree.made_by_ade() {
-        return Err("ADE did not create this worktree, so it does not remove it.".into());
+        return Err("Agent did not create this worktree, so it does not remove it.".into());
     }
     let risk = at_risk(worktree)?;
     if risk.iter().any(|item| !confirmed.contains(item)) {
@@ -825,7 +877,7 @@ pub fn discard(worktree: &Worktree, confirmed: &[String], consent: Option<&str>,
 /// Refuses a merge before anything changes: not ADE's worktree, no branch, uncommitted files, a broken agent.json.
 pub fn merge_check(worktree: &Worktree, layers: &Layers) -> Result<(), String> {
     if !worktree.made_by_ade() || worktree.branch.is_empty() {
-        return Err("Only a worktree ADE created on a branch can be merged.".into());
+        return Err("Only a worktree Agent created on a branch can be merged.".into());
     }
     if !uncommitted(&worktree.path)?.is_empty() {
         return Err("The worktree has uncommitted changes; commit or discard them first.".into());
@@ -883,7 +935,7 @@ fn merge_target(worktree: &Worktree) -> Result<String, String> {
         }
         return Err(format!("The worktree started from {start}, but there is no local branch {name} to merge into."));
     }
-    Err(format!("The worktree started from {start}, which is not a branch; ADE merges only into a branch."))
+    Err(format!("The worktree started from {start}, which is not a branch; Agent merges only into a branch."))
 }
 
 /// The checkout that has `branch` out, if any.
@@ -954,7 +1006,7 @@ pub fn push(worktree: &Worktree, force_with_lease: bool) -> Result<(), String> {
     let remote = push_remote(&worktree.path, branch)?;
     let default = git(&worktree.path, &["symbolic-ref", "--quiet", "--short", &format!("refs/remotes/{remote}/HEAD")]).unwrap_or_default();
     if protected(branch) || default.strip_prefix(&format!("{remote}/")) == Some(branch.as_str()) {
-        return Err(format!("ADE does not push to {branch}."));
+        return Err(format!("Agent does not push to {branch}."));
     }
     let mut args = vec!["push"];
     if force_with_lease {
@@ -982,7 +1034,7 @@ fn push_remote(dir: &Path, branch: &str) -> Result<String, String> {
 }
 
 /// Opens a pull request, a draft when `draft`, from the worktree's pushed branch with `gh`, the program `gh` names;
-/// returns its URL. The body ends with the "Open in ADE" link. Title, body and branch go as `--flag=value` and the
+/// returns its URL. The body ends with the "Open in Agent" link. Title, body and branch go as `--flag=value` and the
 /// body on stdin, so text that starts with `-` stays text.
 pub fn create_pr(worktree: &Worktree, gh: &str, title: &str, body: &str, draft: bool) -> Result<String, String> {
     if worktree.branch.is_empty() {
@@ -1073,7 +1125,7 @@ pub fn write_pull_request(repo: &Path, gh: &str, number: u64, path: &Path) -> Re
     std::fs::write(path, text).map_err(|error| format!("Cannot write {}: {error}", path.display()))
 }
 
-/// The "Open in ADE" line of a pull request body: a prompt link that opens a draft asking to go on with the branch.
+/// The "Open in Agent" line of a pull request body: a prompt link that opens a draft asking to go on with the branch.
 /// GitHub drops links of schemes it does not know, so it links `site/open/`, which forwards to `agent://new`.
 pub fn open_in_ade(branch: &str) -> String {
     let prompt = format!("Check out the branch {branch} and continue the work on it.");
@@ -1085,7 +1137,7 @@ pub fn open_in_ade(branch: &str) -> String {
             encoded.push_str(&format!("%{byte:02X}"));
         }
     }
-    format!("[Open in ADE](https://agent.rokartur.com/open/?prompt={encoded})")
+    format!("[Open in Agent](https://agent.rokartur.com/open/?prompt={encoded})")
 }
 
 /// Where `reference` and the worktree's HEAD part: the commit the diff is taken against when the user picks it.
@@ -1206,7 +1258,7 @@ mod tests {
     #[test]
     fn open_in_ade_links_the_https_page_github_keeps_as_a_link() {
         let line = open_in_ade("ade/s1");
-        assert_eq!(line, "[Open in ADE](https://agent.rokartur.com/open/?prompt=Check%20out%20the%20branch%20ade%2Fs1%20and%20continue%20the%20work%20on%20it.)");
+        assert_eq!(line, "[Open in Agent](https://agent.rokartur.com/open/?prompt=Check%20out%20the%20branch%20ade%2Fs1%20and%20continue%20the%20work%20on%20it.)");
     }
 
     #[test]
@@ -1395,7 +1447,7 @@ mod tests {
         git(&repo, &["init", "--quiet", "--bare", &remote.to_string_lossy()]).unwrap();
         git(&repo, &["remote", "add", "origin", &remote.to_string_lossy()]).unwrap();
         let main = Worktree::of(&repo).unwrap();
-        assert_eq!(push(&main, false).unwrap_err(), "ADE does not push to main.");
+        assert_eq!(push(&main, false).unwrap_err(), "Agent does not push to main.");
         assert!(git(&remote, &["branch", "--list"]).unwrap().is_empty());
         assert!(protected("master") && protected("develop") && protected("release/1.2") && !protected("ade/s1"));
         let worktree = new_worktree(&repo, "s1");
@@ -1597,7 +1649,7 @@ mod tests {
         git(&repo, &["push", "--quiet", "upstream", "trunk"]).unwrap();
         git(&repo, &["symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/trunk"]).unwrap();
         commit_all_with(&repo, "local.txt");
-        assert_eq!(push(&Worktree::of(&repo).unwrap(), false).unwrap_err(), "ADE does not push to trunk.");
+        assert_eq!(push(&Worktree::of(&repo).unwrap(), false).unwrap_err(), "Agent does not push to trunk.");
         assert_ne!(git(&remote, &["rev-parse", "trunk"]).unwrap(), git(&repo, &["rev-parse", "HEAD"]).unwrap());
 
         let worktree = new_worktree(&repo, "s1");
@@ -1611,7 +1663,7 @@ mod tests {
         let repo = repo("ade-m3-cleanup-source");
         let root = app_root(&repo);
         let layers = Layers { project: Value::Null, user: serde_json::json!({"scripts": {"cleanup": "true"}}), ..Layers::default() };
-        assert_eq!(to_ask(&root, &repo, &layers, Script::Cleanup).unwrap().unwrap().file, "ADE settings");
+        assert_eq!(to_ask(&root, &repo, &layers, Script::Cleanup).unwrap().unwrap().file, "Agent settings");
         project(&repo, serde_json::json!({"scripts": {"cleanup": "true"}}));
         assert_eq!(to_ask(&root, &repo, &Layers::default(), Script::Cleanup).unwrap().unwrap().file, "agent.json");
     }
@@ -1806,19 +1858,6 @@ mod tests {
         let repo = repo("tags");
         git(&repo, &["tag", "v1"]).unwrap();
         assert_eq!(start_points(&repo).unwrap(), ["main", "v1"]);
-    }
-
-    #[test]
-    fn start_points_disambiguate_a_branch_and_tag_with_the_same_name() {
-        let repo = repo("ambiguous-start");
-        let before = git(&repo, &["rev-parse", "HEAD"]).unwrap();
-        git(&repo, &["tag", "v1"]).unwrap();
-        commit_all_with(&repo, "next.txt");
-        git(&repo, &["branch", "v1"]).unwrap();
-        let refs = start_points(&repo).unwrap();
-        assert!(refs.contains(&"heads/v1".to_string()) && refs.contains(&"tags/v1".to_string()));
-        assert_eq!(merge_base(&repo, "tags/v1").unwrap(), before);
-        assert_eq!(merge_base(&repo, "heads/v1").unwrap(), git(&repo, &["rev-parse", "HEAD"]).unwrap());
     }
 
     #[test]

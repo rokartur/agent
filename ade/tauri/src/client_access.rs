@@ -1,0 +1,607 @@
+//! Client access: the owner's other devices reach this computer's sessions (HOST-01, HOST-03, HOST-04, and the
+//! transport of MOB-01 to MOB-08 in `plans/ade-t3-parity.md`), without T3 Connect and without a relay.
+//!
+//! It is off until the owner turns it on in the settings. On, it listens on 127.0.0.1 alone (`server`): this module
+//! opens nothing to the network, starts no tunnel and no service, and runs no command for the owner. A device arrives
+//! through a route the owner made themselves, such as Tailscale HTTPS or an `ssh -L` forward to the port, and under
+//! an address the owner declared here; a request under any other name is refused (`address`). A device pairs with a
+//! one-time code, shown as a code, a link and a QR code, for the scopes the owner chose (`scope`); the owner sees
+//! every paired device and revokes one with a call that also ends what it has open (`model`, `hub`). A device unused
+//! for 30 days pairs again.
+//!
+//! This is not the session socket of `agent serve` (ADR 0002): that stays a Unix socket for the user's own processes
+//! and is not reachable from here. A paired device calls the methods of one closed table (`api::METHODS`), each of
+//! which ends in the command the app's own window calls for the same thing (`backend`).
+//!
+//! Another module serves more of the listener through `mount`, with this one's admission, tokens and scopes.
+
+mod address;
+mod api;
+mod backend;
+mod extensions;
+mod http;
+mod hub;
+mod model;
+mod page;
+mod qr;
+mod scope;
+mod secret;
+mod server;
+mod uploads;
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Listener, Manager, State};
+
+// What a module that mounts routes is written against.
+#[allow(unused_imports)]
+pub use api::{Gate, Names, Outcome, Routes};
+#[allow(unused_imports)]
+pub use backend::{Failure, Reply};
+pub use extensions::{Caller, Kinds, Lost, Methods, Row};
+#[allow(unused_imports)]
+pub use http::{Head, Response, write_event};
+#[allow(unused_imports)]
+pub use hub::{End, Follow, Item, Stream};
+#[allow(unused_imports)]
+pub use model::Client;
+pub use scope::{Scope, ScopeOption};
+
+/// For the tests of a module that mounts routes: client access turned on over an app that is not there, a pairing in
+/// one call, and requests as HTTP text through the same admission, tokens and scopes as the listener's.
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) mod testing {
+    pub(crate) use super::api::tests::{Lab, NOW, Request, events_of, request, said, update};
+}
+
+/// The window event that says the settings' view changed: a device paired, connected, left, or was revoked.
+pub const CHANGED: &str = "client-access";
+/// The name the records of every session are taken under, beside the windows' own.
+const TAP: &str = "client-access";
+/// The app's own event for a session whose turn started or ended.
+const PROGRESS: &str = "session-progress";
+
+pub struct ClientAccess {
+    context: Arc<api::Context>,
+    running: Mutex<Option<Running>>,
+    /// Why client access is on and not running.
+    problem: Mutex<String>,
+}
+
+struct Running {
+    server: server::Server,
+    progress: tauri::EventId,
+}
+
+/// The client access page of the settings.
+#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
+pub struct ClientAccessView {
+    /// The owner turned it on.
+    pub enabled: bool,
+    /// A browser still requires a separate, confirmed terminal pairing.
+    pub terminals: bool,
+    /// The listener is up.
+    pub running: bool,
+    /// The listener's port, kept from the first start on; 0 before it.
+    pub port: u16,
+    /// `http://127.0.0.1:<port>`, what a forward or a proxy of the owner's points at. Empty before the first start.
+    pub local: String,
+    /// Why it is on and not running, or why its settings cannot be used. Empty when nothing is wrong.
+    pub problem: String,
+    /// The settings file cannot be used, so nothing can be changed here.
+    pub locked: bool,
+    pub addresses: Vec<AddressView>,
+    pub clients: Vec<ClientView>,
+    pub pairings: Vec<PairingView>,
+    /// What a pairing may be given.
+    pub scopes: Vec<ScopeOption>,
+    /// This build serves the mobile client. Without it a paired device gets the pairing page alone.
+    pub mobile: bool,
+    /// A device unused for this many days pairs again.
+    pub idle_days: u32,
+    /// A pairing code works for this many minutes.
+    pub pairing_minutes: u32,
+    /// The time on this computer, for "expires in".
+    pub now: u64,
+}
+
+/// An address the owner declared.
+#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
+pub struct AddressView {
+    pub origin: String,
+    /// Encrypted on the way. Plain `http://` is accepted only inside the owner's own network or tailnet.
+    pub https: bool,
+}
+
+/// A paired device.
+#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
+pub struct ClientView {
+    pub id: String,
+    pub label: String,
+    /// What the device called itself when it paired.
+    pub device: String,
+    /// Empty for a device's browser; `agent` for an outside agent.
+    pub kind: String,
+    /// The scope names it was paired with; one this version does not know grants nothing.
+    pub scopes: Vec<String>,
+    pub created: u64,
+    pub last_seen: u64,
+    /// When it has to pair again unless it is used before.
+    pub expires: u64,
+    /// The address it paired through.
+    pub via: String,
+    /// Its live connections now.
+    pub connected: u32,
+}
+
+/// A pairing waiting for its code, without the code.
+#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
+pub struct PairingView {
+    pub id: String,
+    pub label: String,
+    /// Omitted for devices. A dedicated pairing can be cancelled here but only its own dialog shows its code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    pub scopes: Vec<Scope>,
+    /// The origin its link opens.
+    pub address: String,
+    pub created: u64,
+    pub expires: u64,
+}
+
+/// A pairing's secret, for the owner's own window: the code to type, the link to open, and the link as a QR code. It
+/// has no `Debug`, so it is not printed by accident.
+#[derive(Clone, Serialize, specta::Type)]
+pub struct PairingTicket {
+    pub id: String,
+    /// `XXXX-XXXX-XXXX`.
+    pub code: String,
+    pub link: String,
+    pub address: String,
+    pub scopes: Vec<Scope>,
+    pub expires: u64,
+    /// None when the link is too long to draw.
+    pub qr: Option<QrCode>,
+}
+
+/// A QR code as one SVG path in a square of `size` units, its quiet zone included.
+#[derive(Clone, Serialize, specta::Type)]
+pub struct QrCode {
+    pub size: u32,
+    pub path: String,
+}
+
+impl ClientAccess {
+    /// Reads the settings under `root`, the app's own folder. Nothing listens and nothing is written.
+    pub fn open(root: &Path) -> ClientAccess {
+        ClientAccess { context: api::Context::new(root), running: Mutex::default(), problem: Mutex::default() }
+    }
+
+    fn view(&self) -> ClientAccessView {
+        let running = self.running.lock().unwrap().is_some();
+        let connected = self.context.hub.connected();
+        let now = self.context.now();
+        let mobile = self.context.asset("mobile.html").is_some();
+        let access = self.context.access.lock().unwrap();
+        let problem = match access.locked() {
+            Some(reason) => reason.to_string(),
+            None if access.enabled() && !running => self.problem.lock().unwrap().clone(),
+            None => String::new(),
+        };
+        ClientAccessView {
+            enabled: access.enabled(),
+            terminals: access.terminals(),
+            running,
+            port: access.port(),
+            local: if access.port() == 0 { String::new() } else { address::loopback(access.port()) },
+            problem,
+            locked: access.locked().is_some(),
+            addresses: access.addresses().iter().map(|address| AddressView { origin: address.origin(), https: address.https }).collect(),
+            clients: access
+                .clients()
+                .iter()
+                .map(|client| ClientView {
+                    id: client.id.clone(),
+                    label: client.label.clone(),
+                    device: client.device.clone(),
+                    kind: client.kind.clone(),
+                    scopes: client.scopes.iter().filter(|name| name.as_str() != Scope::Terminal.name() || client.allows(Scope::Terminal)).cloned().collect(),
+                    created: client.created,
+                    last_seen: client.last_seen,
+                    expires: client.expires(),
+                    via: client.via.clone(),
+                    connected: connected.get(&client.id).copied().unwrap_or(0),
+                })
+                .collect(),
+            pairings: access
+                .pairings()
+                .iter()
+                .filter(|pairing| now < pairing.expires)
+                .map(|pairing| PairingView {
+                    id: pairing.id.clone(),
+                    label: pairing.label.clone(),
+                    kind: (!pairing.kind.is_empty()).then(|| pairing.kind.clone()),
+                    scopes: pairing.scopes.clone(),
+                    address: pairing.address.clone(),
+                    created: pairing.created,
+                    expires: pairing.expires,
+                })
+                .collect(),
+            scopes: scope::options(),
+            mobile,
+            idle_days: (model::IDLE_LIFE_MS / (24 * 60 * 60 * 1000)) as u32,
+            pairing_minutes: (model::PAIRING_LIFE_MS / (60 * 1000)) as u32,
+            now,
+        }
+    }
+
+    /// Starts the listener on the kept port, or on one the system picks the first time. Client access is saved as on
+    /// only once it listens.
+    fn listen(&self, app: &AppHandle) -> Result<(), String> {
+        let mut running = self.running.lock().unwrap();
+        if running.is_some() {
+            return Ok(());
+        }
+        if let Some(reason) = self.context.access.lock().unwrap().locked() {
+            return Err(reason.to_string());
+        }
+        let port = self.context.access.lock().unwrap().port();
+        let started = server::Server::start(self.context.clone(), port).and_then(|server| {
+            self.context.access.lock().unwrap().set_enabled(true, Some(server.port()))?;
+            Ok(server)
+        });
+        let server = match started {
+            Ok(server) => server,
+            Err(problem) => {
+                *self.problem.lock().unwrap() = problem.clone();
+                return Err(problem);
+            }
+        };
+        self.problem.lock().unwrap().clear();
+        self.context.uploads.load(self.context.now());
+        *running = Some(Running { server, progress: follow(app, &self.context) });
+        Ok(())
+    }
+
+    /// Closes the port and ends what was open. Returns once nothing listens.
+    fn silence(&self, app: &AppHandle) {
+        let Some(running) = self.running.lock().unwrap().take() else { return };
+        app.unlisten(running.progress);
+        app.state::<crate::ipc::Sessions>().forget_window(TAP);
+        drop(running.server);
+        self.context.stopped();
+    }
+
+    fn ticket(pairing: &model::Pairing) -> PairingTicket {
+        let link = if pairing.kind.is_empty() { pairing.link() } else { String::new() };
+        let qr = if link.is_empty() { None } else { qr::encode(link.as_bytes()).map(|matrix| QrCode { size: (matrix.size + 2 * qr::QUIET) as u32, path: matrix.path() }) };
+        PairingTicket { id: pairing.id.clone(), code: secret::grouped(pairing.code()), link, address: pairing.address.clone(), scopes: pairing.scopes.clone(), expires: pairing.expires, qr }
+    }
+}
+
+/// Takes what the app says of its sessions for as long as the listener runs: every new record, and each turn that
+/// starts or ends. `silence` ends both.
+fn follow(app: &AppHandle, context: &Arc<api::Context>) -> tauri::EventId {
+    let updates = app.state::<crate::ipc::Sessions>().tap(TAP);
+    let records = context.clone();
+    let spawned = std::thread::Builder::new().name("client-access-records".into()).spawn(move || {
+        while let Ok(update) = updates.recv_blocking() {
+            records.record(&update);
+        }
+    });
+    if let Err(error) = spawned {
+        // The streams then carry no records; a client still reads a transcript when it asks.
+        app.state::<crate::ipc::Sessions>().forget_window(TAP);
+        eprintln!("ade: client access: no live records: {error}");
+    }
+    let hub = context.hub.clone();
+    app.listen(PROGRESS, move |_| hub.sessions_changed())
+}
+
+/// The bundle's files by their path, and nothing the bundle does not hold under that very name: the resolver's own
+/// fallback to the window's page is not taken.
+fn assets(app: &AppHandle) -> api::Assets {
+    let app = app.clone();
+    let known = std::sync::OnceLock::<std::collections::HashSet<String>>::new();
+    Box::new(move |path| {
+        let resolver = app.asset_resolver();
+        let known = known.get_or_init(|| resolver.iter().map(|(key, _)| key.trim_start_matches('/').to_string()).collect());
+        if !known.contains(path) {
+            return None;
+        }
+        resolver.get(format!("/{path}")).map(|asset| (asset.bytes, asset.mime_type))
+    })
+}
+
+/// Connects client access to the app, and starts the listener when the owner had it on. Called once, at setup.
+pub fn start(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<ClientAccess>();
+    let window = app.clone();
+    state.context.attach(
+        Arc::new(backend::App::new(app)),
+        assets(app),
+        Box::new(move || {
+            let _ = window.emit(CHANGED, ());
+        }),
+    );
+    if !state.context.access.lock().unwrap().enabled() {
+        return Ok(());
+    }
+    state.listen(app)
+}
+
+/// Closes the listener as the app quits, and writes when each device was last used.
+pub fn stop(app: &AppHandle) {
+    if let Some(state) = app.try_state::<ClientAccess>() {
+        state.silence(app);
+        state.context.access.lock().unwrap().flush();
+    }
+}
+
+/// Lets another module answer more of the listener's address space: the paths its `Routes::owns` claims, outside
+/// the built-in ones. It gets each request after admission, with a `Gate` to this module's tokens and methods.
+#[allow(dead_code, reason = "the seam for a module that mounts routes, such as an MCP endpoint")]
+pub fn mount(app: &AppHandle, routes: Arc<dyn Routes>) {
+    app.state::<ClientAccess>().context.mount(routes);
+}
+
+/// Installs a complete module before the listener starts.
+pub fn extend(app: &AppHandle, methods: Arc<dyn Methods>) -> Result<(), String> {
+    app.state::<ClientAccess>().context.extensions.extend(methods)
+}
+
+pub fn emit(app: &AppHandle, name: &str, data: serde_json::Value) {
+    app.state::<ClientAccess>().context.emit(name, data);
+}
+
+pub fn offers_as(app: &AppHandle, kind: &str, method: &str) -> bool {
+    app.state::<ClientAccess>().context.offers_as(kind, method)
+}
+
+/// Codes issued by a mounted module are only redeemable through that module.
+pub fn pair(app: &AppHandle, kind: &str, label: &str, scopes: Vec<String>, address: Option<String>) -> Result<PairingTicket, String> {
+    let state = app.state::<ClientAccess>();
+    if state.running.lock().unwrap().is_none() {
+        return Err("Turn client access on first. Nothing was created.".into());
+    }
+    let scopes = scope::chosen(&scopes)?;
+    let pairing = state.context.access.lock().unwrap().pair_as(kind, label, scopes, address.as_deref(), state.context.now())?;
+    let _ = app.emit(CHANGED, ());
+    Ok(ClientAccess::ticket(&pairing))
+}
+
+fn changed(app: &AppHandle, state: &ClientAccess) -> ClientAccessView {
+    let _ = app.emit(CHANGED, ());
+    state.view()
+}
+
+#[tauri::command]
+pub async fn client_access_view(state: State<'_, ClientAccess>) -> Result<ClientAccessView, String> {
+    Ok(state.view())
+}
+
+/// Turns client access on or off. Off closes the port at once and ends every live connection; the paired devices stay
+/// paired and reach this computer again when it is turned back on.
+#[tauri::command]
+pub async fn client_access_enable(app: AppHandle, state: State<'_, ClientAccess>, enabled: bool) -> Result<ClientAccessView, String> {
+    if enabled {
+        if !state.context.attached() {
+            return Err("Agent is still starting. Try again in a moment.".into());
+        }
+        state.listen(&app)?;
+    } else {
+        state.context.access.lock().unwrap().set_enabled(false, None)?;
+        state.silence(&app);
+    }
+    Ok(changed(&app, &state))
+}
+
+/// Moves the listener to `port`. A running listener restarts there: live connections end, and a forward or a proxy
+/// to the old port has to be pointed at the new one. When the new port cannot be used, nothing changes.
+#[tauri::command]
+pub async fn client_access_set_port(app: AppHandle, state: State<'_, ClientAccess>, port: u16) -> Result<ClientAccessView, String> {
+    if port < 1024 {
+        return Err("Choose a port from 1024 to 65535. Nothing was changed.".into());
+    }
+    let mut running = state.running.lock().unwrap();
+    let old = state.context.access.lock().unwrap().port();
+    if port != old {
+        match running.as_mut() {
+            None => state.context.access.lock().unwrap().set_port(port)?,
+            Some(running) => {
+                // The new port is taken before the old one is given up.
+                let server = server::Server::start(state.context.clone(), port).map_err(|problem| format!("{problem} It still runs on port {old}."))?;
+                state.context.access.lock().unwrap().set_port(port)?;
+                drop(std::mem::replace(&mut running.server, server));
+                state.context.reconfigured();
+            }
+        }
+    }
+    drop(running);
+    Ok(changed(&app, &state))
+}
+
+/// Declares an address devices use to reach this computer: requests under it are answered from now on.
+#[tauri::command]
+pub async fn client_access_add_address(app: AppHandle, state: State<'_, ClientAccess>, url: String) -> Result<ClientAccessView, String> {
+    state.context.access.lock().unwrap().add_address(&url)?;
+    Ok(changed(&app, &state))
+}
+
+/// Removes a declared address: requests under it are refused from now on, its waiting pairing links are cancelled,
+/// and the live connections end. Devices that paired through it stay paired and work through any other address.
+#[tauri::command]
+pub async fn client_access_remove_address(app: AppHandle, state: State<'_, ClientAccess>, url: String) -> Result<ClientAccessView, String> {
+    state.context.access.lock().unwrap().remove_address(&url)?;
+    state.context.reconfigured();
+    Ok(changed(&app, &state))
+}
+
+/// Makes a pairing for one device with `scopes`, and returns its code, link and QR code. The link opens `address`: a
+/// declared one, or this computer's own when none is given.
+#[tauri::command]
+pub async fn client_access_pair(app: AppHandle, state: State<'_, ClientAccess>, label: String, scopes: Vec<String>, address: Option<String>) -> Result<PairingTicket, String> {
+    if state.running.lock().unwrap().is_none() {
+        return Err("Turn client access on first. Nothing was created.".into());
+    }
+    let scopes = scope::chosen(&scopes)?;
+    let pairing = state.context.access.lock().unwrap().pair(&label, scopes, address.as_deref(), state.context.now())?;
+    let _ = app.emit(CHANGED, ());
+    Ok(ClientAccess::ticket(&pairing))
+}
+
+/// A separate opt-in. Turning it off retires all waiting and active terminal grants.
+#[tauri::command]
+pub async fn client_access_set_terminals(app: AppHandle, state: State<'_, ClientAccess>, enabled: bool, confirmed: bool) -> Result<ClientAccessView, String> {
+    if enabled && (state.running.lock().unwrap().is_none() || !state.context.offers_as("", "terminal_open")) {
+        return Err("Turn on client access with terminal support first.".into());
+    }
+    state.context.set_terminals(enabled, confirmed)?;
+    Ok(changed(&app, &state))
+}
+
+/// Issues a browser code for viewing sessions and operating terminals only.
+#[tauri::command]
+pub async fn client_access_pair_terminal(app: AppHandle, state: State<'_, ClientAccess>, label: String, address: Option<String>, confirmed: bool) -> Result<PairingTicket, String> {
+    if state.running.lock().unwrap().is_none() || !state.context.offers_as("", "terminal_open") {
+        return Err("Turn on client access with terminal support first.".into());
+    }
+    let pairing = state.context.access.lock().unwrap().pair_terminal(&label, address.as_deref(), confirmed, state.context.now())?;
+    let _ = app.emit(CHANGED, ());
+    Ok(ClientAccess::ticket(&pairing))
+}
+
+/// The code, link and QR code of a device pairing that still waits, to show them again.
+#[tauri::command]
+pub async fn client_access_ticket(state: State<'_, ClientAccess>, id: String) -> Result<PairingTicket, String> {
+    let now = state.context.now();
+    let mut access = state.context.access.lock().unwrap();
+    access.pairing(&id, now).filter(|pairing| pairing.kind.is_empty()).map(ClientAccess::ticket).ok_or_else(|| "This pairing link was used or has expired. Create a new one.".to_string())
+}
+
+#[tauri::command]
+pub async fn client_access_cancel_pairing(app: AppHandle, state: State<'_, ClientAccess>, id: String) -> Result<ClientAccessView, String> {
+    state.context.access.lock().unwrap().cancel_pairing(&id);
+    Ok(changed(&app, &state))
+}
+
+/// Revokes a device: its token stops working with this call and what it has open ends.
+#[tauri::command]
+pub async fn client_access_revoke(app: AppHandle, state: State<'_, ClientAccess>, id: String) -> Result<ClientAccessView, String> {
+    let now = state.context.now();
+    state.context.access.lock().unwrap().revoke(&id, now)?;
+    state.context.drop_client(&id, hub::End::Revoked);
+    Ok(changed(&app, &state))
+}
+
+/// Revokes every device and cancels every waiting pairing.
+#[tauri::command]
+pub async fn client_access_revoke_all(app: AppHandle, state: State<'_, ClientAccess>) -> Result<ClientAccessView, String> {
+    let now = state.context.now();
+    let ids = state.context.access.lock().unwrap().revoke_all(now)?;
+    for id in &ids {
+        state.context.drop_client(id, hub::End::Revoked);
+    }
+    Ok(changed(&app, &state))
+}
+
+#[tauri::command]
+pub async fn client_access_rename(app: AppHandle, state: State<'_, ClientAccess>, id: String, label: String) -> Result<ClientAccessView, String> {
+    state.context.access.lock().unwrap().rename(&id, &label)?;
+    Ok(changed(&app, &state))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/client-access-bindings.ts");
+
+    /// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-tauri` rewrites them.
+    #[test]
+    fn client_access_bindings_match_the_rust_types() {
+        let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(specta::Types::default().register::<ClientAccessView>().register::<PairingTicket>());
+        let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-tauri` regenerates this file from the Rust types of `ade/tauri/src/client_access.rs`.";
+        let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
+        if std::env::var_os("UPDATE_BINDINGS").is_some() {
+            std::fs::write(BINDINGS, &bindings).unwrap();
+        }
+        // The web's formatter rewrites the file, as it has no exception for it: layout and separators are not compared.
+        let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | '|' | '*' | '/')).collect::<String>();
+        assert!(
+            plain(&std::fs::read_to_string(BINDINGS).unwrap_or_default()) == plain(&bindings),
+            "ade/web/src/client-access-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-tauri, then oxfmt on it"
+        );
+    }
+
+    #[test]
+    fn it_is_off_and_silent_until_the_owner_turns_it_on() {
+        let root = tempfile::tempdir().unwrap();
+        let state = ClientAccess::open(root.path());
+        let view = state.view();
+        assert!(!view.enabled && !view.running && !view.locked && view.port == 0 && view.local.is_empty() && view.problem.is_empty());
+        assert!(view.clients.is_empty() && view.pairings.is_empty() && view.addresses.is_empty());
+        assert_eq!((view.idle_days, view.pairing_minutes), (30, 5), "T3 Code's lifetimes");
+        assert_eq!(view.scopes.iter().filter(|option| option.preset).map(|option| option.scope.name()).collect::<Vec<_>>(), ["orchestration:read", "orchestration:operate", "diagnostics:read"]);
+        assert!(std::fs::read_dir(root.path()).unwrap().next().is_none(), "opening writes nothing");
+    }
+
+    #[test]
+    fn pending_outside_codes_have_only_metadata_and_retain_the_owners_exact_scope_choice() {
+        let root = tempfile::tempdir().unwrap();
+        let state = ClientAccess::open(root.path());
+        let now = state.context.now();
+        let mut access = state.context.access.lock().unwrap();
+        access.set_enabled(true, Some(41234)).unwrap();
+        access.pair("Phone", vec![Scope::Read], None, now).unwrap();
+        let agent = access.pair_as("agent", "Application", vec![Scope::Read, Scope::Operate], None, now).unwrap();
+        let link = access.pair_as("link", "Computer", vec![Scope::Read], None, now).unwrap();
+        drop(access);
+        let shown = serde_json::to_value(state.view()).unwrap();
+        assert!(shown["pairings"][0].get("kind").is_none());
+        for (index, pairing) in [(1, &agent), (2, &link)] {
+            let metadata = &shown["pairings"][index];
+            assert_eq!(metadata["kind"], pairing.kind);
+            assert_eq!(metadata["id"], pairing.id);
+            assert_eq!(metadata["scopes"], serde_json::to_value(&pairing.scopes).unwrap());
+            assert!(metadata.get("code").is_none() && metadata.get("link").is_none() && metadata.get("qr").is_none());
+            let ticket = ClientAccess::ticket(pairing);
+            assert!(ticket.link.is_empty() && ticket.qr.is_none());
+            assert!(!shown.to_string().contains(&ticket.code));
+        }
+        let mut access = state.context.access.lock().unwrap();
+        let (client, _) = access.redeem(agent.code().expose(), "", "agent", &address::Via::Loopback, now).unwrap();
+        assert_eq!(client.scopes, ["orchestration:read", "orchestration:operate"]);
+        assert_eq!(client.scopes(), [Scope::Read, Scope::Operate]);
+        drop(access);
+        let view = state.view();
+        assert!(view.pairings.iter().all(|pairing| pairing.id != agent.id));
+        assert_eq!(view.clients[0].kind, "agent");
+        assert_eq!(view.clients[0].scopes, client.scopes);
+    }
+
+    #[test]
+    fn a_ticket_carries_the_code_the_link_and_a_qr_code_of_the_link() {
+        let root = tempfile::tempdir().unwrap();
+        let state = ClientAccess::open(root.path());
+        let now = state.context.now();
+        let mut access = state.context.access.lock().unwrap();
+        access.set_enabled(true, Some(41234)).unwrap();
+        access.add_address("https://studio.example.ts.net").unwrap();
+        let pairing = access.pair("Phone", vec![Scope::Read, Scope::Operate], Some("https://studio.example.ts.net"), now).unwrap();
+        let ticket = ClientAccess::ticket(&pairing);
+        assert_eq!(ticket.code.len(), 14, "XXXX-XXXX-XXXX");
+        assert_eq!(ticket.link, format!("https://studio.example.ts.net/pair#token={}", ticket.code.replace('-', "")), "the code is in the fragment, which no server sees");
+        assert_eq!((ticket.address.as_str(), ticket.expires), ("https://studio.example.ts.net", now + model::PAIRING_LIFE_MS));
+        let qr = ticket.qr.expect("a pairing link fits a QR code");
+        assert!(qr.size >= 21 + 8 && qr.path.starts_with('M'));
+        // The longest address a pairing link may have still fits.
+        let long = format!("https://{}.{}.example.ts.net:65535", "a".repeat(60), "b".repeat(59));
+        access.add_address(&long).unwrap();
+        let pairing = access.pair("", vec![Scope::Read], Some(&long), now).unwrap();
+        assert!(ClientAccess::ticket(&pairing).qr.is_some(), "{} bytes", pairing.link().len());
+    }
+}

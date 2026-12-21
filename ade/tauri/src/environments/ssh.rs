@@ -1,0 +1,347 @@
+//! `ssh` as the route to administer a host: check it, install agent and its listener there, restart or remove the
+//! listener. Sessions do not run over this route. They reach the host's session server through `agent connect`, on
+//! the tailnet, where Tailscale proves who connects (ADR 0002).
+//!
+//! Every run forbids forwarding and local commands, whatever `~/.ssh/config` says, so a route opens no tunnel. Host
+//! key checking is `ask`, never weaker: an unknown key is a question in the window and a changed key ends the run.
+//! The script goes to the host's `sh` on stdin, so the user's login shell there, fish or another, never parses it.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+
+use ade_core::agents::attach;
+use serde::Serialize;
+
+/// `INSTALLER` of `cli/src/service.rs`.
+pub const INSTALLER: &str = "https://agent.rokartur.com/install.sh";
+/// The lines a script reports its findings on, so a login banner or a profile's output is not read as one.
+pub const FACT: &str = "agent-env:";
+const INCLUDE_DEPTH: usize = 4;
+
+/// A host `~/.ssh/config` names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
+pub struct SshHost {
+    pub alias: String,
+    pub hostname: String,
+    pub user: String,
+    pub port: String,
+}
+
+/// An alias or `user@host`, as `ssh` takes a destination. It is passed after `--` too, so it is never an option.
+pub fn valid_target(target: &str) -> Result<(), String> {
+    let allowed = |byte: u8| byte.is_ascii_alphanumeric() || b"._-@:[]%+".contains(&byte);
+    if target.is_empty() || target.len() > 255 || target.starts_with('-') || !target.bytes().all(allowed) || target.starts_with('@') || target.ends_with('@') {
+        return Err(format!("{target:?} is not an ssh destination. Use an alias from ~/.ssh/config or user@host. Nothing was changed."));
+    }
+    Ok(())
+}
+
+/// The hosts of `~/.ssh/config` and the files it includes that name one computer: a pattern is not a host.
+pub fn discover(home: &Path) -> Vec<SshHost> {
+    let mut hosts: Vec<SshHost> = Vec::new();
+    read_config(&home.join(".ssh").join("config"), &home.join(".ssh"), home, 0, &mut hosts);
+    hosts.retain(|host| valid_target(&host.alias).is_ok());
+    hosts.sort_by(|a, b| a.alias.cmp(&b.alias));
+    hosts.dedup_by(|later, first| later.alias == first.alias);
+    hosts
+}
+
+fn read_config(file: &Path, dir: &Path, home: &Path, depth: usize, hosts: &mut Vec<SshHost>) {
+    let Ok(text) = std::fs::read_to_string(file) else { return };
+    // The aliases the current `Host` line names, as indexes into `hosts`.
+    let mut current: Vec<usize> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (key, value) = line.split_once(|c: char| c.is_whitespace() || c == '=').unwrap_or((line, ""));
+        let value = value.trim().trim_start_matches('=').trim();
+        let unquoted = |word: &str| word.trim_matches('"').to_string();
+        match key.to_ascii_lowercase().as_str() {
+            "host" => {
+                current.clear();
+                for alias in value.split_whitespace().map(unquoted).filter(|alias| !alias.contains(['*', '?', '!'])) {
+                    hosts.push(SshHost { alias, hostname: String::new(), user: String::new(), port: String::new() });
+                    current.push(hosts.len() - 1);
+                }
+            }
+            "match" => current.clear(),
+            "include" if depth < INCLUDE_DEPTH => {
+                for pattern in value.split_whitespace().map(unquoted) {
+                    let path = match pattern.strip_prefix("~/") {
+                        Some(rest) => home.join(rest),
+                        None if Path::new(&pattern).is_absolute() => PathBuf::from(&pattern),
+                        None => dir.join(&pattern),
+                    };
+                    for included in expand(&path) {
+                        read_config(&included, dir, home, depth + 1, hosts);
+                    }
+                }
+            }
+            // ssh takes the first value it reads for a key.
+            "hostname" => current.iter().for_each(|at| hosts[*at].hostname = first(&hosts[*at].hostname, value)),
+            "user" => current.iter().for_each(|at| hosts[*at].user = first(&hosts[*at].user, value)),
+            "port" => current.iter().for_each(|at| hosts[*at].port = first(&hosts[*at].port, value)),
+            _ => {}
+        }
+    }
+}
+
+fn first(known: &str, value: &str) -> String {
+    if known.is_empty() { value.trim_matches('"').to_string() } else { known.to_string() }
+}
+
+/// `path`, or the files its last component's `*` matches, in name order as ssh reads them.
+fn expand(path: &Path) -> Vec<PathBuf> {
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let Some((before, after)) = name.split_once('*') else { return vec![path.to_path_buf()] };
+    let Some(dir) = path.parent() else { return Vec::new() };
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.len() >= before.len() + after.len() && name.starts_with(before) && name.ends_with(after) && !name.starts_with('.')
+        })
+        .map(|entry| entry.path())
+        .collect();
+    found.sort();
+    found
+}
+
+/// The directory `ssh` itself reads its files from, which is the account's home and not `$HOME`.
+fn own_ssh_dir() -> Option<&'static PathBuf> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let output = attach::isolated("ssh").args(["-G", "localhost"]).stdin(std::process::Stdio::null()).output().ok()?;
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let files = text.lines().find_map(|line| line.strip_prefix("userknownhostsfile "))?;
+        Path::new(files.split_whitespace().next()?).parent().map(Path::to_path_buf)
+    })
+    .as_ref()
+}
+
+/// The options that keep a run inside `home` when the app runs on a home that is not the account's, as a sandboxed
+/// profile or a test does: `ssh` would otherwise read the account's config, keys and known hosts.
+fn home_options(home: &Path, own: Option<&Path>) -> Vec<String> {
+    let dir = home.join(".ssh");
+    if own.is_none_or(|own| own == dir) {
+        return Vec::new();
+    }
+    let config = dir.join("config");
+    let config = if config.is_file() { config.to_string_lossy().into_owned() } else { "none".to_string() };
+    vec!["-F".into(), config, "-o".into(), format!("UserKnownHostsFile={}", dir.join("known_hosts").display()), "-o".into(), "GlobalKnownHostsFile=/dev/null".into()]
+}
+
+/// The arguments of one run on `target`. `asks` is whether a window can answer `ssh`'s questions: without one `ssh`
+/// fails instead of waiting for an answer nobody sees.
+pub fn arguments(home: &Path, own: Option<&Path>, target: &str, asks: bool) -> Vec<String> {
+    let mut args = home_options(home, own);
+    for option in [
+        if asks { "BatchMode=no" } else { "BatchMode=yes" },
+        "StrictHostKeyChecking=ask",
+        "ClearAllForwardings=yes",
+        "ForwardAgent=no",
+        "ForwardX11=no",
+        "PermitLocalCommand=no",
+        "RequestTTY=no",
+        "ConnectTimeout=10",
+        "ServerAliveInterval=5",
+        "ServerAliveCountMax=3",
+        "NumberOfPasswordPrompts=2",
+    ] {
+        args.extend(["-o".to_string(), option.to_string()]);
+    }
+    // The script is the standard input of `sh` there; `ssh` takes the destination after `--` as no option.
+    args.extend(["--".to_string(), target.to_string(), "sh".to_string()]);
+    args
+}
+
+pub fn command(home: &Path, target: &str, asks: bool) -> Result<Command, String> {
+    valid_target(target)?;
+    let mut command = attach::isolated("ssh");
+    command.args(arguments(home, own_ssh_dir().map(PathBuf::as_path), target, asks));
+    Ok(command)
+}
+
+/// Why a run of `ssh` itself failed (it exits 255), in words that say what to do.
+pub fn failure(target: &str, reason: &str) -> String {
+    let advice = if reason.contains("Host key verification failed") || reason.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+        "The host's key was not confirmed or does not match the one saved for it. Nothing was run there. If the host was reinstalled, remove its old key with `ssh-keygen -R` after you checked the new one, then retry."
+    } else if reason.contains("Permission denied") {
+        "The host refused the sign-in. Nothing was run there. Check the user name, add your key to the host or answer its questions, then retry."
+    } else if reason.contains("Could not resolve hostname") || reason.contains("timed out") || reason.contains("Connection refused") || reason.contains("No route to host") {
+        "The host was not reached. Nothing was run there. Check its name, that it is on and that ssh is enabled on it, then retry."
+    } else {
+        "Nothing was run there. Check that `ssh` to it works in a terminal, then retry."
+    };
+    format!("ssh to {target} failed: {reason}. {advice}")
+}
+
+/// Finds agent as a login shell does, since a non-interactive `ssh` command gets a short PATH, then where the
+/// installer puts it.
+const FIND: &str = r#"find_agent() {
+  bin=$("${SHELL:-/bin/sh}" -lc "command -v agent" 2>/dev/null | tail -n 1)
+  [ -x "$bin" ] || bin=$(command -v agent 2>/dev/null)
+  [ -x "$bin" ] || bin="$HOME/.local/bin/agent"
+}
+"#;
+
+/// Reads what the host is and runs; changes nothing there.
+pub fn check_script() -> String {
+    format!(
+        r#"{FIND}main() {{
+  say() {{ printf '{FACT}%s=%s\n' "$1" "$2"; }}
+  say os "$(uname -s 2>/dev/null)"
+  say arch "$(uname -m 2>/dev/null)"
+  find_agent
+  if [ -x "$bin" ]; then
+    say agent "$("$bin" --version 2>/dev/null | head -n 1)"
+    say service "$("$bin" service status 2>&1 | head -n 1)"
+  else
+    say agent ""
+  fi
+  ts=$(command -v tailscale 2>/dev/null)
+  [ -x "$ts" ] || ts=/Applications/Tailscale.app/Contents/MacOS/Tailscale
+  if [ -x "$ts" ]; then
+    say tailscale "$(TAILSCALE_BE_CLI=1 "$ts" status --json --peers=false 2>/dev/null | tr -d '\n' | sed -n 's/.*"Self"[^}}]*"DNSName": *"\([^".]*\).*/\1/p')"
+  fi
+}}
+main </dev/null
+"#
+    )
+}
+
+/// `remote_install` of `cli/src/service.rs`: installs agent when it is missing, refuses a release without
+/// `agent service`, then installs the listener from the login shell, whose PATH the sessions there get.
+pub fn install_script() -> String {
+    format!(
+        r#"{FIND}main() {{
+  find_agent
+  if [ ! -x "$bin" ]; then
+    echo "Installing agent..."
+    curl -fsSL {INSTALLER} | sh || exit 1
+    bin="$HOME/.local/bin/agent"
+  fi
+  if ! "$bin" --help | grep -q "service install"; then
+    echo "$("$bin" --version) here has no agent service; run agent update here, then try again." >&2
+    exit 1
+  fi
+  echo "Found $("$bin" --version) at $bin; installing the listener..."
+  exec "${{SHELL:-/bin/sh}}" -lc "'$bin' service install"
+}}
+main </dev/null
+"#
+    )
+}
+
+/// `agent service <verb>` on the host, for `restart` and `uninstall`.
+pub fn service_script(verb: &str) -> String {
+    debug_assert!(matches!(verb, "restart" | "uninstall" | "status"));
+    format!(
+        r#"{FIND}main() {{
+  find_agent
+  if [ ! -x "$bin" ]; then
+    echo "agent is not installed here." >&2
+    exit 1
+  fi
+  exec "$bin" service {verb}
+}}
+main </dev/null
+"#
+    )
+}
+
+/// The facts a script reported, by name.
+pub fn facts(output: &str) -> std::collections::BTreeMap<String, String> {
+    output.lines().filter_map(|line| line.trim().strip_prefix(FACT)).filter_map(|fact| fact.split_once('=')).map(|(key, value)| (key.to_string(), value.trim().to_string())).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_destination_that_could_be_an_option_or_a_command_is_refused() {
+        for target in ["", "-oProxyCommand=sh", "box; rm -rf ~", "a b", "box\n", "$(id)", "@box", "user@", "`id`", "box|sh"] {
+            assert!(valid_target(target).is_err(), "{target}");
+        }
+        for target in ["box", "me@box.example.com", "me@[fe80::1%en0]", "host-1_a", "me@10.0.0.2"] {
+            assert!(valid_target(target).is_ok(), "{target}");
+        }
+    }
+
+    #[test]
+    fn a_run_asks_about_unknown_keys_forbids_tunnels_and_never_weakens_what_the_config_says() {
+        let home = Path::new("/home/me");
+        let args = arguments(home, Some(Path::new("/home/me/.ssh")), "me@box", true);
+        let options: Vec<&str> = args.iter().map(String::as_str).collect();
+        for needed in ["StrictHostKeyChecking=ask", "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no", "BatchMode=no"] {
+            assert!(options.contains(&needed), "{needed}");
+        }
+        assert_eq!(&options[options.len() - 3..], ["--", "me@box", "sh"]);
+        assert!(!options.contains(&"-F"));
+        let joined = options.join(" ");
+        for forbidden in ["StrictHostKeyChecking=no", "StrictHostKeyChecking=accept-new", "UserKnownHostsFile=/dev/null", " -L", " -R", " -D", " -A", " -N"] {
+            assert!(!joined.contains(forbidden), "{forbidden}");
+        }
+        assert!(arguments(home, None, "box", false).contains(&"BatchMode=yes".to_string()));
+    }
+
+    #[test]
+    fn a_redirected_home_keeps_ssh_inside_it() {
+        let home = tempfile::tempdir().unwrap();
+        let account = Path::new("/Users/someone/.ssh");
+        let args = arguments(home.path(), Some(account), "box", true);
+        assert_eq!(&args[..2], ["-F".to_string(), "none".to_string()]);
+        assert!(args.contains(&format!("UserKnownHostsFile={}", home.path().join(".ssh/known_hosts").display())));
+        std::fs::create_dir_all(home.path().join(".ssh")).unwrap();
+        std::fs::write(home.path().join(".ssh/config"), "").unwrap();
+        assert_eq!(arguments(home.path(), Some(account), "box", true)[1], home.path().join(".ssh/config").to_string_lossy());
+    }
+
+    #[test]
+    fn the_config_lists_named_hosts_through_includes_and_skips_patterns() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join(".ssh");
+        std::fs::create_dir_all(dir.join("conf.d")).unwrap();
+        std::fs::write(
+            dir.join("config"),
+            "# mine\nInclude conf.d/*.conf\nHost studio  work-*  \"quoted\"\n  HostName studio.example.com\n  User me\n  Port 2222\n  HostName ignored.example.com\nHost *\n  User everyone\nMatch host x\n  User nobody\nHost=eq\n  HostName=eq.example.com\nHost -bad\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("conf.d/a.conf"), "Host included\n  HostName 10.0.0.9\nInclude ~/.ssh/conf.d/deep\n").unwrap();
+        std::fs::write(dir.join("conf.d/deep"), "Host deep\n").unwrap();
+        std::fs::write(dir.join("conf.d/skipped.txt"), "Host skipped\n").unwrap();
+        let found = discover(home.path());
+        let host = |alias: &str, hostname: &str, user: &str, port: &str| SshHost { alias: alias.into(), hostname: hostname.into(), user: user.into(), port: port.into() };
+        assert_eq!(
+            found,
+            [
+                host("deep", "", "", ""),
+                host("eq", "eq.example.com", "", ""),
+                host("included", "10.0.0.9", "", ""),
+                host("quoted", "studio.example.com", "me", "2222"),
+                host("studio", "studio.example.com", "me", "2222")
+            ]
+        );
+        assert!(discover(Path::new("/nonexistent")).is_empty());
+    }
+
+    #[test]
+    fn facts_are_read_from_marked_lines_only_and_failures_say_what_to_do() {
+        let output = "Welcome to box\nos=fake\nagent-env:os=Linux\nagent-env:agent=agent 0.1.149\nagent-env:service=Running, pid 4.\nagent-env:tailscale=\n";
+        let found = facts(output);
+        assert_eq!((found["os"].as_str(), found["agent"].as_str(), found["service"].as_str(), found["tailscale"].as_str()), ("Linux", "agent 0.1.149", "Running, pid 4.", ""));
+        assert!(failure("box", "Host key verification failed.").contains("was not confirmed"));
+        assert!(failure("box", "me@box: Permission denied (publickey).").contains("refused the sign-in"));
+        assert!(failure("box", "ssh: connect to host box port 22: Connection refused").contains("was not reached"));
+        for script in [check_script(), install_script(), service_script("restart")] {
+            assert!(script.ends_with("main </dev/null\n") && script.contains("find_agent"));
+        }
+        assert!(!check_script().contains("install") && install_script().contains(INSTALLER));
+    }
+}

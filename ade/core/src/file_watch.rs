@@ -31,7 +31,8 @@ impl FileWatch {
                     if event.paths.contains(&canary) {
                         proven.store(true, Ordering::Relaxed);
                     }
-                    if !event.need_rescan()
+                    if !event.paths.is_empty()
+                        && !event.need_rescan()
                         && event
                             .paths
                             .iter()
@@ -122,5 +123,26 @@ mod tests {
                 Err(mpsc::RecvTimeoutError::Timeout) => panic!("the file watcher outlived its root"),
             }
         }
+    }
+
+    #[test]
+    fn removal_after_the_native_watcher_is_established_reports_the_missing_tree() {
+        let root = std::env::temp_dir().join(format!("ade-508-native-watch-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let (notify, updates) = mpsc::channel();
+        let exists = root.clone();
+        let _watch = FileWatch::start(&root, move || {
+            let _ = notify.send(exists.is_dir());
+        });
+        // Let the canary complete first. Dropping a newly watched folder
+        // during the probe exercises only the initial timeout.
+        let established = Instant::now() + Duration::from_millis(2300);
+        while let Ok(exists) = updates.recv_timeout(established.saturating_duration_since(Instant::now())) {
+            assert!(exists);
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while updates.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap() {}
+        assert_eq!(updates.recv_timeout(Duration::from_secs(1)), Err(mpsc::RecvTimeoutError::Disconnected));
     }
 }

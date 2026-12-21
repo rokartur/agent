@@ -1,7 +1,6 @@
 //! What the OS hands the app: links, later launches' arguments and notification clicks become `Opened` items the page
 //! takes; notifications, sounds and the unread badge go the other way.
 
-use std::path::Path;
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -21,8 +20,6 @@ pub fn skip_window_restoration() {
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Opened {
-    /// An `agent://new?prompt=` link: a new session's draft, never sent on its own.
-    Draft { prompt: String },
     /// A directory a launch named, as an absolute path.
     Project { dir: String },
     /// A click on the notification of this session; the page finds where it shows at click time.
@@ -35,20 +32,6 @@ impl Inbox {
     pub fn new(opened: Vec<Opened>) -> Inbox {
         Inbox(Mutex::new(opened))
     }
-}
-
-/// The items a launch's arguments ask for: links and directories, relative ones against the launch's `cwd`. Flags
-/// such as `--remote-debugging-port=` are the launch's own.
-pub fn from_args(args: &[String], cwd: &Path) -> Vec<Opened> {
-    let mut opened = Vec::new();
-    for arg in args {
-        if arg.starts_with("agent://") {
-            opened.extend(ade_core::link::draft(arg).map(|prompt| Opened::Draft { prompt }));
-        } else if !arg.starts_with('-') {
-            opened.push(Opened::Project { dir: cwd.join(arg).to_string_lossy().into_owned() });
-        }
-    }
-    opened
 }
 
 /// Queues `opened` for the page and brings the window to the front: a later launch or a link asks for the app.
@@ -150,12 +133,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_launch_asks_for_its_links_and_directories() {
-        let cwd = Path::new("/home/me");
-        let args = ["--remote-debugging-port=9333", "agent://new?prompt=fix+it", "agent://settings", "project", "/abs"].map(String::from);
-        assert_eq!(
-            from_args(&args, cwd),
-            vec![Opened::Draft { prompt: "fix it".into() }, Opened::Project { dir: cwd.join("project").to_string_lossy().into_owned() }, Opened::Project { dir: "/abs".into() },]
-        );
+    fn a_launch_queues_only_folders_in_the_project_inbox() {
+        // A relative folder starts at the launch's directory and an absolute one stays as given, in each system's own form.
+        let (cwd, absolute, joined) = if cfg!(windows) { (r"C:\home\me", r"D:\abs", r"C:\home\me\project") } else { ("/home/me", "/abs", "/home/me/project") };
+        let args = ["--remote-debugging-port=9333", "agent://new?prompt=fix+it", "agent://settings", "project", absolute].map(String::from);
+        let folders = crate::desktop::projects(&args, std::path::Path::new(cwd));
+        assert_eq!(folders, vec![Opened::Project { dir: joined.into() }, Opened::Project { dir: absolute.into() }]);
     }
 }

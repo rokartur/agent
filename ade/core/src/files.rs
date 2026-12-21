@@ -135,10 +135,22 @@ pub struct Listing {
 /// The listing, the status of each changed file, and what git ignores. Outside a repository every file under `cwd`.
 pub fn read(cwd: &Path) -> Result<Listing, String> {
     let paths = list(cwd)?;
-    let Ok(status) = workspace::git(cwd, &["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]) else {
+    let Ok(status) = workspace::git(cwd, &["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--", "."]) else {
         return Ok(Listing { paths, changes: HashMap::new(), ignored: vec!["node_modules/".into()] });
     };
-    let changes = status.split('\0').filter(|entry| entry.len() > 3).map(|entry| (entry[3..].to_string(), Change::from_xy(entry.as_bytes()[0], entry.as_bytes()[1]))).collect();
+    // Porcelain always names paths relative to the repository root, even
+    // with an explicit pathspec. The tree and editor use the session root.
+    let prefix = if cwd.join(".git").exists() { String::new() } else { workspace::git(cwd, &["rev-parse", "--show-prefix"])? };
+    let changes = status
+        .split('\0')
+        .filter_map(|entry| {
+            let name = entry.get(3..)?.strip_prefix(&prefix)?;
+            if name.is_empty() || name == CANARY {
+                return None;
+            }
+            Some((name.to_owned(), Change::from_xy(entry.as_bytes()[0], entry.as_bytes()[1])))
+        })
+        .collect();
     let ignored = workspace::git(cwd, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])?;
     Ok(Listing { paths, changes, ignored: ignored.split('\0').filter(|path| !path.is_empty()).map(String::from).collect() })
 }
@@ -158,6 +170,50 @@ pub fn list(cwd: &Path) -> Result<Vec<String>, String> {
 
 /// Past this many files a folder outside a repository is listed in part.
 const WALK_LIMIT: usize = 10_000;
+
+/// Empty directories have no file to represent them in `ls-files`. Ask Git
+/// which directory roots it did not enumerate, then visit only those roots.
+/// The watcher and file picker still use only regular file paths.
+pub fn extra_folders(cwd: &Path, listing: &Listing) -> Vec<String> {
+    let Ok(root) = cwd.canonicalize() else { return Vec::new() };
+    let mut pending = match workspace::git(&root, &["ls-files", "-z", "--others", "--directory", "--exclude-standard"]) {
+        Ok(paths) => paths.split('\0').filter(|path| path.ends_with('/')).map(|path| if path == "./" { String::new() } else { path.to_string() }).collect(),
+        Err(_) if workspace::repo_of(&root).is_err() => vec![String::new()],
+        Err(_) => return Vec::new(),
+    };
+    if pending.is_empty() {
+        return Vec::new();
+    }
+    let known: std::collections::HashSet<_> = listing.paths.iter().flat_map(|path| path.match_indices('/').map(move |(at, _)| &path[..=at])).collect();
+    let ignored: std::collections::HashSet<_> = listing.ignored.iter().map(String::as_str).collect();
+    let mut result = Vec::new();
+    for _ in 0..WALK_LIMIT {
+        let Some(folder) = pending.pop() else { break };
+        if ignored.contains(folder.as_str()) || folder.split('/').any(|part| matches!(part, ".git" | "node_modules" | "." | "..")) {
+            continue;
+        }
+        let path = root.join(folder.trim_end_matches('/'));
+        if !path.symlink_metadata().is_ok_and(|m| m.is_dir()) || !path.canonicalize().is_ok_and(|path| path.starts_with(&root)) {
+            continue;
+        }
+        if !folder.is_empty() && !known.contains(folder.as_str()) {
+            result.push(folder.clone());
+        }
+        let Ok(entries) = std::fs::read_dir(path) else { continue };
+        for entry in entries.flatten() {
+            if pending.len() >= WALK_LIMIT {
+                break;
+            }
+            if entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && let Ok(name) = entry.file_name().into_string()
+            {
+                pending.push(format!("{folder}{name}/"));
+            }
+        }
+    }
+    result.sort_unstable();
+    result
+}
 
 /// The files under `root`, relative to it, without `.git` and `node_modules` and without following symlinks.
 fn walk(root: &Path) -> Result<Vec<String>, String> {
@@ -194,7 +250,43 @@ fn walk(root: &Path) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Found, grep};
+    use super::{Found, extra_folders, grep, read};
+
+    #[test]
+    fn a_nested_session_sees_only_its_own_changes_under_the_names_returned_by_the_tree() {
+        let repo = crate::workspace::test_support::repo("nested-listing");
+        std::fs::write(repo.join("private-sibling"), "other").unwrap();
+        let folder = repo.join("project");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("entry.txt"), "new").unwrap();
+        let listing = read(&folder).unwrap();
+        assert_eq!(listing.paths, ["entry.txt"]);
+        assert_eq!(listing.changes.keys().collect::<Vec<_>>(), ["entry.txt"]);
+        std::fs::remove_dir_all(repo.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn empty_folders_are_visible_without_exposing_ignored_or_linked_content() {
+        let sibling = crate::workspace::test_support::repo("empty-folders");
+        let home = sibling.parent().unwrap();
+        let root = home.join("project");
+        std::fs::create_dir_all(root.join("docs/empty")).unwrap();
+        std::fs::create_dir_all(root.join("cache/unlisted")).unwrap();
+        std::fs::create_dir_all(root.join("src/empty")).unwrap();
+        std::fs::write(root.join("src/main.rs"), "").unwrap();
+        std::fs::write(root.join(".gitignore"), "cache/\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(home, root.join("loop")).unwrap();
+        let before = extra_folders(&root, &read(&root).unwrap());
+        assert_eq!(before, ["cache/", "cache/unlisted/", "docs/", "docs/empty/", "src/empty/"]);
+        crate::workspace::git(&root, &["init", "--quiet"]).unwrap();
+        let listing = read(&root).unwrap();
+        assert_eq!(extra_folders(&root, &listing), ["docs/", "docs/empty/", "src/empty/"]);
+        assert!(!listing.paths.iter().any(|name| name.ends_with('/')));
+        crate::workspace::git(&root, &["add", "src/main.rs"]).unwrap();
+        assert_eq!(extra_folders(&root, &read(&root).unwrap()), ["docs/", "docs/empty/", "src/empty/"]);
+        std::fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn a_search_lists_each_line_with_its_file_and_number() {

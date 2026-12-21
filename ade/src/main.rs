@@ -1002,7 +1002,7 @@ impl Ade {
         let prompt = diagnostics::triage_prompt(&diagnostics::log_path(&self.store.borrow().root));
         self.new_scratch(command, window, cx);
         self.session.update(cx, |session, cx| {
-            session.meta.title = "Triage ADE".into();
+            session.meta.title = "Triage Agent".into();
             session.send(prompt, Vec::new(), cx);
         });
     }
@@ -2312,9 +2312,9 @@ fn window_title(title: &str, status: Status) -> String {
         Status::Waiting => "waiting",
         Status::NeedsYou => "needs you",
         Status::Failed => "failed",
-        Status::Done | Status::Idle | Status::Asleep => return format!("{title} - ADE"),
+        Status::Done | Status::Idle | Status::Asleep => return format!("{title} - Agent"),
     };
-    format!("{title} ({word}) - ADE")
+    format!("{title} ({word}) - Agent")
 }
 
 /// What a screen reader says when the shown session's status turns from `before` to `after`.
@@ -2396,9 +2396,12 @@ fn session_of(thread: &Entity<ThreadView>, cx: &App) -> Entity<Session> {
 
 /// A new worktree for a fork of the session in `cwd`, from its HEAD; None outside git.
 fn fork_worktree(meta: &mut SessionMeta, cwd: &str, root: &Path) -> Option<workspace::Creation> {
-    let plan = workspace::fork_creation(Path::new(cwd), root, &meta.id)?;
-    meta.cwd = plan.path.to_string_lossy().into_owned();
-    Some(plan)
+    // shortcut: two git calls on the UI thread, about 10 ms; move them off it if a fork ever stalls a frame.
+    let repo = workspace::repo_of(Path::new(cwd)).ok()?;
+    let head = workspace::git(Path::new(cwd), &["rev-parse", "HEAD"]).ok()?;
+    let path = workspace::worktree_path(root, &repo, &meta.id);
+    meta.cwd = path.to_string_lossy().into_owned();
+    Some(workspace::Creation { repo, path, name: meta.id.clone(), start_from: head.trim().to_string() })
 }
 
 /// The surface and diff pane of the chat's `session`, and what the window listens to on them.
@@ -2512,6 +2515,8 @@ fn divider() -> ResizeHandleRenderer {
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    ade_core::terminal::prepare_pty();
     let mut bench = None;
     let mut dir = None;
     let mut link_arg = None;
@@ -4942,7 +4947,7 @@ exit 1
         assert_eq!(none, None);
         cx.update_window(window, |_, _, cx| ade.read(cx).session.clone().update(cx, |session, cx| session.push(vec![Event::TurnStart], cx))).unwrap();
         let (working, announced) = shown(cx);
-        assert_eq!(working, idle.replace(" - ADE", " (working) - ADE"));
+        assert_eq!(working, idle.replace(" - Agent", " (working) - Agent"));
         assert_eq!(announced, Some(("Agent working", 0)));
         cx.update_window(window, |_, _, cx| ade.read(cx).session.clone().update(cx, |session, cx| session.push(vec![Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }], cx))).unwrap();
         let (done, announced) = shown(cx);
@@ -5099,7 +5104,7 @@ exit 1
         })
         .unwrap();
         assert_eq!(main(cx), before, "the lane moved the chat's session, diff, files or window title");
-        assert_eq!(before.3, "First - ADE");
+        assert_eq!(before.3, "First - Agent");
     }
 
     #[gpui_kit::test]

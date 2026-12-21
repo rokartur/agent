@@ -258,7 +258,14 @@ impl Session {
     /// The events of the first `turns` turns and what came before them: a fork's copy. A turn the copy cuts open is
     /// closed, so the fork does not show it as aborted.
     pub fn fork_events(&self, turns: usize) -> Vec<Event> {
-        ade_core::turn::fork_events(&self.records, turns)
+        let end = self.records.iter().enumerate().filter(|(_, record)| matches!(record.event, Event::User { .. })).nth(turns).map_or(self.records.len(), |(at, _)| at);
+        // Without `Started`, which names the agent session the copy must not resume, and without the source's title.
+        let copied = |record: &&Record| !matches!(record.event, Event::Started { .. } | Event::Replay | Event::Title { .. });
+        let mut events: Vec<Event> = self.records[..end].iter().filter(copied).map(|record| record.event.clone()).collect();
+        if Turn::of(&self.records[..end]).open {
+            events.push(Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None });
+        }
+        events
     }
 
     /// "Rewind to here" on the `nth` prompt shown: that prompt and all after it are retired (mechanic 5), the agent
@@ -944,7 +951,8 @@ impl Session {
                 self.usage = Some((*used, *size));
                 self.cost = cost.or(self.cost);
             }
-            Event::Started { agent_session, version, .. } => {
+            Event::Started { agent_session, version, private, .. } => {
+                self.meta.private |= *private;
                 self.meta.agent_session = agent_session.clone();
                 self.agent_version = version.clone();
             }
@@ -1270,15 +1278,15 @@ async fn agent(this: WeakEntity<Session>, cx: &mut AsyncApp) -> Result<Rc<Agent>
         return Err(reason);
     }
     let mut started = if replay {
-        agents::load(&command, &launch, &meta.cwd, &meta.agent_session, events.clone()).await
+        agents::load(&command, &launch, meta.remote_cwd().unwrap_or(&meta.cwd), &meta.agent_session, events.clone()).await
     } else {
-        agents::start(&command, &launch, &meta.cwd, &meta.agent_session, events.clone()).await
+        agents::start(&command, &launch, meta.remote_cwd().unwrap_or(&meta.cwd), &meta.agent_session, events.clone()).await
     };
     if let Err(error) = &started
         && !meta.agent_session.is_empty()
     {
         let _ = events.send(Event::Notice { text: format!("Could not resume the agent's session ({error}); started a new one without its history.") }).await;
-        started = agents::start(&command, &launch, &meta.cwd, "", events).await;
+        started = agents::start(&command, &launch, meta.remote_cwd().unwrap_or(&meta.cwd), "", events).await;
     }
     let started = started.map(Rc::new);
     let moved = this
@@ -1473,7 +1481,7 @@ mod tests {
         let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
         let modes = ["ask", "auto", "full-access"].map(|value| event::Choice { value: value.into(), name: value.into(), description: String::new() }).to_vec();
         let config = |current: &str| Event::Config {
-            options: vec![ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: current.into(), choices: modes.clone(), via_mode: true }],
+            options: vec![ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: current.into(), choices: modes.clone(), via_mode: true, mode_revision: None }],
         };
         let parent = cx.new(|cx| Session::open(store.clone(), Session::new_meta("/p", vec!["/nonexistent/agent".into()]), cx).unwrap());
         parent.update(cx, |parent, cx| parent.push(vec![config("ask")], cx));
@@ -1506,7 +1514,9 @@ mod tests {
         let (store, _) = dumping_store("policy");
         store.borrow_mut().policy.max_mode = "ask".into();
         let modes = ["ask", "auto", "full-access"].map(|value| event::Choice { value: value.into(), name: value.into(), description: String::new() }).to_vec();
-        let config = Event::Config { options: vec![ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: "ask".into(), choices: modes, via_mode: true }] };
+        let config = Event::Config {
+            options: vec![ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: "ask".into(), choices: modes, via_mode: true, mode_revision: None }],
+        };
         let free = cx.new(|cx| Session::open(store.clone(), Session::new_meta("/p", vec!["/nonexistent/agent".into()]), cx).unwrap());
         free.update(cx, |session, cx| session.push(vec![config], cx));
         let offered = free.read_with(cx, |session, _| session.offered()[0].choices.iter().map(|choice| choice.value.clone()).collect::<Vec<_>>());

@@ -752,9 +752,9 @@ mod tests {
         let efforts = vec![choice("low", "low"), choice("medium", "medium")];
         let modes = vec![choice("ask", "ask"), choice("full access", "full-access")];
         vec![
-            ConfigOption { id: "model".into(), name: "Model".into(), category: "model".into(), current: "claude-opus-5-5".into(), choices: models, via_mode: false },
-            ConfigOption { id: "effort".into(), name: "Effort".into(), category: "thought_level".into(), current: "medium".into(), choices: efforts, via_mode: false },
-            ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: "full-access".into(), choices: modes, via_mode: false },
+            ConfigOption { id: "model".into(), name: "Model".into(), category: "model".into(), current: "claude-opus-5-5".into(), choices: models, via_mode: false, mode_revision: None },
+            ConfigOption { id: "effort".into(), name: "Effort".into(), category: "thought_level".into(), current: "medium".into(), choices: efforts, via_mode: false, mode_revision: None },
+            ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: "full-access".into(), choices: modes, via_mode: false, mode_revision: None },
         ]
     }
 

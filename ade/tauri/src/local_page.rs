@@ -1,161 +1,231 @@
-//! A local preview reads resources relative to an open directory handle. Each browser tab has its own grants.
-use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+//! Local pages: a folder's files in a browser tab and an MCP App's document in its frame. Both come from `server`
+//! on 127.0.0.1, an origin without IPC, so neither reaches the app or the user's permissions, and each sits under a
+//! random id that only the window which asked for it learns. The app's own scheme would hand a page the app's IPC.
+
+mod app_document;
+mod server;
+
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use cap_std::{ambient_authority, fs::Dir};
-use percent_encoding::percent_decode_str;
-use tauri::{
-    Url,
-    http::{Method, Request, Response},
-};
-use uuid::Uuid;
+use serde::Serialize;
+use tauri::{State, Url, Webview};
 
-const HOST: &str = "adefile.localhost";
+pub use app_document::McpAppCsp;
+use server::{Content, Route, Server};
 
-struct Folder {
-    window: String,
-    key: String,
-    path: PathBuf,
-    dir: Dir,
-}
+/// T3 Code's limit on an app's document.
+const MAX_DOCUMENT_BYTES: usize = 5 * 1024 * 1024;
 
+/// The preview server, started when a window first asks for a local page.
 #[derive(Default)]
-pub struct LocalPages(Mutex<HashMap<String, Arc<Folder>>>);
-
-pub fn is_local(url: &Url) -> bool {
-    url.scheme() == "http" && url.host_str() == Some(HOST) && url.port().is_none()
-}
-
-fn file_address(address: &str) -> Result<Option<Url>, String> {
-    if Path::new(address).is_absolute() {
-        return Url::from_file_path(address).map(Some).map_err(|_| "Invalid local path".into());
-    }
-    // Recent addresses saved by the gpui ADE use adefile://localhost.
-    let file = address.strip_prefix("adefile://localhost/").map(|path| format!("file:///{path}"));
-    let address = file.as_deref().unwrap_or(address);
-    if !address.starts_with("file:") {
-        return Ok(None);
-    }
-    let url = Url::parse(address).map_err(|e| e.to_string())?;
-    if url.host_str().is_some() {
-        return Err("Choose a local file".into());
-    }
-    Ok(Some(url))
-}
+pub struct LocalPages(Mutex<Option<Arc<Server>>>);
 
 impl LocalPages {
-    pub fn open(&self, window: &str, tab: &str, address: &str) -> Result<Option<Url>, String> {
-        let Some(file) = file_address(address)? else { return Ok(None) };
-        let path = file.to_file_path().map_err(|_| "Invalid local file address")?;
-        let root = path.parent().ok_or("Choose a file")?;
-        let name = path.file_name().and_then(|name| name.to_str()).ok_or("Invalid file name")?;
-        let dir = Dir::open_ambient_dir(root, ambient_authority()).map_err(|e| e.to_string())?;
-        if !dir.is_file(name) {
-            return Err("The selected file is unavailable".into());
+    fn server(&self) -> Result<Arc<Server>, String> {
+        let mut running = self.0.lock().unwrap();
+        if let Some(server) = running.as_ref() {
+            return Ok(server.clone());
         }
-        let mut folders = self.0.lock().unwrap();
-        let folder = folders.entry(tab.to_owned());
-        let folder = match folder {
-            std::collections::hash_map::Entry::Occupied(entry) if entry.get().path == root => entry.into_mut(),
-            entry => entry.insert_entry(Arc::new(Folder { window: window.into(), key: Uuid::new_v4().to_string(), path: root.to_owned(), dir })).into_mut(),
-        };
-        let mut url = Url::parse("http://adefile.localhost").unwrap();
-        url.path_segments_mut().unwrap().push(&folder.key).push(name);
-        url.set_query(file.query());
-        url.set_fragment(file.fragment());
-        Ok(Some(url))
+        let server = Arc::new(Server::start()?);
+        *running = Some(server.clone());
+        Ok(server)
     }
 
-    fn resource(&self, tab: &str, path: &str) -> Option<(Arc<Folder>, PathBuf)> {
-        let (key, tail) = path.strip_prefix('/')?.split_once('/')?;
-        let folder = self.0.lock().unwrap().get(tab)?.clone();
-        if folder.key != key {
+    fn running(&self) -> Option<Arc<Server>> {
+        self.0.lock().unwrap().clone()
+    }
+
+    /// The address at which `tab` of `window` shows the file at `path`, an absolute path or one under `~`; a folder
+    /// shows its index.html. The file's folder is served to that tab, so its relative links work; a folder the tab
+    /// opened before keeps its address, so the tab's history still loads.
+    pub fn open_file(&self, window: &str, tab: &str, path: &str) -> Result<Url, String> {
+        let (folder, name) = local_file(path)?;
+        let server = self.server()?;
+        let same = |route: &Route| route.window == window && route.tab.as_deref() == Some(tab) && matches!(&route.content, Content::Folder { root } if *root == folder);
+        let id = match server.find(same) {
+            Some(id) => id,
+            None => server.add(Route { content: Content::Folder { root: folder }, window: window.into(), tab: Some(tab.into()) })?,
+        };
+        let mut url = Url::parse(&format!("http://127.0.0.1:{}/{id}/", server.port())).map_err(|error| error.to_string())?;
+        url.path_segments_mut().map_err(|()| "The preview server's address is not a folder.".to_string())?.pop_if_empty().push(&name);
+        Ok(url)
+    }
+
+    /// The `file://` address of the file a local page shows, for the address bar; None for any other page.
+    pub fn display(&self, url: &Url) -> Option<String> {
+        let server = self.running()?;
+        if url.scheme() != "http" || url.host_str() != Some("127.0.0.1") || url.port() != Some(server.port()) {
             return None;
         }
-        let mut relative = PathBuf::new();
-        for part in tail.split('/') {
-            let name = percent_decode_str(part).decode_utf8().ok()?;
-            if !matches!(Path::new(name.as_ref()).components().next(), Some(Component::Normal(_))) || name.contains(['/', '\\']) {
-                return None;
-            }
-            relative.push(name.as_ref());
+        let mut segments = url.path_segments()?;
+        let mut path = server.folder(segments.next()?)?;
+        for segment in segments.filter(|segment| !segment.is_empty()) {
+            path.push(server::decode_segment(segment)?);
         }
-        Some((folder, relative))
+        let mut shown = Url::from_file_path(&path).ok()?;
+        shown.set_query(url.query());
+        shown.set_fragment(url.fragment());
+        Some(shown.to_string())
     }
 
-    pub fn address(&self, tab: &str, url: &Url) -> Option<String> {
-        let (folder, relative) = self.resource(tab, url.path())?;
-        let mut file = Url::from_file_path(folder.path.join(relative)).ok()?;
-        file.set_query(url.query());
-        file.set_fragment(url.fragment());
-        Some(file.into())
+    /// Stops serving the folders `tab` of `window` opened.
+    pub fn release_tab(&self, window: &str, tab: &str) {
+        if let Some(server) = self.running() {
+            server.remove_if(|_, route| route.window == window && route.tab.as_deref() == Some(tab));
+        }
     }
 
-    pub fn close(&self, tab: &str) {
-        self.0.lock().unwrap().remove(tab);
-    }
-
+    /// Stops serving everything `window` asked for.
     pub fn close_window(&self, window: &str) {
-        self.0.lock().unwrap().retain(|_, f| f.window != window);
+        if let Some(server) = self.running() {
+            server.remove_if(|_, route| route.window == window);
+        }
     }
+}
 
-    pub fn serve(&self, tab: &str, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
-        let response = Response::builder()
-            .header("Cache-Control", "no-store")
-            .header("X-Content-Type-Options", "nosniff")
-            .header("Referrer-Policy", "no-referrer")
-            .header("Cross-Origin-Resource-Policy", "same-origin")
-            .header("X-Frame-Options", "SAMEORIGIN");
-        if request.headers().contains_key("Service-Worker") {
-            return response.status(403).body(Vec::new()).unwrap();
+/// The folder to serve and the file's name in it.
+fn local_file(path: &str) -> Result<(PathBuf, String), String> {
+    let expanded = match path.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+            let home = std::env::home_dir().ok_or("Agent cannot find your home folder. Open the file by its full path.")?;
+            home.join(rest.trim_start_matches('/'))
         }
-        if request.method() != Method::GET && request.method() != Method::HEAD {
-            return response.status(405).header("Allow", "GET, HEAD").body(Vec::new()).unwrap();
-        }
-        if let Some((folder, relative)) = self.resource(tab, request.uri().path())
-            && folder.dir.is_file(&relative)
-            && let Ok(bytes) = folder.dir.read(&relative)
-        {
-            return response
-                .header("Content-Type", mime_guess::from_path(relative).first_or_octet_stream().as_ref())
-                .header("Content-Length", bytes.len())
-                .body(if request.method() == Method::HEAD { Vec::new() } else { bytes })
-                .unwrap();
-        }
-        response.status(404).body(Vec::new()).unwrap()
+        _ => PathBuf::from(path),
+    };
+    if !expanded.is_absolute() {
+        return Err("Open a file by its full path, such as /Users/me/site/index.html.".into());
     }
+    let found = expanded.canonicalize().map_err(|_| format!("{} does not exist.", expanded.display()))?;
+    let file = if found.is_dir() { found.join("index.html") } else { found };
+    let file = file.canonicalize().ok().filter(|file| file.is_file()).ok_or_else(|| format!("{} has no index.html to show.", expanded.display()))?;
+    let name = file.file_name().and_then(|name| name.to_str()).ok_or("Agent cannot show a file whose name is not text.")?.to_string();
+    if name.starts_with('.') {
+        return Err("Agent does not show hidden files.".into());
+    }
+    let folder = file.parent().ok_or("Agent cannot show this file.")?.to_path_buf();
+    Ok((folder, name))
+}
+
+/// The label of the window whose own page asks: only it has IPC, never a browser tab.
+pub fn own_window(webview: &Webview) -> Result<String, String> {
+    let window = webview.window();
+    if webview.label() != window.label() {
+        return Err("Only the window's own page can ask for this.".into());
+    }
+    Ok(window.label().to_string())
+}
+
+/// Where the frame loads a served MCP App document.
+#[derive(Serialize, specta::Type)]
+pub struct McpAppDocument {
+    pub url: String,
+}
+
+/// Serves an MCP App's document, as ade/web/src/mcp-app.ts built it with its policy and bootstraps, to a frame of the
+/// window that asks. The header repeats the policy with the sandbox and lets only the window's page frame it.
+#[tauri::command]
+pub async fn mcp_app_document(webview: Webview, pages: State<'_, LocalPages>, html: String, csp: Option<McpAppCsp>) -> Result<McpAppDocument, String> {
+    let window = own_window(&webview)?;
+    if html.len() > MAX_DOCUMENT_BYTES {
+        return Err("This app's page is larger than 5 MB, so Agent does not show it.".into());
+    }
+    let page = webview.url().map_err(|error| error.to_string())?;
+    let policy = app_document::policy(csp.as_ref(), &page.origin().ascii_serialization())?;
+    let server = pages.server()?;
+    let body: Arc<[u8]> = Arc::from(html.into_bytes());
+    let id = server.add(Route { content: Content::Document { body, policy }, window, tab: None })?;
+    Ok(McpAppDocument { url: format!("http://127.0.0.1:{}/{id}", server.port()) })
+}
+
+/// Stops serving a document `mcp_app_document` gave the window.
+#[tauri::command]
+pub async fn mcp_app_release(webview: Webview, pages: State<'_, LocalPages>, url: String) -> Result<(), String> {
+    let window = own_window(&webview)?;
+    let Some(server) = pages.running() else { return Ok(()) };
+    let Some(id) = document_id(&url, server.port()) else { return Ok(()) };
+    server.remove_if(|route_id, route| route_id == id && route.window == window && route.tab.is_none());
+    Ok(())
+}
+
+/// The route id in a document's address.
+fn document_id(url: &str, port: u16) -> Option<String> {
+    let url = Url::parse(url).ok()?;
+    if url.host_str() != Some("127.0.0.1") || url.port() != Some(port) {
+        return None;
+    }
+    let mut segments = url.path_segments()?;
+    let id = segments.next().filter(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))?;
+    segments.next().is_none().then(|| id.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn resources_belong_to_the_open_tab_and_folder() {
-        let home = std::env::temp_dir().join(format!("ade-local-page-{}", Uuid::new_v4()));
-        let root = home.join("site");
-        std::fs::create_dir_all(&root).unwrap();
-        let page = root.join("index.html");
-        std::fs::write(&page, "site").unwrap();
-        let outside = home.join("notes.txt");
-        std::fs::write(&outside, "notes").unwrap();
+    /// A folder with a page in it, under the system's temporary folder.
+    fn site(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("ade-t3-6517-browser-local-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(root.join("index.html"), "<p>home</p>").unwrap();
+        std::fs::write(root.join("docs/Read me.html"), "<p>docs</p>").unwrap();
+        std::fs::write(root.join(".hidden.html"), "<p>no</p>").unwrap();
+        root.canonicalize().unwrap()
+    }
 
+    #[test]
+    fn a_file_is_served_from_its_folder_and_shown_by_its_path() {
+        let root = site("open");
         let pages = LocalPages::default();
-        let url = pages.open("main", "preview", page.to_str().unwrap()).unwrap().unwrap();
-        let status = |tab, url: &Url| pages.serve(tab, &Request::get(url.as_str()).body(Vec::new()).unwrap()).status();
-        assert_eq!(status("preview", &url), 200);
-        assert_eq!(status("other", &url), 404);
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(&outside, root.join("notes.txt")).unwrap();
-            assert_eq!(status("preview", &url.join("notes.txt").unwrap()), 404);
+        let page = pages.open_file("main", "tab", &root.join("docs/Read me.html").to_string_lossy()).unwrap();
+        assert_eq!(page.host_str(), Some("127.0.0.1"));
+        assert!(page.path().ends_with("/Read%20me.html"), "{page}");
+        let shown = pages.display(&page).unwrap();
+        assert_eq!(Url::parse(&shown).unwrap().to_file_path().unwrap(), root.join("docs/Read me.html"));
+        // The same folder keeps its address for the tab, so the tab's history still loads.
+        assert_eq!(pages.open_file("main", "tab", &root.join("docs/Read me.html").to_string_lossy()).unwrap(), page);
+        let index = pages.open_file("main", "tab", &root.to_string_lossy()).unwrap();
+        assert!(index.path().ends_with("/index.html"));
+        assert_eq!(Url::parse(&pages.display(&index).unwrap()).unwrap().to_file_path().unwrap(), root.join("index.html"));
+        pages.release_tab("main", "tab");
+        assert_eq!(pages.display(&page), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_relative_missing_or_hidden_file_is_refused() {
+        let root = site("refuse");
+        let pages = LocalPages::default();
+        for path in ["index.html", "./index.html", "~bob/index.html"] {
+            assert!(pages.open_file("main", "tab", path).is_err(), "{path}");
         }
-        let next = pages.open("main", "preview", outside.to_str().unwrap()).unwrap().unwrap();
-        assert_eq!(status("preview", &url), 404);
-        assert_eq!(status("preview", &next), 200);
+        assert!(pages.open_file("main", "tab", &root.join("missing.html").to_string_lossy()).is_err());
+        assert!(pages.open_file("main", "tab", &root.join("docs").to_string_lossy()).is_err(), "a folder without index.html");
+        assert!(pages.open_file("main", "tab", &root.join(".hidden.html").to_string_lossy()).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_window_releases_its_routes_and_no_one_elses() {
+        let root = site("release");
+        let pages = LocalPages::default();
+        let mine = pages.open_file("main", "a", &root.join("index.html").to_string_lossy()).unwrap();
+        let other = pages.open_file("other", "a", &root.join("index.html").to_string_lossy()).unwrap();
+        assert_ne!(mine, other, "each window has its own address");
         pages.close_window("main");
-        assert_eq!(status("preview", &next), 404);
-        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(pages.display(&mine), None);
+        assert!(pages.display(&other).is_some());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_a_document_address_of_this_server_names_a_route() {
+        let id = "0123456789abcdef0123456789abcdef";
+        assert_eq!(document_id(&format!("http://127.0.0.1:4000/{id}"), 4000), Some(id.to_string()));
+        for url in
+            [format!("http://127.0.0.1:4001/{id}"), format!("http://localhost:4000/{id}"), format!("http://127.0.0.1:4000/{id}/x"), "http://127.0.0.1:4000/short".to_string(), "not a url".to_string()]
+        {
+            assert_eq!(document_id(&url, 4000), None, "{url}");
+        }
     }
 }

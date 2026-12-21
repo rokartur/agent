@@ -6,9 +6,9 @@ use serde_json::Value;
 
 /// Written into the record, so the gpui ADE, which reads only its own version 1, skips it.
 const VERSION: u64 = 2;
-/// The right dock's width when the layout has none, as the gpui ADE opens it.
-const RIGHT_WIDTH: u32 = 360;
-const BOTTOM_HEIGHT: u32 = 240;
+/// Only new layouts use the panel defaults. Saved sizes survive migration.
+const RIGHT_WIDTH: u32 = 540;
+const BOTTOM_HEIGHT: u32 = 280;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -61,6 +61,29 @@ pub enum Tab {
     Diff,
     Files,
     Overview,
+    /// The active browser belongs to this window only. Its URL is never part of a layout.
+    Browser {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instance: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+    },
+    /// Device streams are opt-in and window-local. Never restart one from a saved tab.
+    Device {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// A pinned workspace document. Store a path relative to the owning session, never its contents.
+    File {
+        id: String,
+        session: String,
+        path: String,
+        line: Option<u32>,
+        column: Option<u32>,
+        preview: Option<bool>,
+        /// Open the local HTML viewer, which has no access to the page's IPC.
+        document: bool,
+    },
     Terminal {
         terminal: String,
     },
@@ -68,7 +91,6 @@ pub enum Tab {
     Lane {
         session: String,
     },
-    Browser,
 }
 
 impl Default for Layout {
@@ -97,19 +119,34 @@ impl Layout {
         serde_json::json!({ "version": VERSION, "layout": self })
     }
 
+    /// A private session can own a lane, file and shell without having an index entry. Do not
+    /// turn the layout into an indirect history of its local identifiers and paths.
+    pub fn for_storage(self, durable: impl Fn(&str) -> bool) -> Self {
+        self.retaining(&|tab| match tab {
+            Tab::File { session, .. } | Tab::Lane { session } => durable(session),
+            Tab::Terminal { terminal } => terminal.rsplit_once('-').is_none_or(|(id, _)| id == "shell" || durable(id)),
+            _ => true,
+        })
+    }
+
+    fn retaining(mut self, keep: &dyn Fn(&Tab) -> bool) -> Self {
+        self.center = prune(self.center, keep).unwrap_or(Node::Tabs { tabs: Vec::new(), active: 0 });
+        for dock in [&mut self.left, &mut self.right, &mut self.bottom] {
+            *dock = dock.take().map(|dock| Dock { node: prune(dock.node, keep).unwrap_or(Node::Tabs { tabs: Vec::new(), active: 0 }), ..dock });
+        }
+        self
+    }
+
     /// The layout made fit to show: tabs whose session or terminal is gone dropped, groups left empty removed, and
     /// the chat, diff, files and overview put back where a layout saved while one was popped out has no place for it.
     pub fn restored(mut self, session_exists: impl Fn(&str) -> bool, terminal_exists: impl Fn(&str) -> bool) -> Layout {
         let keep = |tab: &Tab| match tab {
-            Tab::Browser => false,
-            Tab::Lane { session } => session_exists(session),
+            Tab::Lane { session } | Tab::File { session, .. } => session_exists(session),
             Tab::Terminal { terminal } => terminal_exists(terminal),
+            Tab::Browser { .. } | Tab::Device { .. } => false,
             _ => true,
         };
-        self.center = prune(self.center, &keep).unwrap_or(Node::Tabs { tabs: Vec::new(), active: 0 });
-        for dock in [&mut self.left, &mut self.right, &mut self.bottom] {
-            *dock = dock.take().map(|dock| Dock { node: prune(dock.node, &keep).unwrap_or(Node::Tabs { tabs: Vec::new(), active: 0 }), ..dock });
-        }
+        self = self.retaining(&keep);
         if !self.contains(&Tab::Chat) {
             first_group(&mut self.center).insert(0, Tab::Chat);
         }
@@ -248,6 +285,52 @@ mod tests {
         let right = json!({"panel_name": "StackPanel", "info": {"stack": {"sizes": [300.0, 200.0], "axis": 1}}, "children": [tabs(1, vec![tab("Diff"), tab("Files")]), tabs(0, vec![terminal])]});
         let center = json!({"panel_name": "StackPanel", "info": {"stack": {"sizes": [700.0, 500.0], "axis": 0}}, "children": [tabs(1, vec![tab("Browser"), tab("Chat"), lane]), right]});
         json!({"version": 1, "center": center, "bottom_dock": {"panel": tabs(0, Vec::new()), "placement": "Bottom", "size": 240.0, "open": false}})
+    }
+
+    #[test]
+    fn only_durable_documents_and_chat_lanes_reach_the_index() {
+        let saved = json!({"version": VERSION, "layout":{
+            "center":{"kind":"tabs","tabs":[{"kind":"chat"}],"active":0},
+            "right":{"node":{"kind":"tabs","tabs":[
+                {"kind":"file","id":"a","session":"temporary","path":"sensitive.pdf","document":false},
+                {"kind":"file","id":"b","session":"kept","path":"source.txt","document":false,"line":34},
+                {"kind":"lane","session":"temporary"},
+                {"kind":"terminal","terminal":"temporary-1234"}
+            ],"active":1},"open":true,"size":540},"left":null,"bottom": null
+        }});
+        let read = Layout::read(&saved).unwrap();
+        let record = read.for_storage(|session| session == "kept").record();
+        assert!(!record.to_string().contains("temporary"));
+        assert!(!record.to_string().contains("sensitive.pdf"));
+        let tabs = &record["layout"]["right"]["node"];
+        assert_eq!(tabs["active"], 0);
+        assert_eq!(tabs["tabs"][0]["path"], "source.txt");
+        assert_eq!(tabs["tabs"][0]["line"], 34);
+        let reopened = Layout::read(&record).unwrap().restored(|_| false, |_| false);
+        assert!(!reopened.record().to_string().contains("source.txt"));
+    }
+
+    #[test]
+    fn a_device_is_not_reconnected_by_opening_a_saved_window() {
+        let saved = serde_json::json!({"version": VERSION, "layout":{
+            "center":{"kind":"tabs","tabs":[{"kind":"chat"}],"active":0},
+            "right":{"node":{"kind":"tabs","tabs":[{"kind":"device"},{"kind":"diff"}],"active":0},"open":true,"size":540},
+            "left": null,"bottom": null
+        }});
+        let read = Layout::read(&saved).expect("a device tab can be saved alongside a diff");
+        let restored = read.restored(|_| true, |_| true);
+        assert!(restored.contains(&Tab::Diff));
+        assert!(!restored.record().to_string().contains("device"));
+    }
+
+    #[test]
+    fn a_private_browser_is_a_live_tab_and_does_not_restore_on_reopen() {
+        let layout = Layout { center: Node::Tabs { tabs: vec![Tab::Chat, Tab::Browser { instance: None, profile: Some("incognito".into()) }], active: 1 }, ..Layout::default() };
+        let saved = layout.record();
+        let layout = Layout::read(&saved).unwrap();
+        assert!(layout.contains(&Tab::Browser { instance: None, profile: Some("incognito".into()) }));
+        let restored = layout.restored(|_| true, |_| true);
+        assert_eq!(restored.center, Node::Tabs { tabs: vec![Tab::Chat], active: 0 });
     }
 
     #[test]

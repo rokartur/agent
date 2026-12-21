@@ -4,6 +4,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod transfer;
+pub use transfer::{MoveDestination, ThreadTransfer};
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -24,6 +27,16 @@ pub enum Event {
         mime: String,
         #[serde(default)]
         data: String,
+    },
+    /// One-shot request from a live CLI. Its private URL must not enter the session log or a replay.
+    OpenPage {
+        url: String,
+    },
+    /// Full replacement for the live plugin footer and account labels of an
+    /// unrestricted local CLI. The window keeps it out of persisted records.
+    PluginStatus {
+        #[serde(default)]
+        plugins: Vec<PluginStatus>,
     },
     /// An HTML document to show inline, such as an MCP App's frame.
     AgentHtml {
@@ -160,12 +173,23 @@ pub enum Event {
     Started {
         #[serde(default)]
         agent_session: String,
+        /// The attached server forbids writing session data to local storage.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        private: bool,
         /// The agent resumed a session it ran before, rather than starting a new one.
         #[serde(default)]
         resumed: bool,
         /// `agentInfo.version` from initialize.
         #[serde(default)]
         version: String,
+    },
+    /// The attached session moved to another checkout on its host. The server owns the location.
+    WorkspaceChanged {
+        cwd: String,
+    },
+    /// An empty receipt clears a previous transfer limit after explicit confirmation on the host.
+    TransferChanged {
+        transfer: ThreadTransfer,
     },
     /// The agent wrote `path` through `fs/write_text_file` or a Codex file change: from line `first` (0-based), `removed` lines became `added`.
     Wrote {
@@ -349,6 +373,39 @@ pub struct PermissionOption {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct PluginStatus {
+    #[serde(default)]
+    pub plugin: String,
+    #[serde(default)]
+    pub parts: Vec<PluginStatusPart>,
+    #[serde(default)]
+    pub labels: Vec<PluginAccountLabel>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct PluginStatusPart {
+    #[serde(default)]
+    pub text: String,
+    /// Empty for a muted part, otherwise ok, warn or error.
+    #[serde(default)]
+    pub tone: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct PluginAccountLabel {
+    #[serde(default)]
+    pub provider: String,
+    /// The name chosen by the local user. Provider IDs stay inside the CLI.
+    #[serde(default)]
+    pub account: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Command {
     #[serde(default)]
     pub name: String,
@@ -357,6 +414,9 @@ pub struct Command {
     /// ACP's `input.hint`: what to type after the command; empty for a command that takes no input.
     #[serde(default)]
     pub hint: String,
+    /// None for older servers and third-party ACP agents that omit the queue policy.
+    #[serde(default)]
+    pub wait_for_turn: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -376,6 +436,9 @@ pub struct ConfigOption {
     /// Built from the agent's session modes, so it is set with `session/set_mode`.
     #[serde(default)]
     pub via_mode: bool,
+    /// The CLI's short-lived revision for the mode this client saw. Older adapters omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_revision: Option<String>,
 }
 
 /// An embedded HTML resource content block as an `AgentHtml`; MCP Apps send `text/html;profile=mcp-app`.
@@ -437,17 +500,63 @@ pub struct Record {
     pub event: Event,
 }
 
-/// The answer to a question as the log keeps it: each field the question's `schema` marks `writeOnly`, a secret,
-/// holds a placeholder instead of what was typed.
+/// The answer to a question as the log keeps it: each field the question's `schema` marks a secret, with `writeOnly`
+/// or the `password` format, holds a placeholder instead of what was typed, at any depth. A secret typed into another
+/// field is cut out of its text.
 pub fn without_secrets(schema: &Value, mut answer: Value) -> Value {
-    if let Some(content) = answer["content"].as_object_mut() {
-        for (name, value) in content.iter_mut() {
-            if schema["properties"][name.as_str()]["writeOnly"] == true {
-                *value = Value::from(SECRET);
-            }
-        }
+    if let Some(content) = answer.get_mut("content") {
+        hide(schema, schema, content, 0);
+        cut(content);
     }
     answer
+}
+
+/// Puts the placeholder into each part of `value` that `schema`, a part of the `root` schema, marks a secret.
+fn hide(root: &Value, schema: &Value, value: &mut Value, depth: usize) {
+    // Past this depth a schema refers to itself.
+    if depth > 32 || !schema.is_object() {
+        return;
+    }
+    if schema["writeOnly"] == true || schema["format"] == "password" {
+        *value = Value::from(SECRET);
+        return;
+    }
+    if let Some(target) = schema["$ref"].as_str().and_then(|path| path.strip_prefix('#')).and_then(|path| root.pointer(path)) {
+        hide(root, target, value, depth + 1);
+    }
+    for branch in ["allOf", "anyOf", "oneOf"].iter().filter_map(|key| schema[*key].as_array()).flatten() {
+        hide(root, branch, value, depth + 1);
+    }
+    match value {
+        Value::Object(fields) => {
+            for (name, field) in fields {
+                let named = &schema["properties"][name.as_str()];
+                hide(root, if named.is_object() { named } else { &schema["additionalProperties"] }, field, depth + 1);
+            }
+        }
+        Value::Array(items) => {
+            for (index, item) in items.iter_mut().enumerate() {
+                let placed = &schema["prefixItems"][index];
+                hide(root, if placed.is_object() { placed } else { &schema["items"] }, item, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Redacts every string in `value`.
+fn cut(value: &mut Value) {
+    match value {
+        Value::String(text) => {
+            let clean = crate::log::redact(text);
+            if clean != *text {
+                *text = clean;
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(cut),
+        Value::Object(fields) => fields.values_mut().for_each(cut),
+        _ => {}
+    }
 }
 
 pub const SECRET: &str = "[secret]";
@@ -463,7 +572,7 @@ pub fn retire(mut records: Vec<Record>) -> Vec<Record> {
             _ => None,
         })
         .collect();
-    records.retain(|record| !ranges.iter().any(|(from, to)| (*from..*to).contains(&record.seq)));
+    records.retain(|record| !matches!(record.event, Event::PluginStatus { .. } | Event::OpenPage { .. }) && !ranges.iter().any(|(from, to)| (*from..*to).contains(&record.seq)));
     records
 }
 
@@ -584,6 +693,84 @@ pub fn floor_char_boundary(text: &str, mut index: usize) -> usize {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn opening_an_older_log_never_replays_a_plugin_footer_or_a_page_request() {
+        let events = [
+            Event::PluginStatus { plugins: vec![PluginStatus { plugin: "balances".into(), ..PluginStatus::default() }] },
+            Event::OpenPage { url: "https://example.test/temporary".into() },
+            Event::AgentText { text: "saved".into() },
+        ];
+        let visible = retire(events.into_iter().enumerate().map(|(i, event)| Record { seq: i as u64, at: 1, event }).collect());
+        assert_eq!(visible.len(), 1);
+        assert!(matches!(visible[0], Record { seq: 2, event: Event::AgentText { .. }, .. }));
+    }
+
+    #[test]
+    fn a_secret_field_of_an_answer_is_stored_as_a_placeholder() {
+        let schema = json!({"type": "object", "properties": {
+            "pin": {"type": "string", "writeOnly": true},
+            "pass": {"type": "string", "format": "password"},
+            "name": {"type": "string"},
+        }});
+        let answer = json!({"action": "accept", "content": {"pin": "fake-1", "pass": "fake-2", "name": "Ada", "extra": 3}});
+        assert_eq!(without_secrets(&schema, answer), json!({"action": "accept", "content": {"pin": SECRET, "pass": SECRET, "name": "Ada", "extra": 3}}));
+        assert_eq!(without_secrets(&schema, json!({"action": "decline"})), json!({"action": "decline"}));
+        assert_eq!(without_secrets(&json!(null), json!({"content": "text"})), json!({"content": "text"}));
+    }
+
+    #[test]
+    fn a_nested_secret_field_of_an_answer_is_stored_as_a_placeholder() {
+        let schema = json!({
+            "type": "object",
+            "$defs": {"login": {"type": "object", "properties": {"user": {"type": "string"}, "password": {"type": "string", "writeOnly": true}}}},
+            "properties": {
+                "server": {"type": "object", "properties": {
+                    "host": {"type": "string"},
+                    "auth": {"type": "object", "properties": {"token": {"type": "string", "writeOnly": true}}},
+                }},
+                "keys": {"type": "array", "items": {"type": "object", "properties": {"label": {"type": "string"}, "value": {"type": "string", "format": "password"}}}},
+                "pair": {"type": "array", "prefixItems": [{"type": "string"}, {"type": "string", "writeOnly": true}]},
+                "vault": {"type": "object", "writeOnly": true},
+                "login": {"$ref": "#/$defs/login"},
+                "either": {"oneOf": [{"type": "string"}, {"type": "object", "properties": {"code": {"type": "string", "writeOnly": true}}}]},
+                "env": {"type": "object", "additionalProperties": {"type": "string", "writeOnly": true}},
+                "loop": {"$ref": "#/properties/loop"},
+            },
+        });
+        let answer = json!({"action": "accept", "content": {
+            "server": {"host": "example.test", "auth": {"token": "fake-1"}},
+            "keys": [{"label": "a", "value": "fake-2"}, {"label": "b", "value": "fake-3"}],
+            "pair": ["left", "fake-4"],
+            "vault": {"any": ["fake-5"]},
+            "login": {"user": "ada", "password": "fake-6"},
+            "either": {"code": "fake-7"},
+            "env": {"A": "fake-8"},
+            "loop": "kept",
+        }});
+        let stored = without_secrets(&schema, answer);
+        assert_eq!(
+            stored["content"],
+            json!({
+                "server": {"host": "example.test", "auth": {"token": SECRET}},
+                "keys": [{"label": "a", "value": SECRET}, {"label": "b", "value": SECRET}],
+                "pair": ["left", SECRET],
+                "vault": SECRET,
+                "login": {"user": "ada", "password": SECRET},
+                "either": {"code": SECRET},
+                "env": {"A": SECRET},
+                "loop": "kept",
+            })
+        );
+        assert!(!stored.to_string().contains("fake-"));
+    }
+
+    #[test]
+    fn a_secret_typed_into_a_plain_field_of_an_answer_is_cut() {
+        let schema = json!({"type": "object", "properties": {"note": {"type": "string"}, "tags": {"type": "array", "items": {"type": "string"}}}});
+        let answer = json!({"action": "accept", "content": {"note": "use ghp_FAKEfakeFAKEfakeFAKE0123456789abcd on main", "tags": ["a b", "password=fake-1"], "n": 2}});
+        assert_eq!(without_secrets(&schema, answer)["content"], json!({"note": "use [secret] on main", "tags": ["a b", "password=[secret]"], "n": 2}));
+    }
 
     #[test]
     fn a_tool_call_of_one_megabyte_is_stored_in_64_kib_with_a_marker() {

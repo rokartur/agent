@@ -1577,7 +1577,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn a_command_with_input_shows_its_hint_in_the_menu() {
-        let command = crate::event::Command { name: "skill:ponytail".into(), description: "Terse.".into(), hint: "[lite|full]".into() };
+        let command = crate::event::Command { name: "skill:ponytail".into(), description: "Terse.".into(), hint: "[lite|full]".into(), wait_for_turn: None };
         assert_eq!(menu_label("/skill:ponytail", &command), "/skill:ponytail <[lite|full]>  Terse.");
         let bare = crate::event::Command { hint: String::new(), ..command };
         assert_eq!(menu_label("$ponytail", &bare), "$ponytail  Terse.");
@@ -1933,7 +1933,7 @@ esac
 
     #[gpui_kit::test]
     fn a_hidden_skill_is_left_out_of_the_slash_and_dollar_menus(cx: &mut TestAppContext) {
-        let skill = |name: &str| crate::event::Command { name: format!("skill:{name}"), description: String::new(), hint: String::new() };
+        let skill = |name: &str| crate::event::Command { name: format!("skill:{name}"), description: String::new(), hint: String::new(), wait_for_turn: None };
         let commands = vec![skill("review"), skill("ponytail")];
         let (window, composer, _) = open_with(cx, "hidden-skill", 900., vec![Event::Commands { commands }], |settings| settings.hidden_skills = vec!["ponytail".into()]);
         let input = cx.update(|cx| composer.read(cx).input.clone());

@@ -1,0 +1,232 @@
+//! State reconstructed from the adapter. The page can select an offered value but cannot supply the
+//! choice list, raise the policy limit, approve an expired request, or authorize a different request.
+use std::collections::HashSet;
+
+use ade_core::event::{self, ConfigOption, Event, Record};
+use ade_core::turn::{Effect, Turn};
+use serde_json::Value;
+
+#[derive(Default)]
+pub(super) struct SessionState {
+    pub turn: Turn,
+    /// For agent serve only. Its history lives on the server. No second conversation file is written.
+    pub mirror: Option<Vec<Record>>,
+    pub options: Vec<ConfigOption>,
+    pub max_mode: String,
+    answering: HashSet<String>,
+}
+
+impl SessionState {
+    pub fn new(records: Vec<Record>, served: bool, max_mode: String) -> Self {
+        let turn = Turn::of(&records);
+        let mut state = Self { turn, max_mode, ..Default::default() };
+        for record in &records {
+            state.pick(&record.event);
+        }
+        if served {
+            state.mirror = Some(records);
+        }
+        state
+    }
+
+    fn pick(&mut self, event: &Event) {
+        match event {
+            Event::Replay | Event::Handoff { .. } => self.options.clear(),
+            Event::Config { options } => self.options.clone_from(options),
+            Event::Mode { id } => self.options = event::with_mode(&self.options, id),
+            _ => {}
+        }
+    }
+
+    pub fn apply(&mut self, records: &mut [Record], shown: bool) -> Vec<Effect> {
+        for record in records.iter_mut() {
+            match &mut record.event {
+                Event::Replay => {
+                    if let Some(history) = &mut self.mirror {
+                        history.clear();
+                    }
+                    self.answering.clear();
+                }
+                Event::TurnStart | Event::TurnEnd { .. } | Event::Link { up: false } => self.answering.clear(),
+                Event::Answered { request, .. } => {
+                    self.answering.remove(&request.to_string());
+                }
+                Event::Config { options } if !self.max_mode.is_empty() => {
+                    for mode in options.iter_mut().filter(|option| option.category == "mode") {
+                        mode.choices.retain(|choice| event::mode_within(&choice.value, &self.max_mode));
+                    }
+                }
+                _ => {}
+            }
+            self.pick(&record.event);
+            if let Some(history) = &mut self.mirror {
+                history.push(record.clone());
+            }
+        }
+        self.turn.apply(records, shown)
+    }
+
+    /// The agent resolves the request, so a failed submission only removes the in-flight reservation.
+    pub fn start_answer(&mut self, request: &Value, answer: &Value) -> Result<Option<Value>, String> {
+        let open = self
+            .turn
+            .requests()
+            .iter()
+            .find(|event| {
+                matches!(event,
+                    Event::Permission {request:id,..} | Event::Question {request:id,..} if id == request
+                )
+            })
+            .ok_or("This request is no longer open. Check the latest messages.")?;
+        let schema = match open {
+            Event::Permission { options, .. } => {
+                let outcome = &answer["outcome"];
+                if outcome["outcome"] != "cancelled" && !(outcome["outcome"] == "selected" && options.iter().any(|option| outcome["optionId"] == option.id)) {
+                    return Err("The agent did not offer this permission. Choose one of its current options.".into());
+                }
+                None
+            }
+            Event::Question { schema, .. } => {
+                match answer["action"].as_str() {
+                    Some("accept") if answer["content"].is_object() => {}
+                    Some("cancel" | "decline") => {}
+                    _ => return Err("The answer did not match the question. Review the fields and try again.".into()),
+                }
+                Some(schema.clone())
+            }
+            _ => unreachable!(),
+        };
+        if !self.answering.insert(request.to_string()) {
+            return Err("Waiting for the agent to confirm this answer.".into());
+        }
+        Ok(schema)
+    }
+
+    pub fn retry(&mut self, request: &Value) {
+        self.answering.remove(&request.to_string());
+    }
+
+    pub fn select_shown(&self, shown: &ConfigOption, value: &str, confirmed: bool) -> Result<ConfigOption, String> {
+        let option = self.select(&shown.id, value, confirmed)?;
+        if option.category == "mode" && (shown.current != option.current || shown.mode_revision != option.mode_revision || shown.category != option.category) {
+            return Err("The permission mode changed. Review it again before allowing full access.".into());
+        }
+        Ok(option)
+    }
+
+    fn select(&self, id: &str, value: &str, confirmed: bool) -> Result<ConfigOption, String> {
+        let option = self.options.iter().find(|option| option.id == id).ok_or("This setting is no longer available. Reopen the session to refresh its options.")?;
+        if option.category == "mode" && !self.max_mode.is_empty() && !event::mode_within(value, &self.max_mode) {
+            return Err(format!("This session is limited to {}. Its permissions have not changed.", self.max_mode));
+        }
+        if !option.choices.iter().any(|choice| choice.value == value) {
+            return Err("The agent did not offer this value. Select one of the current options.".into());
+        }
+        if option.category == "mode" {
+            if self.turn.open && !event::mode_within(value, &option.current) {
+                return Err("Wait for the current turn to finish before increasing access. Permissions are unchanged.".into());
+            }
+            if !confirmed && matches!(value.trim().to_ascii_lowercase().as_str(), "full-access" | "bypasspermissions" | "full access" | "full" | "yolo") {
+                return Err("Confirm full access in the permissions menu first. The current mode is unchanged.".into());
+            }
+        }
+        Ok(option.clone())
+    }
+
+    pub fn check_mode(&self) -> Result<(), String> {
+        if self.max_mode.is_empty() || self.mirror.is_some() {
+            // With a session server the limit is negotiated and checked on the host for each command.
+            return Ok(());
+        }
+        if self.options.iter().any(|option| option.category == "mode" && event::mode_within(&option.current, &self.max_mode)) {
+            return Ok(());
+        }
+        Err(format!("Agent cannot confirm the {} permission limit. Choose an allowed mode or a compatible agent. Your draft is unchanged.", self.max_mode))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ade_core::event::{Choice, PermissionOption};
+    use serde_json::json;
+
+    fn records(events: Vec<Event>) -> Vec<Record> {
+        events.into_iter().enumerate().map(|(seq, event)| Record { seq: seq as u64, at: 0, event }).collect()
+    }
+
+    #[test]
+    fn only_a_live_offered_approval_may_be_sent_and_replay_retires_it() {
+        let permission = Event::Permission { request: json!("p1"), title: "Write file".into(), tool: Value::Null, options: vec![PermissionOption { id: "once".into(), ..Default::default() }] };
+        let mut state = SessionState::new(vec![], true, String::new());
+        let reply = |option: &str| json!({"outcome":{"outcome":"selected","optionId":option}});
+        state.apply(&mut records(vec![Event::TurnStart, permission]), true);
+        assert!(state.start_answer(&json!("p2"), &reply("once")).is_err());
+        assert!(state.start_answer(&json!("p1"), &reply("always")).is_err());
+        assert!(state.start_answer(&json!("p1"), &reply("once")).is_ok());
+        assert!(state.start_answer(&json!("p1"), &reply("once")).is_err());
+        state.retry(&json!("p1"));
+        assert!(state.start_answer(&json!("p1"), &reply("once")).is_ok());
+        state.apply(&mut records(vec![Event::Replay]), true);
+        assert!(state.start_answer(&json!("p1"), &reply("once")).is_err());
+        assert_eq!(state.mirror.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn permission_confirmation_cannot_follow_a_peer_change_even_to_the_original_mode() {
+        let mut state = SessionState::default();
+        let mode = |current: &str, revision: Option<&str>| ConfigOption {
+            id: "mode".into(),
+            category: "mode".into(),
+            current: current.into(),
+            mode_revision: revision.map(str::to_owned),
+            choices: vec![Choice { value: "full-access".into(), ..Default::default() }],
+            ..Default::default()
+        };
+        let shown = mode("ask", Some("one"));
+        state.options = vec![shown.clone()];
+        assert!(state.select_shown(&shown, "full-access", true).is_ok());
+        for actual in [mode("accept-edits", Some("two")), mode("ask", Some("three")), mode("ask", None)] {
+            state.apply(&mut records(vec![Event::Config { options: vec![actual] }]), true);
+            assert!(state.select_shown(&shown, "full-access", true).unwrap_err().contains("mode changed"));
+        }
+        assert!(state.select_shown(&mode("accept-edits", None), "full-access", true).is_err());
+    }
+
+    #[test]
+    fn full_access_requires_confirmation_for_the_live_mode_only() {
+        let mut state = SessionState::default();
+        for value in ["full-access", "bypassPermissions", "yolo", "full", "full access"] {
+            let option = |category: &str| ConfigOption {
+                id: "safety".into(),
+                category: category.into(),
+                choices: vec![Choice { value: value.into(), ..Default::default() }],
+                current: "ask".into(),
+                ..Default::default()
+            };
+            state.options = vec![option("mode")];
+            assert!(state.select("safety", value, false).is_err(), "{value} without confirmation");
+            assert!(state.select("safety", value, true).is_ok());
+            state.apply(&mut records(vec![Event::TurnStart]), true);
+            assert!(state.select("safety", value, true).is_err());
+            state = SessionState::default();
+            state.options = vec![option("model")];
+            assert!(state.select("safety", value, false).is_ok());
+        }
+    }
+
+    #[test]
+    fn managed_modes_are_checked_against_the_adapters_values_even_without_a_picker() {
+        let mut state = SessionState::new(vec![], false, "ask".into());
+        assert!(state.check_mode().is_err());
+        let choices = ["ask", "full-access"].map(|value| Choice { value: value.to_string(), ..Default::default() }).to_vec();
+        let option = ConfigOption { id: "safety".into(), category: "mode".into(), choices, current: "full-access".into(), ..Default::default() };
+        state.apply(&mut records(vec![Event::Config { options: vec![option] }]), true);
+        assert!(state.select("safety", "full-access", true).is_err());
+        assert!(state.select("safety", "unknown", false).is_err());
+        assert!(state.check_mode().is_err());
+        assert_eq!(state.select("safety", "ask", false).unwrap().choices.len(), 1);
+        state.apply(&mut records(vec![Event::Mode { id: "ask".into() }]), true);
+        assert!(state.check_mode().is_ok());
+    }
+}

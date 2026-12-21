@@ -8,7 +8,8 @@ pub struct Hold(std::process::Child);
 #[cfg(target_os = "macos")]
 pub fn hold() -> Result<Hold, String> {
     use std::process::{Command, Stdio};
-    let child = Command::new("caffeinate").args(["-i", "-w", &std::process::id().to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    crate::prepare_spawn();
+    let child = Command::new("/usr/bin/caffeinate").args(["-i", "-w", &std::process::id().to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
     child.map(Hold).map_err(|error| format!("caffeinate: {error}"))
 }
 

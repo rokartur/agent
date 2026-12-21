@@ -525,6 +525,8 @@ impl ThreadView {
                 }
                 self.remeasure(ix, cx);
             }
+            // Desktop-only controls and the plugin footer never produce a transcript row.
+            Event::OpenPage { .. } | Event::WorkspaceChanged { .. } | Event::TransferChanged { .. } | Event::PluginStatus { .. } => {}
             Event::Commands { .. } | Event::Limits { .. } | Event::Title { .. } | Event::Started { .. } | Event::Wrote { .. } => {}
         }
     }
@@ -2247,7 +2249,7 @@ mod tests {
         let meta = Session::new_meta("/", Vec::new());
         let (mut log, _) = store.open_session(&meta.id).unwrap();
         let choices = ["plan", "ask"].map(|value| crate::event::Choice { value: value.into(), name: value.into(), description: String::new() }).to_vec();
-        let mode = crate::event::ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: "plan".into(), choices, via_mode: true };
+        let mode = crate::event::ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: "plan".into(), choices, via_mode: true, mode_revision: None };
         let events = [
             Event::Config { options: vec![mode] },
             Event::ToolCall {

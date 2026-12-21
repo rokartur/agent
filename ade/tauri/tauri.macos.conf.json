@@ -1,3 +1,13 @@
 {
-  "identifier": "com.rokartur.agent"
+  "identifier": "com.rokartur.agent",
+  "build": {
+    "beforeBuildCommand": { "script": "bash ../scripts/tauri-macos-icon.sh && bun run build", "cwd": "../web" }
+  },
+  "bundle": {
+    "icon": ["icons/icon.png", "icons/macos/AppIcon.icns"],
+    "macOS": {
+      "files": { "Resources/Assets.car": "icons/macos/Assets.car" },
+      "infoPlist": "icons/macos/icon-info.plist"
+    }
+  }
 }

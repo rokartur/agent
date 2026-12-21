@@ -2,6 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -55,9 +57,11 @@ struct State {
     commands: Mutex<HashMap<String, String>>,
     /// The output tail of each running command by item id; a timer thread shows a held-back tail, so it is shared.
     tails: Arc<Mutex<HashMap<String, Tail>>>,
+    /// The limits Codex last reported, which an error on a used-up plan marks reached.
+    limits: Mutex<Limits>,
     /// Every `turn/completed` turn of the thread.
     ended: async_channel::Sender<Value>,
-    /// Where a held-back tail goes when its timer fires.
+    /// Where a held-back tail goes when its timer fires, and the limits an error marks reached.
     events: async_channel::Sender<Event>,
 }
 
@@ -72,7 +76,17 @@ struct Tail {
 impl State {
     fn new(events: async_channel::Sender<Event>) -> (State, async_channel::Receiver<Value>) {
         let (ended, receiver) = async_channel::unbounded();
-        let state = State { thread: OnceLock::new(), asked: Mutex::default(), tokens: Mutex::default(), changes: Mutex::default(), commands: Mutex::default(), tails: Arc::default(), ended, events };
+        let state = State {
+            thread: OnceLock::new(),
+            asked: Mutex::default(),
+            tokens: Mutex::default(),
+            changes: Mutex::default(),
+            commands: Mutex::default(),
+            tails: Arc::default(),
+            limits: Mutex::default(),
+            ended,
+            events,
+        };
         (state, receiver)
     }
 }
@@ -118,7 +132,7 @@ async fn open(rpc: Arc<Rpc>, state: Arc<State>, ended: async_channel::Receiver<V
     {
         picked.1 = text(&model["defaultReasoningEffort"]);
     }
-    let _ = events.send(Event::Started { agent_session: thread.clone(), resumed: !resume.is_empty(), version: version(&info["userAgent"]) }).await;
+    let _ = events.send(Event::Started { private: false, agent_session: thread.clone(), resumed: !resume.is_empty(), version: version(&info["userAgent"]) }).await;
     let _ = events.send(Event::Config { options: config_options(&models, &picked) }).await;
     Ok(Codex { rpc, thread, state, ended, turn: Mutex::default(), models, picked: Mutex::new(picked), events })
 }
@@ -217,7 +231,7 @@ pub(super) fn idle(command: &[String]) -> Codex {
 
 fn initialize_params() -> Value {
     // experimentalApi: thread/backgroundTerminals/terminate, which Stop needs, is experimental in Codex 0.174.0.
-    json!({"clientInfo": {"name": "ade", "title": "ADE", "version": env!("CARGO_PKG_VERSION")}, "capabilities": {"experimentalApi": true}})
+    json!({"clientInfo": {"name": "ade", "title": "Agent", "version": env!("CARGO_PKG_VERSION")}, "capabilities": {"experimentalApi": true}})
 }
 
 fn open_request(cwd: &str, resume: &str) -> (&'static str, Value) {
@@ -293,6 +307,106 @@ fn page_params(mut params: Value, cursor: Option<&str>) -> Value {
     params
 }
 
+/// What `codex app-server` says of its login without opening a thread, as the providers page shows it: the account,
+/// the models and the usage limits. A step that fails leaves its part empty and says why in `failures`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Probe {
+    /// The running Codex, from `initialize`'s user agent.
+    pub version: String,
+    /// `account/read`'s account type, `chatgpt` or `apiKey` among others; empty when no one is signed in.
+    pub account: String,
+    pub email: String,
+    /// The ChatGPT plan, such as `plus` or `pro`.
+    pub plan: String,
+    /// The ChatGPT workspace, when Codex names one.
+    pub workspace: String,
+    /// Codex needs a login before it can run a turn.
+    pub needs_login: bool,
+    /// Every model of `model/list`, as Codex lists them.
+    pub models: Vec<Value>,
+    /// The limits of a ChatGPT account, from `account/rateLimits/read`.
+    pub limits: Option<Limits>,
+    /// Each step that failed, as `method: reason`.
+    pub failures: Vec<String>,
+}
+
+/// Starts `command`, `codex app-server` under an account's `CODEX_HOME`, reads its account, models and limits, and
+/// stops it. Nothing logs in or refreshes a token: `account/read` asks for no refresh, and only a ChatGPT account is
+/// asked for its limits. Past `deadline` Codex is stopped; what it answered by then is kept, with the wait named.
+pub async fn probe(command: &[String], launch: &Launch, cwd: &str, deadline: Duration) -> Result<Probe, String> {
+    let (rpc, stdout) = Rpc::spawn(command, cwd, &launch.env)?;
+    let rpc = Arc::new(rpc);
+    let (reader, (events, _unread)) = (rpc.clone(), async_channel::unbounded());
+    std::thread::spawn(move || rpc::read(&reader, stdout, &events, |message| refuse(&reader, message)));
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let late = Arc::new(AtomicBool::new(false));
+    let watchdog = {
+        let (rpc, late) = (rpc.clone(), late.clone());
+        std::thread::spawn(move || {
+            if finished.recv_timeout(deadline) == Err(RecvTimeoutError::Timeout) {
+                late.store(true, Ordering::Relaxed);
+            }
+            rpc.kill();
+        })
+    };
+    let probed = ask_for_status(&rpc).await;
+    drop(done);
+    let _ = watchdog.join();
+    let waited = format!("Codex did not answer within {} s.", deadline.as_secs_f64());
+    match probed {
+        Err(_) if late.load(Ordering::Relaxed) => Err(waited),
+        Ok(mut probe) if late.load(Ordering::Relaxed) => {
+            probe.failures.push(waited);
+            Ok(probe)
+        }
+        probed => probed,
+    }
+}
+
+/// The probe's requests in order; only `initialize` failing fails the probe.
+async fn ask_for_status(rpc: &Rpc) -> Result<Probe, String> {
+    let info = rpc::result(rpc.request("initialize", initialize_params())).await?;
+    rpc.notify("initialized", Value::Null)?;
+    let mut probe = Probe { version: version(&info["userAgent"]), ..Probe::default() };
+    match rpc::result(rpc.request("account/read", account_params())).await {
+        Ok(read) => {
+            let account = &read["account"];
+            (probe.account, probe.email, probe.plan, probe.workspace) = (text(&account["type"]), text(&account["email"]), text(&account["planType"]), text(&account["workspaceName"]));
+            probe.needs_login = read["requiresOpenaiAuth"] == true && account.is_null();
+        }
+        Err(error) => probe.failures.push(format!("account/read: {error}")),
+    }
+    match list_models(rpc).await {
+        Ok(models) => probe.models = models,
+        Err(error) => probe.failures.push(format!("model/list: {error}")),
+    }
+    if probe.account == "chatgpt" {
+        match rpc::result(rpc.request("account/rateLimits/read", rate_limits_params())).await {
+            Ok(read) => probe.limits = Some(limits(&read["rateLimits"])),
+            Err(error) => probe.failures.push(format!("account/rateLimits/read: {error}")),
+        }
+    }
+    Ok(probe)
+}
+
+/// `account/read` without a token refresh: the probe reads only what the login keeps.
+fn account_params() -> Value {
+    json!({"refreshToken": false})
+}
+
+/// `account/rateLimits/read` as a background poll, without the reset-credit details that take a request of their own.
+fn rate_limits_params() -> Value {
+    json!({"excludeResetCreditDetails": true})
+}
+
+/// A message Codex sends a probe, which opened no thread: a request gets an error, a notification is dropped.
+fn refuse(rpc: &Rpc, message: &Value) -> Option<Event> {
+    if let Some(id) = message.get("id") {
+        let _ = rpc.respond(id, Err((METHOD_NOT_FOUND, format!("Agent does not handle {} while it checks the login", text(&message["method"])))));
+    }
+    None
+}
+
 /// The `turn/completed` turn with id `id`; a turn left over from before is skipped.
 async fn wait_for(ended: &async_channel::Receiver<Value>, id: &str) -> Result<Value, String> {
     loop {
@@ -334,13 +448,17 @@ fn handle(rpc: &Rpc, state: &State, message: &Value) -> Option<Event> {
         "mcpServer/elicitation/request" if params["mode"] == "form" => Event::Question { request: id.clone(), message: text(&params["message"]), schema: params["requestedSchema"].clone() },
         _ => {
             eprintln!("ade: refused Codex's request {method}");
-            let _ = rpc.respond(id, Err((METHOD_NOT_FOUND, format!("ADE does not handle {method}"))));
+            let _ = rpc.respond(id, Err((METHOD_NOT_FOUND, format!("Agent does not handle {method}"))));
             return None;
         }
     };
     state.asked.lock().unwrap().insert(id.to_string(), (method.to_string(), params.clone()));
     Some(event)
 }
+
+/// The `codexErrorInfo` of an `error` that ends a turn on a used-up plan or spend limit, where another account can go
+/// on. `rateLimitExceeded` is left out: Codex retries it, and a request rate is not a plan's allowance.
+pub const QUOTA_ERRORS: [&str; 5] = ["usageLimitExceeded", "apiKeySpendLimitExceeded", "projectSpendLimitExceeded", "organizationSpendLimitExceeded", "gatewaySpendLimitExceeded"];
 
 /// Codex's `RateLimitSnapshot`: its primary and secondary windows, those with neither a length nor a reset left out.
 pub fn limits(snapshot: &Value) -> Limits {
@@ -425,7 +543,10 @@ fn apply_notification(state: &State, method: &str, params: &Value) -> Option<Eve
         // An account Codex has no limits for yet reports empty windows on every turn.
         "account/rateLimits/updated" => match limits(&params["rateLimits"]) {
             limits if limits == Limits::default() => return None,
-            limits => Event::Limits { limits },
+            limits => {
+                state.limits.lock().unwrap().clone_from(&limits);
+                Event::Limits { limits }
+            }
         },
         "thread/tokenUsage/updated" => {
             let usage = &params["tokenUsage"];
@@ -443,7 +564,13 @@ fn apply_notification(state: &State, method: &str, params: &Value) -> Option<Eve
         "thread/name/updated" => Event::Title { title: params["threadName"].as_str()?.to_string() },
         "thread/compacted" => Event::Compacted,
         "error" if params["willRetry"] == true => Event::Notice { text: text(&params["error"]["message"]) },
-        "error" => Event::Error { text: text(&params["error"]["message"]) },
+        "error" => {
+            if params["error"]["codexErrorInfo"].as_str().is_some_and(|info| QUOTA_ERRORS.contains(&info)) {
+                let reached = Limits { reached: true, ..state.limits.lock().unwrap().clone() };
+                let _ = state.events.send_blocking(Event::Limits { limits: reached });
+            }
+            Event::Error { text: text(&params["error"]["message"]) }
+        }
         "warning" => Event::Notice { text: text(&params["message"]) },
         "configWarning" | "deprecationNotice" => Event::Notice { text: [&params["summary"], &params["details"]].into_iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n") },
         _ => return None,
@@ -602,16 +729,16 @@ const MODES: [(&str, &str, &str); 2] = [("code", "Default", "Work on the task; a
 /// The mode, model and effort pickers: Codex's modes, the listed models, and the efforts the picked model supports.
 fn config_options(models: &[Value], (model, effort, mode): &(String, String, String)) -> Vec<ConfigOption> {
     let modes = MODES.iter().map(|(value, name, description)| Choice { value: value.to_string(), name: name.to_string(), description: description.to_string() }).collect();
-    let mut options = vec![ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: mode.clone(), choices: modes, via_mode: false }];
+    let mut options = vec![ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: mode.clone(), choices: modes, via_mode: false, mode_revision: None }];
     let listed = models.iter().filter(|listed| listed["hidden"] != true || listed["model"] == model.as_str());
     let choices: Vec<Choice> = listed.map(|listed| Choice { value: text(&listed["model"]), name: text(&listed["displayName"]), description: String::new() }).collect();
     if !choices.is_empty() {
-        options.push(ConfigOption { id: "model".into(), name: "Model".into(), category: "model".into(), current: model.clone(), choices, via_mode: false });
+        options.push(ConfigOption { id: "model".into(), name: "Model".into(), category: "model".into(), current: model.clone(), choices, via_mode: false, mode_revision: None });
     }
     let supported = models.iter().find(|listed| listed["model"] == model.as_str()).map(efforts).unwrap_or_default();
     if !supported.is_empty() {
         let choices = supported.into_iter().map(|value| Choice { name: value.clone(), value, description: String::new() }).collect();
-        options.push(ConfigOption { id: "effort".into(), name: "Effort".into(), category: "thought_level".into(), current: effort.clone(), choices, via_mode: false });
+        options.push(ConfigOption { id: "effort".into(), name: "Effort".into(), category: "thought_level".into(), current: effort.clone(), choices, via_mode: false, mode_revision: None });
     }
     options
 }
@@ -742,7 +869,7 @@ fn content_text(text: &str) -> Value {
 mod tests {
     use super::*;
     use crate::agents::tests::block_on;
-    use std::collections::HashSet;
+    use std::collections::{BTreeMap, BTreeSet, HashSet};
     use std::io::{BufRead, BufReader};
     use std::path::Path;
 
@@ -1243,14 +1370,122 @@ mod tests {
         assert!(super::limits(&empty["params"]["rateLimits"]).windows.is_empty());
     }
 
+    /// A turn Codex ends on a used-up plan or spend limit names it in the error's `codexErrorInfo`: the limits turn
+    /// reached with the windows Codex last reported, so the window can offer another account.
+    #[test]
+    fn a_quota_error_marks_the_limits_reached_with_the_last_windows() {
+        let (events, received) = async_channel::unbounded();
+        let (state, _) = State::new(events);
+        let (_, update) = lines(LIMITS_TRANSCRIPT).next().unwrap();
+        let Some(Event::Limits { limits: before }) = apply_notification(&state, "account/rateLimits/updated", &update["params"]) else { panic!("a limits event") };
+        let error = |info: &Value, retry: bool| json!({"error": {"message": "You've hit your usage limit.", "codexErrorInfo": info, "additionalDetails": null}, "threadId": "th", "turnId": "t1", "willRetry": retry});
+        for info in QUOTA_ERRORS {
+            let shown = apply_notification(&state, "error", &error(&json!(info), false));
+            assert_eq!(shown, Some(Event::Error { text: "You've hit your usage limit.".into() }), "{info}");
+            assert_eq!(received.try_recv().ok(), Some(Event::Limits { limits: Limits { reached: true, ..before.clone() } }), "{info} marks the limits reached");
+        }
+        // A rate limit, a retried error or a failed connection is not a used-up plan: another account would not help.
+        for (info, retry) in [(json!("rateLimitExceeded"), false), (json!("usageLimitExceeded"), true), (json!({"httpConnectionFailed": {"httpStatusCode": 429}}), false), (Value::Null, false)] {
+            apply_notification(&state, "error", &error(&info, retry));
+            assert!(received.try_recv().is_err(), "{info} with willRetry {retry} marks no limits");
+        }
+    }
+
+    /// A fake `codex app-server` for the probe: it appends each line it reads to `log`, answers `initialize`, reads
+    /// `initialized`, then answers each next request with one of `answers` in turn (`"result":…` or `"error":…`), and
+    /// waits.
+    fn probe_server(log: &Path, answers: &[&str]) -> Vec<String> {
+        let keep = format!(r#"read -r line; printf '%s\n' "$line" >> '{}';"#, log.display());
+        let mut script = vec![format!(r#"{keep} echo '{{"id":1,"result":{{"userAgent":"ade/0.179.0 (Mac OS 27.3; arm64)"}}}}';"#), keep.clone()];
+        script.extend(answers.iter().enumerate().map(|(index, answer)| format!(r#"{keep} echo '{{"id":{},{answer}}}';"#, index + 2)));
+        script.push("exec sleep 60".into());
+        vec!["sh".into(), "-c".into(), script.join(" ")]
+    }
+
+    /// The methods and params the fake server read, in order.
+    fn read_by(log: &Path) -> Vec<(String, Value)> {
+        let read = std::fs::read_to_string(log).unwrap();
+        read.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).map(|message| (text(&message["method"]), message["params"].clone())).collect()
+    }
+
+    fn probe_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ade-codex-probe-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_probe_reads_the_account_the_models_and_the_limits() {
+        let dir = probe_dir("chatgpt");
+        let log = dir.join("read.jsonl");
+        let answers = [
+            r#""result":{"account":{"type":"chatgpt","email":"dev@example.test","planType":"plus","workspaceName":null},"requiresOpenaiAuth":true}"#,
+            r#""result":{"data":[{"id":"m","model":"m","displayName":"M","description":"","hidden":false,"isDefault":true,"defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"medium","description":""}]}],"nextCursor":null}"#,
+            r#""result":{"rateLimits":{"primary":{"usedPercent":40,"windowDurationMins":300,"resetsAt":1798876275},"secondary":null,"credits":null,"rateLimitReachedType":null}}"#,
+        ];
+        let probed = block_on(probe(&probe_server(&log, &answers), &Launch::default(), ".", Duration::from_secs(20))).unwrap();
+        assert_eq!((probed.version.as_str(), probed.account.as_str(), probed.email.as_str(), probed.plan.as_str(), probed.needs_login), ("0.179.0", "chatgpt", "dev@example.test", "plus", false));
+        assert_eq!(probed.models.iter().map(|model| text(&model["model"])).collect::<Vec<_>>(), ["m"]);
+        assert_eq!(probed.limits.unwrap().windows, [Limit { window: "5h".into(), used: 40., resets_at: 1798876275 }]);
+        assert!(probed.failures.is_empty(), "{:?}", probed.failures);
+        let read = read_by(&log);
+        let methods: Vec<&str> = read.iter().map(|(method, _)| method.as_str()).collect();
+        assert_eq!(methods, ["initialize", "initialized", "account/read", "model/list", "account/rateLimits/read"]);
+        assert_eq!(read[2].1, json!({"refreshToken": false}), "the probe never refreshes a token");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_signed_out_codex_needs_a_login_and_is_not_asked_for_limits() {
+        let dir = probe_dir("signed-out");
+        let log = dir.join("read.jsonl");
+        // Codex 0.179.0 on an empty CODEX_HOME, offline: no account, and its bundled models.
+        let answers = [
+            r#""result":{"account":null,"userId":null,"requiresOpenaiAuth":true,"workspaceRouting":null}"#,
+            r#""result":{"data":[{"id":"m","model":"m","displayName":"M","hidden":false,"isDefault":true}],"nextCursor":null}"#,
+        ];
+        let started = Instant::now();
+        let probed = block_on(probe(&probe_server(&log, &answers), &Launch::default(), ".", Duration::from_secs(20))).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(5), "the probe waited for an answer it should not ask for");
+        assert!(probed.needs_login && probed.account.is_empty() && probed.limits.is_none());
+        assert_eq!(probed.models.len(), 1);
+        assert_eq!(read_by(&log).len(), 4, "initialize, initialized, account/read and model/list only");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_step_leaves_its_part_empty_and_says_why() {
+        let dir = probe_dir("failed-step");
+        let log = dir.join("read.jsonl");
+        let answers = [r#""result":{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}"#, r#""error":{"code":-32603,"message":"models unavailable"}"#];
+        let probed = block_on(probe(&probe_server(&log, &answers), &Launch::default(), ".", Duration::from_secs(20))).unwrap();
+        assert_eq!((probed.account.as_str(), probed.needs_login), ("apiKey", false));
+        assert!(probed.models.is_empty() && probed.limits.is_none(), "an API key has no plan limits to read");
+        assert_eq!(probed.failures, ["model/list: models unavailable"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_probe_past_its_deadline_stops_codex_and_says_so() {
+        let silent = ["sh".to_string(), "-c".into(), "read line; exec sleep 60".into()];
+        let started = Instant::now();
+        let failed = block_on(probe(&silent, &Launch::default(), ".", Duration::from_millis(300))).unwrap_err();
+        assert_eq!(failed, "Codex did not answer within 0.3 s.");
+        assert!(started.elapsed() < Duration::from_secs(5), "the probe waited past its deadline");
+        let missing = block_on(probe(&["ade-no-such-codex".into(), "app-server".into()], &Launch::default(), ".", Duration::from_secs(1))).unwrap_err();
+        assert!(missing.starts_with("Cannot start ade-no-such-codex app-server"), "{missing}");
+    }
+
     #[test]
     fn a_linked_file_goes_to_codex_as_its_path() {
         let link = json!({"type": "resource_link", "uri": "file:///w/blob.bin", "name": "blob.bin"});
         assert_eq!(user_input(&link), json!({"type": "text", "text": "/w/blob.bin"}));
     }
 
-    /// `codex app-server generate-json-schema --experimental` of codex-cli 0.177.0, the bundle of every type; the weekly
-    /// `codex-schema` workflow fails when the newest Codex prints another.
+    /// `codex app-server generate-json-schema --experimental` of codex-cli 0.179.0, the bundle of every type; the weekly
+    /// `codex-schema` workflow fails when the newest Codex prints another. The transcripts were recorded on 0.174.0 to
+    /// 0.177.0, so their messages are checked against the newer schema too; what changed from 0.177.0, and why the
+    /// adapter needs none of it, is in `plans/ade-t3-evidence/providers.md`.
     const SCHEMA: &str = include_str!("../../../tests/codex-schema.json");
 
     /// The definition `name` of the committed schema, at its top level or under `v2`.
@@ -1316,6 +1551,8 @@ mod tests {
             request("turn/start", turn_params("th", input, &("gpt-5".into(), "high".into(), "plan".into()))),
             request("turn/interrupt", interrupt_params("th", "t1")),
             request("thread/backgroundTerminals/terminate", terminate_params("th", "p1")),
+            request("account/read", account_params()),
+            request("account/rateLimits/read", rate_limits_params()),
         ];
         for message in &built {
             check("ClientRequest", message, "built request");
@@ -1327,6 +1564,26 @@ mod tests {
         assert_eq!(unknown_params(&root, &stray), ["turn"], "the check finds a key the schema does not name");
         let broken = request("turn/interrupt", json!({"thread": "th", "turnId": "t1"}));
         assert!(!valid(&root, schemas("ClientRequest"), &broken), "the check fails on a request without its threadId");
+
+        // The probe's answers as Codex words them, and the quota errors `apply_notification` reads.
+        let probed = [
+            ("GetAccountResponse", json!({"account": null, "userId": null, "requiresOpenaiAuth": true, "workspaceRouting": null})),
+            ("GetAccountResponse", json!({"account": {"type": "chatgpt", "email": "dev@example.test", "planType": "plus", "workspaceName": null}, "requiresOpenaiAuth": true})),
+            ("GetAccountResponse", json!({"account": {"type": "apiKey"}, "requiresOpenaiAuth": true})),
+            (
+                "GetAccountRateLimitsResponse",
+                json!({"rateLimits": {"primary": {"usedPercent": 40, "windowDurationMins": 300, "resetsAt": 1798876275}, "secondary": null, "credits": null, "rateLimitReachedType": null}}),
+            ),
+        ];
+        for (schema, answer) in probed {
+            check(schema, &answer, "a probe answer");
+        }
+        let named: HashSet<String> = schemas("CodexErrorInfo")["anyOf"].as_array().unwrap().iter().flat_map(|variant| variant["enum"].as_array().into_iter().flatten()).map(text).collect();
+        for info in QUOTA_ERRORS {
+            assert!(named.contains(info), "Codex has no codexErrorInfo {info}");
+            let error = json!({"method": "error", "params": {"error": {"message": "limit", "codexErrorInfo": info, "additionalDetails": null}, "threadId": "th", "turnId": "t1", "willRetry": false}});
+            check("ServerNotification", &error, "a quota error");
+        }
 
         let picked = |option: &str| json!({"outcome": {"outcome": "selected", "optionId": option}});
         let decisions = [picked("accept"), picked("acceptForSession"), picked("decline"), json!({"outcome": {"outcome": "cancelled"}})];
@@ -1370,13 +1627,19 @@ mod tests {
         methods
     }
 
-    /// The installed Codex prints the committed schema; without `codex` on `PATH` there is nothing to compare.
+    /// The installed Codex prints the committed schema; without `codex` on `PATH` there is nothing to compare. Codex runs
+    /// on a home of its own: it writes `PATH` aliases under `CODEX_HOME`, and neither the user's config nor their login
+    /// may reach the comparison (0.179.0 prints the same schema either way, and without a network).
     #[test]
     fn the_installed_codex_prints_the_committed_schema() {
-        let dir = std::env::temp_dir().join(format!("ade-codex-schema-{}", std::process::id()));
-        let generated = match std::process::Command::new("codex").args(["app-server", "generate-json-schema", "--experimental", "--out"]).arg(&dir).output() {
+        let scratch = std::env::temp_dir().join(format!("ade-codex-schema-{}", std::process::id()));
+        let (home, dir) = (scratch.join("home"), scratch.join("schema"));
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        let codex = |args: &[&str]| std::process::Command::new("codex").args(args).env("HOME", &home).env("USERPROFILE", &home).env("CODEX_HOME", home.join(".codex")).output();
+        let generated = match codex(&["app-server", "generate-json-schema", "--experimental", "--out", dir.to_str().unwrap()]) {
             Ok(generated) => generated,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let _ = std::fs::remove_dir_all(&scratch);
                 eprintln!("codex is not on PATH, the installed schema is not compared");
                 return;
             }
@@ -1384,11 +1647,74 @@ mod tests {
         };
         assert!(generated.status.success(), "{}", String::from_utf8_lossy(&generated.stderr));
         let installed = std::fs::read_to_string(dir.join("codex_app_server_protocol.schemas.json")).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(
-            installed == SCHEMA,
-            "the installed codex prints another schema than ade/tests/codex-schema.json; copy codex_app_server_protocol.schemas.json of `codex app-server generate-json-schema` over it and fix what the schema test then reports"
+        let version = codex(&["--version"]).map(|printed| String::from_utf8_lossy(&printed.stdout).trim().to_string()).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&scratch);
+        if installed == SCHEMA {
+            return;
+        }
+        let changes = schema_changes(&serde_json::from_str(SCHEMA).unwrap(), &serde_json::from_str(&installed).unwrap());
+        let listed = if changes.is_empty() { "the same methods and definitions, written another way".to_string() } else { shown(&changes, 80) };
+        panic!(
+            "the installed {version} prints another schema than ade/tests/codex-schema.json, {} changes:\n{listed}\nReview each change against the adapter, then copy codex_app_server_protocol.schemas.json of `codex app-server generate-json-schema --experimental` over it and fix what the schema test then reports.",
+            changes.len()
         );
+    }
+
+    /// The changes from `committed` to `installed` a reviewer weighs against the adapter: each method a side may send
+    /// that only one of them has, then each definition added (`+`), changed (`~`) or removed (`-`), by its path under
+    /// `definitions`.
+    fn schema_changes(committed: &Value, installed: &Value) -> Vec<String> {
+        let mut changes = Vec::new();
+        for schema in ["ClientRequest", "ClientNotification", "ServerRequest", "ServerNotification"] {
+            let methods = |root: &Value| -> BTreeSet<String> {
+                definition(root, schema).and_then(|found| found["oneOf"].as_array()).into_iter().flatten().map(|message| text(&message["properties"]["method"]["enum"][0])).collect()
+            };
+            let (before, after) = (methods(committed), methods(installed));
+            changes.extend(after.difference(&before).map(|method| format!("+ {schema} {method}")));
+            changes.extend(before.difference(&after).map(|method| format!("- {schema} {method}")));
+        }
+        let definitions = |root: &Value| -> BTreeMap<String, Value> {
+            let mut all = BTreeMap::new();
+            for (name, value) in root["definitions"].as_object().into_iter().flatten() {
+                if name == "v2" {
+                    all.extend(value.as_object().into_iter().flatten().map(|(name, value)| (format!("v2/{name}"), value.clone())));
+                } else {
+                    all.insert(name.clone(), value.clone());
+                }
+            }
+            all
+        };
+        let (before, after) = (definitions(committed), definitions(installed));
+        for (name, value) in &after {
+            match before.get(name) {
+                None => changes.push(format!("+ {name}")),
+                Some(old) if old != value => changes.push(format!("~ {name}")),
+                Some(_) => {}
+            }
+        }
+        changes.extend(before.keys().filter(|name| !after.contains_key(*name)).map(|name| format!("- {name}")));
+        changes
+    }
+
+    /// The first `most` of `lines`, then how many more there are.
+    fn shown(lines: &[String], most: usize) -> String {
+        let mut text = lines.iter().take(most).cloned().collect::<Vec<_>>().join("\n");
+        if lines.len() > most {
+            text.push_str(&format!("\n… and {} more", lines.len() - most));
+        }
+        text
+    }
+
+    #[test]
+    fn a_schema_change_is_named_by_method_and_definition() {
+        let message = |method: &str| json!({"properties": {"method": {"enum": [method]}}});
+        let committed = json!({"definitions": {"ClientRequest": {"oneOf": [message("a/read")]}, "Kept": {"type": "string"}, "Gone": {}, "v2": {"Changed": {"type": "string"}}}});
+        let installed = json!({"definitions": {"ClientRequest": {"oneOf": [message("a/read"), message("b/add")]}, "Kept": {"type": "string"}, "v2": {"Changed": {"type": "integer"}, "New": {}}}});
+        assert_eq!(schema_changes(&committed, &installed), ["+ ClientRequest b/add", "~ ClientRequest", "~ v2/Changed", "+ v2/New", "- Gone"]);
+        let root: Value = serde_json::from_str(SCHEMA).unwrap();
+        assert!(schema_changes(&root, &root).is_empty());
+        let many: Vec<String> = (0..3).map(|line| line.to_string()).collect();
+        assert_eq!(shown(&many, 2), "0\n1\n… and 1 more");
     }
 
     /// The keys of a client request's params that its params schema does not name: Codex's schema allows unknown keys,
@@ -1396,7 +1722,10 @@ mod tests {
     fn unknown_params(root: &Value, message: &Value) -> Vec<String> {
         let requests = definition(root, "ClientRequest").unwrap()["oneOf"].as_array().unwrap();
         let request = requests.iter().find(|request| request["properties"]["method"]["enum"][0] == message["method"]).unwrap();
-        let params = root.pointer(request["properties"]["params"]["$ref"].as_str().unwrap().trim_start_matches('#')).unwrap();
+        // Params that may be null name their type in `anyOf`, as `account/rateLimits/read`'s do.
+        let declared = &request["properties"]["params"];
+        let reference = declared["$ref"].as_str().or_else(|| declared["anyOf"].as_array()?.iter().find_map(|option| option["$ref"].as_str())).unwrap();
+        let params = root.pointer(reference.trim_start_matches('#')).unwrap();
         message["params"].as_object().unwrap().keys().filter(|key| params["properties"].get(key.as_str()).is_none()).cloned().collect()
     }
 

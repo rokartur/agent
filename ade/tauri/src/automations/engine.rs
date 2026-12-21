@@ -1,0 +1,1100 @@
+//! The automations' state machine: which tasks are due, what a webhook request becomes, and how a run moves from
+//! queued to ended. It owns no agent and no session: it asks a `Host` to start or prompt one and hears back through
+//! `SessionEvent`, so the session server stays the source of truth. Every method takes the time, and a host call is
+//! never made while the state is locked.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde_json::json;
+
+use super::model::*;
+use super::store::{BODY_KEPT, Files, Held, Memory, Secret};
+use super::webhook::{self, Request};
+use super::{crypto, schedule, workflows};
+
+/// A duplicate key is remembered this long.
+pub const REPLAY_MS: u64 = 7 * 24 * 3_600_000;
+/// Requests a webhook task accepts in a minute.
+pub const RATE_PER_MINUTE: usize = 60;
+/// The largest request body.
+pub const MAX_BODY: usize = 1024 * 1024;
+pub const MAX_PROMPT_CHARS: usize = 120_000;
+/// A workflow run whose start failed is tried again after these waits, then pauses.
+pub const RETRY_MS: [u64; 3] = [5 * 60_000, 20 * 60_000, 80 * 60_000];
+/// Ended runs kept per task, skipped ones aside.
+const RUNS_KEPT: usize = 100;
+const CLOSED: &str = "Agent was closed before the run ended. Its session keeps what was done.";
+const GONE: &str = "Its session was deleted, so the task was removed.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionState {
+    Missing,
+    Archived,
+    Idle,
+    /// A turn runs. `serve`: a session server runs it, which takes a message into the turn or queues one behind it.
+    Busy {
+        serve: bool,
+    },
+}
+
+/// How a prompt reaches an existing session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Via {
+    /// The session is idle: the prompt starts a turn.
+    Start,
+    /// Into the running turn.
+    Steer,
+    /// Behind the running turn, in the session server's own queue.
+    Queue,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    /// A new session in `project` (empty for none) for the agent `command` (empty for the default).
+    New { project: String, command: Vec<String>, title: String },
+    /// An existing session. `fresh` starts a new agent session in it first.
+    Session { id: String, fresh: bool, via: Via },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Launch {
+    /// The run's id. A host that is asked twice with one id starts one turn.
+    pub run: String,
+    pub target: Target,
+    pub prompt: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Launched {
+    pub session: String,
+    /// The session server queued the prompt behind its turn; `TurnStarted` follows when it is read.
+    pub queued: bool,
+}
+
+/// What the automations need from the session layer. The window's adapter is `session_host.rs`.
+pub trait Host: Send + Sync {
+    fn session(&self, id: &str) -> SessionState;
+    /// Starts the turn and returns at once; how it ends arrives as `SessionEvent::TurnEnded`. It must not start the
+    /// session in a looser permission mode than the user's settings give a session they start themselves.
+    fn launch(&self, launch: &Launch) -> Result<Launched, String>;
+    fn stop(&self, session: &str) -> Result<(), String>;
+    /// Moves a session whose run ended without a reply to Settled, unless it is pinned, snoozed or working.
+    fn settle(&self, session: &str) -> Result<(), String>;
+    /// Answers `question` of `session` with one of its choices; None withdraws it.
+    fn answer(&self, session: &str, question: &Question, choice: Option<&str>, reason: Option<&str>) -> Result<(), String>;
+}
+
+/// What the session layer reports about the turn a run started, by the run's id.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SessionEvent {
+    /// A queued prompt was read: its turn began.
+    TurnStarted {
+        run: String,
+    },
+    /// `replied`: the agent wrote something for the user. `error`: the turn failed.
+    TurnEnded {
+        run: String,
+        replied: bool,
+        error: Option<String>,
+    },
+    Asked {
+        run: String,
+        question: Box<Question>,
+    },
+    /// Answered elsewhere: in the session, or from a terminal.
+    Answered {
+        run: String,
+        question: String,
+    },
+    /// The session is gone; the engine finds this itself for the sessions its tasks are bound to.
+    Deleted {
+        session: String,
+    },
+}
+
+/// The answer to a webhook request.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Response {
+    pub status: u16,
+    pub body: String,
+    pub retry_after: Option<u32>,
+}
+
+impl Response {
+    fn new(status: u16, body: serde_json::Value) -> Response {
+        Response { status, body: body.to_string(), retry_after: None }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct Data {
+    tasks: Vec<Task>,
+    runs: Vec<Run>,
+    settings: Settings,
+    secrets: BTreeMap<String, Secret>,
+    memory: Memory,
+}
+
+struct State {
+    data: Data,
+    /// When each task last accepted a request, within the last minute.
+    rate: HashMap<String, VecDeque<u64>>,
+    revision: u64,
+    /// A file did not read: nothing is written until it does.
+    broken: Option<String>,
+    /// Runs left running by the last launch of the app have not been checked against their sessions yet.
+    unchecked: bool,
+}
+
+pub struct Engine {
+    files: Files,
+    state: Mutex<State>,
+    /// One tick at a time, so two of them never start the same run.
+    flow: Mutex<()>,
+}
+
+enum Decision {
+    Wait,
+    Hold,
+    Launch(Launch),
+    Fail(String),
+    DropTask(String),
+}
+
+fn id(prefix: &str) -> String {
+    format!("{prefix}-{}", crypto::random_hex(8))
+}
+
+fn blocked(task: &Task, settings: &Settings) -> Option<String> {
+    if task.trigger.is_webhook() && !settings.webhooks {
+        return Some("Webhooks are off. Turn on \"Receive webhooks on this computer\" to run it.".into());
+    }
+    if task.workflow.is_some() && !settings.workflows {
+        return Some("Workflows are off. Turn them on in Settings → Labs to run it.".into());
+    }
+    None
+}
+
+fn spent(task: &Task) -> bool {
+    task.last_run_at.is_some_and(|at| at >= task.anchor)
+}
+
+fn one_thread(task: &Task) -> bool {
+    task.thread_mode != ThreadMode::NewThread
+}
+
+/// Handed to the host and not ended.
+fn active(run: &Run) -> bool {
+    matches!(run.status, RunStatus::Running | RunStatus::Waiting) || run.status == RunStatus::Queued && run.started_at.is_some()
+}
+
+impl Engine {
+    pub fn open(root: &Path) -> Engine {
+        let files = Files::new(root);
+        let mut broken = None;
+        let mut load = |error: String| {
+            broken.get_or_insert(error);
+        };
+        let data = Data {
+            tasks: files.tasks().unwrap_or_else(|error| {
+                load(error);
+                Vec::new()
+            }),
+            runs: files.runs().unwrap_or_else(|error| {
+                load(error);
+                Vec::new()
+            }),
+            settings: files.settings().unwrap_or_else(|error| {
+                load(error);
+                Settings::default()
+            }),
+            secrets: files.secrets().unwrap_or_else(|error| {
+                load(error);
+                BTreeMap::new()
+            }),
+            memory: files.memory().unwrap_or_else(|error| {
+                load(error);
+                Memory::default()
+            }),
+        };
+        Engine { files, state: Mutex::new(State { data, rate: HashMap::new(), revision: 1, broken, unchecked: true }), flow: Mutex::new(()) }
+    }
+
+    pub fn workflows_dir(&self) -> PathBuf {
+        self.files.workflows()
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.state.lock().unwrap().data.settings.clone()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.state.lock().unwrap().revision
+    }
+
+    /// Changes the state and writes the files that changed. A write that fails leaves the state as it was.
+    fn write<R>(&self, change: impl FnOnce(&mut Data) -> Result<R, String>) -> Result<R, String> {
+        let mut state = self.state.lock().unwrap();
+        if let Some(broken) = &state.broken {
+            return Err(broken.clone());
+        }
+        let before = state.data.clone();
+        let result = change(&mut state.data);
+        let saved = if result.is_ok() { self.persist(&before, &state.data) } else { Ok(()) };
+        match (result, saved) {
+            (Ok(value), Ok(())) => {
+                if before != state.data {
+                    state.revision += 1;
+                }
+                Ok(value)
+            }
+            (Err(error), _) | (_, Err(error)) => {
+                state.data = before;
+                Err(error)
+            }
+        }
+    }
+
+    fn persist(&self, before: &Data, after: &Data) -> Result<(), String> {
+        if before.secrets != after.secrets {
+            self.files.save_secrets(&after.secrets)?;
+        }
+        if before.tasks != after.tasks {
+            self.files.save_tasks(&after.tasks)?;
+        }
+        if before.runs != after.runs {
+            self.files.save_runs(&after.runs)?;
+        }
+        if before.settings != after.settings {
+            self.files.save_settings(&after.settings)?;
+        }
+        if before.memory != after.memory {
+            self.files.save_memory(&after.memory)?;
+        }
+        Ok(())
+    }
+
+    fn task_view(data: &Data, task: &Task) -> TaskView {
+        let blocked = blocked(task, &data.settings);
+        let next_run_at = (task.enabled && blocked.is_none()).then(|| schedule::next(&task.trigger, task.anchor, spent(task))).flatten();
+        let has_secret = data.secrets.get(&task.id).is_some_and(|secret| secret.secret.is_some());
+        let active_runs = data.runs.iter().filter(|run| run.task == task.id && !run.status.ended()).count() as u32;
+        TaskView { task: task.clone(), next_run_at, blocked, has_secret, active_runs }
+    }
+
+    pub fn view(&self, listener: ListenerView, now: u64) -> Result<View, String> {
+        let state = self.state.lock().unwrap();
+        if let Some(broken) = &state.broken {
+            return Err(broken.clone());
+        }
+        let tasks = state.data.tasks.iter().map(|task| Self::task_view(&state.data, task)).collect();
+        Ok(View { tasks, settings: state.data.settings.clone(), listener, utc_offset_minutes: schedule::utc_offset_minutes(now), revision: state.revision })
+    }
+
+    /// Makes or changes a task. A change of the schedule counts from now; a change of anything else keeps the time of
+    /// the next run.
+    pub fn save_task(&self, draft: TaskDraft, now: u64) -> Result<Task, String> {
+        let title = draft.title.trim().to_string();
+        let prompt = draft.prompt.trim().to_string();
+        if title.is_empty() {
+            return Err("Give the task a name.".into());
+        }
+        if prompt.is_empty() && draft.workflow.is_none() {
+            return Err("Write the prompt the task sends.".into());
+        }
+        if prompt.chars().count() > MAX_PROMPT_CHARS {
+            return Err(format!("The prompt is longer than {MAX_PROMPT_CHARS} characters. Nothing was saved."));
+        }
+        schedule::validate(&draft.trigger)?;
+        if let Trigger::Once { run_at } = draft.trigger
+            && run_at <= now
+        {
+            return Err("Pick a time in the future for a one-time task.".into());
+        }
+        if !draft.project.is_empty() && !(Path::new(&draft.project).is_absolute() && Path::new(&draft.project).is_dir()) {
+            return Err(format!("{} is not the full path of a folder.", draft.project));
+        }
+        if let Some(limit) = draft.concurrency
+            && !(1..=64).contains(&limit)
+        {
+            return Err("The limit of runs at once is 1 to 64.".into());
+        }
+        if let Some(file) = &draft.workflow {
+            let path = workflows::path(&self.files.workflows(), file)?;
+            if !path.is_file() {
+                return Err(format!("There is no saved workflow {file}. Save it on the Workflows page first."));
+            }
+        }
+        if draft.thread_mode == ThreadMode::NewThread && draft.thread.is_some() {
+            return Err("A task that starts a new session each run takes no session.".into());
+        }
+        let typed = draft.secret.as_deref().map(str::trim).filter(|secret| !secret.is_empty()).map(String::from);
+        self.write(|data| {
+            let existing = match &draft.id {
+                Some(id) => Some(data.tasks.iter().position(|task| task.id == *id).ok_or("The task no longer exists. Your text is kept in the form; save it as a new task.")?),
+                None => None,
+            };
+            let mut task = match existing {
+                Some(index) => data.tasks[index].clone(),
+                None => Task {
+                    id: id("task"),
+                    title: String::new(),
+                    prompt: String::new(),
+                    enabled: true,
+                    trigger: draft.trigger.clone(),
+                    project: String::new(),
+                    command: Vec::new(),
+                    thread: None,
+                    thread_mode: ThreadMode::NewThread,
+                    send_mode: SendMode::Queue,
+                    workflow: None,
+                    concurrency: None,
+                    created_at: now,
+                    updated_at: now,
+                    anchor: now,
+                    last_run_at: None,
+                    last_status: TaskStatus::Never,
+                    last_error: None,
+                    run_count: 0,
+                },
+            };
+            if task.trigger != draft.trigger {
+                task.anchor = now;
+            }
+            let was_webhook = task.trigger.is_webhook() && existing.is_some();
+            (task.title, task.prompt, task.trigger, task.project, task.command) = (title, prompt, draft.trigger.clone(), draft.project.clone(), draft.command.clone());
+            (task.thread, task.thread_mode, task.send_mode, task.workflow, task.concurrency, task.updated_at) =
+                (draft.thread.clone(), draft.thread_mode, draft.send_mode, draft.workflow.clone(), draft.concurrency, now);
+            match &task.trigger {
+                Trigger::Webhook { signature, .. } => {
+                    let secret = data.secrets.entry(task.id.clone()).or_insert_with(|| Secret { token: crypto::random_hex(32), secret: None });
+                    match (signature, typed) {
+                        (Some(_), Some(typed)) => secret.secret = Some(typed),
+                        (Some(_), None) if secret.secret.is_none() => return Err("Type the secret the sender signs with. Without one a signature cannot be checked.".into()),
+                        (Some(_), None) => {}
+                        (None, _) => secret.secret = None,
+                    }
+                }
+                _ if was_webhook => {
+                    data.secrets.remove(&task.id);
+                    data.memory.seen.remove(&task.id);
+                    data.memory.held.retain(|held| held.task != task.id);
+                }
+                _ => {}
+            }
+            match existing {
+                Some(index) => data.tasks[index] = task.clone(),
+                None => data.tasks.push(task.clone()),
+            }
+            Ok(task)
+        })
+    }
+
+    /// Pauses or resumes. A resumed task counts from now: what it missed while paused does not run.
+    pub fn set_enabled(&self, task: &str, enabled: bool, now: u64) -> Result<(), String> {
+        self.write(|data| {
+            let task = data.tasks.iter_mut().find(|saved| saved.id == task).ok_or("The task no longer exists.")?;
+            if enabled && !task.enabled && !matches!(task.trigger, Trigger::Once { .. }) {
+                task.anchor = now;
+            }
+            (task.enabled, task.updated_at) = (enabled, now);
+            Ok(())
+        })
+    }
+
+    fn drop_task(data: &mut Data, task: &str, now: u64, why: &str) -> Vec<String> {
+        data.tasks.retain(|saved| saved.id != task);
+        data.secrets.remove(task);
+        data.memory.seen.remove(task);
+        data.memory.held.retain(|held| held.task != task);
+        let mut sessions = Vec::new();
+        for run in data.runs.iter_mut().filter(|run| run.task == task && !run.status.ended()) {
+            if active(run) {
+                sessions.extend(run.session.clone());
+            }
+            (run.status, run.ended_at, run.error) = (RunStatus::Cancelled, Some(now), Some(why.to_string()));
+        }
+        sessions
+    }
+
+    /// Deletes the task with its address, secret and deliveries, and stops the runs it still has.
+    pub fn delete_task(&self, host: &dyn Host, task: &str, now: u64) -> Result<(), String> {
+        let sessions = self.write(|data| {
+            if !data.tasks.iter().any(|saved| saved.id == task) {
+                return Err("The task no longer exists.".to_string());
+            }
+            Ok(Self::drop_task(data, task, now, "The task was deleted."))
+        })?;
+        self.files.forget_deliveries(task);
+        for session in sessions {
+            let _ = host.stop(&session);
+        }
+        Ok(())
+    }
+
+    fn new_run(&self, task: &Task, cause: Cause, text: &str, now: u64) -> Run {
+        let prompt = match &task.workflow {
+            Some(file) => workflows::start_prompt(&self.files.workflows().join(file), text),
+            None => text.to_string(),
+        };
+        Run {
+            id: id("run"),
+            task: task.id.clone(),
+            title: task.title.clone(),
+            workflow: task.workflow.clone(),
+            cause,
+            status: RunStatus::Queued,
+            project: task.project.clone(),
+            command: task.command.clone(),
+            session: None,
+            prompt,
+            created_at: now,
+            started_at: None,
+            ended_at: None,
+            error: None,
+            attempts: 0,
+            retry_at: None,
+            key: None,
+            question: None,
+            reason: None,
+            delivery: None,
+        }
+    }
+
+    /// A run of the task at once, whatever its schedule says. The next `tick` starts it.
+    pub fn run_now(&self, task: &str, now: u64) -> Result<Run, String> {
+        self.write(|data| {
+            let task = data.tasks.iter().find(|saved| saved.id == task).ok_or("The task no longer exists.")?.clone();
+            if task.trigger.is_webhook() {
+                return Err("A webhook task runs when its address is called. Send a request to it instead.".into());
+            }
+            if let Some(blocked) = blocked(&task, &data.settings) {
+                return Err(blocked);
+            }
+            let run = self.new_run(&task, Cause::Manual, &task.prompt, now);
+            data.runs.push(run.clone());
+            Ok(run)
+        })
+    }
+
+    /// Starts a saved workflow outside any task. A `key` already used by a run returns that run.
+    pub fn start_workflow(&self, file: &str, input: &str, key: Option<String>, project: &str, command: Vec<String>, now: u64) -> Result<Run, String> {
+        let path = workflows::path(&self.files.workflows(), file)?;
+        if !path.is_file() {
+            return Err(format!("There is no saved workflow {file}."));
+        }
+        let key = key.map(|key| key.trim().to_string()).filter(|key| !key.is_empty());
+        self.write(|data| {
+            if !data.settings.workflows {
+                return Err("Workflows are off. Turn them on in Settings → Labs.".to_string());
+            }
+            if let Some(key) = &key
+                && let Some(run) = data.runs.iter().find(|run| run.workflow.as_deref() == Some(file) && run.key.as_ref() == Some(key))
+            {
+                return Ok(run.clone());
+            }
+            let task = Task {
+                id: String::new(),
+                title: file.trim_end_matches(".js").to_string(),
+                prompt: String::new(),
+                enabled: true,
+                trigger: Trigger::Once { run_at: now },
+                project: project.to_string(),
+                command,
+                thread: None,
+                thread_mode: ThreadMode::NewThread,
+                send_mode: SendMode::Queue,
+                workflow: Some(file.to_string()),
+                concurrency: None,
+                created_at: now,
+                updated_at: now,
+                anchor: now,
+                last_run_at: None,
+                last_status: TaskStatus::Never,
+                last_error: None,
+                run_count: 0,
+            };
+            let mut run = self.new_run(&task, Cause::Manual, input, now);
+            run.key = key;
+            data.runs.push(run.clone());
+            Ok(run)
+        })
+    }
+
+    /// The runs, newest first: of one task, of workflows only, or all.
+    pub fn runs(&self, task: Option<&str>, workflows_only: bool) -> Vec<Run> {
+        let state = self.state.lock().unwrap();
+        let mut runs: Vec<Run> = state.data.runs.iter().filter(|run| task.is_none_or(|task| run.task == task) && (!workflows_only || run.workflow.is_some())).cloned().collect();
+        runs.reverse();
+        runs
+    }
+
+    /// The run was handed to a session and has not ended: its turn is still worth following.
+    pub fn run_open(&self, run: &str) -> bool {
+        self.state.lock().unwrap().data.runs.iter().any(|saved| saved.id == run && active(saved))
+    }
+
+    pub fn set_settings(&self, patch: SettingsPatch) -> Result<Settings, String> {
+        if let Some(kept) = patch.skipped_runs_kept
+            && kept > MAX_SKIPPED_KEPT
+        {
+            return Err(format!("At most {MAX_SKIPPED_KEPT} skipped runs are kept."));
+        }
+        self.write(|data| {
+            let settings = &mut data.settings;
+            (settings.webhooks, settings.workflows) = (patch.webhooks.unwrap_or(settings.webhooks), patch.workflows.unwrap_or(settings.workflows));
+            settings.skipped_runs_kept = patch.skipped_runs_kept.unwrap_or(settings.skipped_runs_kept);
+            Ok(settings.clone())
+        })
+    }
+
+    /// Remembers the port the listener got, so the addresses stay the same after a restart.
+    pub fn set_port(&self, port: u16) -> Result<(), String> {
+        self.write(|data| {
+            data.settings.port = port;
+            Ok(())
+        })
+    }
+
+    pub fn webhook_address(&self, task: &str, origin: Option<&str>) -> Result<WebhookAddress, String> {
+        let state = self.state.lock().unwrap();
+        let secret = state.data.secrets.get(task).filter(|_| state.data.tasks.iter().any(|saved| saved.id == task && saved.trigger.is_webhook())).ok_or("This task has no webhook address.")?;
+        let path = format!("/hooks/{}", secret.token);
+        Ok(WebhookAddress { url: origin.map(|origin| format!("{origin}{path}")), path, has_secret: secret.secret.is_some() })
+    }
+
+    /// Replaces the task's address. The old one stops working at once.
+    pub fn rotate(&self, task: &str) -> Result<(), String> {
+        self.write(|data| {
+            let secret = data.secrets.get_mut(task).ok_or("This task has no webhook address.")?;
+            secret.token = crypto::random_hex(32);
+            Ok(())
+        })
+    }
+
+    pub fn deliveries(&self, task: &str) -> Result<Vec<Delivery>, String> {
+        self.files.deliveries(task)
+    }
+
+    /// What the Deliveries list keeps of a request: credentials redacted, a long body cut.
+    fn delivery(task: &str, id: &str, request: &Request, outcome: DeliveryOutcome, detail: &str, now: u64) -> Delivery {
+        let text = request.body_text();
+        let mut end = text.len().min(BODY_KEPT);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        Delivery {
+            id: id.to_string(),
+            task: task.to_string(),
+            at: now,
+            outcome,
+            detail: detail.to_string(),
+            method: request.method.clone(),
+            query: webhook::redacted_query(&request.query),
+            headers: webhook::redacted_headers(request),
+            body: text[..end].to_string(),
+            truncated: end < text.len(),
+            prompt: None,
+            run: None,
+        }
+    }
+
+    fn record(&self, delivery: Delivery) {
+        if let Err(error) = self.files.record_delivery(delivery) {
+            eprintln!("ade: automations: {error}");
+        }
+    }
+
+    /// What a request to `/hooks/<token>` becomes. An unknown token is not told apart from no task at all.
+    pub fn deliver(&self, token: &str, request: &Request, now: u64) -> Response {
+        let found = {
+            let state = self.state.lock().unwrap();
+            if state.broken.is_some() {
+                return Response::new(503, json!({"error": "unavailable"}));
+            }
+            let data = &state.data;
+            // Every token is compared, so the time taken does not say how many tasks there are or which came close.
+            let owner = data.secrets.iter().fold(None, |found, (task, secret)| if crypto::same(secret.token.as_bytes(), token.as_bytes()) { Some(task.clone()) } else { found });
+            owner.and_then(|id| data.tasks.iter().find(|task| task.id == id && task.trigger.is_webhook()).cloned()).map(|task| (data.secrets[&task.id].secret.clone(), data.settings.webhooks, task))
+        };
+        let Some((secret, receiving, task)) = found else { return Response::new(404, json!({"error": "not_found"})) };
+        let Trigger::Webhook { signature, replay_key, coalesce_key, coalesce_window_seconds, filters } = &task.trigger else { return Response::new(404, json!({"error": "not_found"})) };
+        let delivery = id("dlv");
+        let refuse = |status: u16, outcome: DeliveryOutcome, word: &str, detail: &str| {
+            self.record(Self::delivery(&task.id, &delivery, request, outcome, detail, now));
+            Response::new(status, json!({"status": word, "detail": detail}))
+        };
+        if request.body.len() > MAX_BODY {
+            return Response::new(413, json!({"error": "too_large", "detail": "The body is larger than 1 MiB."}));
+        }
+        if !receiving {
+            return refuse(403, DeliveryOutcome::Blocked, "blocked", "Webhooks are off on this computer.");
+        }
+        if !task.enabled {
+            return refuse(409, DeliveryOutcome::Blocked, "paused", "The task is paused.");
+        }
+        if let Some(signature) = signature {
+            let checked = match &secret {
+                Some(secret) => webhook::verify(signature, secret.as_bytes(), request),
+                None => Err("The task has no signing secret.".into()),
+            };
+            if let Err(detail) = checked {
+                return refuse(401, DeliveryOutcome::BadSignature, "bad_signature", &detail);
+            }
+        }
+        if let Some(detail) = webhook::failed_filter(filters, request) {
+            return refuse(200, DeliveryOutcome::Filtered, "filtered", &detail);
+        }
+        let key_of = |template: &Option<String>| {
+            template.as_ref().map(|template| webhook::render(template, request, None).text).filter(|key| !key.trim().is_empty()).map(|key| crypto::hex(&crypto::sha256(key.as_bytes())))
+        };
+        let (replay, coalesce) = (key_of(replay_key), key_of(coalesce_key));
+        let window = u64::from(coalesce_window_seconds.unwrap_or(DEFAULT_COALESCE_SECONDS)) * 1000;
+        let frame = crypto::random_hex(8);
+        let rendered = webhook::render(&task.prompt, request, Some(&frame)).text;
+        enum Taken {
+            Duplicate,
+            Limited,
+            Coalesced,
+            Run(String),
+        }
+        let taken = {
+            let mut state = self.state.lock().unwrap();
+            let recent = state.rate.entry(task.id.clone()).or_default();
+            while recent.front().is_some_and(|at| at + 60_000 <= now) {
+                recent.pop_front();
+            }
+            let limited = recent.len() >= RATE_PER_MINUTE;
+            let duplicate = replay.as_ref().is_some_and(|key| state.data.memory.seen.get(&task.id).and_then(|seen| seen.get(key)).is_some_and(|until| *until > now));
+            if duplicate {
+                Ok(Taken::Duplicate)
+            } else if limited {
+                Ok(Taken::Limited)
+            } else {
+                state.rate.entry(task.id.clone()).or_default().push_back(now);
+                drop(state);
+                self.write(|data| {
+                    if !data.tasks.iter().any(|saved| saved.id == task.id) {
+                        return Err("The task no longer exists.".to_string());
+                    }
+                    if let Some(key) = &replay {
+                        data.memory.seen.entry(task.id.clone()).or_default().insert(key.clone(), now + REPLAY_MS);
+                    }
+                    if let Some(key) = coalesce {
+                        match data.memory.held.iter_mut().find(|held| held.task == task.id && held.key == key) {
+                            // The window keeps its end; only the request it will run with changes.
+                            Some(held) => *held = Held::hold(&task.id, key, held.fire_at, delivery.clone(), request),
+                            None => data.memory.held.push(Held::hold(&task.id, key, now + window, delivery.clone(), request)),
+                        }
+                        return Ok(Taken::Coalesced);
+                    }
+                    let mut run = self.new_run(&task, Cause::Webhook, &rendered, now);
+                    run.delivery = Some(delivery.clone());
+                    let id = run.id.clone();
+                    data.runs.push(run);
+                    Ok(Taken::Run(id))
+                })
+            }
+        };
+        match taken {
+            Ok(Taken::Duplicate) => refuse(200, DeliveryOutcome::Duplicate, "duplicate", "A request with this key was already taken in the last 7 days."),
+            Ok(Taken::Limited) => Response { retry_after: Some(60), ..refuse(429, DeliveryOutcome::RateLimited, "rate_limited", "More than 60 requests in a minute.") },
+            Ok(Taken::Coalesced) => {
+                self.record(Self::delivery(&task.id, &delivery, request, DeliveryOutcome::Coalesced, "Held for the coalesce window; the latest request with this key runs.", now));
+                Response::new(202, json!({"status": "coalesced", "delivery": delivery}))
+            }
+            Ok(Taken::Run(id)) => {
+                self.record(Delivery { prompt: Some(rendered), run: Some(id.clone()), ..Self::delivery(&task.id, &delivery, request, DeliveryOutcome::Accepted, "", now) });
+                Response::new(202, json!({"status": "accepted", "delivery": delivery, "run": id}))
+            }
+            Err(error) => Response::new(503, json!({"error": "unavailable", "detail": error})),
+        }
+    }
+
+    /// Makes the runs that are due at `now`: schedules, coalesce windows that closed, and held runs that may go on.
+    fn collect(&self, now: u64) -> Result<(), String> {
+        let mut logs = Vec::new();
+        self.write(|data| {
+            for index in 0..data.tasks.len() {
+                let task = data.tasks[index].clone();
+                if !task.enabled || blocked(&task, &data.settings).is_some() {
+                    continue;
+                }
+                let Some(due) = schedule::next(&task.trigger, task.anchor, spent(&task)).filter(|due| *due <= now) else { continue };
+                let mut run = self.new_run(&task, Cause::Schedule, &task.prompt, now);
+                if task.workflow.is_some() && matches!(task.trigger, Trigger::FixedTime { .. }) && now - due > schedule::DAILY_GRACE_MS {
+                    (run.status, run.ended_at, run.error) = (RunStatus::Skipped, Some(now), Some("Missed its time by more than 10 minutes while Agent was not running.".into()));
+                }
+                // Written with the run, before anything starts: a crash after this never runs the minute twice, and
+                // every run that was missed while the app was closed is this one run.
+                let saved = &mut data.tasks[index];
+                saved.anchor = now;
+                if matches!(saved.trigger, Trigger::Once { .. }) {
+                    (saved.enabled, saved.last_run_at) = (false, Some(now));
+                }
+                data.runs.push(run);
+            }
+            let (closed, open): (Vec<Held>, Vec<Held>) = std::mem::take(&mut data.memory.held).into_iter().partition(|held| held.fire_at <= now);
+            data.memory.held = open;
+            for held in closed {
+                let Some(task) = data.tasks.iter().find(|task| task.id == held.task && task.enabled).cloned() else { continue };
+                let request = held.request();
+                let rendered = webhook::render(&task.prompt, &request, Some(&crypto::random_hex(8))).text;
+                let mut run = self.new_run(&task, Cause::Webhook, &rendered, now);
+                run.delivery = Some(held.delivery.clone());
+                logs.push((task.id.clone(), held.delivery.clone(), request, rendered, run.id.clone()));
+                data.runs.push(run);
+            }
+            let workflows = data.settings.workflows;
+            for run in data.runs.iter_mut().filter(|run| run.status == RunStatus::Held && workflows) {
+                run.status = RunStatus::Queued;
+            }
+            for seen in data.memory.seen.values_mut() {
+                seen.retain(|_, until| *until > now);
+            }
+            data.memory.seen.retain(|_, seen| !seen.is_empty());
+            Self::prune(data);
+            Ok(())
+        })?;
+        for (task, delivery, request, rendered, run) in logs {
+            self.record(Delivery { prompt: Some(rendered), run: Some(run), ..Self::delivery(&task, &delivery, &request, DeliveryOutcome::Accepted, "Ran when the coalesce window closed.", now) });
+        }
+        Ok(())
+    }
+
+    /// Drops the oldest ended runs past what is kept: `RUNS_KEPT` per task, and the setting's count of skipped runs
+    /// per workflow.
+    fn prune(data: &mut Data) {
+        let skipped_kept = data.settings.skipped_runs_kept as usize;
+        let (mut ended, mut skipped): (HashMap<String, usize>, HashMap<String, usize>) = (HashMap::new(), HashMap::new());
+        let mut old = Vec::new();
+        for (index, run) in data.runs.iter().enumerate().rev() {
+            if run.status == RunStatus::Skipped {
+                let count = skipped.entry(run.workflow.clone().unwrap_or_else(|| run.task.clone())).or_default();
+                *count += 1;
+                if *count > skipped_kept {
+                    old.push(index);
+                }
+            } else if run.status.ended() {
+                let count = ended.entry(run.task.clone()).or_default();
+                *count += 1;
+                if *count > RUNS_KEPT {
+                    old.push(index);
+                }
+            }
+        }
+        for index in old {
+            data.runs.remove(index);
+        }
+    }
+
+    fn decide(host: &dyn Host, run: &Run, task: Option<&Task>, settings: &Settings) -> Decision {
+        if run.workflow.is_some() && !settings.workflows {
+            return Decision::Hold;
+        }
+        let (thread, fresh, auto) = match task.filter(|task| one_thread(task)) {
+            Some(task) => (task.thread.clone(), task.thread_mode == ThreadMode::FreshSession, task.thread_mode == ThreadMode::Continue && task.send_mode == SendMode::Auto),
+            None => (None, false, false),
+        };
+        // A paused run that is resumed goes on in the session it has.
+        let (session, bound) = match (&run.session, thread) {
+            (Some(session), _) => (session.clone(), false),
+            (None, Some(thread)) => (thread, true),
+            (None, None) => {
+                return Decision::Launch(Launch {
+                    run: run.id.clone(),
+                    target: Target::New { project: run.project.clone(), command: run.command.clone(), title: run.title.clone() },
+                    prompt: run.prompt.clone(),
+                });
+            }
+        };
+        let fresh = fresh && bound;
+        let launch = |via: Via| Decision::Launch(Launch { run: run.id.clone(), target: Target::Session { id: session.clone(), fresh, via }, prompt: run.prompt.clone() });
+        match host.session(&session) {
+            SessionState::Missing if bound => Decision::DropTask(GONE.into()),
+            SessionState::Missing => Decision::Fail("The run's session was deleted.".into()),
+            SessionState::Archived => {
+                Decision::Fail("The task's session is archived, so the run did not start. Unarchive it, or settle a session instead of archiving it to keep its task running.".into())
+            }
+            // Only a conversation that goes on has a turn to join; a fresh session waits for the turn to end.
+            SessionState::Busy { serve: true } if bound && !fresh => launch(if auto { Via::Steer } else { Via::Queue }),
+            SessionState::Busy { .. } => Decision::Wait,
+            SessionState::Idle => launch(Via::Start),
+        }
+    }
+
+    /// Checks the runs the last launch of the app left running against their sessions, once.
+    fn reconcile(&self, host: &dyn Host, now: u64) -> Result<(), String> {
+        let open: Vec<(String, String)> = {
+            let mut state = self.state.lock().unwrap();
+            if !std::mem::take(&mut state.unchecked) {
+                return Ok(());
+            }
+            state.data.runs.iter().filter(|run| active(run)).filter_map(|run| Some((run.id.clone(), run.session.clone()?))).collect()
+        };
+        let lost: Vec<String> = open.into_iter().filter(|(_, session)| !matches!(host.session(session), SessionState::Busy { .. })).map(|(run, _)| run).collect();
+        if lost.is_empty() {
+            return Ok(());
+        }
+        self.write(|data| {
+            for run in data.runs.iter_mut().filter(|run| lost.contains(&run.id)) {
+                match run.workflow {
+                    Some(_) => (run.status, run.error) = (RunStatus::Paused, Some(CLOSED.into())),
+                    None => (run.status, run.ended_at, run.error) = (RunStatus::Failed, Some(now), Some(CLOSED.into())),
+                }
+                let failed = run.status == RunStatus::Failed;
+                if let Some(task) = data.tasks.iter_mut().find(|task| task.id == run.task).filter(|_| failed) {
+                    (task.last_status, task.last_error) = (TaskStatus::Failed, Some(CLOSED.into()));
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Makes the runs that are due and starts every run that may start. Safe to call at any time and from any thread.
+    pub fn tick(&self, host: &dyn Host, now: u64) -> Result<(), String> {
+        let _flow = self.flow.lock().unwrap();
+        self.reconcile(host, now)?;
+        let bound: Vec<String> = self.state.lock().unwrap().data.tasks.iter().filter(|task| one_thread(task)).filter_map(|task| task.thread.clone()).collect();
+        for session in bound.into_iter().filter(|session| host.session(session) == SessionState::Missing) {
+            self.session_event(host, SessionEvent::Deleted { session }, now)?;
+        }
+        self.collect(now)?;
+        let (waiting, tasks, settings, mut busy): (Vec<Run>, Vec<Task>, Settings, HashMap<String, u32>) = {
+            let state = self.state.lock().unwrap();
+            let data = &state.data;
+            let waiting = data.runs.iter().filter(|run| run.status == RunStatus::Queued && run.started_at.is_none() && run.retry_at.is_none_or(|at| at <= now)).cloned().collect();
+            let mut busy = HashMap::new();
+            for run in data.runs.iter().filter(|run| active(run)) {
+                *busy.entry(run.task.clone()).or_default() += 1;
+            }
+            (waiting, data.tasks.clone(), data.settings.clone(), busy)
+        };
+        let mut dropped: Vec<String> = Vec::new();
+        for run in waiting {
+            let task = tasks.iter().find(|task| task.id == run.task && !run.task.is_empty());
+            if dropped.contains(&run.task) {
+                continue;
+            }
+            let limit = task.and_then(|task| task.concurrency).unwrap_or(u32::MAX);
+            let decision = if busy.get(&run.task).copied().unwrap_or(0) >= limit { Decision::Wait } else { Self::decide(host, &run, task, &settings) };
+            let outcome = match &decision {
+                Decision::Launch(launch) => Some(host.launch(launch)),
+                _ => None,
+            };
+            if matches!(outcome, Some(Ok(_))) {
+                *busy.entry(run.task.clone()).or_default() += 1;
+            }
+            if matches!(decision, Decision::DropTask(_)) {
+                dropped.push(run.task.clone());
+                self.files.forget_deliveries(&run.task);
+            }
+            self.write(|data| {
+                if let Decision::DropTask(why) = &decision {
+                    Self::drop_task(data, &run.task, now, why);
+                    return Ok(());
+                }
+                let Some(saved) = data.runs.iter_mut().find(|saved| saved.id == run.id) else { return Ok(()) };
+                let task = data.tasks.iter_mut().find(|task| task.id == run.task && !run.task.is_empty());
+                let mut status = None;
+                match (&decision, outcome) {
+                    (Decision::Hold, _) => saved.status = RunStatus::Held,
+                    (Decision::Wait, _) => status = Some((TaskStatus::Queued, None)),
+                    (Decision::Fail(error), _) => {
+                        (saved.status, saved.ended_at, saved.error) = (RunStatus::Failed, Some(now), Some(error.clone()));
+                        status = Some((TaskStatus::Failed, Some(error.clone())));
+                    }
+                    (_, Some(Ok(launched))) => {
+                        saved.status = if launched.queued { RunStatus::Queued } else { RunStatus::Running };
+                        (saved.session, saved.started_at, saved.retry_at, saved.error) = (Some(launched.session.clone()), Some(now), None, None);
+                        if let Some(task) = task {
+                            if one_thread(task) && task.thread.is_none() {
+                                task.thread = Some(launched.session.clone());
+                            }
+                            (task.last_run_at, task.run_count, task.last_error) = (Some(now), task.run_count + 1, None);
+                            task.last_status = if launched.queued { TaskStatus::Queued } else { TaskStatus::Running };
+                        }
+                        return Ok(());
+                    }
+                    (_, Some(Err(error))) if saved.workflow.is_some() => {
+                        saved.attempts += 1;
+                        saved.error = Some(error.clone());
+                        match RETRY_MS.get(saved.attempts as usize - 1) {
+                            Some(wait) => saved.retry_at = Some(now + wait),
+                            None => (saved.status, saved.retry_at) = (RunStatus::Paused, None),
+                        }
+                        status = Some((TaskStatus::Failed, Some(error)));
+                    }
+                    (_, Some(Err(error))) => {
+                        (saved.status, saved.ended_at, saved.error, saved.attempts) = (RunStatus::Failed, Some(now), Some(error.clone()), saved.attempts + 1);
+                        status = Some((TaskStatus::Failed, Some(error)));
+                    }
+                    (Decision::Launch(_) | Decision::DropTask(_), None) => {}
+                }
+                if let (Some(task), Some((status, error))) = (task, status) {
+                    (task.last_status, task.last_error) = (status, error);
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// When `tick` next has something to do by the clock alone.
+    pub fn next_wake(&self, now: u64) -> Option<u64> {
+        let state = self.state.lock().unwrap();
+        let data = &state.data;
+        let due = data.tasks.iter().filter(|task| task.enabled && blocked(task, &data.settings).is_none()).filter_map(|task| schedule::next(&task.trigger, task.anchor, spent(task)));
+        let held = data.memory.held.iter().map(|held| held.fire_at);
+        let retries = data.runs.iter().filter(|run| run.status == RunStatus::Queued).filter_map(|run| run.retry_at);
+        due.chain(held).chain(retries).min().map(|at| at.max(now))
+    }
+
+    /// Hears what happened to a run's turn or to a session. An event for a run that already ended changes nothing.
+    pub fn session_event(&self, host: &dyn Host, event: SessionEvent, now: u64) -> Result<(), String> {
+        let mut settle = None;
+        let mut gone = Vec::new();
+        self.write(|data| {
+            let open = |data: &Data, run: &str| data.runs.iter().position(|saved| saved.id == run && active(saved));
+            match &event {
+                SessionEvent::TurnStarted { run } => {
+                    if let Some(index) = open(data, run).filter(|index| data.runs[*index].status == RunStatus::Queued) {
+                        data.runs[index].status = RunStatus::Running;
+                        let task = data.runs[index].task.clone();
+                        if let Some(task) = data.tasks.iter_mut().find(|saved| saved.id == task) {
+                            task.last_status = TaskStatus::Running;
+                        }
+                    }
+                }
+                SessionEvent::TurnEnded { run, replied, error } => {
+                    let Some(index) = open(data, run) else { return Ok(()) };
+                    let run = &mut data.runs[index];
+                    let status = match (error, run.workflow.is_some(), *replied) {
+                        // A workflow keeps what its steps did; Resume goes on in the same session.
+                        (Some(_), true, _) => RunStatus::Paused,
+                        (Some(_), false, _) => RunStatus::Failed,
+                        (None, true, _) | (None, false, true) => RunStatus::Succeeded,
+                        (None, false, false) => RunStatus::Quiet,
+                    };
+                    (run.status, run.error, run.question) = (status, error.clone(), None);
+                    if status.ended() {
+                        run.ended_at = Some(now);
+                    }
+                    if status == RunStatus::Quiet {
+                        settle = run.session.clone();
+                    }
+                    let task = run.task.clone();
+                    if let Some(task) = data.tasks.iter_mut().find(|saved| saved.id == task) {
+                        (task.last_status, task.last_error) = (if error.is_some() { TaskStatus::Failed } else { TaskStatus::Succeeded }, error.clone());
+                    }
+                }
+                SessionEvent::Asked { run, question } => {
+                    if let Some(index) = open(data, run) {
+                        (data.runs[index].status, data.runs[index].question) = (RunStatus::Waiting, Some(question.as_ref().clone()));
+                    }
+                }
+                SessionEvent::Answered { run, question } => {
+                    if let Some(index) =
+                        open(data, run).filter(|index| data.runs[*index].status == RunStatus::Waiting && data.runs[*index].question.as_ref().is_some_and(|asked| asked.id == *question))
+                    {
+                        data.runs[index].status = RunStatus::Running;
+                        if let Some(asked) = &mut data.runs[index].question {
+                            asked.answered_at.get_or_insert(now);
+                        }
+                    }
+                }
+                SessionEvent::Deleted { session } => {
+                    let bound: Vec<String> = data.tasks.iter().filter(|task| one_thread(task) && task.thread.as_deref() == Some(session.as_str())).map(|task| task.id.clone()).collect();
+                    for task in &bound {
+                        Self::drop_task(data, task, now, GONE);
+                    }
+                    gone = bound;
+                    for run in data.runs.iter_mut().filter(|run| run.session.as_deref() == Some(session.as_str()) && !run.status.ended()) {
+                        (run.status, run.ended_at, run.error) = (RunStatus::Cancelled, Some(now), Some("The run's session was deleted.".into()));
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        for task in gone {
+            self.files.forget_deliveries(&task);
+        }
+        if let Some(session) = settle
+            && let Err(error) = host.settle(&session)
+        {
+            eprintln!("ade: automations: {error}");
+        }
+        Ok(())
+    }
+
+    /// Answers the question a run waits on, or withdraws it with `choice` None. The host is asked first: a question
+    /// that was answered elsewhere stays as it is here.
+    pub fn answer(&self, host: &dyn Host, run: &str, choice: Option<&str>, reason: Option<&str>, now: u64) -> Result<(), String> {
+        let reason = reason.map(str::trim).filter(|reason| !reason.is_empty());
+        let (session, question) = {
+            let state = self.state.lock().unwrap();
+            let run = state.data.runs.iter().find(|saved| saved.id == run).ok_or("The run no longer exists.")?;
+            let question = run
+                .question
+                .clone()
+                .filter(|question| question.answered_at.is_none() && run.status == RunStatus::Waiting)
+                .ok_or("This run has no open question. It may have been answered elsewhere.")?;
+            (run.session.clone().ok_or("The run has no session to answer.")?, question)
+        };
+        if let Some(choice) = choice {
+            let picked = question.choices.iter().find(|option| option.value == choice);
+            if !question.choices.is_empty() && picked.is_none() {
+                return Err(format!("\"{choice}\" is not one of the answers."));
+            }
+            if picked.is_some_and(|option| option.require_reason) && reason.is_none() {
+                return Err(format!("\"{choice}\" needs a reason. Type why, then answer again."));
+            }
+        }
+        host.answer(&session, &question, choice, reason)?;
+        self.write(|data| {
+            if let Some(saved) = data.runs.iter_mut().find(|saved| saved.id == run) {
+                saved.status = RunStatus::Running;
+                if let Some(asked) = &mut saved.question {
+                    (asked.answered_at, asked.answer, asked.reason) = (Some(now), choice.map(String::from), reason.map(String::from));
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Puts a paused run, or one waiting for its retry, back in line to start now.
+    pub fn resume(&self, run: &str) -> Result<(), String> {
+        self.write(|data| {
+            let run = data.runs.iter_mut().find(|saved| saved.id == run).ok_or("The run no longer exists.")?;
+            let retrying = run.status == RunStatus::Queued && run.retry_at.is_some();
+            if run.status != RunStatus::Paused && !retrying {
+                return Err("Only a paused run can be resumed.".to_string());
+            }
+            (run.status, run.retry_at, run.attempts, run.started_at, run.error) = (RunStatus::Queued, None, 0, None, None);
+            Ok(())
+        })
+    }
+
+    /// Cancels a run for good and stops its session's turn.
+    pub fn cancel(&self, host: &dyn Host, run: &str, reason: Option<&str>, now: u64) -> Result<(), String> {
+        let session = self.write(|data| {
+            let run = data.runs.iter_mut().find(|saved| saved.id == run).ok_or("The run no longer exists.")?;
+            if run.status.ended() {
+                return Err("The run already ended.".to_string());
+            }
+            let session = run.session.clone().filter(|_| active(run));
+            (run.status, run.ended_at, run.reason) = (RunStatus::Cancelled, Some(now), reason.map(str::trim).filter(|reason| !reason.is_empty()).map(String::from));
+            Ok(session)
+        })?;
+        match session {
+            Some(session) => host.stop(&session).map_err(|error| format!("The run is cancelled, but its session did not stop: {error}")),
+            None => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod tests;
