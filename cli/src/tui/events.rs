@@ -76,6 +76,11 @@ impl App {
                     self.editor.set_ghost(Some(text));
                 }
             }
+            Msg::PullRequests(list) => {
+                if self.pull_requests.is_some() {
+                    self.pull_requests = Some(list);
+                }
+            }
             Msg::StatusLine(lines) => self.custom_status_lines = lines,
             Msg::Reload(command) => {
                 // Typed or delivered while the update downloaded, they live only in this process.

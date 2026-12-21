@@ -158,6 +158,11 @@ impl App {
             if self.editor.is_empty() && self.editor.ghost().is_none() {
                 editor_rows[0].push(span("Ask, /command, @file", DIM));
             }
+            if let Some(tail) = self.completion_tail() {
+                let row = &mut editor_rows[cursor_row];
+                let room = width.saturating_sub(line_width(row) + 1);
+                row.extend(truncate(&vec![span(tail, DIM)], room));
+            }
             let shown = editor_rows.len().min(EDITOR_ROWS);
             let editor_first = self.layout.editor_first.clamp((cursor_row + 1).saturating_sub(shown), cursor_row).min(editor_rows.len() - shown);
             let below = editor_rows.len() - editor_first - shown;

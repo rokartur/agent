@@ -302,6 +302,15 @@ impl App {
                     let path = &matches[self.menu_index.min(menu_len - 1)].0;
                     self.accept_path(path);
                 }
+                KeyCode::Tab if self.pr_query().is_some() => {
+                    let name = matches[self.menu_index.min(menu_len - 1)].0.clone();
+                    self.accept_pull_request(&name);
+                }
+                KeyCode::Tab if self.snippet_query().is_some() => {
+                    let name = matches[self.menu_index.min(menu_len - 1)].0.clone();
+                    self.accept_snippet(&name);
+                }
+                KeyCode::Enter if self.pr_query().is_some() || self.snippet_query().is_some() => self.edit(key, ctrl, alt, shift),
                 // Prose holds `/api` and `/tmp`, so Enter there sends the prompt and only Tab picks a skill.
                 KeyCode::Tab if self.skill_query().is_some() => {
                     let name = &matches[self.menu_index.min(menu_len - 1)].0;
@@ -324,6 +333,7 @@ impl App {
             self.menu_index = 0;
             self.input_selection = Selection::default();
             self.show_shortcuts = false;
+            self.load_pull_requests();
         }
     }
 

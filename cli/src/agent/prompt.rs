@@ -595,7 +595,7 @@ fn placeholder(after: &str, args: &[String], all: &str) -> Option<(String, usize
     (digits > 0).then(|| (positional(number(&after[..digits])), digits))
 }
 
-fn without_frontmatter(content: &str) -> &str {
+pub fn without_frontmatter(content: &str) -> &str {
     content.strip_prefix("---").and_then(|rest| rest.split_once("\n---")).map_or(content, |(_, body)| body).trim()
 }
 

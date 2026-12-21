@@ -105,6 +105,10 @@ impl Editor {
         self.lines.len() == 1 && self.lines[0].is_empty()
     }
 
+    pub fn at_end(&self) -> bool {
+        self.row + 1 == self.lines.len() && self.col == self.lines[self.row].chars().count()
+    }
+
     pub fn set_ghost(&mut self, text: Option<String>) {
         self.ghost = text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     }

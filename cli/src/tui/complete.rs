@@ -5,6 +5,13 @@ impl App {
         if let Some(query) = self.workspace_query() {
             return self.workspace_matches(query);
         }
+        if let Some(query) = self.pr_query() {
+            return list::search(self.pull_requests.iter().flatten().cloned(), query, |(number, title)| format!("{number} {title}"));
+        }
+        if let Some(query) = self.snippet_query() {
+            let skills: Vec<_> = self.enabled_skills().map(|skill| (skill.name.clone(), skill.description.split_whitespace().collect::<Vec<_>>().join(" "))).collect();
+            return matching_commands(&skills, &format!("/{query}"));
+        }
         match self.file_query() {
             Some(query) => self.listed_paths(query),
             None => {
@@ -82,8 +89,85 @@ impl App {
         cached.1.clone()
     }
 
+    /// A mid-text `/word` or a `$word`: both pick a skill to run.
     pub(super) fn skill_query(&self) -> Option<&str> {
-        mid_text_skill(self.editor.before_cursor())
+        let before = self.editor.before_cursor();
+        mid_text_skill(before).or_else(|| sigil_word(before, '$'))
+    }
+
+    /// A `:word` picks a skill whose body goes into the draft.
+    pub(super) fn snippet_query(&self) -> Option<&str> {
+        sigil_word(self.editor.before_cursor(), ':')
+    }
+
+    /// A `#word` picks a pull request of this repository.
+    pub(super) fn pr_query(&self) -> Option<&str> {
+        sigil_word(self.editor.before_cursor(), '#')
+    }
+
+    /// Lists pull requests in the background once a `#` menu opens; a closed menu forgets them so the next one is fresh.
+    pub(super) fn load_pull_requests(&mut self) {
+        if self.pr_query().is_none() {
+            self.pull_requests = None;
+            return;
+        }
+        if self.pull_requests.is_some() {
+            return;
+        }
+        self.pull_requests = Some(Vec::new());
+        let (cwd, events) = (self.cwd.clone(), self.events.clone());
+        std::thread::spawn(move || {
+            let _ = events.send(Msg::PullRequests(recent_pull_requests(&cwd)));
+        });
+    }
+
+    /// Swaps the typed `#query` for `#N` and the pull request's title, body and diff as a pasted block.
+    pub(super) fn accept_pull_request(&mut self, number: &str) {
+        let attached = match pull_request_text(&self.cwd, &number[1..]) {
+            Ok(text) => text,
+            Err(error) => return self.push(Item::Error(error)),
+        };
+        let typed = self.pr_query().map_or(0, |query| query.chars().count() + 1);
+        for _ in 0..typed {
+            self.editor.backspace();
+        }
+        self.editor.insert(&format!("{number} "));
+        self.editor.paste(&attached);
+        self.editor.insert(" ");
+        self.menu_index = 0;
+    }
+
+    /// Swaps the typed `:query` for the skill's body without its frontmatter.
+    pub(super) fn accept_snippet(&mut self, name: &str) {
+        let skill = self.skills.iter().find(|skill| skill.name == name).expect("the menu lists loaded skills");
+        let content = match std::fs::read_to_string(&skill.path) {
+            Ok(content) => content,
+            Err(error) => return self.push(Item::Error(format!("Cannot read {}: {error}", skill.path.display()))),
+        };
+        let typed = self.snippet_query().map_or(0, |query| query.chars().count() + 1);
+        for _ in 0..typed {
+            self.editor.backspace();
+        }
+        self.editor.insert(crate::agent::prompt::without_frontmatter(&content));
+        self.menu_index = 0;
+    }
+
+    /// The rest of the highlighted pick after the typed word, drawn dim after the cursor; None when the pick does not start with it.
+    pub(super) fn completion_tail(&self) -> Option<String> {
+        if !self.editor.at_end() {
+            return None;
+        }
+        let matches = self.menu_matches();
+        let pick = &matches.get(self.menu_index.min(matches.len().checked_sub(1)?))?.0;
+        let word = self.editor.before_cursor().rsplit(char::is_whitespace).next()?;
+        let unsigiled = word.strip_prefix(['/', '$', ':', '#', '@']).unwrap_or(word);
+        let names = [pick.as_str(), pick.strip_prefix("skill:").unwrap_or(pick), pick.rsplit(' ').next().unwrap_or(pick)];
+        for typed in [word, unsigiled] {
+            if let Some(tail) = names.iter().find_map(|name| name.strip_prefix(typed).filter(|tail| !tail.is_empty())) {
+                return Some(tail.to_string());
+            }
+        }
+        None
     }
 
     pub(super) fn accept_skill(&mut self, name: &str) {
@@ -140,7 +224,13 @@ impl App {
         if matches.is_empty() {
             return Vec::new();
         }
-        let slash = self.file_query().is_none() && self.workspace_query().is_none();
+        let sigil = if self.snippet_query().is_some() {
+            ":"
+        } else if self.file_query().is_none() && self.workspace_query().is_none() && self.pr_query().is_none() {
+            "/"
+        } else {
+            ""
+        };
         let selected = self.menu_index.min(matches.len() - 1);
         let menu_rows = self.settings.menu_rows;
         let first = (selected + 1).saturating_sub(menu_rows);
@@ -148,7 +238,7 @@ impl App {
         for (index, (name, description)) in matches.iter().enumerate().skip(first).take(menu_rows) {
             let is_selected = index == selected;
             let (marker, marker_style, name_style, desc_style) = if is_selected { ("  → ", OK, BRIGHT.bold(), BRIGHT) } else { ("    ", MUTED, MUTED, MUTED) };
-            let label = if slash { format!("/{name}") } else { name.clone() };
+            let label = format!("{sigil}{name}");
             let row = vec![span(marker, marker_style), span(format!("{label:<31} "), name_style), span(description.lines().next().unwrap_or_default(), desc_style)];
             rows.push(truncate(&row, width));
         }
@@ -190,6 +280,38 @@ pub(super) fn mid_text_skill(before: &str) -> Option<&str> {
     let name = word.strip_prefix('/')?;
     let in_front = before[..before.len() - word.len()].trim();
     (!in_front.is_empty() && !before.starts_with('!') && !name.contains('/')).then_some(name)
+}
+
+/// The `<sigil>word` right before the cursor, without the sigil. A shell line and a word holding a path or another sigil open no menu.
+pub(super) fn sigil_word(before: &str, sigil: char) -> Option<&str> {
+    let name = before.rsplit(char::is_whitespace).next()?.strip_prefix(sigil)?;
+    (!before.starts_with('!') && !name.contains(['/', '$', ':', '#', '@'])).then_some(name)
+}
+
+/// The repository's 30 newest pull requests as `#N` and title; empty when `gh` fails, as outside a GitHub repository.
+fn recent_pull_requests(cwd: &Path) -> Vec<(String, String)> {
+    let Ok(output) = crate::process::command("gh").args(["pr", "list", "--state", "all", "--limit", "30", "--json", "number,title,state"]).current_dir(cwd).output() else { return Vec::new() };
+    let list: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap_or_default();
+    list.iter().map(|pr| (format!("#{}", pr["number"]), format!("{} · {}", pr["title"].as_str().unwrap_or_default(), pr["state"].as_str().unwrap_or_default().to_lowercase()))).collect()
+}
+
+fn pull_request_text(cwd: &Path, number: &str) -> Result<String, String> {
+    let gh = |args: &[&str]| -> Result<String, String> {
+        let output = crate::process::command("gh").args(args).current_dir(cwd).output().map_err(|error| format!("gh: {error}"))?;
+        if !output.status.success() {
+            return Err(format!("gh {}: {}", args.join(" "), String::from_utf8_lossy(&output.stderr).trim()));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    let view: Value = serde_json::from_str(&gh(&["pr", "view", number, "--json", "title,body,url"])?).map_err(|error| format!("gh pr view {number}: {error}"))?;
+    let diff = gh(&["pr", "diff", number])?;
+    Ok(format!(
+        "Pull request #{number}: {}\n{}\n\n{}\n\n```diff\n{}\n```",
+        view["title"].as_str().unwrap_or_default(),
+        view["url"].as_str().unwrap_or_default(),
+        view["body"].as_str().unwrap_or_default(),
+        diff.trim_end()
+    ))
 }
 
 fn with_hint(hint: &Option<String>, description: String) -> String {

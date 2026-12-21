@@ -190,6 +190,7 @@ enum Msg {
     Done(Result<String, String>),
     /// Suggested next prompt from `small_model` after a turn completes.
     Suggestion(String),
+    PullRequests(Vec<(String, String)>),
     /// Output lines from the custom `status_line` command.
     StatusLine(Vec<String>),
     /// The model the worker settled on with the notice of a swapped model, and the failed model lists.
@@ -584,6 +585,8 @@ struct App {
     cwd: PathBuf,
     /// The path menu's last listing and the cwd and query it answers.
     path_matches: std::cell::RefCell<(String, Vec<(String, String)>)>,
+    /// The `#` menu's pull requests from `gh`; empty while they load, None once the menu closes.
+    pull_requests: Option<Vec<(String, String)>>,
     git: Git,
     /// When the next background git read starts; None while one runs.
     git_due: Option<Instant>,
@@ -997,6 +1000,7 @@ impl App {
             mcp: agent.mcp.clone(),
             cwd: agent.cwd.clone(),
             path_matches: Default::default(),
+            pull_requests: None,
             steering: agent.steering.clone(),
             queued_commands: VecDeque::new(),
             deferred_commands: VecDeque::new(),

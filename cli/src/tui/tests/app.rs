@@ -1056,6 +1056,46 @@ fn the_slash_menu_names_skills_skill_colon_name_at_the_start_and_mid_text() {
 }
 
 #[test]
+fn dollar_colon_and_hash_open_skill_snippet_and_pull_request_menus_with_a_dim_tail() {
+    let home = std::env::temp_dir().join(format!("agent-tui-sigil-menus-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("SKILL.md"), "---\nname: code-review\n---\nReview the diff.\n").unwrap();
+    app.skills = vec![Skill {
+        name: "code-review".into(),
+        description: "Review".into(),
+        path: home.join("SKILL.md"),
+        model_invocable: true,
+        shadows: None,
+        source: None,
+        arguments: Vec::new(),
+        argument_hint: None,
+    }];
+
+    app.editor.set("please $co");
+    assert_eq!(app.completion_tail().as_deref(), Some("de-review"));
+    app.key(KeyCode::Tab.into());
+    assert_eq!(app.editor.text(), "/skill:code-review please ");
+
+    app.editor.set("first :code");
+    assert_eq!(app.completion_tail().as_deref(), Some("-review"));
+    app.key(KeyCode::Tab.into());
+    assert_eq!(app.editor.text(), "first Review the diff.");
+
+    app.editor.set("");
+    app.key(KeyCode::Char('#').into());
+    assert_eq!(app.pull_requests, Some(Vec::new()), "the first # starts the gh listing");
+    app.handle(Msg::PullRequests(vec![("#12".into(), "Fix login · open".into()), ("#7".into(), "Docs · merged".into())]));
+    app.key(KeyCode::Char('1').into());
+    assert_eq!(app.menu_matches().into_iter().map(|m| m.0).collect::<Vec<_>>(), ["#12"]);
+    assert_eq!(app.completion_tail().as_deref(), Some("2"));
+    app.key(KeyCode::Char(' ').into());
+    assert_eq!(app.pull_requests, None, "a closed menu forgets the list");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
 fn slash_git_opens_a_sidebar_that_takes_the_keys_and_shows_a_file_diff() {
     let home = std::env::temp_dir().join(format!("agent-tui-git-sidebar-{}", std::process::id()));
     let mut app = test_app(&home);
