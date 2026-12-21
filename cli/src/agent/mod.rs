@@ -295,7 +295,8 @@ pub struct Agent {
     /// Default for a subagent call without `model`; empty means `model`.
     pub subagent_model: String,
     /// Stored web_search and fetch_content responses for get_search_content.
-    pub web: tools::web::Web,
+    web: Arc<tools::web::Web>,
+    pending_searches: Vec<search::Pending>,
     pub searches: search::Budget,
     pub spent: Spent,
     /// False in print mode: tools that need the user fail instead of waiting.
@@ -531,7 +532,8 @@ impl Agent {
             crons: Arc::default(),
             terminals: Arc::default(),
             searches: search::Budget::new(&home, &session.id, parent.is_some()),
-            web: tools::web::Web::new(&home, tools::web::store_dir()),
+            web: Arc::new(tools::web::Web::new(&home, tools::web::store_dir())),
+            pending_searches: Vec::new(),
             subagents: {
                 let mut runs = Runs::default();
                 runs.max_running = settings.max_subagents;
@@ -689,6 +691,8 @@ impl Agent {
         self.push(json!({"role": "user", "content": content}))?;
         let turns_before = self.turns;
         let result = self.run_turns(emit);
+        // Never deliver an interrupted turn's results to a later prompt.
+        self.pending_searches.clear();
         if let Err(error) = &result {
             if self.turns == turns_before {
                 // No reply means the API refused this prompt (e.g. a 400 on its image); resending it would fail again.
@@ -860,7 +864,17 @@ impl Agent {
                     emit(Event::Notice("Stopped: max_tokens".into()));
                     return Ok(answer);
                 }
-                let queued = self.take_queued(emit);
+                // Only wait once the model has no independent work left.
+                while !self.pending_searches.is_empty() && !self.search_ready() && self.follow_ups.lock().unwrap().is_empty() && self.steering.lock().unwrap().is_empty() {
+                    if self.abort.load(Ordering::Relaxed) {
+                        emit(Event::Notice(ABORTED.into()));
+                        return Ok(answer);
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                let mut queued = Vec::new();
+                self.collect_searches(&mut queued, emit)?;
+                queued.extend(self.take_queued(emit));
                 if queued.is_empty() {
                     // Every file edited this prompt, so a fix round that leaves a failing file alone still sees it fail.
                     let failures = self.run_edit_hooks(self.edited.clone(), emit);
@@ -894,7 +908,7 @@ impl Agent {
                 let bad_input = reply.bad_tool_inputs.iter().find(|bad| bad.id == id).map(|bad| bad.error.as_str());
                 let (content, _, is_error) = self.run_call(id, name, &call["input"], bad_input, emit)?;
                 // The API refuses `is_error` beside `status`, even when false.
-                let running = !is_error && self.terminals.lock().unwrap().list.iter().any(|terminal| terminal.call.as_deref() == Some(id));
+                let running = !is_error && (self.async_search(id) || self.terminals.lock().unwrap().list.iter().any(|terminal| terminal.call.as_deref() == Some(id)));
                 results.push(if running {
                     json!({"type": "tool_result", "tool_use_id": id, "content": content, "status": "running"})
                 } else {
@@ -904,6 +918,7 @@ impl Agent {
             // An aborted turn leaves steering queued, so the idle TUI sends it as the next turn.
             let stopped = self.abort.load(Ordering::Relaxed);
             if !stopped {
+                self.collect_searches(&mut results, emit)?;
                 results.extend(self.take_queued(emit));
             }
             self.push(json!({"role": "user", "content": results}))?;
@@ -945,7 +960,8 @@ impl Agent {
 
     /// Work whose result has yet to reach the model. Follow-ups are read last: a run queues its own while it flips to done.
     pub fn has_background_work(&self) -> bool {
-        self.workflows.lock().unwrap().iter().any(|run| run.is_running())
+        !self.pending_searches.is_empty()
+            || self.workflows.lock().unwrap().iter().any(|run| run.is_running())
             || self.subagents.lock().unwrap().list.iter().any(|run| run.background.load(Ordering::Relaxed) && run.is_running())
             || !self.follow_ups.lock().unwrap().is_empty()
     }
@@ -1263,7 +1279,8 @@ fn keep_finished_text(message: &mut Value) {
 /// The source of a text the agent added to a user message itself (finished background work, `!cmd` output, a move),
 /// matched by the openings their producers write. shortcut: a new producer counts as a typed prompt until it is listed here.
 pub fn harness_source(text: &str) -> Option<&'static str> {
-    const OPENINGS: [(&str, &str); 13] = [
+    const OPENINGS: [(&str, &str); 14] = [
+        ("Background WebSearch ", "web"),
         ("Background terminal ", "terminal"),
         ("[edit-hooks] ", "edit-hooks"),
         ("Edit hooks still fail ", "edit-hooks"),

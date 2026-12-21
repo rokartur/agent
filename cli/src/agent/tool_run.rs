@@ -176,7 +176,7 @@ impl Agent {
             "CronDelete" => self.crons.lock().unwrap().delete(input),
             "CronList" => Ok(self.crons.lock().unwrap().list()),
             "PushNotification" => self.push_notification(input, emit),
-            "WebSearch" => self.search_web(input, emit),
+            "WebSearch" => self.search_web(id, input, emit),
             "WebFetch" | "GetSearchContent" => self.web.run(name, input),
             "LSP" => self.lsp.query(input, &self.cwd, &self.abort),
             "AskUserQuestion" => self.ask_user(input, emit),

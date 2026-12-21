@@ -10,7 +10,7 @@ const ACCEPT: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,imag
 const USER_AGENT: &str = "Mozilla/5.0 (compatible; agent)";
 
 impl Web {
-    pub(super) fn fetch_content(&mut self, input: &Value) -> Result<String, String> {
+    pub(super) fn fetch_content(&self, input: &Value) -> Result<String, String> {
         let mut urls = super::string_list(&input["urls"]);
         if urls.is_empty()
             && let Some(url) = input["url"].as_str()

@@ -56,21 +56,25 @@ struct FakeApi {
 }
 
 fn fake_api(replies: Vec<String>) -> FakeApi {
+    let mut replies = replies.into_iter();
+    fake_api_for(move |_| replies.next())
+}
+
+fn fake_api_for(mut respond: impl FnMut(&Value) -> Option<String> + Send + 'static) -> FakeApi {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let (sent, requests) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut replies = replies.into_iter();
         for stream in listener.incoming() {
             // A session process that exits with its title request in flight drops the connection, on Windows as a reset (os error 10054).
-            let _ = answer(stream.unwrap(), &mut replies, &sent);
+            let _ = answer(stream.unwrap(), &mut respond, &sent);
         }
     });
     FakeApi { base, requests }
 }
 
 /// An error when the client went away before its whole request arrived; no reply is used up then.
-fn answer(mut stream: TcpStream, replies: &mut impl Iterator<Item = String>, sent: &Sender<Value>) -> std::io::Result<()> {
+fn answer(mut stream: TcpStream, respond: &mut impl FnMut(&Value) -> Option<String>, sent: &Sender<Value>) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut request_line = String::new();
     if reader.read_line(&mut request_line)? == 0 {
@@ -96,8 +100,9 @@ fn answer(mut stream: TcpStream, replies: &mut impl Iterator<Item = String>, sen
             let reviews = request["system"][0]["text"].as_str().is_some_and(|system| system.starts_with("You review tool calls"));
             (200, reply(&[text(if reviews { "ALLOW the fake reviewer allows every call" } else { "Fake title" })], "end_turn"))
         } else {
+            let response = respond(&request);
             let _ = sent.send(request);
-            match replies.next() {
+            match response {
                 Some(error) if error.starts_with(r#"{"error""#) => (400, error),
                 Some(reply) => (200, reply),
                 None => (400, r#"{"error":{"type":"invalid_request_error","message":"The fake API has no more replies."}}"#.to_string()),
@@ -1219,24 +1224,32 @@ fn web_search_has_eight_uses_per_call_and_a_shared_turn_limit() {
     let search = |n| tool_use(&format!("toolu_{n}"), "WebSearch", json!({"query":format!("query {n}")}));
     let hits = reply(&[json!({"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[{"type":"web_search_result","url":"https://example.org/one","title":"One"}]})], "end_turn");
     let end = reply(&[text("Done")], "end_turn");
-    let api = fake_api(vec![reply(&[search(1), search(2), search(3)], "tool_use"), hits.clone(), hits.clone(), end.clone(), reply(&[search(4)], "tool_use"), hits, end]);
+    // The main model and its isolated searches can reach the server in either order.
+    let api = fake_api_for(move |request| {
+        if request["tools"][0]["max_uses"].is_number() {
+            return Some(hits.clone());
+        }
+        let last = request["messages"].as_array().unwrap().last().unwrap()["content"].clone();
+        Some(match last[0]["text"].as_str() {
+            Some("first") => reply(&[search(1), search(2), search(3)], "tool_use"),
+            Some("second") => reply(&[search(4)], "tool_use"),
+            _ => end.clone(),
+        })
+    });
     let mut editor = Editor::start(&home, &api);
     let id = editor.new_session(&home.project());
-    editor.prompt(&id, "first").unwrap();
-    let next = || api.requests.recv_timeout(WAIT).unwrap();
-    let first = next();
-    assert!(first["tools"].as_array().unwrap().iter().any(|t| t["name"] == "WebSearch"));
-    let isolated = |req: Value| {
-        assert_eq!(req["tools"][0]["max_uses"], 8, "{req}");
-        assert_eq!(req["messages"].as_array().unwrap().len(), 1);
-    };
-    isolated(next());
-    isolated(next());
-    let last = next()["messages"].to_string();
-    assert!(last.contains("WebSearch limit reached") && last.contains("https://example.org/one"), "{last}");
-    editor.prompt(&id, "second").unwrap();
-    next();
-    isolated(next());
-    next();
-    assert!(api.requests.try_recv().is_err());
+    for (prompt, expected) in [("first", 2), ("second", 1)] {
+        editor.prompt(&id, prompt).unwrap();
+        let requests: Vec<_> = api.requests.try_iter().collect();
+        let (isolated, main): (Vec<_>, Vec<_>) = requests.iter().partition(|req| req["tools"][0]["max_uses"].is_number());
+        assert_eq!(isolated.len(), expected, "{requests:?}");
+        for req in isolated {
+            assert_eq!(req["tools"][0]["max_uses"], 8, "{req}");
+            assert_eq!(req["messages"].as_array().unwrap().len(), 1);
+        }
+        assert!(main[0]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "WebSearch"));
+        let last = main.last().unwrap()["messages"].to_string();
+        assert_eq!(last.matches("https://example.org/one").count(), if prompt == "first" { 2 } else { 3 });
+        assert!(last.contains("WebSearch limit reached"));
+    }
 }

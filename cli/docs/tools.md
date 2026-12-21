@@ -17,7 +17,11 @@ Built-in tools are defined in `tools/mod.rs` (`TOOLS` holds per-tool facts, `sch
 
 See `TOOLS` in `tools/mod.rs` and `tools/tools.json` for the live inventory and schemas. `--tools a,b` (print, json, headless, acp) and `--parent` (subagents) narrow the list; `Agent.only_tools` is the filter.
 
-## WebSearch limits
+## WebSearch and WebFetch
+
+`WebFetch` accepts a URL directly without a prior search. Its permission and destination checks still apply.
+
+`WebSearch` runs in the background so the model can continue with other work. Up to four calls can run at once. Results arrive after a tool batch or when the model ends its step. The session waits for outstanding searches before finishing. A `Code` script receives the result directly when it awaits the tool.
 
 Each `WebSearch` call can run up to eight backend searches. The model can call it again in the same answer. An interactive session starts with 200 calls and regains 100 per hour, up to its cap. Open `/usage` to see the remaining calls. Local workflow and Code workers share the parent counter. `WebFetch` and `GetSearchContent` cost no search calls.
 
