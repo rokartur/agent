@@ -1,0 +1,62 @@
+/* The diagnostics page in T3 Code's geometry: a column of at most 72rem with 2.5rem between its sections, 11px and
+   10px labels, and table heads that stay in place over their rows. The measures are adapted from T3 Code,
+   apps/web/src/components/settings/DiagnosticsSettings.tsx, ResourceTelemetryDiagnostics.tsx,
+   apps/web/src/components/WorkspacePageContainer.tsx and apps/web/src/index.css at
+   3f4e5a218213c8885d9fe10f2c4478829385e5fc. Copyright (c) 2026 T3 Tools Inc. MIT license in
+   public/licenses/t3-code-MIT.txt. Colors are the design system's. */
+.diagnostics-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+}
+.diagnostics-column {
+  display: flex;
+  width: 100%;
+  max-width: 72rem;
+  flex-direction: column;
+  gap: 2.5rem;
+  margin-inline: auto;
+  padding: 1.5rem 1.25rem 3rem;
+}
+@media (min-width: 40rem) {
+  .diagnostics-column {
+    padding-inline: 1.5rem;
+  }
+}
+.diagnostics-2xs {
+  font-size: 0.6875rem;
+  line-height: 1rem;
+}
+.diagnostics-3xs {
+  font-size: 0.625rem;
+  line-height: 0.875rem;
+}
+/* The group's own tint, made opaque so rows pass under the head without showing through. */
+.diagnostics-thead {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: color-mix(in srgb, var(--surface-raised) 40%, var(--background));
+}
+/* The triage heading stands in the welcome's place and class: index.css keeps nothing else in an empty chat. That
+   class makes every span and button medium and puts a chip under a hovered button. Here the version is lighter than
+   the machine's name beside it, and the command is a link. */
+.welcome[data-triage-hero] [data-version] {
+  font-weight: 400;
+}
+.welcome[data-triage-hero] button:hover {
+  background: none;
+}
+.diagnostics-spin {
+  animation: diagnostics-spin 1s linear infinite;
+}
+@keyframes diagnostics-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .diagnostics-spin {
+    animation: none;
+  }
+}

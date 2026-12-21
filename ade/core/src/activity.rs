@@ -3,11 +3,11 @@
 //! data of its own.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::event::{Event, Record};
+use crate::event::{self, Event, Record};
+use crate::sidebar::Status;
 use crate::store::{SessionMeta, Store, read_records};
-use crate::turn::Turn;
 
 /// Why a session waits on the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,8 +17,7 @@ pub enum Attention {
     Finished,
 }
 
-/// shortcut: each refresh reads the logs of the newest 100 sessions for their replies; keep the reply in the index if
-/// that turns out slow.
+/// Bound the history we scan on refresh. Older sessions waiting on the user must still appear in the bell.
 pub const LIMIT: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -67,12 +66,13 @@ pub struct Summary {
 /// The reply is the last unbroken run of agent text: a tool call or thought before it ends it, and a prompt after it
 /// leaves none.
 pub fn summary(records: &[Record]) -> Summary {
-    let ended = Turn::of(records).ended_at;
+    let records = records.rsplit(|record| matches!(record.event, Event::Replay)).next().unwrap_or_default();
+    let ended = records.iter().rev().find(|record| matches!(record.event, Event::TurnEnd { .. })).map(|record| record.at);
     let mut chunks = Vec::new();
     for record in records.iter().rev() {
         match &record.event {
             Event::AgentText { text } => chunks.push(text.as_str()),
-            Event::User { .. } => break,
+            Event::User { .. } | Event::TurnStart => break,
             _ if !chunks.is_empty() => break,
             _ => {}
         }
@@ -85,15 +85,17 @@ pub fn summary(records: &[Record]) -> Summary {
 /// with none of these, or archived, has no entry. Unread is what the bell shows.
 pub fn entries(metas: &[SessionMeta], waiting: &[(String, Attention)], summaries: &HashMap<String, Summary>, root: &Path) -> Vec<Entry> {
     let mut entries = Vec::new();
+    let waiting: HashMap<_, _> = waiting.iter().map(|(id, attention)| (id, *attention)).collect();
+    let empty = Summary::default();
     for meta in metas.iter().filter(|meta| !meta.archived) {
-        let attention = waiting.iter().find(|(id, _)| *id == meta.id).map(|(_, attention)| *attention);
-        let summary = summaries.get(&meta.id).cloned().unwrap_or_default();
+        let attention = waiting.get(&meta.id).copied();
+        let summary = summaries.get(&meta.id).unwrap_or(&empty);
         let (kind, at) = match (attention, summary.ended) {
             (Some(Attention::NeedsYou), _) => (Kind::NeedsYou, meta.updated),
             (_, Some(ended)) if meta.failed => (Kind::Failed, ended),
             (_, Some(ended)) => (Kind::Finished, ended),
-            // Marked unread by hand before any turn ended: the bell lists it, so the feed does too.
-            (Some(Attention::Finished), None) => (Kind::Finished, meta.updated),
+            // An unopened CLI session may have only its index entry. Its transcript stays on the server.
+            (Some(Attention::Finished), None) => (if meta.failed { Kind::Failed } else { Kind::Finished }, meta.updated),
             _ if crate::sidebar::in_worktree(meta, root) => (Kind::NewWorktree, summary.started.unwrap_or(meta.updated)),
             _ => continue,
         };
@@ -105,18 +107,53 @@ pub fn entries(metas: &[SessionMeta], waiting: &[(String, Attention)], summaries
             at,
             ago: crate::sidebar::ago(at),
             unread: attention.is_some(),
-            reply: summary.reply,
+            reply: summary.reply.clone(),
         });
     }
     entries.sort_by_key(|entry| std::cmp::Reverse(entry.at));
     entries
 }
 
-/// The feed of the newest `LIMIT` sessions, each read from its log.
-pub fn feed(store: &Store, waiting: &[(String, Attention)]) -> Vec<Entry> {
-    let metas: Vec<SessionMeta> = store.sessions().into_iter().filter(|meta| !meta.archived).take(LIMIT).collect();
-    let summaries = metas.iter().map(|meta| (meta.id.clone(), summary(&read_records(&store.session_log(&meta.id))))).collect();
-    entries(&metas, waiting, &summaries, &store.root)
+/// Index and live replies captured together. Log I/O runs after releasing the store and session locks.
+pub struct Feed {
+    root: PathBuf,
+    metas: Vec<SessionMeta>,
+    waiting: Vec<(String, Attention)>,
+    summaries: HashMap<String, Summary>,
+    logs: Vec<(String, PathBuf, bool)>,
+}
+
+impl Feed {
+    pub fn capture(store: &Store, statuses: &HashMap<String, Status>, mut live: impl FnMut(&str) -> Option<Summary>) -> Self {
+        let mut feed = Self { root: store.root.clone(), metas: Vec::new(), waiting: Vec::new(), summaries: HashMap::new(), logs: Vec::new() };
+        for meta in store.sessions().into_iter().filter(|meta| !meta.archived) {
+            if statuses.get(&meta.id) == Some(&Status::NeedsYou) {
+                feed.waiting.push((meta.id.clone(), Attention::NeedsYou));
+            } else if meta.unread {
+                feed.waiting.push((meta.id.clone(), Attention::Finished));
+            } else if feed.metas.len() >= LIMIT {
+                continue;
+            }
+            if let Some(reply) = live(&meta.id) {
+                feed.summaries.insert(meta.id.clone(), reply);
+            } else {
+                feed.logs.push((meta.id.clone(), store.session_log(&meta.id), crate::agents::attaches(&meta.command)));
+            }
+            feed.metas.push(meta);
+        }
+        feed
+    }
+
+    pub fn read(mut self) -> Vec<Entry> {
+        for (id, path, served) in self.logs {
+            let records = event::retire(read_records(&path));
+            // A serve session has no local transcript, except a previous adapter's handoff.
+            if !served || records.iter().any(|record| matches!(record.event, Event::Handoff { .. })) {
+                self.summaries.insert(id, summary(&records));
+            }
+        }
+        entries(&self.metas, &self.waiting, &self.summaries, &self.root)
+    }
 }
 
 #[cfg(test)]
@@ -124,9 +161,10 @@ mod tests {
     use std::collections::HashMap;
     use std::path::Path;
 
-    use super::{Attention, Entry, Kind, entries, summary};
+    use super::{Attention, Entry, Feed, Kind, LIMIT, entries, summary};
     use crate::event::{Event, Record};
-    use crate::store::SessionMeta;
+    use crate::sidebar::Status;
+    use crate::store::{SessionMeta, Store};
 
     fn record(at: u64, event: Event) -> Record {
         Record { seq: at, at, event }
@@ -143,6 +181,66 @@ mod tests {
         let mut asked_again = turn.clone();
         asked_again.push(record(7, Event::User { text: "more".into(), attachments: Vec::new() }));
         assert_eq!(summary(&asked_again).reply, "");
+    }
+
+    #[test]
+    fn a_replay_and_an_empty_new_turn_cannot_show_a_previous_reply() {
+        let mut history = vec![record(1, Event::AgentText { text: "previous".into() }), record(2, Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None })];
+        history.push(record(3, Event::TurnStart));
+        assert_eq!(summary(&history).reply, "");
+        history.push(record(4, Event::Replay));
+        let replayed = summary(&history);
+        assert_eq!((replayed.ended, replayed.reply.as_str()), (None, ""));
+    }
+
+    #[test]
+    fn the_bell_keeps_older_requests_and_the_feed_drops_retired_replies() {
+        let root = std::env::temp_dir().join(format!("ade-t3-activity-{}-{}", std::process::id(), crate::store::now_ms()));
+        let mut store = Store::open(&root).unwrap();
+        for updated in 0..(LIMIT as u64 + 2) {
+            store.save_session(SessionMeta { id: updated.to_string(), updated, unread: updated == 1, ..SessionMeta::default() }).unwrap();
+        }
+        let newest = (LIMIT + 1).to_string();
+        let (mut log, _) = store.open_session(&newest).unwrap();
+        let end = || Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None };
+        log.append(&[
+            record(0, Event::AgentText { text: "kept".into() }),
+            record(1, end()),
+            record(2, Event::AgentText { text: "discarded".into() }),
+            record(3, end()),
+            record(4, Event::Rewind { from: 2 }),
+        ])
+        .unwrap();
+        let rows = Feed::capture(&store, &HashMap::from([("0".into(), Status::NeedsYou)]), |_| None).read();
+        drop((log, store));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(rows.iter().any(|entry| entry.id == "0" && entry.kind == Kind::NeedsYou && entry.unread));
+        assert!(rows.iter().any(|entry| entry.id == "1" && entry.unread));
+        let kept = rows.iter().find(|entry| entry.id == newest).unwrap();
+        assert_eq!((kept.at, kept.reply.as_str()), (1, "kept"));
+    }
+
+    #[test]
+    fn a_cli_reply_comes_from_the_mirror_or_an_explicit_handoff() {
+        let root = std::env::temp_dir().join(format!("ade-t3-activity-cli-{}-{}", std::process::id(), crate::store::now_ms()));
+        let mut store = Store::open(&root).unwrap();
+        let end = || Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None };
+        for id in ["live", "closed", "handoff"] {
+            store.save_session(SessionMeta { id: id.into(), command: vec!["agent".into(), "serve".into()], unread: true, failed: id == "closed", updated: 5, ..SessionMeta::default() }).unwrap();
+            let (mut log, _) = store.open_session(id).unwrap();
+            log.append(&[record(0, Event::AgentText { text: "local".into() }), record(1, end())]).unwrap();
+            if id == "handoff" {
+                log.append(&[record(2, Event::Handoff { from: "acp".into(), to: "serve".into() })]).unwrap();
+            }
+        }
+        let feed = Feed::capture(&store, &HashMap::new(), |id| (id == "live").then(|| summary(&[record(3, Event::AgentText { text: "from the server".into() }), record(4, end())])));
+        drop(store);
+        let rows = feed.read();
+        std::fs::remove_dir_all(&root).unwrap();
+        let row = |id| rows.iter().find(|row| row.id == id).unwrap();
+        assert_eq!((row("live").at, row("live").reply.as_str()), (4, "from the server"));
+        assert_eq!((row("closed").kind, row("closed").reply.as_str()), (Kind::Failed, ""));
+        assert_eq!((row("handoff").at, row("handoff").reply.as_str()), (1, "local"));
     }
 
     #[test]

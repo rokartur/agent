@@ -1,77 +1,163 @@
+// The composer's add menu beyond files: a snapshot of a window, the screen of a device, a recording of either, a
+// recording of the microphone, and drawing on an attached picture. It is also where files sent to this session from
+// elsewhere in the window (`attachToComposer`) join the draft. Every file goes through the limits of one message.
+import { isTauri } from "@tauri-apps/api/core";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
-import { MenuItem, PromptInputAddMenu, usePromptInput } from "@rokartur/ui/prompt-input";
+import { MenuItem, PromptInputAddMenu, usePromptInput, type PromptFile } from "@rokartur/ui/prompt-input";
 import { useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
-import { snapshotWindow, snapshotWindows } from "./ipc";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AnnotateDialog } from "./annotate-dialog";
+import { onComposerAttach } from "./composer-attachments";
+import { attachmentProblem, checkAttachments, decodable } from "./media";
+import { mediaPermissions, voiceStatus } from "./media-ipc";
+import { RecordAudioDialog } from "./voice-recorder";
+import { CaptureDialog, RecordDialog } from "./window-snapshot-dialogs";
 
-export function ComposerAddMenu({ children }: { children?: ReactNode }) {
-  const { addFiles } = usePromptInput();
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+type Open = null | "window" | "device" | "record" | "audio" | "annotate";
+
+/** The pictures of a draft that can be drawn on. */
+export function annotatable<T extends Pick<PromptFile, "name" | "type" | "state">>(files: T[]) {
+  return files.filter((file) => file.state !== "error" && decodable(file.name, file.type));
+}
+
+type Props = {
+  /** The session of this composer: files sent to it with `attachToComposer` are added to the draft. */
+  sessionId?: string;
+  /** More items for the menu. */
+  children?: ReactNode;
+};
+
+export function ComposerAddMenu({ sessionId, children }: Props) {
+  const prompt = usePromptInput();
+  const [open, setOpen] = useState<Open>(null);
+  /** The attached picture being drawn on. */
+  const [target, setTarget] = useState<PromptFile | null>(null);
   const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
-  const windows = useQuery({ queryKey: ["snapshot-windows"], queryFn: snapshotWindows, enabled: open });
-  const capture = async (id: number) => {
-    setBusy(true);
-    setError("");
-    try {
-      const files = await snapshotWindow(id);
-      addFiles(files);
-      if (!files.some((file) => file.type === "image/png")) {
-        setNotice(
-          "Attached the window note only. Check Screen Recording permission in System Settings to include a picture.",
-        );
-      }
-      setOpen(false);
-    } catch (failure) {
-      setError(String(failure));
-    } finally {
-      setBusy(false);
-    }
+  // A build of the app without the media commands keeps the window snapshot it had and offers nothing it cannot do.
+  const media = useQuery({
+    queryKey: ["media-commands"],
+    queryFn: () =>
+      mediaPermissions().then(
+        () => true,
+        () => false,
+      ),
+    staleTime: Infinity,
+  });
+  const voice = useQuery({
+    queryKey: ["voice-commands"],
+    queryFn: () =>
+      voiceStatus().then(
+        () => true,
+        () => false,
+      ),
+    staleTime: Infinity,
+  });
+  const modern = media.data === true;
+  const mac = isTauri() && navigator.userAgent.includes("Mac");
+  const images = annotatable(prompt.files);
+
+  /** Adds what fits into one message and says which files did not, and why. */
+  const add = (files: File[], extra = "") => {
+    const { accepted, rejected } = checkAttachments(prompt.files, files);
+    if (accepted.length) prompt.addFiles(accepted);
+    const said = [extra, ...rejected.map((entry) => entry.reason)].filter(Boolean).join(" ");
+    setNotice(said);
+    if (said) prompt.announce(said);
   };
+  const latest = useRef(add);
+  latest.current = add;
+  useEffect(() => {
+    if (!sessionId) return;
+    return onComposerAttach(sessionId, (files) => latest.current(files));
+  }, [sessionId]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 8000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const close = () => setOpen(null);
   return (
     <>
       <PromptInputAddMenu>
-        {navigator.userAgent.includes("Mac") && (
-          <MenuItem
-            onSelect={() => {
-              setError("");
-              setNotice("");
-              setOpen(true);
-            }}
-          >
-            Attach a window snapshot
-          </MenuItem>
-        )}
+        {mac && <MenuItem onSelect={() => setOpen("window")}>Attach a window snapshot</MenuItem>}
+        {modern && <MenuItem onSelect={() => setOpen("device")}>Capture a device screen</MenuItem>}
+        {modern && <MenuItem onSelect={() => setOpen("record")}>Record a window or device</MenuItem>}
+        {voice.data === true && <MenuItem onSelect={() => setOpen("audio")}>Record audio</MenuItem>}
+        <MenuItem
+          disabled={!images.length}
+          onSelect={() => {
+            if (images.length === 1) setTarget(images[0]);
+            else setOpen("annotate");
+          }}
+        >
+          Annotate an image
+        </MenuItem>
         {children}
       </PromptInputAddMenu>
-      {notice && <span role="status">{notice}</span>}
+      {notice && (
+        // Anchored to the menu's place in the toolbar without taking room in it.
+        <span className="relative w-0">
+          <span
+            role="status"
+            className="absolute bottom-full left-0 z-10 mb-2 w-72 rounded-lg bg-surface-raised p-2 text-xs text-secondary shadow-md"
+          >
+            {notice}
+          </span>
+        </span>
+      )}
+      <CaptureDialog mode="window" open={open === "window"} modern={modern} onClose={close} onFiles={add} />
+      {modern && <CaptureDialog mode="device" open={open === "device"} modern onClose={close} onFiles={add} />}
+      {modern && <RecordDialog open={open === "record"} onClose={close} onFile={(file) => add([file])} />}
+      {voice.data === true && (
+        <RecordAudioDialog open={open === "audio"} onClose={close} onAudio={(file) => add([file])} />
+      )}
       <Dialog
-        open={open}
+        open={open === "annotate"}
         onOpenChange={(next) => {
-          if (!busy) setOpen(next);
+          if (!next) close();
         }}
       >
         <DialogPopup>
-          <DialogHeader
-            title="Attach a window snapshot"
-            description="Choose a window to attach its picture and accessible text."
-          />
+          <DialogHeader title="Annotate an image" description="Choose the picture to draw on." />
           <DialogBody>
-            {(error || windows.error) && <p role="alert">{error || String(windows.error)}</p>}
-            {windows.isLoading && <p role="status">Loading windows…</p>}
-            {windows.data?.length === 0 && <p>No other windows are available.</p>}
             <div className="flex max-h-80 flex-col items-start overflow-y-auto">
-              {windows.data?.map(([id, label]) => (
-                <Button key={id} disabled={busy} variant="ghost" onClick={() => void capture(id)}>
-                  {label}
+              {images.map((file) => (
+                <Button
+                  key={file.id}
+                  variant="ghost"
+                  onClick={() => {
+                    close();
+                    setTarget(file);
+                  }}
+                >
+                  {file.name}
                 </Button>
               ))}
             </div>
           </DialogBody>
         </DialogPopup>
       </Dialog>
+      {target && (
+        <AnnotateDialog
+          file={target.file}
+          onCancel={() => setTarget(null)}
+          onDone={(marked) => {
+            // The marked copy takes the original's place in the message, if it still fits there.
+            const problem = attachmentProblem(
+              marked,
+              prompt.files.filter((file) => file.id !== target.id),
+            );
+            if (problem) setNotice(problem);
+            else {
+              prompt.removeFile(target.id);
+              prompt.addFiles([marked]);
+            }
+            setTarget(null);
+          }}
+        />
+      )}
     </>
   );
 }

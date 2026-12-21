@@ -1,0 +1,347 @@
+// What the desktop suites share (plans/ade-t3-evidence/desktop.md, WIN-01…22 and CHAT-83…85): homes with fake-agent
+// sessions, the shell's commands as the page calls them, a git and a gh that reach nothing but the test's own home, a
+// client for the `agent app` socket, a development server with an identity, and the pages a custom frontend shows.
+//
+// Nothing here reads or writes the desktop's clipboard, opens an `agent://` link through the OS, or reaches a network:
+// links arrive as a launch's arguments, the clipboard is a variable of the page, and every server is on 127.0.0.1.
+
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { connect } from "node:net";
+import { join } from "node:path";
+import type { Page } from "@playwright/test";
+import type { Action, CliCommandState_Serialize, DesktopState, FrontendState_Serialize } from "../src/desktop-bindings";
+import { desktopFrontendMiddleware, worktreeKey } from "../src/desktop-frontend-vite";
+import type { SessionInfo_Serialize, Transcript_Serialize } from "../src/bindings";
+import { expect, invoke, newHome, seedIndex, type Launch } from "./app";
+
+/** The fake agent answers in three chunks, at once. */
+export const FAST = { ADE_FAKE_CHUNKS: "3", ADE_FAKE_RATE: "1000" };
+export const fakeAgent = () => [process.env.ADE_APP!, "--fake-agent"];
+
+/** A home with fake-agent sessions, the last one in front. Each runs in the home unless it names a folder. */
+export function desktopHome(sessions: { id: string; title: string; cwd?: string }[] = [{ id: "a", title: "A" }]) {
+  const home = newHome();
+  seedIndex(
+    home,
+    sessions.map((session, index) => ({
+      id: session.id,
+      title: session.title,
+      cwd: session.cwd ?? home,
+      updated: index + 1,
+      command: fakeAgent(),
+    })),
+  );
+  return home;
+}
+
+const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
+
+/**
+ * Launches the app with `args` after the harness's own, as the OS starts it for a link or a folder. The harness's
+ * `launch` takes no arguments, so for this one launch `ADE_APP` is a script that `exec`s the app with them: the
+ * process the harness started is then the app itself, as its DevTools check asks.
+ */
+export async function launchWith(launch: Launch, home: string, args: string[], env: Record<string, string> = {}) {
+  const app = process.env.ADE_APP;
+  if (!app) throw new Error("ADE_APP names the built app's executable");
+  const script = join(home, "launch-with-arguments.sh");
+  writeFileSync(script, `#!/bin/sh\nexec ${shellWord(app)} "$@" ${args.map(shellWord).join(" ")}\n`);
+  chmodSync(script, 0o755);
+  process.env.ADE_APP = script;
+  try {
+    return await launch(home, env);
+  } finally {
+    process.env.ADE_APP = app;
+  }
+}
+
+export const chat = (page: Page) => page.getByTestId("chat");
+export const composer = (page: Page) => chat(page).getByRole("textbox", { name: "Message", exact: true });
+export const toasts = (page: Page) => page.locator(".add-project-toasts");
+
+/**
+ * Waits for a notice that says each of `texts`, then closes every notice on screen. The stack keeps the last few, so
+ * a test that expects the same words twice closes the first before it asks for the second.
+ */
+export async function notice(page: Page, ...texts: string[]) {
+  for (const text of texts) await expect(toasts(page).getByText(text).first()).toBeVisible({ timeout: 15_000 });
+  await page.evaluate(() => {
+    const close = '.add-project-toasts button[aria-label="Dismiss notification"]';
+    for (const button of document.querySelectorAll<HTMLButtonElement>(close)) button.click();
+  });
+  await expect(toasts(page).getByRole("listitem")).toHaveCount(0);
+}
+
+/** Waits for the workspace with session `id` in front. */
+export async function front(page: Page, id: string) {
+  await expect(chat(page)).toHaveAttribute("data-thread", id, { timeout: 20_000 });
+}
+
+export const desktopState = (page: Page) => invoke(page, "desktop_state") as Promise<DesktopState>;
+export const frontendState = (page: Page) => invoke(page, "desktop_frontend_state") as Promise<FrontendState_Serialize>;
+export const cliState = (page: Page) => invoke(page, "desktop_cli_state") as Promise<CliCommandState_Serialize>;
+/** What a click on the menu's item for `action` does, asked the way the page's own commands ask. */
+export const menuAction = (page: Page, action: Action) => invoke(page, "desktop_menu_action", { action });
+export const sessions = (page: Page) => invoke(page, "sessions") as Promise<SessionInfo_Serialize[]>;
+export const transcript = (page: Page, id: string) =>
+  invoke(page, "session_records", { id }) as Promise<Transcript_Serialize>;
+
+/** The prompts session `id` was sent. A link must never add one. */
+export async function sent(page: Page, id: string) {
+  const { records } = await transcript(page, id);
+  return records.filter((record) => record.event.type === "user");
+}
+
+/** The sessions that were not there `before`, oldest first. */
+export async function added(page: Page, before: readonly { id: string }[]) {
+  const known = new Set(before.map((session) => session.id));
+  return (await sessions(page)).filter((session) => !known.has(session.id));
+}
+
+/** Runs a command by its title in the command palette. */
+export async function run(page: Page, title: string) {
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type(title);
+  await page.keyboard.press("Enter");
+}
+
+/** `navigator.clipboard.writeText` of the page writes to a variable: no test touches the desktop's clipboard. */
+export async function memoryClipboard(page: Page) {
+  await page.evaluate(() => {
+    const kept: string[] = [];
+    Object.defineProperty(window, "__copied", { value: kept, configurable: true });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => void kept.push(text) },
+    });
+  });
+  return () => page.evaluate(() => (window as unknown as { __copied: string[] }).__copied.slice());
+}
+
+const REAL_GIT = () => execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+
+/**
+ * What a launch needs so that git reads local files only and `gh` is the script below: it knows one pull request,
+ * `acme/widgets#7`, and is signed in to nothing. `log` in the home gets each call.
+ */
+export function forgeSandbox(home: string) {
+  const bin = join(home, "bin");
+  mkdirSync(bin, { recursive: true });
+  const pull = {
+    number: 7,
+    title: "Add widgets",
+    state: "OPEN",
+    url: "https://github.com/acme/widgets/pull/7",
+    isDraft: false,
+    headRefName: "widgets",
+    baseRefName: "main",
+    author: { login: "ann" },
+    statusCheckRollup: [],
+    reviewDecision: "",
+    mergeStateStatus: "CLEAN",
+  };
+  writeFileSync(join(bin, "pull-7.json"), JSON.stringify(pull));
+  writeFileSync(join(bin, "pulls.json"), JSON.stringify([pull]));
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/bin/sh
+# GitHub CLI as these tests set it: no account, and one pull request of acme/widgets.
+echo "$*" >> ${shellWord(join(home, "gh.log"))}
+if [ "$1" = --version ]; then echo "gh version 2.83.0 (2025-11-04)"; exit 0; fi
+if [ "$1" = pr ] && [ "$2" = view ] && [ "$3" = 7 ]; then cat ${shellWord(join(bin, "pull-7.json"))}; exit 0; fi
+if [ "$1" = pr ] && [ "$2" = list ]; then cat ${shellWord(join(bin, "pulls.json"))}; exit 0; fi
+if [ "$1" = auth ]; then echo '{"hosts":{}}'; exit 1; fi
+echo "gh: this test answers only --version, pr view 7 and pr list" >&2
+exit 1
+`,
+  );
+  chmodSync(join(bin, "gh"), 0o755);
+  writeFileSync(
+    join(home, ".gitconfig"),
+    "[user]\n\tname = Agent Test\n\temail = agent-test@example.invalid\n[commit]\n\tgpgsign = false\n",
+  );
+  return {
+    PATH: `${bin}:/usr/bin:/bin`,
+    GIT_ALLOW_PROTOCOL: "file",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: join(home, ".gitconfig"),
+    XDG_CONFIG_HOME: join(home, ".config"),
+  };
+}
+
+/** A repository with one commit at `path` whose `origin` is `remote`. The remote is never contacted. */
+export function repository(path: string, remote: string) {
+  const env = {
+    PATH: "/usr/bin:/bin",
+    HOME: path,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_AUTHOR_NAME: "Fixture",
+    GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+    GIT_COMMITTER_NAME: "Fixture",
+    GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+  };
+  const git = (...args: string[]) =>
+    execFileSync(REAL_GIT(), args, { cwd: path, env, encoding: "utf8", stdio: "pipe" });
+  mkdirSync(path, { recursive: true });
+  git("init", "--quiet", "--initial-branch=main");
+  writeFileSync(join(path, "README.md"), "# Fixture\n");
+  git("add", "README.md");
+  git("commit", "--quiet", "--no-gpg-sign", "--message", "Fixture");
+  git("remote", "add", "origin", remote);
+  return { branch: () => git("rev-parse", "--abbrev-ref", "HEAD").trim(), head: () => git("rev-parse", "HEAD").trim() };
+}
+
+/**
+ * Where the app of `home` listens for `agent app`, as control.rs places it: `<temp>/agent-app-<user id>/<hash of the
+ * store path>.sock`, and under `/tmp` when that is longer than a Unix socket address holds. `temp` is the app's
+ * `TMPDIR`, which a launch of the harness sets to `<home>/tmp`.
+ */
+export function controlAddress(home: string, temp = join(home, "tmp")) {
+  const hash = createHash("sha256")
+    .update(join(home, ".agents", "app"))
+    .digest("hex")
+    .slice(0, 24);
+  const folder = `agent-app-${process.geteuid!()}`;
+  const name = `${hash}.sock`;
+  const limit = process.platform === "linux" ? 107 : 103;
+  const directory = Buffer.byteLength(join(temp, folder, name)) > limit ? join("/tmp", folder) : join(temp, folder);
+  return { directory, socket: join(directory, name) };
+}
+
+/** Sends one line to the socket and resolves with the one line that comes back, as the CLI's `agent app` does. */
+export function askApp(socket: string, line: string, patienceMs = 17_000) {
+  return new Promise<Record<string, unknown>>((resolve, reject) => {
+    const connection = connect(socket);
+    let reply = "";
+    const giveUp = setTimeout(() => {
+      connection.destroy();
+      reject(new Error(`The app did not answer within ${patienceMs} ms`));
+    }, patienceMs);
+    connection.setEncoding("utf8");
+    connection.on("connect", () => connection.write(`${line}\n`));
+    connection.on("data", (chunk: string) => {
+      reply += chunk;
+      const end = reply.indexOf("\n");
+      if (end < 0) return;
+      clearTimeout(giveUp);
+      connection.destroy();
+      resolve(JSON.parse(reply.slice(0, end)) as Record<string, unknown>);
+    });
+    connection.on("error", (error) => {
+      clearTimeout(giveUp);
+      reject(error);
+    });
+    connection.on("close", () => {
+      clearTimeout(giveUp);
+      if (!reply.includes("\n")) reject(new Error("The app closed the connection without an answer"));
+    });
+  });
+}
+
+/** The request `agent app <folder>` sends. */
+export const openWorkspace = (requestId: string, workspaceRoot: string, platform = hostPlatform()) =>
+  JSON.stringify({ version: 1, type: "open-workspace", requestId, workspaceRoot, platform });
+
+/** This computer as the protocol names it. */
+export function hostPlatform() {
+  return process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux";
+}
+
+/** The custom frontend's frame, as the window draws it. */
+export const FRAME = 'iframe[title="Custom frontend"]';
+
+/**
+ * A frontend's page: it shows `mark`, and says so when the window asks, with a number of this load of the page, so a
+ * test can tell a page that was loaded again from one that stayed.
+ */
+export const frontendPage = (mark: string) =>
+  `<!doctype html><meta charset="utf-8"><title>${mark}</title><h1>${mark}</h1>` +
+  `<script>const load = String(Math.random()).slice(2); addEventListener("message", (event) => {` +
+  ` if (event.data === "agent-test:which") event.source.postMessage({ shows: ${JSON.stringify(mark)}, load }, "*"); });</script>`;
+
+/** What the frame shows now: its page's mark and load number; null while no page of `frontendPage` answers in it. */
+export function frameShows(page: Page) {
+  return page.evaluate(
+    (selector) =>
+      new Promise<{ shows: string; load: string } | null>((resolve) => {
+        const frame = document.querySelector<HTMLIFrameElement>(selector);
+        if (!frame?.contentWindow) return resolve(null);
+        const done = (answer: { shows: string; load: string } | null) => {
+          clearTimeout(timer);
+          removeEventListener("message", heard);
+          resolve(answer);
+        };
+        const heard = (event: MessageEvent) => {
+          if (event.source === frame.contentWindow && typeof event.data?.shows === "string") done(event.data);
+        };
+        const timer = setTimeout(() => done(null), 700);
+        addEventListener("message", heard);
+        frame.contentWindow.postMessage("agent-test:which", "*");
+      }),
+    FRAME,
+  );
+}
+
+/** A build folder whose `index.html` shows `mark`. */
+export function buildFolder(path: string, mark: string) {
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, "index.html"), frontendPage(mark));
+  return path;
+}
+
+/**
+ * A development server on 127.0.0.1 with the identity `desktopFrontend()` gives Vite's: the key belongs to `root` and
+ * lives in `keys`, so the same two start the same server again and other `keys` start a stranger at its address.
+ * `page()` is what it serves at each request.
+ */
+export async function devServer(options: { root: string; keys: string; port?: number; page: () => string }) {
+  const log: string[] = [];
+  const identify = desktopFrontendMiddleware({
+    root: options.root,
+    keyDirectory: options.keys,
+    log: (line) => log.push(line),
+  });
+  const server = createServer((request: IncomingMessage, response: ServerResponse) =>
+    identify(request, response, () => {
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      response.end(options.page());
+    }),
+  );
+  // A port that was just given up can stay taken for a moment, so a named port is tried for a few seconds.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(options.port ?? 0, "127.0.0.1", () => {
+          server.off("error", reject);
+          resolve();
+        });
+      });
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE" || attempt === 40) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("The fixture server has no port");
+  return {
+    port: address.port,
+    origin: `http://127.0.0.1:${address.port}`,
+    /** What the server printed for the person to compare. */
+    log,
+    fingerprint: worktreeKey(options.root, options.keys).fingerprint,
+    /** The key the app saves once the server is trusted. */
+    publicKey: worktreeKey(options.root, options.keys).publicKey,
+    /** Stops it as a killed Vite does: every connection ends, the app's held one included. */
+    stop: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
+}

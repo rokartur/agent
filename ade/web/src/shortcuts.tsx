@@ -1,46 +1,123 @@
 // The shortcut sheet (#510): every command with its key, and a recorder that rebinds it in keybindings.json.
 import { useQueryClient } from "@tanstack/react-query";
+import { useHotkeyRecorder, type ParsedHotkeyChord } from "@tanstack/react-hotkeys";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { setKeybinding } from "./ipc";
-import { COMMANDS, label, parse, recorded, sameStroke, type CommandId, type Stroke } from "./keys";
+import {
+  COMMANDS,
+  RULE_CONTEXT,
+  defaultStrokes,
+  label,
+  parse,
+  ruleConflictOf,
+  sameStroke,
+  sameStrokes,
+  useBindings,
+  useKeyState,
+  written,
+  type CommandId,
+  type Stroke,
+} from "./keys";
+import { editKeyFile, KEY_FILE_QUERY, useKeyFile } from "./keys-file";
+import { resetCommand, setCommandKey } from "./keys-rules";
+
+/** A chord TanStack's recorder took by its place in `keybindings.json`'s words; null for one it took by character. */
+function fromParsed(chord: ParsedHotkeyChord) {
+  return chord.code ? written({ ...chord, code: chord.code }) : null;
+}
 
 export function ShortcutSheet({
   open,
   close,
-  keys,
 }: {
   open: boolean;
   close: () => void;
-  keys: Map<CommandId, Stroke | null>;
+  /** Unused: the sheet reads every key, alternates included, from keybindings.json itself. */
+  keys?: Map<CommandId, Stroke | null>;
 }) {
   const client = useQueryClient();
+  const bindings = useBindings();
+  const { rules } = useKeyState();
+  const legacy = !!useKeyFile().data?.legacy;
   const [recording, setRecording] = useState<CommandId | null>(null);
   const [error, setError] = useState("");
-  const save = async (id: CommandId, key: string | null, isDefault: boolean, stroke: Stroke | null) => {
-    const conflict =
-      stroke && COMMANDS.find((other) => other.id !== id && sameStroke(keys.get(other.id) ?? null, stroke));
-    if (conflict && stroke) {
-      setError(
-        `${label(stroke)} is already assigned to ${conflict.title}. Choose another shortcut or remove that binding first.`,
-      );
-      return;
+  const target = useRef<CommandId | null>(null);
+  target.current = recording;
+
+  /**
+   * The command already on one of `strokes` where `id` runs, by the rules in force and their conditions, as the sheet
+   * tells it; empty when they are all free.
+   */
+  const conflict = (id: CommandId, strokes: readonly Stroke[]) => {
+    for (const stroke of strokes) {
+      const other = ruleConflictOf(id, stroke, rules);
+      if (other)
+        return `${label(stroke)} is already assigned to ${other.title}. Choose another shortcut or remove that binding first.`;
     }
+    return "";
+  };
+
+  // TanStack's recorder pauses every registered key while it listens, takes the key before the dialog sees it (Escape
+  // stops the recording, not the dialog), skips an input method's composition, and records the key's place, as
+  // keybindings.json names keys. A conflicting key leaves it recording for another try.
+  const recorder = useHotkeyRecorder({
+    recordBy: "code",
+    validate: (_hotkey, context) => {
+      const id = target.current;
+      const text = fromParsed(context.parsedChord);
+      const stroke = text && parse(text);
+      if (!id || !stroke) return false;
+      return conflict(id, [stroke]) || true;
+    },
+    onReject: (rejection) => rejection.message && setError(rejection.message),
+    onRecord: (_hotkey, context) => {
+      const id = target.current;
+      if (!id) return;
+      const text = fromParsed(context.parsedChord);
+      if (!text) return;
+      const defaults = defaultStrokes(id);
+      // The default key recorded again is the default, alternates and all, as Reset leaves it.
+      void save(id, text, sameStroke(parse(text), defaults[0] ?? null));
+    },
+    onCancel: () => setRecording(null),
+    // Backspace with nothing recorded stops; Remove takes a key away.
+    onClear: () => setRecording(null),
+  });
+
+  // Saved into keybindings.json as it is on disk at the click, so an edit made there by hand meanwhile stays: the gpui
+  // object keeps the key or null gpui reads, T3 Code's array a rule. An app from before keybinding_file saves the
+  // object's line through set_keybinding.
+  const save = async (id: CommandId, key: string | null, isDefault: boolean) => {
+    const strokes = isDefault ? defaultStrokes(id) : key ? [parse(key)!] : [];
+    const taken = conflict(id, strokes);
     setRecording(null);
-    const query = ["keybindings"];
-    const next = { ...client.getQueryData<Record<string, string | null>>(query) };
-    if (isDefault) delete next[id];
-    else next[id] = key;
-    const pending = client.setQueryData(query, next);
+    if (taken) return setError(taken);
     try {
-      const overrides = await setKeybinding(id, key, isDefault);
-      if (client.getQueryData(query) === pending) client.setQueryData(query, overrides);
+      if (legacy) {
+        await setKeybinding(id, key, isDefault);
+        await client.invalidateQueries({ queryKey: KEY_FILE_QUERY });
+      } else
+        await editKeyFile(client, RULE_CONTEXT, (state) =>
+          isDefault ? resetCommand(state, id) : setCommandKey(state, RULE_CONTEXT, id, key),
+        );
       setError("");
     } catch (failure) {
-      await client.invalidateQueries({ queryKey: query });
-      setError(String(failure));
+      setError(failure instanceof Error ? failure.message : String(failure));
     }
   };
+
+  const record = (id: CommandId) => {
+    setError("");
+    setRecording(id);
+    target.current = id;
+    recorder.startRecording();
+  };
+  const stop = () => {
+    recorder.stopRecording();
+    setRecording(null);
+  };
+
   return (
     <Dialog open={open} onOpenChange={(next) => !next && close()}>
       <DialogPopup className="w-[40rem] max-w-[90vw]">
@@ -53,45 +130,33 @@ export function ShortcutSheet({
           )}
           <ul className="max-h-[60vh] overflow-y-auto">
             {COMMANDS.map((command) => {
-              const key = keys.get(command.id) ?? null;
-              const fallback = command.key ? parse(command.key) : null;
-              const changed = !sameStroke(key, fallback);
-              const shown = key ? label(key) : "None";
+              const strokes = bindings.get(command.id) ?? [];
+              const changed = !sameStrokes(strokes, defaultStrokes(command.id));
+              const shown = strokes.length ? strokes.map(label).join(", ") : "None";
+              const active = recording === command.id && recorder.isRecording;
               return (
                 <li key={command.id} aria-label={command.title} className="flex items-center gap-2 py-1 text-sm">
                   <span className="flex-1 truncate">{command.title}</span>
                   {/* One button that records in place, so the keys stay in the dialog after a key lands. */}
                   <button
-                    data-recording={recording === command.id || undefined}
+                    data-recording={active || undefined}
                     title="Change"
-                    onClick={() => setRecording(command.id)}
-                    onBlur={() => setRecording(null)}
-                    onKeyDown={(event) => {
-                      if (recording !== command.id) return;
-                      event.preventDefault();
-                      // The dialog closes on Escape too; here it only stops the recording.
-                      event.stopPropagation();
-                      if (event.key === "Escape") return setRecording(null);
-                      const text = recorded(event.nativeEvent);
-                      if (!text) return;
-                      const stroke = parse(text);
-                      if (!stroke) return;
-                      void save(command.id, text, sameStroke(stroke, fallback), stroke);
-                    }}
+                    onClick={() => (active ? stop() : record(command.id))}
+                    onBlur={() => active && stop()}
                     className="min-w-20 rounded-md border border-border px-2 py-0.5 text-xs text-secondary hover:text-foreground data-recording:border-accent data-recording:text-foreground"
                   >
-                    {recording === command.id ? "Press a key..." : shown}
+                    {active ? "Press a key..." : shown}
                   </button>
                   <button
-                    disabled={!key}
-                    onClick={() => void save(command.id, null, fallback === null, null)}
+                    disabled={!strokes.length}
+                    onClick={() => void save(command.id, null, !defaultStrokes(command.id).length)}
                     className="rounded-md px-1.5 py-0.5 text-xs text-secondary hover:text-foreground disabled:opacity-40"
                   >
                     Remove
                   </button>
                   <button
                     disabled={!changed}
-                    onClick={() => void save(command.id, null, true, fallback)}
+                    onClick={() => void save(command.id, null, true)}
                     className="rounded-md px-1.5 py-0.5 text-xs text-secondary hover:text-foreground disabled:opacity-40"
                   >
                     Reset

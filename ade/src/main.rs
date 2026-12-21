@@ -1002,7 +1002,7 @@ impl Ade {
         let prompt = diagnostics::triage_prompt(&diagnostics::log_path(&self.store.borrow().root));
         self.new_scratch(command, window, cx);
         self.session.update(cx, |session, cx| {
-            session.meta.title = "Triage ADE".into();
+            session.meta.title = "Triage Agent".into();
             session.send(prompt, Vec::new(), cx);
         });
     }
@@ -2312,9 +2312,9 @@ fn window_title(title: &str, status: Status) -> String {
         Status::Waiting => "waiting",
         Status::NeedsYou => "needs you",
         Status::Failed => "failed",
-        Status::Done | Status::Idle | Status::Asleep => return format!("{title} - ADE"),
+        Status::Done | Status::Idle | Status::Asleep => return format!("{title} - Agent"),
     };
-    format!("{title} ({word}) - ADE")
+    format!("{title} ({word}) - Agent")
 }
 
 /// What a screen reader says when the shown session's status turns from `before` to `after`.
@@ -2396,9 +2396,12 @@ fn session_of(thread: &Entity<ThreadView>, cx: &App) -> Entity<Session> {
 
 /// A new worktree for a fork of the session in `cwd`, from its HEAD; None outside git.
 fn fork_worktree(meta: &mut SessionMeta, cwd: &str, root: &Path) -> Option<workspace::Creation> {
-    let plan = workspace::fork_creation(Path::new(cwd), root, &meta.id)?;
-    meta.cwd = plan.path.to_string_lossy().into_owned();
-    Some(plan)
+    // shortcut: two git calls on the UI thread, about 10 ms; move them off it if a fork ever stalls a frame.
+    let repo = workspace::repo_of(Path::new(cwd)).ok()?;
+    let head = workspace::git(Path::new(cwd), &["rev-parse", "HEAD"]).ok()?;
+    let path = workspace::worktree_path(root, &repo, &meta.id);
+    meta.cwd = path.to_string_lossy().into_owned();
+    Some(workspace::Creation { repo, path, name: meta.id.clone(), start_from: head.trim().to_string() })
 }
 
 /// The surface and diff pane of the chat's `session`, and what the window listens to on them.
@@ -2512,6 +2515,8 @@ fn divider() -> ResizeHandleRenderer {
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    ade_core::terminal::prepare_pty();
     let mut bench = None;
     let mut dir = None;
     let mut link_arg = None;
@@ -3758,11 +3763,24 @@ mod tests {
     }
 
     fn open_ade(name: &str, cx: &mut TestAppContext) -> (Rc<RefCell<Store>>, gpui_kit::Entity<Ade>, gpui_kit::AnyWindowHandle) {
+        open_ade_in(name, "/", cx)
+    }
+
+    // Showing Files starts a native recursive watcher. Keep it inside the fixture and
+    // allow its event thread to wake the GPUI executor.
+    fn files_workspace(name: &str, cx: &mut TestAppContext) -> String {
+        cx.executor().allow_parking();
+        let dir = std::env::temp_dir().join(format!("ade-{name}-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.to_string_lossy().into_owned()
+    }
+
+    fn open_ade_in(name: &str, cwd: &str, cx: &mut TestAppContext) -> (Rc<RefCell<Store>>, gpui_kit::Entity<Ade>, gpui_kit::AnyWindowHandle) {
         cx.update(gpui_kit::init);
         let root = std::env::temp_dir().join(format!("ade-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
-        let meta = Session::new_meta("/", vec!["/nonexistent/agent".into()]);
+        let meta = Session::new_meta(cwd, vec!["/nonexistent/agent".into()]);
         let mut ade = None;
         let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
             let view = cx.new(|cx| Ade::new(store.clone(), meta, false, None, window, cx));
@@ -4766,9 +4784,8 @@ exit 1
 
     #[gpui_kit::test]
     fn the_tab_commands_step_through_the_panel_tabs_and_back_to_the_recent_one(cx: &mut TestAppContext) {
-        // The Files tab starts a native watcher whose thread wakes the executor; without parking the test scheduler panics.
-        cx.executor().allow_parking();
-        let (_, ade, window) = open_ade("ade-m7-tabs", cx);
+        let cwd = files_workspace("ade-m7-tabs", cx);
+        let (_, ade, window) = open_ade_in("ade-m7-tabs", &cwd, cx);
         let tab_after = |action: Box<dyn gpui_kit::Action>, cx: &mut TestAppContext| {
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
@@ -4942,7 +4959,7 @@ exit 1
         assert_eq!(none, None);
         cx.update_window(window, |_, _, cx| ade.read(cx).session.clone().update(cx, |session, cx| session.push(vec![Event::TurnStart], cx))).unwrap();
         let (working, announced) = shown(cx);
-        assert_eq!(working, idle.replace(" - ADE", " (working) - ADE"));
+        assert_eq!(working, idle.replace(" - Agent", " (working) - Agent"));
         assert_eq!(announced, Some(("Agent working", 0)));
         cx.update_window(window, |_, _, cx| ade.read(cx).session.clone().update(cx, |session, cx| session.push(vec![Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }], cx))).unwrap();
         let (done, announced) = shown(cx);
@@ -4977,7 +4994,8 @@ exit 1
 
     #[gpui_kit::test]
     fn a_split_layout_comes_back_in_a_window_opened_on_the_same_store(cx: &mut TestAppContext) {
-        let (store, ade, window) = open_ade("ade-m7-layout", cx);
+        let cwd = files_workspace("ade-m7-layout", cx);
+        let (store, ade, window) = open_ade_in("ade-m7-layout", &cwd, cx);
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             let dock = ade.read(cx).dock.clone();
@@ -4998,7 +5016,7 @@ exit 1
         assert_eq!(splits(&saved.center), 2, "{:?}", saved.center);
         let root = store.borrow().root.clone();
         let reopened = Rc::new(RefCell::new(Store::open(&root).unwrap()));
-        let meta = Session::new_meta("/", vec!["/nonexistent/agent".into()]);
+        let meta = Session::new_meta(&cwd, vec!["/nonexistent/agent".into()]);
         let mut restored = None;
         let second = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
             let view = cx.new(|cx| Ade::new(reopened.clone(), meta, false, None, window, cx));
@@ -5099,7 +5117,7 @@ exit 1
         })
         .unwrap();
         assert_eq!(main(cx), before, "the lane moved the chat's session, diff, files or window title");
-        assert_eq!(before.3, "First - ADE");
+        assert_eq!(before.3, "First - Agent");
     }
 
     #[gpui_kit::test]

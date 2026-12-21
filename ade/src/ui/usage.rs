@@ -237,7 +237,7 @@ mod tests {
 
     fn config(model: &str) -> Event {
         let choices = ["claude-opus", "gpt-6"].map(|value| Choice { value: value.into(), name: value.to_uppercase(), description: String::new() }).to_vec();
-        Event::Config { options: vec![ConfigOption { id: "model".into(), name: "Model".into(), category: "model".into(), current: model.into(), choices, via_mode: false }] }
+        Event::Config { options: vec![ConfigOption { id: "model".into(), name: "Model".into(), category: "model".into(), current: model.into(), choices, via_mode: false, mode_revision: None }] }
     }
 
     fn turn(input: u64, cached: u64, output: u64) -> Event {

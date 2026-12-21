@@ -1,0 +1,174 @@
+// The buttons that send, after T3 Code's `ComposerPrimaryActions.tsx` at 3f4e5a2: one round button whose action is
+// what the composer would do now (send, steer, queue, stop, resume, update a queued message), a Stop beside it while
+// a turn runs and there is a message to send, and the served session's explicit Queue and Steer.
+import { Button as PlainButton } from "@rokartur/ui/button";
+import { Button, KbdGroup, usePromptInput } from "@rokartur/ui/prompt-input";
+import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
+import { useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
+import type { IconName } from "../icons";
+import type { PrimaryKind } from "./composer-send";
+import { Icon, ToolbarGlyph } from "./icon";
+import { sessionAction } from "./ipc";
+import { isCommand } from "./prompt-routing";
+
+const ICONS: Partial<Record<PrimaryKind, IconName>> = {
+  update: "check",
+  stop: "square",
+  resume: "play",
+  steer: "arrow-up",
+  queue: "arrow-up",
+  send: "arrow-up",
+};
+
+type Props = {
+  action: { kind: PrimaryKind; label: string };
+  /** A turn runs, or a message is on its way. */
+  working: boolean;
+  /** What the button says under the pointer, when it is more than its name. */
+  hint?: ReactNode;
+  /** The key that does what the button does. */
+  shortcut?: string;
+  /** A click on Send, Steer or Queue; `alternate` with the command key held, during a turn. */
+  onSend: (alternate: boolean) => void;
+  onStop: () => void;
+  onResume: () => void;
+  onUpdate: () => void;
+  onRetry: () => void;
+};
+
+function Round({
+  label,
+  tip,
+  children,
+  ...button
+}: {
+  label: string;
+  tip: ReactNode;
+  children: ReactNode;
+} & Omit<ComponentProps<typeof Button>, "aria-label" | "children">) {
+  return (
+    <TooltipRoot>
+      <TooltipTrigger>
+        <Button size="icon" shape="pill" aria-label={label} {...button} className="composer-primary">
+          {children}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{tip}</TooltipContent>
+    </TooltipRoot>
+  );
+}
+
+/** The round button, and Stop beside it while a message would follow up on a running turn. */
+export function PrimaryAction({ action, working, hint, shortcut, onSend, onStop, onResume, onUpdate, onRetry }: Props) {
+  const { canSubmit, blockedReason, disabled } = usePromptInput("PrimaryAction");
+  const { kind, label } = action;
+  // The project is still being cloned, or no agent answers: the buttons the composer had for these.
+  if (kind === "unavailable")
+    return (
+      <button type="button" className="composer-retry" aria-label={label} title={label} disabled>
+        <ToolbarGlyph name="arrow-up" />
+      </button>
+    );
+  if (kind === "retry")
+    return (
+      <button type="button" aria-label={label} className="composer-retry" title={label} onClick={onRetry}>
+        <ToolbarGlyph name="arrow-up" />
+      </button>
+    );
+  const stop = working && kind !== "stop" && (
+    <Round label="Stop" tip={<>Stop</>} variant="secondary" data-composer-stop="" onClick={onStop}>
+      <Icon name="square" className="size-3.5" />
+    </Round>
+  );
+  // A command goes through the form, where the session's own handling of it listens.
+  if (kind === "run")
+    return (
+      <>
+        {stop}
+        <button type="submit" className="composer-retry" aria-label={label} title={label} disabled={disabled}>
+          <ToolbarGlyph name="arrow-up" />
+        </button>
+      </>
+    );
+  const icon = <Icon name={ICONS[kind] ?? "arrow-up"} className={kind === "stop" ? "size-3.5" : "size-4"} />;
+  const keys = shortcut ? <KbdGroup keys={shortcut} /> : null;
+  if (kind === "stop" || kind === "resume" || kind === "update") {
+    const run = kind === "stop" ? onStop : kind === "resume" ? onResume : onUpdate;
+    return (
+      <>
+        {stop}
+        <Round
+          label={label}
+          tip={
+            <>
+              {hint ?? label} {kind === "stop" ? <KbdGroup keys="escape" /> : kind === "update" ? keys : null}
+            </>
+          }
+          data-slot="prompt-input-submit"
+          data-mode={kind}
+          onClick={run}
+        >
+          {icon}
+        </Round>
+      </>
+    );
+  }
+  const blocked = !canSubmit;
+  return (
+    <>
+      {stop}
+      <Round
+        label={label}
+        tip={
+          blockedReason ?? (
+            <>
+              {hint ?? label} {keys}
+            </>
+          )
+        }
+        // Through the form, as before: a recording ends and adds its words before the message goes.
+        type="submit"
+        variant={blocked ? "secondary" : "default"}
+        aria-disabled={blocked ? true : undefined}
+        data-slot="prompt-input-submit"
+        data-mode={kind}
+        onClick={(event: MouseEvent<HTMLButtonElement>) => onSend(working && (event.metaKey || event.ctrlKey))}
+      >
+        {icon}
+      </Round>
+    </>
+  );
+}
+
+/**
+ * The served session's two ways into a running turn, each by name. They are apart from the round button so that
+ * neither depends on a setting: Queue always queues on the server, Steer always steers.
+ */
+export function MidTurn({ id, report }: { id: string; report: (error: unknown) => void }) {
+  const { text, files, setText } = usePromptInput("MidTurn");
+  const [waiting, setWaiting] = useState(false);
+  const current = useRef(text);
+  current.current = text;
+  if (!text.trim() || files.length || isCommand(text)) return null;
+  const deliver = async (action: "steer" | "queue") => {
+    setWaiting(true);
+    try {
+      await sessionAction(id, action, text);
+      if (current.current === text) setText("");
+    } catch (error) {
+      report(error);
+    } finally {
+      setWaiting(false);
+    }
+  };
+  return (
+    <>
+      <PlainButton size="sm" type="button" variant="ghost" disabled={waiting} onClick={() => void deliver("queue")}>
+        Queue
+      </PlainButton>
+      <PlainButton size="sm" type="button" variant="secondary" disabled={waiting} onClick={() => void deliver("steer")}>
+        Steer
+      </PlainButton>
+    </>
+  );
+}

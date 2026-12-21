@@ -1,0 +1,637 @@
+// The parts of Settings → Client access, each drawn from what it is given: the switch and where the server listens,
+// the declared addresses, the paired devices, the waiting pairing links, and a pairing's code, link and QR code.
+// `client-access-settings.tsx` holds their state and calls the app; `client-access-views.test.tsx` reads them.
+import { AlertContent, AlertDescription, AlertIcon, AlertRoot, AlertTitle } from "@rokartur/ui/alert";
+import { Badge } from "@rokartur/ui/badge";
+import { Button } from "@rokartur/ui/button";
+import { Checkbox } from "@rokartur/ui/checkbox";
+import { Input } from "@rokartur/ui/input";
+import { Switch } from "@rokartur/ui/switch";
+import type { ClientAccessView, ClientView, PairingTicket, PairingView, Scope } from "./client-access-ipc";
+import {
+  clientName,
+  clientStatus,
+  linkAddresses,
+  qrViewBox,
+  scopeTitles,
+  since,
+  sshForward,
+  until,
+} from "./client-access-model";
+
+/** The switch, what it does, and where the server listens while it is on. */
+export function AccessSwitch({
+  view,
+  busy,
+  onToggle,
+  onCopy,
+}: {
+  view: ClientAccessView;
+  busy: boolean;
+  onToggle: (enabled: boolean) => void;
+  onCopy: (text: string) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <Switch
+        label="Client access"
+        checked={view.enabled}
+        disabled={busy || view.locked}
+        onCheckedChange={(enabled) => onToggle(enabled)}
+      />
+      <p className="text-sm text-secondary">
+        Lets devices you pair reach this computer's sessions. The server listens on this computer only (127.0.0.1):
+        nothing on your network connects to it until you route an address to it yourself, such as Tailscale HTTPS or an
+        SSH forward. Off, nothing listens.
+      </p>
+      {view.problem && (
+        <AlertRoot tone="danger">
+          <AlertIcon />
+          <AlertContent>
+            <AlertTitle>
+              {view.locked ? "The client access settings cannot be used" : "Client access is not running"}
+            </AlertTitle>
+            <AlertDescription>{view.problem}</AlertDescription>
+          </AlertContent>
+        </AlertRoot>
+      )}
+      {view.running && (
+        <p role="status" className="flex flex-wrap items-center gap-2 text-sm">
+          <Badge tone="success">Running</Badge>
+          <span>
+            Listening on <code className="select-all">{view.local}</code>
+          </span>
+          <Button size="sm" variant="ghost" onClick={() => onCopy(view.local)}>
+            Copy address
+          </Button>
+        </p>
+      )}
+      {view.running && !view.mobile && (
+        <p className="text-sm text-secondary">
+          This build has no mobile client: a paired device's browser gets the pairing page only.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The listener's port. A change is asked about first, because a running server restarts. */
+export function PortField({
+  view,
+  text,
+  error,
+  busy,
+  onText,
+  onSubmit,
+}: {
+  view: ClientAccessView;
+  text: string;
+  error: string;
+  busy: boolean;
+  onText: (text: string) => void;
+  onSubmit: () => void;
+}) {
+  return (
+    <form
+      className="flex flex-wrap items-end gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit();
+      }}
+    >
+      <Input
+        label="Port"
+        inputMode="numeric"
+        className="w-28"
+        placeholder={view.port ? String(view.port) : "Chosen at first start"}
+        description={
+          view.port
+            ? "Kept between starts, so a forward or proxy you set up keeps working."
+            : "The system picks a free port the first time. It is kept from then on."
+        }
+        error={error || undefined}
+        value={text}
+        disabled={busy || view.locked}
+        onChange={(event) => onText(event.target.value)}
+      />
+      <Button type="submit" size="sm" variant="secondary" disabled={busy || view.locked || !text.trim()}>
+        Change port
+      </Button>
+    </form>
+  );
+}
+
+/** The addresses devices reach this computer under, and how to route one to the port. */
+export function Addresses({
+  view,
+  text,
+  busy,
+  onText,
+  onAdd,
+  onRemove,
+  onCopy,
+}: {
+  view: ClientAccessView;
+  text: string;
+  busy: boolean;
+  onText: (text: string) => void;
+  onAdd: () => void;
+  onRemove: (origin: string) => void;
+  onCopy: (text: string) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <h3 className="text-sm font-medium">Reachable at</h3>
+      <p className="text-sm text-secondary">
+        Agent answers only under this computer's own name and the addresses listed here. Route an address you control to
+        the port, then add it. Agent runs no command and starts no tunnel for you.
+      </p>
+      {view.addresses.length === 0 ? (
+        <p className="text-sm text-secondary">No address yet: only this computer itself can open the server.</p>
+      ) : (
+        <ul aria-label="Addresses" className="flex flex-col divide-y divide-border rounded-lg border border-border">
+          {view.addresses.map((address) => (
+            <li key={address.origin} className="flex flex-wrap items-center gap-2 px-3 py-2">
+              <code className="min-w-0 flex-1 break-all text-sm select-all">{address.origin}</code>
+              {address.https ? (
+                <Badge tone="success">HTTPS</Badge>
+              ) : (
+                <Badge tone="warning" title="Not encrypted on the way: use it only inside a network you trust.">
+                  Not encrypted
+                </Badge>
+              )}
+              <Button size="sm" variant="ghost" onClick={() => onCopy(address.origin)}>
+                Copy
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy || view.locked}
+                aria-label={`Remove ${address.origin}`}
+                onClick={() => onRemove(address.origin)}
+              >
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onAdd();
+        }}
+      >
+        <Input
+          label="Address"
+          className="min-w-64 flex-1"
+          placeholder="https://my-computer.example.ts.net"
+          value={text}
+          disabled={busy || view.locked}
+          onChange={(event) => onText(event.target.value)}
+        />
+        <Button type="submit" size="sm" variant="secondary" disabled={busy || view.locked || !text.trim()}>
+          Add address
+        </Button>
+      </form>
+      {view.port > 0 && (
+        <details className="text-sm text-secondary">
+          <summary className="cursor-pointer">How to route an address to this computer</summary>
+          <ul className="mt-2 flex list-disc flex-col gap-2 pl-5">
+            <li>
+              Tailscale HTTPS: serve <code className="select-all">{view.local}</code> on this computer's tailnet name
+              with Tailscale Serve, then add that <code>https://</code> name above. Keep it inside your tailnet: do not
+              use Funnel.
+            </li>
+            <li>
+              SSH from another computer of yours: run <code className="select-all">{sshForward(view.port)}</code> there
+              and open <code className="select-all">{view.local}</code> on it. This needs no address here.{" "}
+              <Button size="sm" variant="ghost" onClick={() => onCopy(sshForward(view.port))}>
+                Copy command
+              </Button>
+            </li>
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function ScopeBadges({ scopes, view }: { scopes: readonly string[]; view: ClientAccessView }) {
+  return (
+    <span className="flex flex-wrap gap-1">
+      {scopeTitles(scopes, view.scopes).map((title) => (
+        <Badge key={title} tone="neutral" size="sm">
+          {title}
+        </Badge>
+      ))}
+    </span>
+  );
+}
+
+/** One paired device: what it is, what it may do, when it was used, and the buttons that rename and revoke it. */
+export function ClientRow({
+  client,
+  view,
+  busy,
+  renaming,
+  onRenameText,
+  onRename,
+  onRenameDone,
+  onRevoke,
+}: {
+  client: ClientView;
+  view: ClientAccessView;
+  busy: boolean;
+  /** The name being typed, when this row is being renamed. */
+  renaming: string | null;
+  onRenameText: (text: string) => void;
+  onRename: () => void;
+  onRenameDone: (save: boolean) => void;
+  onRevoke: () => void;
+}) {
+  const name = clientName(client);
+  return (
+    <li className="flex flex-col gap-1 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {renaming === null ? (
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
+        ) : (
+          <form
+            className="flex min-w-0 flex-1 items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              onRenameDone(true);
+            }}
+          >
+            <Input
+              label={`Name for ${name}`}
+              hideLabel
+              autoFocus
+              maxLength={80}
+              className="min-w-0 flex-1"
+              value={renaming}
+              onChange={(event) => onRenameText(event.target.value)}
+            />
+            <Button type="submit" size="sm" variant="primary" disabled={busy}>
+              Save
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => onRenameDone(false)}>
+              Cancel
+            </Button>
+          </form>
+        )}
+        {client.kind && <Badge tone="info">{client.kind}</Badge>}
+        {client.connected > 0 && <Badge tone="success">Connected</Badge>}
+        {renaming === null && (
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy || view.locked}
+              aria-label={`Rename ${name}`}
+              onClick={onRename}
+            >
+              Rename
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={busy || view.locked}
+              aria-label={`Revoke ${name}`}
+              onClick={onRevoke}
+            >
+              Revoke
+            </Button>
+          </>
+        )}
+      </div>
+      <ScopeBadges scopes={client.scopes} view={view} />
+      <p className="text-sm text-secondary">
+        {clientStatus(client, view.now)} · Paired {since(client.created, view.now)}
+        {client.via ? ` through ${client.via}` : ""}
+        {client.label && client.device && client.device !== client.label ? ` · ${client.device}` : ""}
+      </p>
+      <p className="text-sm text-secondary">
+        Pairs again {until(client.expires, view.now)} unless it is used before ({view.idle_days} days unused).
+      </p>
+    </li>
+  );
+}
+
+/** A pairing link that waits for its device. Its code is not here: `onShow` asks the app for it again. */
+export function PairingRow({
+  pairing,
+  view,
+  busy,
+  onShow,
+  onCancel,
+}: {
+  pairing: PairingView;
+  view: ClientAccessView;
+  busy: boolean;
+  onShow: () => void;
+  onCancel: () => void;
+}) {
+  const name = pairing.label || "Pairing link";
+  return (
+    <li className="flex flex-col gap-1 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
+        <Badge tone="info">Waiting</Badge>
+        {pairing.kind ? (
+          <Badge tone="info">
+            {pairing.kind === "agent" ? "External app" : pairing.kind === "link" ? "Linked computer" : "Other client"}
+          </Badge>
+        ) : (
+          <Button size="sm" variant="ghost" disabled={busy} aria-label={`Show ${name}`} onClick={onShow}>
+            Show
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy || view.locked}
+          aria-label={`Cancel ${name}`}
+          onClick={onCancel}
+        >
+          Cancel
+        </Button>
+      </div>
+      <ScopeBadges scopes={pairing.scopes} view={view} />
+      <p className="text-sm text-secondary">
+        Opens {pairing.address} · Created {since(pairing.created, view.now)} · Expires{" "}
+        {until(pairing.expires, view.now)}
+      </p>
+    </li>
+  );
+}
+
+/** What the pairing dialog asks: a name, what the device may do, and the address its link opens. */
+export function PairingForm({
+  view,
+  terminal = false,
+  confirmed = false,
+  onConfirm,
+  label,
+  scopes,
+  address,
+  busy,
+  error,
+  onLabel,
+  onScope,
+  onPreset,
+  onAddress,
+  onSubmit,
+  onCancel,
+}: {
+  view: ClientAccessView;
+  terminal?: boolean;
+  confirmed?: boolean;
+  onConfirm?: (confirmed: boolean) => void;
+  label: string;
+  scopes: Scope[];
+  address: string;
+  busy: boolean;
+  error: string;
+  onLabel: (text: string) => void;
+  onScope: (scope: Scope, checked: boolean) => void;
+  onPreset: (preset: "standard" | "read") => void;
+  onAddress: (address: string) => void;
+  onSubmit: () => void;
+  onCancel: () => void;
+}) {
+  const choices = linkAddresses(view).filter(
+    (choice) => !terminal || !choice.value || choice.value.startsWith("https://"),
+  );
+  const canCreate =
+    !busy &&
+    scopes.length > 0 &&
+    (!terminal || (view.terminals && confirmed && choices.some((choice) => choice.value === address)));
+  return (
+    <form
+      className="grid gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (canCreate) onSubmit();
+      }}
+    >
+      <Input
+        label="Client label (optional)"
+        placeholder="e.g. Living room iPad"
+        autoFocus
+        maxLength={80}
+        value={label}
+        disabled={busy}
+        onChange={(event) => onLabel(event.target.value)}
+      />
+      {terminal ? (
+        <Checkbox
+          checked={confirmed}
+          disabled={busy || !view.terminals}
+          onCheckedChange={(checked) => onConfirm?.(checked)}
+          label="Allow this device to read sessions and run shell commands as your user"
+          description="A shell can change files and run programs on this computer. Only pair a device you control."
+        />
+      ) : (
+        <fieldset className="grid gap-2" disabled={busy}>
+          <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <legend className="text-sm font-medium">Permissions</legend>
+              <p className="text-sm text-secondary">Limit what the paired client can do.</p>
+            </div>
+            <Button type="button" size="sm" variant="secondary" onClick={() => onPreset("read")}>
+              Read only
+            </Button>
+            <Button type="button" size="sm" variant="secondary" onClick={() => onPreset("standard")}>
+              Standard
+            </Button>
+          </div>
+          {view.scopes.map((option) => (
+            <Checkbox
+              key={option.scope}
+              label={option.title}
+              description={option.required ? `${option.description} Every client has it.` : option.description}
+              checked={option.required || scopes.includes(option.scope)}
+              disabled={option.required}
+              onCheckedChange={(checked) => onScope(option.scope, checked)}
+            />
+          ))}
+          <p className="text-sm text-secondary">
+            Permissions are fixed when the device pairs. To change them later, revoke the device and pair it again.
+          </p>
+        </fieldset>
+      )}
+      <fieldset className="grid gap-2" disabled={busy}>
+        <legend className="text-sm font-medium">Reach this machine via</legend>
+        <div role="radiogroup" aria-label="Reach this machine via" className="flex flex-col gap-1">
+          {choices.map((choice) => (
+            <button
+              key={choice.value || "local"}
+              type="button"
+              role="radio"
+              aria-checked={address === choice.value}
+              onClick={() => onAddress(choice.value)}
+              className="rounded-md border border-border px-3 py-1.5 text-left text-sm break-all hover:bg-surface-muted aria-checked:border-accent aria-checked:bg-surface-muted focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              {choice.label}
+            </button>
+          ))}
+        </div>
+        {view.addresses.length === 0 && (
+          <p className="text-sm text-secondary">
+            With no address added, the link opens only on this computer or through an SSH forward to it.
+          </p>
+        )}
+      </fieldset>
+      {scopes.length === 0 && (
+        <p role="alert" className="text-sm text-danger">
+          Select at least one permission.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-sm break-words text-danger">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" variant="primary" disabled={!canCreate}>
+          {busy ? "Creating…" : "Create link"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** How a ticket's pairing stands: it waits, a device used it, or its time ran out. */
+export type TicketState = "waiting" | "used" | "expired";
+
+export function ticketState(ticket: PairingTicket, view: ClientAccessView): TicketState {
+  if (view.pairings.some((pairing) => pairing.id === ticket.id))
+    return view.now < ticket.expires ? "waiting" : "expired";
+  return view.now < ticket.expires ? "used" : "expired";
+}
+
+/** A pairing's secret for the owner to hand to one device: the QR code and the link, or the code to type. */
+export function Ticket({
+  ticket,
+  view,
+  copied,
+  onCopy,
+  onDone,
+}: {
+  ticket: PairingTicket;
+  view: ClientAccessView;
+  /** Which of the two was copied last, for the button that says so. */
+  copied: "link" | "code" | null;
+  onCopy: (what: "link" | "code", text: string) => void;
+  onDone: () => void;
+}) {
+  const state = ticketState(ticket, view);
+  if (state !== "waiting") {
+    return (
+      <div className="grid gap-4">
+        <p role="status" className="text-sm">
+          {state === "used"
+            ? "A device used this link and is paired. The code no longer works."
+            : "This link has expired and its code no longer works. Create a new one."}
+        </p>
+        <div className="flex justify-end">
+          <Button variant="primary" onClick={onDone}>
+            Done
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="grid gap-4">
+      <p className="text-sm text-secondary">
+        Open the link on the device, scan the code with it, or type the code on the pairing page of{" "}
+        <span className="break-all">{ticket.address}</span>. It pairs one device, once, and expires{" "}
+        {until(ticket.expires, view.now)}. Anyone who has it within that time can pair: share it only with your own
+        device.
+      </p>
+      {ticket.qr ? (
+        <svg
+          role="img"
+          aria-label="Pairing link. Scan to open on another device"
+          viewBox={qrViewBox(ticket.qr)}
+          shapeRendering="crispEdges"
+          className="mx-auto size-56 rounded-md"
+        >
+          <rect width="100%" height="100%" fill="#ffffff" />
+          <path d={ticket.qr.path} fill="#000000" />
+        </svg>
+      ) : (
+        <p className="text-sm text-secondary">This link is too long for a QR code. Copy it or type the code.</p>
+      )}
+      <div className="grid gap-1">
+        <span className="text-sm font-medium">Pairing link</span>
+        <code className="rounded-md border border-border px-2 py-1 text-xs break-all select-all">{ticket.link}</code>
+        <div>
+          <Button size="sm" variant="secondary" onClick={() => onCopy("link", ticket.link)}>
+            {copied === "link" ? "Copied" : "Copy link"}
+          </Button>
+        </div>
+      </div>
+      <div className="grid gap-1">
+        <span className="text-sm font-medium">Pairing code</span>
+        <code className="text-lg tracking-widest select-all">{ticket.code}</code>
+        <div>
+          <Button size="sm" variant="secondary" onClick={() => onCopy("code", ticket.code)}>
+            {copied === "code" ? "Copied" : "Copy code only"}
+          </Button>
+        </div>
+      </div>
+      <ScopeBadges scopes={ticket.scopes} view={view} />
+      <div className="flex justify-end">
+        <Button variant="primary" onClick={onDone}>
+          Done
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** What a change that ends live connections does, and the two buttons that answer it. */
+export function Confirm({
+  note,
+  action,
+  danger,
+  busy,
+  error,
+  onConfirm,
+  onCancel,
+}: {
+  note: string;
+  action: string;
+  danger: boolean;
+  busy: boolean;
+  error: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="grid gap-4">
+      <p className="text-sm">{note}</p>
+      {error && (
+        <p role="alert" className="text-sm break-words text-danger">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button variant={danger ? "danger" : "primary"} disabled={busy} onClick={onConfirm}>
+          {action}
+        </Button>
+      </div>
+    </div>
+  );
+}

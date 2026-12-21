@@ -10,7 +10,7 @@ test("Vim receives the committed composition before the next insertion and Escap
   ]);
   const app = await launch(home, { SHELL: "/bin/sh" });
   const { page } = app;
-  await expect(page.getByTitle("Rename")).toHaveText("IME");
+  await expect(page.locator("header.window-titlebar h2")).toHaveText("IME");
   await page.getByRole("button", { name: "New terminal" }).click();
   await page.locator("[data-terminal] .xterm-screen").click();
   await page.keyboard.type("/usr/bin/vim -Nu NONE -i NONE -n -c \"call writefile([], 'ready')\" draft.txt\n");

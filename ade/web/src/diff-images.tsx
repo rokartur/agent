@@ -4,18 +4,20 @@ import { reviewImages } from "./ipc";
 
 export function DiffImages({
   id,
+  checkout,
   against,
   path,
   oldPath,
 }: {
   id: string;
+  checkout: string;
   against: string | null;
   path: string;
   oldPath?: string;
 }) {
   const images = useQuery({
-    queryKey: ["changes", id, against, "images", path, oldPath],
-    queryFn: () => reviewImages(id, against, path, oldPath),
+    queryKey: ["review-snapshot", id, "images", checkout, against, path, oldPath],
+    queryFn: () => reviewImages(id, checkout, against, path, oldPath),
   });
   if (images.error) return <span role="alert">{String(images.error)}</span>;
   if (!images.data) return <span role="status">Loading images…</span>;

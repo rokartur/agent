@@ -2,6 +2,7 @@
 # Compares two builds on this machine, mechanic 17 in plans/ade.md: rounds alternate A B, then B A, so a load that
 # drifts during the run hits both builds. A/A first gives the noise floor: scripts/bench.sh main main.
 # Needs a logged-in GUI session with the screen unlocked: scripts/bench.sh main HEAD
+# For uncommitted builds use ADE_BENCH_APP=tauri scripts/bench.sh --packages /absolute/A.app /absolute/B.app
 # ADE_BENCH_ENV_A and ADE_BENCH_ENV_B set variables for one side: ADE_BENCH_ENV_B=GPUI_VIEW_RETENTION=0 scripts/bench.sh HEAD HEAD
 # ADE_BENCH_APP=tauri measures the Tauri build instead and checks B against the budgets of ADR 0008: it exits 1 when a
 # median is over its limit. ADE_BENCH_ENV_B=ADE_BENCH_SLOW_FRAME_MS=25 slows B's frames to see a budget fail; a burn
@@ -9,8 +10,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+packages=false
+if [ "${1:-}" = --packages ]; then
+    packages=true
+    shift
+fi
 if [ $# -ne 2 ]; then
-    echo "usage: scripts/bench.sh <refA> <refB>" >&2
+    echo "usage: scripts/bench.sh <refA> <refB> | --packages /absolute/A.app /absolute/B.app" >&2
     exit 2
 fi
 app=${ADE_BENCH_APP:-gpui}
@@ -93,11 +99,26 @@ bench() {
     fi
 }
 
-build "$1" A
-if [ "$(git rev-parse "$1^{commit}")" = "$(git rev-parse "$2^{commit}")" ]; then
-    if [ "$app" = tauri ]; then cp -R "$work/ADE-A.app" "$work/ADE-B.app"; else cp "$work/ade-A" "$work/ade-B"; fi
+if "$packages"; then
+    if [ "$app" != tauri ]; then
+        echo "--packages requires ADE_BENCH_APP=tauri" >&2
+        exit 2
+    fi
+    for bundle in "$@"; do
+        if [[ "$bundle" != /*.app ]] || [ ! -x "$bundle/Contents/MacOS/ade-tauri" ]; then
+            echo "Expected an absolute path to a built Agent.app: $bundle" >&2
+            exit 2
+        fi
+    done
+    ln -s "$1" "$work/ADE-A.app"
+    ln -s "$2" "$work/ADE-B.app"
 else
-    build "$2" B
+    build "$1" A
+    if [ "$(git rev-parse "$1^{commit}")" = "$(git rev-parse "$2^{commit}")" ]; then
+        if [ "$app" = tauri ]; then cp -R "$work/ADE-A.app" "$work/ADE-B.app"; else cp "$work/ade-A" "$work/ade-B"; fi
+    else
+        build "$2" B
+    fi
 fi
 
 # The bench rule in plans/ade.md: no cargo, rustc or other ade running, 1-minute load under 2.5.

@@ -6,23 +6,30 @@ const listeners = new Map<string, Set<Listener>>();
 const everyListeners = new Set<Listener>();
 let subscribed: Promise<unknown> | null = null;
 
-/** Register the window's channel before taking a transcript snapshot. */
-export function recordsReady() {
-  return (subscribed ??= subscribe(dispatch));
+/** Complete the channel registration before reading a snapshot so a concurrent turn cannot fall in a gap. */
+export function connected() {
+  subscribed ??= subscribe(dispatch).catch((error: unknown) => {
+    subscribed = null;
+    throw error;
+  });
+  return subscribed;
 }
 
 /** Calls `listener` with each batch of session `id`'s new records; returns the call that stops it. */
 export function onRecords(id: string, listener: Listener) {
-  void recordsReady();
+  void connected().catch((error: unknown) => console.error("Session updates unavailable", error));
   const own = listeners.get(id) ?? new Set();
   own.add(listener);
   listeners.set(id, own);
-  return () => void own.delete(listener);
+  return () => {
+    own.delete(listener);
+    if (!own.size) listeners.delete(id);
+  };
 }
 
 /** Calls `listener` with each batch of any session's new records; returns the call that stops it. */
 export function onEveryRecord(listener: Listener) {
-  void recordsReady();
+  void connected().catch((error: unknown) => console.error("Session updates unavailable", error));
   everyListeners.add(listener);
   return () => void everyListeners.delete(listener);
 }

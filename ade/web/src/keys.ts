@@ -1,93 +1,326 @@
-// Keys as the gpui ADE writes them (`ade/src/keys.rs`): each command keeps its id, and `~/.agents/app/keybindings.json`
-// maps an id to its key, or to null for no key, so a user's file works unchanged in both apps.
-import { useQuery } from "@tanstack/react-query";
+// The window's commands and their keys. Each command keeps the gpui ADE's id (`ade/src/keys.rs`), and
+// `~/.agents/app/keybindings.json` maps an id to its key, or to null for no key, so a user's file works unchanged in
+// both apps; the file may also hold T3 Code's rules with `when` conditions (keys-rules.ts), read again on every change.
 import { useMemo } from "react";
-import { keybindings } from "./ipc";
+import { T3_COMMAND_ALIASES } from "./keys-aliases";
+import { contextReader, platformContext } from "./keys-context";
+import { stateOfFile, useKeyFile } from "./keys-file";
+import {
+  conflictsOf,
+  defaultRules,
+  evaluateWhen,
+  formatWhen,
+  keyState,
+  never,
+  parseKey,
+  parseWhen,
+  strokeKey,
+  whensOverlap,
+  type KeyRule,
+  type KeyState,
+  type RuleContext,
+} from "./keys-rules";
 
 const mac = navigator.userAgent.includes("Mac");
 
-/** The commands the page runs from a key or the command palette, with the gpui ADE's default keys. */
+/**
+ * Where a command's keys work, as gpui's key contexts: `Terminal` while the focus is in a terminal, `Editor` while it
+ * is in the file editor, `Browser` while it is in a browser tab (its address field and the page), `!` for outside it,
+ * `&&` for both. None is the whole window.
+ */
+export type KeyContext = "Terminal" | "!Terminal" | "!Editor" | "!Terminal && !Editor" | "!Browser";
+
+type Command = {
+  id: string;
+  title: string;
+  /** The default key, or null for none; `keybindings.json` overrides it. */
+  key: string | null;
+  /** More default keys for the same command, such as T3 Code's second key; an override replaces them too. */
+  alternates?: readonly string[];
+  context?: KeyContext;
+  /** A T3 Code condition for its default keys, such as `composerFocus && !turnRunning`, in place of `context`. */
+  when?: string;
+  /** Whether holding the key runs the command again; toggles and creating commands run once per press. */
+  repeats?: boolean;
+  /** Whether its ctrl-letter key works in a focused terminal too, where the shell has every other such key. */
+  overShell?: boolean;
+};
+
+/**
+ * The commands the page runs from a key or the command palette. The default keys are T3 Code's for the same action
+ * (`packages/shared/src/keybindings.ts` at 3f4e5a2), and the gpui ADE's where T3 Code has no such action.
+ */
 export const COMMANDS = [
+  // A browser tab reloads and zooms its own page on these keys, from its address field and from the page.
+  { id: "desktop::Reload", title: "Reload", key: "secondary-r", context: "!Browser" },
+  { id: "desktop::ForceReload", title: "Force reload", key: "secondary-shift-r", context: "!Browser" },
+  { id: "desktop::ToggleDevTools", title: "Toggle developer tools", key: mac ? "alt-cmd-i" : "ctrl-shift-i" },
+  {
+    id: "desktop::ZoomReset",
+    title: "Actual size",
+    key: "secondary-0",
+    alternates: ["secondary-numpad0"],
+    context: "!Browser",
+    repeats: true,
+  },
+  {
+    id: "desktop::ZoomIn",
+    title: "Zoom in",
+    key: "secondary-=",
+    alternates: ["secondary-shift-=", "secondary-+", "secondary-numpadadd"],
+    context: "!Browser",
+    repeats: true,
+  },
+  {
+    id: "desktop::ZoomOut",
+    title: "Zoom out",
+    key: "secondary--",
+    alternates: ["secondary-numpadsubtract"],
+    context: "!Browser",
+    repeats: true,
+  },
+  { id: "desktop::ToggleFullScreen", title: "Toggle full screen", key: mac ? "ctrl-cmd-f" : "f11" },
+  { id: "desktop::PasteAsText", title: "Paste as text", key: "secondary-shift-v" },
+  { id: "desktop::CustomFrontend", title: "Custom frontend: Configure…", key: null },
+  { id: "desktop::RestoreFrontend", title: "Custom frontend: Restore bundled frontend", key: null },
+  { id: "desktop::CopyPromptLink", title: "Copy prompt link", key: null },
+  { id: "desktop::CopyPromptLinkWithContext", title: "Copy prompt link with context", key: null },
+  { id: "desktop::CopyReference", title: "Copy thread reference", key: "secondary-shift-c", context: "!Terminal" },
   { id: "ade::Quit", title: "Quit", key: "secondary-q" },
-  { id: "ade::NewSession", title: "New session", key: "secondary-n" },
+  // T3 Code: chat.new on mod+n and mod+shift+o outside a terminal, where mod+n is terminal.new.
+  {
+    id: "ade::NewSession",
+    title: "New session",
+    key: "secondary-n",
+    alternates: ["secondary-shift-o"],
+    context: "!Terminal",
+  },
   { id: "ade::OpenSettings", title: "Open settings", key: "secondary-," },
-  { id: "ade::JumpPalette", title: "Jump to session", key: "secondary-j" },
+  // T3 Code has no session jumper and gives mod+j to the terminal; the command palette lists the sessions.
+  { id: "ade::JumpPalette", title: "Jump to session", key: null },
   { id: "ade::CommandPalette", title: "Command palette", key: "secondary-k" },
-  { id: "ade::ShowShortcuts", title: "Keyboard shortcuts", key: "secondary-/" },
+  // The file editor comments a line on mod+/.
+  { id: "ade::ShowShortcuts", title: "Keyboard shortcuts", key: "secondary-/", context: "!Editor" },
   { id: "ade::QuickOpen", title: "Open a file", key: "secondary-p" },
   { id: "ade::SearchFiles", title: "Search the files", key: "secondary-shift-f" },
-  { id: "ade::SearchSessions", title: "Search the sessions", key: "secondary-shift-j" },
+  { id: "ade::SearchSessions", title: "Search the sessions", key: "secondary-alt-f", context: "!Terminal" },
+  { id: "ade::OpenBrowser", title: "Open browser", key: "secondary-shift-j" },
+  { id: "ade::GoBack", title: "Go back", key: "secondary-[", context: "!Terminal" },
+  { id: "ade::GoForward", title: "Go forward", key: "secondary-]", context: "!Terminal" },
+  { id: "ade::ShowProjects", title: "Browse projects", key: null },
   { id: "ade::ToggleSidebar", title: "Toggle sidebar", key: "secondary-b" },
+  { id: "ade::MaximizePanel", title: "Toggle maximized right panel", key: "secondary-alt-e" },
+  { id: "ade::PinThread", title: "Pin or unpin thread", key: "secondary-shift-p", context: "!Terminal" },
+  { id: "ade::SettleThread", title: "Settle or reopen thread", key: "secondary-shift-s", context: "!Terminal" },
+  { id: "ade::RegenerateTitle", title: "Regenerate title", key: null },
+  { id: "ade::ToggleThreadRead", title: "Mark thread read or unread", key: null },
+  { id: "ade::UndoThreadChange", title: "Undo thread action", key: null },
+  {
+    id: "ade::FindInThread",
+    title: "Find in thread",
+    key: "secondary-f",
+    when: "!terminalFocus && !previewFocus && !editorFocus && !browserFocus && !diffFocus",
+  },
+  { id: "ade::PreviousTurn", title: "Previous turn", key: null },
+  { id: "ade::NextTurn", title: "Next turn", key: null },
+  { id: "ade::ForkThread", title: "Fork thread", key: null },
+  // T3's Settle takes mod+shift+s. Keep a distinct chord and the ADE action id for a user's override.
+  { id: "ade::SideChat", title: "Open a side chat", key: "secondary-alt-shift-s", context: "!Terminal" },
+  { id: "ade::PopOutTab", title: "Pop out into window", key: null, context: "!Terminal" },
+  { id: "ade::ThreadDetails", title: "Toggle thread details panel", key: "secondary-shift-b", context: "!Terminal" },
+  { id: "ade::NewPanelTab", title: "New panel tab", key: "secondary-t", context: "!Terminal" },
+  { id: "ade::Appearance", title: "Appearance", key: null },
+  { id: "ade::Tools", title: "Tools, MCP servers and skills", key: null },
   { id: "ade::TogglePanel", title: "Toggle panel", key: "secondary-alt-b" },
-  { id: "ade::NextTab", title: "Next tab", key: "secondary-shift-]" },
-  { id: "ade::PreviousTab", title: "Previous tab", key: "secondary-shift-[" },
-  { id: "ade::CloseTab", title: "Close tab", key: "secondary-w" },
-  { id: "ade::PreviousRecentTab", title: "Previous recent tab", key: "ctrl-tab" },
-  // F6 walks the panes as in VS Code and Windows; Tab stays with the controls inside a pane.
-  { id: "ade::FocusNextPane", title: "Focus next pane", key: "f6" },
-  { id: "ade::FocusPreviousPane", title: "Focus previous pane", key: "shift-f6" },
-  { id: "ade::OpenBrowser", title: "Open browser", key: null },
+  { id: "ade::NextTab", title: "Next tab", key: "secondary-shift-]", when: "!multipleThreads", repeats: true },
+  { id: "ade::PreviousTab", title: "Previous tab", key: "secondary-shift-[", when: "!multipleThreads", repeats: true },
+  { id: "ade::CloseTab", title: "Close tab", key: "secondary-w", context: "!Terminal", repeats: true },
+  { id: "ade::CloseOtherTabs", title: "Close other tabs", key: null, context: "!Terminal" },
+  {
+    id: "ade::ReopenClosedTab",
+    title: "Reopen closed tab",
+    key: "secondary-shift-t",
+    context: "!Terminal",
+    repeats: true,
+  },
+  { id: "ade::SplitRight", title: "Split right", key: "secondary-\\", context: "!Terminal" },
+  { id: "ade::SplitDown", title: "Split down", key: null, context: "!Terminal" },
+  {
+    id: "ade::PreviousRecentTab",
+    title: "Previous recent tab",
+    key: "ctrl-tab",
+    when: "!multipleThreads",
+    repeats: true,
+  },
+  // The same chords navigate the sidebar as soon as there is another thread to visit.
+  {
+    id: "ade::NextThread",
+    title: "Next thread",
+    key: "secondary-shift-]",
+    alternates: ["ctrl-tab"],
+    when: "multipleThreads",
+    repeats: true,
+  },
+  {
+    id: "ade::PreviousThread",
+    title: "Previous thread",
+    key: "secondary-shift-[",
+    alternates: ["ctrl-shift-tab"],
+    when: "multipleThreads",
+    repeats: true,
+  },
+  { id: "ade::CiteSelection", title: "Cite selection", key: null },
+  // F6 walks the panes as in VS Code and Windows; Tab stays with the controls inside a pane. T3 Code adds mod-F6, which
+  // reaches the page where the browser keeps plain F6 for itself.
+  { id: "ade::FocusNextPane", title: "Focus next pane", key: "f6", alternates: ["secondary-f6"], repeats: true },
+  {
+    id: "ade::FocusPreviousPane",
+    title: "Focus previous pane",
+    key: "shift-f6",
+    alternates: ["secondary-shift-f6"],
+    repeats: true,
+  },
   { id: "ade::ShowFiles", title: "Show files", key: null },
-  { id: "ade::ReviewChanges", title: "Review the changes", key: null },
+  { id: "ade::OpenFavoriteEditor", title: "Open in preferred editor", key: "secondary-o" },
+  // T3 Code: diff.toggle on mod+d outside a terminal; the file editor selects the next match on it.
+  { id: "ade::ReviewChanges", title: "Review the changes", key: "secondary-d", context: "!Terminal && !Editor" },
   { id: "ade::ShowPullRequests", title: "Show pull requests", key: null },
   { id: "ade::ShowIssues", title: "Show issues", key: null },
+  { id: "ade::ChooseWorkspace", title: "Choose workspace", key: null },
+  {
+    id: "ade::CycleWorkspace",
+    title: "Cycle workspace mode",
+    key: "secondary-shift-x",
+    context: "!Terminal && !Editor",
+  },
+  {
+    id: "ade::PreviousWorktree",
+    title: "Use previous worktree",
+    key: "secondary-shift-l",
+    context: "!Terminal && !Editor",
+  },
+  { id: "ade::BaseBranch", title: "Choose base branch", key: "secondary-shift-g", context: "!Terminal && !Editor" },
+  { id: "ade::AddProject", title: "Add project", key: null },
+  { id: "ade::Providers", title: "Providers", key: null },
+  { id: "ade::Environments", title: "Environments", key: null },
+  { id: "ade::EnvironmentPicker", title: "Start a session on another environment", key: null },
+  { id: "ade::Handoff", title: "Continue on another machine…", key: null },
+  { id: "ade::OpenWorkflows", title: "Open workflows", key: null },
+  { id: "ade::ScheduledTasks", title: "Scheduled tasks", key: null },
+  { id: "ade::ShowUsage", title: "Usage", key: "secondary-u", context: "!Terminal" },
   { id: "ade::ShowActivity", title: "Show activity", key: null },
-  { id: "terminal::ToggleTerminal", title: "Toggle terminal", key: "ctrl-`" },
-  { id: "terminal::NewTerminal", title: "New terminal", key: null },
-] as const;
+  { id: "ade::OpenCliSession", title: "Open Agent CLI session", key: null },
+  // T3 Code: terminal.toggle on mod+j; ctrl-` stays from the gpui ADE and VS Code.
+  // T3 Code: terminal.toggle on mod+j everywhere, so ctrl-j off macOS hides a focused terminal rather than reaching its
+  // shell; ctrl-` stays from the gpui ADE and VS Code.
+  {
+    id: "terminal::ToggleTerminal",
+    title: "Toggle terminal",
+    key: "secondary-j",
+    alternates: ["ctrl-`"],
+    overShell: true,
+  },
+  // T3 Code: terminal.new on mod+n in a terminal.
+  { id: "terminal::NewTerminal", title: "New terminal", key: "secondary-n", context: "Terminal", overShell: true },
+] as const satisfies readonly Command[];
+
+/** The commands as keybindings.json's rules read them, with T3 Code's names for those it has. */
+export const RULE_CONTEXT: RuleContext = { commands: COMMANDS, mac, aliases: T3_COMMAND_ALIASES };
 
 export type CommandId = (typeof COMMANDS)[number]["id"];
 export type Stroke = { key: string; ctrl: boolean; alt: boolean; shift: boolean; meta: boolean };
+/** A command's keys: the first is the one a hint shows. Empty for a command with none. */
+export type Bindings = Map<CommandId, Stroke[]>;
+type Overrides = Record<string, string | null>;
+
+const byId = new Map<string, Command>(COMMANDS.map((command) => [command.id, command]));
+
+export function commandOf(id: CommandId): Command {
+  return byId.get(id)!;
+}
+
+/** keybindings.json's rules in force and what the window cannot use of the file, read again whenever it changes. */
+export function useKeyState(): KeyState {
+  const file = useKeyFile().data;
+  return useMemo(() => stateOfFile(file, RULE_CONTEXT), [file]);
+}
 
 /** Each command's key under the user's `keybindings.json`; a command the file unassigns has none. */
 export function useKeys() {
-  const overrides = useQuery({ queryKey: ["keybindings"], queryFn: keybindings, staleTime: Infinity });
+  const { rules } = useKeyState();
   // Stable while the file is: useQuitHold restarts its listeners, and drops a running hold, when its key changes.
-  return useMemo(() => resolve(overrides.data ?? {}), [overrides.data]);
+  return useMemo(() => firstKeys(bindingsOf(rules)), [rules]);
 }
 
-export function resolve(overrides: Record<string, string | null>) {
+/** Every key of each command under the user's `keybindings.json`, alternates included. */
+export function useBindings() {
+  const { rules } = useKeyState();
+  return useMemo(() => bindingsOf(rules), [rules]);
+}
+
+/** Each command's first key, as a hint shows it. */
+function firstKeys(bindings: Bindings) {
   const keys = new Map<CommandId, Stroke | null>();
-  for (const command of COMMANDS) {
-    const key = command.id in overrides ? overrides[command.id] : command.key;
-    keys.set(command.id, key ? parse(key) : null);
-  }
+  for (const [id, strokes] of bindings) keys.set(id, strokes[0] ?? null);
   return keys;
 }
 
-/**
- * `secondary-shift-]` as a stroke: secondary is cmd on macOS and ctrl elsewhere, cmd (or super, win) is the platform
- * key. A key that does not parse is reported and left unbound.
- */
-export function parse(text: string): Stroke | null {
-  // shortcut: a sequence of strokes (`ctrl-k ctrl-s`) is left unbound; none of the page's commands has one by default.
-  if (text.trim().includes(" ")) {
-    console.error(`ade: keybindings.json: "${text}" is a sequence of keys, which this window does not run yet`);
-    return null;
-  }
-  const parts = text.trim().split("-");
-  // `cmd--` ends in an empty part: the key is the minus itself.
-  const key = parts.at(-1) === "" ? "-" : parts.pop()!.toLowerCase();
-  if (key === "-") parts.splice(-2);
-  const stroke = { key, ctrl: false, alt: false, shift: false, meta: false };
-  for (const part of parts) {
-    const modifier = part.toLowerCase();
-    if (modifier === "ctrl" || modifier === "control") stroke.ctrl = true;
-    else if (modifier === "alt" || modifier === "option") stroke.alt = true;
-    else if (modifier === "shift") stroke.shift = true;
-    else if (modifier === "cmd" || modifier === "super" || modifier === "win") stroke.meta = true;
-    else if (modifier === "secondary") stroke[mac ? "meta" : "ctrl"] = true;
-    else {
-      console.error(`ade: keybindings.json: "${text}" has an unknown modifier ${part}`);
-      return null;
-    }
-  }
-  return stroke;
+/** Each command's first key under a gpui `keybindings.json` object, as a hint shows it. */
+export function resolve(overrides: Overrides) {
+  return firstKeys(resolveBindings(overrides));
 }
 
-type KeyEvent = Pick<KeyboardEvent, "code" | "key" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">;
+/** Each command's keys under a gpui `keybindings.json` object: its own entry, a key or null, replaces its defaults. */
+export function resolveBindings(overrides: Overrides): Bindings {
+  return bindingsOf(keyState(JSON.stringify(overrides), RULE_CONTEXT).rules);
+}
+
+/**
+ * Each command's keys under `rules`, in their order, the first being the one a hint shows. A rule that `when: false`
+ * unassigns is no key, nor is one that a later rule for the same key takes wherever it would run.
+ */
+export function bindingsOf(rules: readonly KeyRule[]): Bindings {
+  const keys: Bindings = new Map(COMMANDS.map((command) => [command.id, [] as Stroke[]]));
+  const strokes = rules.map((rule) => strokeKey(rule.stroke));
+  const whens = rules.map((rule) => (rule.when ? formatWhen(rule.when) : ""));
+  rules.forEach((rule, index) => {
+    if (never(rule.when)) return;
+    for (let later = index + 1; later < rules.length; later += 1) {
+      if (strokes[later] !== strokes[index] || never(rules[later]!.when)) continue;
+      if (!whens[later] || whens[later] === whens[index]) return;
+    }
+    const own = keys.get(rule.command as CommandId);
+    if (own && !own.some((stroke) => sameStroke(stroke, rule.stroke))) own.push(rule.stroke);
+  });
+  return keys;
+}
+
+/** A command's default keys, as the sheet's Reset restores them. */
+export function defaultStrokes(id: CommandId) {
+  return defaultRules({ ...RULE_CONTEXT, commands: [commandOf(id)] }).map((rule) => rule.stroke);
+}
+
+/**
+ * `secondary-shift-]`, or T3 Code's `mod+shift+]`, as a stroke: secondary and mod are cmd on macOS and ctrl elsewhere,
+ * cmd (or meta, super, win) is the platform key. A key that does not parse is reported and left unbound.
+ */
+export function parse(text: string): Stroke | null {
+  const parsed = parseKey(text, mac);
+  if (parsed.ok) return parsed.value;
+  console.error(`ade: keybindings.json: ${parsed.error}`);
+  return null;
+}
+
+type KeyEvent = Pick<KeyboardEvent, "code" | "key" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey"> &
+  Partial<Pick<KeyboardEvent, "isComposing" | "keyCode">>;
+
+/** Whether the key goes to an input method's composition, as a Japanese or Chinese candidate, and so to no shortcut. */
+export function composing(event: Partial<Pick<KeyboardEvent, "isComposing" | "keyCode" | "key">>) {
+  return !!event.isComposing || event.keyCode === 229 || event.key === "Process";
+}
 
 export function matches(event: KeyEvent, stroke: Stroke) {
+  if (composing(event)) return false;
   const others = event.ctrlKey === stroke.ctrl && event.altKey === stroke.alt && event.metaKey === stroke.meta;
   if (!others) return false;
   if (event.shiftKey === stroke.shift && keyOf(event) === stroke.key) return true;
@@ -97,29 +330,119 @@ export function matches(event: KeyEvent, stroke: Stroke) {
 
 /** A key pressed in the shortcut recorder as `keybindings.json` writes it, such as `cmd-shift-u`; null for a lone modifier. */
 export function recorded(event: KeyEvent) {
-  if (["Meta", "Control", "Alt", "Shift"].includes(event.key)) return null;
+  if (["Meta", "Control", "Alt", "Shift"].includes(event.key) || composing(event)) return null;
+  return written({
+    code: event.code,
+    ctrl: event.ctrlKey,
+    alt: event.altKey,
+    meta: event.metaKey,
+    shift: event.shiftKey,
+  });
+}
+
+/** A physical key with its modifiers, as TanStack's recorder reports it, in `keybindings.json`'s words. */
+export function written(chord: { code: string; ctrl: boolean; alt: boolean; shift: boolean; meta: boolean }) {
   // gpui's own order and names (Keystroke::unparse), so a recorded key reads as one the gpui ADE wrote.
   const platform = mac ? "cmd" : navigator.userAgent.includes("Windows") ? "win" : "super";
-  const modifiers = [
-    event.ctrlKey && "ctrl",
-    event.altKey && "alt",
-    event.metaKey && platform,
-    event.shiftKey && "shift",
-  ];
-  return [...modifiers.filter(Boolean), keyOf(event)].join("-");
+  const modifiers = [chord.ctrl && "ctrl", chord.alt && "alt", chord.meta && platform, chord.shift && "shift"];
+  return [...modifiers.filter(Boolean), keyOf(chord)].join("-");
 }
 
 export function sameStroke(a: Stroke | null, b: Stroke | null) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** The stroke as a hint writes it: `⌘⇧K` on macOS, `Ctrl+Shift+K` elsewhere. */
+export function sameStrokes(a: readonly Stroke[], b: readonly Stroke[]) {
+  return a.length === b.length && a.every((stroke, at) => sameStroke(stroke, b[at]!));
+}
+
+/** T3 Code's names for the keys that read better than their own (formatShortcutKeyLabel). */
+const KEY_LABELS: Readonly<Record<string, string>> = {
+  space: "Space",
+  escape: "Esc",
+  up: "Up",
+  down: "Down",
+  left: "Left",
+  right: "Right",
+  pageup: "PageUp",
+  pagedown: "PageDown",
+};
+
+/**
+ * The stroke's parts as a hint draws them, a key cap each, as T3 Code's formatShortcutKeyParts: `⌃⌥⇧⌘` and the key on
+ * macOS, `Ctrl`, `Alt`, `Shift`, `Meta` and the key elsewhere.
+ */
+export function labelParts(stroke: Stroke): string[] {
+  const key =
+    KEY_LABELS[stroke.key] ??
+    (stroke.key.length === 1 ? stroke.key.toUpperCase() : stroke.key[0]!.toUpperCase() + stroke.key.slice(1));
+  const modifiers = mac
+    ? [stroke.ctrl && "⌃", stroke.alt && "⌥", stroke.shift && "⇧", stroke.meta && "⌘"]
+    : [stroke.ctrl && "Ctrl", stroke.alt && "Alt", stroke.shift && "Shift", stroke.meta && "Meta"];
+  return [...modifiers.filter((part): part is string => !!part), key];
+}
+
+/** The stroke as a hint writes it, as T3 Code's formatShortcutLabel: `⇧⌘K` on macOS, `Ctrl+Shift+K` elsewhere. */
 export function label(stroke: Stroke) {
-  const key = stroke.key.length === 1 ? stroke.key.toUpperCase() : stroke.key[0]!.toUpperCase() + stroke.key.slice(1);
-  if (mac)
-    return `${stroke.ctrl ? "⌃" : ""}${stroke.alt ? "⌥" : ""}${stroke.shift ? "⇧" : ""}${stroke.meta ? "⌘" : ""}${key}`;
-  const modifiers = [stroke.ctrl && "Ctrl", stroke.alt && "Alt", stroke.shift && "Shift", stroke.meta && "Win"];
-  return [...modifiers.filter(Boolean), key].join("+");
+  return labelParts(stroke).join(mac ? "" : "+");
+}
+
+/** The condition a command's default keys have: its own `when`, or its gpui context as one. */
+export function whenOf(command: Command) {
+  const text = command.when ?? command.context;
+  return text ? (parseWhen(text) ?? undefined) : undefined;
+}
+
+/**
+ * The command other than `id` that `stroke` would run where `id` runs too, so the two could not both have it. Null
+ * when the key is free there.
+ */
+export function conflictOf(id: CommandId, stroke: Stroke, bindings: Bindings) {
+  const when = whenOf(commandOf(id));
+  for (const other of COMMANDS) {
+    if (other.id === id || !whensOverlap(when, whenOf(other), platformContext())) continue;
+    if (bindings.get(other.id)?.some((taken) => sameStroke(taken, stroke))) return other;
+  }
+  return null;
+}
+
+/**
+ * The command whose rule in force would take `stroke` where `id` runs under its own condition, as the sheet saves a
+ * key, conditions of the file's rules included. Null when the key is free there.
+ */
+export function ruleConflictOf(id: CommandId, stroke: Stroke, rules: readonly KeyRule[]) {
+  const [other] = conflictsOf(rules, { command: id, stroke, when: whenOf(commandOf(id)) }, platformContext());
+  return other ? commandOf(other.command as CommandId) : null;
+}
+
+/** Whether a command's keys work with the focus where it is now, by its context or any `when` condition. */
+export function inContext(context: KeyContext | string | undefined, focused: Element | null = activeElement()) {
+  if (!context) return true;
+  const when = parseWhen(context);
+  return !!when && evaluateWhen(when, contextReader(focused));
+}
+
+/**
+ * Whether a terminal takes this key, though a command has it: ctrl with a letter and nothing else is the shell's
+ * (ctrl-w deletes a word, ctrl-b is tmux's prefix), as T3 Code leaves ctrl chords to a focused terminal.
+ */
+export function shellOwns(stroke: Stroke, focused: Element | null = activeElement()) {
+  const plainCtrl = stroke.ctrl && !stroke.shift && !stroke.alt && !stroke.meta;
+  return plainCtrl && /^[a-z]$/.test(stroke.key) && !!focused?.closest(".xterm");
+}
+
+/**
+ * Whether a field takes this key for itself, though a command has it: the Message field of a served session searches
+ * the Agent CLI's history (`/history`) on plain ctrl-r, which off macOS is also Reload. The field marks itself with
+ * `data-cli-history`.
+ */
+export function historyOwns(stroke: Stroke, focused: Element | null = activeElement()) {
+  const plainCtrl = stroke.ctrl && !stroke.shift && !stroke.alt && !stroke.meta;
+  return plainCtrl && stroke.key === "r" && !!focused?.closest("[data-cli-history]");
+}
+
+function activeElement() {
+  return typeof document === "undefined" ? null : document.activeElement;
 }
 
 const CODES: Record<string, string> = {
@@ -140,11 +463,38 @@ const CODES: Record<string, string> = {
   ArrowLeft: "left",
   ArrowRight: "right",
 };
+const NAMED = [
+  "Numpad0",
+  "NumpadAdd",
+  "NumpadSubtract",
+  "Tab",
+  "Enter",
+  "Escape",
+  "Backspace",
+  "Delete",
+  "Insert",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+  ...Array.from({ length: 24 }, (_, at) => `F${at + 1}`),
+];
 
 /** The key under the finger in gpui's names, from its place on a US layout so that shift and option do not change it. */
-function keyOf(event: KeyEvent) {
-  const { code } = event;
+function keyOf({ code }: { code: string }) {
   if (code.startsWith("Key")) return code.slice(3).toLowerCase();
   if (code.startsWith("Digit")) return code.slice(5);
   return CODES[code] ?? code.toLowerCase();
+}
+
+/**
+ * The physical key a gpui key name is on, the inverse of keyOf, as TanStack Hotkeys matches `event.code`. Undefined for
+ * a key on no US position of its own, such as `~`: that one matches by the character it types.
+ */
+export function codeOf(key: string): string | undefined {
+  if (/^[a-z]$/.test(key)) return `Key${key.toUpperCase()}`;
+  if (/^[0-9]$/.test(key)) return `Digit${key}`;
+  const symbol = Object.entries(CODES).find(([, name]) => name === key);
+  if (symbol) return symbol[0];
+  return NAMED.find((name) => name.toLowerCase() === key);
 }

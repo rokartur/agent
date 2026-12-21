@@ -1,0 +1,76 @@
+/* Keep the prompt and its draft writer mounted. While the answer occupies that
+   slot, a follow-up deliberately brings back the separate message field. */
+.composer-wrap:has(> [data-question-editor]) {
+  padding-bottom: 20px;
+}
+.composer-wrap:has(> [data-question-editor]) > :is([data-slot="prompt-input"], .composer-meta) {
+  display: none;
+}
+.question-composer {
+  border-radius: 16px;
+  border-color: var(--composer-outline);
+  background: color-mix(in oklab, var(--surface-raised) var(--appearance-glass, 80%), transparent);
+  backdrop-filter: var(--composer-backdrop);
+  box-shadow: var(--composer-shadow);
+}
+.question-heading [data-slot="markdown"],
+.question-heading p {
+  font: 400 14px/22.75px var(--window-font, system-ui);
+}
+.question-entry {
+  padding: 8px;
+}
+.question-shortcut {
+  height: 20px;
+  gap: 0;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--foreground) 7%, transparent);
+  font: 400 12px/16px var(--window-font, system-ui);
+}
+.question-shortcut kbd {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.question-entry textarea {
+  display: block;
+  width: 100%;
+  min-height: 54px;
+  padding: 4px;
+  font: 400 14px/22.75px var(--window-font, system-ui);
+  letter-spacing: normal;
+  border: 0;
+  border-radius: 0;
+}
+.question-entry textarea:focus-visible {
+  box-shadow: none;
+}
+.question-composer:focus-within {
+  border-color: color-mix(in oklab, var(--foreground) 25%, transparent);
+}
+.question-actions .question-submit {
+  border-width: 0;
+  border-radius: 9999px;
+  background: var(--window-primary);
+  color: white;
+  padding: 0 12px;
+  font: 500 14px/20px var(--window-font, system-ui);
+}
+.question-actions .question-stop {
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--danger) 90%, transparent);
+  color: white;
+}
+.question-actions :is(.question-submit, .question-stop):enabled:hover {
+  filter: brightness(1.08);
+}
+@media (prefers-contrast: more) {
+  .question-composer:focus-within {
+    outline: 2px solid var(--system-accent);
+  }
+}

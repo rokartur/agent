@@ -1,0 +1,41 @@
+/* PDF.js sets each text span's height, scale and rotation. The canvas carries the ink. */
+.pdf-text {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-size-adjust: none;
+  transform-origin: top left;
+  --min-font-size: 1;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+}
+.pdf-text[data-main-rotation="90"] {
+  transform: rotate(90deg) translateY(-100%);
+}
+.pdf-text[data-main-rotation="180"] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+.pdf-text[data-main-rotation="270"] {
+  transform: rotate(270deg) translateX(-100%);
+}
+.pdf-text :is(span, br) {
+  position: absolute;
+  white-space: pre;
+  user-select: text;
+  color: transparent;
+  cursor: text;
+  transform-origin: top left;
+  font-size: calc(var(--font-height, 0) * var(--total-scale-factor) * var(--min-font-size));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
+.pdf-text .markedContent {
+  display: contents;
+}
+.pdf-text ::selection {
+  color: transparent;
+  background: #368bfa55;
+}
+.pdf-text [data-hit] {
+  background: #ffd50066;
+}

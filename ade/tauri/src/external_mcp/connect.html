@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>Connect an app to Agent</title>
+<link rel="stylesheet" href="/connect-agent/app.css">
+<script src="/connect-agent/app.js" defer></script>
+</head>
+<body>
+<main>
+<h1>Connect an app to Agent</h1>
+<p id="status" role="status" aria-live="polite">Looking up this sign-in…</p>
+<noscript><p class="warn">This page needs JavaScript to show who is asking. Nothing was approved.</p></noscript>
+<section id="ask" hidden>
+<dl>
+<dt>App</dt>
+<dd><strong id="app"></strong><small>The app chose this name itself. It proves nothing about who made it.</small></dd>
+<dt>Access goes to</dt>
+<dd><strong id="redirect"></strong><small id="where"></small></dd>
+<dt>It asked for</dt>
+<dd><ul id="asked"></ul><small>The pairing code you enter decides what it gets, not this list.</small></dd>
+</dl>
+<p class="warn">Only approve a sign-in you just started.</p>
+<form id="form" novalidate>
+<label for="code">Pairing code from Agent</label>
+<input id="code" name="code" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="24" placeholder="XXXX-XXXX-XXXX" aria-describedby="hint error">
+<p id="hint" class="hint">In Agent on this computer, open Settings and choose “Use Agent in another app (MCP)”. It makes a code for this app with the permissions you pick. A code works once and for a short time; Agent shows how long. You can also approve this sign-in in Agent itself; this page then continues without a code.</p>
+<p id="error" class="error" role="alert" hidden></p>
+<div class="row">
+<button id="approve" type="submit" disabled>Approve</button>
+<button id="deny" type="button" class="quiet">Deny</button>
+</div>
+</form>
+</section>
+<section id="done" hidden>
+<p id="result"></p>
+</section>
+</main>
+</body>
+</html>

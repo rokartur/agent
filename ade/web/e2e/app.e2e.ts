@@ -1,10 +1,9 @@
-import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, FAKE_CHUNKS, invoke, launchAgain, show, test } from "./app";
 
 test("the about page names the app's version and its Chromium", async ({ app }) => {
   await show(app, "/about");
-  await expect(app.getByRole("heading", { level: 1 })).toHaveText(/^ADE \d+\.\d+\.\d+$/);
+  await expect(app.getByRole("heading", { level: 1 })).toHaveText(/^Agent \d+\.\d+\.\d+$/);
   await expect(app.getByText(/^Chromium \d+\.\d+\.\d+\.\d+$/)).toBeVisible();
 });
 
@@ -20,15 +19,36 @@ test("the page takes the system's appearance with @rokartur/ui's fonts and the O
 });
 
 test("a later launch hands its link and its directory to the running app and exits", async ({ app, home }) => {
+  // The workspace itself consumes these queues. A page without the desktop listener lets us inspect each contract.
+  await show(app, "/about");
+  await expect(app.getByRole("heading", { level: 1 })).toBeVisible();
   expect(await invoke(app, "take_opened")).toEqual([]);
-  expect(await launchAgain(home, ["agent://new?prompt=fix+the%20build", "sub"])).toBe(0);
-  // The running app reads the handed launch on a thread of its own, a moment after the later one exits.
-  await expect
-    .poll(() => invoke(app, "take_opened"))
-    .toEqual([
-      { kind: "draft", prompt: "fix the build" },
-      { kind: "project", dir: join(process.cwd(), "sub") },
-    ]);
+  expect(await invoke(app, "desktop_take_links")).toEqual([]);
+  const url = "agent://new?prompt=fix+the%20build";
+  expect(await launchAgain(home, [url, "sub"])).toBe(0);
+  await expect.poll(() => invoke(app, "take_opened")).toEqual([{ kind: "project", dir: join(process.cwd(), "sub") }]);
+  await expect.poll(() => invoke(app, "desktop_take_links")).toEqual([url]);
+  expect(await invoke(app, "take_opened")).toEqual([]);
+  expect(await invoke(app, "desktop_take_links")).toEqual([]);
+});
+
+test("a link opened with the workspace mounted leaves the prompt in a new draft and never submits it", async ({
+  app,
+  home,
+}) => {
+  await show(app, "/");
+  await expect(app.locator("main.workspace")).toBeVisible();
+  const before = (await invoke(app, "sessions")) as { id: string }[];
+  expect(await launchAgain(home, ["agent://new?prompt=check+the%20build"])).toBe(0);
+  await expect(app.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("check the build");
+  const sessions = (await invoke(app, "sessions")) as { id: string }[];
+  const created = sessions.filter((session) => !before.some((previous) => previous.id === session.id));
+  expect(created).toHaveLength(1);
+  const thread = (await invoke(app, "session_records", { id: created[0]!.id })) as {
+    records: { event: { type: string } }[];
+  };
+  expect(thread.records.filter((row) => row.event.type === "user")).toHaveLength(0);
+  expect(await invoke(app, "desktop_take_links")).toEqual([]);
 });
 
 test("8 fake agent sessions stream every chunk through the IPC contract", async ({ app }) => {
@@ -37,41 +57,14 @@ test("8 fake agent sessions stream every chunk through the IPC contract", async 
   const sessions = app.getByRole("region", { name: /^session \d+$/ });
   await expect(sessions).toHaveCount(8);
   for (const session of await sessions.all()) {
-    await expect(session.getByRole("heading")).toHaveText(new RegExp(`: ${FAKE_CHUNKS} chunks$`));
+    await expect(session.getByRole("heading", { level: 2 })).toHaveText(new RegExp(`: ${FAKE_CHUNKS} chunks$`));
   }
 });
 
-test("the component page draws every @rokartur/ui demo in light and in dark", async ({ app }) => {
-  const count = readdirSync("node_modules/@rokartur/ui/demos").filter((file) => file.endsWith(".tsx")).length;
-  for (const theme of ["light", "dark"]) {
-    await show(app, `/components?theme=${theme}`);
-    await expect(app.locator("html")).toHaveAttribute("data-theme", theme);
-    await expect(app.locator("[data-demo]")).toHaveCount(count, { timeout: 30_000 });
-    // A demo runs only on screen, so the page scrolls to each and checks it there.
-    const { checked, failed } = await app.evaluate(async () => {
-      const failed: string[] = [];
-      let checked = 0;
-      for (const demo of document.querySelectorAll<HTMLElement>("[data-demo]")) {
-        const started = performance.now();
-        demo.scrollIntoView();
-        const mounted = () => demo.querySelector("[data-on-screen]");
-        while (!mounted()?.firstElementChild && performance.now() - started < 5_000) {
-          await new Promise(requestAnimationFrame);
-        }
-        if (!mounted()?.firstElementChild || mounted()?.querySelector("[data-demo-error]"))
-          failed.push(demo.dataset.demo!);
-        checked++;
-      }
-      return { checked, failed };
-    });
-    expect({ checked, failed }).toEqual({ checked: count, failed: [] });
-  }
-});
-
-test("icons are Iconly's with the submodule and Lucide's without it, beside every brand mark", async ({ app }) => {
+test("the production package does not expose the component gallery", async ({ app }) => {
   await show(app, "/components");
-  const set = existsSync("../assets/iconly/Light") ? "iconly" : "lucide";
-  await expect(app.getByRole("region", { name: `${set} icons` }).locator("[data-icon]")).toHaveCount(136);
-  const brands = readdirSync("../assets/brands").filter((file) => file.endsWith(".svg")).length;
-  await expect(app.locator("[data-brand]")).toHaveCount(brands);
+  await expect(app.getByText("Not Found", { exact: true })).toBeVisible();
+  await expect(app.locator("[data-demo]")).toHaveCount(0);
+  await show(app, "/");
+  await expect(app.locator("main.workspace")).toBeVisible();
 });

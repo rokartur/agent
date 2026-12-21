@@ -6,7 +6,7 @@ export function Home() {
   const version = useQuery({ queryKey: ["version"], queryFn: appVersion });
   return (
     <main className="flex h-screen flex-col items-center justify-center gap-1">
-      <h1 className="text-lg font-medium">ADE {version.data}</h1>
+      <h1 className="text-lg font-medium">Agent {version.data}</h1>
       <p className="text-sm text-secondary">Chromium {chromiumVersion(navigator.userAgent)}</p>
     </main>
   );

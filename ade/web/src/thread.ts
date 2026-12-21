@@ -2,6 +2,8 @@
 // (ade/src/ui/thread.rs). Which rows are open, and how far streamed text is revealed, live in the view.
 import type { Command, ConfigOption, Event, PermissionOption, PlanEntry, SessionRecord, Tokens } from "./ipc";
 
+import { mcpAppsOfCall, mcpAppOfHtml, isMcpAppResource, type McpApp } from "./mcp-app";
+
 type Value = unknown;
 
 export type Call = {
@@ -17,11 +19,17 @@ export type Call = {
 export type TurnEnd = { at: number; reason: string; tokens: Tokens | null; cost: number | null };
 
 type RowBody =
-  | { kind: "user"; text: string; attachments: string[] }
+  /** `seq`: its record's, which begins its turn, as a feedback card names the turn it was made in; `at`: when it was
+   * sent, shown with its actions. */
+  | { kind: "user"; text: string; attachments: string[]; seq?: number; at?: number }
   | { kind: "text"; text: string }
+  /** What the agent sent with a `send_to_user` call: its own words, as a reply. */
+  | { kind: "sent"; call: Call; text: string }
   | { kind: "thought"; text: string }
   | { kind: "image"; mime: string; data: string }
-  | { kind: "tools"; calls: Call[] }
+  /** `cards`, on a copy the transcript shows: the results of calls it leaves out, a Page the agent sent, which show
+   * as cards wherever the calls are folded or hidden. */
+  | { kind: "tools"; calls: Call[]; cards?: Call[] }
   | { kind: "subagent"; call: Call; steps: Call[] }
   | { kind: "report"; session: string; title: string; text: string }
   | { kind: "trigger"; trigger: string; text: string; context: boolean }
@@ -40,6 +48,7 @@ type RowBody =
       kind: "question";
       request: Value;
       message: string;
+      schema: unknown;
       field: string;
       choices: [string, string][];
       proposal: boolean;
@@ -47,8 +56,9 @@ type RowBody =
     }
   | { kind: "divider"; text: string }
   | { kind: "note"; text: string }
-  | { kind: "banner"; text: string; rateLimit: boolean }
-  | { kind: "html"; html: string }
+  /** `at`: when the error came, in milliseconds since the epoch. */
+  | { kind: "banner"; text: string; rateLimit: boolean; at?: number }
+  | { kind: "html"; html: string; app?: McpApp }
   | {
       kind: "footer";
       started: number;
@@ -57,6 +67,8 @@ type RowBody =
       costBefore: number | null;
       compacted: boolean;
       ended: TurnEnd | null;
+      /** A turn no prompt began, such as a trigger's: the seq of its `turn_start`, which then begins it. */
+      turn?: number;
     };
 
 /** `id` stays with a row while rows move, so the view keys and keeps its open state by it. */
@@ -64,16 +76,31 @@ export type Row = RowBody & { id: number };
 
 /** `usage`: the tokens in the agent's context window and its size, as the agent last reported them. */
 export type Thread = {
+  failed: boolean;
+  offline: boolean;
   rows: Row[];
   config: ConfigOption[];
   cost: number | null;
+  limitsRevision: number;
   usage: { used: number; size: number } | null;
   /** The agent's slash commands; a skill's name starts with `skill:`. */
   commands: Command[];
   nextId: number;
+  /** A prompt came since the last turn started or ended, so the next `turn_start` is that prompt's turn. */
+  prompted?: boolean;
 };
 
-export const emptyThread: Thread = { rows: [], config: [], cost: null, usage: null, commands: [], nextId: 0 };
+export const emptyThread: Thread = {
+  failed: false,
+  offline: false,
+  rows: [],
+  config: [],
+  cost: null,
+  limitsRevision: 0,
+  usage: null,
+  commands: [],
+  nextId: 0,
+};
 
 export const VISIT = "New since your last visit";
 
@@ -101,9 +128,11 @@ export function storedThread(records: SessionRecord[], seen: number | null) {
 
 /** The last permission request or question the agent has no answer to. */
 export function openRequest(rows: Row[]) {
+  const footer = rows[openFooter(rows)];
+  if (footer?.kind !== "footer") return;
   return rows.findLast(
-    (row): row is Extract<Row, { kind: "permission" | "question" }> =>
-      (row.kind === "permission" || row.kind === "question") && row.answer === null,
+    (row, index): row is Extract<Row, { kind: "permission" | "question" }> =>
+      index >= footer.start && (row.kind === "permission" || row.kind === "question") && row.answer === null,
   );
 }
 
@@ -118,39 +147,70 @@ export function foldLive(live: LiveThread, records: SessionRecord[]): LiveThread
   for (const record of fresh) {
     seq = record.seq;
     if (record.event.type === "turn_start") working = true;
-    if (record.event.type === "turn_end") working = false;
+    if (record.event.type === "turn_end" || record.event.type === "replay") working = false;
   }
   return { thread: applyRecords(live.thread, fresh), seq, working };
 }
 
 /** `thread` with `records` applied. Rows a record changes are new objects; the others are the same ones. */
-export function applyRecords(thread: Thread, records: Pick<SessionRecord, "at" | "event">[]): Thread {
+export function applyRecords(
+  thread: Thread,
+  records: readonly (Pick<SessionRecord, "at" | "event"> & { seq?: number })[],
+): Thread {
   const next = { ...thread, rows: [...thread.rows] };
-  for (const { at, event } of records) {
-    applyOne(next, at, event);
-    for (const frame of htmlFrames(event)) applyOne(next, at, frame);
+  for (const { at, event, seq } of records) {
+    applyOne(next, at, event, seq);
   }
   return next;
 }
 
-/** A tool call's embedded HTML resources, each as the `agent_html` event it shows as. */
-function htmlFrames(event: Event): Event[] {
-  const content = event.type === "tool_call" ? event.content : event.type === "tool_update" ? event.content : null;
-  const frames: Event[] = [];
-  for (const item of content ?? []) {
-    const block = (
-      item as { content?: { type?: string; resource?: { mimeType?: string; uri?: string; text?: string } } }
-    ).content;
-    const resource = block?.resource;
-    if (block?.type !== "resource" || !resource?.mimeType?.startsWith("text/html") || resource.text === undefined)
-      continue;
-    frames.push({ type: "agent_html", uri: resource.uri ?? "", html: resource.text });
+/** A tool may repeat its resources in an update. Distinct calls can display the same document
+ * with different inputs, permissions and results, so an interactive frame belongs to the call.
+ */
+function appendFrame(thread: Thread, html: string, app?: McpApp) {
+  const at = thread.rows.findIndex(
+    (row) => row.kind === "html" && (app ? row.app?.key === app.key : !row.app && row.html === html),
+  );
+  if (at >= 0) {
+    if (app) thread.rows[at] = { id: thread.rows[at]!.id, kind: "html", html, app };
+    return;
   }
-  return frames;
+  thread.rows.splice(tailOf(thread.rows), 0, { id: thread.nextId++, kind: "html", html, app });
 }
 
-function applyOne(thread: Thread, at: number, event: Event) {
+function callFrames(thread: Thread, call: Call) {
+  if (!call.content.length) return;
+  for (const app of mcpAppsOfCall(call)) appendFrame(thread, app.html, app);
+  for (const item of call.content) {
+    const block = (
+      item as { content?: { type?: string; resource?: { mimeType?: string; uri?: string; text?: string } } } | null
+    )?.content;
+    const resource = block?.resource;
+    if (
+      block?.type === "resource" &&
+      typeof resource?.mimeType === "string" &&
+      resource.mimeType.startsWith("text/html") &&
+      typeof resource.text === "string" &&
+      !isMcpAppResource(resource)
+    )
+      appendFrame(thread, resource.text);
+  }
+}
+
+function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
   const rows = thread.rows;
+  // This notice is progress sent only to live clients. Once the CLI reports a result,
+  // the transcript should agree with a replay, including after failure or cancellation.
+  if (event.type === "compacted" || event.type === "turn_end") {
+    const end = openFooter(rows);
+    const footer = rows[end];
+    if (footer?.kind === "footer") {
+      for (let ix = end - 1; ix >= footer.start; ix--) {
+        const row = rows[ix];
+        if (row.kind === "note" && row.text === "Compacting context...") rows.splice(ix, 1);
+      }
+    }
+  }
   const tail = tailOf(rows);
   const last = tail > 0 ? rows[tail - 1] : undefined;
   const push = (row: RowBody) => rows.splice(tailOf(rows), 0, { ...row, id: thread.nextId++ } as Row);
@@ -161,16 +221,18 @@ function applyOne(thread: Thread, at: number, event: Event) {
       if (last?.kind === "text") return replace(tail - 1, { ...last, text: last.text + event.text });
       return push({ kind: "text", text: event.text });
     case "user":
-      return push({ kind: "user", text: event.text, attachments: event.attachments });
+      thread.prompted = true;
+      return push({ kind: "user", text: event.text, attachments: event.attachments, seq, at });
     case "thought":
       if (last?.kind === "thought") return replace(tail - 1, { ...last, text: last.text + event.text });
       return push({ kind: "thought", text: event.text });
     case "agent_image":
       return push({ kind: "image", mime: event.mime, data: event.data });
-    // A tool call's update repeats its content, and with it the frame.
     case "agent_html":
-      if (rows.some((row) => row.kind === "html" && row.html === event.html)) return;
-      return push({ kind: "html", html: event.html });
+      return appendFrame(thread, event.html, mcpAppOfHtml(event.uri, event.html) ?? undefined);
+    case "open_page":
+      // A one-shot navigation is never triggered from a transcript.
+      return;
     case "tool_call": {
       const call: Call = {
         id: event.id,
@@ -181,26 +243,38 @@ function applyOne(thread: Thread, at: number, event: Event) {
         content: event.content,
         output: null,
       };
-      if (call.kind === "subagent") return push({ kind: "subagent", call, steps: [] });
       const parent = event.parent ?? "";
       const owner = parent ? findLastIndex(rows, (row) => row.kind === "subagent" && row.call.id === parent) : -1;
       const ownerRow = rows[owner];
-      if (ownerRow?.kind === "subagent") return replace(owner, { ...ownerRow, steps: [...ownerRow.steps, call] });
-      if (last?.kind === "tools") return replace(tail - 1, { ...last, calls: [...last.calls, call] });
-      return push({ kind: "tools", calls: [call] });
+      if (isSendToUser(call)) push({ kind: "sent", call, text: sentText(call.input) ?? "" });
+      else if (call.kind === "subagent") push({ kind: "subagent", call, steps: [] });
+      else if (ownerRow?.kind === "subagent") replace(owner, { ...ownerRow, steps: [...ownerRow.steps, call] });
+      else if (last?.kind === "tools") replace(tail - 1, { ...last, calls: [...last.calls, call] });
+      else push({ kind: "tools", calls: [call] });
+      return callFrames(thread, call);
     }
     case "tool_update": {
-      const update = (call: Call): Call => ({
-        ...call,
-        status: event.status ?? call.status,
-        input: event.input ?? call.input,
-        title: event.title ?? call.title,
-        content: event.content ?? call.content,
-        output: event.output ?? call.output,
-      });
+      const update = (call: Call): Call => {
+        const updated = {
+          ...call,
+          status: event.status ?? call.status,
+          input: event.input ?? call.input,
+          title: event.title ?? call.title,
+          content: event.content ?? call.content,
+          output: event.output ?? call.output,
+        };
+        callFrames(thread, updated);
+        return updated;
+      };
       // `agent acp` closes an edit hook's check with an update of no call; its permission card has the answer.
       for (let ix = rows.length - 1; ix >= 0; ix--) {
         const row = rows[ix];
+        // A message the agent failed to send is a failed call again.
+        if (row.kind === "sent" && row.call.id === event.id) {
+          const call = update(row.call);
+          if (call.status === "failed") return replace(ix, { id: row.id, kind: "tools", calls: [call] });
+          return replace(ix, { ...row, call, text: sentText(call.input) ?? row.text });
+        }
         if (row.kind === "tools" && row.calls.some((call) => call.id === event.id))
           return replace(ix, { ...row, calls: row.calls.map((call) => (call.id === event.id ? update(call) : call)) });
         if (row.kind === "subagent" && row.call.id === event.id) return replace(ix, { ...row, call: update(row.call) });
@@ -230,6 +304,7 @@ function applyOne(thread: Thread, at: number, event: Event) {
         kind: "question",
         request: event.request,
         message: event.message,
+        schema: event.schema,
         field,
         choices,
         proposal,
@@ -261,7 +336,7 @@ function applyOne(thread: Thread, at: number, event: Event) {
       return;
     }
     case "error":
-      return push({ kind: "banner", text: event.text, rateLimit: isRateLimit(event.text) });
+      return push({ kind: "banner", text: event.text, rateLimit: isRateLimit(event.text), at });
     case "mode":
       return applyOne(thread, at, { type: "config", options: withMode(thread.config, event.id) });
     case "config":
@@ -271,6 +346,14 @@ function applyOne(thread: Thread, at: number, event: Event) {
     // The agent's own copy of the conversation replaces ADE's, which holds only the prompts ADE typed into a TUI.
     case "replay":
       rows.length = 0;
+      thread.prompted = false;
+      thread.commands = [];
+      thread.config = [];
+      thread.cost = null;
+      thread.limitsRevision++;
+      thread.usage = null;
+      thread.offline = false;
+      thread.failed = false;
       return;
     case "started":
       if (event.resumed) push({ kind: "divider", text: "Resumed the agent's session" });
@@ -279,9 +362,24 @@ function applyOne(thread: Thread, at: number, event: Event) {
       thread.cost = event.cost ?? thread.cost;
       thread.usage = { used: event.used, size: event.size };
       return;
-    case "turn_start":
-      return push({ kind: "footer", started: at, start: tail, costBefore: thread.cost, compacted: false, ended: null });
+    case "turn_start": {
+      thread.failed = false;
+      // As `turns_of` in ade/tauri/src/diagnostics/feedback.rs counts turns: a prompt since the last turn began this.
+      const prompted = thread.prompted ?? false;
+      thread.prompted = false;
+      return push({
+        kind: "footer",
+        started: at,
+        start: tail,
+        costBefore: thread.cost,
+        compacted: false,
+        ended: null,
+        turn: prompted ? undefined : seq,
+      });
+    }
     case "turn_end": {
+      thread.failed = event.stop_reason === "error";
+      thread.prompted = false;
       const ix = openFooter(rows);
       const footer = rows[ix];
       if (footer?.kind !== "footer") return;
@@ -326,9 +424,13 @@ function applyOne(thread: Thread, at: number, event: Event) {
     case "commands":
       thread.commands = event.commands;
       return;
-    case "decided":
     case "link":
+      thread.offline = !event.up;
+      return;
     case "limits":
+      thread.limitsRevision++;
+      return;
+    case "decided":
     case "title":
     case "wrote":
       return;
@@ -336,7 +438,7 @@ function applyOne(thread: Thread, at: number, event: Event) {
 }
 
 /** Each case-insensitive match of `query` in `rows`, from the top: its row and which match in that row it is. */
-export function findMatches(rows: Row[], query: string) {
+export function findMatches(rows: readonly Row[], query: string) {
   const matches: { row: number; nth: number }[] = [];
   const needle = query.toLowerCase();
   if (!needle) return matches;
@@ -355,6 +457,7 @@ export function rowText(row: Row) {
   switch (row.kind) {
     case "user":
     case "text":
+    case "sent":
     case "thought":
     case "divider":
     case "note":
@@ -374,6 +477,18 @@ export function rowText(row: Row) {
     default:
       return "";
   }
+}
+
+/** A call of the `send_to_user` tool, as an MCP tool's title names it: `send_to_user`, `mcp__server__send_to_user`
+ * or `server.send_to_user`. T3 Code's `sentMessageFromToolItem`. */
+export function isSendToUser(call: Pick<Call, "title">) {
+  return /(^|[^A-Za-z0-9])send_to_user$/.test(call.title.trim());
+}
+
+/** The Markdown a `send_to_user` call carries in its `message`, once its input has come. */
+function sentText(input: Value) {
+  const message = (input as { message?: unknown } | null)?.message;
+  return typeof message === "string" ? message : null;
 }
 
 /** Where a new row goes: last, or before the footer of the turn still running. */

@@ -160,6 +160,11 @@ pub fn groups(store: &Store, live: &HashMap<String, Status>, view: &View) -> Vec
     }
     let (mut rows, mut drafts, mut hidden, mut archived) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for meta in store.sessions() {
+        // Side chats stay with their source. A legacy standalone conversation
+        // without a source must still be reachable after migration.
+        if meta.side && !meta.forked_from.is_empty() {
+            continue;
+        }
         let status = live.get(&meta.id).copied().unwrap_or_else(|| Status::of(&meta));
         if !passes(&filter, &meta, status) || !title(&meta).to_lowercase().contains(&query) {
             continue;
@@ -336,6 +341,32 @@ pub struct Filed {
     pub archived: bool,
 }
 
+/// Only side conversations follow their parent. A fork remains a thread in its own right.
+/// Do not visit a selected thread twice, even if an old index contains a cycle.
+pub fn side_chats_of(store: &Store, ids: &[String]) -> Vec<SessionMeta> {
+    let mut seen: HashSet<_> = ids.iter().filter(|id| store.session(id).is_some()).cloned().collect();
+    if seen.is_empty() {
+        return Vec::new();
+    }
+    let mut children = HashMap::<String, Vec<SessionMeta>>::new();
+    for session in store.sessions() {
+        if session.side && !session.forked_from.is_empty() {
+            children.entry(session.forked_from.clone()).or_default().push(session);
+        }
+    }
+    let mut result = Vec::new();
+    let mut parents: Vec<_> = seen.iter().cloned().collect();
+    while let Some(parent) = parents.pop() {
+        for child in children.remove(&parent).unwrap_or_default() {
+            if seen.insert(child.id.clone()) {
+                parents.push(child.id.clone());
+                result.push(child);
+            }
+        }
+    }
+    result
+}
+
 /// Moves sessions to `section`, or each keeps its own on `None`, and in or out of the archive. Returns how each was,
 /// for `restore`.
 pub fn file(store: &mut Store, ids: &[String], section: Option<Section>, archived: bool) -> Result<Vec<Filed>, String> {
@@ -345,6 +376,13 @@ pub fn file(store: &mut Store, ids: &[String], section: Option<Section>, archive
         before.push(Filed { id: meta.id.clone(), section: meta.section, archived: meta.archived });
         (meta.section, meta.archived) = (section.unwrap_or(meta.section), archived);
         store.save_session(meta)?;
+    }
+    for mut child in side_chats_of(store, ids) {
+        if child.archived != archived {
+            before.push(Filed { id: child.id.clone(), section: child.section, archived: child.archived });
+            child.archived = archived;
+            store.save_session(child)?;
+        }
     }
     Ok(before)
 }
@@ -375,7 +413,7 @@ pub fn notices(store: &Store, open_notices: &HashMap<String, String>, missing_at
 
 /// The sessions whose folder is gone, read once at start.
 pub fn missing(store: &Store) -> HashSet<String> {
-    store.sessions().into_iter().filter(|meta| !meta.archived && !Path::new(&meta.cwd).is_dir()).map(|meta| meta.id).collect()
+    store.sessions().into_iter().filter(|meta| !meta.archived && meta.remote_cwd().is_none() && !Path::new(&meta.cwd).is_dir()).map(|meta| meta.id).collect()
 }
 
 /// A row's third line: the tool the agent runs, else the last `agent status` from its folder, else its status.
@@ -522,6 +560,42 @@ mod tests {
         let ids = |view: &View| shown(&store, view).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
         assert_eq!(ids(&View::default()), ["captain", "broken"]);
         assert_eq!(ids(&View { crew_shown: vec!["captain".into()], ..View::default() }), ["captain", "broken", "quiet"]);
+    }
+
+    #[test]
+    fn side_chats_belong_to_their_parent_while_forks_and_older_standalone_sessions_remain_listed() {
+        let store = store(
+            "side",
+            [
+                meta("source", "/p", 1),
+                SessionMeta { side: true, forked_from: "source".into(), ..meta("side", "/p", 2) },
+                SessionMeta { forked_from: "source".into(), ..meta("fork", "/p", 3) },
+                SessionMeta { side: true, ..meta("legacy", "/p", 4) },
+            ],
+        );
+        assert_eq!(order_of(&store, View::default()), ["legacy", "fork", "source"]);
+        assert!(store.session("side").is_some());
+    }
+
+    #[test]
+    fn archiving_a_conversation_keeps_side_chats_with_it_and_restores_the_original_flags() {
+        let mut store = store(
+            "archive-side",
+            [
+                meta("source", "/p", 1),
+                SessionMeta { side: true, forked_from: "source".into(), ..meta("side", "/p", 2) },
+                SessionMeta { side: true, archived: true, forked_from: "source".into(), ..meta("old", "/p", 3) },
+                SessionMeta { forked_from: "source".into(), ..meta("fork", "/p", 4) },
+            ],
+        );
+        let original = store.session("side").unwrap().section;
+        let before = file(&mut store, &["source".into()], Some(Section::Settled), true).unwrap();
+        assert!(store.session("side").unwrap().archived);
+        assert_eq!(store.session("side").unwrap().section, original);
+        assert!(!store.session("fork").unwrap().archived);
+        restore(&mut store, &before).unwrap();
+        assert!(!store.session("side").unwrap().archived);
+        assert!(store.session("old").unwrap().archived);
     }
 
     #[test]

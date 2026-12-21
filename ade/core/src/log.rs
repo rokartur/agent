@@ -2,6 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
+mod redact;
+pub use redact::redact;
+pub(crate) use redact::{Lines, credential_hint};
+
 /// A log past this many bytes at start moves to `ade.log.1`, replacing the one there.
 const ROTATE_AT: u64 = 1 << 20;
 
@@ -9,35 +13,75 @@ pub fn log_path(root: &Path) -> PathBuf {
     root.join("ade.log")
 }
 
-/// From here on, what the process writes to stderr also goes to `log`, each line after the local time. The terminal
-/// that started the window still sees it. Children inherit the pipe, so an agent's stderr lands there too.
+/// The terminal that launched the window and the log receive the same redacted
+/// diagnostics. Children inherit the pipe, so this also covers agent stderr.
 pub fn capture(log: &Path) -> Result<(), String> {
     use std::io::{BufRead as _, Write as _};
 
     if std::fs::metadata(log).is_ok_and(|meta| meta.len() > ROTATE_AT) {
         let _ = std::fs::rename(log, log.with_extension("log.1"));
     }
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(log).map_err(|error| format!("Cannot open {}: {error}", log.display()))?;
+    // Finish cleaning any previous logs before opening the append handle. A
+    // panic or a triage request can arrive as soon as the hook is installed.
+    for path in [log, &log.with_extension("log.1")] {
+        scrub(path)?;
+    }
+    let mut file = open(log).map_err(|error| format!("Cannot open {}: {error}", log.display()))?;
     let (terminal, reader) = redirect_stderr().map_err(|error| format!("Cannot make a pipe for the log: {error}"))?;
     // With panic = "abort" a panic's message in the pipe dies with the reader thread, so the hook writes it itself.
     let panic_terminal = terminal.as_ref().map(std::fs::File::try_clone).transpose().map_err(|error| error.to_string())?;
     let panic_file = file.try_clone().map_err(|error| error.to_string())?;
     std::panic::set_hook(Box::new(move |info| {
         let thread = std::thread::current().name().unwrap_or("unnamed").to_string();
-        let text = format!("thread '{thread}' {info}\n{}", std::backtrace::Backtrace::capture());
+        let text = redact(&format!("thread '{thread}' {info}\n{}", std::backtrace::Backtrace::capture()));
         if let Some(terminal) = &panic_terminal {
             let _ = writeln!(&*terminal, "{text}");
         }
         let _ = writeln!(&panic_file, "{} {text}", now());
     }));
     std::thread::spawn(move || {
-        for line in std::io::BufReader::new(reader).lines().map_while(Result::ok) {
+        let mut lines = redact::Lines::default();
+        // A non-UTF-8 diagnostic from a child must not stop all later logging.
+        for bytes in std::io::BufReader::new(reader).split(b'\n').map_while(Result::ok) {
+            let raw = String::from_utf8_lossy(&bytes);
+            let Some(line) = lines.line(raw.trim_end_matches('\r')) else { continue };
             if let Some(mut terminal) = terminal.as_ref() {
                 let _ = writeln!(terminal, "{line}");
             }
             let _ = writeln!(file, "{} {line}", now());
         }
     });
+    Ok(())
+}
+
+/// The log open for appending, readable by its owner only.
+fn open(log: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        let file = options.mode(0o600).open(log)?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    options.open(log)
+}
+
+/// The triage agent reads these files directly, including logs from older builds.
+/// Replace the whole file atomically, retaining its original on a failed write.
+fn scrub(log: &Path) -> Result<(), String> {
+    let bytes = match std::fs::read(log) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("Cannot read {} for redaction: {error}", log.display())),
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let clean = redact(&text);
+    if clean.as_bytes() != bytes {
+        crate::store::write_private_bytes(log, clean.as_bytes())?;
+    }
     Ok(())
 }
 
@@ -88,22 +132,48 @@ mod tests {
     #[test]
     fn stderr_lands_in_the_log() {
         if let Some(log) = std::env::var_os("ADE_TEST_STDERR_LOG") {
+            use std::io::Write as _;
             capture(Path::new(&log)).unwrap();
             eprintln!("from the window");
+            eprintln!("npm said npm_FAKEfakeFAKEfakeFAKEfake0123456789");
+            eprintln!("-----BEGIN PRIVATE KEY-----\nZmFrZWZha2U=\n-----END PRIVATE KEY-----");
+            let _ = std::panic::catch_unwind(|| panic!("panic with TEST_TOKEN=synthetic-panic-value"));
             #[cfg(windows)]
-            std::process::Command::new("cmd").args(["/c", "echo from a child 1>&2"]).status().unwrap();
+            std::process::Command::new("cmd").args(["/c", "echo from a child TEST_TOKEN=synthetic-child-value 1>&2"]).status().unwrap();
             #[cfg(unix)]
-            std::process::Command::new("sh").args(["-c", "echo from a child 1>&2"]).status().unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(500));
+            std::process::Command::new("sh").args(["-c", "echo from a child TEST_TOKEN=synthetic-child-value 1>&2"]).status().unwrap();
+            std::io::stderr().write_all(b"non UTF-8 bytes \xff\n").unwrap();
+            eprintln!("stream continues TEST_TOKEN=synthetic-late-value");
+            let limit = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while std::time::Instant::now() < limit {
+                if std::fs::read_to_string(&log).is_ok_and(|text| text.contains("stream continues TEST_TOKEN=[secret]")) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
             return;
         }
         let log = std::env::temp_dir().join(format!("ade-499-stderr-{}.log", std::process::id()));
-        let _ = std::fs::remove_file(&log);
+        std::fs::write(&log, "old line\nGITHUB_TOKEN=fake-value-1\n").unwrap();
         let exe = std::env::current_exe().unwrap();
-        let status = std::process::Command::new(exe).args(["log::tests::stderr_lands_in_the_log", "--exact", "--nocapture"]).env("ADE_TEST_STDERR_LOG", &log).status().unwrap();
-        assert!(status.success());
+        let output = std::process::Command::new(exe).args(["log::tests::stderr_lands_in_the_log", "--exact", "--nocapture"]).env("ADE_TEST_STDERR_LOG", &log).output().unwrap();
+        assert!(output.status.success());
         let text = std::fs::read_to_string(&log).unwrap();
-        assert!(text.contains("from the window") && text.contains("from a child"), "{text}");
+        let terminal = String::from_utf8_lossy(&output.stderr);
+        for content in [terminal.as_ref(), text.as_str()] {
+            assert!(content.contains("from the window"));
+            assert!(content.contains("from a child TEST_TOKEN=[secret]"));
+            assert!(content.contains("panic with TEST_TOKEN=[secret]"));
+            assert!(content.contains("stream continues TEST_TOKEN=[secret]"));
+            assert!(content.contains("npm said [secret]"));
+            assert!(!content.contains("synthetic-") && !content.contains("FAKEfake") && !content.contains("ZmFrZ"));
+        }
+        assert!(text.contains("old line") && text.contains("GITHUB_TOKEN=[secret]") && !text.contains("fake-value"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(std::fs::metadata(&log).unwrap().permissions().mode() & 0o777, 0o600);
+        }
         let _ = std::fs::remove_file(&log);
     }
 }
@@ -111,7 +181,7 @@ mod tests {
 /// The prompt of a triage session: the agent reads the end of the log and explains what went wrong.
 pub fn triage_prompt(log: &Path) -> String {
     format!(
-        "ADE, the Agent desktop app ({} on {} {}), has a problem. Its log is {}; the lines before a restart are in {}.1. Read the end of the log, find the errors and what led to them, and tell me the likely cause and how to fix or work around it. Do not change any file.",
+        "The Agent desktop app ({} on {} {}), has a problem. Its log is {}; the lines before a restart are in {}.1. Read the end of the log, find the errors and what led to them, and tell me the likely cause and how to fix or work around it. Do not change any file.",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,
@@ -120,9 +190,11 @@ pub fn triage_prompt(log: &Path) -> String {
     )
 }
 
-/// The last `count` lines of the log, empty when there is none.
+/// The last `count` lines of the log without secrets, empty when there is none.
 pub fn tail(log: &Path, count: usize) -> String {
-    let text = std::fs::read_to_string(log).unwrap_or_default();
+    // A tail can start in the middle of a private key. Redact before slicing.
+    let bytes = std::fs::read(log).unwrap_or_default();
+    let text = redact(&String::from_utf8_lossy(&bytes));
     let lines: Vec<&str> = text.lines().collect();
     lines[lines.len().saturating_sub(count)..].join("\n")
 }
@@ -140,6 +212,18 @@ mod triage_tests {
         assert_eq!(tail(&log, 2), "");
         std::fs::write(&log, "one\ntwo\nthree\n").unwrap();
         assert_eq!(tail(&log, 2), "two\nthree");
+        std::fs::write(&log, "one\nGITHUB_TOKEN=fake-value-1\nthree ghp_FAKEfakeFAKEfakeFAKE0123456789abcd\n").unwrap();
+        assert_eq!(tail(&log, 2), "GITHUB_TOKEN=[secret]\nthree [secret]");
+        std::fs::write(&log, b"old \xff\n-----BEGIN PRIVATE KEY-----\nsynthetic-private-data\n-----END PRIVATE KEY-----\nrecovered\n").unwrap();
+        let end = tail(&log, 3);
+        assert!(end.ends_with("[secret]\nrecovered"));
+        assert!(!end.contains("synthetic-private-data"));
+        let rotated = log.with_extension("log.1");
+        std::fs::copy(&log, &rotated).unwrap();
+        scrub(&rotated).unwrap();
+        let old = std::fs::read_to_string(rotated).unwrap();
+        assert!(old.contains("[secret]") && old.contains("recovered"));
+        assert!(!old.contains("synthetic-private-data"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

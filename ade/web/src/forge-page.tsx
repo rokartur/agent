@@ -1,154 +1,486 @@
-// The pull requests and issues page (#509): the chat session's repository through `gh`, a list beside the one picked,
-// as the gpui ADE's forge page draws it. A pull request opens on its summary, its timeline or its code with the guide.
+// The pull requests and issues page (#509, T3-126…131): the chat session's repository through its host's tool, a list
+// beside the one picked. The list filters by state, review status, author and label, groups and sorts, keeps named
+// views, and closes several rows at once after a Shift-drag. Linear and Jira issues sit beside the host's own, and the
+// session's linked items, with the watch on each pull request, sit above the list.
 import { Button } from "@rokartur/ui/button";
-import {
-  DiffReviewBody,
-  DiffReviewRoot,
-  DiffReviewToolbar,
-  DiffReviewTitle,
-  parsePatch,
-  type DiffComment,
-} from "@rokartur/ui/diff-review";
-import { DropdownMenuPanel, DropdownMenuRoot, DropdownMenuTrigger } from "@rokartur/ui/dropdown-menu";
 import { Input } from "@rokartur/ui/input";
-import { Markdown } from "@rokartur/ui/markdown";
-import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
+import { Textarea } from "@rokartur/ui/textarea";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Detail, type PullRequestRef } from "./forge-detail";
 import {
   forgeAct,
-  forgeGuide,
-  forgeItem,
-  forgeList,
-  linkSession,
-  openLink,
-  type ForgeAction,
-  type ForgeItem,
+  forgeIssueCreate,
+  forgeIssueTemplates,
+  forgeQuery,
+  forgeRepo,
+  forgeSettings,
+  forgeSettingsSave,
   type ForgeKind,
   type ForgeRow,
-  type Stop,
-} from "./ipc";
+  type ForgeScope,
+  type ForgeView,
+} from "./forge-ipc";
+import {
+  GROUPS,
+  dragSelection,
+  filterRows,
+  groupRows,
+  isWeb,
+  parseItemUrl,
+  sortRows,
+  viewOf,
+  type Grouping,
+  type Sorting,
+} from "./forge-model";
+import { ForgeLinkedItems } from "./forge-links";
+import { ConfirmBar, KindTab, Pick, useConfirmed } from "./forge-parts";
+import { TrackerPage, type Tracker } from "./forge-tracker";
+import { openLink } from "./ipc";
 
-const GROUPS = ["Changes requested", "Waiting for review", "Approved", "Draft"];
+export type { PullRequestRef } from "./forge-detail";
+/** A pull request with the checkout it belongs to: the session's own when `dir` is empty. */
+export type WorkOn = PullRequestRef & { dir: string };
 
-// The fields of `gh`'s JSON the page reads; `gh` leaves out what a repository lacks.
-type Login = { login?: string };
-type GhComment = {
-  id?: string;
-  author?: Login;
-  body?: string;
-  reactionGroups?: { content: string; users?: { totalCount: number } }[];
-};
-type GhThread = {
-  id: string;
-  isResolved: boolean;
-  path: string;
-  line: number | null;
-  comments?: { nodes?: { author?: Login; body: string }[] };
-};
-type GhItem = {
-  number: number;
-  title?: string;
-  body?: string;
-  url?: string;
-  author?: Login;
-  headRefName?: string;
-  baseRefName?: string;
-  reviewRequests?: Login[];
-  labels?: { name: string }[];
-  comments?: GhComment[];
-  threads?: GhThread[] | null;
-};
+type Source = { type: "host" } | Tracker;
+const STATES: [string, string][] = [
+  ["open", "Open"],
+  ["closed", "Closed"],
+  ["merged", "Merged"],
+  ["all", "All"],
+];
 
-export function ForgePage({ session, kind: first, close }: { session: string; kind: ForgeKind; close: () => void }) {
+export function ForgePage({
+  session,
+  kind: first,
+  close,
+  project = "",
+  projects = [],
+  onWorkOn,
+  onExplain,
+}: {
+  session: string;
+  kind: ForgeKind;
+  close: () => void;
+  /** The session's project, which Linear teams and Jira projects are bound to. */
+  project?: string;
+  /** Other projects whose pull requests and issues the list can show. */
+  projects?: string[];
+  onWorkOn?: (pr: WorkOn) => void;
+  onExplain?: (pr: WorkOn) => void;
+}) {
+  const client = useQueryClient();
   const [kind, setKind] = useState(first);
-  const [filter, setFilter] = useState("");
-  const [groupFilter, setGroupFilter] = useState("");
+  const [source, setSource] = useState<Source>({ type: "host" });
+  const [dir, setDir] = useState("");
+  const [text, setText] = useState("");
+  const [state, setState] = useState("open");
+  const [group, setGroup] = useState("");
+  const [author, setAuthor] = useState("");
+  const [label, setLabel] = useState("");
+  const [grouping, setGrouping] = useState<Grouping>("review");
+  const [sorting, setSorting] = useState<Sorting>("updated");
   const [shown, setShown] = useState<number>();
-  const list = useQuery({ queryKey: ["forge", session, kind], queryFn: () => forgeList(session, kind) });
-  const wanted = (row: ForgeRow) =>
-    `#${row.number} ${row.title} ${row.author}`.toLowerCase().includes(filter.trim().toLowerCase());
-  const rows = (list.data ?? []).filter(
-    (row) => wanted(row) && (kind === "issues" || !groupFilter || row.group === groupFilter),
+  const [picked, setPicked] = useState<number[]>([]);
+  const [filing, setFiling] = useState(false);
+  const [viewName, setViewName] = useState("");
+  const drag = useRef<number | null>(null);
+  const bulk = useConfirmed();
+  const scope: ForgeScope = useMemo(() => (dir ? { project: dir } : { session }), [dir, session]);
+  const settings = useQuery({ queryKey: ["forge-settings"], queryFn: forgeSettings });
+  const repo = useQuery({ queryKey: ["forge-repo", session, dir], queryFn: () => forgeRepo(scope) });
+  const list = useQuery({
+    queryKey: ["forge", session, kind, dir, state],
+    queryFn: () => forgeQuery(scope, kind, { state }),
+    enabled: source.type === "host",
+  });
+  const all = list.data ?? [];
+  const prs = kind === "pull_requests";
+  const rows = sortRows(
+    filterRows(all, { text: parseItemUrl(text) ? "" : text, group: prs ? group : "", author, label }),
+    sorting,
   );
+  const groups = groupRows(rows, prs ? grouping : "none");
+  const order = groups.flatMap((each) => each.rows.map((row) => row.number));
   const pick = (next: ForgeKind) => {
     setKind(next);
+    setSource({ type: "host" });
     setShown(undefined);
+    setPicked([]);
+    setFiling(false);
   };
+  const term = repo.data?.term || "pull request";
+
+  // Escape drops the selection; mod+shift+K, or the command behind `ade:forge-copy-number`, copies the open number.
+  useEffect(() => {
+    const copy = () => {
+      if (shown !== undefined) void navigator.clipboard.writeText(`#${shown}`);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPicked([]);
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        copy();
+      }
+    };
+    const up = () => {
+      drag.current = null;
+    };
+    window.addEventListener("keydown", key);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("ade:forge-copy-number", copy);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("ade:forge-copy-number", copy);
+    };
+  }, [shown]);
+
+  const views = (settings.data?.views ?? []).filter((view) => view.kind === kind);
+  const apply = (view: ForgeView) => {
+    setState(view.state || "open");
+    setText(view.search);
+    setAuthor(view.author);
+    setLabel(view.label);
+    setGroup(GROUPS.includes(view.group) ? view.group : "");
+    setGrouping(view.group === "author" || view.group === "none" ? view.group : "review");
+    setSorting((["updated", "number", "title"] as const).find((each) => each === view.sort) ?? "updated");
+  };
+  const saveViews = async (next: ForgeView[]) => {
+    if (!settings.data) return;
+    client.setQueryData(["forge-settings"], await forgeSettingsSave({ ...settings.data, views: next }));
+  };
+  const saveView = async () => {
+    const view = viewOf(viewName, kind, { text, state, author, label, group }, grouping, sorting);
+    if (!view.name) return;
+    const others = (settings.data?.views ?? []).filter((each) => !(each.kind === kind && each.name === view.name));
+    await saveViews([...others, view]);
+    setViewName("");
+  };
+
+  // One question for the whole selection: Rust asks for each row, and each row closes with its own token.
+  const tokens = useRef(new Map<number, string>());
+  const closePicked = () => {
+    const numbers = [...picked];
+    return bulk.run(
+      async (token) => {
+        if (!token) {
+          tokens.current.clear();
+          for (const number of numbers) {
+            const asked = await forgeAct(session, kind, number, { type: "close" });
+            if (asked.confirm) tokens.current.set(number, asked.confirm.token);
+          }
+          const many = `${numbers.length} ${prs ? term : "issue"}${numbers.length === 1 ? "" : "s"}`;
+          return {
+            done: false,
+            confirm: { token: "selection", title: `Close ${many}?`, detail: numbers.map((n) => `#${n}`).join(", ") },
+            message: "",
+          };
+        }
+        const failed: string[] = [];
+        for (const number of numbers) {
+          try {
+            await forgeAct(session, kind, number, { type: "close" }, tokens.current.get(number));
+          } catch (failure) {
+            failed.push(`#${number}: ${String(failure)}`);
+          }
+        }
+        if (failed.length > 0) throw new Error(failed.join("\n"));
+        return { done: true, confirm: null, message: `Closed ${numbers.length}.` };
+      },
+      async () => {
+        setPicked([]);
+        await list.refetch();
+      },
+    );
+  };
+
+  const rowProps = (row: ForgeRow) => ({
+    row,
+    shown,
+    picked: picked.includes(row.number),
+    open: (event: React.MouseEvent) => {
+      if (event.shiftKey) return;
+      if (dir) {
+        // Another project's row has no session to read it in: it opens on its host, or starts work on it.
+        if (isWeb(row.url)) void openLink(session, row.url);
+        return;
+      }
+      setPicked([]);
+      setShown(row.number);
+    },
+    down: (event: React.PointerEvent) => {
+      if (!event.shiftKey || dir) return;
+      event.preventDefault();
+      drag.current = row.number;
+      setPicked([row.number]);
+    },
+    enter: () => {
+      if (drag.current !== null) setPicked(dragSelection(order, drag.current, row.number));
+    },
+  });
+  const withDir = (send?: (pr: WorkOn) => void) => send && ((pr: PullRequestRef) => send({ ...pr, dir }));
+  const authors = [...new Set(all.map((row) => row.author))].filter(Boolean).sort();
+  const labels = [...new Set(all.flatMap((row) => row.labels))].sort();
+  const trackers: Tracker[] = [
+    ...(settings.data?.linear ?? []).map((linear): Tracker => ({ type: "linear", account: linear.name })),
+    ...(settings.data?.jira ?? []).map((jira): Tracker => ({ type: "jira", site: jira.site })),
+  ];
   return (
     <section aria-label="Pull requests and issues" className="flex min-h-0 flex-1 flex-col gap-3 p-4">
-      <header className="flex flex-none items-center gap-2">
+      <header className="flex flex-none flex-wrap items-center gap-2">
         <div role="tablist" aria-label="Kind" className="flex gap-1">
-          <KindTab label="Pull requests" selected={kind === "pull_requests"} onSelect={() => pick("pull_requests")} />
-          <KindTab label="Issues" selected={kind === "issues"} onSelect={() => pick("issues")} />
+          <KindTab
+            label="Pull requests"
+            selected={source.type === "host" && prs}
+            onSelect={() => pick("pull_requests")}
+          />
+          <KindTab label="Issues" selected={source.type === "host" && !prs} onSelect={() => pick("issues")} />
+          {trackers.map((tracker) => (
+            <KindTab
+              key={sourceKey(tracker)}
+              label={tracker.type === "linear" ? `Linear: ${tracker.account}` : `Jira: ${tracker.site}`}
+              selected={sourceKey(source) === sourceKey(tracker)}
+              onSelect={() => {
+                setSource(tracker);
+                setShown(undefined);
+                setPicked([]);
+              }}
+            />
+          ))}
         </div>
-        {kind === "pull_requests" && (
-          <select
-            aria-label="Review status"
-            value={groupFilter}
-            onChange={(event) => setGroupFilter(event.target.value)}
-          >
-            <option value="">All review statuses</option>
-            {GROUPS.map((group) => (
-              <option key={group}>{group}</option>
-            ))}
-          </select>
+        {source.type === "host" && (
+          <>
+            {projects.length > 0 && (
+              <Pick
+                label="Repository"
+                value={dir}
+                options={[["", "This session"], ...projects.map((path): [string, string] => [path, nameOf(path)])]}
+                onChange={(next) => {
+                  setDir(next);
+                  setShown(undefined);
+                  setPicked([]);
+                }}
+              />
+            )}
+            <Pick
+              label="State"
+              value={state}
+              options={prs ? STATES : STATES.filter(([each]) => each !== "merged")}
+              onChange={setState}
+            />
+            {prs && (
+              <Pick
+                label="Review status"
+                value={group}
+                options={[["", "All review statuses"], ...GROUPS]}
+                onChange={setGroup}
+              />
+            )}
+            <Pick label="Author" value={author} options={[["", "All authors"], ...authors]} onChange={setAuthor} />
+            <Pick label="Label" value={label} options={[["", "All labels"], ...labels]} onChange={setLabel} />
+            {prs && (
+              <Pick
+                label="Group by"
+                value={grouping}
+                options={[
+                  ["review", "Group by review status"],
+                  ["author", "Group by author"],
+                  ["none", "No groups"],
+                ]}
+                onChange={(next) => setGrouping(next as Grouping)}
+              />
+            )}
+            <Pick
+              label="Sort by"
+              value={sorting}
+              options={[
+                ["updated", "Recently updated"],
+                ["number", "Newest"],
+                ["title", "Title"],
+              ]}
+              onChange={(next) => setSorting(next as Sorting)}
+            />
+            <form
+              className="flex min-w-48 flex-1"
+              onSubmit={(event) => {
+                event.preventDefault();
+                // A pasted link or `#number` opens that item, also one the list does not hold.
+                const named = parseItemUrl(text);
+                if (!named || dir) return;
+                if (/^#?\d+$/.test(text.trim())) named.kind = kind;
+                setKind(named.kind);
+                setShown(named.number);
+                setText("");
+              }}
+            >
+              <Input
+                label="Filter"
+                placeholder="Filter by title, author or number, or paste a link"
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+                className="flex-1"
+              />
+            </form>
+            {!prs && repo.data?.can.includes("issue_write") && (
+              <Button variant="ghost" onClick={() => setFiling(!filing)}>
+                New issue
+              </Button>
+            )}
+            <Button variant="ghost" onClick={() => void list.refetch()}>
+              Refresh
+            </Button>
+          </>
         )}
-        <Input
-          label="Filter"
-          placeholder="Filter by title, author or number"
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-          className="flex-1"
-        />
-        <Button variant="ghost" onClick={() => void list.refetch()}>
-          Refresh
-        </Button>
         <Button variant="ghost" onClick={close}>
           Done
         </Button>
       </header>
-      {list.isError && <p className="text-sm text-danger">{String(list.error)}</p>}
-      {list.data?.length === 0 ? (
-        <p className="text-sm text-secondary">
-          {kind === "issues" ? "No open issues." : "No open pull requests."} They show here once open in this
-          repository.
-        </p>
+      {source.type !== "host" ? (
+        <TrackerPage key={sourceKey(source)} session={session} tracker={source} project={project} />
       ) : (
-        <div className="flex min-h-0 flex-1 gap-4">
-          <nav aria-label="List" className="flex w-[420px] flex-none flex-col gap-0.5 overflow-y-auto">
-            {kind === "issues"
-              ? rows.map((row) => <ListRow key={row.number} row={row} shown={shown} open={setShown} />)
-              : GROUPS.map((group) => {
-                  const inGroup = rows.filter((row) => row.group === group);
-                  if (inGroup.length === 0) return null;
-                  return (
-                    <div key={group} className="flex flex-col gap-0.5">
-                      <p className="pt-2 pb-1 text-xs font-medium text-secondary">{`${group} (${inGroup.length})`}</p>
-                      {inGroup.map((row) => (
-                        <ListRow key={row.number} row={row} shown={shown} open={setShown} />
-                      ))}
-                    </div>
-                  );
-                })}
-          </nav>
-          {shown !== undefined && (
-            <Detail
-              key={`${kind}-${shown}`}
+        <>
+          <div className="flex flex-none flex-wrap items-center gap-2 text-sm">
+            {views.length > 0 && (
+              <Pick
+                label="Saved views"
+                value=""
+                options={[["", "Saved views"], ...views.map((view) => view.name)]}
+                onChange={(name) => {
+                  const view = views.find((each) => each.name === name);
+                  if (view) apply(view);
+                }}
+              />
+            )}
+            <Input
+              label="View name"
+              placeholder="Name this view"
+              value={viewName}
+              onChange={(event) => setViewName(event.target.value)}
+            />
+            <Button variant="ghost" disabled={!viewName.trim() || !settings.data} onClick={() => void saveView()}>
+              Save view
+            </Button>
+            {views.some((view) => view.name === viewName.trim()) && (
+              <Button
+                variant="ghost"
+                onClick={() =>
+                  void saveViews(
+                    (settings.data?.views ?? []).filter(
+                      (view) => !(view.kind === kind && view.name === viewName.trim()),
+                    ),
+                  )
+                }
+              >
+                Delete view
+              </Button>
+            )}
+            {repo.data?.blocked && <span className="text-warning">{repo.data.blocked}</span>}
+            {picked.length > 0 && (
+              <span role="group" aria-label="Selection" className="ml-auto flex items-center gap-2">
+                {`${picked.length} selected`}
+                <Button variant="secondary" disabled={bulk.busy} onClick={() => void closePicked()}>
+                  Close selected
+                </Button>
+                <Button variant="ghost" onClick={() => setPicked([])}>
+                  Clear
+                </Button>
+              </span>
+            )}
+          </div>
+          <ConfirmBar state={bulk} />
+          {/* The session's own links, with the watch on each pull request; another repository's rows have none. */}
+          {!dir && (
+            <ForgeLinkedItems
               session={session}
-              kind={kind}
-              number={shown}
-              rows={list.data ?? []}
-              open={setShown}
+              open={(next, number) => {
+                setKind(next);
+                setShown(number);
+                setPicked([]);
+                setFiling(false);
+              }}
             />
           )}
-        </div>
+          {filing && (
+            <NewIssue
+              scope={scope}
+              session={session}
+              done={() => {
+                setFiling(false);
+                void list.refetch();
+              }}
+            />
+          )}
+          {list.isError && <p className="text-sm whitespace-pre-wrap text-danger">{String(list.error)}</p>}
+          {list.data?.length === 0 && shown === undefined ? (
+            <p className="text-sm text-secondary">
+              {state === "open"
+                ? prs
+                  ? `No open ${term}s.`
+                  : "No open issues."
+                : prs
+                  ? `No ${term}s in this state.`
+                  : "No issues in this state."}{" "}
+              They show here once open in this repository.
+            </p>
+          ) : (
+            <div className="flex min-h-0 flex-1 gap-4">
+              <nav aria-label="List" className="flex w-[420px] flex-none flex-col gap-0.5 overflow-y-auto">
+                {groups.map((each) => (
+                  <div key={each.name} className="flex flex-col gap-0.5">
+                    {each.name && (
+                      <p className="pt-2 pb-1 text-xs font-medium text-secondary">{`${each.name} (${each.rows.length})`}</p>
+                    )}
+                    {each.rows.map((row) => (
+                      <ListRow key={row.number} {...rowProps(row)} />
+                    ))}
+                  </div>
+                ))}
+              </nav>
+              {shown !== undefined && (
+                <Detail
+                  key={`${kind}-${shown}`}
+                  session={session}
+                  kind={kind}
+                  number={shown}
+                  rows={all}
+                  settings={settings.data}
+                  open={setShown}
+                  onWorkOn={withDir(onWorkOn)}
+                  onExplain={withDir(onExplain)}
+                />
+              )}
+            </div>
+          )}
+        </>
       )}
     </section>
   );
 }
 
-function ListRow({ row, shown, open }: { row: ForgeRow; shown: number | undefined; open: (number: number) => void }) {
+const sourceKey = (source: Source) =>
+  source.type === "host" ? "host" : `${source.type}-${source.type === "linear" ? source.account : source.site}`;
+const nameOf = (path: string) =>
+  path
+    .replace(/[\\/]+$/, "")
+    .split(/[\\/]/)
+    .pop() || path;
+
+function ListRow({
+  row,
+  shown,
+  picked,
+  open,
+  down,
+  enter,
+}: {
+  row: ForgeRow;
+  shown: number | undefined;
+  picked: boolean;
+  open: (event: React.MouseEvent) => void;
+  down: (event: React.PointerEvent) => void;
+  enter: () => void;
+}) {
   const place = row.stack.indexOf(row.number) + 1;
   const facts = row.group
     ? [row.author, row.checks, row.review, row.ready ? "Ready" : "Blocked", `+${row.additions} -${row.deletions}`]
@@ -156,8 +488,11 @@ function ListRow({ row, shown, open }: { row: ForgeRow; shown: number | undefine
   return (
     <button
       aria-current={shown === row.number ? "true" : undefined}
-      onClick={() => open(row.number)}
-      className="flex flex-col gap-0.5 rounded-md px-2 py-1 text-left aria-current:bg-surface-muted"
+      aria-pressed={picked || undefined}
+      onClick={open}
+      onPointerDown={down}
+      onPointerEnter={enter}
+      className="flex flex-col gap-0.5 rounded-md px-2 py-1 text-left aria-current:bg-surface-muted aria-pressed:bg-surface-muted aria-pressed:outline aria-pressed:outline-border"
     >
       <span className="flex gap-2 text-sm">
         <span className="text-xs text-secondary">#{row.number}</span>
@@ -169,481 +504,73 @@ function ListRow({ row, shown, open }: { row: ForgeRow; shown: number | undefine
   );
 }
 
-type Tab = "summary" | "timeline" | "code";
-
-function Detail({
-  session,
-  kind,
-  number,
-  rows,
-  open,
-}: {
-  session: string;
-  kind: ForgeKind;
-  number: number;
-  rows: ForgeRow[];
-  open: (number: number) => void;
-}) {
-  const key = ["forge-item", session, kind, number];
-  const shown = useQuery({ queryKey: key, queryFn: () => forgeItem(session, kind, number) });
-  const client = useQueryClient();
-  const [tab, setTab] = useState<Tab>("summary");
+/** A new issue on the host, from one of the repository's templates when it has them. */
+function NewIssue({ scope, session, done }: { scope: ForgeScope; session: string; done: () => void }) {
+  const templates = useQuery({
+    queryKey: ["forge-issue-templates", scope],
+    queryFn: () => forgeIssueTemplates(scope),
+  });
+  const [template, setTemplate] = useState("");
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [labels, setLabels] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const act = async (action: ForgeAction) => {
+  const [made, setMade] = useState("");
+  const file = async () => {
     setBusy(true);
     try {
-      await forgeAct(session, kind, number, action);
+      const outcome = await forgeIssueCreate(scope, { title, body, labels });
       setError("");
+      setMade(outcome.url || outcome.message);
+      setTitle("");
+      setBody("");
     } catch (failure) {
       setError(String(failure));
     }
     setBusy(false);
-    await Promise.all([
-      client.invalidateQueries({ queryKey: key }),
-      client.invalidateQueries({ queryKey: ["forge", session, kind] }),
-    ]);
-  };
-  const link = async () => {
-    await linkSession(session, kind, number);
-    await client.invalidateQueries({ queryKey: key });
-  };
-  if (shown.isError) return <p className="flex-1 text-sm text-danger">{String(shown.error)}</p>;
-  if (!shown.data) return <div className="flex-1" />;
-  const { linked } = shown.data;
-  const fields = shown.data.item as GhItem;
-  const url = fields.url ?? "";
-  return (
-    <article aria-label={`#${number}`} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-      <header className="flex items-center gap-2">
-        <span className="text-secondary">#{number}</span>
-        <h2 className="flex-1 truncate text-lg font-semibold">{fields.title}</h2>
-        <Button variant="secondary" disabled={linked} onClick={() => void link()}>
-          {linked ? "Linked to this session" : "Link to this session"}
-        </Button>
-        {isWeb(url) && (
-          <Button variant="ghost" onClick={() => void openLink(session, url)}>
-            Open on GitHub
-          </Button>
-        )}
-      </header>
-      {error && <p className="text-sm text-danger">{error}</p>}
-      {kind === "issues" ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
-          <Body session={session} text={fields.body ?? ""} />
-          <Comments shown={shown.data} busy={busy} act={act} />
-          <Field label="Comment" action="Comment" busy={busy} send={(body) => act({ type: "comment", body })} />
-        </div>
-      ) : (
-        <>
-          <div role="tablist" aria-label="View" className="flex gap-1">
-            <KindTab label="Summary" selected={tab === "summary"} onSelect={() => setTab("summary")} />
-            <KindTab label="Timeline" selected={tab === "timeline"} onSelect={() => setTab("timeline")} />
-            <KindTab label="Code" selected={tab === "code"} onSelect={() => setTab("code")} />
-          </div>
-          {tab === "summary" && (
-            <Summary session={session} shown={shown.data} rows={rows} busy={busy} act={act} open={open} />
-          )}
-          {tab === "timeline" && (
-            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
-              <Comments shown={shown.data} busy={busy} act={act} />
-              <Threads shown={shown.data} busy={busy} act={act} />
-              <ReviewForm busy={busy} act={act} />
-            </div>
-          )}
-          {tab === "code" && <Code session={session} number={number} patch={shown.data.patch} />}
-        </>
-      )}
-    </article>
-  );
-}
-
-function Summary({
-  session,
-  shown,
-  rows,
-  busy,
-  act,
-  open,
-}: {
-  session: string;
-  shown: ForgeItem;
-  rows: ForgeRow[];
-  busy: boolean;
-  act: (action: ForgeAction) => Promise<void>;
-  open: (number: number) => void;
-}) {
-  const pr = shown.item as GhItem;
-  const number = pr.number;
-  const canMerge = shown.blocked === null;
-  const passed = shown.checks.filter((check) => check.outcome === "passed").length;
-  const failed = shown.checks.filter((check) => check.outcome === "failed").length;
-  const running = shown.checks.length - passed - failed;
-  const stack = rows.find((row) => row.number === number)?.stack ?? [number];
-  const reviewers = (pr.reviewRequests ?? []).map((reviewer) => reviewer.login).join(", ");
-  const labels = (pr.labels ?? []).map((label) => label.name).join(", ");
-  const merge = (method: string, auto: boolean) => () => void act({ type: "merge", method, auto });
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
-      <p className="text-xs text-secondary">
-        {`${pr.author?.login ?? ""} wants to merge ${pr.headRefName ?? ""} into ${pr.baseRefName ?? ""}`}
-      </p>
-      <Field
-        label="Title"
-        initial={pr.title ?? ""}
-        action="Rename"
-        busy={busy}
-        send={(title) => act({ type: "rename", title })}
-      />
-      <div className="flex items-center gap-2">
-        {stack.length > 1 && (
-          <Popover>
-            <PopoverTrigger
-              render={<Button variant="secondary">{`${stack.indexOf(number) + 1}/${stack.length}`}</Button>}
-            />
-            <PopoverContent>
-              <ol aria-label="Stack" className="flex w-90 flex-col gap-1 text-sm">
-                {stack.map((layer) => {
-                  const row = rows.find((each) => each.number === layer);
-                  return (
-                    <li key={layer}>
-                      <button
-                        onClick={() => open(layer)}
-                      >{`#${layer} ${row?.title ?? ""} onto ${row?.base ?? ""}`}</button>
-                    </li>
-                  );
-                })}
-              </ol>
-            </PopoverContent>
-          </Popover>
-        )}
-        <Popover>
-          <PopoverTrigger
-            render={
-              <Button variant="secondary">{`Checks: ${passed} passed, ${failed} failed, ${running} running`}</Button>
-            }
-          />
-          <PopoverContent>
-            <ul aria-label="Checks" className="flex w-90 flex-col gap-1 text-sm">
-              {shown.checks.map((check) => (
-                <li key={check.name} className="flex gap-2">
-                  <span
-                    className={
-                      check.outcome === "failed"
-                        ? "w-14 text-danger"
-                        : check.outcome === "passed"
-                          ? "w-14 text-success"
-                          : "w-14 text-warning"
-                    }
-                  >
-                    {check.outcome}
-                  </span>
-                  {check.url ? (
-                    <button className="flex-1 truncate text-left" onClick={() => void openLink(session, check.url)}>
-                      {check.name}
-                    </button>
-                  ) : (
-                    <span className="flex-1 truncate">{check.name}</span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </PopoverContent>
-        </Popover>
-        <DropdownMenuRoot>
-          <DropdownMenuTrigger label="Merge" />
-          <DropdownMenuPanel
-            items={[
-              { label: "Squash and merge", disabled: busy || !canMerge, onSelect: merge("squash", false) },
-              { label: "Create a merge commit", disabled: busy || !canMerge, onSelect: merge("merge", false) },
-              { label: "Rebase and merge", disabled: busy || !canMerge, onSelect: merge("rebase", false) },
-              {
-                label: "Update branch",
-                disabled: busy,
-                separatorBefore: true,
-                onSelect: () => void act({ type: "update_branch" }),
-              },
-              { label: "Merge when ready (auto-merge)", disabled: busy || canMerge, onSelect: merge("squash", true) },
-            ]}
-          />
-        </DropdownMenuRoot>
-      </div>
-      <p role="status" className={canMerge ? "text-sm text-success" : "text-sm text-warning"}>
-        {shown.blocked ?? "Ready to merge."}
-      </p>
-      <ul aria-label="Changes" className="flex flex-wrap gap-2">
-        {shown.breakdown.map((part) => (
-          <li key={part.kind} className="min-w-24 rounded-md border border-border p-2">
-            <p className="text-xs text-secondary">{`${part.kind}, ${part.files} file${part.files === 1 ? "" : "s"}`}</p>
-            <p className="flex gap-2 text-sm">
-              <span className="text-success">+{part.added}</span>
-              <span className="text-danger">-{part.removed}</span>
-            </p>
-          </li>
-        ))}
-      </ul>
-      <p className="text-xs text-secondary">Reviewers: {reviewers || "none requested"}</p>
-      <Field label="Reviewer" action="Add" busy={busy} send={(login) => act({ type: "add_reviewer", login })} />
-      <p className="text-xs text-secondary">Labels: {labels || "none"}</p>
-      <Field label="Label" action="Add" busy={busy} send={(name) => act({ type: "add_label", name })} />
-      <Body session={session} text={pr.body ?? ""} />
-    </div>
-  );
-}
-
-function Comments({
-  shown,
-  busy,
-  act,
-}: {
-  shown: ForgeItem;
-  busy: boolean;
-  act: (action: ForgeAction) => Promise<void>;
-}) {
-  const comments = (shown.item as GhItem).comments ?? [];
-  return (
-    <ul aria-label="Comments" className="flex flex-col gap-2">
-      {comments.map((comment, at) => {
-        const reactions = (comment.reactionGroups ?? [])
-          .map((group) => `${group.content} ${group.users?.totalCount ?? 0}`)
-          .join("  ");
-        return (
-          <li key={comment.id ?? at} className="flex flex-col gap-1 rounded-md border border-border p-2">
-            <span className="text-xs text-secondary">{comment.author?.login}</span>
-            <p className="text-sm whitespace-pre-wrap">{comment.body}</p>
-            <span className="flex items-center gap-2 text-xs text-secondary">
-              {reactions}
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={busy || !comment.id}
-                onClick={() => void act({ type: "react", comment: comment.id! })}
-              >
-                +1
-              </Button>
-            </span>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function Threads({
-  shown,
-  busy,
-  act,
-}: {
-  shown: ForgeItem;
-  busy: boolean;
-  act: (action: ForgeAction) => Promise<void>;
-}) {
-  const threads = (shown.item as GhItem).threads ?? [];
-  return (
-    <ul aria-label="Review threads" className="flex flex-col gap-2">
-      {threads.map((thread) => (
-        <li
-          key={thread.id}
-          className={`flex flex-col gap-1 rounded-md border border-border p-2 ${thread.isResolved ? "opacity-60" : ""}`}
-        >
-          <span className="flex items-center gap-2 text-xs text-secondary">
-            <span className="flex-1">{`${thread.path}:${thread.line}`}</span>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busy || thread.isResolved}
-              onClick={() => void act({ type: "resolve", thread: thread.id })}
-            >
-              {thread.isResolved ? "Resolved" : "Resolve"}
-            </Button>
-          </span>
-          {(thread.comments?.nodes ?? []).map((comment, at) => (
-            <p key={at} className="text-sm">{`${comment.author?.login}: ${comment.body}`}</p>
-          ))}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function ReviewForm({ busy, act }: { busy: boolean; act: (action: ForgeAction) => Promise<void> }) {
-  const [text, setText] = useState("");
-  const send = (action: ForgeAction) => {
-    setText("");
-    void act(action);
   };
   return (
-    <div className="flex flex-col gap-2">
-      <Input label="Review comment" value={text} onChange={(event) => setText(event.target.value)} />
-      <div className="flex gap-2">
-        <Button
-          variant="secondary"
-          disabled={busy || !text.trim()}
-          onClick={() => send({ type: "comment", body: text })}
-        >
-          Comment
-        </Button>
-        <Button
-          variant="secondary"
-          disabled={busy}
-          onClick={() => send({ type: "review", verdict: "approve", body: text })}
-        >
-          Approve
-        </Button>
-        <Button
-          variant="secondary"
-          disabled={busy}
-          onClick={() => send({ type: "review", verdict: "request-changes", body: text })}
-        >
-          Request changes
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-/** A field whose text goes through `send` on its button; it empties after unless it started with `initial`. */
-function Field({
-  label,
-  initial = "",
-  action,
-  busy,
-  send,
-}: {
-  label: string;
-  initial?: string;
-  action: string;
-  busy: boolean;
-  send: (text: string) => Promise<void>;
-}) {
-  const [text, setText] = useState(initial);
-  useEffect(() => setText(initial), [initial]);
-  return (
-    <div className="flex gap-2">
-      <Input label={label} value={text} onChange={(event) => setText(event.target.value)} className="flex-1" />
-      <Button
-        variant="secondary"
-        disabled={busy || !text.trim()}
-        onClick={() => {
-          if (!initial) setText("");
-          void send(text.trim());
-        }}
-      >
-        {action}
-      </Button>
-    </div>
-  );
-}
-
-/** A pull request's or issue's text, which anyone can write on a public repository: only its web links open. */
-function Body({ session, text }: { session: string; text: string }) {
-  if (!text) return null;
-  const click = (event: React.MouseEvent) => {
-    const link = (event.target as HTMLElement).closest("a[href]");
-    if (!link) return;
-    event.preventDefault();
-    const href = link.getAttribute("href")!;
-    if (isWeb(href)) void openLink(session, href);
-  };
-  return (
-    <div onClick={click} className="text-sm">
-      <Markdown text={text} smooth={false} />
-    </div>
-  );
-}
-
-/** The diff, and the guide: a side turn's stops, one at a time, its note under its line. */
-function Code({ session, number, patch }: { session: string; number: number; patch: string }) {
-  const files = useMemo(() => parsePatch(patch), [patch]);
-  const [guide, setGuide] = useState<Stop[]>([]);
-  const [at, setAt] = useState(0);
-  const [writing, setWriting] = useState(false);
-  const [error, setError] = useState("");
-  const start = async () => {
-    setWriting(true);
-    try {
-      setGuide(await forgeGuide(session, number));
-      setAt(0);
-      setError("");
-    } catch (failure) {
-      setError(String(failure));
-    }
-    setWriting(false);
-  };
-  const stop = guide[at];
-  // shortcut: the stop shows as a diff comment, whose edit and delete buttons do nothing; a read-only annotation needs @rokartur/ui.
-  const comments: DiffComment[] = stop
-    ? [
-        {
-          id: `guide-${at}`,
-          path: stop.path,
-          side: "new",
-          startSide: "new",
-          lines: { start: stop.line, end: stop.line },
-          excerpt: "",
-          text: stop.note,
-          createdAt: 0,
-          author: { name: "Guide" },
-        },
-      ]
-    : [];
-  useEffect(() => {
-    if (stop) document.querySelector("[data-slot=diff-review-comment]")?.scrollIntoView({ block: "center" });
-  }, [stop]);
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2">
-      {stop ? (
-        <div className="flex items-center gap-2 text-sm">
-          <Button variant="ghost" disabled={at === 0} onClick={() => setAt(at - 1)}>
-            Previous
-          </Button>
-          <span
-            role="status"
-            className="flex-1 truncate"
-          >{`Stop ${at + 1}/${guide.length}: ${stop.path}:${stop.line}`}</span>
-          <Button variant="ghost" disabled={at + 1 === guide.length} onClick={() => setAt(at + 1)}>
-            Next
-          </Button>
-        </div>
-      ) : (
-        <div className="flex items-center gap-2">
-          <Button variant="secondary" disabled={writing} onClick={() => void start()}>
-            {writing ? "Writing the guide..." : "Guide me through it"}
-          </Button>
-          {error && <span className="text-sm text-danger">{error}</span>}
-        </div>
-      )}
-      <DiffReviewRoot
-        files={files}
-        readOnly
-        comments={comments}
-        onCommentsChange={() => {}}
-        author={{ name: "You" }}
-        className="min-h-0 flex-1"
-      >
-        <DiffReviewToolbar>
-          <DiffReviewTitle />
-        </DiffReviewToolbar>
-        <DiffReviewBody />
-      </DiffReviewRoot>
-    </div>
-  );
-}
-
-function KindTab({ label, selected, onSelect }: { label: string; selected: boolean; onSelect: () => void }) {
-  return (
-    <button
-      role="tab"
-      aria-selected={selected}
-      onClick={onSelect}
-      className="rounded-md px-2 py-1 text-sm text-secondary aria-selected:bg-surface-muted aria-selected:text-foreground"
+    <div
+      role="group"
+      aria-label="New issue"
+      className="flex flex-none flex-col gap-2 rounded-md border border-border p-2"
     >
-      {label}
-    </button>
+      {(templates.data?.length ?? 0) > 0 && (
+        <Pick
+          label="Template"
+          value={template}
+          options={[["", "Blank issue"], ...(templates.data ?? []).map((each) => each.name)]}
+          onChange={(name) => {
+            setTemplate(name);
+            const picked = templates.data?.find((each) => each.name === name);
+            setTitle(picked?.title ?? "");
+            setBody(picked?.body ?? "");
+            setLabels(picked?.labels ?? []);
+          }}
+        />
+      )}
+      <Input label="Issue title" value={title} onChange={(event) => setTitle(event.target.value)} />
+      <Textarea label="Issue description" rows={6} value={body} onChange={(event) => setBody(event.target.value)} />
+      {labels.length > 0 && <p className="text-xs text-secondary">{`Labels: ${labels.join(", ")}`}</p>}
+      {error && (
+        <p role="alert" className="text-sm whitespace-pre-wrap text-danger">
+          {error}
+        </p>
+      )}
+      {made && (
+        <p role="status" className="text-sm text-secondary">
+          {isWeb(made) ? <button onClick={() => void openLink(session, made)}>{`Filed: ${made}`}</button> : made}
+        </p>
+      )}
+      <span className="flex gap-2">
+        <Button variant="secondary" disabled={busy || !title.trim()} onClick={() => void file()}>
+          File issue
+        </Button>
+        <Button variant="ghost" onClick={done}>
+          {made ? "Close" : "Cancel"}
+        </Button>
+      </span>
+    </div>
   );
-}
-
-/** Whether a link someone else wrote opens: a custom scheme or a file URL opened on a click can run code. */
-function isWeb(url: string) {
-  return ["https://", "http://", "mailto:"].some((scheme) => url.startsWith(scheme));
 }

@@ -1,364 +1,987 @@
-import { ContextMenuPanel, ContextMenuRoot, ContextMenuTrigger } from "@rokartur/ui/context-menu";
-import { useQuery } from "@tanstack/react-query";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+// The browser tab: T3 Code's preview as a tab of the session's dock. The page is a native view that ade/tauri/src/
+// browser.rs lays over this tab's empty viewport, in a profile of its own and with no way into the app; this component
+// is its address bar, its buttons and what shows while there is no page. Anything that would overlap the page (a menu,
+// a dialog, a covered tab) hides it, since a native view always draws above the window's DOM.
+//
+// A panel may show several of these at once, one in front. Each has a native view, a state and a sound of its own, and
+// none belongs to a session: the panel holds what outlives an instance (where it was, whether it is muted) and gives
+// it to the next one.
+
+import { Button } from "@rokartur/ui/button";
+import type { IconName } from "../icons";
+import { Input } from "@rokartur/ui/input";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { AnnotateDialog } from "./annotate-dialog";
+import { AddressError, resolveAddress, shownAddress, type Address } from "./browser-address";
+import { attachedNotice, captureFile, pickFile } from "./browser-capture";
+import { DeviceToolbar, useViewportResize, ViewportResizeHandles } from "./browser-device-toolbar";
+import {
+  browserAction,
+  browserCapture,
+  browserFind,
+  browserForget,
+  browserOpen,
+  browserPick,
+  browserPlace,
+  browserRecent,
+  KEY_EVENT,
+  onTabEvent,
+  PICK_EVENT,
+  STATE_EVENT,
+  stopListening,
+  type BrowserAction,
+  type BrowserBounds,
+  type BrowserKey,
+  type BrowserKeyEvent,
+  type BrowserPick,
+  type BrowserProblem,
+  type BrowserState,
+  type BrowserViewport,
+  type FindResult,
+} from "./browser-ipc";
+import {
+  isMac,
+  isWindowKey,
+  keyOfEvent,
+  replayKey,
+  stepZoom,
+  thumbDirection,
+  ZOOM_INDICATOR_MS,
+  zoomLabel,
+} from "./browser-keys";
+import { BrowserMenu, browserMenuEntries, type BrowserMenuAction } from "./browser-menu";
+import { browserPreferences, currentSearchTemplate, findProfile, useBrowserPreferences } from "./browser-prefs";
+import { INITIAL_CRASH_RECOVERY, planCrashRecovery } from "./browser-recovery";
+import { useServers } from "./browser-servers";
+import {
+  deviceViewportArea,
+  deviceViewportLayout,
+  FILL_VIEWPORT,
+  lockedAspectRatio,
+  viewportEmulation,
+  viewportForToggle,
+  type DeviceViewport,
+  type ViewportSetting,
+  type ViewportSize,
+} from "./browser-viewport";
+import { NoticeBar, PickBar, ProblemView, replacesPage, StartPage } from "./browser-views";
 import { attachToComposer } from "./composer-attachments";
+import { FindBar } from "./find-bar";
+import { Icon, IconButton } from "./icon";
+import { openLink } from "./ipc";
 
-type Server = { port: number; command: string };
-type Bounds = { x: number; y: number; width: number; height: number };
-type Action =
-  | "back"
-  | "forward"
-  | "reload"
-  | "close"
-  | { zoom: number }
-  | { design: boolean }
-  | { find: { text: string; forward: boolean; next: boolean } };
+/**
+ * A page to open in the tab, from a link or the footer's servers; `consumed` once the tab took it. `remember` puts it
+ * among the recent pages, as for a server the user chose; an agent's page or link is not kept.
+ */
+export type BrowserRequest = { url: string; remember?: boolean; consumed: () => void };
 
-function useServers(session: string | undefined, enabled: boolean) {
-  return useQuery({
-    queryKey: ["browser-servers", session],
-    queryFn: () => invoke<Server[]>("browser_servers", { id: session }),
-    enabled: !!session && enabled,
-    staleTime: 5000,
-    refetchInterval: 5000,
-  });
+export type BrowserTabProps = {
+  /**
+   * The session whose message gets the picked elements and screenshots, and whose folder the servers come from. The
+   * page is not the session's: another session, or none, leaves it as it is.
+   */
+  session?: string;
+  /** Something covers the tab's place, as a pane over the dock does: the native page hides. */
+  covered: boolean;
+  /** Taken by the tab in front only. */
+  request?: BrowserRequest;
+  /**
+   * Whether this is the tab its panel shows in front; true when left out. One behind keeps its page and its sound, hides
+   * its native view and takes no request.
+   */
+  active?: boolean;
+  /**
+   * Where a tab without a page starts the first time it is in front: what `onLocation` last said of the tab this one
+   * stands for, a closed one or the one it copies. Read once; a `request` comes first.
+   */
+  initialLocation?: string | null;
+  /** Whether the page's sound is off, which the panel holds; false when left out. A tab without a page keeps it for the one it opens. */
+  muted?: boolean;
+  /** The page's sound is not as `muted` asked: the native view refused, and holds `muted`. */
+  onMutedChange?: (muted: boolean) => void;
+  /**
+   * The address a new tab opens to show this tab's page again, whenever it changes: null on the start page and for an
+   * agent's Page, whose address is never handed on. Silent until the tab has something of its own to say, so what
+   * `initialLocation` gave stays the panel's.
+   */
+  onLocation?: (location: string | null) => void;
+  /** Whether the page plays something with sound, muted or not. */
+  onAudibleChange?: (audible: boolean) => void;
+  /** The page's title, empty without one and on the start page. */
+  onTitle?: (title: string) => void;
+  /**
+   * The profile the tab's pages keep their cookies, storage and cache in, by its id (browser-prefs.ts): this device's
+   * default one when left out, and when the profile is gone. Read when the tab opens its native view: a page that is
+   * open stays in the profile it opened in.
+   */
+  profile?: string;
+};
+
+/** What a native view must not cover: the window's popups and dialogs. */
+const OVERLAY = '[role="dialog"]:not([data-panels]), [role="alertdialog"], [role="menu"], [role="listbox"]';
+const NOTICE_MS = 4_000;
+/** How long a page that was started again has to show itself before the tab says it stopped working. */
+const RECOVERY_SETTLE_MS = 5_000;
+
+const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+/** The viewport as a size of its own, or null for the tab's size. */
+const sized = (viewport: ViewportSetting): DeviceViewport | null => (viewport.kind === "fill" ? null : viewport);
+const isWeb = (url: string) => /^https?:\/\//i.test(url);
+const sameProblem = (a: BrowserProblem | null, b: BrowserProblem | null) => a?.kind === b?.kind && a?.url === b?.url;
+
+/**
+ * What a tab has to say of where it is: the address a new tab opens to show its page again; null when there is none to
+ * open, on the start page and at an agent's Page; and nothing while what the panel holds still stands, because the tab
+ * has yet to start where it was told to or its first page has no native view yet.
+ */
+export function tabLocation(tab: {
+  opened: boolean;
+  arriving: boolean;
+  begun: boolean;
+  initial: string | null;
+  state: Pick<BrowserState, "location"> | null;
+}): string | null | undefined {
+  if (tab.opened) return tab.state ? tab.state.location : undefined;
+  return tab.arriving || (!tab.begun && !!tab.initial) ? undefined : null;
 }
 
-export function ServersStatus({ session, open }: { session?: string; open: (url: string) => void }) {
-  const { data } = useServers(session, true);
-  const servers = data ?? [];
-  if (servers.length === 0) return null;
-  const items = servers.map(({ port, command }) => ({
-    id: String(port),
-    label: `Open localhost:${port} (${command})`,
-    onSelect: () => open(`http://localhost:${port}`),
-  }));
-  return (
-    <footer
-      aria-label="Worktree status"
-      className="flex h-5 flex-none justify-end border-t border-border-subtle px-3 text-xs"
-    >
-      <ContextMenuRoot label="Local servers" items={items}>
-        <ContextMenuTrigger>
-          <button type="button" aria-label="Local servers in this worktree">
-            :{servers[0]!.port}
-            {servers.length > 1 ? ` +${servers.length - 1}` : ""}
-          </button>
-        </ContextMenuTrigger>
-        <ContextMenuPanel />
-      </ContextMenuRoot>
-    </footer>
-  );
+/**
+ * Where the native page goes in the window, and what it is told to lay out at: the tab's place for it, or the part of
+ * that the device toolbar leaves when the page has a size of its own.
+ */
+export function pagePlacement(
+  place: BrowserBounds,
+  device: DeviceViewport | null,
+  zoom: number,
+): { bounds: BrowserBounds; emulation: BrowserViewport | null } {
+  if (!device) return { bounds: place, emulation: null };
+  const layout = deviceViewportLayout(place, device, zoom);
+  return {
+    bounds: {
+      x: place.x + layout.viewportX,
+      y: place.y + layout.viewportY,
+      width: layout.viewportWidth,
+      height: layout.viewportHeight,
+    },
+    emulation: viewportEmulation(device, layout, zoom),
+  };
 }
 
-export type BrowserRequest = { url: string; consumed: () => void };
+/** The find bar's count, as other find bars in the app show it. */
+export function findCount(query: string, found: FindResult | null) {
+  if (!query || !found) return "";
+  return found.matches === 0 ? "No matches" : `${found.active} of ${found.matches}`;
+}
 
 export function BrowserTab({
   session,
   covered,
   request,
-}: {
-  session?: string;
-  covered: boolean;
-  request?: BrowserRequest;
-}) {
-  const [id] = useState(() => crypto.randomUUID());
-  const [address, setAddress] = useState("");
+  active,
+  initialLocation,
+  muted,
+  onMutedChange,
+  onLocation,
+  onAudibleChange,
+  onTitle,
+  profile,
+}: BrowserTabProps) {
+  const front = active ?? true;
+  const silent = muted ?? false;
+  // A new id for each native view: one closing frees its label only after a while.
+  const [id, setId] = useState(() => crypto.randomUUID());
+  /** Whether the tab has a native page, from the first address opened until the tab goes back to its start page. */
   const [opened, setOpened] = useState(false);
-  const [failed, setFailed] = useState("");
+  /** A first page is on its way to a native view that does not exist yet. */
+  const [arriving, setArriving] = useState(false);
+  const [initial] = useState(initialLocation ?? null);
+  /** The tab opened a page, or tried to: where it started no longer matters. */
+  const [begun, setBegun] = useState(false);
+  const [state, setState] = useState<BrowserState | null>(null);
+  const [address, setAddress] = useState("");
+  const [error, setError] = useState("");
+  /** What the tab last attached to the message, for a few seconds. */
+  const [attached, setAttached] = useState("");
   const [finding, setFinding] = useState(false);
-  const [phrase, setPhrase] = useState("");
-  const [design, setDesign] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<FindResult | null>(null);
+  /** The notice over the page the user closed; a new one shows again. */
+  const [dismissed, setDismissed] = useState<BrowserProblem | null>(null);
+  const [drawing, setDrawing] = useState<File | null>(null);
+  const [capturing, setCapturing] = useState(false);
+  const [zoomShown, setZoomShown] = useState(false);
+  const preferences = useBrowserPreferences();
+  /** The size the page lays out at: the tab's own, or one of its own under the device toolbar. */
+  const [viewport, setViewport] = useState<ViewportSetting>(() => browserPreferences.get().defaultViewport);
+  /** The shape the device toolbar holds the page to, as width over height. */
+  const [aspectRatio, setAspectRatio] = useState<number | null>(null);
+  /** The size of the tab's place for the page, which the device toolbar and the rails are drawn in. */
+  const [area, setArea] = useState<ViewportSize | null>(null);
+  /** The profile the native view opened in. */
+  const [viewProfile, setViewProfile] = useState<string | null>(null);
+  /** A page whose process ended is being started again; the tab says nothing of it meanwhile. */
+  const [manualReload, setManualReload] = useState(false);
+  const stage = useRef<HTMLDivElement>(null);
+  const addressField = useRef<HTMLInputElement>(null);
+  const findField = useRef<HTMLInputElement>(null);
+  const pending = useRef(Promise.resolve());
+  const placed = useRef("");
+  /** What the native view was last told to lay out at; "null" is its own size, as a new view has it. */
+  const emulated = useRef("null");
+  /** Where the native view goes next, and what it lays out at then. A drag passes through many; only the last counts. */
+  const wanted = useRef<{ rect: BrowserBounds | null; emulation: BrowserViewport | null } | null>(null);
+  const recovery = useRef(INITIAL_CRASH_RECOVERY);
+  const zoom = useRef(1);
+  const timers = useRef<{ zoom?: ReturnType<typeof setTimeout>; notice?: ReturnType<typeof setTimeout> }>({});
   const sessionRef = useRef(session);
   sessionRef.current = session;
-  const addressField = useRef<HTMLInputElement>(null);
-  const lastNavigation = useRef("");
-  const [zoom, setZoom] = useState(1);
-  const scale = useRef(1);
-  const [error, setError] = useState("");
-  const viewport = useRef<HTMLDivElement>(null);
-  const pending = useRef(Promise.resolve());
-  const previous = useRef("");
-  const servers = useServers(session, !opened && !covered);
-  const recent = useQuery({
-    queryKey: ["browser-recent"],
-    queryFn: () => invoke<string[]>("browser_recent"),
-    enabled: !opened && !covered,
-  });
-  // Keep resize, navigation and close in order even when a native view is still opening.
+  const silentRef = useRef(silent);
+  silentRef.current = silent;
+  /** What the native view was last made to hold of its sound; null without a view. */
+  const sound = useRef<boolean | null>(null);
+  const told = useRef({ location: initial, audible: false, title: "" });
+  const callbacks = useRef({ onMutedChange, onLocation, onAudibleChange, onTitle });
+  callbacks.current = { onMutedChange, onLocation, onAudibleChange, onTitle };
+  const queryClient = useQueryClient();
+  const looking = !opened && !covered && front;
+  const servers = useServers(session, looking);
+  const recent = useQuery({ queryKey: ["browser-recent"], queryFn: browserRecent, enabled: looking });
+
+  // Opening, placing, navigating and closing the native view stay in order even while one is still under way.
   const enqueue = (run: () => Promise<void>) => {
-    pending.current = pending.current.then(run).catch((cause) => setError(String(cause)));
+    pending.current = pending.current.then(run).catch((cause: unknown) => setError(message(cause)));
   };
-  const action = (action: Action) => invoke<void>("browser_action", { id, action });
-  const bounds = (): Bounds | null => {
-    const rect = viewport.current?.getBoundingClientRect();
+  const act = (action: BrowserAction) => enqueue(() => browserAction(id, action));
+  const device = sized(viewport);
+  const resize = useViewportResize({
+    viewport,
+    available: deviceViewportArea(area ?? { width: 1, height: 1 }),
+    zoom: state?.zoom ?? 1,
+    scale: device && area ? deviceViewportLayout(area, device, state?.zoom ?? 1).viewportScale : 1,
+    aspectRatio,
+    onChange: (next) => {
+      setViewport(next);
+      setAspectRatio((locked) => lockedAspectRatio(locked, next));
+    },
+  });
+  /** The size the page has now: the one a rail is being dragged to, until it is let go. */
+  const shownDevice: DeviceViewport | null =
+    device && resize.drag ? { kind: "freeform", width: resize.drag.width, height: resize.drag.height } : device;
+  /** The tab's place for the page, in the window. */
+  const stageBounds = (): BrowserBounds | null => {
+    const rect = stage.current?.getBoundingClientRect();
     return rect && rect.width >= 1 && rect.height >= 1
       ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
       : null;
   };
-  const open = (value: string) => {
-    const rect = bounds();
-    if (!rect || !value.trim()) return;
-    let url = value.trim();
-    if (!/^(?:[a-z][a-z\d+.-]*:\/\/|\/|[a-z]:[\\/])/i.test(url))
-      url = /^(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(url) ? `http://${url}` : `https://${url}`;
+  /** Where the native page goes, and what it lays out at there. */
+  const placement = (at: DeviceViewport | null = shownDevice) => {
+    const place = stageBounds();
+    return place && pagePlacement(place, at, zoom.current);
+  };
+
+  const show = (text: string) => {
+    clearTimeout(timers.current.notice);
+    setAttached(text);
+    timers.current.notice = setTimeout(() => setAttached(""), NOTICE_MS);
+  };
+  const go = (target: Address, remember = true) => {
+    const fresh = !opened;
+    // A new view starts as Settings says by now: at its zoom, and at the size its page is then laid out for.
+    const start = browserPreferences.get();
+    if (fresh) zoom.current = start.defaultZoom;
+    const rect = (fresh ? placement(sized(start.defaultViewport)) : placement())?.bounds;
+    if (!rect) return;
+    if (fresh) {
+      setViewport(start.defaultViewport);
+      setAspectRatio(null);
+    }
     setError("");
-    setFailed("");
+    setDismissed(null);
+    setBegun(true);
+    setAddress(shownAddress(target));
     addressField.current?.blur();
+    // A new view opens where the page goes; an open one keeps its place.
+    if (fresh) {
+      placed.current = JSON.stringify(rect);
+      setArriving(true);
+    }
+    // The profile asked for, or this device's default when none is or the one asked for is gone.
+    const inProfile = (profile !== undefined && findProfile(start, profile)?.id) || start.defaultProfileId;
     enqueue(async () => {
-      await invoke("browser_open", { id, address: url, bounds: rect });
-      setAddress(url);
-      setOpened(true);
-    });
-  };
-  useEffect(() => {
-    if (!request || covered || !viewport.current) return;
-    let used = false;
-    const start = () => {
-      if (used || !bounds()) return;
-      used = true;
-      request.consumed();
-      open(request.url);
-    };
-    const observer = new ResizeObserver(start);
-    observer.observe(viewport.current);
-    start();
-    return () => observer.disconnect();
-  }, [request, covered]);
-  const overlay = '[role="dialog"], [role="menu"], [role="listbox"]';
-  const place = () => {
-    if (!opened) return;
-    const obscured = Array.from(document.querySelectorAll(overlay)).some(
-      (element) => element.getClientRects().length > 0,
-    );
-    const rect = covered || failed || obscured ? null : bounds();
-    const key = JSON.stringify(rect);
-    if (previous.current === key) return;
-    previous.current = key;
-    enqueue(() => invoke("browser_place", { id, bounds: rect }));
-  };
-  useLayoutEffect(place);
-  useEffect(() => {
-    const element = viewport.current;
-    if (!element || !opened) return;
-    const observer = new ResizeObserver(place);
-    observer.observe(element);
-    // The dock also moves a tab when a neighbouring pane changes size.
-    const position = new MutationObserver(place);
-    const layer = element.closest("[data-tab-content]");
-    if (layer) position.observe(layer, { attributes: true });
-    // Native children sit above DOM popups. Hide the preview while a menu or dialog is open.
-    const popups = new MutationObserver((changes) => {
-      if (
-        changes.some((change) =>
-          [...change.addedNodes, ...change.removedNodes].some(
-            (node) => node instanceof Element && (node.matches(overlay) || node.querySelector(overlay)),
-          ),
-        )
-      )
-        place();
-    });
-    popups.observe(document.body, { childList: true, subtree: true });
-    return () => {
-      observer.disconnect();
-      position.disconnect();
-      popups.disconnect();
-    };
-  }, [covered, opened, failed]);
-  useEffect(() => {
-    const listener = listen<[string, string, string]>("browser-location", ({ payload: [tab, kind, url] }) => {
-      if (tab !== id) return;
-      if (kind === "started") {
-        lastNavigation.current = url;
-        setFailed("");
-        setDesign(false);
+      try {
+        // A new view is silent before its page can play; an open one is made to agree with the panel again.
+        const quiet = silentRef.current;
+        await browserOpen(
+          id,
+          target,
+          rect,
+          fresh
+            ? {
+                remember,
+                muted: quiet,
+                zoom: start.defaultZoom,
+                appearance: start.defaultAppearance,
+                profile: inProfile,
+              }
+            : { remember, muted: quiet },
+        );
+        sound.current = quiet;
+        if (fresh) setViewProfile(inProfile);
+        setOpened(true);
+      } finally {
+        setArriving(false);
       }
-      if (kind === "committed") enqueue(() => action({ zoom: scale.current }));
-      if (kind === "failed" && lastNavigation.current === url) setFailed(url);
-      if (document.activeElement !== addressField.current && (kind === "address" || kind === "committed"))
-        setAddress(url);
     });
-    const pickListener = listen<[string, string, string, string]>(
-      "browser-design-pick",
-      ({ payload: [tab, selector, filename, encoded] }) => {
-        if (tab !== id) return;
-        setDesign(false);
-        const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
-        const file = new File([bytes], filename, { type: "text/markdown" });
-        if (sessionRef.current && attachToComposer(sessionRef.current, [file])) {
-          setNotice(`Attached ${selector}`);
-        } else {
-          setNotice(`Picked ${selector}`);
-        }
-      },
-    );
-    return () => {
-      void listener.then((stop) => stop());
-      void pickListener.then((stop) => stop());
-      enqueue(() => action("close"));
-    };
-  }, [id]);
-  const find = (text: string, forward: boolean, next: boolean) =>
-    enqueue(() => action({ find: { text, forward, next } }));
-  const closeFind = () => {
-    setFinding(false);
-    setPhrase("");
-    find("", true, false);
+  };
+  const open = (text: string, remember = true) => {
+    try {
+      // Text that is not an address goes to the engine this device chose in Settings.
+      go(resolveAddress(text, currentSearchTemplate()), remember);
+    } catch (cause) {
+      setError(cause instanceof AddressError ? cause.message : message(cause));
+    }
   };
   const home = () =>
     enqueue(async () => {
-      await action("close");
+      await browserAction(id, { kind: "close" });
+      setId(crypto.randomUUID());
       setOpened(false);
-      setFailed("");
-      setFinding(false);
-      setPhrase("");
-      setDesign(false);
-      setNotice("");
+      setState(null);
       setAddress("");
-      scale.current = 1;
-      setZoom(1);
-      previous.current = "";
-      void recent.refetch();
+      setFinding(false);
+      setQuery("");
+      setFound(null);
+      setViewProfile(null);
+      setViewport(browserPreferences.get().defaultViewport);
+      setAspectRatio(null);
+      zoom.current = 1;
+      placed.current = "";
+      emulated.current = "null";
+      wanted.current = null;
+      recovery.current = INITIAL_CRASH_RECOVERY;
+      sound.current = null;
+      void queryClient.invalidateQueries({ queryKey: ["browser-recent"] });
     });
-  const adjust = (delta: number) => {
-    const next = Math.max(0.5, Math.min(2, zoom + delta));
-    scale.current = next;
-    setZoom(next);
-    enqueue(() => action({ zoom: next }));
+
+  const outside = (target: string) => void openLink("", target).catch((cause: unknown) => setError(message(cause)));
+  const forget = (page: string | null) =>
+    void browserForget(page).then(
+      () => queryClient.invalidateQueries({ queryKey: ["browser-recent"] }),
+      (cause: unknown) => setError(message(cause)),
+    );
+  const attach = (files: File[], done: string) => {
+    const target = sessionRef.current;
+    if (!target) return setError("Open the browser from a session to attach to its message.");
+    attachToComposer(target, files);
+    show(done);
   };
+  const picked = (pick: BrowserPick) => {
+    if ("error" in pick) setError(pick.error);
+    else if ("element" in pick) attach([pickFile(pick)], attachedNotice(pick.element));
+  };
+  const capture = (draw: boolean) =>
+    enqueue(async () => {
+      setCapturing(true);
+      try {
+        const shot = await browserCapture(id);
+        const file = captureFile(shot);
+        if (draw) setDrawing(file);
+        else attach([file], attachedNotice({ url: state?.shown || shot.url }));
+      } finally {
+        setCapturing(false);
+      }
+    });
+
+  const zoomTo = (scale: number) => {
+    zoom.current = scale;
+    act({ kind: "zoom", scale });
+    clearTimeout(timers.current.zoom);
+    setZoomShown(true);
+    timers.current.zoom = setTimeout(() => setZoomShown(false), ZOOM_INDICATOR_MS);
+  };
+  const find = (text: string, forward: boolean, next: boolean) =>
+    enqueue(async () => {
+      const result = await browserFind(id, text, forward, next);
+      setFound(text ? result : null);
+    });
+  const [findRequest, setFindRequest] = useState(0);
+  const showFind = () => {
+    setFinding(true);
+    setFindRequest((value) => value + 1);
+  };
+  // A native child can send Find before the window has regained the keyboard.
+  // Wait for React to mount the input. Cover both possible orderings of the focus event.
+  useEffect(() => {
+    if (!finding || !opened) return;
+    const select = () => {
+      findField.current?.focus();
+      findField.current?.select();
+    };
+    const frame = requestAnimationFrame(select);
+    window.addEventListener("focus", select, { once: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("focus", select);
+    };
+  }, [findRequest, finding, opened]);
+  const closeFind = () => {
+    setFinding(false);
+    setQuery("");
+    setFound(null);
+    find("", true, false);
+    act({ kind: "focus" });
+  };
+  const run = (key: BrowserKey) => {
+    if (key === "address") {
+      addressField.current?.focus();
+      addressField.current?.select();
+    } else if (!opened) {
+      return;
+    } else if (key === "find") showFind();
+    else if (key === "reload" || key === "hardReload") act({ kind: key });
+    else if (key === "zoomIn") zoomTo(stepZoom(zoom.current, 1));
+    else if (key === "zoomOut") zoomTo(stepZoom(zoom.current, -1));
+    else if (key === "zoomReset") zoomTo(1);
+  };
+  const press = (key: BrowserKey) => {
+    if (isWindowKey(key)) replayKey(document, key, isMac());
+    else run(key);
+  };
+
+  // The native view's events reach the latest render.
+  const handlers = useRef({ picked, press });
+  handlers.current = { picked, press };
+  useEffect(() => {
+    const listeners = [
+      onTabEvent<BrowserState>(STATE_EVENT, id, (next) => {
+        setState(next);
+        zoom.current = next.zoom;
+        if (document.activeElement !== addressField.current) setAddress(next.shown);
+      }),
+      onTabEvent<BrowserPick>(PICK_EVENT, id, (pick) => handlers.current.picked(pick)),
+      onTabEvent<BrowserKeyEvent>(KEY_EVENT, id, ({ key }) => handlers.current.press(key)),
+    ];
+    const pendingTimers = timers.current;
+    const queue = pending;
+    return () => {
+      listeners.forEach(stopListening);
+      clearTimeout(pendingTimers.zoom);
+      clearTimeout(pendingTimers.notice);
+      // After whatever is still under way; a tab that never opened a page has nothing to close.
+      queue.current = queue.current.then(() => browserAction(id, { kind: "close" })).catch(() => undefined);
+    };
+  }, [id]);
+
+  // A new page starts a new search.
+  const url = state?.url;
+  useEffect(() => {
+    setFound(null);
+  }, [url]);
+
+  /** Runs `start` once the page has a place of some size: a tab that just came in front may not be laid out yet. */
+  const whenPlaced = (start: () => void) => {
+    const element = stage.current;
+    if (!element) return undefined;
+    let used = false;
+    const once = () => {
+      if (used || !stageBounds()) return;
+      used = true;
+      start();
+    };
+    const observer = new ResizeObserver(once);
+    observer.observe(element);
+    once();
+    return () => observer.disconnect();
+  };
+
+  useEffect(() => {
+    if (!request || covered || !front) return undefined;
+    return whenPlaced(() => {
+      request.consumed();
+      open(request.url, request.remember ?? false);
+    });
+    // `open` reads only refs and setters.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [request, covered, front]);
+
+  // The tab stands for one that closed, or copies one: it starts where that one was, once it is in front.
+  useEffect(() => {
+    if (begun || !initial || request || covered || !front) return undefined;
+    return whenPlaced(() => {
+      setBegun(true);
+      open(initial, false);
+    });
+    // `open` reads only refs and setters.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [begun, initial, request, covered, front]);
+
+  // The panel changed its mind about the sound of a page that is open.
+  useEffect(() => {
+    if (!opened || sound.current === silent) return;
+    enqueue(async () => {
+      // An address opened meanwhile already asked for it.
+      if (sound.current === silent) return;
+      try {
+        await browserAction(id, { kind: "mute", muted: silent });
+        sound.current = silent;
+      } catch (cause) {
+        // The view holds what it held: whoever keeps the state hears so, and the tab says why.
+        sound.current = !silent;
+        callbacks.current.onMutedChange?.(!silent);
+        throw cause;
+      }
+    });
+    // `enqueue` reads only a ref and a setter.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [silent, opened, id]);
+
+  // What the panel keeps of the tab.
+  const location = tabLocation({ opened, arriving, begun, initial, state });
+  const audible = opened && !!state?.audible;
+  const title = opened ? (state?.title ?? "") : "";
+  useEffect(() => {
+    if (location === undefined || location === told.current.location) return;
+    told.current.location = location;
+    callbacks.current.onLocation?.(location);
+  }, [location]);
+  useEffect(() => {
+    if (audible === told.current.audible) return;
+    told.current.audible = audible;
+    callbacks.current.onAudibleChange?.(audible);
+  }, [audible]);
+  useEffect(() => {
+    if (title === told.current.title) return;
+    told.current.title = title;
+    callbacks.current.onTitle?.(title);
+  }, [title]);
+
+  const problem = state?.problem ?? null;
+  const hidden = covered || !front || !!drawing || replacesPage(problem);
+  const place = () => {
+    if (!opened) return;
+    const obscured = Array.from(document.querySelectorAll(OVERLAY)).some(
+      (element) => element.getClientRects().length > 0,
+    );
+    const next = placement();
+    // On narrow windows the dock itself is a dialog. Only tabs behind its sheet are inert.
+    const behindSheet = stage.current?.closest("[data-tab-content][inert]");
+    const rect = hidden || behindSheet || obscured ? null : (next?.bounds ?? null);
+    // A page without a place keeps the size it was last laid out at.
+    const emulation = next ? next.emulation : (JSON.parse(emulated.current) as BrowserViewport | null);
+    const [where, size] = [JSON.stringify(rect), JSON.stringify(emulation)];
+    // What the view is on its way to: the last asked of it, whether it got there yet or not.
+    const ahead = wanted.current;
+    const [aheadWhere, aheadSize] = ahead
+      ? [JSON.stringify(ahead.rect), JSON.stringify(ahead.emulation)]
+      : [placed.current, emulated.current];
+    if (aheadWhere === where && aheadSize === size) return;
+    wanted.current = { rect, emulation };
+    // The one already queued takes it.
+    if (ahead) return;
+    enqueue(async () => {
+      let failure: unknown;
+      // Whatever is wanted by now: a rail being dragged asked for many sizes since this was queued. A size the view
+      // refused is not asked for again, and does not keep the place or a later size from it.
+      for (let next = wanted.current; next; next = wanted.current) {
+        wanted.current = null;
+        const [where, size] = [JSON.stringify(next.rect), JSON.stringify(next.emulation)];
+        try {
+          if (emulated.current !== size) {
+            emulated.current = size;
+            await browserAction(id, { kind: "viewport", viewport: next.emulation });
+          }
+        } catch (cause) {
+          failure ??= cause;
+        }
+        try {
+          if (placed.current !== where) {
+            placed.current = where;
+            await browserPlace(id, next.rect);
+          }
+        } catch (cause) {
+          failure ??= cause;
+        }
+      }
+      if (failure !== undefined) throw failure;
+    });
+  };
+  const placeRef = useRef(place);
+  placeRef.current = place;
+  useLayoutEffect(place);
+  useEffect(() => {
+    const element = stage.current;
+    if (!element) return;
+    const measure = () => {
+      const rect = element.getBoundingClientRect();
+      setArea((known) =>
+        known?.width === rect.width && known.height === rect.height
+          ? known
+          : { width: rect.width, height: rect.height },
+      );
+    };
+    const size = new ResizeObserver(measure);
+    size.observe(element);
+    measure();
+    return () => size.disconnect();
+  }, []);
+  useEffect(() => {
+    const element = stage.current;
+    if (!element || !opened) return;
+    const again = () => placeRef.current();
+    const size = new ResizeObserver(again);
+    size.observe(element);
+    // The dock moves a tab without resizing it when a neighbouring pane changes.
+    const position = new MutationObserver(again);
+    const layer = element.closest("[data-tab-content]");
+    if (layer) position.observe(layer, { attributes: true });
+    const popups = new MutationObserver((changes) => {
+      const touched = changes.some((change) =>
+        [...change.addedNodes, ...change.removedNodes].some(
+          (node) => node instanceof Element && (node.matches(OVERLAY) || node.querySelector(OVERLAY) !== null),
+        ),
+      );
+      if (touched) again();
+    });
+    popups.observe(document.body, { childList: true, subtree: true });
+    window.addEventListener("resize", again);
+    return () => {
+      size.disconnect();
+      position.disconnect();
+      popups.disconnect();
+      window.removeEventListener("resize", again);
+    };
+  }, [opened]);
+
+  // A page whose process ended starts again by itself, a few times (browser-recovery.ts); then the tab says so and waits.
+  const crashed = opened && problem?.kind === "crashed";
+  // Decide before paint. The manual reload panel is only for a crash we cannot recover from.
+  useLayoutEffect(() => {
+    if (!crashed) return setManualReload(false);
+    // The page that comes back is another process: it is told the size it lays out at again, as a new view is.
+    const restate = () => {
+      emulated.current = "null";
+      placeRef.current();
+    };
+    const plan = planCrashRecovery(recovery.current, Date.now());
+    if (!plan) {
+      setManualReload(true);
+      return restate;
+    }
+    recovery.current = plan.state;
+    setManualReload(false);
+    const again = setTimeout(() => act({ kind: "reload" }), plan.delayMs);
+    // A page that does not come back is the user's to start.
+    const given = setTimeout(() => setManualReload(true), plan.delayMs + RECOVERY_SETTLE_MS);
+    return () => {
+      clearTimeout(again);
+      clearTimeout(given);
+      restate();
+    };
+    // `act` reads only a ref, a setter and the id.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [crashed, id]);
+
+  const toggleDeviceToolbar = () => {
+    setAspectRatio(null);
+    if (viewport.kind !== "fill") return setViewport(FILL_VIEWPORT);
+    const panel = stageBounds();
+    setViewport(
+      viewportForToggle({ defaultViewport: browserPreferences.get().defaultViewport, panel, zoom: zoom.current }),
+    );
+  };
+  const menuAction = (action: BrowserMenuAction) => {
+    if (action === "find") showFind();
+    else if (action === "hardReload") act({ kind: "hardReload" });
+    else if (action === "devTools") act({ kind: "devTools" });
+    else if (action === "deviceToolbar") toggleDeviceToolbar();
+    else if (action === "clearCookies") act({ kind: "clearCookies" });
+    else if (action === "clearCache") act({ kind: "clearCache" });
+    else if (action === "clearHistory") forget(null);
+    else home();
+  };
+
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.key === "Escape" && state?.picking) {
+      event.preventDefault();
+      enqueue(() => browserPick(id, false));
+      return;
+    }
+    const key = keyOfEvent(event, isMac());
+    if (!key || (key !== "address" && !opened)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    run(key);
+  };
+
+  const loading = state?.loading ?? false;
+  const picking = state?.picking ?? false;
+  const appearance = state?.appearance ?? "system";
+  const currentZoom = state?.zoom ?? 1;
+  const overPage = problem && !replacesPage(problem) && !sameProblem(problem, dismissed) ? problem : null;
+  /** What shows in place of the page; nothing while a page that stopped is being started again. */
+  const inPlace = opened && problem && replacesPage(problem) && (!crashed || manualReload) ? problem : null;
+  const outsideAddress = opened && isWeb(state?.shown ?? "") ? (state?.shown ?? "") : "";
+  // The toolbar and the rails belong to a page that shows.
+  const deviceLayout =
+    opened && shownDevice && area && !replacesPage(problem)
+      ? deviceViewportLayout(area, shownDevice, currentZoom)
+      : null;
+  const more = browserMenuEntries({
+    opened,
+    devTools: state?.devTools ?? false,
+    deviceToolbar: device !== null,
+    profile: opened ? findProfile(preferences, viewProfile)?.name : undefined,
+    mac: isMac(),
+  });
+
+  // No landmark of its own: the dock's pane is already the region named after the tab. The attributes say which native
+  // view is the tab's and what it reported; the window's keys leave reload and zoom to the tab that has the focus.
   return (
-    <section aria-label="Browser preview" className="flex h-full flex-col">
-      <form
-        className="flex items-center gap-1 border-b border-border-subtle px-2 py-1"
-        onSubmit={(event) => {
-          event.preventDefault();
-          open(address);
+    <>
+      <div
+        className="flex h-full min-h-0 flex-col"
+        onKeyDown={onKeyDown}
+        // A thumb press would otherwise put the focus in the address field, which then stops following the page.
+        onMouseDown={(event) => {
+          if (thumbDirection(event.button)) event.preventDefault();
         }}
+        // Chromium steps the window's own history on a thumb button unless the press is taken. Over the tab it is
+        // the page's, as it is over the page itself.
+        onMouseUp={(event) => {
+          const direction = thumbDirection(event.button);
+          if (!direction || event.defaultPrevented) return;
+          event.preventDefault();
+          if (direction === "back" ? state?.canGoBack : state?.canGoForward) act({ kind: direction });
+        }}
+        data-browser-tab={id}
+        data-browser-location={(opened && state?.location) || undefined}
+        data-browser-muted={opened && state ? String(state.muted) : undefined}
+        data-browser-audible={opened && state ? String(state.audible) : undefined}
+        data-browser-profile={(opened && viewProfile) || undefined}
+        data-browser-device={opened && shownDevice ? `${shownDevice.width}x${shownDevice.height}` : undefined}
       >
-        {opened && (
-          <>
-            <button type="button" aria-label="Browser home" onClick={home}>
-              Home
-            </button>
-            <button type="button" aria-label="Go back" onClick={() => enqueue(() => action("back"))}>
-              ←
-            </button>
-            <button type="button" aria-label="Go forward" onClick={() => enqueue(() => action("forward"))}>
-              →
-            </button>
-            <button type="button" onClick={() => enqueue(() => action("reload"))}>
-              Reload
-            </button>
-          </>
-        )}
-        <input
-          ref={addressField}
-          aria-label="Web address"
-          placeholder="Enter a URL or file path"
-          className="min-w-0 flex-1 rounded border border-border px-2 py-1 text-sm"
-          value={address}
-          onChange={(event) => setAddress(event.target.value)}
-        />
-        <button type="submit">Go</button>
-      </form>
-      {opened && (
-        <div className="flex items-center justify-end gap-2 px-2 text-sm">
-          {notice && (
-            <span role="status" className="mr-auto truncate text-xs text-muted">
-              {notice}
-            </span>
+        <div className="flex flex-none items-center gap-1 border-b border-border-subtle px-2 py-1">
+          <ToolButton
+            label="Back"
+            icon="arrow-left"
+            disabled={!state?.canGoBack}
+            onClick={() => act({ kind: "back" })}
+          />
+          <ToolButton
+            label="Forward"
+            icon="arrow-right"
+            disabled={!state?.canGoForward}
+            onClick={() => act({ kind: "forward" })}
+          />
+          {loading ? (
+            <ToolButton label="Stop loading" icon="close" onClick={() => act({ kind: "stop" })} />
+          ) : (
+            <ToolButton label="Reload" icon="rotate-cw" disabled={!opened} onClick={() => act({ kind: "reload" })} />
           )}
-          <button
-            type="button"
-            aria-pressed={design}
-            onClick={() => {
-              const next = !design;
-              setDesign(next);
-              setNotice("");
-              enqueue(() => action({ design: next }));
+          <form
+            className="group/address relative min-w-0 flex-1"
+            onSubmit={(event) => {
+              event.preventDefault();
+              open(address);
             }}
           >
-            Design mode
-          </button>
-          <button onClick={() => (finding ? closeFind() : setFinding(true))}>Find on page</button>
-          <button aria-label="Zoom out" onClick={() => adjust(-0.25)}>
-            −
-          </button>
-          <span>{Math.round(zoom * 100)}%</span>
-          <button aria-label="Zoom in" onClick={() => adjust(0.25)}>
-            +
-          </button>
-        </div>
-      )}
-      {opened && finding && (
-        <form
-          className="flex items-center gap-2 px-2 text-sm"
-          onSubmit={(event) => {
-            event.preventDefault();
-            find(phrase, true, true);
-          }}
-        >
-          <input
-            aria-label="Find text on page"
-            autoFocus
-            value={phrase}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") closeFind();
-            }}
-            onChange={(event) => {
-              setPhrase(event.target.value);
-              find(event.target.value, true, false);
-            }}
-          />
-          <button type="button" onClick={() => find(phrase, false, true)}>
-            Previous
-          </button>
-          <button type="submit">Next</button>
-          <button type="button" onClick={closeFind}>
-            Done
-          </button>
-        </form>
-      )}
-      {error && <p role="alert">{error}</p>}
-      <div ref={viewport} className="min-h-0 flex-1">
-        {opened && failed && (
-          <div role="alert" className="p-3 text-sm">
-            Could not reach {failed}. <button onClick={() => open(failed)}>Retry</button>
-          </div>
-        )}
-        {!opened && (
-          <div className="space-y-2 p-3 text-sm">
-            {!!recent.data?.length && (
-              <>
-                <h2 className="font-medium">Recent URLs</h2>
-                {recent.data.map((url) => (
-                  <button key={url} className="block max-w-full truncate text-left" onClick={() => open(url)}>
-                    {url}
-                  </button>
-                ))}
-              </>
-            )}
-            <h2 className="font-medium">Local servers</h2>
-            {servers.isFetching && !servers.data ? (
-              <p>Looking for servers…</p>
-            ) : (
-              !servers.data?.length && <p>No local servers found in this worktree.</p>
-            )}
-            {servers.data?.map((server) => (
+            <Input
+              ref={addressField}
+              label="Address"
+              hideLabel
+              placeholder="Search, or type an address or a file path"
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              value={address}
+              onChange={(event) => setAddress(event.target.value)}
+              onFocus={(event) => event.currentTarget.select()}
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                setAddress(state?.shown ?? "");
+                if (opened) act({ kind: "focus" });
+                else event.currentTarget.blur();
+              }}
+              className={outsideAddress ? "min-h-7 pr-8 text-[13px]" : "min-h-7 text-[13px]"}
+            />
+            {outsideAddress && (
               <button
-                key={server.port}
-                className="block rounded border border-border px-3 py-2"
-                onClick={() => open(`http://localhost:${server.port}`)}
+                type="button"
+                aria-label="Open in system browser"
+                title="Open in system browser"
+                onClick={() => outside(outsideAddress)}
+                className="absolute top-1/2 right-1 -translate-y-1/2 rounded-md p-1 text-secondary opacity-0 group-focus-within/address:opacity-100 group-hover/address:opacity-100 hover:bg-surface-muted hover:text-foreground focus-visible:opacity-100"
               >
-                localhost:{server.port} · {server.command}
+                <Icon name="external-link" className="size-3.5" />
               </button>
-            ))}
+            )}
+          </form>
+          {opened && (zoomShown || currentZoom !== 1) && (
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={`Reset zoom (${zoomLabel(currentZoom)})`}
+              onClick={() => zoomTo(1)}
+            >
+              {zoomLabel(currentZoom)}
+            </Button>
+          )}
+          {session && opened && (
+            <>
+              <ToolButton
+                label={picking ? "Stop picking an element" : "Pick an element for the message"}
+                icon="inspector"
+                pressed={picking}
+                onClick={() => enqueue(() => browserPick(id, !picking))}
+              />
+              <ToolButton
+                label="Attach a screenshot"
+                icon="camera"
+                disabled={capturing}
+                onClick={() => capture(false)}
+              />
+              <ToolButton
+                label="Draw on a screenshot"
+                icon="pencil"
+                disabled={capturing}
+                onClick={() => capture(true)}
+              />
+            </>
+          )}
+          <span role="status" className="max-w-48 truncate text-xs text-secondary">
+            {capturing ? "Taking a screenshot…" : attached}
+          </span>
+          <BrowserMenu
+            entries={more}
+            zoom={currentZoom}
+            appearance={appearance}
+            onAction={menuAction}
+            onAppearance={(next) => act({ kind: "appearance", appearance: next })}
+            onZoom={(step) => zoomTo(step === 0 ? 1 : stepZoom(zoom.current, step))}
+          />
+        </div>
+        {error && (
+          <div
+            role="alert"
+            className="flex flex-none items-center gap-2 border-b border-border-subtle px-3 py-1 text-xs"
+          >
+            <Icon name="circle-alert" className="size-3.5 text-danger" />
+            <span className="min-w-0 flex-1 truncate" title={error}>
+              {error}
+            </span>
+            <IconButton label="Dismiss" icon="close" onClick={() => setError("")} />
           </div>
         )}
+        {picking && <PickBar onCancel={() => enqueue(() => browserPick(id, false))} />}
+        {overPage && <NoticeBar problem={overPage} onOpenOutside={outside} onDismiss={() => setDismissed(overPage)} />}
+        {finding && opened && (
+          <div className="relative h-11 flex-none border-b border-border-subtle">
+            <FindBar
+              label="Find in page"
+              inputRef={findField}
+              query={query}
+              count={findCount(query, found)}
+              onQuery={(text) => {
+                setQuery(text);
+                find(text, true, false);
+              }}
+              onStep={(by) => find(query, by > 0, true)}
+              onClose={closeFind}
+            />
+          </div>
+        )}
+        <div
+          ref={stage}
+          className={deviceLayout ? "relative min-h-0 flex-1 bg-surface-muted" : "relative min-h-0 flex-1"}
+          data-browser-viewport={opened ? id : undefined}
+        >
+          {deviceLayout && shownDevice && (
+            <>
+              <DeviceToolbar
+                setting={shownDevice}
+                width={deviceLayout.canvasWidth}
+                aspectRatio={aspectRatio}
+                onAspectRatioChange={setAspectRatio}
+                onChange={setViewport}
+              />
+              {/* What shows of the page's place while something hides the native view over it. */}
+              <div
+                aria-hidden
+                className="absolute bg-background"
+                style={{
+                  left: deviceLayout.viewportX,
+                  top: deviceLayout.viewportY,
+                  width: deviceLayout.viewportWidth,
+                  height: deviceLayout.viewportHeight,
+                }}
+              />
+              <ViewportResizeHandles
+                layout={deviceLayout}
+                active={resize.drag?.direction ?? null}
+                onPointerDown={resize.onPointerDown}
+                onKeyDown={resize.onKeyDown}
+              />
+            </>
+          )}
+          {!opened && (
+            <StartPage
+              recent={recent.data ?? []}
+              servers={servers.data ?? (servers.isError || !session ? [] : undefined)}
+              onOpen={open}
+              onForget={forget}
+            />
+          )}
+          {inPlace && (
+            <ProblemView
+              problem={inPlace}
+              onRetry={() => (inPlace.kind === "crashed" ? act({ kind: "reload" }) : open(inPlace.url))}
+            />
+          )}
+        </div>
       </div>
-    </section>
+      {drawing && (
+        <AnnotateDialog
+          file={drawing}
+          onDone={(file) => {
+            setDrawing(null);
+            attach([file], attachedNotice({ url: state?.shown ?? "" }));
+          }}
+          onCancel={() => setDrawing(null)}
+        />
+      )}
+    </>
+  );
+}
+
+/** An icon button that can be off, as the browser's history buttons are when there is nowhere to go. */
+function ToolButton({
+  label,
+  icon,
+  pressed,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  icon: IconName;
+  pressed?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-pressed={pressed}
+      disabled={disabled}
+      onClick={onClick}
+      className="rounded-md p-1.5 text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent aria-pressed:text-foreground"
+    >
+      <Icon name={icon} />
+    </button>
   );
 }

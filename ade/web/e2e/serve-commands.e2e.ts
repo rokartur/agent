@@ -1,0 +1,779 @@
+import type { Locator, Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { expect, findExisting, openExisting, test } from "./serve-fixture";
+import { capture, chat, dialog, input, openSource, original, prompts, replies, submit } from "./serve-command-fixture";
+
+async function command(page: Page, text: string) {
+  await submit(page, text + " ");
+  const panel = dialog(page, text.split(" ")[0]!);
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+async function done(panel: Locator) {
+  await panel.getByRole("button", { name: "Done" }).click();
+  await expect(panel).toHaveCount(0);
+}
+
+async function rejected(page: Page, text: string, reason: string) {
+  await submit(page, text + " ");
+  await expect(chat(page).getByRole("alert")).toContainText(reason);
+  await expect(input(page)).toHaveValue(text);
+}
+
+function sessions(home: string) {
+  const dir = join(home, ".agents", "sessions");
+  return existsSync(dir)
+    ? readdirSync(dir)
+        .filter((file) => file.endsWith(".jsonl"))
+        .sort()
+    : [];
+}
+
+function exported(path: string) {
+  const text = readFileSync(path, "utf8");
+  if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
+  expect(text).toContain(original);
+  expect(text).toContain("Original answer.");
+  return text;
+}
+
+test("/export saves a private snapshot and Markdown, refuses an existing file and accepts a new destination", async ({
+  shared,
+}) => {
+  const { page, server } = await openSource(shared);
+  const { home, cwd, model } = shared;
+  const source = join(home, ".agents", "sessions", server.session + ".jsonl");
+  const target = join(cwd, "session-" + server.session + ".jsonl");
+  const before = server.history();
+  const copy = await command(page, "/export");
+  await expect(copy.locator("pre")).toContainText("Exported to " + target);
+  await capture(page, "export");
+  await done(copy);
+  const snapshot = exported(target);
+  // The automatic title can finish after the export. It may append a record to the source file.
+  expect(readFileSync(source, "utf8").startsWith(snapshot)).toBe(true);
+  const existing = join(cwd, "README.md");
+  writeFileSync(existing, "Do not replace.\n");
+  await rejected(page, "/export README.md", "exists. The file was left unchanged. Choose a new export path.");
+  expect(readFileSync(existing, "utf8")).toBe("Do not replace.\n");
+  const markdown = join(cwd, "conversation notes.md");
+  const retry = await command(page, "/export conversation notes.md");
+  await expect(retry.locator("pre")).toContainText("Exported to " + markdown);
+  await done(retry);
+  expect(exported(markdown)).not.toContain('"type":"session"');
+  expect(server.history()).toEqual(before);
+  expect(model.requests).toHaveLength(1);
+});
+
+test("/export from an unsaved session requires an explicit Markdown path and creates no session file", async ({
+  shared,
+}) => {
+  const { page, server } = await openSource(shared, { noSession: true });
+  const { cwd, home, model } = shared;
+  const status = await command(page, "/session");
+  await expect(status.locator("pre")).toContainText("File: not saved");
+  await done(status);
+  await rejected(page, "/export", "export to a .md path");
+  expect(existsSync(join(cwd, "session-" + server.session + ".jsonl"))).toBe(false);
+  await rejected(page, "/copy-session-path", "This session is not saved");
+  await rejected(page, "/import missing.jsonl", "This session is not saved");
+  const path = join(cwd, "explicit.md");
+  const panel = await command(page, "/export explicit.md");
+  await expect(panel.locator("pre")).toContainText("Exported to " + path);
+  await done(panel);
+  exported(path);
+  expect(sessions(home)).toEqual([]);
+  expect(existsSync(join(home, ".agents", "history.jsonl"))).toBe(false);
+  expect(model.requests).toHaveLength(1);
+});
+
+test("/import cancels or rejects a missing, damaged or duplicate file, then opens a separate conversation", async ({
+  shared,
+}) => {
+  const { page, server, id } = await openSource(shared);
+  const { home, cwd, model } = shared;
+  const before = server.history();
+  const source = readFileSync(join(home, ".agents", "sessions", server.session + ".jsonl"), "utf8");
+  const [first, ...tail] = source.split("\n");
+  const header = (name: string) => JSON.stringify({ ...JSON.parse(first!), id: name }) + "\n";
+  const imported = "transferred02";
+  const sample = header(imported) + tail.join("\n");
+  writeFileSync(join(cwd, "import me.jsonl"), sample);
+  writeFileSync(join(cwd, "existing.jsonl"), source);
+  writeFileSync(join(cwd, "damaged.jsonl"), header("broken01") + "{\n");
+  const unchanged = async () => {
+    expect(sessions(home)).toEqual([server.session + ".jsonl"]);
+    await expect(chat(page)).toHaveAttribute("data-thread", id);
+    expect(server.history()).toEqual(before);
+    expect(model.requests).toHaveLength(1);
+  };
+  await rejected(page, "/import", "Usage: /import <file.jsonl>");
+  await rejected(page, "/import unavailable.jsonl", "Choose an existing session .jsonl file");
+  await unchanged();
+  const request = "/import import me.jsonl";
+  const choose = async (text: string) => {
+    const panel = await command(page, text);
+    await panel.getByRole("button", { name: "Import conversation" }).click();
+    return panel;
+  };
+  const cancel = await command(page, request);
+  await expect(cancel.locator("pre")).toContainText("import me.jsonl as a separate conversation?");
+  await capture(page, "import");
+  await done(cancel);
+  await unchanged();
+  for (const [file, reason] of [
+    ["damaged.jsonl", "broken01.jsonl:2:"],
+    ["existing.jsonl", "is already here"],
+  ] as const) {
+    const panel = await choose("/import " + file);
+    await expect(panel.getByRole("alert")).toContainText(reason);
+    await done(panel);
+    await unchanged();
+  }
+  await expect(await choose(request)).toHaveCount(0);
+  await expect(chat(page)).not.toHaveAttribute("data-thread", id);
+  await expect(prompts(page)).toHaveText([/Keep the original conversation\./]);
+  await expect(replies(page)).toHaveText([/Original answer\./]);
+  const copy = await shared.attach(server.pid);
+  expect(copy.session).toBe(imported);
+  expect(sessions(home)).toEqual([server.session + ".jsonl", imported + ".jsonl"].sort());
+  expect(model.requests).toHaveLength(1);
+  model.replies.push({ text: "Import continued." });
+  await submit(page, "Only in the imported copy.");
+  await expect(replies(page).last()).toContainText("Import continued.");
+  expect(JSON.stringify(model.requests[1]!.messages)).toContain(original);
+  expect(JSON.stringify(copy.history())).toContain("Only in the imported copy.");
+  expect(readFileSync(join(cwd, "import me.jsonl"), "utf8")).toBe(sample);
+  expect(server.history()).toEqual(before);
+  await page.getByRole("button", { name: "Go back", exact: true }).click();
+  await expect(chat(page)).toHaveAttribute("data-thread", id);
+  await expect(prompts(page)).toHaveText([/Keep the original conversation\./]);
+});
+
+test("/workspace validates folders, persists an extra directory, and removes access without deleting its contents", async ({
+  shared,
+}) => {
+  const { app, page, id, server } = await openSource(shared);
+  const { home, cwd, model } = shared;
+  const folder = join(home, "shared notes");
+  const retained = join(folder, "keep.txt");
+  mkdirSync(folder);
+  writeFileSync(retained, "Still here.\n");
+  writeFileSync(join(cwd, "not-a-directory"), "File.\n");
+  const path = join(home, ".agents", "sessions", server.session + ".jsonl");
+  const dirs = () =>
+    readFileSync(path, "utf8")
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .findLast((row) => row.type === "extra_dirs")?.dirs ?? [];
+  const before = server.history();
+  await rejected(page, "/workspace add", "Usage: /workspace");
+  await rejected(page, "/workspace add missing", "Cannot open missing");
+  await rejected(page, "/workspace add not-a-directory", "is not a directory");
+  expect(dirs()).toEqual([]);
+  const empty = await command(page, "/workspace");
+  await expect(empty.locator("pre")).toContainText("No extra directories.");
+  await done(empty);
+  for (const reason of ["Added ", "is already added as"]) {
+    const add = await command(page, "/workspace add ../shared notes");
+    await expect(add.locator("pre")).toContainText(reason);
+    await expect(add.locator("pre")).toContainText("Extra directories:");
+    await expect(add.getByRole("button", { name: "Remove " + folder, exact: true })).toHaveCount(1);
+    await done(add);
+    expect(dirs()).toEqual([folder]);
+  }
+  await app.quit();
+  await shared.stopServer();
+  const next = await shared.open();
+  await expect(chat(next.page)).toHaveAttribute("data-thread", id);
+  await expect(replies(next.page)).toHaveText([/Original answer\./]);
+  const panel = await command(next.page, "/workspace list");
+  await expect(panel.locator("pre")).toContainText(folder);
+  await panel.getByRole("button", { name: "Remove " + folder, exact: true }).click();
+  await expect(panel.locator("pre")).toContainText("Removed " + folder);
+  await expect(panel.locator("pre")).toContainText("No extra directories.");
+  await done(panel);
+  expect(dirs()).toEqual([]);
+  expect(readFileSync(retained, "utf8")).toBe("Still here.\n");
+  await rejected(next.page, "/workspace remove ../shared notes", "is not an extra directory.");
+  expect(server.history()).toEqual(before);
+  expect(model.requests).toHaveLength(1);
+});
+
+test("/rename-title updates the saved name, terminal, session picker and sidebar without a turn", async ({
+  shared,
+}) => {
+  const { page, server, id } = await openSource(shared);
+  const { home, model } = shared;
+  const path = join(home, ".agents", "sessions", server.session + ".jsonl");
+  const before = server.history();
+  const name = "Review the July ledger";
+  await rejected(page, "/rename-title", "Usage: /rename-title <name>");
+  const panel = await command(page, "/rename-title " + name);
+  await expect(panel.locator("pre")).toHaveText("Renamed to " + name);
+  await done(panel);
+  expect(readFileSync(path, "utf8")).toContain(name);
+  await expect.poll(server.terminal.title).toBe(name);
+  await expect(page.locator(`[data-session="${id}"]`)).toContainText(name);
+  const session = await findExisting(page, server.session, "Running");
+  await expect(session.row).toContainText(name);
+  await capture(page, "renamed");
+  await page.keyboard.press("Escape");
+  await expect(session.dialog).toHaveCount(0);
+  expect(server.history()).toEqual(before);
+  expect(model.requests).toHaveLength(1);
+});
+
+test("BAR-47: title and sidebar regenerate through the CLI without sending a prompt or losing a good name", async ({
+  shared,
+}) => {
+  const config = join(shared.home, ".agents", "app");
+  mkdirSync(config, { recursive: true });
+  writeFileSync(
+    join(config, "keybindings.json"),
+    JSON.stringify([{ key: "mod+shift+u", command: "thread.regenerateTitle" }]),
+  );
+  const { page, server, id } = await openSource(shared);
+  const title = page.getByRole("button", { name: /^Thread actions for / });
+  const row = page.locator('[data-session="' + id + '"]');
+  const regenerate = page.getByRole("menuitem", { name: "Regenerate title" });
+  const { model } = shared;
+  await expect(title).toHaveAccessibleName(/Shared window/);
+  const history = server.history();
+  const requests = model.titleRequests.length;
+  const gate = Promise.withResolvers<void>();
+  model.titleReplies.push({ text: "A new label", wait: gate.promise }, { error: "Title unavailable." });
+  try {
+    await title.click();
+    await regenerate.click();
+    await expect.poll(() => model.titleRequests.length).toBe(requests + 1);
+    await row.click({ button: "right" });
+    await expect(page.getByRole("menuitem", { name: "Regenerating…" })).toBeDisabled();
+    await expect(page.getByRole("menuitem", { name: "Rename…" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+  } finally {
+    gate.resolve();
+  }
+  const name = "project｜A new label";
+  await expect(row).toContainText(name);
+  await expect(title).toHaveAccessibleName("Thread actions for " + name);
+  await expect.poll(server.terminal.title).toBe(name);
+  const path = join(shared.home, ".agents", "sessions", server.session + ".jsonl");
+  const saved = readFileSync(path, "utf8");
+  expect(saved).toContain(name);
+  await row.click({ button: "right" });
+  await regenerate.click();
+  await expect(page.getByText("Failed to regenerate title", { exact: true })).toBeVisible();
+  await expect(row).toContainText(name);
+  await expect(title).toHaveAccessibleName("Thread actions for " + name);
+  expect(readFileSync(path, "utf8")).toBe(saved);
+  expect(server.history()).toEqual(history);
+  expect(model.requests).toHaveLength(1);
+  expect(model.titleRequests).toHaveLength(requests + 2);
+  model.titleReplies.push({ text: "After recovery" });
+  await page.keyboard.press("ControlOrMeta+Shift+KeyU");
+  await expect(title).toHaveAccessibleName("Thread actions for project｜After recovery");
+  await expect.poll(server.terminal.title).toBe("project｜After recovery");
+  expect(model.titleRequests).toHaveLength(requests + 3);
+  expect(server.history()).toEqual(history);
+  expect(model.requests).toHaveLength(1);
+});
+
+test("/rename-title-ai uses the first prompt, and an empty model reply keeps the previous title", async ({
+  shared,
+}) => {
+  const settings = join(shared.home, ".agents", "settings.json");
+  writeFileSync(
+    settings,
+    JSON.stringify({ ...JSON.parse(readFileSync(settings, "utf8")), small_model: "fixture/second" }),
+  );
+  const { page, server, id } = await openSource(shared);
+  const { home, model } = shared;
+  const path = join(home, ".agents", "sessions", server.session + ".jsonl");
+  const before = server.history();
+  model.titleReplies.push({ text: "Review a conversation" }, { text: "   " }, { error: "Title unavailable." });
+  const panel = await command(page, "/rename-title-ai");
+  const name = "project｜Review a conversation";
+  await expect(panel.locator("pre")).toHaveText("Renamed to " + name);
+  await done(panel);
+  expect(model.requests[0]?.model).toBe("first");
+  expect(model.titleRequests.at(-1)?.model).toBe("second");
+  expect(JSON.stringify(model.titleRequests.at(-1)?.messages)).toContain(original);
+  const saved = readFileSync(path, "utf8");
+  expect(saved).toContain(name);
+  await expect.poll(server.terminal.title).toBe(name);
+  await rejected(page, "/rename-title-ai", "The model gave no title.");
+  await rejected(page, "/rename-title-ai", "Title unavailable.");
+  const session = await findExisting(page, server.session, "Running");
+  await expect(session.row).toContainText(name);
+  await page.keyboard.press("Escape");
+  await expect(session.dialog).toHaveCount(0);
+  expect(readFileSync(path, "utf8")).toBe(saved);
+  await expect(page.locator(`[data-session="${id}"]`)).toContainText(name);
+  expect(server.history()).toEqual(before);
+  expect(model.requests).toHaveLength(1);
+});
+
+test("/workspace Tab completes local directories and offers only added entries for removal", async ({ shared }) => {
+  const { page, server } = await openSource(shared);
+  const { cwd, home, model } = shared;
+  const directory = join(home, "shared notes");
+  mkdirSync(directory);
+  mkdirSync(join(cwd, "nested"));
+  mkdirSync(join(home, "spare"));
+  writeFileSync(join(home, "shared file"), "File.\n");
+  writeFileSync(join(directory, "retained.md"), "Leave this file in place.\n");
+  const before = server.history();
+  const box = input(page);
+  const complete = async (text: string, target: string) => {
+    await box.fill(text);
+    const option = page.getByRole("listbox").getByRole("option", { selected: true });
+    await expect(option).toContainText(target);
+    await expect(page.getByRole("listbox")).not.toContainText("shared file");
+    if (text.startsWith("/workspace remove ")) {
+      await expect(page.getByRole("listbox").getByRole("option")).toHaveCount(1);
+      await expect(page.getByRole("listbox")).not.toContainText("spare");
+    }
+    await box.press("Tab");
+    await expect(box).toBeFocused();
+    return box.inputValue();
+  };
+  for (const prefix of ["~/", home + "/", "../"]) {
+    const target = prefix + "shared notes/";
+    const result = await complete("/workspace add " + prefix + "sha", target);
+    expect(result).toBe("/workspace add " + target);
+    await expect(dialog(page, "/workspace")).toHaveCount(0);
+  }
+  await box.press("Enter");
+  const panel = dialog(page, "/workspace");
+  await expect(panel.locator("pre")).toContainText("Added " + directory);
+  await done(panel);
+  const nested = await command(page, "/workspace add nested");
+  await expect(nested.locator("pre")).toContainText("already in the workspace");
+  await expect(nested.getByRole("button", { name: /^Remove / })).toHaveCount(1);
+  await done(nested);
+  const remove = await complete("/workspace remove " + home + "/s", directory);
+  expect(remove.trimEnd()).toBe("/workspace remove " + directory);
+  await box.press("Enter");
+  await expect(panel.locator("pre")).toContainText("Removed " + directory);
+  await expect(panel.locator("pre")).toContainText("No extra directories.");
+  await done(panel);
+  expect(readFileSync(join(directory, "retained.md"), "utf8")).toBe("Leave this file in place.\n");
+  expect(server.history()).toEqual(before);
+  expect(model.requests).toHaveLength(1);
+});
+
+test("/rename-title-ai waits for a running turn and never submits the command as a prompt", async ({ shared }) => {
+  const { page, server, id } = await openSource(shared);
+  const { model } = shared;
+  const second = "Continue the original conversation.";
+  const name = "project｜A title chosen after the turn";
+  const hold = model.pause({ text: "Finishing the second reply." });
+  try {
+    await submit(page, second);
+    await expect(replies(page).last()).toContainText("Finishing the second reply.");
+    const previous = model.titleRequests.length;
+    model.titleReplies.push({ text: "A title chosen after the turn" });
+    await submit(page, "/rename-title-ai ");
+    await expect(input(page)).toHaveValue("");
+    await expect(chat(page).getByRole("alert")).toHaveCount(0);
+    await expect(page.locator(`[data-session="${id}"]`)).not.toContainText(name);
+    expect(model.titleRequests).toHaveLength(previous);
+  } finally {
+    hold();
+  }
+  const panel = dialog(page, "/rename-title-ai");
+  await expect(panel.locator("pre")).toHaveText("Renamed to " + name);
+  await done(panel);
+  await expect.poll(server.terminal.title).toBe(name);
+  await expect(page.locator(`[data-session="${id}"]`)).toContainText(name);
+  const title = JSON.stringify(model.titleRequests.at(-1)?.messages);
+  expect(title).toContain(original);
+  expect(title).not.toContain(second);
+  expect(JSON.stringify(server.history())).not.toContain("/rename-title-ai");
+  expect(model.requests).toHaveLength(2);
+});
+
+function settings(home: string) {
+  return JSON.parse(readFileSync(join(home, ".agents", "settings.json"), "utf8"));
+}
+
+test("/session reports the actual session id, file and token usage including its percentage", async ({ shared }) => {
+  const { page, server } = await openSource(shared);
+  const { home, model } = shared;
+  model.replies.push({ text: "Counted tokens.", inputTokens: 11000 });
+  await submit(page, "Measure context usage.");
+  await expect(replies(page).last()).toContainText("Counted tokens.");
+  await expect.poll(() => server.observer.lines.filter((line) => line.turn === "end")).toHaveLength(2);
+  const file = join(home, ".agents", "sessions", server.session + ".jsonl");
+  const before = readFileSync(file, "utf8");
+  const status = await command(page, "/session");
+  const summary = status.locator("pre");
+  await expect(summary).toContainText("Session ID: " + server.session);
+  await expect(summary).toContainText("File: " + file);
+  await expect(summary).toContainText("Context: 11k of 200k (5%)");
+  await capture(page, "session");
+  await done(status);
+  expect(readFileSync(file, "utf8")).toBe(before);
+  expect(model.requests).toHaveLength(2);
+});
+
+test("/context-window accepts both boundaries, scopes the override per model and removes it on auto", async ({
+  shared,
+}) => {
+  const { page, server } = await openSource(shared);
+  const { home, model } = shared;
+  const baseline = server.history();
+  const windows = () => settings(home).context_windows ?? {};
+  // The CLI stores provider/model keys. Custom model ids already include the provider prefix.
+  const key = "fixture/fixture/first";
+  const chooseModel = async (from: string, to: string) => {
+    await chat(page)
+      .getByRole("button", { name: "Model: fixture/" + from })
+      .click();
+    await page.getByRole("menuitemradio", { name: "fixture/" + to }).click();
+    await expect(chat(page).getByRole("button", { name: "Model: fixture/" + to })).toBeVisible();
+  };
+  const current = await command(page, "/context-window");
+  await expect(current.locator("pre")).toContainText("200k. Set 100k to 1M or auto");
+  await done(current);
+  for (const [value, count, printed] of [
+    ["100k", 100000, "100k"],
+    ["1M", 1000000, "1.0M"],
+    ["200k", 200000, "200k"],
+  ] as const) {
+    const saved = await command(page, "/context-window " + value);
+    await expect(saved.locator("pre")).toContainText("Set " + key + " to " + printed);
+    await done(saved);
+    await expect.poll(windows).toEqual({ [key]: count });
+    if (value === "100k") {
+      await chooseModel("first", "second");
+      const second = await command(page, "/context-window");
+      await expect(second.locator("pre")).toContainText("200k. Set 100k to 1M or auto");
+      await done(second);
+      await chooseModel("second", "first");
+    }
+    const updated = await command(page, "/context-window");
+    await expect(updated.locator("pre")).toContainText(printed + ". Set 100k to 1M or auto");
+    await done(updated);
+  }
+  for (const size of ["99k", "1001k"]) {
+    await rejected(page, "/context-window " + size, "Context window must be 100k to 1M, got " + size);
+    expect(windows()).toEqual({ [key]: 200000 });
+  }
+  const reset = await command(page, "/context-window auto");
+  await expect(reset.locator("pre")).toHaveText("Back to 200k");
+  await capture(page, "context-window");
+  await done(reset);
+  await expect.poll(windows).toEqual({});
+  expect(server.history()).toEqual(baseline);
+  expect(model.requests).toHaveLength(1);
+});
+
+for (const [style, levels] of [
+  ["ponytail", ["off", "lite", "full", "ultra"]],
+  ["caveman", ["off", "full", "ultra", "wenyan"]],
+] as const) {
+  test("/" + style + " shows every supported level, saves it and rejects an unknown value", async ({ shared }) => {
+    const { page, server } = await openSource(shared);
+    const { home, model } = shared;
+    const baseline = server.history();
+    const name = "/" + style;
+    const available = "Levels: " + levels.join(", ");
+    const current = async (value: string) => {
+      const panel = await command(page, name);
+      await expect(panel.locator("pre")).toHaveText(value + ". " + available);
+      if (value === levels.at(-1)) await capture(page, style);
+      await done(panel);
+    };
+    await current("off");
+    for (const level of [...levels.slice(1), "off"]) {
+      const save = await command(page, name + " " + level);
+      await expect(save.locator("pre")).toHaveText("Level set to " + level);
+      await done(save);
+      await expect.poll(() => settings(home)[style]).toBe(level);
+      await current(level);
+      if (level === levels.at(-1)) {
+        await rejected(page, name + " bogus", "Unknown " + style + " level bogus. " + available);
+        expect(settings(home)[style]).toBe(level);
+      }
+    }
+    expect(server.history()).toEqual(baseline);
+    expect(model.requests).toHaveLength(1);
+  });
+}
+
+test("/code-mode changes the Code tool available to the following model turn", async ({ shared }) => {
+  const { page } = await openSource(shared);
+  const { model, home } = shared;
+  const tools = () => model.requests.at(-1)?.tools ?? [];
+  const code = expect.objectContaining({ name: "Code" });
+  expect(tools()).not.toContainEqual(code);
+  for (const enabled of [true, false]) {
+    const status = enabled ? "on" : "off";
+    const panel = await command(page, "/code-mode");
+    await expect(panel.locator("pre")).toHaveText("Code mode " + status);
+    await capture(page, "code-" + status);
+    await done(panel);
+    await expect.poll(() => settings(home).code_mode).toBe(enabled);
+    const reply = "Checked tools " + status + ".";
+    model.replies.push({ text: reply });
+    await submit(page, "Review the tools " + status + ".");
+    await expect(replies(page).last()).toContainText(reply);
+    if (enabled) expect(tools()).toContainEqual(code);
+    else expect(tools()).not.toContainEqual(code);
+  }
+  expect(model.requests).toHaveLength(3);
+  expect(JSON.stringify(model.requests.map((request) => request.messages))).not.toContain("/code-mode");
+});
+
+test("/permissions follows the composer shortcut and reports the available modes for an unknown choice", async ({
+  shared,
+}) => {
+  const { page, server } = await openSource(shared);
+  const before = server.history();
+  await input(page).click();
+  await page.keyboard.press("ControlOrMeta+Shift+A");
+  const picker = chat(page).getByRole("button", { name: /^Mode:/ });
+  await expect(picker).toHaveAccessibleName(/^Mode: accept edits$/i);
+  const panel = await command(page, "/permissions");
+  await expect(panel.locator("pre")).toHaveText("Mode: accept-edits");
+  for (const label of ["ask", "accept edits", "auto", "full access"]) {
+    await expect(panel.getByRole("button", { name: new RegExp(label + " · .+", "i") })).toBeVisible();
+  }
+  await capture(page, "modes");
+  await done(panel);
+  await rejected(page, "/permissions bogus", "Unknown mode bogus. Modes: ask, accept edits, auto, full access");
+  await expect(picker).toHaveAccessibleName(/^Mode: accept edits$/i);
+  const restore = await command(page, "/permissions ask");
+  await expect(restore.locator("pre")).toHaveText("Mode set to ask.");
+  await done(restore);
+  await expect(picker).toHaveAccessibleName(/^Mode: ask$/i);
+  expect(server.history()).toEqual(before);
+  expect(shared.model.requests).toHaveLength(1);
+});
+
+test("/memory on and off persist and a bad argument returns usage without changing the saved setting", async ({
+  shared,
+}) => {
+  const { page, server } = await openSource(shared, { trustProject: true });
+  const { home, model } = shared;
+  const before = server.history();
+  for (const name of ["off", "on"]) {
+    const changed = await command(page, "/memory " + name);
+    await expect(changed.locator("pre")).toHaveText("Memory mode " + name);
+    await done(changed);
+    await expect.poll(() => settings(home).memory_mode).toBe(name === "on");
+    const panel = await command(page, "/memory");
+    await expect(panel.locator("pre")).toContainText("Memory " + name + " · instruction sources");
+    await expect(panel.getByRole("button", { name: "Enable memory" })).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Disable memory" })).toBeVisible();
+    await capture(page, "memory-" + name);
+    await done(panel);
+    await rejected(page, "/memory bogus", "Usage: /memory [on|off]");
+    expect(settings(home).memory_mode).toBe(name === "on");
+  }
+  expect(server.history()).toEqual(before);
+  expect(model.requests).toHaveLength(1);
+});
+
+test("/reload-skills refreshes the same running session and /skill-usage orders all counts including removed skills", async ({
+  shared,
+}) => {
+  const { page, server } = await openSource(shared);
+  const { home, model, cwd } = shared;
+  const root = join(home, ".agents");
+  const before = server.history();
+  const peer = await server.managed();
+  const additions = () =>
+    peer.lines
+      .findLast((row) => row.update?.sessionUpdate === "available_commands_update")
+      ?.update?.availableCommands?.map((command) => command.name)
+      .filter((name) => name.startsWith("skill:") || name.startsWith("prompt:"))
+      .sort();
+  await expect.poll(additions).toEqual([]);
+  for (const name of ["organize", "write", "unused"]) {
+    const dir = join(root, "skills", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "SKILL.md"),
+      "---\nname: " + name + "\ndescription: Help with " + name + ".\n---\nReview the current work.\n",
+    );
+  }
+  const prompt = join(root, "prompts", "notes.md");
+  mkdirSync(join(root, "prompts"), { recursive: true });
+  writeFileSync(prompt, "Review the project notes.\n");
+  const reload = async (expected: string, names: string[]) => {
+    const panel = await command(page, "/reload-skills");
+    await expect(panel.locator("pre")).toHaveText("Reloaded: " + expected);
+    await done(panel);
+    await expect.poll(additions).toEqual(names);
+    expect(peer.lines.filter((line) => line.reloading)).toHaveLength(0);
+    expect(peer.lines.filter((line) => line.session).at(-1)?.session).toBe(server.session);
+    expect(peer.lines[0]!.server).toBe(server.pid);
+  };
+  await reload("3 skills, 1 prompts", ["prompt:notes", "skill:organize", "skill:unused", "skill:write"]);
+  const events = ["write", "retired", "organize", "write"].map((skill, index) =>
+    JSON.stringify({ at: 100 + index, skill, by: index % 2 === 0 ? "agent" : "user", cwd }),
+  );
+  const log = join(root, "skill-usage.jsonl");
+  writeFileSync(log, [...events, "partial"].join("\n"));
+  const counts = async (unused: boolean) => {
+    const panel = await command(page, "/skill-usage");
+    const rows = (await panel.locator("pre").innerText()).split("\n").map((line) => line.trim().replace(/ +/g, " "));
+    expect(rows).toEqual([
+      "uses per skill, least used first",
+      ...(unused ? ["0 unused"] : []),
+      "1 organize",
+      "1 retired",
+      "2 write",
+    ]);
+    await capture(page, unused ? "skill-usage" : "skill-usage-updated");
+    await done(panel);
+  };
+  await counts(true);
+  for (const name of ["unused", "write"]) rmSync(join(root, "skills", name, "SKILL.md"));
+  rmSync(prompt);
+  await reload("1 skills, 0 prompts", ["skill:organize"]);
+  await counts(false);
+  expect(readFileSync(log, "utf8")).toBe([...events, "partial"].join("\n"));
+  expect(server.history()).toEqual(before);
+  expect(model.requests).toHaveLength(1);
+});
+
+test("/rtk distinguishes a missing executable, a failed gain and a successful report without exposing it in chat", async ({
+  shared,
+}) => {
+  const { page, server } = await openSource(shared);
+  const { home, cwd, model, env } = shared;
+  const before = server.history();
+  await rejected(page, "/rtk", "Cannot run rtk:");
+  const tool = join(home, "bin", process.platform === "win32" ? "rtk.exe" : "rtk");
+  // Node running the file named "gain" makes a deterministic nonzero exit portable.
+  const gain = join(cwd, "gain");
+  // Keep the installed Node next to its shared libraries on macOS and Linux.
+  if (process.platform === "win32") copyFileSync(process.execPath, tool);
+  else symlinkSync(process.execPath, tool);
+  writeFileSync(gain, 'process.stderr.write("report unavailable"); process.exitCode = 2;\n');
+  await rejected(page, "/rtk", "rtk gain failed: report unavailable");
+  const installed = process.env.ADE_TEST_RTK;
+  let expected: string;
+  if (installed) {
+    rmSync(tool);
+    if (process.platform === "win32") copyFileSync(installed, tool);
+    else symlinkSync(installed, tool);
+    const files = join(cwd, "records");
+    mkdirSync(files);
+    for (let i = 0; i < 120; i++) writeFileSync(join(files, "file-" + i), "");
+    execFileSync(tool, ["ls", "records"], { cwd, env, stdio: "ignore" });
+    expected = execFileSync(tool, ["gain"], { cwd, env, encoding: "utf8" }).trimEnd();
+    expect(expected).toMatch(/Total commands:\s+1\b/);
+    expect(expected).toMatch(/Tokens saved:\s+[1-9]/);
+  } else {
+    // A CI image without rtk still exercises the stdout and stderr contracts.
+    expected = "Tokens saved: 1.4K (92.2%)";
+    writeFileSync(gain, "console.log(" + JSON.stringify(expected) + ");\n");
+  }
+  const panel = await command(page, "/rtk");
+  await expect(panel.locator("pre")).toHaveText(expected);
+  await capture(page, "rtk-gain");
+  await done(panel);
+  expect(server.history()).toEqual(before);
+  expect(JSON.stringify(server.observer.lines)).not.toContain("Tokens saved:");
+  expect(model.requests).toHaveLength(1);
+});
+
+test("/context counts an empty session, waits for tool results and matches the composer's context meter", async ({
+  shared,
+}) => {
+  const { cwd, model } = shared;
+  writeFileSync(join(cwd, "details.md"), "The monthly meeting takes place on Thursday.\n");
+  shared.startCLI();
+  const server = await shared.attach();
+  const { page } = await shared.open();
+  await openExisting(page, server.session, "Running");
+  const panel = await command(page, "/context");
+  const body = panel.locator("pre");
+  const parts = async () => {
+    const split = (await body.innerText()).split("\n").map((row) => row.trim().replace(/ +/g, " "));
+    const values = Object.fromEntries(
+      ["System prompt", "Tool schemas", "Messages", "Tool results", "Images"].map((key) => [
+        key,
+        split
+          .find((row) => row.startsWith(key + " "))
+          ?.slice(key.length + 1)
+          .split(" ")[0],
+      ]),
+    );
+    expect(values["System prompt"]).toMatch(/^[1-9]/);
+    expect(values["Tool schemas"]).toMatch(/^[1-9]/);
+    expect(values.Images).toBe("0");
+    expect(split).toContain("Cache read write hit");
+    return { split, values };
+  };
+  const empty = await parts();
+  expect(empty.values.Messages).toBe("0");
+  expect(empty.values["Tool results"]).toBe("0");
+  expect(empty.split).toContain("Session 0 0 0%");
+  expect(empty.split).toContain("Last request 0 0 0%");
+  await capture(page, "context-empty");
+  await done(panel);
+  expect(model.requests).toHaveLength(0);
+
+  model.replies.push({ tool: { id: "read", name: "Read", input: { file_path: "details.md" } } });
+  const release = model.pause({
+    text: "The meeting is on Thursday.",
+    inputTokens: 5000,
+    cacheRead: 10000,
+    cacheWrite: 5000,
+  });
+  try {
+    await submit(page, "Read the meeting details.");
+    await expect(replies(page).last()).toContainText("The meeting is on Thursday.");
+    expect(JSON.stringify(model.requests.at(-1)?.messages)).toContain("The monthly meeting takes place on Thursday.");
+    await submit(page, "/context ");
+    await expect(input(page)).toHaveValue("");
+    await expect(panel).toHaveCount(0);
+    await expect(chat(page).getByRole("alert")).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await expect(panel).toBeVisible();
+  const filled = await parts();
+  expect(filled.values.Messages).toMatch(/^[1-9]/);
+  expect(filled.values["Tool results"]).toMatch(/^[1-9]/);
+  expect(filled.split[0]).toBe("Context 20k of 200k (10%)");
+  expect(filled.split).toContain("Session 10k 5k 49%");
+  expect(filled.split).toContain("Last request 10k 5k 50%");
+  await capture(page, "context-usage");
+  await done(panel);
+  const latest = server.observer.lines.findLast((line) => line.update?.sessionUpdate === "usage_update")?.update;
+  expect(latest?.size).toBe(200000);
+  expect(Math.round((latest!.used! / latest!.size!) * 100)).toBe(10);
+  const button = chat(page).getByRole("button", { name: "10% of context used", exact: true });
+  await button.click();
+  const meter = page.locator("[data-slot=prompt-input-context]");
+  await expect(meter).toContainText("Context window");
+  await expect(meter).toContainText("10% used");
+  await expect(meter).toContainText("left");
+  await capture(page, "context-meter");
+  await page.keyboard.press("Escape");
+  await expect(meter).toHaveCount(0);
+  expect(model.requests).toHaveLength(2);
+  expect(JSON.stringify(server.history())).not.toContain("/context");
+  expect(model.received("Cache read write hit")).toBe(false);
+});

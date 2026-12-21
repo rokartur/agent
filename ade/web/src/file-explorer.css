@@ -1,0 +1,53 @@
+/* @rokartur/ui TreeView supplies traversal, roving focus and expansion.
+   The workspace tree uses the denser, unframed 24 px rows of the Files pane. */
+[data-file-explorer] [role="tree"] {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+}
+
+[data-file-explorer] [role="tree"] > div {
+  /* The tree animation applies its default height as an inline style. */
+  height: 24px !important;
+}
+
+[data-file-explorer] [role="treeitem"] {
+  height: 24px;
+  margin: 0;
+  padding-inline: calc(15px + (var(--tree-depth) - 1) * 14px) 6px;
+  border-radius: 6px;
+  gap: 0;
+  font-size: 12px;
+  color: var(--color-foreground);
+}
+
+[data-file-explorer] [role="treeitem"][aria-selected="true"] {
+  background: color-mix(in oklab, var(--color-foreground) 8%, transparent);
+}
+
+[data-file-toolbar] > button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+/* The file menu has an edge inset of four pixels and 28 px rows. */
+.file-actions[role="menu"] {
+  min-width: 152px;
+  padding: 4px;
+  border-radius: 8px;
+}
+
+.file-actions [role="menuitem"] {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 8px;
+  gap: 8px;
+  border-radius: 5px;
+  font-size: 13px;
+  font-weight: 400;
+}

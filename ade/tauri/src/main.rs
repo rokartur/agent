@@ -1,20 +1,50 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod automations;
+mod background;
+mod branches;
 mod browser;
+mod cli_sessions;
+mod client_access;
+mod commands;
+mod desktop;
+mod devices;
+mod diagnostics;
+mod doctor;
+mod environments;
+mod external_mcp;
+mod file_preview;
 mod files;
 mod folder_dialog;
 mod forge;
 mod ipc;
+mod keybindings;
+mod linked_hosts;
+#[cfg(target_os = "linux")]
+mod linux_window;
 mod local_page;
+mod media;
+mod mobile_terminal;
+mod onboarding;
 mod os;
+#[cfg(test)]
+mod permissions;
+mod project_settings;
+mod project_sources;
 mod projects;
+mod providers;
 mod review;
 mod settings;
 mod sidebar;
 mod speech;
 mod term;
 mod thread;
+mod tool_settings;
+mod updates;
+mod usage;
+mod widgets;
 mod window;
+mod worktrees;
 
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -101,10 +131,21 @@ fn finish_bench(app: AppHandle, report: Value) {
 
 #[tauri_runtime_cef::cef_entry_point]
 fn main() {
+    #[cfg(target_os = "macos")]
+    ade_core::terminal::prepare_pty();
     let args: Vec<String> = std::env::args().collect();
     let arg = |name: &str| args.iter().any(|arg| arg == name);
+    if args.get(1).is_some_and(|argument| argument == "--device-mcp") {
+        return devices::mcp::run();
+    }
+    if args.get(1).is_some_and(|argument| argument == linked_hosts::mcp::FLAG) {
+        return linked_hosts::mcp::run();
+    }
     if arg("--fake-agent") {
         return ade_core::fake::run();
+    }
+    if let Some(code) = doctor::cli::run(&args).or_else(|| diagnostics::cli::run(&args)) {
+        std::process::exit(code);
     }
     let bench = if arg("--bench-start") {
         Some(Bench::Start)
@@ -117,11 +158,13 @@ fn main() {
     };
     // The end to end tests drive the window over CDP. A listening port lets any local process drive it, so only on ask.
     let debugging_port = args.iter().find_map(|arg| arg.strip_prefix("--remote-debugging-port=")).and_then(|port| port.parse().ok());
+    let context = tauri::generate_context!();
     let mut cef = tauri_runtime_cef::Cef::default();
-    if let Some(port) = debugging_port {
+    let debug_cache = debugging_port.map(|port| std::env::temp_dir().join(format!("ade-remote-debugging-{port}")));
+    if let (Some(port), Some(cache)) = (debugging_port, &debug_cache) {
         // A profile that ever ran without the port keeps the server pinned off in its Local State, so a CDP run gets
         // its own cache root, away from the user's profile and its lock.
-        cef = cef.remote_debugging(RemoteDebugging::Port { port, allowed_origins: Vec::new() }).root_cache_path(std::env::temp_dir().join(format!("ade-remote-debugging-{port}")));
+        cef = cef.remote_debugging(RemoteDebugging::Port { port, allowed_origins: Vec::new() }).root_cache_path(cache);
     }
     if bench.is_some() || debugging_port.is_some() {
         // A bench or test must not wait on a keychain prompt: macOS asks when another Chromium app owns "Chromium Safe Storage".
@@ -147,6 +190,14 @@ fn main() {
             unsafe { std::env::set_var(key, value) };
         }
     }
+    // Chromium binds its singleton under TMPDIR, independently of our instance socket.
+    // Keep the original cache and store paths above. Only an overlong temporary path
+    // needs Linux's default, where Chromium creates its own private subdirectory.
+    #[cfg(target_os = "linux")]
+    if !linux_window::singleton_fits(&std::env::temp_dir()) {
+        // SAFETY: still single-threaded, as for PATH above.
+        unsafe { std::env::remove_var("TMPDIR") };
+    }
     // A scratch folder is in no repository, even when the store sits inside one, such as a dotfiles checkout of ~/.agents.
     // Safe: as for PATH above. Children inherit it: the agent and the terminal see no repo either.
     unsafe { std::env::set_var("GIT_CEILING_DIRECTORIES", ade_core::workspace::git_ceiling(&root)) };
@@ -161,6 +212,10 @@ fn main() {
     {
         eprintln!("ade: no log file: {error}");
     }
+    // A replacement that failed before it could open the store must still be able to roll back.
+    if bench.is_none() && updates::settle_launch(&root) {
+        return;
+    }
     let store = match ade_core::store::Store::open(&root) {
         Ok(store) => store,
         Err(error) => {
@@ -168,144 +223,126 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let app = tauri::Builder::default()
-        .manage(local_page::LocalPages::default())
-        .manage(browser::BrowserDesign::default())
-        .register_asynchronous_uri_scheme_protocol("adefile", |ctx, request, responder| {
-            let app = ctx.app_handle().clone();
-            let tab = ctx.webview_label().to_owned();
-            tauri::async_runtime::spawn_blocking(move || responder.respond(app.state::<local_page::LocalPages>().serve(&tab, &request)));
-        })
-        .runtime(cef)
+    // On Linux Chromium can start repopulating a removed profile while setup is
+    // deleting it. Sweep before starting CEF, after hand-off and store recovery.
+    #[cfg(target_os = "linux")]
+    if bench.is_none() {
+        // Match tauri-runtime-cef's default and pass the same root explicitly to both consumers.
+        let cache = debug_cache.unwrap_or_else(|| dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join(&context.config().identifier).join("cef"));
+        browser::sweep_before_cef(&root, &cache);
+        cef = cef.root_cache_path(cache);
+    }
+    let desktop = desktop::Desktop::new(desktop::Env::detect(&root), &instance.args, &instance.cwd);
+    let linked_hosts = linked_hosts::LinkedHosts::open(&root, &store.policy);
+    let builder = tauri::Builder::default().runtime(cef);
+    #[cfg(target_os = "linux")]
+    let builder = builder.on_window_event(linux_window::on_window_event);
+    let app = builder
+        .enable_macos_default_menu(false)
+        .on_menu_event(desktop::menu_event)
+        .manage(desktop)
+        .manage(linked_hosts)
+        .manage(background::Background::default())
+        .manage(external_mcp::ExternalMcp::open(&root))
         .manage(sidebar::Missing(ade_core::sidebar::missing(&store)))
         .manage(std::sync::Mutex::new(store))
         .plugin(tauri_plugin_notification::init())
         .manage(Launch { started: Instant::now(), bench })
-        .manage(os::Inbox::new(os::from_args(&instance.args, &instance.cwd)))
+        .manage(os::Inbox::new(desktop::projects(&instance.args, &instance.cwd)))
         .manage(ipc::Sessions::default())
-        .manage(speech::Speech::new())
         .manage(term::Terminals::default())
         .manage(files::Watches::default())
-        .invoke_handler(tauri::generate_handler![
-            version,
-            launch,
-            first_paint,
-            mark,
-            finish_bench,
-            system_accent,
-            ipc::subscribe,
-            ipc::start_session,
-            ipc::send_prompt,
-            ipc::cancel_turn,
-            ipc::answer,
-            ipc::close_session,
-            ipc::show_thread,
-            ipc::warm_session,
-            ipc::folder_missing,
-            ipc::choose_session_folder,
-            ipc::set_option,
-            ipc::setup_to_ask,
-            ipc::start_in_worktree,
-            ipc::save_attachment,
-            os::snapshot_windows,
-            os::snapshot_window,
-            speech::dictation_available,
-            speech::dictation_start,
-            speech::dictation_stop,
-            ipc::agents_on_path,
-            ipc::switch_agent,
-            thread::open_terminal_link,
-            review::session_changes,
-            files::session_listing,
-            files::read_image_file,
-            files::read_text_file,
-            files::file_blame,
-            files::watch_files,
-            files::unwatch_files,
-            files::write_text_file,
-            files::search_files,
-            files::search_sessions,
-            review::review_prompt,
-            review::review_images,
-            term::term_open,
-            term::term_write,
-            term::term_close,
-            term::term_resize,
-            os::take_opened,
-            os::notify,
-            os::set_badge,
-            window::layout,
-            window::save_layout,
-            window::keybindings,
-            settings::settings_view,
-            settings::set_setting,
-            settings::set_setting_text,
-            settings::add_mcp_server,
-            settings::remove_mcp_server,
-            settings::start_triage,
-            browser::browser_servers,
-            browser::browser_recent,
-            browser::browser_open,
-            browser::browser_place,
-            browser::browser_action,
-            forge::forge_list,
-            forge::forge_item,
-            forge::forge_act,
-            forge::forge_guide,
-            forge::link_session,
-            projects::projects,
-            projects::project_form,
-            projects::add_project,
-            projects::save_project_field,
-            window::set_keybinding,
-            window::sessions,
-            window::pop_out,
-            window::working,
-            window::quit,
-            sidebar::sidebar,
-            sidebar::file_sessions,
-            sidebar::restore_sessions,
-            sidebar::set_unread,
-            sidebar::activity,
-            sidebar::drop_session,
-            sidebar::set_project,
-            sidebar::session_card,
-            thread::session_records,
-            thread::mark_seen,
-            thread::rename_session,
-            thread::copy_thread,
-            thread::rewind_session,
-            thread::save_draft,
-            thread::session_files,
-            thread::attachment_preview,
-            thread::open_link
-        ])
+        .manage(client_access::ClientAccess::open(&root))
+        .manage(onboarding::Onboarding::default())
+        .manage(devices::Devices::default())
+        .manage(automations::Automations::open(&root))
+        .manage(file_preview::Editors::default())
+        .manage(environments::Environments::default())
+        .manage(local_page::LocalPages::default())
+        .manage(browser::Browsers::default())
+        .manage(media::Media::new())
+        .manage(speech::Speech::new())
+        .manage(providers::Probes::default())
+        .manage(worktrees::Worktrees::default())
+        .invoke_handler(commands::all!(tauri::generate_handler))
         .setup(move |app| {
             let handle = app.handle().clone();
+            #[cfg(target_os = "linux")]
+            linux_window::start(&handle);
+            app.manage(updates::init(&handle, &root, bench.is_none() && debugging_port.is_none()));
+            app.manage(diagnostics::init(&handle, &root, bench.is_none()));
             os::on_notification_click(&handle)?;
             if bench.is_none() {
-                ade_core::instance::listen(&socket, move |launch| os::deliver(&handle, os::from_args(&launch.args, &launch.cwd)))?;
+                browser::sweep_profiles(&handle);
+                desktop::start(&handle);
+                if let Err(error) = widgets::register(&handle) {
+                    eprintln!("ade: {}", ade_core::log::redact(&error));
+                }
+                if let Err(error) = mobile_terminal::start(&handle) {
+                    eprintln!("ade: {}", ade_core::log::redact(&error));
+                }
+                external_mcp::start(&handle);
+                if let Err(error) = client_access::start(&handle) {
+                    eprintln!("ade: {}", ade_core::log::redact(&error));
+                }
+                if let Err(error) = linked_hosts::start(&handle) {
+                    eprintln!("ade: {}", ade_core::log::redact(&error));
+                }
+                forge::resume(&handle);
+                if let Err(error) = devices::listen_agents(&handle) {
+                    eprintln!("ade: device tools unavailable: {}", ade_core::log::redact(&error.to_string()));
+                }
+                if let Err(error) = automations::start(&handle) {
+                    eprintln!("ade: {}", ade_core::log::redact(&error));
+                }
+                background::start(&handle);
+                keybindings::start(&handle);
+                ade_core::instance::listen(&socket, move |launch| desktop::deliver(&handle, &launch.args, &launch.cwd))?;
             }
             Ok(())
         })
-        .build(tauri::generate_context!());
+        .build(context);
     match app {
         // macOS hands links to the running app as an open URLs event, as does CEF for a second launch with a link.
         Ok(app) => app.run(|app, event| match event {
-            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } => app.state::<local_page::LocalPages>().close_window(&label),
-            // macOS hands links to the running app as an open URLs event, as does CEF for a second launch with a link.
-            tauri::RunEvent::Opened { urls } => os::deliver(app, os::from_args(&urls.iter().map(ToString::to_string).collect::<Vec<_>>(), Path::new("/"))),
+            tauri::RunEvent::Opened { urls } => desktop::deliver(app, &urls.iter().map(ToString::to_string).collect::<Vec<_>>(), Path::new("/")),
+            // With a pop-out still open the native close button does not request application exit.
+            // Give an active turn the same quit overlay while the main renderer can still handle it.
+            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { api, .. }, .. }
+                if label == "main" && app.get_webview("main").is_some() && window::working(app.state()) =>
+            {
+                api.prevent_close();
+                let _ = app.emit_to("main", "quit", ());
+            }
             // A quit from the menu or the OS while a turn runs waits for the page's held key, as cmd-q in the page does.
-            tauri::RunEvent::ExitRequested { code: None, api, .. } if !app.state::<std::sync::Mutex<ade_core::store::Store>>().lock().unwrap().running().is_empty() => {
+            tauri::RunEvent::ExitRequested { code: None, api, .. } if app.get_webview("main").is_some() && window::working(app.state()) => {
                 api.prevent_exit();
                 let _ = app.emit_to("main", "quit", ());
             }
             tauri::RunEvent::ExitRequested { .. } => window::exiting(),
+            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } => {
+                if label == "main" {
+                    window::main_destroyed(app);
+                }
+                app.state::<ipc::Sessions>().forget_window(&label);
+                devices::forget_window(app, &label);
+                browser::forget_window(app, &label);
+                app.state::<local_page::LocalPages>().close_window(&label);
+            }
+            tauri::RunEvent::Exit => {
+                desktop::stop(app);
+                linked_hosts::stop(app);
+                external_mcp::stop(app);
+                mobile_terminal::stop(app);
+                client_access::stop(app);
+                onboarding::stop_all(app);
+                ade_core::store::settle();
+            }
             _ => {}
         }),
         // CEF fails to start when another ADE holds its profile; Chromium has already handed this launch to it.
         Err(error) => {
-            eprintln!("ADE did not start: {error}. Another ADE may be running.");
+            eprintln!("Agent did not start: {error}. Another instance may be running.");
             std::process::exit(1);
         }
     }

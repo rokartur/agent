@@ -1,11 +1,15 @@
 import { cn } from "cn";
-import { icons } from "virtual:icons";
-import type { IconName } from "../icons";
+import { icons, toolbar } from "virtual:icons";
+import type { IconName, ToolbarIcon } from "../icons";
 import { brands } from "./brands";
 
-/** A UI icon by its Lucide name, drawn in the text color. */
+/** An Iconly glyph, or its Lucide equivalent in a checkout without the private submodule. */
 export function Icon({ name, className }: { name: IconName; className?: string }) {
   return <Glyph url={icons[name]} className={className} />;
+}
+
+export function ToolbarGlyph({ name, className }: { name: ToolbarIcon; className?: string }) {
+  return <Glyph url={toolbar[name]} className={cn("toolbar-glyph", className)} />;
 }
 
 /** An agent or model provider mark from ade/assets/brands, drawn in the text color. */

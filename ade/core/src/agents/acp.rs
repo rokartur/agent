@@ -78,7 +78,7 @@ async fn open(command: &[String], launch: &Launch, cwd: &str, method: &str, sess
     })?;
     let session = opened["sessionId"].as_str().unwrap_or(session).to_string();
     let version = text(&info["agentInfo"]["version"]);
-    let _ = events.send(Event::Started { agent_session: session.clone(), resumed: method != "session/new", version }).await;
+    let _ = events.send(Event::Started { private: false, agent_session: session.clone(), resumed: method != "session/new", version }).await;
     let _ = events.send(Event::Config { options: config_options(&opened) }).await;
     Ok(Acp { rpc, session, capabilities: info["agentCapabilities"].clone() })
 }
@@ -89,7 +89,7 @@ async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, 
     let initialize = json!({"protocolVersion": PROTOCOL_VERSION, "clientCapabilities": capabilities, "clientInfo": {"name": "ade", "version": env!("CARGO_PKG_VERSION")}});
     let info = rpc::result(rpc.request("initialize", initialize)).await?;
     if info["protocolVersion"] != PROTOCOL_VERSION {
-        return Err(format!("The agent speaks ACP version {}, and ADE speaks {PROTOCOL_VERSION}.", info["protocolVersion"]));
+        return Err(format!("The agent speaks ACP version {}, and Agent speaks {PROTOCOL_VERSION}.", info["protocolVersion"]));
     }
     if !supports(&info["agentCapabilities"], method) {
         return Err(format!("The agent does not offer {method}."));
@@ -259,14 +259,20 @@ pub fn event(update: &Value) -> Option<Event> {
         },
         "current_mode_update" => Event::Mode { id: text(&update["currentModeId"]) },
         "plan" => Event::Plan { entries: update["entries"].as_array().into_iter().flatten().map(|entry| PlanEntry { content: text(&entry["content"]), status: text(&entry["status"]) }).collect() },
-        "available_commands_update" => Event::Commands {
-            commands: update["availableCommands"]
+        "available_commands_update" => {
+            let waiting = update["_meta"]["agent"]["waitCommands"].as_array().and_then(|names| names.iter().map(Value::as_str).collect::<Option<std::collections::HashSet<_>>>());
+            let commands = update["availableCommands"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|command| Command { name: text(&command["name"]), description: text(&command["description"]), hint: text(&command["input"]["hint"]) })
-                .collect(),
-        },
+                .map(|command| {
+                    let name = text(&command["name"]);
+                    let wait_for_turn = waiting.as_ref().map(|names| names.contains(name.as_str()));
+                    Command { name, description: text(&command["description"]), hint: text(&command["input"]["hint"]), wait_for_turn }
+                })
+                .collect();
+            Event::Commands { commands }
+        }
         "config_option_update" => Event::Config { options: config_options(update) },
         "usage_update" => Event::Usage { used: update["used"].as_u64().unwrap_or_default(), size: update["size"].as_u64().unwrap_or_default(), cost: update["cost"]["amount"].as_f64() },
         "session_info_update" => Event::Title { title: update["title"].as_str()?.to_string() },
@@ -302,13 +308,21 @@ fn config_options(result: &Value) -> Vec<ConfigOption> {
                 choices.push(Choice { value: text(&choice["value"]), name: text(&choice["name"]), description: text(&choice["description"]) });
             }
         }
-        options.push(ConfigOption { id: text(&option["id"]), name: text(&option["name"]), category: text(&option["category"]), current: text(&option["currentValue"]), choices, via_mode: false });
+        options.push(ConfigOption {
+            id: text(&option["id"]),
+            name: text(&option["name"]),
+            category: text(&option["category"]),
+            current: text(&option["currentValue"]),
+            choices,
+            via_mode: false,
+            mode_revision: option["modeRevision"].as_str().map(str::to_owned),
+        });
     }
     let modes = &result["modes"];
     if modes.is_object() && !options.iter().any(|option| option.category == "mode") {
         let choices =
             modes["availableModes"].as_array().into_iter().flatten().map(|mode| Choice { value: text(&mode["id"]), name: text(&mode["name"]), description: text(&mode["description"]) }).collect();
-        options.push(ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: text(&modes["currentModeId"]), choices, via_mode: true });
+        options.push(ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: text(&modes["currentModeId"]), choices, via_mode: true, mode_revision: None });
     }
     options
 }
@@ -347,6 +361,95 @@ fn read_text_file(root: &Path, params: &Value) -> Result<String, (i64, String)> 
     Ok(content.split_inclusive('\n').skip(skip).take(take).collect())
 }
 
+/// Only the local session socket can publish these labels. A general ACP
+/// update, even one that looks like this object, cannot create a footer.
+pub(super) fn attached_plugin_status(status: &Value) -> Option<Event> {
+    use crate::event::{PluginAccountLabel, PluginStatus, PluginStatusPart};
+    let rows = status.as_array().filter(|rows| rows.len() <= 32)?;
+    let mut plugins = Vec::new();
+    for row in rows {
+        let plugin = plugin_field(&row["plugin"])?;
+        let mut parts = Vec::new();
+        let mut labels = Vec::new();
+        for part in row["parts"].as_array().filter(|list| list.len() <= 16)? {
+            let text = part["text"].as_str().filter(|text| text.len() <= 128 && plugin_text(text))?;
+            let tone = part["tone"].as_str().filter(|tone| matches!(*tone, "" | "ok" | "warn" | "error"))?;
+            parts.push(PluginStatusPart { text: text.into(), tone: tone.into() });
+        }
+        let words: Vec<_> = parts.iter().map(|part| part.text.as_str()).collect();
+        if !plugin_text(&words.concat()) || !plugin_text(&words.join(" ")) {
+            return None;
+        }
+        for label in row["labels"].as_array().filter(|list| list.len() <= 16)? {
+            labels.push(PluginAccountLabel { provider: plugin_field(&label["provider"])?, account: plugin_field(&label["account"])?, label: plugin_field(&label["label"])? });
+        }
+        plugins.push(PluginStatus { plugin, parts, labels });
+    }
+    Some(Event::PluginStatus { plugins })
+}
+
+fn plugin_field(field: &Value) -> Option<String> {
+    field.as_str().filter(|text| text.len() <= 128 && !text.trim().is_empty() && plugin_text(text)).map(String::from)
+}
+
+/// Keep the log's credential rules. The footer also rejects account UUIDs
+/// and short token prefixes (including a plugin's already shortened token).
+fn plugin_text(text: &str) -> bool {
+    !text.chars().any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        && !text.as_bytes().windows(36).any(|bytes| bytes.iter().enumerate().all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { *b == b'-' } else { b.is_ascii_hexdigit() }))
+        && !text.as_bytes().windows(32).any(|bytes| bytes.iter().all(u8::is_ascii_hexdigit))
+        && !crate::log::credential_hint(text)
+        && crate::log::redact(text) == text
+}
+
+/// A server writes files itself. Stdio ACP gets this mark from fs/write_text_file instead.
+/// Prefer the splice taken at write time, including on replay after a user edited the file.
+pub(super) fn attached_write(update: &Value) -> Option<Event> {
+    if update["sessionUpdate"] != "tool_call_update" || update["status"] != "completed" || update["toolCallId"].as_str()?.is_empty() {
+        return None;
+    }
+    if let Some(mark) = update["_meta"]["agent"].get("wrote") {
+        let path = write_path(mark)?;
+        let count = |key: &str| usize::try_from(mark[key].as_u64()?).ok();
+        let (first, removed, added) = (count("first")?, count("removed")?, count("added")?);
+        let hashes = mark["hashes"].as_array()?;
+        // The CLI omits checksums for longer splices. Partial or surplus checksums would
+        // shift the attribution gutter or mistake a subsequent user edit for an agent line.
+        if hashes.len() != if added <= 65_536 { added } else { 0 } {
+            return None;
+        }
+        let hashes = hashes.iter().map(|hash| u32::try_from(hash.as_u64()?).ok()).collect::<Option<Vec<_>>>()?;
+        // Never inflate a small server record into an unbounded line vector. Retain the
+        // authored file in the review even when the marks exceed the patch budget.
+        if first.checked_add(removed.max(added))? > crate::review::PATCH_LIMIT {
+            return Some(Event::Wrote { path: path.into(), first: 0, removed: 0, added: 0, hashes: Vec::new() });
+        }
+        return Some(Event::Wrote { path: path.into(), first, removed, added, hashes });
+    }
+    // Older servers only sent an inline diff while the tool was live.
+    let diff = update["content"].as_array()?.iter().find(|item| item["type"] == "diff")?;
+    let path = write_path(diff)?;
+    let before = match diff.get("oldText")? {
+        Value::Null => "",
+        text => text.as_str()?,
+    };
+    let after = diff["newText"].as_str()?;
+    if before == after {
+        return None;
+    }
+    if before.len().saturating_add(after.len()) > crate::review::PATCH_LIMIT {
+        return Some(Event::Wrote { path: path.into(), first: 0, removed: 0, added: 0, hashes: Vec::new() });
+    }
+    Some(crate::review::wrote(Path::new(path), before, after))
+}
+
+fn write_path(mark: &Value) -> Option<&str> {
+    // The host can run Windows even when this window runs on macOS.
+    let path = mark["path"].as_str()?;
+    let absolute = path.starts_with('/') || path.starts_with(r"\\") || matches!(path.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic());
+    (absolute && !path.contains(char::is_control) && !path.split(['/', '\\']).any(|part| part == "..")).then_some(path)
+}
+
 /// The write as an `Event::Wrote`, the agent mark of the review's attribution gutter.
 fn write_text_file(root: &Path, params: &Value) -> Result<Event, (i64, String)> {
     let path = inside(root, params)?;
@@ -366,6 +469,23 @@ mod tests {
 
     /// What `agent acp` wrote during one recorded turn: a tool call that asked for permission, a plan, the reply.
     const TRANSCRIPT: &str = include_str!("../../../tests/acp-transcript.jsonl");
+
+    #[test]
+    fn slash_queue_policy_is_taken_from_the_matching_agent_snapshot() {
+        let mut update = json!({
+            "sessionUpdate": "available_commands_update",
+            "availableCommands": [{"name": "help"}, {"name": "rename-title-ai"}, {"name":"skill:build"}]
+        });
+        let properties = |value: &Value| {
+            let Event::Commands { commands } = event(value).unwrap() else { panic!("no command list") };
+            commands.iter().map(|command| serde_json::to_value(command).unwrap()["wait_for_turn"].clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(properties(&update), [Value::Null, Value::Null, Value::Null]);
+        update["_meta"] = json!({"agent":{"waitCommands":["rename-title-ai", "skill:build"]}});
+        assert_eq!(properties(&update), [json!(false), json!(true), json!(true)]);
+        update["_meta"]["agent"]["waitCommands"] = json!([]);
+        assert_eq!(properties(&update), [json!(false), json!(false), json!(false)]);
+    }
 
     fn events(transcript: &str) -> Vec<Event> {
         let (rpc, _) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();

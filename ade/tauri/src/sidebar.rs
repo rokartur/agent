@@ -1,10 +1,13 @@
 //! The sidebar's commands: the list as `ade_core::sidebar` builds it, and the changes its rows make to the index.
 
+/// T3 Code's sidebar views: device preferences and each session's sidebar state (`sidebar_views_*`).
+pub mod views;
+
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use ade_core::activity::{self, Attention, Entry};
+use ade_core::activity::{Entry, Feed};
 use ade_core::sidebar::{self, Card, Filed, Group, View};
 use ade_core::store::{Section, Store};
 use serde::Serialize;
@@ -36,24 +39,29 @@ pub fn sidebar(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>
 
 /// The activity feed, and through its unread entries the bell.
 #[tauri::command]
-pub fn activity(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>) -> Vec<Entry> {
-    let store = store.lock().unwrap();
-    let live = sessions.statuses(store.running());
-    let mut waiting = Vec::new();
-    for meta in store.sessions().into_iter().filter(|meta| !meta.archived) {
-        if live.get(&meta.id) == Some(&sidebar::Status::NeedsYou) {
-            waiting.push((meta.id, Attention::NeedsYou));
-        } else if meta.unread {
-            waiting.push((meta.id, Attention::Finished));
-        }
-    }
-    activity::feed(&store, &waiting)
+pub async fn activity(store: State<'_, Mutex<Store>>, sessions: State<'_, crate::ipc::Sessions>) -> Result<Vec<Entry>, String> {
+    let feed = {
+        let store = store.lock().unwrap();
+        let statuses = sessions.statuses(store.running());
+        Feed::capture(&store, &statuses, |id| sessions.activity_summary(id))
+    };
+    tauri::async_runtime::spawn_blocking(move || feed.read()).await.map_err(|error| error.to_string())
 }
 
 /// Files sessions into `section`, or each keeps its own on none, and in or out of the archive; returns how they were.
 #[tauri::command]
 pub fn file_sessions(store: State<Mutex<Store>>, ids: Vec<String>, section: Option<Section>, archived: bool) -> Result<Vec<Filed>, String> {
-    sidebar::file(&mut store.lock().unwrap(), &ids, section, archived)
+    let (root, before) = {
+        let mut store = store.lock().unwrap();
+        let before = sidebar::file(&mut store, &ids, section, archived)?;
+        (store.root.clone(), before)
+    };
+    if archived || section == Some(Section::Settled) {
+        for filed in &before {
+            crate::forge::stop_watches(&root, &filed.id);
+        }
+    }
+    Ok(before)
 }
 
 #[tauri::command]
@@ -74,7 +82,15 @@ pub fn set_unread(store: State<Mutex<Store>>, ids: Vec<String>, unread: bool) ->
 
 #[tauri::command]
 pub fn drop_session(store: State<Mutex<Store>>, dragged: String, target: String, section: Option<Section>, by_project: bool) -> Result<(), String> {
-    sidebar::drop_on(&mut store.lock().unwrap(), &dragged, &target, section, by_project)
+    let stopped = {
+        let mut store = store.lock().unwrap();
+        sidebar::drop_on(&mut store, &dragged, &target, section, by_project)?;
+        store.session(&dragged).filter(|session| session.section == Section::Settled).map(|_| store.root.clone())
+    };
+    if let Some(root) = stopped {
+        crate::forge::stop_watches(&root, &dragged);
+    }
+    Ok(())
 }
 
 /// Hides or shows a project under "Hidden projects", or pins it above the others.

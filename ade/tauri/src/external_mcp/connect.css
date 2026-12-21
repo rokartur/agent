@@ -1,0 +1,165 @@
+:root {
+  color-scheme: light dark;
+  --page: #f6f6f4;
+  --card: #ffffff;
+  --text: #1c1c1a;
+  --soft: #5f5f5a;
+  --line: #d9d9d4;
+  --accent: #2f5fd0;
+  --accent-text: #ffffff;
+  --warn: #8a4b00;
+  --warn-fill: #fff4dd;
+  --bad: #a32020;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #161615;
+    --card: #1f1f1d;
+    --text: #ededea;
+    --soft: #a3a39d;
+    --line: #3a3a36;
+    --accent: #7ea2ff;
+    --accent-text: #10172b;
+    --warn: #ffcf85;
+    --warn-fill: #3a2c12;
+    --bad: #ff9a9a;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--page);
+  color: var(--text);
+}
+
+body {
+  margin: 0;
+  padding: 24px 16px;
+}
+
+main {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 24px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-size: 1.25rem;
+  line-height: 1.3;
+}
+
+p {
+  margin: 0 0 12px;
+}
+
+dl {
+  margin: 0 0 16px;
+}
+
+dt {
+  margin-top: 12px;
+  color: var(--soft);
+  font-size: 0.8125rem;
+}
+
+dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+dd strong {
+  display: block;
+  font-weight: 600;
+}
+
+small,
+.hint {
+  display: block;
+  color: var(--soft);
+  font-size: 0.8125rem;
+}
+
+ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.warn {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--warn-fill);
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.error {
+  color: var(--bad);
+}
+
+label {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+input {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--page);
+  color: var(--text);
+  font: 1.125rem/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+input:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+button {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.quiet {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--text);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+[hidden] {
+  display: none !important;
+}

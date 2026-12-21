@@ -4,6 +4,8 @@
 use std::path::Path;
 use std::sync::Mutex;
 
+use ade_core::event::SECRET;
+use ade_core::log::redact;
 use ade_core::settings_page::{Key, Layer, choices, marker, mcp_server, parse, schema, set, text};
 use ade_core::store::{Layers, Settings, Store};
 use serde::Serialize;
@@ -123,10 +125,40 @@ pub fn set_setting(store: State<Mutex<Store>>, project: Option<String>, path: Ve
 /// Sets a text field's key from what was typed: a comma list or `KEY=value` pairs when its default is one, else text.
 #[tauri::command]
 pub fn set_setting_text(store: State<Mutex<Store>>, project: Option<String>, path: Vec<String>, typed: String) -> Result<(), String> {
+    let mut store = store.lock().unwrap();
+    if path == ["env"] {
+        let layers = store.layers(project.as_deref().unwrap_or_default());
+        let own = if project.is_some() { layers.project } else { layers.user };
+        let value = environment(&typed, &own["env"])?;
+        return store.set_key(project.as_deref(), &["env"], value);
+    }
     let defaults = serde_json::to_value(Settings::default()).expect("Settings serialize");
     let key = schema(&defaults).into_iter().flat_map(|(_, keys)| keys).find(|key| key.path == path).ok_or_else(|| format!("No setting {}", path.join(".")))?;
     let path: Vec<&str> = path.iter().map(String::as_str).collect();
-    store.lock().unwrap().set_key(project.as_deref(), &path, parse(&typed, &key.default))
+    if typed.contains(SECRET) {
+        return Err("Replace the masked value before saving this field, or edit it in settings.json.".into());
+    }
+    store.set_key(project.as_deref(), &path, parse(&typed, &key.default))
+}
+
+/// A mask refers only to the same entry in the same scope. A malformed item cannot
+/// silently disappear from the list or copy a device secret to another variable.
+fn environment(typed: &str, own: &Value) -> Result<Option<Value>, String> {
+    if typed.trim().is_empty() {
+        return Ok(None);
+    }
+    let mut result = serde_json::Map::new();
+    for (index, item) in typed.split(',').enumerate() {
+        let invalid = || format!("Environment entry {} must be a unique KEY=value pair. No settings were changed.", index + 1);
+        let (key, value) = item.split_once('=').ok_or_else(invalid)?;
+        let (key, value) = (key.trim(), value.trim());
+        if key.is_empty() || key.chars().any(|c| c.is_whitespace() || c.is_control()) || value.contains('\0') || result.contains_key(key) {
+            return Err(invalid());
+        }
+        let value = if value == SECRET { own.get(key).and_then(Value::as_str).ok_or_else(invalid)? } else { value };
+        result.insert(key.to_string(), Value::String(value.to_string()));
+    }
+    Ok(Some(Value::Object(result)))
 }
 
 /// Adds an MCP server, or replaces the one of the same name: an http server for a URL, else a command line.
@@ -136,9 +168,32 @@ pub fn add_mcp_server(store: State<Mutex<Store>>, project: Option<String>, name:
     let mut store = store.lock().unwrap();
     let defaults = serde_json::to_value(Settings::default()).expect("Settings serialize");
     let mut servers = mcp_servers_of(&layers(&store, project.as_deref(), &defaults));
-    servers.retain(|known| known["name"] != server["name"]);
-    servers.push(server);
+    upsert_server(&mut servers, server)?;
     store.set_key(project.as_deref(), &["mcp_servers"], Some(Value::Array(servers)))
+}
+
+fn upsert_server(servers: &mut Vec<Value>, mut server: Value) -> Result<(), String> {
+    let Some(known) = servers.iter_mut().find(|known| known["name"] == server["name"]) else {
+        servers.push(server);
+        return Ok(());
+    };
+    if ["url", "command", "args"].iter().all(|key| known[key] == server[key]) {
+        return Ok(());
+    }
+    let has_credentials = ["env", "headers"].iter().any(|key| !known[key].is_null() && !known[key].as_array().is_some_and(Vec::is_empty));
+    let serialized = known.to_string();
+    if has_credentials || redact(&serialized) != serialized {
+        return Err("The existing server has private settings. Remove it before adding a different destination so its credentials stay with the original server.".into());
+    }
+    if let Some(fields) = known.as_object() {
+        for (key, value) in fields {
+            if !matches!(key.as_str(), "name" | "type" | "url" | "command" | "args" | "env" | "headers") {
+                server[key] = value.clone();
+            }
+        }
+    }
+    *known = server;
+    Ok(())
 }
 
 /// Removes the MCP server at `at` in the list the scope sees.
@@ -147,10 +202,11 @@ pub fn remove_mcp_server(store: State<Mutex<Store>>, project: Option<String>, at
     let mut store = store.lock().unwrap();
     let defaults = serde_json::to_value(Settings::default()).expect("Settings serialize");
     let mut servers = mcp_servers_of(&layers(&store, project.as_deref(), &defaults));
-    if at < servers.len() {
-        servers.remove(at);
+    if at >= servers.len() {
+        return Err("This MCP server is no longer listed. Refresh the settings and try again.".into());
     }
-    store.set_key(project.as_deref(), &["mcp_servers"], if servers.is_empty() { None } else { Some(Value::Array(servers)) })
+    servers.remove(at);
+    store.set_key(project.as_deref(), &["mcp_servers"], if servers.is_empty() && project.is_none() { None } else { Some(Value::Array(servers)) })
 }
 
 /// A scratch session on `command`'s agent, in a folder of its own, that the page then asks to read ADE's log.
@@ -165,7 +221,7 @@ pub fn start_triage(store: State<Mutex<Store>>, command: Vec<String>) -> Result<
         id: id.clone(),
         cwd: cwd.to_string_lossy().into_owned(),
         project: scratch.to_string_lossy().into_owned(),
-        title: "Triage ADE".to_string(),
+        title: "Triage Agent".to_string(),
         command,
         updated: ade_core::store::now_ms(),
         ..ade_core::store::SessionMeta::default()
@@ -174,7 +230,8 @@ pub fn start_triage(store: State<Mutex<Store>>, command: Vec<String>) -> Result<
     Ok(Triage { prompt: ade_core::log::triage_prompt(&ade_core::log::log_path(&store.root)), id })
 }
 
-const ENV_NOTE: &str = "KEY=value pairs, comma separated. A value keychain:<service> is read from the login Keychain and op://vault/item/field from 1Password when the agent starts; neither is written to the session log.";
+const ENV_NOTE: &str =
+    "Separate KEY=value pairs with commas. Keep [secret] to leave a value unchanged. Agent reads keychain:<service> from the login Keychain and op://vault/item/field from 1Password at startup.";
 
 fn mcp_servers_of(layers: &[Layer]) -> Vec<Value> {
     layers.iter().find_map(|(_, layer)| set(layer, "/mcp_servers")).and_then(Value::as_array).cloned().unwrap_or_default()
@@ -185,7 +242,7 @@ fn entry(server: &Value) -> McpEntry {
         let args = server["args"].as_array().into_iter().flatten().map(text);
         std::iter::once(text(&server["command"])).chain(args).collect::<Vec<_>>().join(" ")
     });
-    McpEntry { name: text(&server["name"]), target }
+    McpEntry { name: redact(&text(&server["name"])), target: redact(&target) }
 }
 
 /// The lookup's layers as the gpui ADE's page reads them; the first is the scope the page writes to.
@@ -205,7 +262,13 @@ fn layers(store: &Store, project: Option<&str>, defaults: &Value) -> Vec<Layer> 
 
 fn field(store: &Store, key: &Key, layers: &[Layer]) -> SettingField {
     let pointer = key.pointer();
-    let value = layers.iter().find_map(|(_, layer)| set(layer, &pointer)).cloned().unwrap_or_default();
+    let sensitive = pointer == "/env";
+    let display = |value: &Value| match value {
+        Value::Object(map) if sensitive => Value::Object(map.keys().map(|key| (key.clone(), Value::String(SECRET.into()))).collect()),
+        Value::String(string) => Value::String(redact(string)),
+        _ => value.clone(),
+    };
+    let value = layers.iter().find_map(|(_, layer)| set(layer, &pointer)).map(display).unwrap_or_default();
     let own = set(&layers[0].1, &pointer);
     let kind = match &key.default {
         Value::Bool(_) => FieldKind::Switch,
@@ -216,15 +279,23 @@ fn field(store: &Store, key: &Key, layers: &[Layer]) -> SettingField {
     };
     let path: Vec<&str> = key.path.iter().map(String::as_str).collect();
     let locked = store.locked(&path);
+    let source = if locked {
+        format!("Locked by {}", ade_core::policy::PATH)
+    } else if sensitive {
+        layers.iter().find(|(_, layer)| set(layer, &pointer).is_some()).map(|(name, _)| format!("From {name}")).unwrap_or_default()
+    } else {
+        redact(&marker(&pointer, layers))
+    };
     SettingField {
         path: key.path.clone(),
         label: ade_core::settings_page::label(key.path.last().expect("a key path")),
         kind,
         choices: key.choices.clone(),
         value,
-        own: own.map(text).unwrap_or_default(),
+        // The environment map is already masked, and commas delimit editable entries.
+        own: own.map(|value| if sensitive { text(&display(value)) } else { redact(&text(value)) }).unwrap_or_default(),
         set_here: own.is_some(),
-        marker: if locked { format!("Locked by {}", ade_core::policy::PATH) } else { marker(&pointer, layers) },
+        marker: source,
         locked,
     }
 }
@@ -232,4 +303,60 @@ fn field(store: &Store, key: &Key, layers: &[Layer]) -> SettingField {
 /// A project's folder name, as the gpui ADE titles it.
 fn name_of(path: &str) -> String {
     path.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or("/").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_mask_retains_only_the_same_environment_key_in_the_selected_scope() {
+        let own = json!({"TOKEN":"isolated-test-value","OTHER":"a,b=c"});
+        let edited = environment("TOKEN=[secret], OTHER=[secret], NEW=a=b, EMPTY=", &own).unwrap().unwrap();
+        assert!(edited["TOKEN"] == own["TOKEN"] && edited["OTHER"] == own["OTHER"]);
+        assert_eq!(edited["NEW"], "a=b");
+        assert_eq!(edited["EMPTY"], "");
+        assert!(environment("", &own).unwrap().is_none());
+        for invalid in ["OTHER=ok, bad", " =value", "X=1, X=2", "NEW=[secret]", "BAD KEY=value", "INVALID=value\0"] {
+            assert!(environment(invalid, &own).is_err());
+        }
+        assert!(environment("TOKEN=[secret]", &Value::Null).is_err());
+    }
+
+    #[test]
+    fn environment_values_are_absent_from_the_view_and_its_inheritance_markers() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let marker = "isolated-test-value";
+        store.set_key(None, &["env"], Some(json!({"TEST_TOKEN":marker,"UNLABELED":marker}))).unwrap();
+        let defaults = serde_json::to_value(Settings::default()).unwrap();
+        let key = Key { path: vec!["env".into()], default: json!({}), choices: Vec::new() };
+        let own = field(&store, &key, &layers(&store, None, &defaults));
+        assert!(!serde_json::to_string(&own).unwrap().contains(marker));
+        assert_eq!(own.own, "TEST_TOKEN=[secret], UNLABELED=[secret]");
+        let project = dir.path().to_str().unwrap();
+        let inherited = field(&store, &key, &layers(&store, Some(project), &defaults));
+        assert!(inherited.own.is_empty());
+        assert!(!serde_json::to_string(&inherited).unwrap().contains(marker));
+        assert_eq!(inherited.marker, "From settings.json");
+    }
+
+    #[test]
+    fn editing_an_mcp_server_preserves_extensions_and_never_redirects_credentials() {
+        let original = json!({"type":"http","name":"support","url":"https://example.invalid","headers":[{"name":"Authorization","value":"synthetic"}],"future":{"nested":[1,2]}});
+        let mut servers = vec![original.clone()];
+        upsert_server(&mut servers, mcp_server("support", "https://example.invalid").unwrap()).unwrap();
+        assert_eq!(servers.as_slice(), std::slice::from_ref(&original));
+        assert!(upsert_server(&mut servers, mcp_server("support", "https://another.invalid").unwrap()).is_err());
+        assert_eq!(servers, [original]);
+        servers[0]["headers"] = json!([]);
+        upsert_server(&mut servers, mcp_server("support", "npx support-tool").unwrap()).unwrap();
+        assert_eq!(servers[0]["future"], json!({"nested":[1,2]}));
+        assert!(servers[0].get("url").is_none());
+        assert_eq!(entry(&servers[0]).target, "npx support-tool");
+        let marker = "isolated-test-value";
+        let display = entry(&json!({"name":"test", "command":"run", "args":["--token",marker]}));
+        assert!(!display.target.contains(marker));
+    }
 }

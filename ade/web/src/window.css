@@ -1,0 +1,584 @@
+/* The window uses the same kit variables as popovers and detached tabs.
+   An imported theme can override each one on the document element. */
+:root[data-theme="light"] {
+  --background: oklch(0.992 0 0);
+  --foreground: oklch(0.21 0.006 285.885);
+  --surface: oklch(0.985 0 0);
+  --surface-raised: white;
+  --composer-outline: #00000014;
+  --composer-backdrop: blur(12px) saturate(1.14);
+  --composer-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+  --details-surface: var(--surface-raised);
+  --surface-muted: oklch(0.967 0.001 286.375);
+  --text-muted: oklch(0.552 0.016 285.938);
+  --text-secondary: oklch(0.442 0.017 285.786);
+  --border: oklch(0.92 0.004 286.32);
+  --border-strong: oklch(0.871 0.006 286.286);
+  --window-heading: rgb(38 38 38);
+  --window-primary: oklch(0.488 0.217 264);
+  --window-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 16%), 0 1px 2px color-mix(in oklab, var(--window-primary) 24%, transparent);
+  --window-secondary: color-mix(in oklab, var(--surface-muted) 50%, transparent);
+}
+
+:root[data-theme="dark"] {
+  --background: black;
+  --foreground: oklch(0.97 0 0);
+  --surface: black;
+  --surface-raised: color-mix(in srgb, oklch(0.145 0 0) 97%, white);
+  --composer-outline: rgb(255 255 255 / 5%);
+  --composer-backdrop: blur(16px) saturate(1.08);
+  --composer-shadow: inset 0 1px 0 rgb(255 255 255 / 3%);
+  --details-surface: color-mix(in srgb, var(--surface-raised) 88%, var(--background));
+  --surface-muted: oklch(0.269 0 0);
+  --text-muted: oklch(0.708 0 0);
+  --text-secondary: oklch(0.87 0 0);
+  --border: rgb(255 255 255 / 8%);
+  --border-strong: rgb(255 255 255 / 14%);
+  --window-heading: rgb(245 245 245);
+  --window-primary: oklch(0.571 0.21 264);
+  --window-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 1px 2px rgb(0 0 0 / 24%);
+  --window-secondary: rgb(255 255 255 / 5%);
+}
+
+.workspace {
+  --window-font: -apple-system, "system-ui", "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  --window-inset: 12px;
+  --title-height: 52px;
+  font-family: var(--window-font);
+  letter-spacing: normal;
+  background: var(--background);
+  color: var(--foreground);
+}
+.workspace[data-mac="true"] {
+  --window-inset: 90px;
+}
+.window-content [data-group]:has(> div > [data-inline="true"]) > [data-slot] {
+  background: var(--background);
+}
+.window-content [data-strip][data-inline="true"] {
+  display: none;
+}
+.window-content [data-tab-content="chat"] {
+  background: var(--background);
+}
+.sidebar-surface:not([hidden]) {
+  display: contents;
+}
+.sidebar-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  background: rgb(0 0 0 / 32%);
+  z-index: 30;
+}
+.session-list {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: min(100%, calc(var(--sidebar-width) + 1px));
+  min-height: 0;
+  /* T3 Code 6517, MIT, public/licenses/t3-code-MIT.txt. Keep the theme's colour underneath the grain. */
+  --surface-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+  background-color: var(--surface);
+  background-image: var(--surface-grain);
+  background-size: 256px 256px;
+  color: var(--foreground);
+  border-right: 1px solid var(--border);
+}
+.sidebar-overlay .session-list {
+  /* T3 Code 6517 leaves a 12 px strip of the backdrop beside the mobile drawer. */
+  width: calc(100% - 0.75rem);
+}
+.sidebar-header,
+.window-titlebar {
+  position: relative;
+  display: flex;
+  flex: 0 0 var(--title-height);
+  min-width: 0;
+  align-items: center;
+  user-select: none;
+}
+.sidebar-header {
+  isolation: isolate;
+  padding: 0 12px 0 var(--window-inset);
+  color: rgb(255 255 255 / 90%);
+}
+.sidebar-header .night-sky {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 80px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+.window-history,
+.title-tools,
+.sidebar-tools,
+.session-actions,
+.sidebar-extra {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+.window-history {
+  margin-inline-end: 0.21px;
+}
+.window-name {
+  font: 600 14px/20px var(--window-font);
+  margin-left: 12px;
+  flex: 1;
+  white-space: nowrap;
+  color: white;
+}
+.window-tool {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: inherit;
+  transition:
+    background-color 120ms,
+    color 120ms;
+}
+.window-tool:disabled {
+  opacity: 0.5;
+}
+.sidebar-header .window-tool:disabled {
+  opacity: 0.7;
+}
+.window-tool:enabled:hover,
+.window-tool[aria-pressed="true"] {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+.sidebar-header .window-tool:enabled:hover {
+  background: rgb(255 255 255 / 14%);
+  color: white;
+}
+.window-tool:enabled:active {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.sidebar-rail {
+  position: absolute;
+  z-index: 4;
+  inset: 0 -8px 0 auto;
+  width: 16px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sidebar-rail::before {
+  content: "";
+  position: absolute;
+  inset: 0 7px;
+  background: transparent;
+  transition: background-color 150ms;
+}
+.sidebar-rail:is(:hover, :focus-visible, :active)::before {
+  background: var(--system-accent);
+}
+.session-search {
+  position: relative;
+  display: flex;
+  flex: 0 0 48px;
+  align-items: center;
+  padding: 0 8px;
+  color: color-mix(in oklab, var(--text-muted) 80%, transparent);
+}
+.session-search label {
+  display: flex;
+  min-width: 0;
+  height: 32px;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  border-radius: 8px;
+  padding: 0 12px 0 8px;
+}
+.session-search label:hover,
+.session-search label:focus-within {
+  background: var(--surface-muted);
+}
+.session-search label:focus-within {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.session-search input {
+  flex: 1;
+  min-width: 0;
+  font: 500 14px/21px var(--window-font);
+  background: transparent;
+  color: var(--foreground);
+  outline: none;
+}
+.session-search input::placeholder {
+  color: var(--text-muted);
+}
+.sidebar-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-top: 24px;
+  color: color-mix(in oklab, var(--text-muted) 60%, transparent);
+  font: 400 12px/16px var(--window-font);
+}
+.sidebar-empty button,
+.home-actions button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  gap: 6px;
+  padding: 0 9px;
+  color: var(--foreground);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+  background: var(--surface-raised);
+  font: 500 14px/20px var(--window-font);
+  letter-spacing: normal;
+  height: 28px;
+}
+.sidebar-empty button {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 16px;
+}
+.sidebar-empty button {
+  color: var(--text-muted);
+  border-color: var(--border);
+  box-shadow: none;
+  background: transparent;
+}
+.sidebar-empty button .toolbar-glyph {
+  width: 12px;
+  height: 12px;
+  margin-inline-start: -4px;
+}
+.home-actions button .toolbar-glyph {
+  width: 16px;
+  height: 16px;
+  margin-inline-start: -4px;
+}
+.home-actions .home-secondary [aria-hidden] {
+  color: var(--text-muted);
+}
+.sidebar-tools {
+  height: 44px;
+  padding: 4px 8px 8px;
+  gap: 4px;
+  color: color-mix(in oklab, var(--text-muted) 80%, transparent);
+}
+.sidebar-tools .window-tool {
+  width: 32px;
+  height: 32px;
+}
+.session-actions,
+.sidebar-extra {
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.sidebar-extra {
+  align-self: flex-end;
+  padding-right: 10px;
+}
+.session-list:has(.sidebar-tools:hover, .sidebar-extra:hover, .sidebar-extra:focus-within, .sidebar-tools:focus-within)
+  :is(.session-actions, .sidebar-extra),
+.session-actions:has([aria-expanded="true"], [data-held="true"], [aria-label^="Notifications,"]),
+.sidebar-extra[data-active="true"] {
+  opacity: 1;
+}
+
+.window-titlebar {
+  padding: 0 13px 0 20px;
+  gap: 12px;
+  font: 500 14px/20px var(--window-font);
+}
+.workspace[data-sidebar="false"] .window-titlebar,
+.workspace[data-compact="true"] .window-titlebar {
+  padding-left: var(--window-inset);
+}
+.window-crumbs {
+  display: flex;
+  min-width: 0;
+  max-width: 58%;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-muted);
+}
+.window-crumbs button {
+  line-height: 14px;
+}
+.thread-details {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  z-index: 12;
+  width: min(17.5rem, calc(100% - 24px));
+  max-height: calc(100% - 20px);
+  overflow: auto;
+  padding: 8px 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--details-surface);
+  color: color-mix(in srgb, var(--foreground) 80%, transparent);
+  font: 500 0.8125rem/1.125rem var(--window-font);
+}
+.thread-details[data-inline="true"] {
+  top: 12px;
+}
+.thread-location {
+  display: flex;
+  align-items: center;
+  height: 2rem;
+}
+.thread-action,
+.thread-location-folder {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 2rem;
+  border-radius: 8px;
+  padding-inline: 10px;
+}
+.thread-location-folder {
+  justify-content: center;
+  width: 2.375rem;
+}
+.thread-action:hover,
+.thread-location-folder:hover {
+  background: var(--surface-muted);
+}
+.thread-details .toolbar-glyph {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.window-crumbs button:hover {
+  color: var(--foreground);
+}
+.window-crumbs > span:last-child {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.thread-heading {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  height: 100%;
+  gap: inherit;
+}
+.window-titlebar h2 {
+  font: inherit;
+  line-height: 1.5625;
+}
+.thread-title-button {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 4px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  text-align: start;
+}
+.thread-title-button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+[data-thread-title-chevron] {
+  flex: none;
+  color: var(--text-muted);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.thread-title-button:is(:hover, :focus-visible) [data-thread-title-chevron] {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-thread-title-chevron] {
+    transition: none;
+  }
+}
+.title-tools {
+  gap: 4px;
+  color: color-mix(in srgb, var(--foreground) 70%, transparent);
+}
+.title-tools .window-tool:first-child {
+  opacity: 0;
+}
+.title-tools:is(:hover, :focus-within) .window-tool:first-child {
+  opacity: 1;
+}
+.home-empty {
+  padding-block: 0;
+}
+.home-title {
+  width: fit-content;
+  margin-inline: auto;
+  color: var(--window-heading);
+  font: 600 30px/36px var(--window-font);
+  letter-spacing: normal;
+  margin-block: 0;
+}
+.home-description {
+  color: var(--text-muted);
+  font: 400 14px/20px var(--window-font);
+  letter-spacing: normal;
+  width: fit-content;
+  margin-top: 4px;
+}
+.home-actions {
+  gap: 8px;
+  margin-top: 24px;
+}
+.home-actions .home-primary {
+  background: var(--window-primary);
+  color: white;
+  border-color: var(--window-primary);
+  box-shadow: var(--window-shadow);
+}
+.home-actions .home-primary:hover {
+  background: color-mix(in srgb, var(--window-primary) 93%, black);
+}
+.home-actions .home-secondary:hover,
+.sidebar-empty button:hover {
+  background: var(--surface-muted);
+}
+@media (hover: none) {
+  .session-actions,
+  .sidebar-extra,
+  .title-tools .window-tool:first-child {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace *,
+  .workspace *::before,
+  .workspace *::after {
+    transition-duration: 0s;
+    animation-duration: 0s;
+  }
+}
+@media (max-width: 560px) {
+  .window-titlebar {
+    gap: 6px;
+    padding-right: 6px;
+  }
+  .window-crumbs {
+    max-width: 28%;
+    gap: 4px;
+  }
+  .title-tools {
+    gap: 0;
+  }
+  .title-tools .window-tool:first-child {
+    display: none;
+  }
+}
+
+/* The right dock has its own part of the title bar. The shared variable
+   updates both edges in the same frame throughout a pointer drag. */
+.window-content {
+  --panel-width: clamp(
+    360px,
+    var(--drag-panel-width, var(--preferred-panel-width)),
+    max(360px, min(70vw, calc(100% - 360px)))
+  );
+}
+.window-content[data-panel-mode="inline"] .window-titlebar {
+  width: calc(100% - var(--panel-width));
+}
+[data-dock="right"] {
+  margin-top: calc(-1 * var(--title-height));
+  width: var(--panel-width);
+  position: relative;
+  background: var(--background);
+  border-left: 1px solid var(--border);
+}
+[data-panel-header] {
+  flex: 0 0 var(--title-height);
+  min-width: 0;
+  gap: 2px;
+  padding-inline: 8px 13px;
+  -webkit-app-region: drag;
+}
+[data-panel-header] :is(button, [role="tab"], [role="tablist"]) {
+  -webkit-app-region: no-drag;
+}
+[data-panel-header] [data-strip] {
+  flex: 0 1 auto;
+  padding: 0;
+  background: transparent;
+  border: none;
+  scrollbar-width: none;
+}
+[data-panel-header] [data-tab] {
+  height: 24px;
+  padding-inline: 8px;
+  font-size: 13px;
+  gap: 4px;
+  flex: none;
+}
+[data-panel-header] [aria-selected="true"] {
+  color: var(--foreground);
+  font-weight: 400;
+  background: color-mix(in srgb, var(--foreground) 3%, transparent);
+}
+.panel-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  color: color-mix(in srgb, var(--foreground) 70%, transparent);
+}
+.workspace-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -5px;
+  width: 9px;
+  cursor: col-resize;
+  z-index: 4;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+.workspace-divider:is(:focus-visible, :hover, :active)::before {
+  content: "";
+  position: absolute;
+  inset: 0 3px;
+  background: var(--accent);
+}
+.window-content[data-panel-mode="maximized"] [data-dock="right"] {
+  border-left: none;
+}
+.window-content[data-panel-mode="sheet"] [data-dock="right"] {
+  position: fixed;
+  inset: 0 0 0 auto;
+  z-index: 21;
+  margin: 0;
+  width: clamp(320px, 42vw, 448px);
+  box-shadow: -2px 0 12px rgb(0 0 0 / 4%);
+}
+@media (width <= 760px) {
+  .window-content[data-panel-mode="sheet"] [data-dock="right"] {
+    width: min(88vw, 384px);
+  }
+}
+.panel-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+}
+[data-sheet="true"] [data-panel-content] {
+  z-index: 22;
+  background: var(--background);
+}

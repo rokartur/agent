@@ -210,6 +210,7 @@ dependencies = [
  "base64 0.23.1",
  "block2 0.6.2",
  "cap-std",
+ "close_fds",
  "crc32fast",
  "libc",
  "libghostty-vt",
@@ -222,6 +223,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-user-notifications",
  "portable-pty",
+ "same-file",
  "serde",
  "serde_json",
  "specta",
@@ -237,18 +239,21 @@ dependencies = [
  "async-channel",
  "base64 0.23.1",
  "block2 0.6.2",
- "cap-std",
- "cef",
  "cpal",
- "mime_guess",
+ "dirs 6.0.0",
+ "glib-sys 0.22.11",
+ "libc",
  "objc2 0.6.5",
  "objc2-av-foundation",
  "objc2-avf-audio",
  "objc2-foundation 0.3.2",
  "objc2-speech",
  "open",
- "percent-encoding",
  "portable-pty",
+ "raw-window-handle",
+ "ring",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "specta",
@@ -260,7 +265,8 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-runtime-cef",
  "tempfile",
- "uuid",
+ "webpki-roots",
+ "x11rb 0.14.0",
 ]
 
 [[package]]
@@ -1590,6 +1596,16 @@ name = "clap_lex"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
+
+[[package]]
+name = "close_fds"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bc416f33de9d59e79e57560f450d21ff8393adcf1cdfc3e6d8fb93d5f88a2ed"
+dependencies = [
+ "cfg-if",
+ "libc",
+]
 
 [[package]]
 name = "cmake"

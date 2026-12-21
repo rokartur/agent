@@ -261,7 +261,19 @@ impl Agent {
         match self {
             Agent::Acp(acp) => acp.set_option(option, value).await,
             Agent::Codex(codex) => codex.set_option(option, value),
-            Agent::Attach(_) | Agent::Terminal(_) => Ok(Vec::new()),
+            Agent::Attach(attach) => {
+                let mut control = json!({"method":"set_option","option":option.id,"value":value});
+                if option.category == "mode"
+                    && let Some(revision) = &option.mode_revision
+                {
+                    control["expected"] = json!(option.current);
+                    control["modeRevision"] = json!(revision);
+                }
+                attach.control(control).await?;
+                // The server sends the new options to all clients, including this one.
+                Ok(Vec::new())
+            }
+            Agent::Terminal(_) => Err("Change this agent’s options in its terminal.".into()),
         }
     }
 

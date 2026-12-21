@@ -1,0 +1,531 @@
+// Home: the computer's sessions as its sidebar lists them, searchable and filtered by status, with the widgets placed
+// here, and a new session started in the last project (MOB-06). A row swipes left to archive, with Undo; its menu
+// offers the same, so a keyboard and a screen reader reach every action.
+import { Badge } from "@rokartur/ui/badge";
+import { Button } from "@rokartur/ui/button";
+import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { EmptyStateBody, EmptyStateDescription, EmptyStateRoot, EmptyStateTitle } from "@rokartur/ui/empty-state";
+import { Input } from "@rokartur/ui/input";
+import { SearchField } from "@rokartur/ui/search-field";
+import { Textarea } from "@rokartur/ui/textarea";
+import { useToastStack } from "@rokartur/ui/toast-stack";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Icon } from "./icon";
+import {
+  agentsOnPath,
+  fileSessions,
+  projects,
+  renameSession,
+  restoreSessions,
+  sendPrompt,
+  setUnread,
+  sidebar,
+  startSession,
+  type Listing,
+  type Row,
+  type Status,
+  type View,
+} from "./ipc";
+import { prefs, usePrefs } from "./mobile-prefs";
+import { go } from "./mobile-routes";
+import { useConnection, useKnown, useOutbox, useStaleAt } from "./mobile-runtime";
+import { ScreenTitle, StaleNote } from "./mobile-ui";
+import { HomeWidgets } from "./mobile-widget-view";
+
+/** As the desktop's sidebar names them (sidebar.tsx). */
+export const STATUS_LABELS: Record<Status, string> = {
+  needs_you: "Needs you",
+  failed: "Failed",
+  done: "Done",
+  working: "Working",
+  waiting: "Waiting",
+  starting: "Starting",
+  idle: "Idle",
+  asleep: "Asleep",
+};
+const STATUS_TONES: Partial<Record<Status, "success" | "info" | "warning" | "danger">> = {
+  needs_you: "warning",
+  failed: "danger",
+  done: "success",
+  working: "info",
+};
+const CHIPS = ["Needs you", "Working", "Waiting", "Done", "Failed", "Idle"];
+
+export type HomeView = { query: string; status: string | null; archived: boolean };
+
+let view: HomeView = { query: "", status: null, archived: false };
+const watchers = new Set<() => void>();
+
+export function setHomeView(change: Partial<HomeView>) {
+  view = { ...view, ...change };
+  for (const watcher of watchers) watcher();
+}
+
+export function useHomeView(): HomeView {
+  return useSyncExternalStore(
+    (watcher) => {
+      watchers.add(watcher);
+      return () => void watchers.delete(watcher);
+    },
+    () => view,
+    () => view,
+  );
+}
+
+export function homeView(state: HomeView): View {
+  return {
+    by_project: false,
+    show_archived: state.archived,
+    show_hidden: false,
+    status: state.status,
+    agent: null,
+    project: null,
+    query: state.query,
+    folded: [],
+    crew_shown: [],
+  };
+}
+
+/** The rows in the order the list shows them, which Cmd+1–9 follows. */
+export function rowsOf(listing: Listing | undefined): Row[] {
+  return (listing?.groups ?? []).flatMap((group) => group.rows);
+}
+
+export function HomeScreen({ compact = false, create }: { compact?: boolean; create: () => void }) {
+  const state = useHomeView();
+  const [typed, setTyped] = useState(state.query);
+  useEffect(() => {
+    const timer = setTimeout(() => setHomeView({ query: typed }), 200);
+    return () => clearTimeout(timer);
+  }, [typed]);
+  const args = homeView(state);
+  const listing = useQuery({ queryKey: ["sidebar", state], queryFn: () => sidebar(args) });
+  const stale = useStaleAt("sidebar", { view: args });
+  const known = useKnown();
+  const outbox = useOutbox(known?.host.id);
+  const groups = listing.data?.groups ?? [];
+  const empty = listing.isSuccess && groups.every((group) => !group.rows.length);
+  return (
+    <section className="m-screen m-home" aria-labelledby="m-home-title">
+      {!compact && (
+        <ScreenTitle
+          actions={
+            <Button size="sm" variant="primary" onClick={create}>
+              <Icon name="plus" />
+              New
+            </Button>
+          }
+        >
+          <span id="m-home-title">Sessions</span>
+        </ScreenTitle>
+      )}
+      {compact && (
+        <h2 id="m-home-title" className="sr-only">
+          Sessions
+        </h2>
+      )}
+      <div className="m-home-tools" data-home-search>
+        <SearchField
+          label="Search sessions"
+          hideLabel
+          placeholder="Search sessions"
+          value={typed}
+          onValueChange={setTyped}
+        />
+        <div className="m-chips" role="group" aria-label="Filter by status">
+          {CHIPS.map((chip) => (
+            <button
+              key={chip}
+              type="button"
+              className="m-chip"
+              aria-pressed={state.status === chip}
+              onClick={() => setHomeView({ status: state.status === chip ? null : chip })}
+            >
+              {chip}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="m-chip"
+            aria-pressed={state.archived}
+            onClick={() => setHomeView({ archived: !state.archived })}
+          >
+            Archived
+          </button>
+        </div>
+      </div>
+      <StaleNote at={stale} what="the session list" />
+      {outbox.length > 0 && (
+        <button type="button" className="m-outbox-line" onClick={() => go({ name: "session", id: outbox[0]!.session })}>
+          <Icon name="send" />
+          {outbox.length} message{outbox.length === 1 ? "" : "s"} waiting to send
+        </button>
+      )}
+      {!compact && !state.query && !state.status && !state.archived && <HomeWidgets />}
+      {listing.isError && (
+        <p role="alert" className="m-error">
+          {String(listing.error)}
+        </p>
+      )}
+      {listing.isPending && <p role="status">Loading sessions…</p>}
+      {(listing.data?.notices.length ?? 0) > 0 && (
+        <ul className="m-notices" aria-label="Needs a look">
+          {listing.data!.notices.map((notice) => (
+            <li key={notice.id + notice.text}>
+              <button type="button" onClick={() => go({ name: "session", id: notice.id })}>
+                <Icon name="circle-alert" />
+                <span>{notice.text}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {empty && (
+        <EmptyStateRoot>
+          <EmptyStateBody>
+            <EmptyStateTitle>{state.query || state.status ? "No sessions match" : "No sessions yet"}</EmptyStateTitle>
+            <EmptyStateDescription>
+              {state.query || state.status
+                ? "Clear the search or the filter."
+                : "Start one in a project of the computer."}
+            </EmptyStateDescription>
+          </EmptyStateBody>
+        </EmptyStateRoot>
+      )}
+      {groups.map(
+        (group) =>
+          group.rows.length > 0 && (
+            <section key={group.title} className="m-group" aria-label={group.title || "Sessions"}>
+              {group.title && <h2 className="m-group-title">{group.title}</h2>}
+              <ul className="m-rows">
+                {group.rows.map((row) => (
+                  <SessionRow key={row.id} row={row} />
+                ))}
+              </ul>
+            </section>
+          ),
+      )}
+      {!compact && (
+        <button type="button" className="m-fab" aria-label="New session" onClick={create}>
+          <Icon name="plus" />
+        </button>
+      )}
+    </section>
+  );
+}
+
+/** How far a row moves before letting go archives it. */
+const SWIPE = 96;
+
+function SessionRow({ row }: { row: Row }) {
+  const client = useQueryClient();
+  const { toast } = useToastStack();
+  const [dx, setDx] = useState(0);
+  const [menu, setMenu] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const drag = useRef<{ x: number; y: number; id: number; horizontal: boolean | null } | null>(null);
+  const refresh = () => client.invalidateQueries({ queryKey: ["sidebar"] });
+  const archive = async () => {
+    try {
+      const filed = await fileSessions([row.id], null, !row.archived);
+      await refresh();
+      toast({
+        type: "success",
+        title: row.archived ? "Restored" : "Archived",
+        description: row.title || "New session",
+        action: {
+          label: "Undo",
+          onClick: () =>
+            void restoreSessions(filed).then(refresh, (error: unknown) =>
+              toast({ type: "error", title: String(error) }),
+            ),
+        },
+      });
+    } catch (error) {
+      toast({ type: "error", title: "Could not archive", description: String(error) });
+    }
+  };
+  const unread = async () => {
+    try {
+      await setUnread([row.id], row.status !== "done");
+      await refresh();
+    } catch (error) {
+      toast({ type: "error", title: String(error) });
+    }
+  };
+  const label = STATUS_LABELS[row.status];
+  return (
+    <li className="m-row-wrap" data-nested={row.nested || undefined}>
+      <div className="m-row-under" aria-hidden data-shown={dx < -8 || undefined}>
+        <Icon name={row.archived ? "archive-restore" : "archive"} />
+        {row.archived ? "Restore" : "Archive"}
+      </div>
+      <div
+        className="m-row"
+        style={dx ? { transform: `translateX(${dx}px)` } : undefined}
+        data-dragging={dx ? true : undefined}
+        onPointerDown={(event) => {
+          if (event.pointerType === "mouse") return;
+          drag.current = { x: event.clientX, y: event.clientY, id: event.pointerId, horizontal: null };
+        }}
+        onPointerMove={(event) => {
+          const start = drag.current;
+          if (!start || start.id !== event.pointerId) return;
+          const moveX = event.clientX - start.x;
+          const moveY = event.clientY - start.y;
+          if (start.horizontal === null && Math.hypot(moveX, moveY) > 10) {
+            start.horizontal = Math.abs(moveX) > Math.abs(moveY);
+            if (start.horizontal) event.currentTarget.setPointerCapture(event.pointerId);
+          }
+          if (start.horizontal) setDx(Math.max(-160, Math.min(0, moveX)));
+        }}
+        onPointerUp={() => {
+          const swiped = dx <= -SWIPE;
+          drag.current = null;
+          setDx(0);
+          if (swiped) void archive();
+        }}
+        onPointerCancel={() => {
+          drag.current = null;
+          setDx(0);
+        }}
+      >
+        <button
+          type="button"
+          className="m-row-main"
+          onClick={() => {
+            if (dx) return;
+            go({ name: "session", id: row.id });
+          }}
+        >
+          <span className="m-row-title">{row.title || "New session"}</span>
+          <span className="m-row-meta">
+            {row.project_label} · {row.agent} · {row.ago}
+          </span>
+        </button>
+        <Badge tone={STATUS_TONES[row.status] ?? "neutral"} size="sm">
+          {label}
+        </Badge>
+        <button
+          type="button"
+          className="m-icon-button"
+          aria-label={`Actions for ${row.title || "New session"}`}
+          aria-haspopup="dialog"
+          onClick={() => setMenu(true)}
+        >
+          <Icon name="ellipsis" />
+        </button>
+      </div>
+      <Dialog open={menu} onOpenChange={setMenu}>
+        <DialogPopup className="m-sheet">
+          <DialogHeader title={row.title || "New session"} description={`${row.project_label} · ${label}`} />
+          <DialogBody>
+            <div className="m-sheet-actions">
+              <SheetAction icon="message-circle" onClick={() => go({ name: "session", id: row.id })} close={setMenu}>
+                Open
+              </SheetAction>
+              <SheetAction icon="square-terminal" onClick={() => go({ name: "terminal", id: row.id })} close={setMenu}>
+                Terminal
+              </SheetAction>
+              <SheetAction icon="pencil" onClick={() => setRenaming(true)} close={setMenu}>
+                Rename
+              </SheetAction>
+              <SheetAction icon="bell" onClick={() => void unread()} close={setMenu}>
+                {row.status === "done" ? "Mark as read" : "Mark as unread"}
+              </SheetAction>
+              <SheetAction
+                icon={row.archived ? "archive-restore" : "archive"}
+                onClick={() => void archive()}
+                close={setMenu}
+              >
+                {row.archived ? "Restore" : "Archive"}
+              </SheetAction>
+            </div>
+          </DialogBody>
+        </DialogPopup>
+      </Dialog>
+      {renaming && <RenameDialog id={row.id} title={row.title} close={() => setRenaming(false)} />}
+    </li>
+  );
+}
+
+function SheetAction({
+  icon,
+  onClick,
+  close,
+  children,
+}: {
+  icon: Parameters<typeof Icon>[0]["name"];
+  onClick: () => void;
+  close: (open: boolean) => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className="m-sheet-action"
+      onClick={() => {
+        close(false);
+        onClick();
+      }}
+    >
+      <Icon name={icon} />
+      <span>{children}</span>
+    </button>
+  );
+}
+
+export function RenameDialog({ id, title, close }: { id: string; title: string; close: () => void }) {
+  const client = useQueryClient();
+  const [text, setText] = useState(title);
+  const rename = useMutation({
+    mutationFn: () => renameSession(id, text.trim()),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["sidebar"] }),
+        client.invalidateQueries({ queryKey: ["sessions"] }),
+      ]);
+      close();
+    },
+  });
+  return (
+    <Dialog open onOpenChange={(open) => !open && close()}>
+      <DialogPopup className="m-sheet">
+        <DialogHeader title="Rename session" />
+        <DialogBody>
+          <form
+            className="m-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (text.trim()) rename.mutate();
+            }}
+          >
+            <Input label="Title" value={text} onChange={(event) => setText(event.currentTarget.value)} autoFocus />
+            {rename.isError && (
+              <p role="alert" className="m-error">
+                {String(rename.error)}
+              </p>
+            )}
+            <div className="m-form-actions">
+              <Button type="button" variant="ghost" onClick={close}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" loading={rename.isPending} disabled={!text.trim()}>
+                Rename
+              </Button>
+            </div>
+          </form>
+        </DialogBody>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+/** A new session in a project of the computer, the last one used preselected (T3's "Use last project"). */
+export function NewSession({ open, close }: { open: boolean; close: () => void }) {
+  const client = useQueryClient();
+  const known = useKnown();
+  const connection = useConnection();
+  const state = usePrefs();
+  const host = known?.host.id ?? "";
+  const list = useQuery({ queryKey: ["projects"], queryFn: projects, enabled: open });
+  const agents = useQuery({ queryKey: ["agents"], queryFn: agentsOnPath, enabled: open, staleTime: 30_000 });
+  const last = state.lastProject[host];
+  const lastProject = list.data?.find((project) => project.path === last);
+  const [picked, setPicked] = useState<string>("");
+  const [agent, setAgent] = useState("");
+  const [first, setFirst] = useState("");
+  const project = picked || lastProject?.path || list.data?.[0]?.path || "";
+  const online = connection.state === "online";
+  const start = useMutation({
+    mutationFn: async () => {
+      const command = agents.data?.find((choice) => choice.name === agent)?.command ?? [];
+      const id = await startSession(command, project);
+      prefs.update((current) => ({ lastProject: { ...current.lastProject, [host]: project } }));
+      return id;
+    },
+    onSuccess: async (id) => {
+      const text = first.trim();
+      setFirst("");
+      setPicked("");
+      close();
+      await client.invalidateQueries({ queryKey: ["sidebar"] });
+      await client.invalidateQueries({ queryKey: ["sessions"] });
+      go({ name: "session", id });
+      if (text) void sendPrompt(id, text).catch(() => {});
+    },
+  });
+  return (
+    <Dialog open={open} onOpenChange={(shown) => !shown && close()}>
+      <DialogPopup className="m-sheet">
+        <DialogHeader title="New session" description="It runs on the computer, in the project you pick." />
+        <DialogBody>
+          <form
+            className="m-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (project && online) start.mutate();
+            }}
+          >
+            {lastProject && project !== lastProject.path && (
+              <Button type="button" variant="secondary" onClick={() => setPicked(lastProject.path)}>
+                Use last project: {lastProject.name}
+              </Button>
+            )}
+            <label className="m-field">
+              <span>Project</span>
+              <select className="m-select" value={project} onChange={(event) => setPicked(event.currentTarget.value)}>
+                {(list.data ?? []).map((each) => (
+                  <option key={each.path} value={each.path}>
+                    {each.name}
+                    {each.path === last ? " (last used)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="m-field">
+              <span>Agent</span>
+              <select className="m-select" value={agent} onChange={(event) => setAgent(event.currentTarget.value)}>
+                <option value="">Default agent</option>
+                {(agents.data ?? []).map((choice) => (
+                  <option key={choice.name} value={choice.name}>
+                    {choice.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Textarea
+              label="First message (optional)"
+              value={first}
+              onChange={(event) => setFirst(event.currentTarget.value)}
+              rows={3}
+            />
+            {list.isError && (
+              <p role="alert" className="m-error">
+                {String(list.error)}
+              </p>
+            )}
+            {list.isSuccess && !list.data.length && (
+              <p className="m-hint">The computer has no projects yet. Add one in Agent on the computer.</p>
+            )}
+            {!online && <p className="m-hint">Starting a session needs the connection to the computer.</p>}
+            {start.isError && (
+              <p role="alert" className="m-error">
+                {String(start.error)}
+              </p>
+            )}
+            <div className="m-form-actions">
+              <Button type="button" variant="ghost" onClick={close}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" loading={start.isPending} disabled={!project || !online}>
+                Start
+              </Button>
+            </div>
+          </form>
+        </DialogBody>
+      </DialogPopup>
+    </Dialog>
+  );
+}

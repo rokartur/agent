@@ -1,0 +1,78 @@
+/* Usage: one color per provider, taken from the design system's tones so it follows light and dark with the theme. */
+.usage-page {
+  /* Unselected segments are small text on a tinted surface. */
+  --text-muted: var(--text-secondary);
+  --usage-c1: var(--color-tone-sky);
+  --usage-c2: var(--color-tone-amber);
+  --usage-c3: var(--color-tone-green);
+  --usage-c4: var(--color-tone-orchid);
+  --usage-c5: var(--color-tone-rose);
+  --usage-c6: var(--color-tone-teal);
+  --usage-c7: var(--color-tone-violet);
+  --usage-c8: color-mix(in oklab, var(--foreground) 55%, var(--background));
+  scrollbar-gutter: stable;
+}
+
+/* Two guide lines at half and full height, behind the columns. */
+.usage-plot .usage-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(to bottom, color-mix(in oklab, var(--border) 70%, transparent) 1px, transparent 1px) 0 0 / 100% 100%
+      no-repeat,
+    linear-gradient(
+      to bottom,
+      transparent calc(50% - 1px),
+      color-mix(in oklab, var(--border) 70%, transparent) calc(50% - 1px),
+      color-mix(in oklab, var(--border) 70%, transparent) 50%,
+      transparent 50%
+    );
+}
+
+.usage-plot .usage-col {
+  z-index: 1;
+  cursor: default;
+  border-radius: 3px 3px 0 0;
+  padding-inline: 0;
+}
+.usage-plot .usage-col::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 3px 3px 0 0;
+  background: transparent;
+  transition: background-color 120ms;
+}
+.usage-plot .usage-col[data-active]::before,
+.usage-plot .usage-col:hover::before {
+  background: color-mix(in oklab, var(--foreground) 7%, transparent);
+}
+.usage-plot .usage-col:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+/* A stacked segment keeps its own edge, so two neighbours in one column read as two. */
+.usage-plot .usage-seg {
+  min-height: 1px;
+  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--background) 45%, transparent);
+}
+.usage-plot:has([data-active]) .usage-col:not([data-active]) .usage-seg {
+  opacity: 0.55;
+}
+
+.usage-meter > div {
+  transition: width 240ms var(--ease-standard, ease);
+}
+
+.usage-table [role="row"]:focus-within {
+  background: color-mix(in oklab, var(--foreground) 4%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .usage-plot .usage-col::before,
+  .usage-plot .usage-seg,
+  .usage-meter > div {
+    transition: none;
+  }
+}

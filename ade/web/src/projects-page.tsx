@@ -3,8 +3,10 @@
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { addProject, projectForm, projects, saveProjectField } from "./ipc";
+
+const WorktreeInventory = lazy(async () => ({ default: (await import("./worktrees.tsx")).WorktreeInventory }));
 
 export function ProjectsPage({ selected: first, close }: { selected: string | undefined; close: () => void }) {
   const [selected, setSelected] = useState(first);
@@ -75,7 +77,7 @@ export function ProjectsPage({ selected: first, close }: { selected: string | un
             key={selected}
             aria-label={selected}
             onSubmit={(event) => event.preventDefault()}
-            className="flex max-w-xl min-w-0 flex-1 flex-col gap-3"
+            className="flex max-w-xl min-w-0 flex-1 flex-col gap-3 overflow-y-auto pe-2"
           >
             <p className="text-sm font-medium">{selected}</p>
             <ProjectInput
@@ -93,6 +95,14 @@ export function ProjectsPage({ selected: first, close }: { selected: string | un
                 save={(text) => save(at, text)}
               />
             ))}
+            {selected && (
+              <details className="pb-6 text-sm">
+                <summary className="cursor-pointer font-medium">Worktrees and script approvals</summary>
+                <Suspense fallback={<p role="status">Reading worktrees…</p>}>
+                  <WorktreeInventory key={selected} project={selected} />
+                </Suspense>
+              </details>
+            )}
           </form>
         ) : (
           <p className="text-sm text-secondary">Pick a project to change its settings, or add a folder.</p>

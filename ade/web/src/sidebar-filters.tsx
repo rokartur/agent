@@ -1,0 +1,459 @@
+// What narrows the list and what acts on a selection: T3 Code 0.1.18's project scope menu with its environment
+// filter (`SidebarProjectScopeMenu.tsx`, `SidebarEnvironmentFilter.tsx`, MIT), ADE's status, agent and project chips,
+// the bar over picked rows and the undo notice in the footer (`SidebarThreadUndoNotice.tsx`).
+import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
+import { cn } from "cn";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { Icon, IconButton, ToolbarGlyph } from "./icon";
+import type { Row, View } from "./ipc";
+import { LOCAL_ENVIRONMENT, STATUS_CHIPS, UNDO_MS } from "./sidebar-model";
+import { ProjectMark } from "./sidebar-row";
+
+export type ScopeProject = {
+  path: string;
+  label: string;
+  icon: string | null;
+  scratch: boolean;
+  pinned: boolean;
+  /** The machines its sessions run on. */
+  environments: string[];
+};
+
+export type Environment = { id: string; label: string };
+
+const ALL = "\u0000all";
+const ADD = "\u0000add";
+
+export function environmentLabel(environments: Environment[], hidden: string[]) {
+  const selected = environments.filter((environment) => !hidden.includes(environment.id));
+  if (selected.length === environments.length) return "All environments";
+  if (selected.length === 0) return "No environments";
+  if (selected.length === 1) return selected[0]!.label;
+  return `${selected.length} environments`;
+}
+
+/** The trigger's name: "Project scope", or the scoped projects, then the environments while some are hidden. */
+export function scopeLabel(projects: ScopeProject[], scope: string[], environments: Environment[], hidden: string[]) {
+  const scoped = projects.filter((project) => scope.includes(project.path));
+  const label = scoped.length ? `Project scope: ${scoped.map((project) => project.label).join(", ")}` : "Project scope";
+  const filtered = environments.some((environment) => hidden.includes(environment.id));
+  return filtered ? `${label} · ${environmentLabel(environments, hidden)}` : label;
+}
+
+/**
+ * The header's project scope: All projects, one project, or several with Shift-click or Shift+Enter (BAR-04), each
+ * with its pin and settings; Add project; the environment filter under the list once more than one machine shows
+ * (BAR-05). It never re-renders the rows while it is open.
+ */
+export function ProjectScopeMenu({
+  projects,
+  scope,
+  environments,
+  hiddenEnvironments,
+  onScope,
+  onToggleScope,
+  onPin,
+  onSettings,
+  onAddProject,
+  onEnvironments,
+}: {
+  projects: ScopeProject[];
+  scope: string[];
+  environments: Environment[];
+  hiddenEnvironments: string[];
+  onScope: (scope: string[]) => void;
+  onToggleScope: (project: string) => void;
+  onPin: (project: string, pinned: boolean) => void;
+  onSettings?: (project: string) => void;
+  onAddProject: () => void;
+  onEnvironments: (hidden: string[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [highlight, setHighlight] = useState(0);
+  const list = useRef<HTMLDivElement>(null);
+  const scoped = projects.filter((project) => scope.includes(project.path));
+  const filtered = environments.some((environment) => hiddenEnvironments.includes(environment.id));
+  const showEnvironments = environments.length > 1 || filtered;
+  const needle = query.trim().normalize("NFC").toLowerCase();
+  const keys = useMemo(() => {
+    const matching = projects
+      .filter((project) => !needle || project.label.normalize("NFC").toLowerCase().includes(needle))
+      .map((project) => project.path);
+    return needle ? matching : [ADD, ALL, ...matching];
+  }, [projects, needle]);
+  const byPath = new Map(projects.map((project) => [project.path, project]));
+  const label = scopeLabel(projects, scope, environments, hiddenEnvironments);
+
+  const choose = (key: string, toggle: boolean) => {
+    if (key === ADD) {
+      setOpen(false);
+      onAddProject();
+      return;
+    }
+    if (key === ALL) {
+      onScope([]);
+      setOpen(false);
+      return;
+    }
+    if (toggle) {
+      onToggleScope(key);
+      return;
+    }
+    onScope([key]);
+    setOpen(false);
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const next = Math.max(0, Math.min(keys.length - 1, highlight + (event.key === "ArrowDown" ? 1 : -1)));
+      setHighlight(next);
+      list.current?.querySelector(`[data-index="${next}"]`)?.scrollIntoView({ block: "nearest" });
+    } else if (event.key === "Enter") {
+      const key = keys[highlight];
+      if (!key) return;
+      event.preventDefault();
+      choose(key, event.shiftKey && key !== ADD && key !== ALL);
+    } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      const key = keys[highlight];
+      if (key && byPath.has(key) && onSettings) {
+        event.preventDefault();
+        setOpen(false);
+        onSettings(key);
+      }
+    }
+  };
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) {
+          setQuery("");
+          setHighlight(scope.length ? Math.max(0, [ADD, ALL, ...projects.map((p) => p.path)].indexOf(scope[0]!)) : 1);
+        }
+      }}
+    >
+      <PopoverTrigger aria-label={label} title={label} className="window-tool sb-scope-trigger">
+        {scoped.length > 1 ? (
+          <span className="sb-scope-marks">
+            {scoped.slice(0, 2).map((project) => (
+              <ProjectMark key={project.path} label={project.label} icon={project.icon} scratch={project.scratch} />
+            ))}
+          </span>
+        ) : scoped[0] ? (
+          <ProjectMark label={scoped[0].label} icon={scoped[0].icon} scratch={scoped[0].scratch} />
+        ) : (
+          <ToolbarGlyph name="list-filter" className="size-4" />
+        )}
+        {filtered && <span aria-hidden className="sb-scope-dot" />}
+      </PopoverTrigger>
+      <PopoverContent>
+        <div className="sb-scope" aria-label="Projects" role="dialog">
+          <input
+            className="sb-scope-search"
+            aria-label="Search projects"
+            placeholder="Search projects..."
+            value={query}
+            // oxlint-disable-next-line jsx-a11y/no-autofocus -- the popup opens to search, as T3's combobox does.
+            autoFocus
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setHighlight(0);
+            }}
+            onKeyDown={onKeyDown}
+          />
+          {keys.length === 0 ? (
+            <p className="sb-scope-empty">No matching projects.</p>
+          ) : (
+            <div ref={list} role="listbox" aria-label="Projects" aria-multiselectable className="sb-scope-list">
+              {keys.map((key, index) => {
+                const project = byPath.get(key);
+                const selected = project ? scope.includes(key) : key === ALL && scope.length === 0;
+                const pick = (event: MouseEvent) => {
+                  event.preventDefault();
+                  choose(key, event.shiftKey && !!project);
+                };
+                return (
+                  <div
+                    key={key}
+                    role="option"
+                    // Named by the project alone: the pin and settings buttons inside have names of their own.
+                    aria-label={key === ADD ? "Add project" : key === ALL ? "All projects" : project!.label}
+                    data-index={index}
+                    aria-selected={key === ADD ? undefined : selected}
+                    data-highlighted={index === highlight ? "true" : undefined}
+                    className="sb-scope-item"
+                    onMouseMove={() => setHighlight(index)}
+                    onClick={pick}
+                    onContextMenu={(event) => {
+                      if (!project || !onSettings) return;
+                      event.preventDefault();
+                      setOpen(false);
+                      onSettings(key);
+                    }}
+                  >
+                    {key === ADD ? (
+                      <>
+                        <Icon name="folder-plus" className="size-4" />
+                        <span className="sb-scope-name">Add project</span>
+                      </>
+                    ) : key === ALL ? (
+                      <>
+                        <span className="sb-scope-icon" data-selected={selected ? "true" : undefined}>
+                          <Icon name="folder" className="size-4" />
+                        </span>
+                        <span className="sb-scope-name">All projects</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="sb-scope-icon" data-selected={selected ? "true" : undefined}>
+                          <ProjectMark label={project!.label} icon={project!.icon} scratch={project!.scratch} />
+                        </span>
+                        <span className="sb-scope-name">{project!.label}</span>
+                        <span className="sb-scope-actions">
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            aria-label={project!.pinned ? "Unpin project" : "Pin project"}
+                            title={project!.pinned ? "Unpin project" : "Pin project"}
+                            data-pinned={project!.pinned ? "true" : undefined}
+                            className="sb-control"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onPin(key, !project!.pinned);
+                            }}
+                          >
+                            <Icon name="pin" className="size-3.5" />
+                          </button>
+                          {onSettings && (
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              aria-label={`Project settings for ${project!.label}`}
+                              title={`Project settings for ${project!.label}`}
+                              className="sb-control"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setOpen(false);
+                                onSettings(key);
+                              }}
+                            >
+                              <Icon name="settings" className="size-3.5" />
+                            </button>
+                          )}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {showEnvironments && (
+            <EnvironmentFilter environments={environments} hidden={hiddenEnvironments} onChange={onEnvironments} />
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** "All environments" and one check per machine; this machine is marked (BAR-05). */
+export function EnvironmentFilter({
+  environments,
+  hidden,
+  onChange,
+}: {
+  environments: Environment[];
+  hidden: string[];
+  onChange: (hidden: string[]) => void;
+}) {
+  const selected = environments.filter((environment) => !hidden.includes(environment.id)).length;
+  const all = selected === environments.length;
+  const [expanded, setExpanded] = useState(!all);
+  return (
+    <div className="sb-environments">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        className="sb-environments-toggle"
+        onClick={() => setExpanded(!expanded)}
+      >
+        <Icon name="hard-drive" className="size-4" />
+        <span className="sb-scope-name">{environmentLabel(environments, hidden)}</span>
+        <Icon name={expanded ? "chevron-up" : "chevron-down"} className="size-3.5" />
+      </button>
+      {expanded && (
+        <div role="group" aria-label="Filter environments" className="sb-environments-list">
+          <label className="sb-environment-row">
+            <input
+              type="checkbox"
+              checked={all}
+              ref={(input) => {
+                if (input) input.indeterminate = !all && selected > 0;
+              }}
+              onChange={(event) =>
+                onChange(event.target.checked ? [] : [...new Set([...hidden, ...environments.map((each) => each.id)])])
+              }
+            />
+            <span>All environments</span>
+          </label>
+          {environments.map((environment) => (
+            <label key={environment.id} className="sb-environment-row">
+              <input
+                type="checkbox"
+                checked={!hidden.includes(environment.id)}
+                onChange={(event) =>
+                  onChange(
+                    event.target.checked
+                      ? hidden.filter((each) => each !== environment.id)
+                      : [...new Set([...hidden, environment.id])],
+                  )
+                }
+              />
+              <Icon name="hard-drive" className="size-3.5" />
+              <span className="sb-scope-name">{environment.label}</span>
+              {environment.id === LOCAL_ENVIRONMENT && <span className="sb-environment-tag">This machine</span>}
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** ADE's chips: status, agent and project, as core's sidebar filters them (BAR-06). */
+export function Chips({ view, rows, setView }: { view: View; rows: Row[]; setView: (view: View) => void }) {
+  const unique = (values: string[]) => [...new Set(values)].sort();
+  const chip = (field: "status" | "agent" | "project", name: string, choices: [string, string][]) => (
+    <select
+      aria-label={name}
+      value={view[field] ?? ""}
+      onChange={(event) => setView({ ...view, [field]: event.target.value || null })}
+      className={cn("sb-chip", view[field] && "sb-chip-on")}
+    >
+      <option value="">{name}</option>
+      {choices.map(([value, label]) => (
+        <option key={value} value={value}>
+          {label}
+        </option>
+      ))}
+    </select>
+  );
+  return (
+    <div className="sb-chips">
+      {chip(
+        "status",
+        "Status",
+        STATUS_CHIPS.map((label) => [label, label]),
+      )}
+      {chip(
+        "agent",
+        "Agent",
+        unique(rows.map((row) => row.agent)).map((agent) => [agent, agent]),
+      )}
+      {chip(
+        "project",
+        "Project",
+        unique(rows.map((row) => row.project)).map((project) => [
+          project,
+          rows.find((row) => row.project === project)!.project_label,
+        ]),
+      )}
+      {(view.status || view.agent || view.project) && (
+        <button
+          type="button"
+          className="sb-text-button"
+          onClick={() => setView({ ...view, status: null, agent: null, project: null })}
+        >
+          Clear filters
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The picked rows' bar: archive or unarchive, pin, settle, read, clear (BAR-51). */
+export function SelectionBar({
+  count,
+  archived,
+  pinned,
+  settled,
+  onArchive,
+  onPin,
+  onSettle,
+  onMarkRead,
+  onClear,
+}: {
+  count: number;
+  archived: boolean;
+  pinned: boolean;
+  settled: boolean;
+  onArchive: () => void;
+  onPin: () => void;
+  onSettle: () => void;
+  onMarkRead: () => void;
+  onClear: () => void;
+}) {
+  return (
+    <div role="toolbar" aria-label="Selected sessions" className="sb-selection">
+      <span className="sb-grow">{count} selected</span>
+      {!archived && (
+        <>
+          <IconButton label={pinned ? "Unpin selected" : "Pin selected"} icon="pin" onClick={onPin} />
+          <IconButton label={settled ? "Un-settle selected" : "Settle selected"} icon="check" onClick={onSettle} />
+        </>
+      )}
+      <button type="button" data-testid="archive-selected" className="sb-text-button" onClick={onArchive}>
+        {archived ? "Unarchive" : "Archive"}
+      </button>
+      <IconButton label="Mark read" icon="eye" onClick={onMarkRead} />
+      <IconButton label="Clear selection" icon="close" onClick={onClear} />
+    </div>
+  );
+}
+
+export type UndoEntry = { key: number; summary: string; message: string; undo: () => Promise<void> };
+
+/**
+ * T3's undo notice in the footer: "Settled," or "Archived 3," beside Undo, for 5 s; screen readers hear the whole
+ * sentence. A new action replaces the last one.
+ */
+export function UndoNotice({ entry, onDone }: { entry: UndoEntry | null; onDone: (key: number) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!entry) return;
+    setError(null);
+    const timer = setTimeout(() => onDone(entry.key), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [entry, onDone]);
+  if (!entry) return <span className="sb-grow" />;
+  return (
+    <div role="status" aria-label={entry.message} className="sb-undo">
+      <span className="sb-undo-text">{error ?? entry.summary}</span>
+      <button
+        type="button"
+        className="sb-undo-button"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await entry.undo();
+            onDone(entry.key);
+          } catch (reason) {
+            setError(`Undo failed: ${String(reason)}`);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <Icon name="undo-2" className="size-3.5" />
+        Undo
+      </button>
+    </div>
+  );
+}

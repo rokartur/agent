@@ -1,0 +1,356 @@
+//! Scheduled tasks, webhook tasks and workflow runs of the window. What a task is, when it is due and what a run
+//! became are the engine's (`automations/engine.rs`), kept in files under `<app data root>/automations` and nowhere
+//! else. A run is a turn of an ordinary session, started through `automations/session_host.rs`, so the session's own
+//! settings, permission mode and policy govern it.
+//!
+//! Nothing here reaches outside the app: there is no job in launchd, cron or any other scheduler, so tasks run only
+//! while Agent is open, and a time that passed while it was closed is caught up or skipped when it opens. The
+//! webhook listener is off until the user turns it on, and then listens on 127.0.0.1 only (ADR 0002).
+
+mod crypto;
+mod engine;
+mod listener;
+mod model;
+mod schedule;
+mod session_host;
+mod store;
+mod webhook;
+mod workflows;
+
+use std::path::Path;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::Duration;
+
+use ade_core::store::now_ms;
+use tauri::{AppHandle, Emitter as _, Manager as _};
+
+use engine::{Engine, Host, SessionEvent};
+use listener::Listener;
+use model::{Definition, DefinitionText, Delivery, ListenerView, Run, SettingsPatch, TaskDraft, View, WebhookAddress};
+
+/// Sent to every window when a task, a run or a setting changed; its payload is the engine's revision.
+pub const EVENT: &str = "automations";
+/// The longest the timer sleeps, so a clock that was set or a computer that slept is noticed.
+const HEARTBEAT: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+struct Listening {
+    listener: Option<Listener>,
+    error: Option<String>,
+}
+
+struct Inner {
+    engine: Engine,
+    host: OnceLock<Arc<dyn Host>>,
+    listening: Mutex<Listening>,
+    /// Set when something changed that the timer should look at before its next time.
+    poked: Mutex<bool>,
+    wake: Condvar,
+}
+
+/// The app's managed state for this module.
+pub struct Automations {
+    inner: Arc<Inner>,
+}
+
+impl Inner {
+    fn host(&self) -> Result<&dyn Host, String> {
+        self.host.get().map(|host| &**host).ok_or_else(|| "Automations have not started yet.".to_string())
+    }
+
+    fn poke(&self) {
+        *self.poked.lock().unwrap() = true;
+        self.wake.notify_all();
+    }
+
+    /// Starts or stops the listener to match the setting.
+    fn listen(self: &Arc<Inner>) {
+        let settings = self.engine.settings();
+        let mut listening = self.listening.lock().unwrap();
+        if !settings.webhooks {
+            *listening = Listening::default();
+            return;
+        }
+        if listening.listener.is_some() {
+            return;
+        }
+        // The listener holds no strong reference, so it never keeps the state alive after the app let go of it.
+        let inner = Arc::downgrade(self);
+        let handler: listener::Handler = Arc::new(move |token, request| match inner.upgrade() {
+            Some(inner) => {
+                let response = inner.engine.deliver(token, &request, now_ms());
+                inner.poke();
+                response
+            }
+            None => engine::Response { status: 503, body: String::new(), retry_after: None },
+        });
+        match Listener::start(settings.port, handler) {
+            Ok(listener) => {
+                let saved = if settings.port == listener.port() { Ok(()) } else { self.engine.set_port(listener.port()) };
+                *listening = Listening { listener: Some(listener), error: saved.err() };
+            }
+            Err(error) => *listening = Listening { listener: None, error: Some(error) },
+        }
+    }
+
+    fn listener_view(&self) -> ListenerView {
+        let listening = self.listening.lock().unwrap();
+        ListenerView { running: listening.listener.is_some(), origin: listening.listener.as_ref().map(Listener::origin), error: listening.error.clone() }
+    }
+}
+
+impl Automations {
+    /// Reads the files under `root`. Nothing runs and nothing listens until `start`.
+    pub fn open(root: &Path) -> Automations {
+        Automations { inner: Arc::new(Inner { engine: Engine::open(root), host: OnceLock::new(), listening: Mutex::default(), poked: Mutex::new(false), wake: Condvar::new() }) }
+    }
+
+    /// Whether the run was handed to a session and has not ended.
+    pub(crate) fn run_open(&self, run: &str) -> bool {
+        self.inner.engine.run_open(run)
+    }
+
+    /// What a session did for a run, from the session layer.
+    pub(crate) fn report(&self, app: &AppHandle, event: SessionEvent) {
+        let Ok(host) = self.inner.host() else { return };
+        if let Err(error) = self.inner.engine.session_event(host, event, now_ms()) {
+            eprintln!("ade: automations: {}", ade_core::log::redact(&error));
+        }
+        self.changed(app);
+    }
+
+    /// After a change: the timer looks again and the windows read again.
+    fn changed(&self, app: &AppHandle) {
+        self.inner.poke();
+        let _ = app.emit(EVENT, self.inner.engine.revision());
+    }
+}
+
+/// Starts the timer, and the listener when the user has turned webhooks on. Called once, from the app's setup.
+pub fn start(app: &AppHandle) -> Result<(), String> {
+    let inner = app.state::<Automations>().inner.clone();
+    let host: Arc<dyn Host> = Arc::new(session_host::SessionHost::new(app.clone()));
+    if inner.host.set(host).is_err() {
+        return Err("Automations were started twice.".into());
+    }
+    inner.listen();
+    let app = app.clone();
+    std::thread::Builder::new()
+        .name("ade-automations".into())
+        .spawn(move || {
+            let mut shown = 0;
+            loop {
+                let now = now_ms();
+                if let Ok(host) = inner.host()
+                    && let Err(error) = inner.engine.tick(host, now)
+                {
+                    eprintln!("ade: automations: {}", ade_core::log::redact(&error));
+                }
+                let revision = inner.engine.revision();
+                if revision != shown {
+                    shown = revision;
+                    let _ = app.emit(EVENT, revision);
+                }
+                let sleep = inner.engine.next_wake(now).map_or(HEARTBEAT, |at| Duration::from_millis(at.saturating_sub(now_ms())).min(HEARTBEAT));
+                let poked = inner.poked.lock().unwrap();
+                let (mut poked, _) = inner.wake.wait_timeout_while(poked, sleep, |poked| !*poked).unwrap();
+                *poked = false;
+            }
+        })
+        .map(drop)
+        .map_err(|error| format!("The automations timer did not start: {error}"))
+}
+
+/// Runs `work` off the window's thread: it reads and writes files, and may wait for a session.
+async fn work<T: Send + 'static>(app: AppHandle, work: impl FnOnce(&Automations, &AppHandle) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let automations = app.state::<Automations>();
+        work(&automations, &app)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// As `work`, for what changes a task, a run or a setting.
+async fn change<T: Send + 'static>(app: AppHandle, change: impl FnOnce(&Inner) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    work(app, move |automations, app| {
+        let result = change(&automations.inner);
+        automations.changed(app);
+        result
+    })
+    .await
+}
+
+fn view(inner: &Inner) -> Result<View, String> {
+    inner.engine.view(inner.listener_view(), now_ms())
+}
+
+#[tauri::command]
+pub async fn automations_view(app: AppHandle) -> Result<View, String> {
+    work(app, |automations, _| view(&automations.inner)).await
+}
+
+/// Makes a task, or changes the one `draft.id` names. A webhook task gets its address here.
+#[tauri::command]
+pub async fn automation_task_save(app: AppHandle, draft: TaskDraft) -> Result<View, String> {
+    change(app, move |inner| inner.engine.save_task(draft, now_ms()).and_then(|_| view(inner))).await
+}
+
+#[tauri::command]
+pub async fn automation_task_enable(app: AppHandle, task: String, enabled: bool) -> Result<View, String> {
+    change(app, move |inner| inner.engine.set_enabled(&task, enabled, now_ms()).and_then(|()| view(inner))).await
+}
+
+/// Removes the task, its webhook address and its deliveries, and stops its runs. Their sessions stay.
+#[tauri::command]
+pub async fn automation_task_delete(app: AppHandle, task: String) -> Result<View, String> {
+    change(app, move |inner| inner.engine.delete_task(inner.host()?, &task, now_ms()).and_then(|()| view(inner))).await
+}
+
+#[tauri::command]
+pub async fn automation_task_run(app: AppHandle, task: String) -> Result<Run, String> {
+    change(app, move |inner| inner.engine.run_now(&task, now_ms())).await
+}
+
+/// The runs, newest first: of one task, or of workflows only.
+#[tauri::command]
+pub async fn automation_runs(app: AppHandle, task: Option<String>, workflows: bool) -> Result<Vec<Run>, String> {
+    work(app, move |automations, _| Ok(automations.inner.engine.runs(task.as_deref(), workflows))).await
+}
+
+/// The task's address. Whoever has it can start the task, so the page asks only when the user wants to see it.
+#[tauri::command]
+pub async fn automation_webhook_address(app: AppHandle, task: String) -> Result<WebhookAddress, String> {
+    work(app, move |automations, _| automations.inner.engine.webhook_address(&task, automations.inner.listener_view().origin.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn automation_webhook_rotate(app: AppHandle, task: String) -> Result<WebhookAddress, String> {
+    change(app, move |inner| {
+        inner.engine.rotate(&task)?;
+        inner.engine.webhook_address(&task, inner.listener_view().origin.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn automation_deliveries(app: AppHandle, task: String) -> Result<Vec<Delivery>, String> {
+    work(app, move |automations, _| automations.inner.engine.deliveries(&task)).await
+}
+
+/// Changes the settings that are given. Turning webhooks on starts the loopback listener; off stops it.
+#[tauri::command]
+pub async fn automation_settings(app: AppHandle, patch: SettingsPatch) -> Result<View, String> {
+    work(app, move |automations, app| {
+        let inner = &automations.inner;
+        let saved = inner.engine.set_settings(patch);
+        inner.listen();
+        automations.changed(app);
+        saved.and_then(|_| view(inner))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn workflow_definitions(app: AppHandle) -> Result<Vec<Definition>, String> {
+    work(app, |automations, _| workflows::list(&automations.inner.engine.workflows_dir())).await
+}
+
+#[tauri::command]
+pub async fn workflow_definition(app: AppHandle, file: String) -> Result<DefinitionText, String> {
+    work(app, move |automations, _| workflows::read(&automations.inner.engine.workflows_dir(), &file)).await
+}
+
+/// Writes the script. `expected` is the hash of the text the page read, or None for a new file: a file that changed
+/// since, or one that already exists, is not overwritten.
+#[tauri::command]
+pub async fn workflow_definition_save(app: AppHandle, file: String, text: String, expected: Option<String>) -> Result<Definition, String> {
+    work(app, move |automations, _| workflows::save(&automations.inner.engine.workflows_dir(), &file, &text, expected.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn workflow_definition_delete(app: AppHandle, file: String) -> Result<(), String> {
+    work(app, move |automations, _| workflows::delete(&automations.inner.engine.workflows_dir(), &file)).await
+}
+
+/// Starts a saved workflow in a new session of `project`. A `key` that a run already has returns that run.
+#[tauri::command]
+pub async fn workflow_start(app: AppHandle, file: String, input: String, key: Option<String>, project: String, command: Vec<String>) -> Result<Run, String> {
+    change(app, move |inner| inner.engine.start_workflow(&file, &input, key, &project, command, now_ms())).await
+}
+
+/// Answers the question a run waits on with one of its choices; no choice withdraws the question.
+#[tauri::command]
+pub async fn workflow_run_answer(app: AppHandle, run: String, choice: Option<String>, reason: Option<String>) -> Result<(), String> {
+    change(app, move |inner| inner.engine.answer(inner.host()?, &run, choice.as_deref(), reason.as_deref(), now_ms())).await
+}
+
+#[tauri::command]
+pub async fn workflow_run_resume(app: AppHandle, run: String) -> Result<(), String> {
+    change(app, move |inner| inner.engine.resume(&run)).await
+}
+
+#[tauri::command]
+pub async fn workflow_run_cancel(app: AppHandle, run: String, reason: Option<String>) -> Result<(), String> {
+    change(app, move |inner| inner.engine.cancel(inner.host()?, &run, reason.as_deref(), now_ms())).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::model::*;
+    use super::*;
+
+    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/automations-bindings.ts");
+
+    /// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-tauri` rewrites them.
+    #[test]
+    fn automation_bindings_match_the_rust_types() {
+        let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(
+            specta::Types::default()
+                .register::<View>()
+                .register::<TaskDraft>()
+                .register::<Run>()
+                .register::<Delivery>()
+                .register::<SettingsPatch>()
+                .register::<WebhookAddress>()
+                .register::<DefinitionText>(),
+        );
+        let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-tauri` regenerates this file from the Rust types of `ade/tauri/src/automations/model.rs`.";
+        let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
+        if std::env::var_os("UPDATE_BINDINGS").is_some() {
+            std::fs::write(BINDINGS, &bindings).unwrap();
+        }
+        // The web's formatter rewrites the file: layout and separators are not compared.
+        let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | '|' | '*' | '/')).collect::<String>();
+        assert!(
+            plain(&std::fs::read_to_string(BINDINGS).unwrap_or_default()) == plain(&bindings),
+            "ade/web/src/automations-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-tauri, then oxfmt on it"
+        );
+    }
+
+    #[test]
+    fn nothing_listens_and_nothing_runs_until_it_is_asked_to() {
+        let root = store::scratch("root-defaults");
+        let automations = Automations::open(&root);
+        let inner = &automations.inner;
+        assert_eq!(inner.engine.settings(), Settings::default());
+        inner.listen();
+        assert_eq!(inner.listener_view(), ListenerView { running: false, origin: None, error: None }, "webhooks are off by default");
+        assert!(inner.host().is_err(), "no host before start, so no run");
+        assert!(!automations.run_open("run-none"));
+
+        inner.engine.set_settings(SettingsPatch { webhooks: Some(true), workflows: None, skipped_runs_kept: None }).unwrap();
+        inner.listen();
+        let listening = inner.listener_view();
+        let origin = listening.origin.clone().expect("the listener runs");
+        assert!(listening.running && origin.starts_with("http://127.0.0.1:"), "{origin}");
+        assert_eq!(format!("http://127.0.0.1:{}", inner.engine.settings().port), origin, "the port is kept for the next start");
+
+        inner.engine.set_settings(SettingsPatch { webhooks: Some(false), workflows: None, skipped_runs_kept: None }).unwrap();
+        inner.listen();
+        assert!(!inner.listener_view().running);
+        let port = origin.rsplit(':').next().unwrap().parse::<u16>().unwrap();
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err() || std::net::TcpListener::bind(("127.0.0.1", port)).is_ok(), "the port is free again");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}

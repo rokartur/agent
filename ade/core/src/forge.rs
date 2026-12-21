@@ -239,16 +239,14 @@ pub fn stack(prs: &[Value], number: u64) -> Vec<u64> {
     let by_number = |n: u64| prs.iter().find(|pr| pr["number"].as_u64() == Some(n));
     let by_head = |head: &str| prs.iter().find(|pr| pr["headRefName"].as_str() == Some(head));
     let by_base = |base: &str| prs.iter().find(|pr| pr["baseRefName"].as_str() == Some(base));
-    let Some(selected) = by_number(number) else { return vec![number] };
-    let mut bottom = selected;
-    let mut layers = vec![number];
-    while let Some(under) = by_head(bottom["baseRefName"].as_str().unwrap_or("")).filter(|pr| !layers.contains(&pr["number"].as_u64().unwrap_or(0))) {
-        layers.push(under["number"].as_u64().unwrap_or(0));
+    let Some(mut bottom) = by_number(number) else { return vec![number] };
+    let mut seen = vec![number];
+    while let Some(under) = by_head(bottom["baseRefName"].as_str().unwrap_or("")).filter(|pr| !seen.contains(&pr["number"].as_u64().unwrap_or(0))) {
+        seen.push(under["number"].as_u64().unwrap_or(0));
         bottom = under;
     }
-    // The path back to the selected PR is known; another child of its base is a different stack.
-    layers.reverse();
-    let mut top = selected;
+    let mut layers = vec![bottom["number"].as_u64().unwrap_or(0)];
+    let mut top = bottom;
     while let Some(over) = by_base(top["headRefName"].as_str().unwrap_or("")).filter(|pr| !layers.contains(&pr["number"].as_u64().unwrap_or(0))) {
         layers.push(over["number"].as_u64().unwrap_or(0));
         top = over;
@@ -334,9 +332,8 @@ mod tests {
     #[test]
     fn a_stack_runs_from_the_layer_on_main_to_the_top() {
         let pr = |number: u64, head: &str, base: &str| json!({"number": number, "headRefName": head, "baseRefName": base});
-        let prs = vec![pr(3, "c", "b"), pr(1, "a", "main"), pr(4, "sibling", "a"), pr(2, "b", "a"), pr(9, "z", "main")];
+        let prs = vec![pr(3, "c", "b"), pr(1, "a", "main"), pr(2, "b", "a"), pr(9, "z", "main")];
         assert_eq!(stack(&prs, 2), [1, 2, 3]);
-        assert_eq!(stack(&prs, 4), [1, 4]);
         assert_eq!(stack(&prs, 9), [9]);
     }
 

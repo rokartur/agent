@@ -1,0 +1,269 @@
+/* The message field with its Markdown drawn live: a layer behind a field whose own text is transparent. Every rule of
+   the layer is paint only (colour, background, decoration, stroke): a rule that changed a character's width would
+   break lines elsewhere than the field does, and the caret would leave its letter. */
+.composer-editor {
+  position: relative;
+  order: 2;
+  flex: 1 1 100%;
+  min-width: 0;
+  display: grid;
+}
+.composer-editor > [data-slot="prompt-input-textarea"] {
+  grid-area: 1 / 1;
+  width: 100%;
+  position: relative;
+  z-index: 1;
+}
+/* Kerning and ligatures are shaped per run, and the layer cuts its runs where a style starts: both are off, in the
+   field too, so a letter is as wide in one as in the other. */
+.composer-editor[data-rich] > [data-slot="prompt-input-textarea"],
+.composer-highlight-text {
+  font-kerning: none;
+  font-variant-ligatures: none;
+  overflow-wrap: break-word;
+  word-break: normal;
+  white-space: pre-wrap;
+}
+.composer-editor[data-rich] > [data-slot="prompt-input-textarea"] {
+  color: transparent;
+  caret-color: var(--foreground);
+}
+.composer-editor[data-rich] > [data-slot="prompt-input-textarea"]::selection {
+  color: transparent;
+  background-color: var(--selection);
+}
+.composer-highlight {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+[data-slot="prompt-input-body"][data-dictating] .composer-highlight {
+  visibility: hidden;
+}
+.composer-highlight-text {
+  box-sizing: border-box;
+  border: 0 solid transparent;
+  color: var(--foreground);
+  /* A field with dir="auto" reads each paragraph's direction from its text. */
+  unicode-bidi: plaintext;
+  will-change: transform;
+}
+
+.composer-highlight-text [data-md="heading"],
+.composer-highlight-text [data-md="strong"] {
+  -webkit-text-stroke: 0.035em currentColor;
+}
+.composer-highlight-text [data-md="em"] {
+  color: color-mix(in srgb, var(--foreground) 82%, var(--system-accent));
+}
+/* Slanted only where the font's italic is as wide as its upright; composer-editor.tsx measures it. */
+.composer-editor[data-italic="slant"] .composer-highlight-text [data-md="em"] {
+  font-style: italic;
+  color: inherit;
+}
+.composer-highlight-text [data-md="strike"] {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+.composer-highlight-text [data-md="code"],
+.composer-highlight-text [data-md="code-block"] {
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
+}
+.composer-highlight-text [data-md="fence"],
+.composer-highlight-text [data-md="quote"],
+.composer-highlight-text [data-md="rule"],
+.composer-highlight-text [data-md="task"] {
+  color: var(--text-muted);
+}
+.composer-highlight-text [data-md="marker"],
+.composer-highlight-text [data-md="task-done"] {
+  color: var(--system-accent);
+}
+.composer-highlight-text [data-md="link"],
+.composer-highlight-text [data-md="url"] {
+  color: var(--system-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+/* A mention is a pill: the shadow widens it without taking room. */
+.composer-highlight-text
+  :is(
+    [data-md="file"],
+    [data-md="thread"],
+    [data-md="pull-request"],
+    [data-md="skill"],
+    [data-md="model"],
+    [data-md="environment"]
+  ) {
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--system-accent) 16%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--system-accent) 16%, transparent);
+}
+
+/* What sits on the composer's top edge: the menu of a trigger, the stash and its tab, after T3 Code's
+   `ComposerCommandMenuLayer.tsx` and `ComposerBanner.tsx` at 3f4e5a2. A drawer is 22 px in from each side of the
+   composer and has the composer's own surface; its outline is drawn inside the box, so a menu row is 30 px from the
+   composer's edge and the last one 8 px over it. */
+[data-composer-menu],
+[data-composer-stash-drawer],
+.composer-stash-badge {
+  box-sizing: border-box;
+  min-width: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 16px 16px 0 0;
+  background: color-mix(in oklab, var(--surface-raised) var(--appearance-glass, 80%), transparent);
+  backdrop-filter: var(--composer-backdrop);
+  box-shadow:
+    inset 1px 0 0 var(--composer-outline),
+    inset -1px 0 0 var(--composer-outline),
+    inset 0 1px 0 var(--composer-outline),
+    var(--composer-shadow);
+}
+@supports not (backdrop-filter: blur(1px)) {
+  [data-composer-menu],
+  [data-composer-stash-drawer],
+  .composer-stash-badge {
+    background: var(--surface-raised);
+  }
+}
+:root[data-high-contrast="true"] :is([data-composer-menu], [data-composer-stash-drawer], .composer-stash-badge) {
+  box-shadow:
+    inset 1px 0 0 var(--border-strong),
+    inset -1px 0 0 var(--border-strong),
+    inset 0 1px 0 var(--border-strong);
+}
+[data-composer-menu],
+[data-composer-stash-drawer] {
+  width: calc(var(--anchor-width) - 44px);
+  max-width: var(--available-width);
+}
+[data-composer-menu] {
+  padding: 0;
+}
+[data-composer-stash-drawer] {
+  padding: 4px;
+  font-size: 12px;
+  line-height: 16px;
+}
+.composer-stash-row[data-highlighted] {
+  background: var(--surface-muted);
+  color: var(--foreground);
+}
+@media (forced-colors: active) {
+  .composer-stash-row[data-highlighted] {
+    outline: 2px solid;
+    outline-offset: -2px;
+  }
+}
+/* The dock: the row of tabs over the composer. The wrap spaces its children by 8 px; a tab touches the composer. */
+.composer-dock {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+  margin: 0 22px -8px;
+}
+.composer-stash-badge {
+  flex: none;
+  max-width: 100%;
+  padding: 5px 4px;
+}
+.composer-menu-row[aria-selected="true"] {
+  background: var(--surface-muted);
+}
+.composer-menu-row[aria-disabled="true"] {
+  opacity: 0.55;
+}
+
+/* A message that waits: dashed and unfilled, as one that has not been sent. */
+.composer-queued {
+  border: 1px dashed color-mix(in srgb, var(--text-muted) 55%, transparent);
+  color: var(--text-secondary, var(--text-muted));
+}
+.composer-queued[data-editing] {
+  border-color: color-mix(in srgb, var(--system-accent) 70%, transparent);
+  color: var(--foreground);
+}
+.composer-queued[data-failed] {
+  border-color: color-mix(in srgb, var(--color-danger, #d33) 70%, transparent);
+}
+
+/* The primary action keeps the size the send button had: 32 px, round. */
+.composer-primary {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+.composer-collapsed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 4px 4px 4px 12px;
+  text-align: start;
+  cursor: text;
+}
+
+/* Below 620 px the pickers fold into one menu; the composer measures itself, so a narrow pane in a wide window folds
+   too. */
+.composer-wrap [data-slot="prompt-input-footer"][data-compact] [data-slot="prompt-input-tools"] {
+  flex-wrap: nowrap;
+}
+
+/* The language of the code block the caret is in: a control over the field's corner. */
+.composer-code-language-slot {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  z-index: 2;
+  border-radius: 6px;
+  background: var(--surface-raised);
+  box-shadow: 0 0 0 1px var(--composer-outline);
+}
+
+/* A predicted prompt: ghost text where the placeholder is, and the key that takes it right after the words, as in
+   T3 Code. The field's own placeholder holds the same words and is not painted. The box repeats the field's padding
+   and font (`index.css`). */
+.composer-editor > [data-slot="prompt-input-textarea"][data-suggestion]::placeholder {
+  color: transparent;
+}
+.composer-suggestion {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  padding: 4px;
+  font: 400 14px/22.75px var(--window-font, system-ui);
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+.composer-suggestion > button {
+  position: relative;
+  top: -1px;
+  display: inline-flex;
+  margin-inline-start: 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.composer-suggestion kbd {
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, var(--foreground) 15%, transparent);
+  border-radius: 5px;
+  font: 500 11px/18px var(--window-font, system-ui);
+  color: var(--text-muted);
+}
+.composer-suggestion > button:hover kbd {
+  color: var(--foreground);
+}

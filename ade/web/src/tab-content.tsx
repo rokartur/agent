@@ -1,20 +1,27 @@
+import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
-import { listen } from "@tauri-apps/api/event";
-import { BrowserTab, type BrowserRequest } from "./browser-tab";
+import { useProjectClone, cloneBannerFor, cloneSendBlockReason, CLONES_KEY } from "./add-project-toasts";
+import { cancelClone, retryClone, errorText } from "./project-sources-ipc";
+import { flushDrafts } from "./drafts";
+import { forgetFreshSession, rememberFreshSession } from "./fresh-session";
+import { usePreviousSession } from "./session-previous";
+import { questionDrafts } from "./question-drafts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isScratch } from "./navigation";
+import { useSideChat, type Opener } from "./side-chat-actions";
+import type { SideThreadOpenTarget } from "./side-chat-model";
+import type { Mention } from "./bindings";
+import { handoffSendBlock, transferState } from "./environment-handoff-model";
 import { Composer, type ComposerHandle } from "./composer";
-import { DiffTab } from "./diff-tab";
-import { FilesTab, type OpenFile } from "./files-tab";
+import type { OpenFile } from "./files-tab";
+import { fileLink, type OutsideFile } from "./file-link";
+import { linkKind } from "./transcript-links";
 import {
-  fileSessions,
-  chooseSessionFolder,
-  folderMissing,
+  closeSession,
+  continueAfterSetup,
   markSeen,
   openLink,
-  copyThread,
-  setupToAsk,
-  type SetupAsk,
   rewindSession,
   sessionRecords,
   showThread,
@@ -23,55 +30,200 @@ import {
   type SessionRecord,
   type Tab,
 } from "./ipc";
-import { onRecords, recordsReady } from "./live";
+import { connected, onRecords } from "./live";
 import { foldLive, openRequest, storedThread, type LiveThread } from "./thread";
 import { TerminalView } from "./terminal-view";
-import { ThreadView } from "./thread-view";
+import { useAppearance } from "./appearance";
+import type { BrowserRequest } from "./browser-tab";
+import type { BrowserView } from "./panel-tabs";
+import { tabKey } from "./layout";
+import type { DiffRequest } from "./diff-request";
+import { usePluginFeed } from "./plugin-status";
+import { LinkRequestsGate } from "./linked-hosts-request-gate";
+import { ThreadView, type ThreadViewHandle } from "./thread-view";
+import { NoProjects } from "./window-controls";
+import { isTriagePrompt, TriageHero } from "./diagnostics-triage";
 
-type Props = {
-  visible?: boolean;
+export const DevicePanel = lazy(async () => ({ default: (await import("./device-panel")).DevicePanel }));
+const SideChatPane = lazy(async () => ({ default: (await import("./side-chat-pane")).SideChatPane }));
+const HandoffWindow = lazy(async () => ({ default: (await import("./handoff-window")).HandoffWindow }));
+const BrowserTab = lazy(async () => ({ default: (await import("./browser-tab")).BrowserTab }));
+const UsageLimitBanner = lazy(async () => ({ default: (await import("./provider-limits")).UsageLimitBanner }));
+const WorktreeProgress = lazy(async () => ({ default: (await import("./workspace-progress")).WorktreeProgress }));
+
+// A diff, the files and a workspace HTML document load with the first tab of their kind, not with the window.
+const DiffTab = lazy(async () => ({ default: (await import("./diff-tab")).DiffTab }));
+const FilesTab = lazy(async () => ({ default: (await import("./files-tab")).FilesTab }));
+const WorkspaceHtmlDocument = lazy(async () => ({ default: (await import("./file-preview")).WorkspaceHtmlDocument }));
+const OutsideFilePreview = lazy(() => import("./outside-file"));
+
+export type ThreadActions = {
+  id: string;
+  sideChat: (opener?: Opener) => void;
+  fork: () => void;
+  find: () => void;
+  cite: () => boolean;
+  step: (direction: -1 | 1) => void;
+};
+
+type Actions = {
+  openDiff?: (request: DiffRequest) => void;
+  threadActions?: React.RefObject<ThreadActions | null>;
+  showRelated?: (id: string, target: SideThreadOpenTarget) => void;
+  panelAvailable?: boolean;
+  onCloseSide?: (id: string, parent: string) => void;
+  mentionSession?: (mention: Mention) => void;
+  takeSessionMention?: () => string | undefined;
+  takeFocus?: () => boolean;
+  takeMention?: () => string | undefined;
+  workspaceControls?: ReactNode;
+  openBrowser?: (url: string) => void;
+  start?: () => void;
+  projects?: () => void;
+  providers?: () => void;
+  windowAction?: (command: string) => boolean | Promise<boolean>;
+};
+type Props = Actions & {
   tab: Tab;
-  session: SessionInfo | undefined;
-  covered?: boolean;
+  visible?: boolean;
   browserRequest?: BrowserRequest;
+  browserView?: BrowserView;
+  patchBrowser?: (fields: Partial<BrowserView>) => void;
+  browserCovered?: boolean;
+  chatInset?: number;
+  session: SessionInfo | undefined;
   openSession?: (id: string) => void;
   openFile?: OpenFile;
+  diffRequest?: DiffRequest;
+  onDiffTaken?: (request: DiffRequest) => void;
+  onFileChange?: (file: OpenFile | null, origin: "request" | "navigation") => void;
+  openInTab?: (file: OpenFile, document?: boolean) => void;
+  mentionFile?: (path: string) => void;
+  deviceHidden?: boolean;
+  onFloat?: (floating: boolean) => void;
+  onClose?: () => void;
 };
 
 export function TabContent({
-  visible = true,
   tab,
+  visible = true,
   session,
   openSession,
   openFile,
-  covered = false,
+  diffRequest,
+  onDiffTaken,
+  onFileChange,
+  openInTab,
+  mentionFile,
+  deviceHidden,
+  onFloat,
+  onClose,
   browserRequest,
+  browserView,
+  patchBrowser,
+  browserCovered,
+  chatInset,
+  ...actions
 }: Props) {
-  if (tab.kind === "browser") return <BrowserTab session={session?.id} covered={covered} request={browserRequest} />;
+  const request = useMemo(
+    (): OpenFile | undefined =>
+      tab.kind !== "file"
+        ? openFile
+        : {
+            path: tab.path,
+            line: tab.line ?? undefined,
+            column: tab.column ?? undefined,
+            preview: tab.preview ?? undefined,
+          },
+    [tab, openFile],
+  );
   const label =
     tab.kind === "lane" ? `lane-${tab.session}` : tab.kind === "terminal" ? `terminal-${tab.terminal}` : tab.kind;
   if ((tab.kind === "chat" || tab.kind === "lane") && session)
     return (
-      <div data-testid={label} data-thread={session.id} className="h-full">
+      <div
+        data-testid={label}
+        data-thread={session.id}
+        className="h-full"
+        style={chatInset ? { paddingInlineEnd: chatInset } : undefined}
+      >
         <SessionThread
+          {...actions}
+          inPanel={tab.kind === "lane"}
           key={session.id}
-          id={session.id}
-          archived={session.archived}
-          cwd={session.cwd}
+          session={session}
           openSession={openSession}
+          openInTab={openInTab}
         />
       </div>
     );
   if (tab.kind === "diff" && session)
     return (
       <div data-testid={label} className="h-full">
-        <DiffTab key={session.id} session={session} />
+        <Suspense fallback={<p role="status">Opening the diff…</p>}>
+          <DiffTab
+            key={session.id}
+            session={session}
+            request={visible && diffRequest?.owner === session.id ? diffRequest : undefined}
+            onTaken={onDiffTaken}
+          />
+        </Suspense>
       </div>
     );
-  if (tab.kind === "files" && session)
+  if (tab.kind === "device" && session) {
+    if (deviceHidden) return null;
+    return (
+      <div data-testid="device" className="flex h-full flex-col">
+        <Suspense fallback={<p role="status">Reading devices…</p>}>
+          <DevicePanel key={session.id} threadId={session.id} active={visible} onFloat={onFloat} onClose={onClose} />
+        </Suspense>
+      </div>
+    );
+  }
+  if (tab.kind === "file" && tab.document && session)
+    return (
+      <div data-testid="document" className="h-full">
+        <Suspense fallback={<p role="status">Opening the document…</p>}>
+          <WorkspaceHtmlDocument session={session.id} path={tab.path} />
+        </Suspense>
+      </div>
+    );
+  if ((tab.kind === "files" || tab.kind === "file") && session)
     return (
       <div data-testid={label} className="h-full">
-        <FilesTab visible={visible} key={session.id} session={session} request={openFile} />
+        <Suspense fallback={<p role="status">Opening files…</p>}>
+          <FilesTab
+            key={session.id}
+            session={session}
+            request={request}
+            visible={visible}
+            onMention={mentionFile}
+            openInTab={openInTab}
+            onActiveFileChange={onFileChange}
+            openDocumentInBrowser={openInTab && ((path) => openInTab({ path }, true))}
+          />
+        </Suspense>
+      </div>
+    );
+  if (tab.kind === "browser")
+    return (
+      <div data-testid={label} className="h-full">
+        <Suspense fallback={<p role="status">Opening browser…</p>}>
+          <BrowserTab
+            key={tabKey(tab)}
+            profile={tab.profile ?? undefined}
+            session={session?.id}
+            request={browserRequest}
+            active={visible}
+            covered={!!browserCovered}
+            initialLocation={browserView?.location}
+            muted={browserView?.muted}
+            onLocation={(location) => patchBrowser?.({ location })}
+            onAudibleChange={(audible) => patchBrowser?.({ audible })}
+            onMutedChange={(muted) => patchBrowser?.({ muted })}
+            onTitle={(title) => patchBrowser?.({ title })}
+          />
+        </Suspense>
       </div>
     );
   if (tab.kind === "terminal")
@@ -80,131 +232,239 @@ export function TabContent({
         <TerminalView terminal={tab.terminal} cwd={session?.cwd ?? null} />
       </div>
     );
+  if (tab.kind === "overview" && session) {
+    return (
+      <div data-testid={label} className="p-5 text-sm">
+        <h2 className="mb-5 font-medium">{session.title || "New session"}</h2>
+        <dl className="grid gap-4">
+          {[
+            ["Folder", session.folder],
+            ["Branch", session.branch],
+            ["Agent", session.command[0] || "agent"],
+          ].map(
+            ([label, value]) =>
+              value && (
+                <div key={label}>
+                  <dt className="mb-1 text-xs text-secondary">{label}</dt>
+                  <dd className="break-all">{value}</dd>
+                </div>
+              ),
+          )}
+        </dl>
+      </div>
+    );
+  }
   return (
-    <div data-testid={label} className="flex h-full flex-col gap-1 p-4 text-sm">
-      <p className="font-medium">{session?.title ?? (tab.kind === "chat" ? "No session" : "")}</p>
-      <p className="text-secondary">{placeholder(tab)}</p>
+    <div data-testid={label} className="grid h-full place-items-center">
+      {tab.kind === "chat" && actions.start && actions.projects ? (
+        <NoProjects start={actions.start} add={actions.projects} />
+      ) : (
+        <p className="text-sm text-secondary">Select a session</p>
+      )}
+    </div>
+  );
+}
+
+function Welcome({ session, projects }: { session: SessionInfo; projects?: () => void }) {
+  const name = isScratch(session)
+    ? "No project"
+    : session.project.split(/[\\/]/).filter(Boolean).at(-1) || session.folder;
+  return (
+    <div className="welcome">
+      <h1>What should we work on?</h1>
+      {projects ? (
+        <button type="button" className="truncate" onClick={projects} title={session.folder}>
+          {name}
+        </button>
+      ) : (
+        <span className="truncate">{name}</span>
+      )}
     </div>
   );
 }
 
 /** A stored session's thread, with the records its agent adds while it shows, over its composer. */
 function SessionThread({
-  id,
-  archived,
-  cwd,
+  inPanel,
+  openDiff,
+  threadActions,
+  showRelated,
+  panelAvailable = false,
+  onCloseSide,
+  mentionSession,
+  takeSessionMention,
+  session,
   openSession,
-}: {
-  id: string;
-  archived: boolean;
-  cwd: string;
+  openInTab,
+  projects,
+  providers,
+  workspaceControls,
+  openBrowser,
+  takeFocus,
+  takeMention,
+  windowAction,
+}: Actions & {
+  inPanel: boolean;
+  session: SessionInfo;
   openSession?: (id: string) => void;
+  openInTab?: Props["openInTab"];
 }) {
-  const [setup, setSetup] = useState<{ ask: SetupAsk; turns: number; quote: string | null } | null>(null);
-  const [creationError, setCreationError] = useState("");
-  const fork = async (turns: number, quote: string | null) => {
-    setCreationError("");
-    const ask = await setupToAsk(cwd).catch(() => null);
-    if (ask) setSetup({ ask, turns, quote });
-    else await copyThread(id, turns, quote, false);
-  };
-  const startFork = (consent: string | null) => {
-    if (!setup) return;
-    void copyThread(id, setup.turns, setup.quote, false, consent).catch((error) => setCreationError(String(error)));
-    setSetup(null);
-  };
-  const records = useQuery({
-    queryKey: ["records", id],
-    queryFn: async () => {
-      await recordsReady();
-      return sessionRecords(id);
-    },
-  });
-  const client = useQueryClient();
-  const folder = useQuery({
-    queryKey: ["folder-missing", id, cwd],
-    queryFn: () => folderMissing(id),
-    refetchInterval: 5000,
-    enabled: !archived,
-  });
-  const [choosing, setChoosing] = useState(false);
-  const [folderError, setFolderError] = useState("");
-  const chooseFolder = async () => {
-    setChoosing(true);
-    setFolderError("");
+  const id = session.id;
+  const moveBlock = handoffSendBlock(session.transfer);
+  const view = useId();
+  const [detached, setDetached] = useState(false);
+  const composer = useRef<ComposerHandle>(null);
+  const threadView = useRef<ThreadViewHandle>(null);
+  const clone = useProjectClone(session.project);
+  const banner = cloneBannerFor(clone);
+  const cloneReason = cloneSendBlockReason(clone);
+  const [changingClone, setChangingClone] = useState(false);
+  const changeClone = async () => {
+    if (!clone || !banner || changingClone) return;
+    setChangingClone(true);
+    setProblem("");
     try {
-      await chooseSessionFolder(id, cwd);
-      await Promise.all(
-        ["sessions", "sidebar", "records", "folder-missing"].map((key) =>
-          client.invalidateQueries({ queryKey: [key] }),
-        ),
-      );
+      if (banner.action === "cancel") await cancelClone(clone.path);
+      else await retryClone(clone.path);
     } catch (error) {
-      setFolderError(String(error));
+      setProblem(errorText(error, "Could not change the clone. Your draft is still here. Try again."));
     } finally {
-      setChoosing(false);
+      await client.invalidateQueries({ queryKey: CLONES_KEY });
+      setChangingClone(false);
     }
   };
-  const remote = !!records.data?.remote_host;
-  useEffect(() => {
-    if (!remote) return;
-    let active = true;
-    const refresh = () => client.invalidateQueries({ queryKey: ["records", id] });
-    const listening = listen<string>("session-link", ({ payload }) => {
-      if (active && payload === id) void refresh();
-    });
-    // Refresh after subscribing so a link transition during the initial read cannot be lost.
-    void listening.then(() => {
-      if (active) void refresh();
-    });
-    return () => {
-      active = false;
-      void listening.then((stop) => stop());
-    };
-  }, [client, id, remote]);
+  const [reset, remount] = useState(0);
+  const [rewind, confirmRewind] = useState<{ nth: number; expected: string } | null>(null);
+  const [rewinding, setRewinding] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [problem, setProblem] = useState("");
+  const arriving = useRef<SessionRecord[] | null>([]);
+  const records = useQuery({
+    queryKey: ["records", id],
+    enabled: !detached,
+    queryFn: async () => {
+      arriving.current = [];
+      await connected();
+      return sessionRecords(id);
+    },
+    refetchOnWindowFocus: false,
+    gcTime: 0,
+    refetchInterval: (query) => (query.state.data?.setup_status === "preparing" ? 500 : false),
+  });
+  const client = useQueryClient();
   const stored = useMemo<LiveThread>(
-    () => ({
-      thread: storedThread(records.data?.records ?? [], records.data?.seen ?? null),
-      seq: records.data?.records.at(-1)?.seq ?? -1,
-      working: records.data?.working ?? false,
-    }),
+    () =>
+      foldLive(
+        {
+          thread: storedThread(records.data?.records ?? [], records.data?.seen ?? null),
+          seq: records.data?.records.at(-1)?.seq ?? -1,
+          working: records.data?.working ?? false,
+        },
+        arriving.current ?? [],
+      ),
     [records.data],
   );
-  const [current, setCurrent] = useState(stored);
-  const applied = useRef(records.data);
-  const duringRead = useRef<SessionRecord[]>([]);
+  // The live state folds onto the stored records it was made from; a refetch starts it over from the new ones.
+  const [live, setLive] = useState({ from: stored, live: stored });
+  const current = live.from === stored ? live.live : stored;
   useLayoutEffect(() => {
-    applied.current = records.data;
-    const tail = duringRead.current;
-    duringRead.current = [];
-    setCurrent(foldLive(stored, tail));
-  }, [records.data, stored]);
+    if (!composer.current) return;
+    if (takeFocus?.()) composer.current.focus();
+    const path = takeMention?.();
+    if (path) composer.current.mentionFile(path);
+    const link = takeSessionMention?.();
+    if (link) composer.current.appendMention(link);
+  }, [records.data, takeFocus, takeMention, takeSessionMention]);
   useLayoutEffect(() => {
-    const key = ["records", id];
-    return onRecords(id, (batch) => {
-      // A disk snapshot can arrive after newer events. Keep only the batches that overlap a
-      // read or arrive between its cache update and React committing that snapshot.
-      if (client.getQueryState(key)?.fetchStatus === "fetching" || client.getQueryData(key) !== applied.current)
-        duringRead.current.push(...batch);
-      setCurrent((previous) => foldLive(previous, batch));
-    });
-  }, [id, client]);
-  useEffect(() => {
-    void showThread(id, true).then(() =>
+    // A loading view has no rows yet. Only a settled snapshot can retire a pending answer.
+    if (!detached && records.data && !records.isFetching) {
+      questionDrafts.reconcile(id, current.working ? current.thread.rows : []);
+    }
+  }, [id, current, records.data, records.isFetching, detached]);
+  const storedRef = useRef(stored);
+  storedRef.current = stored;
+  useLayoutEffect(() => {
+    if (!records.isFetching && records.data) arriving.current = null;
+  }, [records.isFetching, records.data]);
+  useLayoutEffect(() => {
+    if (detached) return;
+    void showThread(id, true, view).then(() =>
       Promise.all([
         client.invalidateQueries({ queryKey: ["sidebar"] }),
         client.invalidateQueries({ queryKey: ["activity"] }),
       ]),
     );
+    const stop = onRecords(id, (batch) => {
+      arriving.current?.push(...batch);
+      setLive((old) => {
+        const from = storedRef.current;
+        return { from, live: foldLive(old.from === from ? old.live : from, batch) };
+      });
+    });
     return () => {
-      void showThread(id, false);
+      stop();
+      void showThread(id, false, view);
     };
-  }, [id, client]);
-  // A new session's agent starts now, so its pickers show before the first prompt.
-  const shouldWarm = records.data?.records.length === 0 || remote;
-  useEffect(() => {
-    if (shouldWarm && !archived && folder.data === false) void warmSession(id);
-  }, [id, shouldWarm, archived, folder.data]);
+  }, [id, client, view, detached]);
+  const setup = records.data?.setup_status;
+  const blocked = setup === "failed" || setup === "interrupted" || setup === "missing";
+  const warm = useQuery({
+    queryKey: ["warm", id, records.data?.command, !!banner],
+    queryFn: async () => {
+      await warmSession(id);
+      return true;
+    },
+    enabled:
+      !detached &&
+      !!records.data &&
+      !banner &&
+      !blocked &&
+      setup !== "preparing" &&
+      (records.data.served || !records.data.records.length),
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const {
+    visibleRows,
+    hasPrevious,
+    controls: previousControls,
+    promptHistory,
+  } = usePreviousSession(id, records.data?.previous_session, !detached && warm.isSuccess, current.thread.rows);
+  const openRelated = showRelated ?? ((next: string) => openSession?.(next));
+  const branch = useSideChat({
+    session: id,
+    rows: visibleRows,
+    served: records.data?.served ?? false,
+    working: current.working,
+    panelAvailable,
+    openSession: openRelated,
+    setup: records.data?.setup_status,
+  });
+  usePluginFeed(
+    records.data?.served && !detached && !moveBlock && !session.private && !session.remote_host ? id : undefined,
+  );
+  const canCompose = !!records.data && !detached && !moveBlock;
+  const canBranch = canCompose && !!openSession;
+  useLayoutEffect(() => {
+    if (!threadActions) return;
+    const actions: ThreadActions = {
+      id,
+      sideChat: (at) =>
+        canBranch
+          ? void branch.sideChat(undefined, at)
+          : setProblem("Open an active conversation to start a side chat."),
+      fork: () => (canBranch ? void branch.forkThread() : setProblem("Open an active conversation to fork it.")),
+      find: () => threadView.current?.find(),
+      cite: () => threadView.current?.citeSelection() ?? false,
+      step: (direction) => (direction > 0 ? threadView.current?.nextTurn() : threadView.current?.previousTurn()),
+    };
+    threadActions.current = actions;
+    return () => {
+      if (threadActions.current === actions) threadActions.current = null;
+    };
+  });
   // Leaving the thread marks its last record seen, for the visit line the next time it opens.
   const last = useRef(-1);
   last.current = current.seq;
@@ -217,130 +477,335 @@ function SessionThread({
     },
     [id, client],
   );
+  const [outside, setOutside] = useState<OutsideFile>();
   const onLink = (url: string) => {
-    if (url.startsWith("ade://session/")) openSession?.(url.slice("ade://session/".length));
-    else void openLink(id, url);
+    if (url.startsWith("ade://session/")) return openSession?.(url.slice("ade://session/".length));
+    const kind = linkKind(url);
+    if (kind === "web" || kind === "mail") {
+      void openLink(id, url).catch(() => setNotice("Could not open this link."));
+      return;
+    }
+    if (kind !== "file" && kind !== "app") return;
+    const remote = !!session.remote_host || !!session.remote_cwd;
+    const target = fileLink(remote ? (session.remote_cwd ?? "") : session.cwd, url);
+    if (!target) return;
+    if ("outside" in target) {
+      if (remote) setNotice("This file is outside the remote workspace.");
+      else setOutside(target);
+    } else if (openInTab) openInTab(target);
+    else setNotice("Open this conversation in the workspace to view files.");
   };
-  const composer = useRef<ComposerHandle>(null);
-  const onRewind = async (nth: number) => {
-    await rewindSession(id, nth);
-    await client.invalidateQueries({ queryKey: ["records", id] });
+  const reload = () => client.invalidateQueries({ queryKey: ["records", id] });
+  const action = async (command: string) => {
+    if (canBranch && (await branch.handle(command))) return true;
+    if (command !== "/detach") return (await windowAction?.(command)) ?? false;
+    await flushDrafts();
+    await closeSession(id, view);
+    forgetFreshSession(id);
+    setDetached(true);
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ["warm", id], refetchType: "none" }),
+      client.invalidateQueries({ queryKey: ["records", id], refetchType: "none" }),
+      client.invalidateQueries({ queryKey: ["sidebar"] }),
+    ]);
+    return true;
   };
-  const host = records.data?.unreachable ? records.data.remote_host : null;
-  const readOnly = archived || !!host || folder.data === true;
+  const restore = async (target: { nth: number; expected: string }, files: boolean) => {
+    if (rewinding) return;
+    setRewinding(true);
+    setProblem("");
+    try {
+      await flushDrafts();
+      const result = await rewindSession(id, target.nth, files, target.expected);
+      await reload();
+      remount((value) => value + 1);
+      confirmRewind(null);
+      if (records.data?.served) setNotice(result);
+    } catch (error) {
+      setProblem(String(error));
+    } finally {
+      setRewinding(false);
+    }
+  };
+  const onRewind = (nth: number) => {
+    const row = current.thread.rows.filter((row) => row.kind === "user")[nth];
+    if (!row) return;
+    const target = { nth, expected: row.text };
+    setProblem("");
+    if (records.data?.served) confirmRewind(target);
+    else void restore(target, false);
+  };
+  const resumeSetup = async () => {
+    setProblem("");
+    try {
+      await continueAfterSetup(id);
+      await reload();
+    } catch (error) {
+      setProblem(String(error));
+    }
+  };
   const request = current.working ? openRequest(current.thread.rows) : undefined;
-  const fresh =
-    !!records.data && !readOnly && !current.working && !records.data.waiting && current.thread.rows.length === 0;
-  const said = useAnnouncement(request ? "needs_you" : current.working ? "working" : "idle");
+  const said = useAnnouncement(
+    request ? "needs_you" : current.working ? "working" : current.thread.failed ? "failed" : "idle",
+  );
+  const missingAgent = !!(warm.isError && records.data?.served && String(warm.error).includes("not found on PATH"));
+  const { shown: appearance } = useAppearance();
+  const blank =
+    !!records.data &&
+    !current.working &&
+    !hasPrevious &&
+    current.thread.rows.length === 0 &&
+    !setup &&
+    !current.thread.offline;
   return (
-    <div
-      className={fresh ? "mx-auto flex h-full w-full max-w-[760px] flex-col justify-center" : "flex h-full flex-col"}
-    >
+    <div className="chat-body flex h-full flex-col" data-empty={blank}>
+      {branch.dialog}
+      {session.side_parent && showRelated && onCloseSide && (
+        <Suspense fallback={null}>
+          <SideChatPane
+            session={id}
+            title={session.title}
+            revision={visibleRows.length}
+            inPanel={inPanel}
+            panelAvailable={panelAvailable}
+            onOpen={showRelated}
+            onClose={() => onCloseSide(id, session.side_parent!)}
+            onAddToChat={mentionSession}
+          />
+        </Suspense>
+      )}
+      {outside && (
+        <Suspense fallback={<p role="status">Opening file picker…</p>}>
+          <OutsideFilePreview target={outside} close={() => setOutside(undefined)} />
+        </Suspense>
+      )}
       {/* Read by VoiceOver, NVDA and Orca as the turn's status changes, without moving focus. */}
       <p role="status" className="sr-only">
         {said}
       </p>
-      {fresh ? (
-        <h2 className="mb-4 px-4 text-center text-lg font-medium text-foreground">
-          {records.data?.project_name
-            ? `What should we build in ${records.data.project_name}?`
-            : "What should we work on?"}
-        </h2>
-      ) : (
-        <div className="min-h-0 flex-1">
-          <ThreadView
-            rows={current.thread.rows}
-            live={current.working}
-            waiting={records.data?.waiting}
-            onLink={onLink}
-            onFork={readOnly ? undefined : fork}
-            onSideChat={readOnly ? undefined : (turns, text) => copyThread(id, turns, text, true)}
-            onEditPrompt={readOnly ? undefined : (text) => composer.current?.editPrompt(text)}
-            onQuote={readOnly ? undefined : (text, comment) => composer.current?.quoteReply(text, comment)}
-            onRewind={readOnly ? undefined : (nth) => void onRewind(nth)}
-          />
-        </div>
-      )}
-      {setup && (
-        <Dialog open onOpenChange={(open) => !open && setSetup(null)}>
-          <DialogPopup>
-            <DialogHeader title="Run worktree setup?" description={setup.ask.file} />
+      {rewind && (
+        <Dialog
+          open
+          onOpenChange={(shown) => {
+            if (!shown && !rewinding) confirmRewind(null);
+          }}
+        >
+          <DialogPopup className="w-[36rem] max-w-[94vw]">
+            <DialogHeader
+              title="Rewind session"
+              description="Remove this prompt and everything after it. The prompt will return to the composer."
+            />
             <DialogBody>
-              <pre className="overflow-auto whitespace-pre-wrap">{setup.ask.script}</pre>
-              <div className="mt-4 flex justify-end gap-3">
-                <button onClick={() => startFork(null)}>Skip</button>
-                <button onClick={() => startFork(setup.ask.script)}>Run</button>
+              <p className="mb-3 line-clamp-3 text-sm break-words">{rewind.expected}</p>
+              <p className="mb-4 text-sm text-secondary">Restoring files keeps any later edits to those files.</p>
+              {problem && (
+                <p role="alert" className="text-sm text-danger">
+                  {problem}
+                </p>
+              )}
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button size="sm" disabled={rewinding} variant="ghost" onClick={() => confirmRewind(null)}>
+                  Cancel
+                </Button>
+                <Button size="sm" disabled={rewinding} variant="secondary" onClick={() => void restore(rewind, false)}>
+                  Rewind conversation
+                </Button>
+                <Button size="sm" disabled={rewinding} variant="primary" onClick={() => void restore(rewind, true)}>
+                  Rewind conversation and files
+                </Button>
               </div>
             </DialogBody>
           </DialogPopup>
         </Dialog>
       )}
-      {creationError && <p role="alert">{creationError}</p>}
-      {archived ? (
-        <div className="mx-4 mb-4 flex items-center justify-between rounded border border-border px-4 py-2 text-sm">
-          <span>This session is archived.</span>
-          <button
-            type="button"
-            onClick={async () => {
-              await fileSessions([id], null, false);
-              await client.invalidateQueries({ queryKey: ["records", id] });
-              await Promise.all(
-                ["sessions", "sidebar", "activity"].map((key) => client.invalidateQueries({ queryKey: [key] })),
-              );
+      {setup && (
+        <section
+          aria-label="Worktree setup"
+          className="max-h-[28%] overflow-auto border-b border-border px-4 py-2 text-sm"
+        >
+          {setup === "preparing" && (
+            <Suspense fallback={<p role="status">Preparing worktree…</p>}>
+              <WorktreeProgress session={id} />
+            </Suspense>
+          )}
+          {records.data?.worktree_setup.length ? (
+            <SetupLog key={setup} blocked={blocked} lines={records.data.worktree_setup} />
+          ) : null}
+          {blocked && setup !== "missing" && (
+            <Button size="sm" variant="secondary" onClick={() => void resumeSetup()}>
+              Continue without setup
+            </Button>
+          )}
+        </section>
+      )}
+      {!detached && current.thread.offline && (
+        <p role="status" className="px-4 py-2 text-sm">
+          Disconnected. Your draft is saved here.{" "}
+          <Button variant="ghost" size="sm" onClick={() => void warm.refetch()}>
+            Reconnect
+          </Button>
+        </p>
+      )}
+      {!detached && warm.isError && !missingAgent && !blocked && !banner && (
+        <div role="alert" className="px-4 py-2 text-sm break-words text-danger">
+          {String(warm.error)}{" "}
+          <Button variant="ghost" size="sm" onClick={() => void warm.refetch()}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {!rewind && problem && (
+        <p role="alert" className="px-4 py-2 text-sm text-danger">
+          {problem}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="px-4 py-2 text-sm">
+          {notice}
+          <Button variant="ghost" size="sm" onClick={() => setNotice("")}>
+            Dismiss
+          </Button>
+        </p>
+      )}
+      {transferState(session.transfer) && (
+        <Suspense fallback={<p role="status">Reading transfer status…</p>}>
+          <HandoffWindow session={session} detached={detached} onOpen={openSession} onError={setProblem} />
+        </Suspense>
+      )}
+      {previousControls}
+      <div className="transcript relative min-h-0 flex-1">
+        {records.isError && (
+          <p role="alert" className="p-4 text-sm text-danger">
+            {String(records.error)}
+          </p>
+        )}
+        {blank &&
+          (isScratch(session) && isTriagePrompt(records.data?.draft ?? "") ? (
+            <TriageHero />
+          ) : (
+            <Welcome session={session} projects={projects} />
+          ))}
+        <ThreadView
+          ref={threadView}
+          openBrowser={openBrowser}
+          session={id}
+          rows={visibleRows}
+          loaded={!!records.data}
+          onOpenDiff={openDiff ? (path, change) => openDiff({ owner: id, path, change }) : undefined}
+          live={!detached && current.working}
+          onLink={onLink}
+          settings={{ toolCalls: records.data?.tool_calls }}
+          onCite={canCompose ? (citation) => composer.current?.cite(citation) ?? false : undefined}
+          onReply={canCompose ? (citation) => void composer.current?.cite(citation, "reply") : undefined}
+          onRetry={
+            canCompose && !current.working
+              ? (prompt, nth, files) => void composer.current?.retry(prompt, nth, files)
+              : undefined
+          }
+          onFork={canBranch && !branch.forkReason ? (fork) => void branch.fork(fork) : undefined}
+          canSummarizeFork={!branch.summaryReason}
+          onAskInSideChat={
+            canBranch && !branch.sideChatReason ? (citation) => void branch.sideChat(citation) : undefined
+          }
+          onEditPrompt={moveBlock ? undefined : (text) => composer.current?.editPrompt(text)}
+          onRewind={moveBlock || detached || current.working ? undefined : onRewind}
+        />
+      </div>
+      <LinkRequestsGate session={id} />
+      {records.data && !banner && !records.data.served && !blocked && (
+        <Suspense fallback={null}>
+          <UsageLimitBanner session={id} running={current.working} revision={current.thread.limitsRevision} />
+        </Suspense>
+      )}
+      {banner && (
+        <section aria-label="Repository clone" className="mx-auto flex w-full max-w-3xl items-center gap-3 p-3 text-sm">
+          <div className="min-w-0 flex-1 wrap-anywhere" role={banner.tone === "error" ? "alert" : "status"}>
+            <strong>{banner.title}</strong>
+            <p>{banner.description}</p>
+          </div>
+          <Button size="sm" variant="secondary" disabled={changingClone} onClick={() => void changeClone()}>
+            {banner.action === "cancel" ? "Cancel clone" : "Retry clone"}
+          </Button>
+        </section>
+      )}
+      {detached && (
+        <section className="mx-auto flex items-center gap-3 p-4 text-sm">
+          <p role="status">Detached. Your session is still running.</p>
+          <Button
+            size="sm"
+            onClick={() => {
+              arriving.current = [];
+              setDetached(false);
             }}
           >
-            Unarchive
-          </button>
-        </div>
-      ) : folder.data ? (
-        <div role="alert" className="mx-4 mb-4 rounded border border-border px-4 py-2 text-sm">
-          <p className="font-medium">Folder missing</p>
-          <p>The folder {cwd} is missing. The agent cannot start there.</p>
-          <div className="mt-2 flex gap-3">
-            <button type="button" onClick={() => void folder.refetch()}>
-              Check again
-            </button>
-            <button type="button" disabled={choosing} onClick={() => void chooseFolder()}>
-              Choose folder
-            </button>
-          </div>
-          {folderError && <p>{folderError}</p>}
-        </div>
-      ) : host ? (
-        <div className="mx-4 mb-4 flex items-center justify-between gap-2 rounded border border-border px-4 py-2 text-sm">
-          <span role="status">{host} is unreachable. The thread is read-only until the connection returns.</span>
-          <button type="button" onClick={() => void warmSession(id)}>
-            Retry connection
-          </button>
-        </div>
-      ) : null}
-      {!archived && !host && records.data && (
-        <div className={folder.data ? "hidden" : "contents"}>
-          <Composer
-            ref={composer}
-            id={id}
-            draft={records.data.draft}
-            working={current.working}
-            enterSends={records.data.enter_sends}
-            config={current.thread.config}
-            commands={current.thread.commands}
-            agent={records.data.command}
-            onAgentSwitched={() => client.invalidateQueries({ queryKey: ["records", id] })}
-            usage={current.thread.usage}
-            cost={current.thread.cost}
-            request={request}
-          />
-        </div>
+            Reconnect
+          </Button>
+        </section>
+      )}
+      {moveBlock && (
+        <p role="status" className="mx-auto p-4 text-sm text-secondary">
+          {moveBlock}
+        </p>
+      )}
+      {!moveBlock && !detached && records.data && !records.isPending && (
+        <Composer
+          pristine={blank}
+          persistContextRow={appearance.persistComposerContextStrip}
+          onSidePrompt={canBranch ? branch.handle : undefined}
+          onRevealCitation={(row) => threadView.current?.reveal(row) ?? false}
+          cloneReason={cloneReason}
+          key={reset}
+          ref={composer}
+          missingAgent={missingAgent}
+          providers={providers}
+          retry={() => void warm.refetch()}
+          onSession={
+            openSession &&
+            ((next, fresh) => {
+              if (fresh && !records.data?.command.includes("--no-session"))
+                rememberFreshSession(id, next, current.thread.rows);
+              openSession(next);
+            })
+          }
+          windowAction={action}
+          workspaceControls={workspaceControls}
+          served={records.data.served}
+          draftAttachments={records.data.draft_attachments}
+          draftFresh={records.data.draft_fresh}
+          promptHistory={promptHistory}
+          id={id}
+          draft={records.data.draft}
+          working={current.working}
+          enterSends={records.data.enter_sends}
+          config={current.thread.config}
+          commands={current.thread.commands}
+          agent={records.data.command}
+          onAgentSwitched={() => client.invalidateQueries({ queryKey: ["records", id] })}
+          usage={current.thread.usage}
+          cost={current.thread.cost}
+          request={request}
+        />
       )}
     </div>
   );
 }
 
-type TurnStatus = "working" | "needs_you" | "idle";
+function SetupLog({ blocked, lines }: { blocked: boolean; lines: string[] }) {
+  const [expanded, setExpanded] = useState(blocked);
+  return (
+    <details open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary className="cursor-pointer">{blocked ? "Worktree setup failed" : "Setup log"}</summary>
+      {expanded && <pre className="my-1 text-xs break-words whitespace-pre-wrap select-text">{lines.join("\n")}</pre>}
+    </details>
+  );
+}
+
+type TurnStatus = "working" | "needs_you" | "failed" | "idle";
 
 /** What a screen reader says when the shown session's status turns from `before` to `after`, as the gpui ADE does. */
 export function announcement(before: TurnStatus, after: TurnStatus) {
   if (after === before) return null;
+  if (after === "failed") return "Agent failed";
   if (after === "working") return "Agent working";
   if (after === "needs_you") return "Agent needs you";
   return before === "working" ? "Agent done" : null;
@@ -351,18 +816,4 @@ function useAnnouncement(status: TurnStatus) {
   const [said, setSaid] = useState({ status, text: "" });
   if (said.status !== status) setSaid({ status, text: announcement(said.status, status) ?? said.text });
   return said.text;
-}
-
-function placeholder(tab: Tab) {
-  switch (tab.kind) {
-    case "chat":
-    case "lane":
-      return "No session to show.";
-    case "diff":
-      return "No session to show.";
-    case "files":
-      return "No session to show.";
-    case "overview":
-      return "The overview arrives with the thread actions.";
-  }
 }

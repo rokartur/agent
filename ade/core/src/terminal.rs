@@ -12,10 +12,77 @@ use std::time::{Duration, Instant};
 use libghostty_vt::Terminal as Vt;
 use libghostty_vt::effect::{self, ClipboardWrite, Replied};
 use libghostty_vt::fmt::{Format, Formatter};
-use portable_pty::{ChildKiller, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system};
+use portable_pty::{Child, ChildKiller, CommandBuilder, ExitStatus, MasterPty, PtyPair, PtySize, native_pty_system};
 use serde_json::{Value, json};
 
 use crate::agents::rpc::Rpc;
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::prepare_pty;
+
+/// Starts a command on the slave of an open PTY. The caller drops the slave after startup.
+pub fn spawn_pty(pair: &PtyPair, builder: CommandBuilder) -> Result<Box<dyn Child + Send + Sync>, String> {
+    // Both macOS apps register their early entry point. Standalone library users and
+    // test harnesses without that entry point cannot re-exec themselves as an app.
+    #[cfg(target_os = "macos")]
+    if macos::registered() {
+        return macos::spawn(pair, builder).map(|child| Box::new(child) as _).map_err(|error| error.to_string());
+    }
+    pair.slave.spawn_command(builder).map_err(|error| error.to_string())
+}
+
+/// Unix PTY descriptors with a cancellable read. Dropping `stop` wakes a reader blocked on an idle process, so
+/// closing the tab can release the last master descriptor and let the kernel hang up the controlling terminal.
+#[cfg(unix)]
+pub struct PtyReader {
+    output: File,
+    cancelled: std::os::unix::net::UnixStream,
+}
+
+#[cfg(unix)]
+impl Read for PtyReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use std::os::fd::AsRawFd;
+
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let watch = |fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        let mut fds = [watch(self.output.as_raw_fd()), watch(self.cancelled.as_raw_fd())];
+        loop {
+            // SAFETY: poll borrows both live descriptors and writes only the two pollfd entries in this array.
+            if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) } < 0 {
+                let error = std::io::Error::last_os_error();
+                if error.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(error);
+            }
+            if fds[1].revents != 0 {
+                return Ok(0);
+            }
+            if fds[0].revents != 0 {
+                return self.output.read(buf);
+            }
+        }
+    }
+}
+
+/// A plain file writer closes without sending input. portable-pty's Unix master writer submits an unfinished
+/// command by writing a newline and EOF on drop, even when the user explicitly chose to close the terminal.
+#[cfg(unix)]
+pub fn pty_io(master: &dyn MasterPty) -> std::io::Result<(PtyReader, File, std::os::unix::net::UnixStream)> {
+    use std::os::fd::BorrowedFd;
+
+    let fd = master.as_raw_fd().ok_or_else(|| std::io::Error::other("The terminal has no file descriptor."))?;
+    // SAFETY: the master owns this descriptor throughout the duplication. Both files own independent duplicates.
+    let output = File::from(unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?);
+    let input = output.try_clone()?;
+    let (stop, cancelled) = std::os::unix::net::UnixStream::pair()?;
+    Ok((PtyReader { output, cancelled }, input, stop))
+}
 
 pub const SCROLLBACK_LINES: usize = 5_000;
 /// Scrollback on disk: two files of half this size, the older dropped when the newer fills.
@@ -180,8 +247,6 @@ pub fn spawn(cwd: &str, name: &str, command: Option<&[String]>, env: &[(String, 
     for (key, value) in env {
         builder.env(key, value);
     }
-    let mut child = pair.slave.spawn_command(builder).map_err(|error| format!("Cannot start {}: {error}", command.map_or("the shell".into(), |argv| argv.join(" "))))?;
-    drop(pair.slave);
     let reader = pair.master.try_clone_reader().map_err(|error| error.to_string())?;
     let writer: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(pair.master.take_writer().map_err(|error| error.to_string())?));
 
@@ -197,6 +262,10 @@ pub fn spawn(cwd: &str, name: &str, command: Option<&[String]>, env: &[(String, 
     }
     // After the replay, so a stored query gets no answer from the new process.
     register_effects(&mut vt, &writer)?;
+    // Complete fallible setup before starting a process that needs a waiter.
+    let program = command.and_then(|args| args.first()).map_or("the shell", String::as_str);
+    let mut child = spawn_pty(&pair, builder).map_err(|error| format!("Cannot start {program}: {error}"))?;
+    drop(pair.slave);
 
     let terminal = Arc::new(Terminal {
         id,
@@ -230,11 +299,14 @@ pub fn spawn(cwd: &str, name: &str, command: Option<&[String]>, env: &[(String, 
         while let Ok(read) = reader.read(&mut buffer)
             && read > 0
         {
-            let Some(terminal) = reading.upgrade() else { return };
+            let Some(terminal) = reading.upgrade() else { break };
             terminal.ingest(&buffer[..read]);
         }
         #[cfg(unix)]
         {
+            // A final chunk can arrive after remove(). Release the reader's master
+            // before waiting, even if the terminal that would consume it is gone.
+            drop(reader);
             let status = child.wait();
             if let Some(terminal) = reading.upgrade() {
                 terminal.exited_with(status);
@@ -339,7 +411,7 @@ fn post_message(hook: &Value) -> Result<String, String> {
     let after = hook["after"].as_array().into_iter().flatten().filter_map(|task| task.as_str()).map(String::from).collect();
     let message = PeerMessage { kind: field("kind"), to: field("to"), task: field("task"), after, from: field("from"), from_cwd: field("from_cwd"), text: field("text") };
     if message.to.is_empty() || message.text.trim().is_empty() {
-        return Err("an ADE thread takes a message with text only".into());
+        return Err("an Agent thread takes a message with text only".into());
     }
     if message.kind == "task" && message.task.is_empty() {
         return Err("a task needs a name".into());
@@ -347,8 +419,8 @@ fn post_message(hook: &Value) -> Result<String, String> {
     if message.text.chars().count() > MAX_MESSAGE_CHARS {
         return Err("message too large for cross-session delivery".into());
     }
-    let sender = with_peer_sender(|slot| slot.clone()).ok_or("ADE has no window open")?;
-    sender.try_send(message).map_err(|_| "ADE has no window open".to_string())?;
+    let sender = with_peer_sender(|slot| slot.clone()).ok_or("Agent has no window open")?;
+    sender.try_send(message).map_err(|_| "Agent has no window open".to_string())?;
     Ok("Delivered.".into())
 }
 
@@ -796,6 +868,36 @@ mod tests {
 
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn closing_input_never_submits_a_half_typed_command_and_cancellation_releases_the_reader() {
+        use std::sync::mpsc;
+
+        let pair = native_pty_system().openpty(PtySize::default()).unwrap();
+        let (mut output, mut input, stop) = pty_io(&*pair.master).unwrap();
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.args(["-c", "read -r line && printf 'submitted=%s' \"$line\""]);
+        let mut child = spawn_pty(&pair, command).unwrap();
+        drop(pair.slave);
+        input.write_all(b"unfinished").unwrap();
+        drop(input);
+        let (sent, received) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let result = output.read_to_end(&mut bytes);
+            let _ = sent.send((result, bytes));
+        });
+        // The slave is still open, so the input was not terminated by a newline and EOF.
+        let waiting = received.recv_timeout(Duration::from_millis(100));
+        drop(stop);
+        drop(pair.master);
+        let (read, bytes) = received.recv_timeout(Duration::from_secs(3)).unwrap();
+        read.unwrap();
+        let _ = child.wait();
+        assert!(waiting.is_err());
+        assert!(!String::from_utf8_lossy(&bytes).contains("submitted="));
+    }
+
     /// One root for the whole test binary: `ROOT` is set once per process.
     fn root() -> PathBuf {
         static TEST_ROOT: OnceLock<PathBuf> = OnceLock::new();
@@ -1032,6 +1134,29 @@ mod tests {
         assert!(kept.exit_status().is_none(), "no pane holds it, and its process still runs");
         kept.remove(true);
         until("the process to end", || kept.exit_status().is_some());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_last_chunk_after_the_terminal_is_forgotten_still_reaps_its_child() {
+        let cwd = root().to_string_lossy().into_owned();
+        let script = "trap '' HUP; stty -echo; echo ready; read -r line; sleep 0.1; echo last";
+        let terminal = spawn(&cwd, "ade-t3-late-output", Some(&["/bin/sh".into(), "-c".into(), script.into()]), &[], false).unwrap();
+        until("the child to set its hangup handler", || terminal.ingested() > 0);
+        let pid = terminal.master.lock().unwrap().process_group_leader().unwrap();
+        terminal.write(b"finish\n");
+        terminal.remove(false);
+        drop(terminal);
+        let started = Instant::now();
+        // SAFETY: signal zero checks whether our child still exists, without sending a signal.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            if started.elapsed() > Duration::from_secs(3) {
+                // SAFETY: clean up a zombie from this test before reporting the failure.
+                let result = unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+                panic!("terminal reader did not reap {pid}, waitpid returned {result}");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

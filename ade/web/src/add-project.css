@@ -1,0 +1,424 @@
+/* Add project, at T3 Code's palette geometry: 36rem wide, at most 26.25rem tall, placed a quarter down the window,
+   a 3rem input row, 2rem rows in an 8px list, and the hint footer. The virtual list is the only thing that scrolls. */
+.add-project {
+  --ap-top: max(min(25vh, calc(90vh - 26.25rem)), 10vh);
+  --ap-highlight: color-mix(in srgb, var(--foreground) 9%, transparent);
+  --ap-muted: var(--text-muted);
+  position: fixed;
+  inset: var(--ap-top) 1rem auto;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  width: min(36rem, calc(100vw - 2rem));
+  max-width: none;
+  height: auto;
+  max-height: min(26.25rem, calc(100dvh - var(--ap-top) - 10vh));
+  padding: 0;
+  overflow: hidden;
+  border-radius: 1rem;
+  box-shadow: 0 24px 64px -24px rgb(0 0 0 / 65%);
+  font-family: -apple-system, "system-ui", "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: var(--foreground);
+}
+
+/* The input row: the Back button, the field, and the submit button at its end. */
+.ap-input-row {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 3rem;
+  padding: 0.375rem 0.5rem;
+}
+
+.ap-input-start {
+  position: absolute;
+  inset-inline-start: 1rem;
+  top: 50%;
+  translate: 0 -50%;
+  display: flex;
+  align-items: center;
+}
+
+.ap-back {
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ap-muted);
+  cursor: pointer;
+}
+
+.ap-back:hover,
+.ap-back:focus-visible {
+  color: var(--foreground);
+}
+
+.ap-input {
+  flex: 1;
+  min-width: 0;
+  height: 2.25rem;
+  padding-inline: 2.1875rem 0.5rem;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.ap-input::placeholder {
+  color: color-mix(in srgb, var(--ap-muted) 80%, transparent);
+}
+
+/* Room for the submit button, as wide as its longest label in the flow: T3 Code's pe-38, pe-32, pe-30 and pe-24. */
+.ap-input.ap-pad-38 {
+  padding-inline-end: 9.5rem;
+}
+
+.ap-input.ap-pad-32 {
+  padding-inline-end: 8rem;
+}
+
+.ap-input.ap-pad-30 {
+  padding-inline-end: 7.5rem;
+}
+
+.ap-input.ap-pad-24 {
+  padding-inline-end: 6rem;
+}
+
+.ap-submit {
+  position: absolute;
+  inset-inline-end: 0.625rem;
+  top: 50%;
+  translate: 0 -50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 1.75rem;
+  padding: 0 0.375rem 0 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface-raised);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+}
+
+.ap-submit:hover:not(:disabled) {
+  background: var(--ap-highlight);
+}
+
+.ap-submit:disabled {
+  opacity: 0.64;
+  cursor: default;
+}
+
+.ap-submit .ap-kbd {
+  margin-inline-end: -0.125rem;
+  pointer-events: none;
+}
+
+.ap-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.25rem;
+  min-width: 1.25rem;
+  padding: 0 0.25rem;
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.ap-kbd-icon {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+.ap-kbd-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+/* Everything under the input: summaries, messages, then the list. */
+.ap-panel {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ap-summary {
+  flex: none;
+  padding: 0.5rem 0.5rem 0;
+}
+
+.ap-summary-row {
+  min-height: 2rem;
+  border-radius: 0.25rem;
+  cursor: default;
+}
+
+/* A summary reads as two lines: the name, then where it goes or comes from. */
+.ap-summary-row > .ap-row-text {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+}
+
+.ap-summary-row > .ap-row-text > .ap-row-description {
+  max-width: 100%;
+}
+
+.ap-message,
+.ap-empty {
+  flex: none;
+  padding: 0.75rem 1rem;
+  color: var(--ap-muted);
+  font-size: 0.875rem;
+}
+
+.ap-empty {
+  padding-block: 1.5rem;
+  text-align: center;
+}
+
+.ap-list {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: min(28rem, 70vh);
+  padding: 0.5rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 0.5rem;
+  outline: none;
+}
+
+.ap-group-label {
+  display: flex;
+  align-items: center;
+  height: 1.75rem;
+  padding: 0 0.5rem;
+  color: var(--ap-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1rem;
+}
+
+.ap-rows {
+  position: relative;
+  width: 100%;
+}
+
+.ap-row-slot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+.ap-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2rem;
+  padding: 0.375rem 0.5rem;
+  border-radius: 0.5rem;
+  color: var(--foreground);
+  cursor: pointer;
+  user-select: none;
+}
+
+.ap-row[data-highlighted] {
+  background: var(--ap-highlight);
+}
+
+/* A source that needs setup dims as a whole, its Setup Required button too, and that button still opens settings. */
+.ap-row[data-disabled] {
+  cursor: default;
+  opacity: 0.64;
+}
+
+.ap-row-icon {
+  flex: none;
+  color: var(--ap-muted);
+}
+
+.ap-row-text {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: baseline;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.ap-row-title {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ap-row-description {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  color: color-mix(in srgb, var(--ap-muted) 85%, transparent);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A source that needs setup keeps its description on a line of its own. */
+.ap-row-tall {
+  min-height: 3rem;
+}
+
+.ap-row-tall > .ap-row-text {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+}
+
+.ap-row-tall > .ap-row-text > .ap-row-description {
+  max-width: 100%;
+}
+
+/* The chevron of "Add existing project" and the spinner of a folder that loads sit at the row's end. */
+.ap-row-chevron,
+.ap-row > .ap-spin {
+  margin-inline-start: auto;
+}
+
+.ap-spin {
+  animation: ap-spin 0.75s linear infinite;
+}
+
+@keyframes ap-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+
+.ap-setup-slot {
+  flex: none;
+  margin-inline: auto 0.5625rem;
+}
+
+.ap-setup {
+  display: inline-flex;
+  align-items: center;
+  height: 1.25rem;
+  padding: 0 0.4375rem;
+  border: 1px solid color-mix(in srgb, var(--warning) 36%, transparent);
+  border-radius: 0.375rem;
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  color: var(--warning);
+  font: inherit;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ap-setup:hover,
+.ap-setup:focus-visible {
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+}
+
+/* The hint footer: keys on the left, "Open in Finder" on the right. */
+.ap-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.625rem 1rem;
+  border-top: 1px solid color-mix(in srgb, var(--foreground) 7%, transparent);
+  background: color-mix(in srgb, var(--foreground) 2.5%, transparent);
+  color: var(--ap-muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.ap-hints {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.ap-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.ap-footer-action {
+  flex: none;
+  height: auto;
+  margin-inline-start: auto;
+  padding: 0 0.5rem;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.ap-footer-action:hover {
+  background: transparent;
+  color: var(--foreground);
+}
+
+/* The toasts of Add project and of clones float over the palette and take clicks while it is open. */
+.add-project-toasts {
+  z-index: 60;
+  pointer-events: auto;
+}
+
+@media (width < 40rem) {
+  .add-project {
+    --ap-top: max(1rem, 4vh);
+    max-height: calc(100dvh - var(--ap-top) - max(1rem, 4vh));
+  }
+
+  .ap-hints .ap-hint:nth-child(n + 3) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ap-row {
+    transition: background-color 85ms var(--ease-standard, ease);
+  }
+}
+
+@media (forced-colors: active) {
+  .ap-row[data-highlighted] {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+}

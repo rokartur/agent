@@ -4,8 +4,9 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 
 use serde::de::DeserializeOwned;
@@ -14,57 +15,231 @@ use serde_json::{Map, Value, json};
 
 use crate::event::{Event, Record};
 
+/// Logs, settings and their backups may hold prompts and local credentials.
+pub(crate) fn private_file() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+}
+
+/// Never replace a previous recovery copy or follow a left-over temporary symlink.
+fn create_sibling(path: &Path, suffix: &str) -> io::Result<(PathBuf, File)> {
+    let mut base = path.as_os_str().to_owned();
+    base.push(suffix);
+    let mut candidate = PathBuf::from(&base);
+    let mut number = 0;
+    loop {
+        match private_file().read(true).append(true).create_new(true).open(&candidate) {
+            Ok(file) => return Ok((candidate, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                number += 1;
+                let mut next = base.clone();
+                next.push(format!(".{number}"));
+                candidate = next.into();
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn backup(path: &Path, suffix: &str, bytes: &[u8]) -> Result<(), String> {
+    let copy = || -> io::Result<()> {
+        let (name, mut file) = create_sibling(path, suffix)?;
+        if let Err(error) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+            drop(file);
+            let _ = fs::remove_file(name);
+            return Err(error);
+        }
+        #[cfg(unix)]
+        if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+            File::open(parent)?.sync_all()?;
+        }
+        Ok(())
+    };
+    copy().map_err(|error| format!("Cannot back up {}: {error}. The original is unchanged. Check available space and permissions, then try again.", path.display()))
+}
+
+/// Releases this file's lock when the operation finishes, even if a concurrent
+/// process launch has temporarily inherited a duplicate descriptor.
+#[must_use]
+pub struct Exclusive<'a>(&'a File);
+
+impl Drop for Exclusive<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// Lock an already opened file without waiting for another writer.
+pub fn exclusive<'a>(file: &'a File, path: &Path) -> Result<Exclusive<'a>, String> {
+    file.try_lock().map_err(|error| format!("Cannot lock {}: {error}. Close the other writer and retry.", path.display()))?;
+    Ok(Exclusive(file))
+}
+
+/// Length of the file currently at `path`, or None if the open handle no longer points at that file.
+/// The caller retains its handle and lock throughout this check.
+pub fn current_file_len(file: &File, path: &Path) -> io::Result<Option<u64>> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let disk = fs::metadata(path)?;
+        let open = file.metadata()?;
+        Ok(((disk.dev(), disk.ino()) == (open.dev(), open.ino())).then_some(disk.len()))
+    }
+    #[cfg(windows)]
+    {
+        // Compare live handles. A replacement can inherit the old file's creation time on Windows.
+        let open = same_file::Handle::from_file(file.try_clone()?)?;
+        let disk = same_file::Handle::from_path(path)?;
+        Ok((disk == open).then_some(disk.as_file().metadata()?.len()))
+    }
+}
+
+/// One handle and its pending writes. A failed queued write leaves a gap in the sequence,
+/// so later writes on that handle must stop, even if the device has space again.
+struct LogFile {
+    file: File,
+    path: PathBuf,
+    length: AtomicU64,
+    failure: OnceLock<String>,
+}
+
+impl LogFile {
+    fn ready(&self) -> Result<(), String> {
+        self.failure.get().map_or(Ok(()), |error| Err(error.clone()))
+    }
+
+    fn lock(&self) -> Result<Exclusive<'_>, String> {
+        self.ready()?;
+        let guard = exclusive(&self.file, &self.path)?;
+        self.check_current()?;
+        Ok(guard)
+    }
+
+    fn check_current(&self) -> Result<(), String> {
+        // A second instance may already have appended or replaced the index. In the
+        // latter case the old descriptor would still accept writes to the unlinked file.
+        let inspect = |error| format!("Cannot check {}: {error}. Reopen the session before saving.", self.path.display());
+        if current_file_len(&self.file, &self.path).map_err(inspect)? != Some(self.length.load(Ordering::Relaxed)) {
+            return Err(format!("{} changed elsewhere. Reopen Agent to load the latest data before saving.", self.path.display()));
+        }
+        Ok(())
+    }
+
+    fn append(&self, bytes: &[u8]) -> Result<(), String> {
+        self.append_with(bytes, || Ok(()))
+    }
+
+    /// Keep the index lock until a related settings write succeeds. A write error
+    /// can then roll back just this append without discarding another writer's work.
+    fn append_with(&self, bytes: &[u8], commit: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        let _guard = self.lock()?;
+        let append = (&self.file).write_all(bytes).map_err(|error| format!("Cannot append to {}: {error}. Check disk space and permissions before retrying.", self.path.display()));
+        if let Err(error) = append.and_then(|_| commit()) {
+            let prefix = self.length.load(Ordering::Relaxed);
+            if let Err(rollback) = self.file.set_len(prefix) {
+                let message = format!("{error} Rollback of {} failed: {rollback}. Check disk space and reopen Agent to recover the log.", self.path.display());
+                let _ = self.failure.set(message.clone());
+                return Err(message);
+            }
+            return Err(format!("{error} Earlier records are intact."));
+        }
+        self.length.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn sync(&self) -> Result<(), String> {
+        let _guard = self.lock()?;
+        self.file.sync_data().map_err(|error| format!("Cannot sync {}: {error}. Check disk space and permissions before retrying.", self.path.display()))?;
+        // A non-cooperating writer can rename the file while the device is flushing it.
+        self.check_current()
+    }
+
+    fn queued(&self, result: Result<(), String>) {
+        if let Err(error) = result
+            && self.failure.set(error.clone()).is_ok()
+        {
+            eprintln!("ade: {error}");
+        }
+    }
+}
+
 pub struct Log {
-    file: Arc<File>,
+    file: Arc<LogFile>,
     /// Payloads with a valid checksum that this build cannot deserialize: records of a newer ADE, kept in the file.
-    unknown: Vec<Vec<u8>>,
+    unknown: Vec<Unknown>,
+}
+
+struct Unknown {
+    /// Number of readable records before this one. Index records use last-write-wins semantics.
+    before: usize,
+    bytes: Vec<u8>,
 }
 
 impl Log {
     /// Opens or creates the log at `path` with every whole record in it. A torn or corrupt record, and anything after
     /// it, is cut off the file after a copy to `<path>.corrupt`: a corrupt length field mid-file looks like a torn tail.
     pub fn open<T: DeserializeOwned>(path: &Path) -> Result<(Log, Vec<T>), String> {
-        settle();
+        Self::open_checked(path, |_, _| Ok(()))
+    }
+
+    /// Validate under the same lock as repair. An incompatible history may have a trailer this version cannot parse.
+    fn open_checked<T: DeserializeOwned>(path: &Path, validate: impl FnOnce(&[T], &[Unknown]) -> Result<(), String>) -> Result<(Log, Vec<T>), String> {
+        wait_for_writer()?;
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
         }
-        let mut file = OpenOptions::new().read(true).append(true).create(true).open(path).map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
+        let file = private_file().read(true).append(true).create(true).open(path).map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
+        let guard = exclusive(&file, path)?;
         let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+        (&file).read_to_end(&mut bytes).map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
         let (records, unknown, whole) = parse(&bytes);
+        validate(&records, &unknown)?;
         if whole < bytes.len() {
-            let mut copy = path.as_os_str().to_owned();
-            copy.push(".corrupt");
-            fs::copy(path, &copy).map_err(|error| format!("Cannot copy {} aside: {error}", path.display()))?;
+            // There is no magic number. Without a verified frame, a new file format is
+            // indistinguishable from a damaged first write. Do not repair it in place.
+            if whole == 0 && !frame(&bytes).and_then(|(first, _)| frame(&bytes[8 + first.len()..])).is_some_and(|(_, valid)| valid) {
+                return Err(format!("Unrecognized or incomplete log {}. The file is unchanged. Open it with a compatible Agent or restore a backup.", path.display()));
+            }
+            backup(path, ".corrupt", &bytes)?;
             file.set_len(whole as u64).map_err(|error| format!("Cannot truncate {}: {error}", path.display()))?;
+            file.sync_all().map_err(|error| format!("Cannot sync repaired log {}: {error}. A recovery copy is available next to it.", path.display()))?;
         }
-        file.seek(SeekFrom::End(0)).map_err(|error| format!("Cannot seek {}: {error}", path.display()))?;
+        drop(guard);
+        let file = LogFile { file, path: path.into(), length: AtomicU64::new(whole as u64), failure: OnceLock::new() };
         Ok((Log { file: Arc::new(file), unknown }, records))
     }
 
     /// Appends `records` in one write.
     pub fn append<T: Serialize>(&mut self, records: &[T]) -> Result<(), String> {
-        let bytes = framed(&payloads(records)?);
-        (&*self.file).write_all(&bytes).map_err(|error| format!("Cannot append to the log: {error}"))
+        if Arc::strong_count(&self.file) > 1 {
+            wait_for_writer()?;
+        }
+        self.file.append(&framed(&payloads(records)?))
     }
 
-    fn append_payloads(&mut self, payloads: &[Vec<u8>]) -> Result<(), String> {
-        (&*self.file).write_all(&framed(payloads)).map_err(|error| format!("Cannot append to the log: {error}"))
-    }
-
-    /// Hands `records` to the writer thread as one write; the writer reports a failed one on stderr.
+    /// Hands `records` to the writer thread. Call `sync` at a turn boundary to confirm the writes.
     pub fn append_queued<T: Serialize>(&self, records: &[T]) -> Result<(), String> {
-        writer().send(Queued::Append(self.file.clone(), framed(&payloads(records)?))).expect("the log writer runs");
-        Ok(())
+        self.file.ready()?;
+        writer().send(Queued::Append(self.file.clone(), framed(&payloads(records)?))).map_err(|_| "The log writer stopped. Reopen Agent to resume saving.".into())
     }
 
     /// Syncs the file on the writer thread once the writes queued before it are in.
     pub fn sync_queued(&self) {
-        writer().send(Queued::Sync(self.file.clone())).expect("the log writer runs");
+        if writer().send(Queued::Sync(self.file.clone())).is_err() {
+            self.file.queued(Err("The log writer stopped. Reopen Agent to resume saving.".into()));
+        }
     }
 
+    /// Acknowledges every prior queued write, including any failure reported by the writer.
     pub fn sync(&self) -> Result<(), String> {
-        self.file.sync_data().map_err(|error| format!("Cannot sync the log: {error}"))
+        // Do the flush in the same queue as appends. Another thread can enqueue more data during a turn boundary.
+        let (done, result) = mpsc::channel();
+        let stopped = "The log writer stopped. Reopen Agent before saving.";
+        writer().send(Queued::Confirm(self.file.clone(), done)).map_err(|_| stopped)?;
+        result.recv().map_err(|_| stopped)?
     }
 }
 
@@ -72,7 +247,7 @@ fn payloads<T: Serialize>(records: &[T]) -> Result<Vec<Vec<u8>>, String> {
     records.iter().map(|record| serde_json::to_vec(record).map_err(|error| error.to_string())).collect()
 }
 
-fn framed(payloads: &[Vec<u8>]) -> Vec<u8> {
+fn framed<'a>(payloads: impl IntoIterator<Item = &'a Vec<u8>>) -> Vec<u8> {
     let mut bytes = Vec::new();
     for payload in payloads {
         bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
@@ -83,8 +258,9 @@ fn framed(payloads: &[Vec<u8>]) -> Vec<u8> {
 }
 
 enum Queued {
-    Append(Arc<File>, Vec<u8>),
-    Sync(Arc<File>),
+    Append(Arc<LogFile>, Vec<u8>),
+    Sync(Arc<LogFile>),
+    Confirm(Arc<LogFile>, mpsc::Sender<Result<(), String>>),
     Settled(mpsc::Sender<()>),
 }
 
@@ -100,15 +276,10 @@ fn writer() -> &'static mpsc::Sender<Queued> {
             .spawn(move || {
                 for write in writes {
                     match write {
-                        Queued::Append(file, bytes) => {
-                            if let Err(error) = (&*file).write_all(&bytes) {
-                                eprintln!("ade: Cannot append to the log: {error}");
-                            }
-                        }
-                        Queued::Sync(file) => {
-                            if let Err(error) = file.sync_data() {
-                                eprintln!("ade: Cannot sync the log: {error}");
-                            }
+                        Queued::Append(file, bytes) => file.queued(file.append(&bytes)),
+                        Queued::Sync(file) => file.queued(file.sync()),
+                        Queued::Confirm(file, done) => {
+                            let _ = done.send(file.sync());
                         }
                         Queued::Settled(done) => {
                             let _ = done.send(());
@@ -123,29 +294,38 @@ fn writer() -> &'static mpsc::Sender<Queued> {
 
 /// Waits until every write and sync queued so far is done, so a read of a log sees them.
 pub fn settle() {
-    let Some(writer) = WRITER.get() else { return };
+    if let Err(error) = wait_for_writer() {
+        eprintln!("ade: {error}");
+    }
+}
+
+fn wait_for_writer() -> Result<(), String> {
+    let Some(writer) = WRITER.get() else { return Ok(()) };
     let (done, settled) = mpsc::channel();
-    writer.send(Queued::Settled(done)).expect("the log writer runs");
-    settled.recv().expect("the log writer answers");
+    let stopped = "The log writer stopped. Reopen Agent before saving.";
+    writer.send(Queued::Settled(done)).map_err(|_| stopped)?;
+    settled.recv().map_err(|_| stopped.into())
+}
+
+/// A frame's payload and whether its checksum verifies.
+fn frame(bytes: &[u8]) -> Option<(&[u8], bool)> {
+    let length = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
+    let crc = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?);
+    let payload = bytes.get(8..)?.get(..length)?;
+    Some((payload, crc32fast::hash(payload) == crc))
 }
 
 /// The records that read whole, the whole ones this build cannot deserialize, and the byte length they span.
-fn parse<T: DeserializeOwned>(bytes: &[u8]) -> (Vec<T>, Vec<Vec<u8>>, usize) {
+fn parse<T: DeserializeOwned>(bytes: &[u8]) -> (Vec<T>, Vec<Unknown>, usize) {
     let mut records = Vec::new();
     let mut unknown = Vec::new();
     let mut at = 0;
-    while let Some(header) = bytes.get(at..at + 8) {
-        let length = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
-        let crc = u32::from_le_bytes(header[4..].try_into().unwrap());
-        let Some(payload) = bytes.get(at + 8..at + 8 + length) else { break };
-        if crc32fast::hash(payload) != crc {
-            break;
-        }
+    while let Some((payload, true)) = frame(&bytes[at..]) {
         match serde_json::from_slice(payload) {
             Ok(record) => records.push(record),
-            Err(_) => unknown.push(payload.to_vec()),
+            Err(_) => unknown.push(Unknown { before: records.len(), bytes: payload.to_vec() }),
         }
-        at += 8 + length;
+        at += 8 + payload.len();
     }
     (records, unknown, at)
 }
@@ -204,6 +384,9 @@ pub struct SessionMeta {
     /// The command line that starts the agent, `agent acp` by default.
     #[serde(default)]
     pub command: Vec<String>,
+    /// The server started with --no-session. Only the in-memory overlay may hold this session.
+    #[serde(skip)]
+    pub private: bool,
     /// The agent's own session id, empty until its first start.
     #[serde(default)]
     pub agent_session: String,
@@ -230,6 +413,12 @@ pub struct SessionMeta {
     /// The composer's text while the session is not shown.
     #[serde(default)]
     pub draft: String,
+    /// Attachment paths kept with the unsent prompt.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub draft_attachments: Vec<String>,
+    /// The bounded setup log for the session's worktree.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktree_setup: Vec<String>,
     /// Drafts put aside with the stash, newest last.
     #[serde(default)]
     pub stash: Vec<String>,
@@ -270,6 +459,9 @@ pub struct SessionMeta {
     /// The account of its agent the session runs under; empty for the agent's own config directory.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub account: String,
+    /// Keep fields from a newer window when a rename or a draft rewrites this entry.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -277,6 +469,37 @@ fn is_zero(value: &u64) -> bool {
 }
 
 impl SessionMeta {
+    /// The transport is known before it has reported a working directory.
+    /// An unavailable remote workspace must not fall through to local files.
+    pub fn remote_host(&self) -> Option<&str> {
+        if !crate::agents::attaches(&self.command) {
+            return None;
+        }
+        crate::agents::attach::host(&self.command)
+    }
+
+    /// A relay reports a directory on the other computer. Only the session
+    /// transport may interpret it, even when the same path exists here.
+    pub fn remote_cwd(&self) -> Option<&str> {
+        self.remote_host()?;
+        self.extra.get("remote_cwd")?.as_str()
+    }
+
+    /// Keep a private local scratch folder for a session discovered on another
+    /// host. Older window records put its directory in cwd with no project.
+    /// No filesystem operation during index loading, even for an old id.
+    pub fn separate_remote_cwd(&mut self, root: &Path) {
+        if !self.project.is_empty() || self.agent_session.is_empty() || !crate::agents::attaches(&self.command) || crate::agents::attach::host(&self.command).is_none() {
+            return;
+        }
+        let scratch = crate::workspace::scratch_root(root);
+        let id = self.id.as_str();
+        let folder = if !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')) { scratch.join(id) } else { scratch.join("unavailable-remote-folder") };
+        let old = std::mem::replace(&mut self.cwd, folder.to_string_lossy().into_owned());
+        self.extra.entry("remote_cwd").or_insert_with(|| Value::String(old));
+        self.project = scratch.to_string_lossy().into_owned();
+    }
+
     pub fn project(&self) -> &str {
         if self.project.is_empty() { &self.cwd } else { &self.project }
     }
@@ -296,6 +519,7 @@ pub enum Section {
 
 /// Which tool calls the thread shows: every one, only failed ones, none, or none and no thoughts or plan either.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum ToolCalls {
     #[default]
@@ -569,6 +793,18 @@ fn changed(before: &Value, after: &Value) -> Option<Value> {
     (!keys.is_empty()).then_some(Value::Object(keys))
 }
 
+/// Concurrent edits to different leaves can be combined. Replacing a setting
+/// another writer has changed needs a fresh read and an explicit choice.
+fn conflicts(previous: &Value, current: &Value, edits: &Value) -> bool {
+    if current == previous || current == edits {
+        return false;
+    }
+    match edits {
+        Value::Object(fields) => fields.iter().any(|(key, value)| conflicts(&previous[key], &current[key], value)),
+        _ => true,
+    }
+}
+
 /// Sets the keys of `layer` in `into`, over what it had.
 fn overwrite(into: &mut Value, layer: Value) {
     match (into, layer) {
@@ -653,16 +889,16 @@ fn split(keys: Value, overrides: &Value) -> (Value, Value) {
     (object(ours), object(theirs))
 }
 
-/// The keys every M2 `settings.json` holds: M2 wrote all of them, which hid the same keys in `agent.json`.
 /// The newest threads the peer card lists; an older one comes back on the list once it is touched.
 const PEER_THREADS: usize = 200;
 
+/// M2 wrote exactly these six keys, including defaults that hid the repo's own choices.
 const M2_KEYS: [&str; 6] = ["resume_on_start", "tool_calls", "hibernate_minutes", "enter_sends", "hidden_projects", "pinned_projects"];
 
 /// Drops the top-level keys of an M2 `settings.json` that equal their default; true when it dropped any.
 fn drop_m2_defaults(user: &mut Value) -> bool {
     let Value::Object(keys) = user else { return false };
-    if !M2_KEYS.iter().all(|key| keys.contains_key(*key)) {
+    if keys.len() != M2_KEYS.len() || !M2_KEYS.iter().all(|key| keys.contains_key(*key)) {
         return false;
     }
     let defaults = serde_json::to_value(Settings::default()).expect("Settings serialize");
@@ -671,12 +907,105 @@ fn drop_m2_defaults(user: &mut Value) -> bool {
     keys.len() != before
 }
 
+/// Release a lock at the end of the edit, even if a concurrent process launch
+/// temporarily inherited another descriptor for the same open file.
+#[must_use]
+pub struct EditGuard(File);
+
+impl Drop for EditGuard {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// Lock a stable sibling. The settings file itself is replaced by rename on commit.
+pub fn edit_guard(path: &Path) -> Result<EditGuard, String> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    let file = private_file().read(true).create(true).open(name).map_err(|error| format!("Cannot prepare a lock for {}: {error}", path.display()))?;
+    file.try_lock().map_err(|error| format!("Cannot lock {}: {error}. Finish the other edit and retry.", path.display()))?;
+    Ok(EditGuard(file))
+}
+
+fn device_document(path: &Path) -> Result<(Value, Vec<u8>), String> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((Value::Null, Vec::new())),
+        Err(error) => return Err(format!("Cannot read {}: {error}", path.display())),
+    };
+    let user: Value = serde_json::from_slice(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+    if !user.is_object() {
+        return Err(format!("Expected a settings object in {}. The file is unchanged. Check its format or restore a backup.", path.display()));
+    }
+    // Released settings are a flat, unversioned object. A newer envelope
+    // must not acquire flat overrides beside the settings it actually uses.
+    if user.get("version").is_some() || user.get("schema_version").is_some() {
+        return Err(format!("Unsupported settings version in {}. Open it with a compatible Agent or restore a backup. The file is unchanged.", path.display()));
+    }
+    resolve(&[&user]).map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+    Ok((user, bytes))
+}
+
+fn read_device_settings(path: &Path) -> Result<Value, String> {
+    let (mut user, bytes) = device_document(path)?;
+    if drop_m2_defaults(&mut user) {
+        let _guard = edit_guard(path)?;
+        if device_document(path)?.1 != bytes {
+            return Err(format!("{} changed during migration. The file is unchanged. Reopen Agent to load the latest settings.", path.display()));
+        }
+        backup(path, ".pre-migration", &bytes)?;
+        write_json(path, &user)?;
+    }
+    Ok(user)
+}
+
 /// Writes `value` to `path` through a temporary file and a rename, so a crash never leaves a torn file.
 pub fn write_json(path: &Path, value: &Value) -> Result<(), String> {
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".tmp");
-    fs::write(&temporary, serde_json::to_vec_pretty(value).expect("a Value serializes")).map_err(|error| format!("Cannot write {}: {error}", path.display()))?;
-    fs::rename(&temporary, path).map_err(|error| format!("Cannot replace {}: {error}", path.display()))
+    let bytes = serde_json::to_vec_pretty(value).map_err(|error| error.to_string())?;
+    write_private_bytes(path, &bytes)
+}
+
+pub(crate) fn write_private_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    replace(path, |file| file.write_all(bytes)).map(drop)
+}
+
+/// Renaming a temporary file only requires write access to its directory on Unix. Respect the
+/// original file's own permissions too, and never replace a user-managed link with a regular file.
+fn check_destination(path: &Path) -> io::Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if !metadata.is_file() {
+        return Err(io::Error::other("Expected a regular file. A symbolic link or special file cannot be replaced"));
+    }
+    if metadata.permissions().readonly() {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "The file is read-only"));
+    }
+    // Check ACLs without changing the contents.
+    OpenOptions::new().write(true).open(path).map(drop)
+}
+
+/// The returned handle is the committed file. After a successful rename the old
+/// descriptor points at a detached file and cannot be used even if a reopen fails.
+fn replace(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> Result<File, String> {
+    let failed = |error| format!("Cannot replace {}: {error}. The original is unchanged. Check disk space and permissions, then retry.", path.display());
+    let (temporary, mut file) = create_sibling(path, ".tmp").map_err(failed)?;
+    if let Err(error) = write(&mut file).and_then(|_| file.sync_all()).and_then(|_| check_destination(path)).and_then(|_| fs::rename(&temporary, path)) {
+        drop(file);
+        let _ = fs::remove_file(temporary);
+        return Err(failed(error));
+    }
+    // The replacement is already visible. A directory sync failure must not make
+    // callers repeat a committed edit or keep using the old index descriptor.
+    #[cfg(unix)]
+    if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty())
+        && let Err(error) = File::open(parent).and_then(|dir| dir.sync_all())
+    {
+        eprintln!("ade: Saved {} but could not sync its parent directory: {error}", path.display());
+    }
+    Ok(file)
 }
 
 /// The layers over a repo's `agent.json`, copied so the lookup can run off the UI thread.
@@ -717,6 +1046,8 @@ pub struct Project {
     /// The project's setting overrides: the first layer of the lookup.
     #[serde(default)]
     pub settings: Value,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -731,28 +1062,154 @@ struct Layout {
     kind: LayoutKind,
     /// Written as `null`, which fails `SessionMeta::id`: builds before this record keep it unread instead of listing
     /// it as a session with no id.
-    #[serde(skip_deserializing)]
+    #[serde(default)]
     id: (),
     /// The window's own shape; the store only keeps it.
     dock: Value,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+/// Keep extension fields on the same nodes when the window sends its typed
+/// layout back. Tabs can move, so match their identities rather than array indexes.
+fn preserve_layout_fields(next: &mut Value, previous: &Value) {
+    match (next, previous) {
+        (Value::Object(next), Value::Object(previous)) if next.get("kind") == previous.get("kind") => {
+            for (key, old) in previous {
+                if let Some(new) = next.get_mut(key) {
+                    preserve_layout_fields(new, old);
+                } else {
+                    next.insert(key.clone(), old.clone());
+                }
+            }
+        }
+        (Value::Array(next), Value::Array(previous)) => {
+            for (at, entry) in next.iter_mut().enumerate().filter(|(_, entry)| entry.is_object()) {
+                let same = |other: &&Value| ["kind", "terminal", "session"].iter().all(|key| entry.get(key) == other.get(key));
+                let mut matches = previous.iter().filter(same);
+                if let Some(first) = matches.next() {
+                    if matches.next().is_none() {
+                        preserve_layout_fields(entry, first);
+                    } else if let Some(old) = previous.get(at).filter(same) {
+                        preserve_layout_fields(entry, old);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn valid_session_id(id: &str) -> bool {
+    !matches!(id, "" | "." | "..") && !id.contains(['/', '\\', '\0']) && !(cfg!(windows) && id.contains(':'))
+}
+
+fn keep_extensions(next: &mut Map<String, Value>, prior: &Map<String, Value>) {
+    for (key, value) in prior {
+        if !next.contains_key(key) {
+            next.insert(key.clone(), value.clone());
+        }
+    }
 }
 
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(try_from = "Value")]
 enum IndexRecord {
     Project(Project),
     Layout(Box<Layout>),
     Session(Box<SessionMeta>),
 }
 
+// Sessions predate the discriminator. A newer kind or a malformed project must never
+// fall through to SessionMeta, whose fields otherwise all have defaults.
+impl TryFrom<Value> for IndexRecord {
+    type Error = String;
+
+    fn try_from(value: Value) -> Result<Self, Self::Error> {
+        match value.get("kind") {
+            Some(kind) if kind == "project" => serde_json::from_value(value).map(Self::Project),
+            Some(kind) if kind == "layout" => serde_json::from_value(value).map(Self::Layout),
+            // This build never persists private sessions. Preserve a foreign privacy marker as
+            // an unreadable record so an older public revision cannot surface or overwrite it.
+            None if value.get("private").is_some_and(|flag| flag != false) => return Err("Unsupported private session".into()),
+            None if value["id"].as_str().is_some_and(valid_session_id) => serde_json::from_value(value).map(Self::Session),
+            _ => return Err("Unknown index record".into()),
+        }
+        .map_err(|error| error.to_string())
+    }
+}
+
+/// A newer app may change the type of a known field. The last readable record must not overwrite
+/// the newer one when compacting the index, or after a stale caller tries to save the same id.
+#[derive(Default)]
+struct Incompatible {
+    sessions: HashSet<String>,
+    projects: HashSet<String>,
+    layout: bool,
+}
+
+impl Incompatible {
+    fn observe(&mut self, unknown: &Unknown) {
+        let Ok(value) = serde_json::from_slice::<Value>(&unknown.bytes) else { return };
+        match value.get("kind") {
+            None => {
+                if let Some(id) = value["id"].as_str() {
+                    self.sessions.insert(id.to_owned());
+                }
+            }
+            Some(kind) if kind == "project" => {
+                if let Some(path) = value["path"].as_str() {
+                    self.projects.insert(path.to_owned());
+                }
+            }
+            Some(kind) if kind == "layout" => self.layout = true,
+            _ => {}
+        }
+    }
+
+    fn check_session(&self, id: &str) -> Result<(), String> {
+        if !valid_session_id(id) {
+            return Err("Invalid session id".into());
+        }
+        if self.sessions.contains(id) {
+            return Err("A newer version of Agent saved this session. Reopen it with that version. The session is unchanged.".into());
+        }
+        Ok(())
+    }
+
+    fn check_project(&self, path: &str) -> Result<(), String> {
+        if self.projects.contains(path) {
+            return Err("A newer version of Agent saved this project. Reopen it with that version. The project is unchanged.".into());
+        }
+        Ok(())
+    }
+}
+
+/// Recovery copies are keyed by both the worktree and the relative file name.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(deny_unknown_fields)]
+pub struct EditorDraft {
+    pub text: String,
+    pub revision: String,
+}
+
+pub type EditorDrafts = BTreeMap<PathBuf, BTreeMap<String, EditorDraft>>;
+pub type PrivateEditorDrafts = Arc<std::sync::Mutex<EditorDrafts>>;
+
 pub struct Store {
     pub root: PathBuf,
     /// `settings.json` as written: only the keys the user set, so the layers under it still show through.
     user: Value,
     index: Log,
+    incompatible: Incompatible,
     sessions: Vec<SessionMeta>,
+    /// Never mixed into the durable index, its snapshots, compaction, or peer cards.
+    /// A transition from a saved conversation leaves the original intact underneath.
+    temporary: BTreeMap<String, SessionMeta>,
+    private_editor_drafts: BTreeMap<String, PrivateEditorDrafts>,
     projects: Vec<Project>,
-    layout: Option<Value>,
+    layout: Option<Box<Layout>>,
     written: usize,
     /// Settings errors already printed, so a broken file is reported once, not on every lookup.
     reported: RefCell<HashSet<String>>,
@@ -775,32 +1232,55 @@ impl Store {
         let written = records.len();
         let (mut sessions, mut projects): (Vec<SessionMeta>, Vec<Project>) = (Vec::new(), Vec::new());
         let mut layout = None;
-        for record in records {
+        let mut incompatible = Incompatible::default();
+        let mut unreadable = index.unknown.iter().peekable();
+        for (position, record) in records.into_iter().enumerate() {
+            while let Some(unknown) = unreadable.next_if(|unknown| unknown.before == position) {
+                incompatible.observe(unknown);
+            }
             match record {
-                IndexRecord::Session(record) => match sessions.iter_mut().find(|session| session.id == record.id) {
-                    Some(session) => *session = *record,
-                    None => sessions.push(*record),
-                },
-                IndexRecord::Project(record) => match projects.iter_mut().find(|project| project.path == record.path) {
-                    Some(project) => *project = record,
-                    None => projects.push(record),
-                },
-                IndexRecord::Layout(record) => layout = Some(record.dock),
+                IndexRecord::Session(record) => {
+                    incompatible.sessions.remove(&record.id);
+                    match sessions.iter_mut().find(|session| session.id == record.id) {
+                        Some(session) => *session = *record,
+                        None => sessions.push(*record),
+                    }
+                }
+                IndexRecord::Project(record) => {
+                    incompatible.projects.remove(&record.path);
+                    match projects.iter_mut().find(|project| project.path == record.path) {
+                        Some(project) => *project = record,
+                        None => projects.push(record),
+                    }
+                }
+                IndexRecord::Layout(record) => {
+                    incompatible.layout = false;
+                    layout = Some(record);
+                }
             }
         }
-        let path = root.join("settings.json");
-        let mut user = read_json(&path)?.unwrap_or(Value::Null);
-        resolve(&[&user]).map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
-        if drop_m2_defaults(&mut user) {
-            write_json(&path, &user)?;
+        for unknown in unreadable {
+            incompatible.observe(unknown);
         }
+        sessions.retain(|session| !incompatible.sessions.contains(&session.id));
+        for session in &mut sessions {
+            session.separate_remote_cwd(root);
+        }
+        projects.retain(|project| !incompatible.projects.contains(&project.path));
+        if incompatible.layout {
+            layout = None;
+        }
+        let user = read_device_settings(&root.join("settings.json"))?;
         let schedules = crate::wake::load(root)?;
         let policy = crate::policy::read(Path::new(crate::policy::PATH))?;
         Ok(Store {
             root: root.to_path_buf(),
             user,
             index,
+            incompatible,
             sessions,
+            temporary: BTreeMap::new(),
+            private_editor_drafts: BTreeMap::new(),
             projects,
             layout,
             written,
@@ -853,41 +1333,58 @@ impl Store {
     /// Writes each key `change` makes differ from the settings in effect for `project`: into the project's override
     /// when it already sets that key, else into `settings.json`, so the choice holds over the repo's `agent.json` too.
     pub fn change_settings(&mut self, project: Option<&str>, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+        // An unreadable project may have its own overrides. Do not silently redirect those edits to this device.
+        if let Some(path) = project {
+            self.incompatible.check_project(path)?;
+        }
         let before = self.settings(project);
         let mut after = before.clone();
         change(&mut after);
         let to_value = |settings: &Settings| serde_json::to_value(settings).expect("Settings serialize");
         let Some(keys) = changed(&to_value(&before), &to_value(&after)) else { return Ok(()) };
+        if let Some(key) = keys.as_object().and_then(|map| map.keys().find(|key| self.locked(&[key]))) {
+            return Err(format!("{} locks {key}.", crate::policy::PATH));
+        }
         let record = project.and_then(|path| self.project(path));
         let (ours, theirs) = match &record {
             Some(record) => split(keys, &record.settings),
             None => (Value::Null, keys),
         };
-        if let Some(mut record) = record.filter(|_| !ours.is_null()) {
+        let mut project = record.filter(|_| !ours.is_null());
+        if let Some(record) = project.as_mut() {
             overwrite(&mut record.settings, ours);
-            self.save_project(record)?;
         }
         if theirs.is_null() {
-            return Ok(());
+            return project.map_or(Ok(()), |record| self.save_project(record));
         }
-        let mut user = self.user.clone();
-        if !user.is_object() {
-            user = Value::Object(Map::new());
-        }
-        overwrite(&mut user, theirs);
-        self.save_user(user)
+        self.update_user(project, |previous, user| {
+            if conflicts(previous, user, &theirs) {
+                return Err("A setting changed outside this window. Reopen Agent to load the latest settings before editing it.".into());
+            }
+            overwrite(user, theirs);
+            Ok(())
+        })
     }
 
     /// Sets the key at `path` in one layer, the project's override or `settings.json` when `project` is None; None
     /// removes it, so the layers under it show through.
     pub fn set_key(&mut self, project: Option<&str>, path: &[&str], value: Option<Value>) -> Result<(), String> {
+        if path.is_empty() || path.iter().any(|key| key.is_empty()) {
+            return Err("Choose a setting before saving.".into());
+        }
         if self.locked(path) {
             return Err(format!("{} locks {}.", crate::policy::PATH, path.join(".")));
         }
         let Some(project) = project else {
-            let mut user = self.user.clone();
-            set_at(&mut user, path, value);
-            return self.save_user(user);
+            return self.update_user(None, |previous, user| {
+                let old = path.iter().try_fold(previous, |value, key| value.get(key));
+                let current = path.iter().try_fold(&*user, |value, key| value.get(key));
+                if current != old && current != value.as_ref() {
+                    return Err(format!("{} changed outside this window. Reopen Agent to load the latest settings before editing it.", path.join(".")));
+                }
+                set_at(user, path, value);
+                Ok(())
+            });
         };
         let mut record = self.project(project).unwrap_or(Project { path: project.to_string(), ..Project::default() });
         set_at(&mut record.settings, path, value);
@@ -896,16 +1393,25 @@ impl Store {
 
     /// `policy.json` sets the key at `path` or an object above it.
     pub fn locked(&self, path: &[&str]) -> bool {
-        let mut pointer = String::new();
-        path.iter().any(|key| {
-            pointer.push_str(&format!("/{key}"));
-            self.policy.settings.pointer(&pointer).is_some_and(|value| !value.is_null())
-        })
+        path.first().is_some_and(|key| self.policy.settings.get(key).is_some_and(|value| !value.is_null()))
     }
 
-    fn save_user(&mut self, user: Value) -> Result<(), String> {
+    fn update_user(&mut self, project: Option<Project>, change: impl FnOnce(&Value, &mut Value) -> Result<(), String>) -> Result<(), String> {
+        let path = self.root.join("settings.json");
+        let _guard = edit_guard(&path)?;
+        let (mut user, original) = device_document(&path)?;
+        change(&self.user, &mut user)?;
         resolve(&[&user])?;
-        write_json(&self.root.join("settings.json"), &user)?;
+        let save = || {
+            if device_document(&path)?.1 != original {
+                return Err("Settings changed outside this window while saving. The file is unchanged. Reopen Agent to load the latest settings.".into());
+            }
+            write_json(&path, &user)
+        };
+        match project {
+            Some(project) => self.write_project(project, save)?,
+            None => save()?,
+        }
         self.user = user;
         Ok(())
     }
@@ -921,10 +1427,19 @@ impl Store {
 
     /// Adds or replaces the project's record; overrides that are not valid settings are refused.
     pub fn save_project(&mut self, project: Project) -> Result<(), String> {
+        self.write_project(project, || Ok(()))
+    }
+
+    fn write_project(&mut self, mut project: Project, commit: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        self.incompatible.check_project(&project.path)?;
         resolve(&[&project.settings])?;
-        self.index.append(std::slice::from_ref(&project))?;
+        let known = self.projects.iter_mut().find(|known| known.path == project.path);
+        if let Some(saved) = known.as_deref() {
+            keep_extensions(&mut project.extra, &saved.extra);
+        }
+        self.index.file.append_with(&framed(&payloads(std::slice::from_ref(&project))?), commit)?;
         self.written += 1;
-        match self.projects.iter_mut().find(|known| known.path == project.path) {
+        match known {
             Some(known) => *known = project,
             None => self.projects.push(project),
         }
@@ -932,17 +1447,40 @@ impl Store {
     }
 
     pub fn layout(&self) -> Option<Value> {
-        self.layout.clone()
+        self.layout.as_ref().map(|record| record.dock.clone())
     }
 
     /// Writes the layout when it differs from the last one written.
-    pub fn save_layout(&mut self, dock: Value) -> Result<(), String> {
-        if self.layout.as_ref() == Some(&dock) {
-            return Ok(());
+    pub fn save_layout(&mut self, mut dock: Value) -> Result<(), String> {
+        if self.incompatible.layout {
+            return Err("A newer version of Agent saved this layout. Reopen it with that version. The layout is unchanged.".into());
         }
-        self.index.append(&[Layout { kind: LayoutKind::Layout, id: (), dock: dock.clone() }])?;
+        if let Some(record) = &self.layout {
+            if record.dock["version"] == dock["version"] {
+                preserve_layout_fields(&mut dock, &record.dock);
+            }
+            if record.dock == dock {
+                return Ok(());
+            }
+            if record.dock["version"].as_u64() > dock["version"].as_u64()
+                || (record.dock.get("version").is_some() && crate::layout::Layout::read(&record.dock).is_none() && crate::layout::Layout::read(&dock).is_some())
+            {
+                return Err("The saved layout uses an unsupported format. Open it with a compatible Agent. The original layout is unchanged.".into());
+            }
+            if record.dock["version"] == 1 && dock["version"] == 2 && crate::layout::Layout::read(&dock).is_some() {
+                // GPUI cannot read a v2 dock. Keep the entire old index for
+                // rollback before compaction can discard its last v1 record.
+                let path = &self.index.file.path;
+                let _guard = self.index.file.lock()?;
+                let bytes = fs::read(path).map_err(|error| format!("Cannot read {} for backup: {error}", path.display()))?;
+                backup(path, ".pre-migration", &bytes)?;
+            }
+        }
+        let extra = self.layout.as_ref().map(|record| record.extra.clone()).unwrap_or_default();
+        let record = Box::new(Layout { kind: LayoutKind::Layout, id: (), dock, extra });
+        self.index.append(std::slice::from_ref(&record))?;
         self.written += 1;
-        self.layout = Some(dock);
+        self.layout = Some(record);
         self.compact_when_grown()
     }
 
@@ -951,30 +1489,63 @@ impl Store {
     }
 
     fn compact_when_grown(&mut self) -> Result<(), String> {
-        if self.written > 4 * self.live() {
-            self.compact()?;
+        if self.written > 4 * self.live()
+            && let Err(error) = self.compact()
+        {
+            self.report(format!("The change was saved but the index could not be compacted. {error}"));
         }
         Ok(())
     }
     pub fn session(&self, id: &str) -> Option<SessionMeta> {
-        self.sessions.iter().find(|session| session.id == id).cloned()
+        self.temporary.get(id).or_else(|| self.sessions.iter().find(|session| session.id == id)).cloned()
+    }
+
+    /// Detached windows share the same drafts. A worker already in flight at
+    /// deletion can only update its old map, even if the id gets reused.
+    pub fn private_editor_drafts(&mut self, id: &str) -> Result<PrivateEditorDrafts, String> {
+        if !self.temporary.contains_key(id) {
+            return Err("The private session is no longer available.".into());
+        }
+        Ok(self.private_editor_drafts.entry(id.to_owned()).or_default().clone())
     }
 
     /// Drops the session from the index and unlinks its log.
     pub fn delete_session(&mut self, id: &str) -> Result<(), String> {
-        self.sessions.retain(|session| session.id != id);
-        self.write_peer_card();
-        self.compact()?;
-        let path = self.root.join("sessions").join(format!("{id}.log"));
-        match fs::remove_file(&path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(format!("Cannot delete {}: {error}", path.display())),
-            _ => Ok(()),
+        if self.temporary.remove(id).is_some() {
+            self.private_editor_drafts.remove(id);
+            self.set_running(id, false);
+            self.set_unreachable(id, false);
+            return Ok(());
         }
+        self.incompatible.check_session(id)?;
+        let position = self.sessions.iter().position(|session| session.id == id).ok_or_else(|| format!("No session {id}. Its files are unchanged."))?;
+        let path = self.session_log(id);
+        let transcript = match OpenOptions::new().read(true).write(true).open(&path) {
+            Ok(file) => Some(file),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(format!("Cannot open {} for deletion: {error}. The session is unchanged.", path.display())),
+        };
+        let _guard = transcript.as_ref().map(|file| exclusive(file, &path)).transpose()?;
+        let removed = self.sessions.remove(position);
+        if let Err(error) = self.compact() {
+            self.sessions.insert(position, removed);
+            return Err(error);
+        }
+        if transcript.is_some()
+            && let Err(error) = fs::remove_file(&path)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            self.sessions.insert(position, removed);
+            self.compact().map_err(|rollback| format!("Cannot delete {}: {error}. Failed to restore its index entry: {rollback}", path.display()))?;
+            return Err(format!("Cannot delete {}: {error}. The session is still available.", path.display()));
+        }
+        self.write_peer_card();
+        Ok(())
     }
 
     /// Newest first.
     pub fn sessions(&self) -> Vec<SessionMeta> {
-        let mut sessions = self.sessions.clone();
+        let mut sessions: Vec<_> = self.sessions.iter().filter(|s| !self.temporary.contains_key(&s.id)).chain(self.temporary.values()).cloned().collect();
         sessions.sort_by_key(|session| std::cmp::Reverse(session.updated));
         sessions
     }
@@ -995,7 +1566,7 @@ impl Store {
 
     fn write_peer_card(&self) {
         let Some((card, socket)) = &self.peer_card else { return };
-        let listed = self.sessions().into_iter().filter(|meta| !meta.archived).take(PEER_THREADS);
+        let listed = self.sessions().into_iter().filter(|meta| !meta.archived && !meta.private).take(PEER_THREADS);
         let sessions: Vec<Value> = listed.map(|meta| json!({"session": meta.id, "title": meta.title, "cwd": meta.cwd, "busy": self.running.contains(&meta.id)})).collect();
         let text = json!({"pid": std::process::id(), "socket": socket, "sessions": sessions}).to_string();
         if let Err(error) = fs::write(card, text) {
@@ -1043,10 +1614,29 @@ impl Store {
         self.awake.is_some()
     }
 
-    pub fn save_session(&mut self, meta: SessionMeta) -> Result<(), String> {
+    pub fn save_session(&mut self, mut meta: SessionMeta) -> Result<(), String> {
+        self.incompatible.check_session(&meta.id)?;
+        // A stale view must not make an already private conversation durable again.
+        if meta.private || self.temporary.contains_key(&meta.id) || crate::agents::attach::private_command(&meta.command) {
+            meta.private = true;
+            crate::agents::attach::require_private(&mut meta.command);
+            meta.title = "Private session".into();
+            if let Some(saved) = self.temporary.get(&meta.id) {
+                keep_extensions(&mut meta.extra, &saved.extra);
+            }
+            let first = self.temporary.insert(meta.id.clone(), meta).is_none();
+            if first {
+                self.write_peer_card();
+            }
+            return Ok(());
+        }
+        let known = self.sessions.iter_mut().find(|session| session.id == meta.id);
+        if let Some(saved) = known.as_deref() {
+            keep_extensions(&mut meta.extra, &saved.extra);
+        }
         self.index.append(std::slice::from_ref(&meta))?;
         self.written += 1;
-        match self.sessions.iter_mut().find(|session| session.id == meta.id) {
+        match known {
             Some(session) => *session = meta,
             None => self.sessions.push(meta),
         }
@@ -1056,26 +1646,38 @@ impl Store {
 
     /// Rewrites the index with one record per project and session: a temporary file, then a rename.
     fn compact(&mut self) -> Result<(), String> {
+        let current = self.index.file.clone();
+        let _guard = current.lock()?;
         let path = self.root.join("index.log");
-        let temporary = self.root.join("index.log.tmp");
-        let _ = fs::remove_file(&temporary);
-        let (mut log, _) = Log::open::<IndexRecord>(&temporary)?;
-        log.append_payloads(&self.index.unknown)?;
-        log.append(&self.projects)?;
-        log.append(&self.sessions)?;
-        if let Some(dock) = &self.layout {
-            log.append(&[Layout { kind: LayoutKind::Layout, id: (), dock: dock.clone() }])?;
+        let mut bytes = framed(self.index.unknown.iter().map(|record| &record.bytes));
+        bytes.extend(framed(&payloads(&self.projects)?));
+        bytes.extend(framed(&payloads(&self.sessions)?));
+        if let Some(layout) = &self.layout {
+            bytes.extend(framed(&payloads(std::slice::from_ref(layout))?));
         }
-        log.sync()?;
-        fs::rename(&temporary, &path).map_err(|error| format!("Cannot replace {}: {error}", path.display()))?;
-        self.index = Log::open::<IndexRecord>(&path)?.0;
+        let file = replace(&path, |file| file.write_all(&bytes))?;
+        self.index.file = Arc::new(LogFile { file, path, length: AtomicU64::new(bytes.len() as u64), failure: OnceLock::new() });
         self.written = self.live();
         Ok(())
     }
 
     /// The session's log and its records.
     pub fn open_session(&self, id: &str) -> Result<(Log, Vec<Record>), String> {
-        Log::open::<Record>(&self.session_log(id))
+        if self.temporary.contains_key(id) {
+            return Err("This session is private. No transcript was written. Use /export with a Markdown path to save a copy.".into());
+        }
+        self.incompatible.check_session(id)?;
+        // Never recreate a disconnected store under the former mount point.
+        let _guard = self.index.file.lock()?;
+        let path = self.session_log(id);
+        // A read-only view may show the readable prefix. Writers derive the next sequence from the last
+        // readable record, so an unsupported tail would otherwise let them reuse a newer event's sequence.
+        Log::open_checked::<Record>(&path, |records, unknown| {
+            if unknown.last().is_some_and(|record| record.before == records.len()) || records.last().is_some_and(|record| record.seq == u64::MAX) {
+                return Err(unsupported_history(&path));
+            }
+            Ok(())
+        })
     }
 
     /// The coordinator's folder: `AGENTS.md` its rules, `CREW.md` its crew's, `NOTES.md` and `reports/`.
@@ -1097,7 +1699,7 @@ impl Store {
 
     /// Replaces the schedules and writes `schedules.json`.
     pub fn save_schedules(&mut self, schedules: Vec<crate::wake::Schedule>) -> Result<(), String> {
-        crate::wake::save(&self.root, &schedules)?;
+        crate::wake::save_if_current(&self.root, Some(&self.schedules), &schedules)?;
         self.schedules = schedules;
         Ok(())
     }
@@ -1111,8 +1713,27 @@ impl Store {
 /// The whole records in the log at `path`, read only: unlike `Log::open` it never cuts a torn tail, since the session
 /// may be appending to it right now. A missing or unreadable log has none.
 pub fn read_records(path: &Path) -> Vec<Record> {
-    settle();
-    fs::read(path).map(|bytes| parse(&bytes).0).unwrap_or_default()
+    try_read_records(path).unwrap_or_default()
+}
+
+fn unsupported_history(path: &Path) -> String {
+    format!("Cannot read this session history in {}. Open it with a compatible Agent or restore its backup before continuing.", path.display())
+}
+
+/// Read history without attempting a repair. An absent log is normal for new
+/// and server-backed sessions. An unreadable one must never look like a new chat.
+pub fn try_read_records(path: &Path) -> Result<Vec<Record>, String> {
+    wait_for_writer()?;
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("Cannot read {}: {error}. Check the folder and file permissions before continuing.", path.display())),
+    };
+    let (records, _, _) = parse(&bytes);
+    if records.is_empty() && !bytes.is_empty() {
+        return Err(unsupported_history(path));
+    }
+    Ok(records)
 }
 
 pub fn now_ms() -> u64 {
@@ -1123,11 +1744,12 @@ pub fn now_ms() -> u64 {
 mod tests {
     use super::*;
     use crate::event::Event;
-    use std::process::{Command, Stdio};
 
     #[test]
     #[cfg(target_os = "macos")]
     fn caffeinate_runs_while_any_turn_runs() {
+        use std::process::{Command, Stdio};
+
         let mut store = Store::open(&temp_dir("caffeinate")).unwrap();
         let alive = |pid: u32| Command::new("kill").args(["-0", &pid.to_string()]).stderr(Stdio::null()).status().unwrap().success();
         store.set_running("a", true);
@@ -1255,6 +1877,215 @@ mod tests {
         assert_eq!(Log::open::<Record>(&path).unwrap().1, records);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn sync_reports_a_partial_queued_write_and_preserves_the_committed_prefix() {
+        const CHILD: &str = "ADE_TEST_STORE_LIMIT";
+        if std::env::var_os(CHILD).is_none() {
+            let exe = std::env::current_exe().unwrap();
+            let result = std::process::Command::new(exe).args(["--exact", "store::tests::sync_reports_a_partial_queued_write_and_preserves_the_committed_prefix"]).env(CHILD, "1").output().unwrap();
+            assert!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+            return;
+        }
+        let path = temp_dir("limited").join("s.log");
+        let (mut log, _) = Log::open::<Record>(&path).unwrap();
+        let first = text(0, "already committed");
+        log.append(std::slice::from_ref(&first)).unwrap();
+        log.sync().unwrap();
+        let expected = fs::read(&path).unwrap();
+        let limit = expected.len() as libc::rlim_t + 4;
+        // Only this test process: simulate a file that cannot grow past half a frame header.
+        // SAFETY: SIG_IGN and the rlimit are valid for these calls.
+        unsafe {
+            assert_ne!(libc::signal(libc::SIGXFSZ, libc::SIG_IGN), libc::SIG_ERR);
+            assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &libc::rlimit { rlim_cur: limit, rlim_max: limit }), 0);
+        }
+        log.append_queued(&[text(1, "interrupted")]).unwrap();
+        assert!(log.sync().is_err());
+        assert!(log.append_queued(&[text(2, "would leave a gap")]).is_err());
+        assert_eq!(fs::read(&path).unwrap(), expected);
+        let (_, read) = Log::open::<Record>(&path).unwrap();
+        assert_eq!(read, [first]);
+    }
+
+    #[test]
+    fn a_private_editor_draft_is_session_scoped_and_freed_at_delete() {
+        let home = temp_dir("private-editor");
+        let mut store = Store::open(&home).unwrap();
+        let session = SessionMeta { id: "temporary".into(), private: true, ..SessionMeta::default() };
+        assert!(store.private_editor_drafts("temporary").is_err());
+        store.save_session(session.clone()).unwrap();
+        let drafts = store.private_editor_drafts("temporary").unwrap();
+        let weak = Arc::downgrade(&drafts);
+        drafts.lock().unwrap().entry(home.clone()).or_default().insert("notes".into(), EditorDraft { text: "private text".into(), revision: "sample".into() });
+        drop(drafts);
+        store.compact().unwrap();
+        assert_eq!(store.private_editor_drafts("temporary").unwrap().lock().unwrap()[&home]["notes"].text, "private text");
+        store.delete_session("temporary").unwrap();
+        assert!(weak.upgrade().is_none());
+        store.save_session(session).unwrap();
+        assert!(store.private_editor_drafts("temporary").unwrap().lock().unwrap().is_empty());
+        assert!(!home.join("editor-drafts").exists());
+        assert!(!String::from_utf8_lossy(&fs::read(home.join("index.log")).unwrap()).contains("private text"));
+    }
+
+    #[test]
+    fn temporary_metadata_survives_compaction_in_memory_only() {
+        let home = temp_dir("private-metadata");
+        let mut store = Store::open(&home).unwrap();
+        let original = SessionMeta { id: "original".into(), draft: "saved".into(), ..SessionMeta::default() };
+        store.save_session(original.clone()).unwrap();
+        let private = SessionMeta {
+            private: true,
+            command: vec!["agent".into(), "serve".into(), "--".into(), "name".into()],
+            draft: "private draft".into(),
+            agent_session: "private-cli".into(),
+            ..original.clone()
+        };
+        store.save_session(private.clone()).unwrap();
+        store.save_session(SessionMeta { private: false, draft: "private stale".into(), ..private }).unwrap();
+        let another = SessionMeta { id: "other".into(), command: vec!["agent".into(), "serve".into(), "--no-session".into()], draft: "private start".into(), ..SessionMeta::default() };
+        store.save_session(another).unwrap();
+        store.publish_peers(&home.join("peers"), home.join("demo.sock")).unwrap();
+        let card = store.peer_card.as_ref().unwrap().0.clone();
+        let public: Value = serde_json::from_slice(&std::fs::read(card).unwrap()).unwrap();
+        assert_eq!(public["sessions"], json!([]));
+        store.compact().unwrap();
+        assert_eq!(store.sessions().len(), 2);
+        assert!(store.session("other").unwrap().private);
+        assert_eq!(store.session("original").unwrap().draft, "private stale");
+        assert_eq!(store.session("original").unwrap().command, ["agent", "serve", "--no-session", "--", "name"]);
+        assert!(store.open_session("other").is_err());
+        let index = std::fs::read(home.join("index.log")).unwrap();
+        assert!(!String::from_utf8_lossy(&index).contains("private"));
+        store.delete_session("other").unwrap();
+        assert!(store.session("other").is_none());
+        drop(store);
+        assert_eq!(Store::open(&home).unwrap().sessions(), vec![original]);
+    }
+
+    #[test]
+    fn a_busy_index_rejects_an_edit_and_deletion_without_changing_memory_or_disk() {
+        let dir = temp_dir("busy-index");
+        let mut store = Store::open(&dir).unwrap();
+        let first = SessionMeta { id: "s1".into(), ..SessionMeta::default() };
+        store.save_session(first.clone()).unwrap();
+        store.open_session("s1").unwrap().0.append(&[text(0, "saved")]).unwrap();
+        let index = File::open(dir.join("index.log")).unwrap();
+        let lock = exclusive(&index, &dir.join("index.log")).unwrap();
+        assert!(store.save_session(SessionMeta { title: "would be lost".into(), ..first.clone() }).is_err());
+        assert!(store.delete_session("s1").is_err());
+        assert_eq!(store.session("s1").unwrap().title, first.title);
+        assert!(store.session_log("s1").exists());
+        drop(lock);
+        assert_eq!(Store::open(&dir).unwrap().session("s1").unwrap().title, first.title);
+        store.delete_session("s1").unwrap();
+        assert!(Store::open(&dir).unwrap().session("s1").is_none());
+    }
+
+    #[test]
+    fn an_outdated_writer_cannot_lose_newer_records_when_the_index_is_compacted() {
+        let dir = temp_dir("stale-store");
+        let mut stale = Store::open(&dir).unwrap();
+        let mut first = Store::open(&dir).unwrap();
+        let update = |title: &str| SessionMeta { id: "a".into(), title: title.into(), ..SessionMeta::default() };
+        first.save_session(update("saved")).unwrap();
+        assert!(stale.compact().is_err());
+        let mut other = Store::open(&dir).unwrap();
+        first.compact().unwrap();
+        assert!(other.save_session(update("stale")).is_err());
+        assert_eq!(Store::open(&dir).unwrap().session("a").unwrap().title, "saved");
+    }
+
+    #[test]
+    fn a_replaced_transcript_cannot_be_confirmed_through_its_old_handle() {
+        let dir = temp_dir("replaced-before-sync");
+        let path = dir.join("s.log");
+        let (log, _) = Log::open::<Record>(&path).unwrap();
+        let old = text(0, "old");
+        let new = text(0, "new");
+        log.append_queued(std::slice::from_ref(&old)).unwrap();
+        wait_for_writer().unwrap();
+        let moved = dir.join("previous.log");
+        fs::rename(&path, &moved).unwrap();
+        let (mut other, _) = Log::open::<Record>(&path).unwrap();
+        other.append(std::slice::from_ref(&new)).unwrap();
+        other.sync().unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().len(), fs::metadata(&moved).unwrap().len());
+        assert!(log.sync().is_err());
+        assert_eq!(read_records(&path), [new]);
+        assert_eq!(read_records(&moved), [old]);
+    }
+
+    #[test]
+    fn a_busy_transcript_can_be_confirmed_once_the_other_writer_releases_it() {
+        let path = temp_dir("busy-before-sync").join("s.log");
+        let (log, _) = Log::open::<Record>(&path).unwrap();
+        let record = text(0, "queued");
+        log.append_queued(std::slice::from_ref(&record)).unwrap();
+        wait_for_writer().unwrap();
+        let busy = File::open(&path).unwrap();
+        busy.try_lock().unwrap();
+        assert!(log.sync().is_err());
+        busy.unlock().unwrap();
+        log.sync().unwrap();
+        assert_eq!(read_records(&path), [record]);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_transcript_reopens_even_if_a_concurrent_fork_still_holds_its_descriptor() {
+        let path = temp_dir("inherited-transcript").join("s.log");
+        let (mut log, _) = Log::open::<Record>(&path).unwrap();
+        let direct = text(0, "direct");
+        let queued = text(1, "queued");
+        // A fork between acquiring the lock and releasing it shares this open file description until exec.
+        let inherited = log.file.file.try_clone().unwrap();
+        log.append(std::slice::from_ref(&direct)).unwrap();
+        log.append_queued(std::slice::from_ref(&queued)).unwrap();
+        log.sync().unwrap();
+        drop(log);
+        let (mut resumed, history) = Log::open::<Record>(&path).unwrap();
+        assert_eq!(history, [direct, queued]);
+        let next = text(2, "resumed");
+        resumed.append(std::slice::from_ref(&next)).unwrap();
+        resumed.sync().unwrap();
+        assert_eq!(read_records(&path), [history, vec![next]].concat());
+        drop(inherited);
+    }
+
+    #[test]
+    fn a_turn_barrier_and_a_stream_never_race_the_same_descriptor() {
+        let path = temp_dir("concurrent-confirmation").join("s.log");
+        let (log, _) = Log::open::<Record>(&path).unwrap();
+        let records = (0..100).map(|seq| text(seq, "line")).collect::<Vec<_>>();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for record in &records {
+                    log.append_queued(std::slice::from_ref(record)).unwrap();
+                }
+            });
+            for _ in 0..10 {
+                log.sync().unwrap();
+            }
+        });
+        log.sync().unwrap();
+        assert_eq!(read_records(&path), records);
+    }
+
+    #[test]
+    fn a_direct_append_waits_for_queued_records_on_the_same_log() {
+        let path = temp_dir("mixed-queue").join("s.log");
+        let (mut log, _) = Log::open::<Record>(&path).unwrap();
+        let records = (0..100).map(|seq| text(seq, "line")).collect::<Vec<_>>();
+        for pair in records.as_chunks::<2>().0 {
+            log.append_queued(&pair[..1]).unwrap();
+            log.append(&pair[1..]).unwrap();
+        }
+        log.sync().unwrap();
+        assert_eq!(read_records(&path), records);
+    }
+
     #[test]
     fn a_torn_last_record_is_cut_and_every_whole_record_comes_back() {
         let dir = temp_dir("torn");
@@ -1329,6 +2160,150 @@ mod tests {
     }
 
     #[test]
+    fn a_session_with_only_newer_events_is_not_resumed_as_an_empty_chat() {
+        let dir = temp_dir("future-session-events");
+        let store = Store::open(&dir).unwrap();
+        let path = store.session_log("s1");
+        let (mut log, _) = Log::open::<Value>(&path).unwrap();
+        log.append(&[json!({"seq":7,"at":10,"event":{"type":"future_event"}})]).unwrap();
+        drop(log);
+        let original = fs::read(&path).unwrap();
+        assert!(try_read_records(&path).is_err());
+        assert!(store.open_session("s1").is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn a_newer_last_event_keeps_its_sequence_number_and_the_readable_prefix() {
+        let dir = temp_dir("future-tail");
+        let store = Store::open(&dir).unwrap();
+        let path = store.session_log("s1");
+        let (mut log, _) = Log::open::<Value>(&path).unwrap();
+        let first = text(0, "earlier");
+        let unknown = from_the_future(&text(1, "newer"), "agent_text");
+        log.append(&[serde_json::to_value(&first).unwrap(), unknown]).unwrap();
+        let original = fs::read(&path).unwrap();
+        assert_eq!(try_read_records(&path).unwrap(), std::slice::from_ref(&first));
+        assert!(store.open_session("s1").is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        log.append(&[text(2, "readable again")]).unwrap();
+        let (_, read) = store.open_session("s1").unwrap();
+        assert_eq!(read, [first, text(2, "readable again")]);
+        log.append(&[text(u64::MAX, "no room for another sequence number")]).unwrap();
+        assert!(store.open_session("s1").is_err());
+    }
+
+    #[test]
+    fn refusing_a_newer_history_never_repairs_its_trailer_in_place() {
+        let dir = temp_dir("future-trailer");
+        let store = Store::open(&dir).unwrap();
+        let path = store.session_log("s1");
+        let (mut log, _) = Log::open::<Value>(&path).unwrap();
+        log.append(&[serde_json::to_value(text(0, "earlier")).unwrap(), from_the_future(&text(1, "newer"), "agent_text")]).unwrap();
+        drop(log);
+        OpenOptions::new().append(true).open(&path).unwrap().write_all(b"future trailer").unwrap();
+        let original = fs::read(&path).unwrap();
+        assert!(store.open_session("s1").is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(!path.with_extension("log.corrupt").exists());
+    }
+
+    #[test]
+    fn a_read_only_transcript_distinguishes_absence_from_an_unreadable_or_partly_written_file() {
+        let dir = temp_dir("readonly-history");
+        let path = dir.join("s.log");
+        assert!(try_read_records(&path).unwrap().is_empty());
+        assert!(!path.exists());
+        let (mut log, _) = Log::open::<Record>(&path).unwrap();
+        assert!(try_read_records(&dir).is_err());
+        log.append(&[text(0, "question")]).unwrap();
+        drop(log);
+        OpenOptions::new().append(true).open(&path).unwrap().write_all(&[1, 2]).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(try_read_records(&path).unwrap(), [text(0, "question")]);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert!(!dir.join("s.log.corrupt").exists());
+    }
+
+    #[test]
+    fn a_failed_companion_write_rolls_back_the_project_append() {
+        let (mut store, _, project) = store_with_project("settings-rollback");
+        let prior = Project { path: project.clone(), settings: json!({"hibernate_minutes":11}), ..Project::default() };
+        store.save_project(prior.clone()).unwrap();
+        let index = store.root.join("index.log");
+        let bytes = fs::read(&index).unwrap();
+        let update = Project { settings: json!({"hibernate_minutes": 17}), ..prior.clone() };
+        assert!(store.write_project(update.clone(), || Err("Storage full.".to_string())).is_err());
+        assert_eq!(store.project(&project).unwrap(), prior);
+        assert_eq!(fs::read(&index).unwrap(), bytes);
+        store.save_project(update.clone()).unwrap();
+        assert_eq!(Store::open(&store.root).unwrap().project(&project).unwrap(), update);
+    }
+
+    #[test]
+    fn an_unrecognized_log_format_is_never_truncated() {
+        let dir = temp_dir("future-format");
+        fs::create_dir_all(&dir).unwrap();
+        let newer = b"ADE\x03\x00\x00\x00more recent storage format";
+        let path = dir.join("index.log");
+        fs::write(&path, newer).unwrap();
+        let opened = Store::open(&dir);
+        assert_eq!(fs::read(&path).unwrap(), newer);
+        assert!(opened.is_err());
+        assert!(!dir.join("index.log.corrupt").exists());
+        fs::remove_file(&path).unwrap();
+        let store = Store::open(&dir).unwrap();
+        let session = store.session_log("s1");
+        fs::create_dir_all(session.parent().unwrap()).unwrap();
+        fs::write(&session, newer).unwrap();
+        assert!(store.open_session("s1").is_err());
+        assert_eq!(fs::read(session).unwrap(), newer);
+    }
+
+    #[test]
+    fn a_second_recovery_keeps_both_originals_and_the_last_complete_write() {
+        let dir = temp_dir("two-recoveries");
+        let path = dir.join("s.log");
+        let (mut log, _) = Log::open::<Record>(&path).unwrap();
+        let first = text(0, "before the crash");
+        log.append(std::slice::from_ref(&first)).unwrap();
+        drop(log);
+        let interrupt = |suffix: &[u8]| {
+            OpenOptions::new().append(true).open(&path).unwrap().write_all(suffix).unwrap();
+            fs::read(&path).unwrap()
+        };
+        let before = interrupt(&[1, 2]);
+        let (mut log, records) = Log::open::<Record>(&path).unwrap();
+        assert_eq!(records.as_slice(), std::slice::from_ref(&first));
+        let second = text(1, "after the crash");
+        log.append(std::slice::from_ref(&second)).unwrap();
+        drop(log);
+        let after = interrupt(&[3, 4, 5]);
+        let (_, records) = Log::open::<Record>(&path).unwrap();
+        assert_eq!(records, [first.clone(), second]);
+        assert_eq!(fs::read(dir.join("s.log.corrupt")).unwrap(), before);
+        assert_eq!(fs::read(dir.join("s.log.corrupt.1")).unwrap(), after);
+
+        let restored = dir.join("restored.log");
+        fs::copy(dir.join("s.log.corrupt"), &restored).unwrap();
+        assert_eq!(Log::open::<Record>(&restored).unwrap().1, [first]);
+    }
+
+    #[test]
+    fn failed_backup_leaves_the_log_untouched() {
+        let dir = temp_dir("failed-backup");
+        // The log's component fits. Appending ".corrupt" would exceed the 255-byte limit.
+        let path = dir.join("s".repeat(252));
+        let (mut log, _) = Log::open::<Record>(&path).unwrap();
+        log.append(&[text(0, "before")]).unwrap();
+        drop(log);
+        OpenOptions::new().append(true).open(&path).unwrap().write_all(&[1, 2, 3]).unwrap();
+        let original = fs::read(&path).unwrap();
+        assert!(Log::open::<Record>(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
     fn compaction_keeps_index_records_this_build_cannot_read() {
         let dir = temp_dir("index-unknown");
         let (mut log, _) = Log::open::<serde_json::Value>(&dir.join("index.log")).unwrap();
@@ -1343,6 +2318,271 @@ mod tests {
         assert!(store.written < 10, "the index was compacted");
         let (_, read) = Log::open::<serde_json::Value>(&dir.join("index.log")).unwrap();
         assert!(read.contains(&future));
+    }
+
+    #[test]
+    fn a_foreign_private_marker_survives_compaction_without_exposing_a_public_revision() {
+        let dir = temp_dir("private-index-marker");
+        let path = dir.join("index.log");
+        let (mut log, _) = Log::open::<Value>(&path).unwrap();
+        let hidden = json!({"id":"secret","private":true,"title":"Hidden"});
+        log.append(&[json!({"id":"secret","title":"Old"}), hidden.clone(), json!({"id":"visible","private":false})]).unwrap();
+        drop(log);
+        for _ in 0..2 {
+            let mut store = Store::open(&dir).unwrap();
+            assert!(store.session("secret").is_none());
+            assert!(store.session("visible").is_some());
+            assert!(store.save_session(SessionMeta { id: "secret".into(), ..SessionMeta::default() }).is_err());
+            assert!(store.open_session("secret").is_err());
+            assert!(store.delete_session("secret").is_err());
+            store.compact().unwrap();
+        }
+        let (_, records) = Log::open::<Value>(&path).unwrap();
+        assert!(records.contains(&hidden));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_newer_incompatible_record_never_resurrects_a_stale_session_project_or_layout() {
+        let dir = temp_dir("incompatible-over-old");
+        let path = dir.join("index.log");
+        let (mut log, _) = Log::open::<Value>(&path).unwrap();
+        let newer =
+            [json!({"id":"s","section":"future","draft":"new draft"}), json!({"kind":"project","path":"/p","name":{"localized":"new name"}}), json!({"kind":"layout","workspaces":[{"version":14}]})];
+        log.append(&[json!({"id":"s","title":"old"}), json!({"kind":"project","path":"/p","name":"old"}), json!({"kind":"layout","dock":{"version":1}})]).unwrap();
+        log.append(&newer).unwrap();
+        drop(log);
+        for _ in 0..2 {
+            let mut store = Store::open(&dir).unwrap();
+            let before = fs::read(&path).unwrap();
+            assert!(store.session("s").is_none());
+            assert!(store.project("/p").is_none());
+            assert!(store.layout().is_none());
+            assert!(store.save_session(SessionMeta { id: "s".into(), ..SessionMeta::default() }).is_err());
+            assert!(store.open_session("s").is_err());
+            assert!(!store.session_log("s").exists());
+            assert!(store.delete_session("s").is_err());
+            assert!(store.save_project(Project { path: "/p".into(), ..Project::default() }).is_err());
+            assert!(store.set_key(Some("/p"), &["enter_sends"], Some(json!(false))).is_err());
+            assert!(store.change_settings(Some("/p"), |settings| settings.enter_sends = !settings.enter_sends).is_err());
+            assert!(!dir.join("settings.json").exists(), "an unreadable project must not redirect a change to device settings");
+            assert!(store.save_layout(json!({"version":2})).is_err());
+            assert_eq!(fs::read(&path).unwrap(), before);
+            store.save_session(SessionMeta { id: "editable".into(), ..SessionMeta::default() }).unwrap();
+            store.compact().unwrap();
+            let (_, read) = Log::open::<Value>(&path).unwrap();
+            assert_eq!(read.iter().rfind(|row| row["id"] == "s"), Some(&newer[0]));
+            assert_eq!(read.iter().rfind(|row| row["kind"] == "project"), Some(&newer[1]));
+            assert_eq!(read.iter().rfind(|row| row["kind"] == "layout"), Some(&newer[2]));
+            let original = framed(&payloads(&newer).unwrap());
+            assert!(fs::read(&path).unwrap().windows(original.len()).any(|bytes| bytes == original));
+        }
+    }
+
+    #[test]
+    fn a_later_compatible_index_record_stays_editable_after_a_downgrade_and_upgrade() {
+        let dir = temp_dir("compatible-over-old");
+        let path = dir.join("index.log");
+        let (mut log, _) = Log::open::<Value>(&path).unwrap();
+        log.append(&[json!({"id":"s","section":"future"}), json!({"id":"s","title":"back"})]).unwrap();
+        drop(log);
+        let mut store = Store::open(&dir).unwrap();
+        let mut session = store.session("s").unwrap();
+        assert_eq!(session.title, "back");
+        session.title = "edited".into();
+        store.save_session(session).unwrap();
+        store.compact().unwrap();
+        let reopened = Store::open(&dir).unwrap();
+        assert_eq!(reopened.session("s").unwrap().title, "edited");
+    }
+
+    #[test]
+    fn editing_then_compacting_keeps_newer_session_project_and_wake_fields() {
+        let dir = temp_dir("future-fields");
+        let path = dir.join("index.log");
+        let (mut log, _) = Log::open::<Value>(&path).unwrap();
+        let feature = json!({"selections": [7, 8], "theme": null});
+        let project = json!({"kind": "project", "path": "/p", "settings": {"worktree": {"strategy": "nested"}}, "custom": feature});
+        let session = json!({"id": "s1", "project": "/p", "cwd": "/p/w", "future": feature, "wake": {"branch": "main", "reaction": feature}});
+        log.append(&[project, session, json!({"id": "s10", "future": false})]).unwrap();
+        drop(log);
+        let mut store = Store::open(&dir).unwrap();
+        store.set_key(Some("/p"), &["worktree", "branchPrefix"], Some(json!("test/"))).unwrap();
+        for i in 0..15 {
+            let mut session = store.session("s1").unwrap();
+            session.title = format!("Title {i}");
+            session.wake.as_mut().unwrap().waiting = "review".into();
+            store.save_session(session).unwrap();
+        }
+        drop(store);
+        let (_, records) = Log::open::<Value>(&path).unwrap();
+        assert!(records.len() < 15);
+        let find = |key: &str, id: &str| records.iter().rfind(|item| item[key] == id).unwrap();
+        let project = find("path", "/p");
+        assert_eq!(project["custom"], feature);
+        assert_eq!(project["settings"]["worktree"], json!({"strategy": "nested", "branchPrefix": "test/"}));
+        let session = find("id", "s1");
+        assert_eq!(session["future"], feature);
+        assert_eq!(session["wake"]["reaction"], feature);
+        assert_eq!(session["wake"]["waiting"], "review");
+        assert_eq!(find("id", "s10")["future"], false);
+    }
+
+    #[test]
+    fn a_rebuilt_project_or_session_cannot_discard_unknown_fields() {
+        let dir = temp_dir("rebuilt-fields");
+        let mut store = Store::open(&dir).unwrap();
+        let extra = json!({"future":{"tabs":["one","two"]}});
+        store.save_session(serde_json::from_value(json!({"id":"s","opaque":extra})).unwrap()).unwrap();
+        store.save_project(serde_json::from_value(json!({"kind":"project","path":"/p","opaque":extra})).unwrap()).unwrap();
+        store.save_session(SessionMeta { id: "s".into(), title: "Updated".into(), ..SessionMeta::default() }).unwrap();
+        store.save_project(Project { path: "/p".into(), name: "Updated".into(), ..Project::default() }).unwrap();
+        store.compact().unwrap();
+        let reopened = Store::open(&dir).unwrap();
+        assert_eq!(reopened.session("s").unwrap().extra.get("opaque"), Some(&extra));
+        assert_eq!(reopened.project("/p").unwrap().extra.get("opaque"), Some(&extra));
+    }
+
+    #[test]
+    fn an_unknown_session_is_not_deleted_by_a_stale_request() {
+        let dir = temp_dir("missing-id");
+        let mut store = Store::open(&dir).unwrap();
+        store.open_session("other").unwrap().0.append(&[text(0, "from a different window")]).unwrap();
+        assert!(store.delete_session("other").is_err());
+        assert_eq!(read_records(&store.session_log("other")), [text(0, "from a different window")]);
+    }
+
+    #[test]
+    fn a_new_index_kind_is_never_an_empty_or_duplicate_session() {
+        let dir = temp_dir("future-kind");
+        let path = dir.join("index.log");
+        let (mut log, _) = Log::open::<Value>(&path).unwrap();
+        let newer = [
+            json!({"kind": "host", "name": "local"}),
+            json!({"kind": "model", "id": "s1", "name": "local"}),
+            json!({"kind": "project", "id": "s1", "newPath": "/future"}),
+            json!({"id": ""}),
+            json!({"format": 99}),
+        ];
+        log.append(&[json!({"id": "s1", "title": "Original"})]).unwrap();
+        log.append(&newer).unwrap();
+        drop(log);
+        let mut store = Store::open(&dir).unwrap();
+        assert_eq!(store.sessions().len(), 1);
+        assert_eq!(store.session("s1").unwrap().title, "Original");
+        for updated in 0..10 {
+            store.save_session(SessionMeta { id: "s2".into(), updated, ..SessionMeta::default() }).unwrap();
+        }
+        drop(store);
+        let (_, records) = Log::open::<Value>(&path).unwrap();
+        for entry in newer {
+            assert!(records.contains(&entry), "{entry}");
+        }
+    }
+
+    #[test]
+    fn a_missing_directory_rejects_an_edit_without_detaching_saved_data() {
+        let dir = temp_dir("lost-directory");
+        let root = dir.join("app");
+        let mut store = Store::open(&root).unwrap();
+        store.save_session(SessionMeta { id: "s1".into(), title: "before".into(), ..SessionMeta::default() }).unwrap();
+        let moved = dir.join("offline");
+        fs::rename(&root, &moved).unwrap();
+        let mut edit = store.session("s1").unwrap();
+        edit.title = "after".into();
+        assert!(store.save_session(edit.clone()).is_err());
+        assert!(store.set_key(None, &["enter_sends"], Some(json!(false))).is_err());
+        assert!(store.open_session("s1").is_err());
+        assert_eq!(store.session("s1").unwrap().title, "before");
+        assert!(!root.exists());
+        fs::rename(moved, &root).unwrap();
+        assert_eq!(Store::open(&root).unwrap().session("s1").unwrap().title, "before");
+        store.save_session(edit).unwrap();
+        assert_eq!(Store::open(&root).unwrap().session("s1").unwrap().title, "after");
+    }
+
+    #[test]
+    fn invalid_session_ids_do_not_name_logs_and_survive_as_opaque_index_records() {
+        let dir = temp_dir("unsafe-id");
+        let ids = ["", ".", "..", "p/q", "../index", "a\\b", "abc\0def"];
+        let path = dir.join("index.log");
+        let opaque = ids.map(|id| json!({"id": id, "title": "not a session"}));
+        let (mut index, _) = Log::open::<Value>(&path).unwrap();
+        index.append(&opaque).unwrap();
+        index.append(&[json!({"id":"valid"})]).unwrap();
+        drop(index);
+        let mut store = Store::open(&dir).unwrap();
+        assert_eq!(store.sessions().len(), 1);
+        for id in ids {
+            assert!(store.open_session(id).is_err());
+            assert!(store.save_session(SessionMeta { id: id.into(), ..SessionMeta::default() }).is_err());
+            assert!(store.delete_session(id).is_err());
+        }
+        store.compact().unwrap();
+        let (_, saved) = Log::open::<Value>(&path).unwrap();
+        for row in opaque {
+            assert!(saved.contains(&row));
+        }
+    }
+
+    #[test]
+    fn a_newer_layout_is_not_reset_when_the_window_uses_its_default_layout() {
+        let dir = temp_dir("future-layout");
+        let path = dir.join("index.log");
+        let future = json!({"kind":"layout","id":null,"dock":{"version":99,"panel":"future"},"monitors":[1,2]});
+        let (mut index, _) = Log::open::<Value>(&path).unwrap();
+        index.append(std::slice::from_ref(&future)).unwrap();
+        drop(index);
+        let bytes = fs::read(&path).unwrap();
+        let mut store = Store::open(&dir).unwrap();
+        assert!(store.save_layout(crate::layout::Layout::default().record()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        store.compact().unwrap();
+        assert_eq!(Log::open::<Value>(&path).unwrap().1, [future]);
+    }
+
+    #[test]
+    fn a_first_layout_upgrade_keeps_a_restorable_copy_of_the_gpui_index() {
+        let dir = temp_dir("gpui-migration");
+        let path = dir.join("index.log");
+        let gpui = json!({
+            "version": 1, "center": {"panel_name":"TabPanel","info":{"tabs":{"active_index":0}},
+            "children":[{"panel_name":"Chat","info":{"panel":null},"children":[],"future":true}]},
+            "monitor":{"future":[3,4]}
+        });
+        let mut store = Store::open(&dir).unwrap();
+        store.save_session(SessionMeta { id: "from-gpui".into(), ..SessionMeta::default() }).unwrap();
+        store.save_layout(gpui.clone()).unwrap();
+        let original = fs::read(&path).unwrap();
+        let upgraded = crate::layout::Layout::read(&gpui).unwrap().record();
+        store.save_layout(upgraded.clone()).unwrap();
+        store.compact().unwrap();
+        drop(store);
+        assert_eq!(Store::open(&dir).unwrap().layout(), Some(upgraded));
+        let copy = dir.join("index.log.pre-migration");
+        assert_eq!(fs::read(&copy).unwrap(), original);
+        fs::copy(copy, path).unwrap();
+        let restored = Store::open(&dir).unwrap();
+        assert_eq!(restored.layout(), Some(gpui));
+        assert!(restored.session("from-gpui").is_some());
+    }
+
+    #[test]
+    fn unknown_layout_metadata_stays_with_its_dock_and_tab_when_tabs_change_order() {
+        let dir = temp_dir("layout-fields");
+        let mut dock = crate::layout::Layout::default().record();
+        dock["layout"]["right"]["future"] = json!({"scale":3});
+        dock["layout"]["right"]["node"]["tabs"][1]["future"] = json!("files");
+        let mut store = Store::open(&dir).unwrap();
+        store.save_layout(dock).unwrap();
+        let mut after = crate::layout::Layout::default().record();
+        after["layout"]["right"]["node"]["tabs"].as_array_mut().unwrap().swap(0, 1);
+        store.save_layout(after).unwrap();
+        store.compact().unwrap();
+        let dock = Store::open(&dir).unwrap().layout().unwrap();
+        assert_eq!(dock["layout"]["right"]["future"]["scale"], 3);
+        assert_eq!(dock["layout"]["right"]["node"]["tabs"][0]["future"], "files");
+        assert!(dock["layout"]["right"]["node"]["tabs"][1].get("future").is_none());
     }
 
     #[test]
@@ -1365,7 +2605,7 @@ mod tests {
 
     #[test]
     fn a_layout_record_is_no_session_to_a_build_before_it() {
-        let record = serde_json::to_value(Layout { kind: LayoutKind::Layout, id: (), dock: json!({}) }).unwrap();
+        let record = serde_json::to_value(Layout { kind: LayoutKind::Layout, id: (), dock: json!({}), extra: Map::new() }).unwrap();
         assert!(serde_json::from_value::<SessionMeta>(record.clone()).is_err() && serde_json::from_value::<Project>(record).is_err());
     }
 
@@ -1396,6 +2636,25 @@ mod tests {
     }
 
     #[test]
+    fn an_open_transcript_cannot_be_deleted_under_a_writer() {
+        let dir = temp_dir("busy-transcript");
+        let mut store = Store::open(&dir).unwrap();
+        store.save_session(SessionMeta { id: "busy".into(), ..SessionMeta::default() }).unwrap();
+        let path = store.session_log("busy");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, framed(&[br#"{"seq":1,"at":1,"event":{"type":"future"}}"#.to_vec()])).unwrap();
+        let before = fs::read(&path).unwrap();
+        let writer = File::open(&path).unwrap();
+        writer.try_lock().unwrap();
+        assert!(store.delete_session("busy").is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(Store::open(&dir).unwrap().session("busy").is_some());
+        writer.unlock().unwrap();
+        store.delete_session("busy").unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
     fn a_deleted_session_leaves_the_index_and_its_log() {
         let dir = temp_dir("delete");
         let mut store = Store::open(&dir).unwrap();
@@ -1416,6 +2675,207 @@ mod tests {
         fs::create_dir_all(&project).unwrap();
         let path = project.to_string_lossy().into_owned();
         (Store::open(&dir).unwrap(), project, path)
+    }
+
+    #[test]
+    fn a_stale_temporary_file_is_not_overwritten_by_the_next_save_or_compaction() {
+        let dir = temp_dir("leftover-temp");
+        let mut store = Store::open(&dir).unwrap();
+        let settings_temp = dir.join("settings.json.tmp");
+        let index_temp = dir.join("index.log.tmp");
+        fs::write(&settings_temp, "recovery data").unwrap();
+        fs::write(&index_temp, "previous index").unwrap();
+        store.set_key(None, &["enter_sends"], Some(json!(false))).unwrap();
+        store.compact().unwrap();
+        assert_eq!(fs::read_to_string(settings_temp).unwrap(), "recovery data");
+        assert_eq!(fs::read_to_string(index_temp).unwrap(), "previous index");
+        assert!(!Store::open(&dir).unwrap().settings(None).enter_sends);
+    }
+
+    #[test]
+    fn a_read_only_settings_file_is_not_replaced_in_a_writable_directory() {
+        let dir = temp_dir("readonly-settings");
+        let path = dir.join("settings.json");
+        let mut store = Store::open(&dir).unwrap();
+        store.set_key(None, &["hibernate_minutes"], Some(json!(75))).unwrap();
+        let before = fs::read(&path).unwrap();
+        let permissions = fs::metadata(&path).unwrap().permissions();
+        let mut protected = permissions.clone();
+        protected.set_readonly(true);
+        fs::set_permissions(&path, protected).unwrap();
+        assert!(store.set_key(None, &["hibernate_minutes"], Some(json!(90))).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(fs::metadata(&path).unwrap().permissions().readonly());
+        assert_eq!(store.settings(None).hibernate_minutes, 75);
+        fs::set_permissions(&path, permissions).unwrap();
+        store.set_key(None, &["hibernate_minutes"], Some(json!(90))).unwrap();
+        assert_eq!(Store::open(&dir).unwrap().settings(None).hibernate_minutes, 90);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_is_never_replaced_or_followed_when_saving_private_data() {
+        let dir = temp_dir("settings-link");
+        let mut store = Store::open(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let managed = dir.join("managed.json");
+        fs::write(&managed, b"{}").unwrap();
+        std::os::unix::fs::symlink(&managed, &path).unwrap();
+        assert!(store.set_key(None, &["hibernate_minutes"], Some(json!(90))).is_err());
+        assert_eq!(fs::read_link(&path).unwrap(), managed);
+        assert_eq!(fs::read(&managed).unwrap(), b"{}");
+        fs::remove_file(&managed).unwrap();
+        assert!(write_json(&path, &json!({})).is_err());
+        assert_eq!(fs::read_link(&path).unwrap(), managed);
+        assert!(!managed.exists());
+    }
+
+    #[test]
+    fn a_full_device_mid_write_preserves_the_previous_settings_and_allows_a_retry() {
+        let dir = temp_dir("full");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let prior = br#"{"unknown":{"keep":true}}"#;
+        fs::write(&path, prior).unwrap();
+        let result = replace(&path, |file| {
+            file.write_all(b"{\"partial\":")?;
+            Err(io::Error::from(io::ErrorKind::StorageFull))
+        });
+        assert!(result.unwrap_err().contains("original is unchanged"));
+        assert_eq!(fs::read(&path).unwrap(), prior);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        write_json(&path, &json!({"retry": true})).unwrap();
+        assert_eq!(read_json::<Value>(&path).unwrap(), Some(json!({"retry": true})));
+    }
+
+    #[test]
+    fn a_failed_rename_cleans_up_only_its_own_temporary_file() {
+        let dir = temp_dir("rename-failed");
+        let target = dir.join("unwritable.json");
+        fs::create_dir_all(&target).unwrap();
+        assert!(write_json(&target, &json!({"draft": "private"})).is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert!(target.is_dir());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_duplicated_descriptor_does_not_keep_an_edit_locked_after_its_guard_drops() {
+        let dir = temp_dir("inherited-lock");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("keybindings.json");
+        let guard = edit_guard(&path).unwrap();
+        let inherited = guard.0.try_clone().unwrap();
+        assert!(edit_guard(&path).is_err());
+        drop(guard);
+        let _next = edit_guard(&path).unwrap();
+        drop(inherited);
+    }
+
+    #[test]
+    fn a_stale_bulk_settings_change_cannot_overwrite_a_different_choice_in_the_same_field() {
+        let dir = temp_dir("competing-settings");
+        let path = dir.join("settings.json");
+        let mut first = Store::open(&dir).unwrap();
+        let mut other = Store::open(&dir).unwrap();
+        first.change_settings(None, |settings| settings.hibernate_minutes = 75).unwrap();
+        let prior = fs::read(&path).unwrap();
+        let result = other.change_settings(None, |settings| {
+            settings.hibernate_minutes = 45;
+            settings.enter_sends = false;
+        });
+        assert!(result.unwrap_err().contains("outside this window"));
+        assert_eq!(fs::read(&path).unwrap(), prior);
+        assert!(other.settings(None).enter_sends);
+        other.change_settings(None, |settings| settings.hibernate_minutes = 75).unwrap();
+        assert_eq!(other.settings(None).hibernate_minutes, 75);
+    }
+
+    #[test]
+    fn a_competing_external_edit_is_detected_before_replacing_the_settings_file() {
+        let dir = temp_dir("external-settings");
+        let path = dir.join("settings.json");
+        let mut store = Store::open(&dir).unwrap();
+        let external = json!({"hibernate_minutes": 75, "future": {"extra": true}});
+        let result = store.update_user(None, |_, user| {
+            *user = json!({"enter_sends":false});
+            write_json(&path, &external)
+        });
+        assert!(result.unwrap_err().contains("outside this window"));
+        assert_eq!(read_json::<Value>(&path).unwrap().unwrap(), external);
+        assert!(store.settings(None).enter_sends);
+    }
+
+    #[test]
+    fn two_settings_writers_keep_independent_changes_and_opaque_nested_values() {
+        let dir = temp_dir("concurrent-settings");
+        let path = dir.join("settings.json");
+        let mut first = Store::open(&dir).unwrap();
+        let mut second = Store::open(&dir).unwrap();
+        first.set_key(None, &["notifications", "new_setting"], Some(json!({"keep":[1,2]}))).unwrap();
+        second.change_settings(None, |settings| settings.enter_sends = false).unwrap();
+        first.set_key(None, &["hibernate_minutes"], Some(json!(27))).unwrap();
+        let written = read_json::<Value>(&path).unwrap().unwrap();
+        assert_eq!(written, json!({"notifications":{"new_setting":{"keep":[1,2]}}, "enter_sends":false, "hibernate_minutes":27}));
+        let amended = json!({"notifications":{"newer":{"keep":true}}, "enter_sends":false, "hibernate_minutes":27});
+        write_json(&path, &amended).unwrap();
+        second.set_key(None, &["keep_awake"], Some(json!(true))).unwrap();
+        assert_eq!(read_json::<Value>(&path).unwrap().unwrap()["notifications"], amended["notifications"]);
+        first.change_settings(None, |settings| settings.worktree.branch_prefix = "team/".into()).unwrap();
+        second.change_settings(None, |settings| settings.worktree.start_from = Some("main".into())).unwrap();
+        let settings = Store::open(&dir).unwrap().settings(None);
+        assert_eq!(settings.worktree.branch_prefix, "team/");
+        assert_eq!(settings.worktree.start_from.as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn an_unreadable_or_locked_settings_file_is_unchanged_until_a_successful_retry() {
+        let dir = temp_dir("locked-settings");
+        let path = dir.join("settings.json");
+        let mut store = Store::open(&dir).unwrap();
+        store.set_key(None, &["enter_sends"], Some(json!(false))).unwrap();
+        let prior = fs::read(&path).unwrap();
+        let lock = edit_guard(&path).unwrap();
+        assert!(store.set_key(None, &["enter_sends"], Some(json!(true))).is_err());
+        assert_eq!(fs::read(&path).unwrap(), prior);
+        assert!(!store.settings(None).enter_sends);
+        drop(lock);
+        fs::write(&path, b"{").unwrap();
+        assert!(store.set_key(None, &["enter_sends"], Some(json!(true))).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"{");
+        fs::write(&path, prior).unwrap();
+        store.set_key(None, &["enter_sends"], Some(json!(true))).unwrap();
+        assert!(Store::open(&dir).unwrap().settings(None).enter_sends);
+    }
+
+    #[test]
+    fn a_busy_device_settings_file_does_not_apply_half_a_project_change() {
+        let (mut store, _, project) = store_with_project("settings-halves");
+        store.save_project(Project { path: project.clone(), settings: json!({"hibernate_minutes":11}), ..Project::default() }).unwrap();
+        let lock = edit_guard(&store.root.join("settings.json")).unwrap();
+        let change = |settings: &mut Settings| {
+            settings.hibernate_minutes = 13;
+            settings.enter_sends = false;
+        };
+        assert!(store.change_settings(Some(&project), change).is_err());
+        assert_eq!(store.settings(Some(&project)).hibernate_minutes, 11);
+        assert!(store.settings(Some(&project)).enter_sends);
+        drop(lock);
+        store.change_settings(Some(&project), change).unwrap();
+        let reopened = Store::open(&store.root).unwrap();
+        assert_eq!(reopened.settings(Some(&project)).hibernate_minutes, 13);
+        assert!(!reopened.settings(Some(&project)).enter_sends);
+    }
+
+    #[test]
+    fn empty_or_locked_paths_are_rejected_by_both_settings_writers() {
+        let dir = temp_dir("settings-policy");
+        let mut store = Store::open(&dir).unwrap();
+        store.policy.settings = json!({"keep_awake":false});
+        assert!(store.change_settings(None, |settings| settings.keep_awake = true).is_err());
+        assert!(store.set_key(None, &[], Some(json!(true))).is_err());
+        assert!(store.set_key(None, &[""], None).is_err());
+        assert!(!dir.join("settings.json").exists());
     }
 
     #[test]
@@ -1503,6 +2963,56 @@ mod tests {
         assert_eq!((settings.hibernate_minutes, settings.resume_on_start), (5, true));
         let written: Value = serde_json::from_slice(&fs::read(dir.join("settings.json")).unwrap()).unwrap();
         assert_eq!(written, serde_json::json!({"resume_on_start": true}));
+        let backup = dir.join("settings.json.pre-migration");
+        assert_eq!(fs::read_to_string(&backup).unwrap(), m2.to_string());
+        fs::copy(&backup, dir.join("settings.json")).unwrap();
+        let restored = Store::open(&dir).unwrap();
+        assert!(restored.settings(None).resume_on_start);
+        assert_eq!(restored.settings(Some(&project.to_string_lossy())).hibernate_minutes, 5);
+        assert_eq!(fs::read_to_string(&backup).unwrap(), m2.to_string());
+    }
+
+    #[test]
+    fn a_newer_settings_file_with_the_old_keys_keeps_explicit_defaults() {
+        let dir = temp_dir("explicit-defaults");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let mut user = serde_json::to_value(Settings::default()).unwrap();
+        user["future"] = json!({"favorite": "future-provider"});
+        fs::write(&path, user.to_string()).unwrap();
+        let project = dir.join("repo");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join("agent.json"), r#"{"enter_sends": false}"#).unwrap();
+        let store = Store::open(&dir).unwrap();
+        assert!(store.settings(Some(&project.to_string_lossy())).enter_sends);
+        assert_eq!(fs::read_to_string(path).unwrap(), user.to_string());
+        assert!(!dir.join("settings.json.pre-migration").exists());
+    }
+
+    #[test]
+    fn a_future_settings_envelope_is_not_merged_with_legacy_fields() {
+        let dir = temp_dir("future-settings");
+        let mut store = Store::open(&dir).unwrap();
+        let path = dir.join("settings.json");
+        for document in [json!({"version":99,"settings":{"enter_sends":false}}), json!({"schema_version":42,"devices":[{},{}]})] {
+            let bytes = serde_json::to_vec(&document).unwrap();
+            fs::write(&path, &bytes).unwrap();
+            assert!(Store::open(&dir).is_err());
+            assert!(store.change_settings(None, |settings| settings.enter_sends = false).is_err());
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn a_non_object_settings_document_is_never_replaced_with_defaults() {
+        let dir = temp_dir("unsupported-settings");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        for value in ["[1,2]", "false", "null", "42"] {
+            fs::write(&path, value).unwrap();
+            assert!(Store::open(&dir).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), value);
+        }
     }
 
     #[test]

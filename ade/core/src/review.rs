@@ -1,16 +1,21 @@
 //! The review model: a worktree's changes against the commit its session started from, the lines the agent wrote
 //! through `fs/write_text_file` or a Codex file change, and diff comments folded into one prompt.
 
+#[path = "review_git.rs"]
+pub mod git;
+#[path = "review_hunks.rs"]
+pub mod hunks;
+
 use std::collections::HashMap;
 use std::path::Path;
 
 use crate::event::{Event, Record};
-use crate::workspace::{Worktree, git, git_raw};
+use crate::workspace::{Worktree, git as run_git, git_raw};
 
 /// Mechanic 4: a diff past this is cut at a line end and its last hunk shown as truncated.
-const PATCH_LIMIT: usize = 3 << 20;
+pub(crate) const PATCH_LIMIT: usize = 3 << 20;
 /// Each untracked file is one git process: past this many, the rest are counted, not shown.
-const UNTRACKED_LIMIT: usize = 300;
+pub(crate) const UNTRACKED_LIMIT: usize = 300;
 
 pub struct Changes {
     /// Unified diff of every file; `truncated` when its last hunk was cut at `PATCH_LIMIT`.
@@ -36,7 +41,7 @@ pub struct Comment {
 /// session's `Event::Wrote` records.
 pub fn changes(worktree: &Worktree, wrote: &[Record]) -> Result<Changes, String> {
     let mut patch = diff(&worktree.path, &[&worktree.base, "--"])?;
-    let untracked = git(&worktree.path, &["ls-files", "-z", "--others", "--exclude-standard"])?;
+    let untracked = run_git(&worktree.path, &["ls-files", "-z", "--others", "--exclude-standard"])?;
     let mut omitted = 0;
     for (ix, name) in untracked.split('\0').filter(|name| !name.is_empty() && *name != crate::files::CANARY).enumerate() {
         // Sized first: git reads a file whole, and one huge log would push every file after it out of the diff.
@@ -56,7 +61,7 @@ pub fn changes(worktree: &Worktree, wrote: &[Record]) -> Result<Changes, String>
 /// characters, then the names of the untracked files.
 pub fn summary(worktree: &Worktree) -> Result<String, String> {
     let mut text: String = diff(&worktree.path, &["HEAD", "--"])?.chars().take(32_000).collect();
-    let untracked = git(&worktree.path, &["ls-files", "--others", "--exclude-standard"])?;
+    let untracked = run_git(&worktree.path, &["ls-files", "--others", "--exclude-standard"])?;
     if !untracked.is_empty() {
         text.push_str("\nNew files:\n");
         text.push_str(&untracked);
@@ -68,9 +73,14 @@ pub fn summary(worktree: &Worktree) -> Result<String, String> {
 /// their diff, the first 32,000 characters.
 pub fn pr_summary(worktree: &Worktree) -> Result<String, String> {
     let range = format!("{}..HEAD", worktree.base);
-    let log = git(&worktree.path, &["log", "--format=%s%n%b", &range, "--"])?;
+    let log = run_git(&worktree.path, &["log", "--format=%s%n%b", &range, "--"])?;
     let patch = diff(&worktree.path, &[&worktree.base, "HEAD", "--"])?;
     Ok(format!("Commits:\n{log}\n\nDiff:\n{patch}").chars().take(32_000).collect())
+}
+
+/// Cuts a patch past `PATCH_LIMIT` at its last line end before the limit; true when it cut.
+pub(crate) fn cut_patch(patch: &mut String) -> Result<bool, String> {
+    cut(patch)
 }
 
 /// Cuts a patch past `PATCH_LIMIT` at its last line end before the limit; true when it cut.
@@ -81,7 +91,7 @@ fn cut(patch: &mut String) -> Result<bool, String> {
     // A byte after a newline always starts a character.
     let end = patch.as_bytes()[..PATCH_LIMIT].iter().rposition(|&byte| byte == b'\n').map_or(0, |at| at + 1);
     if end == 0 {
-        return Err("The diff's first line is longer than 3 MiB; ADE does not show it.".into());
+        return Err("The diff's first line is longer than 3 MiB; Agent does not show it.".into());
     }
     patch.truncate(end);
     Ok(true)
@@ -148,6 +158,11 @@ pub fn patched(path: &Path, diff: &str) -> Vec<Event> {
     }
     flush(&mut run);
     writes
+}
+
+/// Public crate helper exposing `agent_lines` for turn/session review snapshots.
+pub(crate) fn agent_lines_for(records: &[Record], root: &Path) -> HashMap<String, Vec<usize>> {
+    agent_lines(records, root)
 }
 
 /// Replays the agent's writes under `root` into the lines each one left marked, then finds each marked line in the
@@ -296,7 +311,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[cfg(unix)]
     #[test]
     fn working_images_resolve_relative_links_inside_the_checkout() {
         let repo = workspace::test_support::repo("ade-507-working-image");
@@ -340,7 +354,7 @@ mod tests {
         assert_eq!(discard(&worktree, &[], None, &workspace::test_support::app_root(&repo), &Default::default()).unwrap(), Discard::Confirm(vec!["agent.txt".into()]));
         assert_eq!(discard(&worktree, &["agent.txt".into()], None, &workspace::test_support::app_root(&repo), &Default::default()).unwrap(), Discard::Removed(None));
         assert!(!worktree.path.exists());
-        assert!(!git(&repo, &["branch", "--list"]).unwrap().contains("ade/s1"));
+        assert!(!run_git(&repo, &["branch", "--list"]).unwrap().contains("ade/s1"));
     }
 
     #[test]
@@ -372,7 +386,7 @@ mod tests {
     fn paths_match_the_agents_marks_whatever_the_users_diff_config() {
         let repo = workspace::test_support::repo("diff-config");
         for (key, value) in [("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("core.quotePath", "true"), ("diff.upper.textconv", "tr a-z A-Z")] {
-            git(&repo, &["config", key, value]).unwrap();
+            run_git(&repo, &["config", key, value]).unwrap();
         }
         std::fs::write(repo.join(".gitattributes"), "*.md diff=upper\n").unwrap();
         workspace::test_support::commit_all(&repo, "attributes");

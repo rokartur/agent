@@ -6,18 +6,6 @@ use serde_json::Value;
 
 use crate::event::{Event, Record, Tokens};
 
-/// Copies the visible history through `turns` user prompts for a new independent session.
-pub fn fork_events(records: &[Record], turns: usize) -> Vec<Event> {
-    let end = records.iter().enumerate().filter(|(_, record)| matches!(record.event, Event::User { .. })).nth(turns).map_or(records.len(), |(at, _)| at);
-    // Without `Started`, which names the agent session the copy must not resume, and without the source's title.
-    let copied = |record: &&Record| !matches!(record.event, Event::Started { .. } | Event::Replay | Event::Title { .. });
-    let mut events: Vec<Event> = records[..end].iter().filter(copied).map(|record| record.event.clone()).collect();
-    if Turn::of(&records[..end]).open {
-        events.push(Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None });
-    }
-    events
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Turn {
     /// The last Turn started and has not ended.
@@ -72,6 +60,13 @@ impl Turn {
         let mut effects = Vec::new();
         for record in records {
             match &record.event {
+                Event::Replay => {
+                    // A replay replaces server state, including requests and approvals from a disconnected turn.
+                    let queued = std::mem::take(&mut self.queued);
+                    *self = Self { queued, ..Default::default() };
+                    effects.clear();
+                    effects.extend([Effect::Running(false), Effect::Failed(false)]);
+                }
                 Event::TurnStart => {
                     (self.open, self.tool) = (true, None);
                     self.requests.clear();
@@ -172,26 +167,6 @@ mod tests {
     }
 
     #[test]
-    fn copied_history_leaves_the_source_agent_behind_and_closes_an_open_turn() {
-        let prompt = |text: &str| Event::User { text: text.into(), attachments: Vec::new() };
-        let source = records(vec![
-            Event::Started { agent_session: "original".into(), resumed: false, version: String::new() },
-            Event::Title { title: "Source".into() },
-            Event::Replay,
-            prompt("first"),
-            Event::TurnStart,
-            end("end_turn"),
-            prompt("second"),
-            Event::TurnStart,
-        ]);
-        assert_eq!(fork_events(&source, 1), vec![prompt("first"), Event::TurnStart, end("end_turn")]);
-        let copied = fork_events(&source, 2);
-        assert!(matches!(copied.last(), Some(Event::TurnEnd { .. })));
-        assert!(!Turn::of(&records(copied)).open);
-        assert!(Turn::of(&source).open);
-    }
-
-    #[test]
     fn the_state_after_each_list_of_events() {
         let answered = Event::Answered { request: json!(1), answer: Value::Null };
         // Name, events, then the Turn is open, the request it waits on, the tool it runs.
@@ -200,6 +175,7 @@ mod tests {
             ("nothing", vec![], false, None, None),
             ("a running Turn", vec![Event::TurnStart, tool("ls")], true, None, Some("ls")),
             ("an ended Turn shows no tool", vec![Event::TurnStart, tool("ls"), end("end_turn")], false, None, None),
+            ("a server replay closes a stale request", vec![Event::TurnStart, ask(1), Event::Replay], false, None, None),
             ("an open request", vec![Event::TurnStart, ask(1), ask(2)], true, Some("ask 1"), None),
             ("an answered request gives way to the next", vec![Event::TurnStart, ask(1), ask(2), answered.clone()], true, Some("ask 2"), None),
             ("a request of an ended Turn waits on nothing", vec![Event::TurnStart, ask(1), end("cancelled")], false, None, None),

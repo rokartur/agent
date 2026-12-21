@@ -31,7 +31,7 @@ pub fn start(command: &[String], launch: &Launch, cwd: &str, resume: &str, event
     let mut argv = command.to_vec();
     argv.extend([if resumed { "--resume" } else { "--session-id" }.to_string(), session.clone()]);
     let tui = Tui { terminal: terminal::spawn(cwd, "agent", Some(&argv), &env, true)? };
-    let _ = events.try_send(Event::Started { agent_session: session, resumed, version: String::new() });
+    let _ = events.try_send(Event::Started { private: false, agent_session: session, resumed, version: String::new() });
     Ok(tui)
 }
 

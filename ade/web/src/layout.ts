@@ -20,6 +20,8 @@ const nextId = () => `n${++lastId}`;
 
 /** A tab's identity in the window: one chat, diff, files and overview; a terminal or a lane per id. */
 export function tabKey(tab: Tab) {
+  if (tab.kind === "file") return "file:" + tab.id;
+  if (tab.kind === "browser" && tab.instance) return "browser:" + tab.instance;
   if (tab.kind === "terminal") return `terminal:${tab.terminal}`;
   if (tab.kind === "lane") return `lane:${tab.session}`;
   return tab.kind;
@@ -51,6 +53,30 @@ export function toSaved(workspace: Workspace): Layout {
     left: dock(workspace.left),
     right: dock(workspace.right),
     bottom: dock(workspace.bottom),
+  };
+}
+
+/** A resize may queue many edits. A pop-out or quit needs the last one confirmed,
+ * including writes the debounce timer already handed to IPC. */
+export function createLayoutWriter(save: (layout: Layout) => Promise<unknown>) {
+  let latest: Workspace | undefined;
+  let committed: Workspace | undefined;
+  let pending = Promise.resolve();
+  const drain = async () => {
+    while (latest && latest !== committed) {
+      const current = latest;
+      await save(toSaved(current));
+      committed = current;
+    }
+  };
+  return {
+    stage(workspace: Workspace) {
+      latest = workspace;
+    },
+    flush() {
+      pending = pending.then(drain, drain);
+      return pending;
+    },
   };
 }
 
@@ -156,15 +182,15 @@ export function openLane(workspace: Workspace, session: string): Workspace {
   return splitBeside(workspace, chat.group.id, "right", lane);
 }
 
-/** Shows a new terminal tab `terminal` in the bottom dock, opened. */
-export function addTerminal(workspace: Workspace, terminal: string): Workspace {
-  const bottom = workspace.bottom ?? {
+/** Shows a new terminal in the drawer or the right panel, opening the chosen dock. */
+export function addTerminal(workspace: Workspace, terminal: string, region: "bottom" | "right" = "bottom"): Workspace {
+  const dock = workspace[region] ?? {
     node: { kind: "group", id: nextId(), tabs: [], active: 0 },
-    size: 240,
+    size: region === "right" ? 540 : 280,
     open: true,
   };
-  const first = groups(bottom.node)[0]!;
-  const placed = { ...workspace, bottom: { ...bottom, open: true } };
+  const first = groups(dock.node)[0]!;
+  const placed = { ...workspace, [region]: { ...dock, open: true } };
   return edit(placed, (group) =>
     group.id === first.id
       ? { ...group, tabs: [...group.tabs, { kind: "terminal", terminal }], active: group.tabs.length }
@@ -172,22 +198,50 @@ export function addTerminal(workspace: Workspace, terminal: string): Workspace {
   );
 }
 
-/** Puts back a tab that comes home from a window of its own: the chat in the center, the rest in the right dock. */
-export function restoreTab(workspace: Workspace, tab: Tab): Workspace {
+/** While a tab is detached, remember what it came from. A closed application persists only the current workspace. */
+export type Detached = { before: Workspace; after: Workspace };
+
+/** Reuse the original split unless the user has since changed the layout. Never roll back later edits. */
+export function restoreTab(workspace: Workspace, tab: Tab, origin?: Detached): Workspace {
   if (contains(workspace, tabKey(tab))) return workspace;
+  if (origin && workspace === origin.after) return showTab(origin.before, tab);
+  const from = origin && groupOf(origin.before, tabKey(tab));
+  if (from) {
+    const node = from.region === "center" ? workspace.center : workspace[from.region]?.node;
+    if (node) {
+      const available = groups(node);
+      const target = available.find((group) => group.id === from.group.id) ?? available[0]!;
+      const at = from.group.tabs.findIndex((previous) => tabKey(previous) === tabKey(tab));
+      const front = from.region === "center" ? workspace : setDock(workspace, from.region, { open: true });
+      return edit(front, (group) => {
+        if (group.id !== target.id) return group;
+        const tabs = group.tabs.slice();
+        const active = Math.min(at, tabs.length);
+        tabs.splice(active, 0, tab);
+        return { ...group, tabs, active };
+      });
+    }
+  }
+  if (tab.kind === "terminal") return addTerminal(workspace, tab.terminal);
   if (tab.kind === "chat" || tab.kind === "lane") {
     const first = groups(workspace.center)[0]!;
     return edit(workspace, (group) =>
       group.id === first.id ? { ...group, tabs: [tab, ...group.tabs], active: 0 } : group,
     );
   }
-  return addRightTab(workspace, tab);
+  return appendToPanel(workspace, tab);
 }
 
-export function addRightTab(workspace: Workspace, tab: Tab): Workspace {
+/** A side conversation shares the panel's tab strip. A split lane already open elsewhere stays put. */
+export function showSessionPanel(workspace: Workspace, session: string) {
+  const tab: Tab = { kind: "lane", session };
+  return contains(workspace, tabKey(tab)) ? showTab(workspace, tab) : appendToPanel(workspace, tab);
+}
+
+function appendToPanel(workspace: Workspace, tab: Tab): Workspace {
   const right = workspace.right ?? {
     node: { kind: "group", id: nextId(), tabs: [], active: 0 },
-    size: 360,
+    size: 540,
     open: true,
   };
   const first = groups(right.node)[0]!;
@@ -252,7 +306,7 @@ export function resize(workspace: Workspace, id: string, sizes: number[]): Works
 export function setDock(workspace: Workspace, region: (typeof DOCKS)[number], change: Partial<Dock>): Workspace {
   const dock = workspace[region] ?? {
     node: { kind: "group", id: nextId(), tabs: [], active: 0 },
-    size: 240,
+    size: region === "right" ? 540 : 280,
     open: false,
   };
   return { ...workspace, [region]: { ...dock, ...change } };
@@ -307,6 +361,29 @@ function prune(workspace: Workspace): Workspace {
     right: dock(workspace.right),
     bottom: dock(workspace.bottom),
   };
+}
+
+/** Duplicate a browser next to the source even when it lives outside the right dock. */
+export function insertAdjacent(workspace: Workspace, key: string, newTab: Tab): Workspace {
+  if (contains(workspace, tabKey(newTab))) return workspace;
+  return edit(workspace, (group) => {
+    const index = group.tabs.findIndex((tab) => tabKey(tab) === key);
+    if (index < 0) return group;
+    const tabs = group.tabs.slice();
+    tabs.splice(index + 1, 0, newTab);
+    return { ...group, tabs, active: index + 1 };
+  });
+}
+
+/** A change inside a tab keeps its identity, position, editor and focus. */
+export function updateTab(workspace: Workspace, key: string, replace: (tab: Tab) => Tab): Workspace {
+  return edit(workspace, (group) => {
+    const index = group.tabs.findIndex((tab) => tabKey(tab) === key);
+    if (index < 0) return group;
+    const tabs = group.tabs.slice();
+    tabs[index] = replace(tabs[index]!);
+    return { ...group, tabs };
+  });
 }
 
 function edit(workspace: Workspace, change: (group: Group) => Group): Workspace {

@@ -39,7 +39,7 @@ fn note_text(window: &Window, lines: &Option<Vec<String>>) -> String {
     let body = match lines {
         Some(lines) if !lines.is_empty() => lines.join("\n"),
         Some(_) => "The window has no text the accessibility API can read.".into(),
-        None => "No text: allow ADE in System Settings, Privacy & Security, Accessibility.".into(),
+        None => "No text: allow Agent in System Settings, Privacy & Security, Accessibility.".into(),
     };
     format!("Snap shot of the window {}.\n\n{body}\n", window.label())
 }
@@ -77,6 +77,18 @@ pub fn windows() -> Vec<Window> {
 }
 
 /// The text of `window` in reading order; None without the Accessibility permission, which this asks for.
+/// AX and Core Graphics may list the same application's windows in different
+/// orders. A redacted or ambiguous title never identifies a document.
+#[cfg(any(test, target_os = "macos"))]
+fn matching_window(target: &str, titles: impl IntoIterator<Item = Option<String>>) -> Option<usize> {
+    if target.trim().is_empty() {
+        return None;
+    }
+    let mut matched = titles.into_iter().enumerate().filter(|(_, title)| title.as_deref() == Some(target));
+    let (index, _) = matched.next()?;
+    matched.next().is_none().then_some(index)
+}
+
 #[cfg(target_os = "macos")]
 fn text(window: &Window) -> Option<Vec<String>> {
     use objc2_application_services::{AXIsProcessTrusted, AXIsProcessTrustedWithOptions, AXUIElement, kAXTrustedCheckOptionPrompt};
@@ -91,17 +103,7 @@ fn text(window: &Window) -> Option<Vec<String>> {
     // SAFETY: any pid makes an element; a gone process answers every attribute with an error.
     let app = unsafe { AXUIElement::new_application(window.pid) };
     let windows = children(&app, "AXWindows");
-    // Without Screen Recording, CoreGraphics may omit every window title. Never attach text from a different window.
-    let shown = if window.title.is_empty() {
-        match windows.as_slice() {
-            [only] => Some(only),
-            _ => None,
-        }
-    } else {
-        let mut matches = windows.iter().filter(|element| string(element, "AXTitle").is_some_and(|title| title == window.title));
-        let first = matches.next();
-        first.filter(|_| matches.next().is_none())
-    };
+    let shown = matching_window(&window.title, windows.iter().map(|element| string(element, "AXTitle"))).and_then(|index| windows.get(index));
     let mut lines = Vec::new();
     let (mut nodes, mut size) = (0, 0);
     let mut stack: Vec<_> = shown.into_iter().cloned().collect();
@@ -163,21 +165,61 @@ mod tests {
         assert_eq!(Window { title: String::new(), ..window }.label(), "TextEdit");
     }
 
-    /// Needs a GUI session where the test's terminal has the Accessibility and Screen Recording permissions:
-    /// `cargo test -- --ignored a_snap_shot_of_a_textedit_window`.
     #[test]
-    #[ignore]
+    fn a_snap_shot_uses_only_the_chosen_documents_unambiguous_text() {
+        let find = |name| super::matching_window(name, [Some("private".to_owned()), None, Some("fixture".to_owned())]);
+        assert_eq!(find("fixture"), Some(2));
+        assert_eq!(find("renamed"), None);
+        assert_eq!(find(""), None);
+        assert_eq!(super::matching_window("note", [Some("note".to_owned()), Some("note".to_owned())]), None);
+    }
+
+    /// Run explicitly in a GUI session with Accessibility and Screen Recording access.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires a macOS GUI session with Accessibility and Screen Recording access"]
     fn a_snap_shot_of_a_textedit_window_holds_its_picture_and_text() {
-        let dir = std::env::temp_dir().join(format!("ade-snap-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let fixture = dir.join("fixture.txt");
+        use objc2_application_services::{AXError, AXIsProcessTrusted, AXUIElement};
+        use objc2_core_foundation::CFString;
+        use std::time::{Duration, Instant};
+        #[link(name = "CoreGraphics", kind = "framework")]
+        unsafe extern "C" {
+            fn CGPreflightScreenCaptureAccess() -> bool;
+        }
+        // SAFETY: Both functions only report existing authorizations, without requesting them.
+        let (screen, accessibility) = unsafe { (CGPreflightScreenCaptureAccess(), AXIsProcessTrusted()) };
+        assert!(screen && accessibility, "Missing GUI permissions (Screen Recording: {screen}, Accessibility: {accessibility}). No application was opened.");
+
+        let stem = format!("ade-snapshot-textedit-{}-{}", std::process::id(), crate::store::now_ms());
+        let dir = std::env::temp_dir().join(&stem);
+        std::fs::create_dir(&dir).unwrap();
+        let name = format!("{stem}.txt");
+        let fixture = dir.join(&name);
         std::fs::write(&fixture, "The quick snap shot fixture").unwrap();
-        std::process::Command::new("open").args(["-a", "TextEdit"]).arg(&fixture).status().unwrap();
-        std::thread::sleep(std::time::Duration::from_secs(3));
-        let window = super::windows().into_iter().find(|window| window.owner == "TextEdit").expect("a TextEdit window");
-        let files = super::take(&window, &dir, "snap").unwrap();
+        let existing = super::windows();
+        let opened = std::process::Command::new("/usr/bin/open").args(["-n", "-F", "-a", "TextEdit"]).arg(&fixture).status().unwrap();
+        assert!(opened.success());
+        let started = Instant::now();
+        let (window, close) = loop {
+            let found = super::windows().into_iter().find(|window| window.owner == "TextEdit" && (window.title == stem || window.title == name) && !existing.iter().any(|old| old.pid == window.pid));
+            if let Some(window) = found {
+                // SAFETY: A process which has since quit returns a failed AX query.
+                let app = unsafe { AXUIElement::new_application(window.pid) };
+                let windows = super::children(&app, "AXWindows");
+                let target = super::matching_window(&window.title, windows.iter().map(|element| super::string(element, "AXTitle")));
+                if let Some(button) = target.and_then(|index| super::attribute(&windows[index], "AXCloseButton")).and_then(|value| value.downcast::<AXUIElement>().ok()) {
+                    break (window, button);
+                }
+            }
+            assert!(started.elapsed() < Duration::from_secs(10), "Could not identify the isolated TextEdit fixture window");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let captured = super::take(&window, &dir, "snap");
+        // SAFETY: This is the close button of the new test document. Do not send a quit command to the application.
+        assert_eq!(unsafe { close.perform_action(&CFString::from_str("AXPress")) }, AXError::Success);
+        let files = captured.unwrap();
         assert_eq!(files.len(), 2, "a picture and a note: {files:?}");
         assert!(std::fs::read_to_string(&files[1]).unwrap().contains("The quick snap shot fixture"));
-        let _ = std::process::Command::new("osascript").args(["-e", "tell application \"TextEdit\" to quit saving no"]).status();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

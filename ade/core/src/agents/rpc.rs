@@ -31,6 +31,8 @@ impl Rpc {
     pub fn spawn(command: &[String], cwd: &str, env: &[(String, String)]) -> Result<(Rpc, ChildStdout), String> {
         let (program, args) = command.split_first().ok_or("The agent command is empty.")?;
         let env = super::secrets(env)?;
+        #[cfg(target_os = "macos")]
+        crate::prepare_spawn();
         let mut command_line = Command::new(program);
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command_line, 0);

@@ -1,0 +1,45 @@
+// The sidebar's device preferences and per-session state, read once and shared: the list, the settings page and the
+// command palette read the same cache, and a change shows in all of them before `settings.json` is written.
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
+import { flushDrafts } from "./drafts";
+import { normalizePrefs, prefsPatch, type PrefField, type SidebarPrefs } from "./sidebar-model";
+import { setPref, viewsState, type ViewsState } from "./sidebar-ipc";
+
+export const VIEWS_KEY = ["sidebar-views"] as const;
+
+export function useViews() {
+  return useQuery({ queryKey: VIEWS_KEY, queryFn: viewsState });
+}
+
+/** Reads the threads' views again once every composer's draft is on disk, so a draft row shows the prompt its
+ * composer saved as it closed (BAR-20). A draft that failed to save says so in its composer. */
+export async function rereadViews(client: QueryClient, flush: () => Promise<unknown> = flushDrafts) {
+  await flush().catch(() => {});
+  await client.invalidateQueries({ queryKey: VIEWS_KEY });
+}
+
+export type SetPref = <K extends PrefField>(field: K, value: SidebarPrefs[K]) => Promise<void>;
+
+/** The device's sidebar preferences, T3 Code's defaults for what it has not set, and the setter. */
+export function useSidebarPrefs(): [SidebarPrefs, SetPref, ViewsState | undefined] {
+  const views = useViews();
+  const client = useQueryClient();
+  const raw = views.data?.prefs;
+  const prefs = useMemo(() => normalizePrefs(raw), [raw]);
+  const set = useCallback<SetPref>(
+    async (field, value) => {
+      const { key, value: stored } = prefsPatch(field, value);
+      client.setQueryData<ViewsState>(VIEWS_KEY, (old) =>
+        old ? { ...old, prefs: { ...old.prefs, [key]: stored } } : old,
+      );
+      try {
+        await setPref(key, stored);
+      } finally {
+        await client.invalidateQueries({ queryKey: VIEWS_KEY });
+      }
+    },
+    [client],
+  );
+  return [prefs, set, views.data];
+}

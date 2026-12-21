@@ -4,6 +4,8 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: "e2e",
   testMatch: "*.e2e.ts",
+  // These use a touch browser and an HTTP origin instead of the packaged CEF process.
+  testIgnore: "**/mobile*.e2e.ts",
   workers: 1,
   timeout: 60_000,
   reporter: process.env.CI ? [["list"], ["github"]] : "list",

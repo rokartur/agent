@@ -83,6 +83,9 @@ pub struct Wake {
     /// What the last poll found still open: `checks` or `review`.
     #[serde(default)]
     pub waiting: String,
+    /// A poll updates this object on an older app too.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
 }
 
 impl Wake {
@@ -202,7 +205,33 @@ pub fn load(root: &Path) -> Result<Vec<Schedule>, String> {
 }
 
 pub fn save(root: &Path, schedules: &[Schedule]) -> Result<(), String> {
-    crate::store::write_json(&root.join(FILE), &serde_json::to_value(schedules).expect("schedules serialize"))
+    save_if_current(root, None, schedules)
+}
+
+/// Keep fields a newer Agent added to a schedule. IDs stay stable when the
+/// user changes its name or moves it in the list.
+pub(crate) fn save_if_current(root: &Path, expected: Option<&[Schedule]>, schedules: &[Schedule]) -> Result<(), String> {
+    let path = root.join(FILE);
+    let _guard = crate::store::edit_guard(&path)?;
+    let existing = crate::store::read_json::<Vec<Value>>(&path)?.unwrap_or_default();
+    if let Some(expected) = expected {
+        let current = existing.iter().map(|value| serde_json::from_value::<Schedule>(value.clone())).collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())?;
+        if current.len() != expected.len() || !expected.iter().all(|schedule| current.contains(schedule)) {
+            return Err("The schedules changed outside this window. Reopen Agent to load the latest runs before saving.".into());
+        }
+    }
+    let mut next = Vec::with_capacity(schedules.len());
+    for schedule in schedules {
+        let mut saved = existing.iter().find(|saved| saved["id"] == schedule.id).cloned().unwrap_or_default();
+        let fields = serde_json::to_value(schedule).expect("schedules serialize");
+        if let (Value::Object(saved), Value::Object(fields)) = (&mut saved, &fields) {
+            saved.extend(fields.clone());
+        } else {
+            saved = fields;
+        }
+        next.push(saved);
+    }
+    crate::store::write_json(&path, &Value::Array(next))
 }
 
 impl Schedule {
@@ -223,14 +252,16 @@ pub fn next_due(schedules: &[Schedule], now: u64) -> Option<u64> {
 /// as during a crash or while the app was closed, add up to one run. The schedules to run now.
 pub fn take_due(root: &Path, schedules: &mut [Schedule], now: u64) -> Result<Vec<Schedule>, String> {
     let mut due = Vec::new();
-    for schedule in schedules.iter_mut() {
+    let mut next = schedules.to_vec();
+    for schedule in &mut next {
         if schedule.due(now).is_some() {
             schedule.ran = now;
             due.push(schedule.clone());
         }
     }
     if !due.is_empty() {
-        save(root, schedules)?;
+        save_if_current(root, Some(schedules), &next)?;
+        schedules.clone_from_slice(&next);
     }
     Ok(due)
 }
@@ -422,6 +453,36 @@ mod tests {
                 assert_eq!(cron.next_after(after), scan(&cron, after), "{text} after {after}");
             }
         }
+    }
+
+    #[test]
+    fn a_busy_schedule_file_does_not_consume_a_run_or_lose_future_fields_on_retry() {
+        let root = std::env::temp_dir().join(format!("ade-t3-schedule-retry-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join(FILE);
+        let initial = serde_json::json!([
+            {"id":"s1", "cron":"* * * * *", "future":{"where":["first"]}},
+            {"id":"s10", "cron":"* * * * *", "enabled":false, "future":{"where":["other"]}}
+        ]);
+        std::fs::write(&path, initial.to_string()).unwrap();
+        let mut schedules = load(&root).unwrap();
+        schedules.swap(0, 1);
+        let now = 2 * 60_000;
+        let file = std::fs::File::create(root.join("schedules.json.lock")).unwrap();
+        let lock = crate::store::exclusive(&file, &path).unwrap();
+        // A simultaneous process launch can inherit the descriptor until exec.
+        #[cfg(unix)]
+        let _inherited = file.try_clone().unwrap();
+        assert!(take_due(&root, &mut schedules, now).is_err());
+        assert_eq!(schedules[1].ran, 0);
+        drop(lock);
+        assert_eq!(take_due(&root, &mut schedules, now).unwrap().len(), 1);
+        assert!(take_due(&root, &mut schedules, now).unwrap().is_empty());
+        let saved = crate::store::read_json::<Value>(&path).unwrap().unwrap();
+        assert_eq!(saved[0]["future"], initial[1]["future"]);
+        assert_eq!(saved[1]["future"], initial[0]["future"]);
+        assert_eq!(saved[1]["ran"], now);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

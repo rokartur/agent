@@ -32,3 +32,11 @@ pub mod wake;
 #[cfg(windows)]
 pub mod windows;
 pub mod workspace;
+
+/// CEF can open inheritable file descriptors after startup. ADE passes child I/O explicitly
+/// as stdio, so no socket above stderr should survive exec. Do not close anything here:
+/// the live application and other threads still own these descriptors.
+#[cfg(target_os = "macos")]
+pub(crate) fn prepare_spawn() {
+    close_fds::set_fds_cloexec(3, &[]);
+}
