@@ -365,17 +365,23 @@ fn split_editor_command(raw: &str) -> Option<(String, Vec<String>)> {
     Some((program, iter.collect()))
 }
 
-/// Probes whether the terminal renders East-Asian-ambiguous `•` two columns wide by writing `\r•\x1b[6n`
-/// and reading the DSR cursor position report before the key reader starts. Never leaks bytes on timeout.
+/// Probes whether the terminal renders East-Asian-ambiguous `•` two columns wide by writing `\r•` and reading
+/// the cursor column before the key reader starts.
 fn measure_ambiguous_wide() -> bool {
     let mut out = std::io::stdout();
-    if out.write_all(b"\r\xe2\x80\xa2\x1b[6n").is_err() || out.flush().is_err() {
+    if out.write_all(ambiguous_probe(cfg!(windows))).is_err() || out.flush().is_err() {
         return false;
     }
     let col = read_dsr_column(Duration::from_millis(80));
     let _ = out.write_all(b"\r\x1b[K");
     let _ = out.flush();
     col.is_some_and(|c| c >= 3)
+}
+
+/// Windows reads the column through the console API, so the terminal's answer to a DSR query there is never
+/// read and shows up as typed text, `[12;2R`.
+fn ambiguous_probe(windows: bool) -> &'static [u8] {
+    if windows { b"\r\xe2\x80\xa2" } else { b"\r\xe2\x80\xa2\x1b[6n" }
 }
 
 #[cfg(unix)]
@@ -778,6 +784,12 @@ mod tests {
         assert_eq!(parse_dsr_column(b"junk\x1b[5;3R"), Some(3));
         assert_eq!(parse_dsr_column(b""), None);
         assert_eq!(parse_dsr_column(b"\x1b[1;2"), None);
+    }
+
+    #[test]
+    fn ambiguous_probe_queries_the_cursor_only_where_the_answer_is_read() {
+        assert!(ambiguous_probe(false).ends_with(b"\x1b[6n"));
+        assert!(!ambiguous_probe(true).windows(4).any(|bytes| bytes == b"\x1b[6n"));
     }
 
     #[test]
