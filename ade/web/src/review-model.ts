@@ -36,6 +36,7 @@ export type DiffSearchMatch = {
   hunkIndex: number;
   rowIndex: number;
   lineNumber: number | null;
+  offset?: number;
   side: "old" | "new";
   text: string;
 };
@@ -385,8 +386,10 @@ export function findDiffMatches(files: DiffFile[], query: string): DiffSearchMat
       const hunk = normalized.hunks[hunkIndex]!;
       for (let rowIndex = 0; rowIndex < hunk.rows.length; rowIndex++) {
         const row = hunk.rows[rowIndex]!;
-        if (row.text.toLowerCase().includes(needle)) {
+        const lower = row.text.toLowerCase();
+        for (let offset = lower.indexOf(needle); offset >= 0; offset = lower.indexOf(needle, offset + needle.length)) {
           matches.push({
+            offset,
             filePath: file.path,
             hunkIndex,
             rowIndex,

@@ -251,6 +251,9 @@ export function openTerminal(
 }
 
 /** Session `id`'s worktree changes against the commit it started from; null outside a git repository. */
+export const reviewImages = (id: string, checkout: string, against: string | null, path: string, oldPath?: string) =>
+  invoke<[string | null, string | null]>("review_images", { id, checkout, against, path, oldPath: oldPath ?? null });
+
 export const sessionChanges = (id: string, against: string | null = null) =>
   invoke<Changes | null>("session_changes", { id, against });
 

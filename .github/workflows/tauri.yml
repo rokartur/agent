@@ -40,6 +40,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
       # Only this step and the keychain's see the certificate: every other step runs package scripts from npm.
       - id: signing
         if: inputs.release && runner.os == 'macOS'

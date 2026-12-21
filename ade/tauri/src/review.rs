@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use ade_core::review;
 use ade_core::store::Store;
 use ade_core::workspace::{self, Worktree};
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -61,6 +62,43 @@ pub async fn session_changes(store: State<'_, Mutex<Store>>, id: String, against
         // shortcut: the agent's lines (the attribution gutter) need the session's Wrote records; not read yet.
         let changes = review::changes(&worktree, &[])?;
         Ok(Some(Changes { patch: changes.patch, truncated: changes.truncated, omitted: changes.omitted as u32, branch: worktree.branch, start_from: worktree.start_from, refs }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn review_worktree(cwd: &std::path::Path, against: Option<&str>) -> Result<Worktree, String> {
+    let mut worktree = Worktree::of(cwd)?;
+    if let Some(reference) = against {
+        worktree.base = workspace::merge_base(&worktree.path, reference)?;
+    }
+    Ok(worktree)
+}
+
+#[tauri::command]
+pub async fn review_images(
+    store: State<'_, Mutex<Store>>,
+    id: String,
+    checkout: Option<String>,
+    against: Option<String>,
+    path: String,
+    old_path: Option<String>,
+) -> Result<(Option<String>, Option<String>), String> {
+    let cwd = store.lock().unwrap().session(&id).ok_or("Unknown session")?.cwd;
+    tauri::async_runtime::spawn_blocking(move || {
+        let before_path = old_path.as_deref().unwrap_or(&path);
+        for name in [before_path, &path] {
+            if name.is_empty() || !std::path::Path::new(name).components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+                return Err("Invalid image path".into());
+            }
+        }
+        let dir = commands::resolve_allowed_checkout(std::path::Path::new(&cwd), checkout.as_deref())?;
+        let worktree = review_worktree(&dir, against.as_deref())?;
+        let data_url = |name, read: fn(&Worktree, &str) -> Option<Vec<u8>>| {
+            let mime = ade_core::prompt::image_mime(name)?;
+            Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(read(&worktree, name)?)))
+        };
+        Ok((data_url(before_path, review::base_image), data_url(&path, review::working_image)))
     })
     .await
     .map_err(|error| error.to_string())?
