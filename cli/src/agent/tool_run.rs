@@ -188,7 +188,7 @@ impl Agent {
                     .plugins
                     .tool(name, input, &self.plugin_context(), &self.abort)
                     .or_else(|| self.mcp.tool_with_progress(name, input, &self.abort, &mut |text| emit(Event::ToolProgress { id: id.into(), text })))
-                    .unwrap_or_else(|| self.run_file_tool(id, name, input));
+                    .unwrap_or_else(|| self.run_file_tool(id, name, input, emit));
             }
         };
         let (mut output, is_error) = match result {
@@ -255,10 +255,13 @@ impl Agent {
         self.check_permission(Some(id), name, input, targets, emit)
     }
 
-    fn run_file_tool(&mut self, id: &str, name: &str, input: &Value) -> (String, bool) {
+    fn run_file_tool(&mut self, id: &str, name: &str, input: &Value, emit: &mut dyn FnMut(Event)) -> (String, bool) {
         let (mut output, is_error) = match &self.editor_terminal {
             Some(terminal) if name == "Bash" => tools::bash_in_terminal(terminal.as_ref(), id, input, &self.cwd, &self.rtk, &self.abort),
-            None if name == "Bash" => tools::bash_foreground(input, &self.cwd, &self.rtk, &self.abort, &self.background_request, &self.terminals, &self.follow_ups, Some((&self.sandbox, &self.home))),
+            None if name == "Bash" => {
+                let mut progress = |text| emit(Event::ToolProgress { id: id.into(), text });
+                tools::bash_foreground(input, &self.cwd, &self.rtk, &self.abort, &self.background_request, &self.terminals, &self.follow_ups, Some((&self.sandbox, &self.home)), &mut progress)
+            }
             _ => tools::run(name, input, &self.cwd, &mut self.anchors, &self.rtk, &self.abort),
         };
         if name == "Bash"

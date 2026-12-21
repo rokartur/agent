@@ -98,7 +98,10 @@ pub(super) fn render_item_opts(item: &Item, width: usize, expanded: bool, thinki
             let rows = calls.iter().flat_map(|call| render_item_opts(call, width.saturating_sub(2), expanded, thinking_shown, inline_diffs, cwd)).map(|row| [vec![span("  ", PLAIN)], row].concat());
             lines.splice(at..at, rows);
             if let Some(progress) = progress.as_ref().filter(|_| result.is_none()) {
-                lines.push(truncate(&vec![span("  ⎿ ", MUTED), span(progress, MUTED)], width));
+                for (index, row) in progress.lines().enumerate() {
+                    let lead = if index == 0 { "  ⎿ " } else { "    " };
+                    lines.push(truncate(&vec![span(lead, MUTED), span(row, MUTED)], width));
+                }
             }
             lines
         }

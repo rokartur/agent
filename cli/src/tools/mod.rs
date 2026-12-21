@@ -235,8 +235,9 @@ pub fn bash_foreground(
     terminals: &std::sync::Mutex<bg::Terminals>,
     follow_ups: &std::sync::Arc<std::sync::Mutex<Vec<crate::agent::FollowUp>>>,
     sandbox: Option<(&sandbox::Config, &Path)>,
+    progress: &mut dyn FnMut(String),
 ) -> (String, bool) {
-    match bash_impl(input, cwd, rtk, abort, None, Some((background, terminals, follow_ups)), sandbox) {
+    match bash_impl(input, cwd, rtk, abort, None, Some((background, terminals, follow_ups)), sandbox, progress) {
         Ok(text) => (text, false),
         Err(text) => (text, true),
     }
@@ -252,11 +253,12 @@ pub fn bash_in_terminal(terminal: &dyn EditorTerminal, call: &str, input: &Value
 
 /// Runs a foreground Bash call, in the editor's `terminal` when one is given. Touches no session state, so a Code script's calls run it side by side.
 pub fn bash(input: &Value, cwd: &Path, rtk: &Rtk, abort: &AtomicBool, terminal: Option<(&dyn EditorTerminal, &str)>) -> Result<String, String> {
-    bash_impl(input, cwd, rtk, abort, terminal, None, None)
+    bash_impl(input, cwd, rtk, abort, terminal, None, None, &mut |_| {})
 }
 
 type BackgroundHandoff<'a> = (&'a AtomicBool, &'a std::sync::Mutex<bg::Terminals>, &'a std::sync::Arc<std::sync::Mutex<Vec<crate::agent::FollowUp>>>);
 
+#[allow(clippy::too_many_arguments)]
 fn bash_impl(
     input: &Value,
     cwd: &Path,
@@ -265,6 +267,7 @@ fn bash_impl(
     terminal: Option<(&dyn EditorTerminal, &str)>,
     bg_handoff: Option<BackgroundHandoff<'_>>,
     sandbox: Option<(&sandbox::Config, &Path)>,
+    progress: &mut dyn FnMut(String),
 ) -> Result<String, String> {
     let shell = process::Shell::active();
     let raw = str_arg(input, "command")?;
@@ -293,7 +296,15 @@ fn bash_impl(
             }
             let child = runner.current_dir(cwd).stdout(Stdio::piped()).spawn().map_err(|e| format!("Cannot start {shell:?}: {e}"))?;
             let bg_flag = bg_handoff.map(|(flag, _, _)| flag);
-            match wait_streaming_bg(child, abort, bg_flag, deadline, |chunk| capture.push(chunk))? {
+            let mut shown: Option<Instant> = None;
+            let sink = |chunk: &[u8]| {
+                capture.push(chunk);
+                if shown.is_none_or(|at| at.elapsed() >= PROGRESS_EVERY) {
+                    shown = Some(Instant::now());
+                    progress(progress_tail(&capture.text));
+                }
+            };
+            match wait_streaming_bg(child, abort, bg_flag, deadline, sink)? {
                 WaitResult::Finished(status, killed) => (exit_code(status), killed),
                 WaitResult::Backgrounded {
                     child,
@@ -333,6 +344,16 @@ fn bash_impl(
         return Err(msg);
     }
     Ok(if output.is_empty() { "(no output)".into() } else { output })
+}
+
+const PROGRESS_EVERY: Duration = Duration::from_millis(100);
+const PROGRESS_LINES: usize = 5;
+
+/// The last non-blank `PROGRESS_LINES` lines of a running command's output as a terminal shows them: a `\r` progress bar keeps its last redraw.
+fn progress_tail(output: &[u8]) -> String {
+    let text = rtk::strip_ansi(&String::from_utf8_lossy(&output[output.len().saturating_sub(4096)..]));
+    let lines: Vec<&str> = text.lines().map(|line| line.rsplit_once('\r').map_or(line, |(_, last)| last)).filter(|line| !line.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(PROGRESS_LINES)..].join("\n")
 }
 
 fn exit_code(status: ExitStatus) -> i32 {
@@ -1195,13 +1216,30 @@ mod tests {
             std::thread::sleep(Duration::from_millis(80));
             trigger.store(true, Ordering::Relaxed);
         });
-        let (msg, is_error) = bash_foreground(&json!({"command": "sleep 0.3 && echo bg_done"}), Path::new("/tmp"), &Rtk::OFF, &abort, &bg_flag, &terminals, &follow_ups, None);
+        let (msg, is_error) = bash_foreground(&json!({"command": "sleep 0.3 && echo bg_done"}), Path::new("/tmp"), &Rtk::OFF, &abort, &bg_flag, &terminals, &follow_ups, None, &mut |_| {});
         assert!(!is_error && msg.contains("Moved foreground command to background as bt-1"), "{msg}");
         // Wait for the backgrounded child to finish and confirm its output arrived intact.
         let term = terminals.lock().unwrap().find("bt-1").unwrap();
         bg::wait_for_exit(&term, Duration::from_secs(5), &abort).unwrap();
         let out = term.log();
         assert!(out.contains("bg_done"), "{out}");
+    }
+
+    #[test]
+    fn a_foreground_command_reports_its_output_while_it_runs() {
+        let (abort, bg_flag) = (AtomicBool::new(false), AtomicBool::new(false));
+        let (terminals, follow_ups) = (std::sync::Mutex::default(), Arc::default());
+        let mut seen = Vec::new();
+        let (out, is_error) =
+            bash_foreground(&json!({"command": "echo one; sleep 0.3; echo two"}), Path::new("/tmp"), &Rtk::OFF, &abort, &bg_flag, &terminals, &follow_ups, None, &mut |text| seen.push(text));
+        assert!(!is_error && out.trim_end() == "one\ntwo", "{out:?}");
+        assert_eq!(seen.first().map(String::as_str), Some("one"), "{seen:?}");
+    }
+
+    #[test]
+    fn progress_shows_the_last_lines_as_a_terminal_draws_them() {
+        assert_eq!(progress_tail(b"a\nb\n\nc\nd\ne\nf\n"), "b\nc\nd\ne\nf");
+        assert_eq!(progress_tail(b"\x1b[32mok\x1b[0m\r\n 10%\r 50%\r100%"), "ok\n100%");
     }
 
     #[test]
