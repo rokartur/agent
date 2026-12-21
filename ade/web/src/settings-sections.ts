@@ -580,6 +580,11 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         searchTerms: [msg("beta thread group tint colour background highlight sidebar")],
       },
       {
+        id: "bots",
+        title: msg("Bots"),
+        searchTerms: [msg("captains team inbox calendar active work grok import slack teams channels read-only")],
+      },
+      {
         id: "broadcast-mode",
         title: msg("Broadcast mode"),
         searchTerms: [msg("streaming screen sharing privacy secrets")],

@@ -304,6 +304,7 @@ macro_rules! all {
             automations::automation_task_run,
             automations::automation_task_postpone,
             automations::automation_task_skip,
+            automations::automations_upcoming,
             automations::automation_runs,
             automations::automation_webhook_address,
             automations::automation_webhook_rotate,
@@ -455,3 +456,20 @@ macro_rules! all {
     };
 }
 pub(crate) use all;
+
+#[cfg(test)]
+mod tests {
+    /// A command left out of the capability fails only when the page calls it.
+    #[test]
+    fn the_window_may_call_every_command() {
+        let source = include_str!("commands.rs");
+        let list = source.split("$($receiver)::+![").nth(1).unwrap().split(']').next().unwrap();
+        let allowed = include_str!("../capabilities/default.json");
+        let missing: Vec<&str> = list
+            .split(',')
+            .map(|path| path.trim().rsplit("::").next().unwrap_or_default())
+            .filter(|name| !name.is_empty() && !allowed.contains(&format!("\"allow-{}\"", name.replace('_', "-"))))
+            .collect();
+        assert!(missing.is_empty(), "add these to capabilities/default.json: {missing:?}");
+    }
+}

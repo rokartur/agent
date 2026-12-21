@@ -300,6 +300,23 @@ impl Engine {
         Ok(View { tasks, settings: state.data.settings.clone(), listener, utc_offset_minutes: schedule::utc_offset_minutes(now), revision: state.revision })
     }
 
+    /// The runs the calendar shows ahead, by time: at most `MAX_AHEAD` of one task, for one that runs every minute.
+    pub fn upcoming(&self, until: u64) -> Vec<Upcoming> {
+        const MAX_AHEAD: usize = 60;
+        let state = self.state.lock().unwrap();
+        let mut ahead = Vec::new();
+        for task in state.data.tasks.iter().filter(|task| task.enabled && blocked(task, &state.data.settings).is_none()) {
+            let mut next = due(task);
+            for _ in 0..MAX_AHEAD {
+                let Some(at) = next.filter(|at| *at <= until) else { break };
+                ahead.push(Upcoming { task: task.id.clone(), at });
+                next = schedule::next(&task.trigger, &task.time_zone, at, true);
+            }
+        }
+        ahead.sort_by_key(|run| run.at);
+        ahead
+    }
+
     /// Makes or changes a task. A change of the schedule counts from now; a change of anything else keeps the time of
     /// the next run.
     pub fn save_task(&self, draft: TaskDraft, now: u64) -> Result<Task, String> {

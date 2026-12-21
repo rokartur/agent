@@ -63,6 +63,11 @@ function task(patch: Partial<Task> = {}): Task {
     blocked: null,
     has_secret: false,
     active_runs: 0,
+    time_zone: "",
+    bot: "",
+    source: "",
+    skip_missed: false,
+    postponed: null,
     ...patch,
   };
 }
@@ -86,6 +91,7 @@ function run(patch: Partial<Run> = {}): Run {
     workflow: "review.js",
     cause: "manual",
     status: "running",
+    bot: "",
     project: "/work/site",
     command: [],
     session: "s1",

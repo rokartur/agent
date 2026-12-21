@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::event::{Event, Record};
-use crate::store::{edit_guard, read_json, write_json};
+use crate::store::{edit_turn, read_json, write_json};
 
 /// A captain's job may hand work on once; the jobs below that may not.
 pub const MAX_DEPTH: usize = 2;
@@ -435,7 +435,7 @@ pub fn change<T>(root: &Path, change: impl FnOnce(&mut Bots) -> Result<T, String
     let path = path(root);
     let dir = path.parent().expect("bots.json is in a folder");
     std::fs::create_dir_all(dir).map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
-    let _guard = edit_guard(&path)?;
+    let _guard = edit_turn(&path)?;
     let mut bots = load(root)?;
     let result = change(&mut bots)?;
     write_json(&path, &serde_json::to_value(&bots).map_err(|error| error.to_string())?)?;
@@ -1224,6 +1224,25 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(bots.bots.len(), 2);
         assert_eq!(bots.bot("ana").unwrap().extra["voice"], "alto");
+    }
+
+    #[test]
+    fn changes_from_several_threads_take_turns_and_none_is_lost() {
+        let dir = std::env::temp_dir().join(format!("ade-bots-turns-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::thread::scope(|scope| {
+            for thread in 0..4 {
+                let dir = &dir;
+                scope.spawn(move || {
+                    for n in 0..10 {
+                        change(dir, |bots| bots.save(bot(&format!("bot{thread}x{n}")), 1)).unwrap();
+                    }
+                });
+            }
+        });
+        let saved = load(&dir).unwrap().bots.len();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(saved, 40);
     }
 
     #[test]

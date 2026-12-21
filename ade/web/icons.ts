@@ -260,6 +260,7 @@ const SURFACE = {
   keyboard: null,
   layers: "layers",
   "link-2": null,
+  "list-checks": null,
   lock: null,
   "memory-stick": "memory-stick",
   "message-square": "message-circle",

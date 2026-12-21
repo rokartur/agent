@@ -923,11 +923,23 @@ impl Drop for EditGuard {
 
 /// Lock a stable sibling. The settings file itself is replaced by rename on commit.
 pub fn edit_guard(path: &Path) -> Result<EditGuard, String> {
-    let mut name = path.as_os_str().to_owned();
-    name.push(".lock");
-    let file = private_file().read(true).create(true).open(name).map_err(|error| format!("Cannot prepare a lock for {}: {error}", path.display()))?;
+    let file = lock_file(path)?;
     file.try_lock().map_err(|error| format!("Cannot lock {}: {error}. Finish the other edit and retry.", path.display()))?;
     Ok(EditGuard(file))
+}
+
+/// The same lock for writers that take turns: the bots' engine, their tools and the window all change one small file,
+/// and none of them has a person at hand to retry.
+pub fn edit_turn(path: &Path) -> Result<EditGuard, String> {
+    let file = lock_file(path)?;
+    file.lock().map_err(|error| format!("Cannot lock {}: {error}.", path.display()))?;
+    Ok(EditGuard(file))
+}
+
+fn lock_file(path: &Path) -> Result<File, String> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    private_file().read(true).create(true).open(name).map_err(|error| format!("Cannot prepare a lock for {}: {error}", path.display()))
 }
 
 fn device_document(path: &Path) -> Result<(Value, Vec<u8>), String> {

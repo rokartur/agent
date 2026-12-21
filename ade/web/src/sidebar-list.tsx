@@ -42,6 +42,7 @@ import {
 
 export const SESSION_MIME = "application/x-ade-session";
 const PADDING = 8;
+const STICKY = 48;
 
 type GroupItem = Extract<Item, { kind: "group" }>;
 type MoreItem = Extract<Item, { kind: "more" }>;
@@ -80,6 +81,15 @@ export type ListProps = {
   onDropRow: (dragged: string, target: string) => void;
   onDropTarget?: (key: string | null) => void;
   hoverCard?: (row: ThreadRow) => ReactNode;
+  /** What scrolls with the list over it: the bots, then the search. It gets the scrolling element once it is there. */
+  head?: (scroll: HTMLElement | null) => ReactNode;
+  bots?: {
+    /** A bot in its project's folder. */
+    row: (id: string) => ReactNode;
+    folded: (project: string) => ReactNode;
+    ofSession: (id: string) => { name: string; avatar: number } | undefined;
+    drag: Pick<React.ComponentProps<"div">, "onDragStart" | "onDragOver" | "onDrop" | "onDragEnd">;
+  };
   /** The size to lay out before the list is measured: tests and the first paint. */
   initialRect?: { width: number; height: number };
 };
@@ -92,6 +102,7 @@ const ESTIMATES: Record<Item["kind"], number> = {
   group: 30,
   folder: 30,
   more: 26,
+  bot: 55,
   spacer: 0,
   shelf: 32,
 };
@@ -207,6 +218,10 @@ export function SidebarList(props: ListProps) {
   const scroll = useRef<HTMLDivElement>(null);
   const dragged = useRef<string | null>(null);
   const [viewport, setViewport] = useState(props.initialRect?.height ?? 0);
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  /** The height of what scrolls over the list. */
+  const [head, setHead] = useState(0);
   const virtual = useVirtualizer({
     count: items.length,
     getScrollElement: () => scroll.current,
@@ -217,6 +232,9 @@ export function SidebarList(props: ListProps) {
     gap: 1,
     paddingStart: 0,
     paddingEnd: PADDING,
+    scrollMargin: head,
+    // The search stays at the top while the list scrolls under it.
+    scrollPaddingStart: props.head ? STICKY : 0,
     initialRect: props.initialRect,
   });
 
@@ -229,9 +247,21 @@ export function SidebarList(props: ListProps) {
     return () => observer.disconnect();
   }, []);
 
+  useLayoutEffect(() => {
+    setScroller(scroll.current);
+    if (!props.head) return setHead(0);
+    const measure = () => setHead(inner.current?.offsetTop ?? 0);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    // Whatever stands over the list moves it: each part is watched, as parts come and go.
+    const observer = new ResizeObserver(measure);
+    for (const part of scroll.current?.children ?? []) if (part !== inner.current) observer.observe(part);
+    return () => observer.disconnect();
+  }, [props.head]);
+
   // The spacer takes what the list leaves of the viewport, so the shelves sit at its bottom as in T3.
   const spacerIndex = items.findIndex((item) => item.kind === "spacer");
-  const layout = listLayout(virtual, spacerIndex, viewport);
+  const layout = listLayout(virtual, spacerIndex, viewport - head);
 
   const focusIndex = (index: number) => {
     virtual.scrollToIndex(index, { align: "auto" });
@@ -417,24 +447,45 @@ export function SidebarList(props: ListProps) {
       aria-label="Thread list"
       className="sb-list"
       onKeyDown={onKeyDown}
-      onDragStart={onDragStart}
-      onDragOver={onDragOver}
+      onDragStart={(event) => {
+        props.bots?.drag.onDragStart?.(event);
+        onDragStart(event);
+      }}
+      onDragOver={(event) => {
+        props.bots?.drag.onDragOver?.(event);
+        if (event.defaultPrevented) setTarget(null);
+        else onDragOver(event);
+      }}
       onDragLeave={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTarget(null);
       }}
-      onDrop={onDrop}
-      onDragEnd={onDragEnd}
+      onDrop={(event) => {
+        props.bots?.drag.onDrop?.(event);
+        if (!event.defaultPrevented) onDrop(event);
+      }}
+      onDragEnd={(event) => {
+        props.bots?.drag.onDragEnd?.(event);
+        onDragEnd();
+      }}
     >
-      <div className="sb-list-inner" style={{ height: layout.height }}>
+      {props.head?.(scroller)}
+      <div ref={inner} className="sb-list-inner" style={{ height: layout.height }}>
         {virtualItems.map((virtualItem) => {
           const item = items[virtualItem.index]!;
           const spacer = item.kind === "spacer";
-          const start = virtualItem.start + layout.offset(virtualItem.index);
+          const start = virtualItem.start - head + layout.offset(virtualItem.index);
           return (
             <div
               key={virtualItem.key}
               data-index={virtualItem.index}
               data-item-key={item.key}
+              data-bot-place={
+                item.kind === "folder" || item.kind === "bot"
+                  ? `project:${item.project}`
+                  : item.kind === "row" && item.folder
+                    ? `project:${item.folder}`
+                    : undefined
+              }
               ref={layout.measures(virtualItem.index) ? virtual.measureElement : undefined}
               className="sb-slot-item"
               style={{ transform: `translateY(${start}px)`, ...(spacer ? { height: `${layout.fill}px` } : {}) }}
@@ -471,6 +522,8 @@ function ItemView({ item, index, props }: { item: Item; index: number; props: Li
           }}
         />
       );
+    case "bot":
+      return props.bots?.row(item.bot);
     case "more":
       return <MoreButton label={item.label} onClick={() => props.onMore(item)} />;
     case "folder":
@@ -486,6 +539,7 @@ function ItemView({ item, index, props }: { item: Item; index: number; props: Li
           count={item.count}
           urgency={item.urgency}
           target={target}
+          bots={props.bots?.folded(item.project)}
           onToggle={() => props.onToggleFolder(item.project)}
           onMenu={(anchor) => props.onFolderMenu(item.project, anchor)}
           onNewThread={() => props.onNewThreadIn(item.project)}
@@ -540,6 +594,7 @@ function ItemView({ item, index, props }: { item: Item; index: number; props: Li
           sweeping={props.sweeping?.includes(row.id)}
           dropTarget={target}
           readOnly={readOnly(item.section, row)}
+          bot={props.bots?.ofSession(row.id)}
           handlers={handlers}
         />
       );

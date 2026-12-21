@@ -43,6 +43,9 @@ import type { SidePanel } from "./navigation";
 import { NewSessionProjectMenu } from "./onboarding-new-session";
 import { selectRows } from "./selection";
 import { OPTIONS_KEY } from "./side-chat-actions";
+import { BotRooms, BotsPanel, Miniatures, ProjectBot, useBotsInList } from "./bots-panel";
+import { projectBots, type BotPlace } from "./bots-model";
+import { useDevicePreferences } from "./settings-store";
 import { registerSidebarCommand } from "./sidebar-commands";
 import {
   ConfirmDialog,
@@ -128,6 +131,12 @@ const mac = typeof navigator !== "undefined" && navigator.userAgent.includes("Ma
 export const INITIAL_VIEW: View = { by_project: false, folded: [], crew_shown: [], query: "" };
 
 /** What core lists: by project for Group by project and the boring sidebar, else by attention. */
+/** The bots a search names, so their sessions are found by it; none without a search. */
+const botsNamed = (bots: readonly { id: string; name: string }[] | undefined, query = "") => {
+  const words = query.trim().toLowerCase();
+  return words && bots ? bots.filter((bot) => bot.name.toLowerCase().includes(words)).map((bot) => bot.id) : [];
+};
+
 export function coreView(view: View, boring: boolean): View {
   return { ...view, by_project: !!view.by_project || boring };
 }
@@ -158,6 +167,9 @@ type Props = {
   shortcutLabel?: (command: string) => string | null;
   /** A client without the operate scope: what changes threads is disabled (BAR-52). */
   readOnly?: boolean;
+  /** The bots' page beside the panel, and the way to one. Without it the panel does not show (Labs → Bots). */
+  botPlace?: BotPlace | null;
+  openBots?: (place: BotPlace) => void;
   /** Filled with the open thread's title menu, for the header to open (T3's `ChatHeader`). */
   headerActions?: RefObject<HeaderActions | null>;
 };
@@ -282,9 +294,24 @@ export function Sidebar(props: Props) {
   const { panel, back, forward, create, addProject, current, pristineScratch, open, openInLane, openPage } = props;
   const client = useQueryClient();
   const [prefs, setPref, views] = useSidebarPrefs();
-  const [view, setView] = useState<View>(INITIAL_VIEW);
+  const botsOn = useDevicePreferences().bots && !!props.openBots;
+  // With bots on, the projects lead: each lists its bots, then its sessions. The user can still sort by attention.
+  const [view, setView] = useState<View>({ ...INITIAL_VIEW, by_project: botsOn });
+  const [ledByBots, setLedByBots] = useState(botsOn);
+  if (ledByBots !== botsOn) {
+    setLedByBots(botsOn);
+    setView({ ...view, by_project: botsOn });
+  }
   const byProject = !!view.by_project;
-  const asked = coreView(view, prefs.boring);
+  const bots = useBotsInList({
+    enabled: botsOn,
+    place: props.botPlace ?? null,
+    go: (place) => props.openBots?.(place),
+    openSession: (id) => openRow(id),
+  });
+  const inProjects = useMemo(() => projectBots(bots.shown, view.query), [bots.shown, view.query]);
+  const named = botsNamed(bots.view?.bots, view.query);
+  const asked = coreView(named.length ? { ...view, bots: named } : view, prefs.boring);
   const listing = useQuery({ queryKey: ["sidebar", asked], queryFn: () => sidebar(asked), refetchInterval: 60_000 });
   const folders = useQuery({ queryKey: ["projects"], queryFn: projects });
   // T3 Code's environment label: a local thread names this machine.
@@ -404,9 +431,9 @@ export function Sidebar(props: Props) {
   const items = useMemo(
     () =>
       byProject
-        ? buildProjectItems(groups, infos, { prefs, current, now })
+        ? buildProjectItems(groups, infos, { prefs, current, now, bots: inProjects })
         : buildItems(parts, { ...itemOptions, query: view.query, folders: folderInfos }),
-    [byProject, groups, infos, prefs, current, now, parts, itemOptions, view.query, folderInfos],
+    [byProject, groups, infos, prefs, current, now, parts, itemOptions, view.query, folderInfos, inProjects],
   );
   const order = useMemo(() => items.flatMap((item) => (item.kind === "row" ? [item.row.id] : [])), [items]);
   // T3's `thread.next` walks the thread list a search hides, so the list without the query stays at hand meanwhile.
@@ -1313,9 +1340,9 @@ export function Sidebar(props: Props) {
             ? `No threads in ${scopedLabels.join(", ")} yet`
             : "No threads yet";
 
-  return (
-    <aside ref={aside} aria-label="Sessions" className="session-list">
-      <HeaderControls panel={panel} back={back} forward={forward} />
+  // The search, the chips and the notices: over the list, or scrolling with it under the bots.
+  const tools = (
+    <>
       <div className="session-search">
         <label>
           <ToolbarGlyph name="search" className="size-4 shrink-0" />
@@ -1453,19 +1480,27 @@ export function Sidebar(props: Props) {
           )}
         </div>
       )}
+    </>
+  );
+
+  return (
+    <aside ref={aside} aria-label="Sessions" className="session-list" data-bots={botsOn || undefined}>
+      <HeaderControls panel={panel} back={back} forward={forward} />
+      {!botsOn && tools}
       <SidebarList
         items={items}
         machine={machine}
         mode={byProject ? "folders" : "inbox"}
         prefs={prefs}
-        current={current}
+        // A bots' page covers the thread that is open under it.
+        current={props.botPlace ? undefined : current}
         picked={picked}
         now={now}
         presets={presets}
         renaming={renaming}
         woke={woke}
         sweeping={sweep.sweeping}
-        dropTarget={dropTarget}
+        dropTarget={dropTarget ?? (bots.target?.startsWith("project:") ? `folder:${bots.target.slice(8)}` : null)}
         projectIcon={(project) => prefs.projectIcons[project] ?? null}
         childToggle={childToggle}
         handlers={handlers}
@@ -1491,6 +1526,27 @@ export function Sidebar(props: Props) {
         onDropRow={dropRow}
         onDropTarget={setDropTarget}
         hoverCard={(row) => <SessionCard row={row} />}
+        head={
+          botsOn
+            ? (scroll) => (
+                <>
+                  <BotsPanel bots={bots} width={panel.width} scroll={scroll} projects={byProject} />
+                  {tools}
+                  <BotRooms bots={bots} query={view.query ?? ""} now={now} />
+                </>
+              )
+            : undefined
+        }
+        bots={
+          botsOn
+            ? {
+                row: (id) => <ProjectBot id={id} bots={bots} now={now} />,
+                folded: (project) => <Miniatures list={inProjects.get(project) ?? []} of={bots.of} />,
+                ofSession: bots.ofSession,
+                drag: bots.drag,
+              }
+            : undefined
+        }
         // Rows paint on the first frame, before the list has measured itself.
         initialRect={{ width: panel.width, height: typeof window === "undefined" ? 800 : window.innerHeight }}
       />

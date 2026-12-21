@@ -576,6 +576,12 @@ replay_key: string | null;
 /**  Requests with the same key inside the window become one run with the latest request. */
 coalesce_key: string | null; coalesce_window_seconds: number | null; filters: Filter_Serialize[] };
 
+/**  A run the calendar shows before it starts. */
+export type Upcoming = {
+	task: string,
+	at: number,
+};
+
 export type View = View_Serialize | View_Deserialize;
 
 export type View_Deserialize = {

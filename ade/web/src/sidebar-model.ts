@@ -684,6 +684,8 @@ export type Item =
       count: number;
       urgency: Status | null;
     }
+  /** A bot that works in the folder's project (`bots-model.ts`); the window draws it. */
+  | { kind: "bot"; key: string; bot: string; project: string }
   | { kind: "more"; key: string; target: string; label: string; count: number; less?: boolean }
   | { kind: "spacer"; key: string }
   | { kind: "shelf"; key: string; shelf: ShelfKey; label: string; count: number; expanded: boolean };
@@ -925,14 +927,44 @@ function foldersOf(active: ThreadRow[], options: BuildOptions) {
 /**
  * ADE's Group by project: core's project groups as folders, each with every row of its project whatever its section,
  * in core's order (pinned first, then the order a drag gave); drafts on top and the archive last, as core lists them.
+ * A project's bots come first in its folder; one that has bots and no session has a folder too.
  */
 export function buildProjectItems(
   groups: SidebarGroup[],
   infos: SessionView[],
-  options: { prefs: SidebarPrefs; current: string | undefined; now: number },
+  options: {
+    prefs: SidebarPrefs;
+    current: string | undefined;
+    now: number;
+    bots?: ReadonlyMap<string, readonly { id: string }[]>;
+  },
 ): Item[] {
-  const { prefs, current, now } = options;
+  const { prefs, current, now, bots } = options;
   const items: Item[] = [];
+  const pushBots = (project: string) => {
+    for (const { id } of bots?.get(project) ?? []) items.push({ kind: "bot", key: `bot:${id}`, bot: id, project });
+  };
+  const listed = new Set(groups.map((group) => group.title));
+  const pushOthers = () => {
+    for (const project of bots?.keys() ?? []) {
+      if (listed.has(project) || (prefs.projectScope.length > 0 && !prefs.projectScope.includes(project))) continue;
+      listed.add(project);
+      const label = project.split(/[\\/]/).findLast(Boolean) ?? project;
+      const collapsed = prefs.collapsedFolders.includes(project);
+      items.push({
+        kind: "folder",
+        key: `folder:${project}`,
+        project,
+        label,
+        monogram: label.slice(0, 1).toUpperCase(),
+        pinned: false,
+        collapsed,
+        count: 0,
+        urgency: null,
+      });
+      if (!collapsed) pushBots(project);
+    }
+  };
   const pushRow = (row: ThreadRow, section: ListSection, depth: number, folder?: string) => {
     items.push({ kind: "row", key: `row:${row.id}`, row, section, depth, ...(folder ? { folder } : {}) });
     for (const child of row.children) pushRow(child, section, depth + 1, folder);
@@ -962,6 +994,7 @@ export function buildProjectItems(
         count: group.rows.length,
         urgency: groupUrgency(all),
       });
+      if (!collapsed) pushBots(group.title);
       for (const row of rows) {
         if (!collapsed) pushRow(row, sectionFor(row), 0, group.title);
         // A folded folder keeps the open thread's row, so the user can see where they are.
@@ -988,6 +1021,7 @@ export function buildProjectItems(
         }
       }
     } else if (kind.kind === "archived") {
+      pushOthers();
       if (!items.some((item) => item.kind === "spacer")) items.push({ kind: "spacer", key: "spacer" });
       items.push({
         kind: "shelf",
@@ -1002,6 +1036,7 @@ export function buildProjectItems(
       for (const row of rows) pushRow(row, sectionFor(row), 0);
     }
   }
+  pushOthers();
   return items;
 }
 

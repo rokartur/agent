@@ -221,12 +221,15 @@ pub fn save_attachment(store: State<Mutex<Store>>, sessions: State<Sessions>, di
     if name.contains(':') || name.chars().any(char::is_control) {
         return Err("The file name contains unsupported characters. Rename the file and attach it again.".into());
     }
-    let id = headers.get("agent-session").and_then(|value| value.to_str().ok()).ok_or("Choose a conversation before attaching a file.")?;
     let dir = {
         let store = store.lock().unwrap();
-        let meta = store.session(id).ok_or("The session is closed. Reopen it and attach the file again.")?;
-        if meta.private {
-            return sessions.uploads.add(id, name, bytes);
+        // A message of the bots' group conversation belongs to no session yet; it is never private.
+        if !headers.contains_key("agent-room") {
+            let id = headers.get("agent-session").and_then(|value| value.to_str().ok()).ok_or("Choose a conversation before attaching a file.")?;
+            let meta = store.session(id).ok_or("The session is closed. Reopen it and attach the file again.")?;
+            if meta.private {
+                return sessions.uploads.add(id, name, bytes);
+            }
         }
         store.blobs().join(new_id())
     };

@@ -1557,6 +1557,32 @@ describe("Group by project (ADE)", () => {
     expect(items[2]).toMatchObject({ collapsed: true, count: 5, urgency: null });
   });
 
+  it("a project's bots stand before its sessions, a folded one hides them, and one with bots alone has its folder", () => {
+    const bots = new Map([
+      ["/work/repo", [{ id: "docs" }, { id: "tests" }]],
+      ["/work/beacon", [{ id: "lone" }]],
+    ]);
+    const listed = (prefs: Partial<typeof DEFAULT_PREFS>) =>
+      keys(
+        buildProjectItems([groups[1]!], infos, {
+          prefs: { ...DEFAULT_PREFS, ...prefs },
+          current: undefined,
+          now: NOW,
+          bots,
+        }),
+      );
+    const open = listed({});
+    expect(open.slice(0, 4)).toEqual(["folder:/work/repo", "bot:docs", "bot:tests", "row:a"]);
+    expect(open.slice(-2)).toEqual(["folder:/work/beacon", "bot:lone"]);
+    expect(listed({ collapsedFolders: ["/work/repo", "/work/beacon"] })).toEqual([
+      "folder:/work/repo",
+      "folder:/work/beacon",
+    ]);
+    expect(listed({ projectScope: ["/work/repo"] }), "a list of one project shows no other's bots").not.toContain(
+      "folder:/work/beacon",
+    );
+  });
+
   it("a drop on a row of another folder asks to move the thread there", () => {
     const items = buildProjectItems(
       [

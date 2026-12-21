@@ -26,7 +26,7 @@ use tauri::{AppHandle, Emitter as _, Manager as _};
 
 use engine::{Engine, Host, SessionEvent};
 use listener::Listener;
-use model::{Definition, DefinitionText, Delivery, ListenerView, Run, SettingsPatch, TaskDraft, View, WebhookAddress};
+use model::{Definition, DefinitionText, Delivery, ListenerView, Run, SettingsPatch, TaskDraft, Upcoming, View, WebhookAddress};
 
 /// Sent to every window when a task, a run or a setting changed; its payload is the engine's revision.
 pub const EVENT: &str = "automations";
@@ -215,6 +215,12 @@ pub async fn automations_view(app: AppHandle) -> Result<View, String> {
     work(app, |automations, _| view(&automations.inner)).await
 }
 
+/// The runs ahead of now until `until`, in epoch milliseconds.
+#[tauri::command]
+pub async fn automations_upcoming(app: AppHandle, until: u64) -> Result<Vec<Upcoming>, String> {
+    work(app, move |automations, _| Ok(automations.inner.engine.upcoming(until))).await
+}
+
 /// Makes a task, or changes the one `draft.id` names. A webhook task gets its address here.
 #[tauri::command]
 pub async fn automation_task_save(app: AppHandle, draft: TaskDraft) -> Result<View, String> {
@@ -347,6 +353,7 @@ mod tests {
                 .register::<View>()
                 .register::<TaskDraft>()
                 .register::<Run>()
+                .register::<Upcoming>()
                 .register::<Delivery>()
                 .register::<SettingsPatch>()
                 .register::<WebhookAddress>()

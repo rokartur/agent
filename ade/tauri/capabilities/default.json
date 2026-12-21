@@ -325,6 +325,7 @@
     "allow-automation-task-run",
     "allow-automation-task-postpone",
     "allow-automation-task-skip",
+    "allow-automations-upcoming",
     "allow-automation-runs",
     "allow-automation-webhook-address",
     "allow-automation-webhook-rotate",

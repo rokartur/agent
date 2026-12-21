@@ -454,6 +454,13 @@ pub struct ListenerView {
     pub error: Option<String>,
 }
 
+/// A run the calendar shows before it starts.
+#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
+pub struct Upcoming {
+    pub task: String,
+    pub at: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
 pub struct View {
     pub tasks: Vec<TaskView>,

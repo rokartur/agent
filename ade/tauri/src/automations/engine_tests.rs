@@ -779,6 +779,24 @@ fn a_skipped_run_leaves_a_note_and_does_not_start() {
 }
 
 #[test]
+fn the_calendar_lists_the_runs_ahead_with_a_moved_one_at_its_new_time() {
+    let lab = Lab::new("upcoming");
+    let daily = Trigger::Cron { cron: "0 9 * * *".into() };
+    let task = lab.save(TaskDraft { time_zone: "UTC".into(), ..draft("Report", daily.clone()) }, T0);
+    let off = lab.save(draft("Off", daily), T0);
+    lab.engine.set_enabled(&off.id, false, T0).unwrap();
+    lab.save(draft("Often", Trigger::Interval { every_ms: MINUTE }), T0);
+    let (day, nine) = (24 * 60 * MINUTE, T0 + 9 * 60 * MINUTE);
+    lab.engine.postpone(&task.id, nine + 60 * MINUTE, T0).unwrap();
+    let ahead = lab.engine.upcoming(T0 + 3 * day);
+    let of = |id: &str| ahead.iter().filter(|run| run.task == id).map(|run| run.at).collect::<Vec<_>>();
+    assert_eq!(of(&task.id), [nine + 60 * MINUTE, nine + day, nine + 2 * day]);
+    assert!(of(&off.id).is_empty());
+    assert_eq!(ahead.len(), 63, "a task that runs every minute shows its first 60");
+    assert!(ahead.is_sorted_by_key(|run| run.at));
+}
+
+#[test]
 fn a_run_missed_while_the_app_was_closed_is_caught_up_once_or_left_out() {
     let mut lab = Lab::new("missed");
     let daily = Trigger::Cron { cron: "0 9 * * *".into() };
