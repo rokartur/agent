@@ -3763,11 +3763,24 @@ mod tests {
     }
 
     fn open_ade(name: &str, cx: &mut TestAppContext) -> (Rc<RefCell<Store>>, gpui_kit::Entity<Ade>, gpui_kit::AnyWindowHandle) {
+        open_ade_in(name, "/", cx)
+    }
+
+    // Showing Files starts a native recursive watcher. Keep it inside the fixture and
+    // allow its event thread to wake the GPUI executor.
+    fn files_workspace(name: &str, cx: &mut TestAppContext) -> String {
+        cx.executor().allow_parking();
+        let dir = std::env::temp_dir().join(format!("ade-{name}-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.to_string_lossy().into_owned()
+    }
+
+    fn open_ade_in(name: &str, cwd: &str, cx: &mut TestAppContext) -> (Rc<RefCell<Store>>, gpui_kit::Entity<Ade>, gpui_kit::AnyWindowHandle) {
         cx.update(gpui_kit::init);
         let root = std::env::temp_dir().join(format!("ade-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
-        let meta = Session::new_meta("/", vec!["/nonexistent/agent".into()]);
+        let meta = Session::new_meta(cwd, vec!["/nonexistent/agent".into()]);
         let mut ade = None;
         let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
             let view = cx.new(|cx| Ade::new(store.clone(), meta, false, None, window, cx));
@@ -4771,9 +4784,8 @@ exit 1
 
     #[gpui_kit::test]
     fn the_tab_commands_step_through_the_panel_tabs_and_back_to_the_recent_one(cx: &mut TestAppContext) {
-        // The Files tab starts a native watcher whose thread wakes the executor; without parking the test scheduler panics.
-        cx.executor().allow_parking();
-        let (_, ade, window) = open_ade("ade-m7-tabs", cx);
+        let cwd = files_workspace("ade-m7-tabs", cx);
+        let (_, ade, window) = open_ade_in("ade-m7-tabs", &cwd, cx);
         let tab_after = |action: Box<dyn gpui_kit::Action>, cx: &mut TestAppContext| {
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
@@ -4982,7 +4994,8 @@ exit 1
 
     #[gpui_kit::test]
     fn a_split_layout_comes_back_in_a_window_opened_on_the_same_store(cx: &mut TestAppContext) {
-        let (store, ade, window) = open_ade("ade-m7-layout", cx);
+        let cwd = files_workspace("ade-m7-layout", cx);
+        let (store, ade, window) = open_ade_in("ade-m7-layout", &cwd, cx);
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             let dock = ade.read(cx).dock.clone();
@@ -5003,7 +5016,7 @@ exit 1
         assert_eq!(splits(&saved.center), 2, "{:?}", saved.center);
         let root = store.borrow().root.clone();
         let reopened = Rc::new(RefCell::new(Store::open(&root).unwrap()));
-        let meta = Session::new_meta("/", vec!["/nonexistent/agent".into()]);
+        let meta = Session::new_meta(&cwd, vec!["/nonexistent/agent".into()]);
         let mut restored = None;
         let second = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
             let view = cx.new(|cx| Ade::new(reopened.clone(), meta, false, None, window, cx));
