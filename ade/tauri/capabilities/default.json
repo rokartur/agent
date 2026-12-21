@@ -104,6 +104,7 @@
     "allow-switch-agent",
     "allow-open-terminal-link",
     "allow-session-changes",
+    "allow-review-images",
     "allow-review-snapshot",
     "allow-review-checkouts",
     "allow-review-stage-file",

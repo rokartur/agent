@@ -71,14 +71,13 @@ test("find in diff visits occurrences in folded deleted files and unloaded large
       )
       .toEqual(["42;", "42;"]);
     await box.fill("sElEcT 3");
-    await expect(search.getByText("3", { exact: true })).toBeVisible();
+    await expect(search.getByText("1/3", { exact: true })).toBeVisible();
     const selected = () =>
       app.page.evaluate(() => {
         const current = CSS.highlights.get("diff-find-current")?.values().next().value as Range | undefined;
         const line = current?.startContainer.parentElement?.closest<HTMLElement>("[data-line]");
         return [current?.toString(), line?.dataset.oldLine, line?.dataset.newLine, !!line?.closest("[inert]")];
       });
-    await box.press("Enter");
     await expect.poll(selected).toEqual(["select 3", "1", undefined, false]);
     await box.press("Enter");
     await expect.poll(selected).toEqual(["SELECT 3", "1", undefined, false]);
@@ -158,7 +157,7 @@ test("whitespace marks preserve the selected source and coexist with find", asyn
     });
     expect(copied).toBe(source);
     await diff.getByRole("button", { name: "Find in diff", exact: true }).click();
-    const box = diff.getByRole("textbox", { name: "Find in diff" });
+    const box = diff.getByRole("textbox", { name: "Search diff lines" });
     await box.fill("é,\t2");
     await box.press("Enter");
     await expect
@@ -246,6 +245,7 @@ test("image review decodes each Git base and worktree side, including adds, dele
   const app = await launch(home);
   try {
     const diff = app.page.getByTestId("diff");
+    await diff.getByRole("combobox", { name: "Git scope" }).selectOption("branch");
     const base = diff.getByRole("combobox", { name: "Diff base" });
     await expect(base).toBeVisible({ timeout: 30_000 });
     const expectSizes = async (path: string, widths: (number | null)[]) => {

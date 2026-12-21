@@ -202,6 +202,8 @@ describe("commit confirmation, file filtering, search, and /eval-builder callbac
     expect(isTestFile("pkg/store_test.go")).toBe(true);
     expect(isTestFile("src/review-model.ts")).toBe(false);
 
+    const repeated = findDiffMatches(parseGitPatch(SQL_PATCH.replace("new comment", "new comment COMMENT")), "comment");
+    expect(repeated.filter((m) => m.side === "new").map((m) => m.offset)).toEqual([7, 15]);
     const matches = findDiffMatches(parseGitPatch(SQL_PATCH), "COMMENT");
     expect(matches).toHaveLength(2);
     expect(matches.map((m) => [m.filePath, m.side])).toEqual([

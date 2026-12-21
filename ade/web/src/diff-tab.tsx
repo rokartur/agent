@@ -23,6 +23,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { coalesceRefresh, reviewPath, type DiffRequest } from "./diff-request";
 import { DiffPreview } from "./recorded-diff";
+import { useDiffDecoration } from "./diff-decoration";
+import { DiffImages } from "./diff-images";
 import { DiffFindBar } from "./diff-find";
 import { useReviewQueue } from "./file-review";
 import { findReviewLine, LargeDiffFiles } from "./diff-large";
@@ -96,6 +98,7 @@ export function DiffTab({
   const [checkout, setCheckout] = useState<string | null>(null);
   const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
   const [hideTests, setHideTests] = useState(false);
+  const [markWhitespace, setMarkWhitespace] = useState(false);
   const [finding, setFinding] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [findIndex, setFindIndex] = useState(0);
@@ -571,6 +574,15 @@ export function DiffTab({
           </div>
           <div className="ms-auto flex items-center gap-1">
             <Button
+              variant="ghost"
+              size="sm"
+              aria-pressed={markWhitespace}
+              aria-label="Mark tabs and trailing whitespace"
+              onClick={() => setMarkWhitespace((value) => !value)}
+            >
+              ¶
+            </Button>
+            <Button
               ref={findToggleRef}
               variant="ghost"
               size="sm"
@@ -616,6 +628,9 @@ export function DiffTab({
         )}
 
         <DiffReviewBodyWithControls
+          sessionId={session.id}
+          needle={finding ? findQuery.trim() : ""}
+          markWhitespace={markWhitespace}
           target={targetPath}
           onRevealed={() => setOpening(undefined)}
           mode={mode}
@@ -792,6 +807,9 @@ function ScopeControls({
 }
 
 function DiffReviewBodyWithControls({
+  sessionId,
+  needle,
+  markWhitespace,
   target,
   onRevealed,
   mode,
@@ -806,6 +824,9 @@ function DiffReviewBodyWithControls({
   onDiscardFile,
   onApplyHunk,
 }: {
+  sessionId: string;
+  needle: string;
+  markWhitespace: boolean;
   target?: string;
   onRevealed: () => void;
   mode: ReviewMode;
@@ -824,6 +845,7 @@ function DiffReviewBodyWithControls({
   const [selected, setSelected] = useState<{ path: string } | null>(null);
   const virtual = needsVirtualDiff(state.review.files);
   const { listRef, layout } = state;
+  useDiffDecoration(listRef, needle, markWhitespace, activeSearchMatch, snapshot.agent_lines, virtual);
   useLayoutEffect(() => {
     if (!target) return;
     const file = state.review.files.find((entry) => entry.path === target);
@@ -917,11 +939,49 @@ function DiffReviewBodyWithControls({
           renderItem={(file: ReviewFile) => (
             <div className="flex flex-col">
               {controls(file)}
-              <DiffReviewFile file={file} />
+              {(scope.kind === "branch" || scope.kind === "uncommitted") &&
+              /\.(png|jpe?g|gif|webp)$/i.test(file.path) ? (
+                <ImageReview
+                  key={file.id}
+                  file={file}
+                  id={sessionId}
+                  checkout={snapshot.checkout_path}
+                  against={scope.kind === "branch" ? scope.against : "HEAD"}
+                />
+              ) : (
+                <DiffReviewFile file={file} />
+              )}
             </div>
           )}
         />
       )}
     </DiffReviewBody>
+  );
+}
+
+function ImageReview({
+  file,
+  id,
+  checkout,
+  against,
+}: {
+  file: ReviewFile;
+  id: string;
+  checkout: string;
+  against: string | null;
+}) {
+  const [open, setOpen] = useState(file.status !== "deleted");
+  return (
+    <section data-file-id={file.id}>
+      <Button
+        variant="ghost"
+        aria-expanded={open}
+        aria-label={(open ? "Collapse " : "Expand ") + file.path}
+        onClick={() => setOpen(!open)}
+      >
+        {file.path}
+      </Button>
+      {open && <DiffImages path={file.path} oldPath={file.oldPath} checkout={checkout} id={id} against={against} />}
+    </section>
   );
 }
