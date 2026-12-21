@@ -233,3 +233,76 @@ mod tests {
         }
     }
 }
+
+#[cfg(windows)]
+pub use windows::command as tool_command;
+
+#[cfg(unix)]
+/// Scope the installer-managed replacements to Agent's search and shell tools.
+pub fn tool_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let program = program.as_ref();
+    let mut cmd = command(program);
+    let Some(path) = std::env::var_os("PATH") else { return cmd };
+    let private = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(".agent-blood")));
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    // The rg call is the retry after bgrep failed. Never route it back to Blood.
+    let enabled = std::env::var_os("BLOOD_SHIM_OFF").as_deref() != Some(std::ffi::OsStr::new("1")) && program != "rg";
+    if let Some(path) = blood_path(private.as_deref(), home.as_deref(), &path, enabled) {
+        cmd.env("PATH", path);
+    }
+    cmd
+}
+
+#[cfg(unix)]
+fn blood_path(private: Option<&std::path::Path>, home: Option<&std::path::Path>, path: &std::ffi::OsStr, enabled: bool) -> Option<std::ffi::OsString> {
+    let mut paths = Vec::new();
+    if let Some(root) = private {
+        for dir in [root.join("shims"), root.join("bin")] {
+            if dir.is_dir() {
+                paths.push(dir);
+            }
+        }
+    }
+    if let Some(home) = home {
+        let shims = home.join(".blood/shims");
+        if shims.is_absolute() && shims.is_dir() {
+            paths.push(shims);
+        }
+    }
+    let managed = paths.len();
+    for dir in std::env::split_paths(path) {
+        if !paths[..managed].contains(&dir) {
+            paths.push(dir);
+        }
+    }
+    if !enabled {
+        paths.drain(..managed);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let brew = std::path::PathBuf::from("/opt/homebrew/bin");
+        if !paths.contains(&brew) && brew.is_dir() {
+            paths.push(brew);
+        }
+    }
+    std::env::join_paths(paths).ok()
+}
+
+#[cfg(unix)]
+#[test]
+fn blood_shims_precede_existing_tools_once() {
+    let root = std::env::temp_dir().join(format!("agent-blood-test-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let shims = root.join("shims");
+    let bin = root.join("bin");
+    std::fs::create_dir(&shims).unwrap();
+    std::fs::create_dir(&bin).unwrap();
+    let original = std::env::join_paths([&root]).unwrap();
+    let path = blood_path(Some(&root), None, &original, true).unwrap();
+    let paths: Vec<_> = std::env::split_paths(&path).collect();
+    assert_eq!(&paths[..3], &[shims, bin, root.clone()]);
+    assert_eq!(blood_path(Some(&root), None, &path, true).unwrap(), path);
+    let off = blood_path(Some(&root), None, &path, false).unwrap();
+    assert_eq!(std::env::split_paths(&off).next().unwrap(), root);
+    std::fs::remove_dir_all(root).unwrap();
+}

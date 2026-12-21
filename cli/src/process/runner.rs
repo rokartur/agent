@@ -61,7 +61,7 @@ impl Shell {
 
     pub fn command(self, script: &str, background: bool) -> Result<Command, String> {
         if self == Self::Bash {
-            let mut command = super::command(super::shell(if background { "sh" } else { "bash" })?);
+            let mut command = super::tool_command(super::shell(if background { "sh" } else { "bash" })?);
             command.args(["-c", script]);
             return Ok(command);
         }

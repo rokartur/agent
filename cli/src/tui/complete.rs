@@ -402,7 +402,7 @@ pub(super) fn matching_paths(cwd: &Path, query: &str) -> Vec<(String, String)> {
 /// Paths below the top level whose names start with `prefix`, from `fd` so ignored trees like target/ stay out.
 /// fd is killed after 150 ms, so a huge tree (a home directory takes 7 s) lists nothing deeper instead of freezing typing.
 pub(super) fn nested_paths(cwd: &Path, prefix: &str) -> Vec<(bool, String)> {
-    let mut fd = crate::process::command("fd");
+    let mut fd = crate::process::tool_command("fd");
     fd.args(["--color=never", "--ignore-case", "--glob", "--hidden", "--exclude=.git", "--min-depth=2", "--max-results=50", "--path-separator=/"]).current_dir(cwd);
     fd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
     let Ok(mut child) = fd.arg(format!("{{{prefix}*,.{prefix}*}}")).spawn() else { return Vec::new() };
