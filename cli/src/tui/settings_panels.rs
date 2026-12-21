@@ -217,7 +217,8 @@ impl SettingOptions {
     }
 
     pub(super) fn render(&self, row: Setting, index: usize, width: usize, height: usize) -> Vec<Line> {
-        list::List { title: row.name().into(), tabs: &[], tab: 0, search: None, rows: &self.rows, selected: index, empty: "", hint: "↑↓ navigate     enter select     esc back" }
+        let title = if row == Setting::DefaultAccount { "Default account · one per provider".into() } else { row.name().into() };
+        list::List { title, tabs: &[], tab: 0, search: None, rows: &self.rows, selected: index, empty: "", hint: "↑↓ navigate     enter select     esc back" }
             .render(width, PANEL_ROWS.min(height.saturating_sub(8)).max(1))
     }
 }
