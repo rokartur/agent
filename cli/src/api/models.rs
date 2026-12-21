@@ -275,6 +275,27 @@ pub fn parse_openai(provider: &str, body: &Value) -> Vec<Model> {
     models
 }
 
+/// OpenAI's own `GET /models` behind an API key, with bare ids like the ChatGPT list's.
+pub fn parse_openai_api(body: &Value) -> Vec<Model> {
+    parse_openai("openai-codex", body).into_iter().map(|m| Model { id: m.name.clone(), ..m }).collect()
+}
+
+/// OpenAI's list names embedding, audio and image models and no sizes: keeps the ids a ChatGPT login
+/// or OpenRouter (with tool calling) lists, at OpenRouter's sizes.
+pub fn sized_by_router(listed: Vec<Model>, catalog: &[Model]) -> Vec<Model> {
+    let mut models = Vec::new();
+    for model in listed {
+        if catalog.iter().any(|m| m.provider == model.provider && m.id == model.id) {
+            models.push(model);
+            continue;
+        }
+        let routed = format!("openai/{}", model.id);
+        let Some(twin) = catalog.iter().find(|m| m.provider == "openrouter" && m.id == routed) else { continue };
+        models.push(Model { context_window: twin.context_window, max_tokens: twin.max_tokens, ..model });
+    }
+    models
+}
+
 /// None for routers like `openrouter/auto`, which list -1 since the routed model decides.
 fn openrouter_price(pricing: &Value) -> Option<Price> {
     let mut long_prompt = Vec::new();

@@ -412,8 +412,10 @@ fn mock_provider(replies: &[(u16, &str)]) -> (String, std::sync::mpsc::Receiver<
             } else if request_line.contains("/v1/models") {
                 (
                         200,
-                        r#"{"data":[{"id":"claude-haiku-9","max_input_tokens":200000,"max_tokens":8192},{"id":"a/one:free","context_length":1000,"supported_parameters":["tools"]},{"id":"b/two:free","context_length":1000,"supported_parameters":["tools"]}]}"#.to_string(),
+                        r#"{"data":[{"id":"claude-haiku-9","max_input_tokens":200000,"max_tokens":8192},{"id":"a/one:free","context_length":1000,"supported_parameters":["tools"]},{"id":"b/two:free","context_length":1000,"supported_parameters":["tools"]},{"id":"openai/gpt-7","context_length":400000,"supported_parameters":["tools"]}]}"#.to_string(),
                     )
+            } else if request_line.starts_with("GET /oai/models ") {
+                (200, r#"{"data":[{"id":"gpt-7"},{"id":"text-embedding-9"},{"id":"gpt-6.2-sol"}]}"#.to_string())
             } else if request_line.starts_with("GET") {
                 // Codex and Claude usage windows; unknown usage does not block a request.
                 (404, "{}".to_string())
@@ -1003,6 +1005,46 @@ fn the_chatgpt_catalog_lists_and_sends_the_latest_models() {
         assert_eq!((&body["model"], &body["reasoning"]["effort"], &body["tools"][0]["name"]), (&json!(id), &json!("max"), &json!("Read")));
     }
     std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn an_openai_api_key_lists_only_chat_models_with_router_sizes_and_sends_responses() {
+    let home = std::env::temp_dir().join(format!("agent-openai-key-{}", std::process::id()));
+    let mut client = Client::new(&home).unwrap();
+    let (base, requests) = mock_provider(&[(200, RESPONSE_DONE)]);
+    (client.openai_base, client.openrouter_base, client.ollama_base) = (format!("{base}/oai"), base, "http://127.0.0.1:1/v1".into());
+    client.reload(vec![Account { provider: "openai-codex".into(), name: "api".into(), secret: Secret::ApiKey("sk-proj".into()) }]);
+
+    let errors = client.load_catalog();
+    assert!(errors.is_empty(), "{errors:?}");
+    let catalog = client.catalog();
+    let listed: Vec<_> = catalog.iter().filter(|m| m.provider == "openai-codex").map(|m| (m.id.as_str(), m.context_window, m.accounts.clone())).collect();
+    assert_eq!(listed, [("gpt-7", 400000, vec!["api".to_string()])]);
+
+    let mut request = turn(&[user("ping")]);
+    request["model"] = json!("gpt-7");
+    let reply = client.send(&request, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    assert_eq!((reply.provider.as_str(), reply.model.as_str()), ("openai-codex", "gpt-7"));
+    let body = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!((&body["model"], &body["store"], &body["tools"][0]["name"]), (&json!("gpt-7"), &json!(false), &json!("Read")));
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn an_openai_api_key_goes_to_the_openai_api_with_native_web_search() {
+    let home = std::env::temp_dir().join(format!("agent-openai-key-url-{}", std::process::id()));
+    let client = Client::new(&home).unwrap();
+    let request = json!({"model": "gpt-7", "max_tokens": 10, "messages": [{"role": "user", "content": "hi"}], "tools": [{"type": "web_search_20250305", "name": "web_search"}]});
+    let account = Account { provider: "openai-codex".into(), name: "api".into(), secret: Secret::ApiKey("sk-proj".into()) };
+
+    let outgoing = client.outgoing(&account, &request).map_err(|e| e.message).unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+
+    assert_eq!(outgoing.call.uri_ref().unwrap().to_string(), "https://api.openai.com/v1/responses");
+    let headers = outgoing.call.headers_ref().unwrap();
+    assert_eq!(headers["authorization"], "Bearer sk-proj");
+    assert!(headers.get("chatgpt-account-id").is_none());
+    assert_eq!((outgoing.parser, &outgoing.body["tools"][0]["type"]), (Parser::Codex, &json!("web_search")));
 }
 
 #[test]

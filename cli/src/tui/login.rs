@@ -13,12 +13,13 @@ use crate::api::{copilot, xai};
 use crate::plugins::Provider;
 
 const KINDS: [&str; 2] = ["Account (subscription)", "API key"];
-const METHODS: [Method; 6] = [Method::ClaudeMax, Method::AnthropicKey, Method::OpenRouterKey, Method::Codex, Method::Copilot, Method::Grok];
+const METHODS: [Method; 7] = [Method::ClaudeMax, Method::AnthropicKey, Method::OpenAiKey, Method::OpenRouterKey, Method::Codex, Method::Copilot, Method::Grok];
 
 #[derive(Clone, PartialEq, Debug)]
 enum Method {
     ClaudeMax,
     AnthropicKey,
+    OpenAiKey,
     OpenRouterKey,
     Codex,
     Copilot,
@@ -32,6 +33,7 @@ impl Method {
         match self {
             Method::ClaudeMax => "Claude Pro/Max",
             Method::AnthropicKey => "Anthropic API key",
+            Method::OpenAiKey => "OpenAI API key (Codex models)",
             Method::OpenRouterKey => "OpenRouter API key",
             Method::Codex => "ChatGPT Plus/Pro (Codex)",
             Method::Copilot => "GitHub Copilot",
@@ -41,7 +43,7 @@ impl Method {
     }
 
     fn is_api_key(&self) -> bool {
-        matches!(self, Method::AnthropicKey | Method::OpenRouterKey)
+        matches!(self, Method::AnthropicKey | Method::OpenAiKey | Method::OpenRouterKey)
     }
 }
 
@@ -238,6 +240,10 @@ impl Login {
                 *self = Login::ApiKey { provider: "anthropic", title: method.label().into(), input: Editor::new(), pool_url: None };
                 Action::None
             }
+            Method::OpenAiKey => {
+                *self = Login::ApiKey { provider: "openai-codex", title: method.label().into(), input: Editor::new(), pool_url: None };
+                Action::None
+            }
             Method::OpenRouterKey => {
                 *self = Login::ApiKey { provider: "openrouter", title: method.label().into(), input: Editor::new(), pool_url: None };
                 Action::None
@@ -280,7 +286,7 @@ impl Login {
                 let key = input.text().trim().to_string();
                 let (name, secret) = match pool_url {
                     Some(url) => ("usagefleet", Secret::Pool { url, token: key }),
-                    None => (if provider == "anthropic" { "api" } else { provider }, Secret::ApiKey(key)),
+                    None => (if matches!(provider, "anthropic" | "openai-codex") { "api" } else { provider }, Secret::ApiKey(key)),
                 };
                 *self = Login::Name { provider, secret, input: Editor::from_text(name), overwrite: false };
                 Action::None
@@ -419,6 +425,19 @@ mod tests {
         assert!(!login.ask_overwrite(&[saved("anthropic")]));
         let Action::Save(account) = login.key(KeyCode::Enter.into()) else { panic!("expected a save") };
         assert_eq!((account.provider.as_str(), account.name.as_str()), ("openrouter", "openrouter"));
+    }
+
+    #[test]
+    fn openai_key_is_saved_as_an_openai_codex_account() {
+        let mut login = Login::Kind { index: 1, providers: Vec::new() };
+        login.key(KeyCode::Enter.into());
+        login.paste("openai api");
+        login.key(KeyCode::Enter.into());
+        login.paste(" sk-proj-1 ");
+        login.key(KeyCode::Enter.into());
+        let Action::Save(account) = login.key(KeyCode::Enter.into()) else { panic!("expected a save") };
+        assert_eq!((account.provider.as_str(), account.name.as_str()), ("openai-codex", "api"));
+        assert!(matches!(account.secret, Secret::ApiKey(key) if key == "sk-proj-1"));
     }
 
     #[test]

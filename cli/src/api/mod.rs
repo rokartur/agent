@@ -63,6 +63,8 @@ pub struct Client {
     home: PathBuf,
     anthropic_base: String,
     chatgpt_base: String,
+    /// The OpenAI API that `openai-codex` API keys call, not the ChatGPT backend.
+    openai_base: String,
     openrouter_base: String,
     xai_base: String,
     xai_billing_base: String,
@@ -210,6 +212,7 @@ impl Client {
             home: home.to_path_buf(),
             anthropic_base: base("ANTHROPIC_BASE_URL", ANTHROPIC_API),
             chatgpt_base: base("CHATGPT_BASE_URL", "https://chatgpt.com/backend-api"),
+            openai_base: base("OPENAI_BASE_URL", "https://api.openai.com/v1"),
             openrouter_base: base("OPENROUTER_BASE_URL", "https://openrouter.ai/api"),
             xai_base: xai::API_BASE.into(),
             xai_billing_base: xai::BILLING_BASE.into(),
@@ -856,6 +859,12 @@ impl Client {
                 let listed = catalog.iter().find(|m| m.provider == "openai-codex" && m.id == request["model"]);
                 (call, codex::request(request, &self.cache_key, listed.map_or(&[], |m| &m.efforts), codex_web_search), Parser::Codex)
             }
+            ("openai-codex", Secret::ApiKey(key)) => {
+                let call = self.http.post(format!("{}/responses", self.openai_base)).header("authorization", format!("Bearer {key}")).header("accept", "text/event-stream");
+                let catalog = self.catalog();
+                let listed = catalog.iter().find(|m| m.provider == "openai-codex" && m.id == request["model"]);
+                (call, codex::request(request, &self.cache_key, listed.map_or(&[], |m| &m.efforts), codex_web_search), Parser::Codex)
+            }
             (xai::PROVIDER, Secret::OAuth(tokens)) => {
                 let call = self
                     .http
@@ -1102,6 +1111,12 @@ impl Client {
                 let mut request = plain_request(&first.id, "Reply with one word.", "ping", 1);
                 request["fallbacks"] = rest.iter().map(|m| json!({"model": m.id})).collect();
                 request
+            }
+            // OpenAI's own list names embedding and audio models too; the catalog kept the ones that run the agent.
+            "openai-codex" if !account.is_oauth() => {
+                let served: Vec<Model> = self.catalog().iter().filter(|m| m.provider == "openai-codex" && m.accounts.contains(&account.name)).cloned().collect();
+                let newest = served.first().ok_or("The catalog lists no model of this key.")?;
+                plain_request(&models::small_model(&served, newest).id, "Reply with one word.", "ping", 1)
             }
             _ => {
                 let listed = self.list_models(&account)?;

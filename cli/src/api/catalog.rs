@@ -54,8 +54,17 @@ impl Client {
             Some(Err(error)) => errors.push(format!("{}: {error}", muse::PROVIDER)),
             None => {}
         }
-        for (account, list) in accounts.iter().zip(listed) {
+        // API keys come last, so a model a ChatGPT login also lists keeps that list's sizes and efforts.
+        let (keys, logins): (Vec<_>, Vec<_>) = accounts.iter().zip(listed).partition(|(account, _)| account.provider == "openai-codex" && !account.is_oauth());
+        for (account, list) in logins.into_iter().chain(keys) {
             match list {
+                Ok(models) if account.provider == "openai-codex" && !account.is_oauth() => {
+                    if !catalog.iter().any(|m| m.provider == "openrouter") {
+                        errors.push(format!("{}: OpenRouter's model list, which picks and sizes OpenAI API models, did not load.", key(account)));
+                    }
+                    let models = models::sized_by_router(models, &catalog);
+                    models::merge(&mut catalog, models, &account.name);
+                }
                 Ok(models) => models::merge(&mut catalog, models, &account.name),
                 Err(error) => errors.push(format!("{}: {error}", key(account))),
             }
@@ -168,6 +177,9 @@ impl Client {
                 .get(format!("{}/codex/models?client_version=0.177.4", self.chatgpt_base))
                 .header("authorization", format!("Bearer {}", tokens.access))
                 .header("chatgpt-account-id", tokens.account_id.as_deref().unwrap_or_default()),
+            (Secret::ApiKey(key), "openai-codex") => {
+                return fetch_models(http.get(format!("{}/models", self.openai_base)).header("authorization", format!("Bearer {key}")), models::parse_openai_api);
+            }
             (Secret::ApiKey(_), provider) => return Err(format!("{provider} accounts need /login, not an API key.")),
             (Secret::OAuth(_), provider) => return Err(format!("{provider} accounts are no longer supported. Remove this account with /logout.")),
         };

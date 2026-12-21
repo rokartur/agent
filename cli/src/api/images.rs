@@ -1,12 +1,12 @@
-//! Images from the Codex images API behind a ChatGPT login (`gpt-image-2`), which the agent's catalog never lists.
+//! Images from the Codex images API behind a ChatGPT login, or OpenAI's images API behind an API key (`gpt-image-2`),
+//! which the agent's catalog never lists.
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 use super::Client;
-use super::accounts::Secret;
-use super::oauth::Tokens;
+use super::accounts::{Account, Secret};
 
 /// The Codex images API's model; the model list behind a ChatGPT login does not name it.
 const CODEX_MODEL: &str = "gpt-image-2";
@@ -15,9 +15,9 @@ const CODEX: &str = "openai-codex";
 const IMAGE_TIMEOUT: Duration = Duration::from_secs(300);
 
 impl Client {
-    /// Whether a ChatGPT login can draw, which is when the ImageGenerate tool is offered.
+    /// Whether an `openai-codex` account can draw, which is when the ImageGenerate tool is offered.
     pub fn generates_images(&self) -> bool {
-        self.state.lock().unwrap().accounts.iter().any(|a| a.provider == CODEX && a.is_oauth())
+        self.state.lock().unwrap().accounts.iter().any(|a| a.provider == CODEX)
     }
 
     /// The bytes of the image `prompt` describes, or with `inputs` (image blocks) an edit of them. Setting `abort` ends
@@ -29,12 +29,11 @@ impl Client {
         };
         let account = super::likely_account(&self.state.lock().unwrap(), CODEX).cloned().ok_or(format!("No {CODEX} account. Use /login."))?;
         let account = self.fresh(account)?;
-        let Secret::OAuth(tokens) = &account.secret else { return Err(format!("{CODEX} accounts need /login, not an API key.")) };
         // The request blocks until the image is drawn, so it runs on its own thread and Esc ends the wait, not the thread.
-        let (client, tokens, model, prompt, inputs) = (self.clone(), tokens.clone(), model.to_string(), prompt.to_string(), inputs.to_vec());
+        let (client, model, prompt, inputs) = (self.clone(), model.to_string(), prompt.to_string(), inputs.to_vec());
         let (sent, received) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = sent.send(client.codex_image(&tokens, &model, &prompt, &inputs));
+            let _ = sent.send(client.codex_image(&account, &model, &prompt, &inputs));
         });
         loop {
             match received.recv_timeout(Duration::from_millis(100)) {
@@ -46,19 +45,24 @@ impl Client {
         }
     }
 
-    /// `POST /codex/images/generations`, or `/edits` with the input images, as the Codex CLI's image extension sends them.
-    fn codex_image(&self, tokens: &Tokens, model: &str, prompt: &str, inputs: &[Value]) -> Result<Vec<u8>, String> {
+    /// `POST /codex/images/generations`, or `/edits` with the input images, as the Codex CLI's image extension sends them;
+    /// an API key sends the same body to `/images/...` on the OpenAI API.
+    fn codex_image(&self, account: &Account, model: &str, prompt: &str, inputs: &[Value]) -> Result<Vec<u8>, String> {
         let mut body = json!({"model": model, "prompt": prompt});
         let endpoint = if inputs.is_empty() { "generations" } else { "edits" };
         if !inputs.is_empty() {
             body["images"] = inputs.iter().map(|block| json!({"image_url": super::codex::data_url(block)})).collect();
         }
-        let call = image_http()
-            .post(format!("{}/codex/images/{endpoint}", self.chatgpt_base))
-            .header("authorization", format!("Bearer {}", tokens.access))
-            .header("chatgpt-account-id", tokens.account_id.as_deref().unwrap_or_default())
-            .header("originator", "pi")
-            .header("content-type", "application/json");
+        let call = match &account.secret {
+            Secret::OAuth(tokens) => image_http()
+                .post(format!("{}/codex/images/{endpoint}", self.chatgpt_base))
+                .header("authorization", format!("Bearer {}", tokens.access))
+                .header("chatgpt-account-id", tokens.account_id.as_deref().unwrap_or_default())
+                .header("originator", "pi"),
+            Secret::ApiKey(key) => image_http().post(format!("{}/images/{endpoint}", self.openai_base)).header("authorization", format!("Bearer {key}")),
+            Secret::Pool { .. } => unreachable!("a usagefleet pool is its own provider, never {CODEX}"),
+        };
+        let call = call.header("content-type", "application/json");
         let mut response = call.send(body.to_string()).map_err(|e| format!("Image request failed: {e}."))?;
         let status = response.status().as_u16();
         // ureq stops a body at 10 MB by default, and a large PNG passes that in base64.
@@ -80,7 +84,7 @@ fn image_http() -> ureq::Agent {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::api::accounts::Account;
+    use crate::api::oauth::Tokens;
     use crate::image::tests::PIXEL;
     use std::io::Write;
     use std::io::{BufRead, BufReader, Read};
@@ -161,6 +165,27 @@ pub(crate) mod tests {
         assert_eq!(path, "/codex/images/generations");
         assert_eq!(body, json!({"model": "gpt-image-2", "prompt": "a red dot"}));
         assert_eq!((&headers["authorization"], &headers["chatgpt-account-id"], &headers["originator"]), (&json!("Bearer acc3ss"), &json!("acct-1"), &json!("pi")));
+    }
+
+    #[test]
+    fn an_openai_api_key_generates_on_the_openai_images_api() {
+        let home = std::env::temp_dir().join(format!("agent-image-key-{}", std::process::id()));
+        let (base, requests) = fake_server(&[(200, &pixel_reply())]);
+        let mut client = Client::new(&home).unwrap();
+        client.openai_base = format!("{base}/v1");
+        client.reload(vec![Account { provider: CODEX.into(), name: "api".into(), secret: Secret::ApiKey("sk-proj".into()) }]);
+        let offered = client.generates_images();
+
+        let bytes = client.generate_image("", "a red dot", &[], &AtomicBool::new(false));
+        std::fs::remove_dir_all(&home).ok();
+
+        assert!(offered);
+        assert_eq!(bytes.unwrap(), PIXEL);
+        let (path, headers, body) = requests.recv().unwrap();
+        assert_eq!(path, "/v1/images/generations");
+        assert_eq!(body, json!({"model": "gpt-image-2", "prompt": "a red dot"}));
+        assert_eq!(headers["authorization"], json!("Bearer sk-proj"));
+        assert!(headers.get("chatgpt-account-id").is_none());
     }
 
     #[test]
