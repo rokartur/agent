@@ -591,7 +591,8 @@ pub(super) fn last_days(days: &usage::Days, count: u64, now_ms: u64) -> Vec<(u64
 
 /// Codex's token activity grid: up to 52 weeks of tokens per day, Sunday rows on top, shaded by the share of the busiest day.
 pub(super) fn activity_grid(days: &usage::Days, width: usize, now_ms: u64) -> Vec<Line> {
-    let shades = [DIM, Style::rgb(0x542a20), Style::rgb(0x884331), Style::rgb(0xb55b40), Style::rgb(0xed805c)];
+    let [_, low, mid, high, top] = ui_block::HEAT.map(Style::fg);
+    let shades = [DIM, low, mid, high, top];
     let weeks = width.saturating_sub(4).clamp(1, 52);
     let today = crate::process::local_time(now_ms / 1000).tm_wday as usize;
     let cells = last_days(days, ((weeks - 1) * 7 + today + 1) as u64, now_ms);

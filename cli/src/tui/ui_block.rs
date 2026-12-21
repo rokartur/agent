@@ -7,7 +7,7 @@ use super::{ERROR, OK};
 /// 256-color, so a cell can draw one series as foreground over the next as background.
 const SERIES: [u8; 6] = [75, 179, 78, 141, 203, 80];
 /// A heatmap's five levels, empty to largest.
-const HEAT: [u8; 5] = [236, 22, 28, 34, 40];
+pub(super) const HEAT: [u8; 5] = [236, 22, 28, 34, 40];
 const AXIS: Style = Style::rgb(0x555555);
 const LOWER_EIGHTHS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 const LEFT_EIGHTHS: [char; 9] = [' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉', '█'];
