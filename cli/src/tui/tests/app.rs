@@ -1478,3 +1478,46 @@ fn mode_indicators_render_in_top_right_corner_not_under_editor() {
     assert!(!bottom.contains("accept edits") && !bottom.contains("code"), "expected no mode indicators under editor:\n{bottom}");
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn mcp_import_project_reloads_only_this_project_and_requires_approval() {
+    let home = std::env::temp_dir().join(format!("agent-mcp-import-project-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let config = json!({"mcpServers":{"global":{"command":"ignore"}},"projects":{
+        app.cwd.to_string_lossy().as_ref():{"mcpServers":{"local":{"command":"node"}}},
+        "other":{"mcpServers":{"other":{"command":"ignore"}}}
+    }});
+    std::fs::write(home.join(".claude.json"), config.to_string()).unwrap();
+    std::fs::write(app.cwd.join(".mcp.json"), r#"{"mcpServers":{"shared":{"command":"original"}}}"#).unwrap();
+    std::fs::create_dir_all(app.cwd.join(".codex")).unwrap();
+    std::fs::write(app.cwd.join(".codex/config.toml"), "[mcp_servers.shared]\ncommand='duplicate'\n[mcp_servers.tools]\ncommand='tools'\ncwd='bin'").unwrap();
+    let target = app.cwd.join(".agents/mcp.json");
+    app.submit("/mcp import".into(), false);
+    assert!(!target.exists());
+    app.submit("/mcp import project".into(), false);
+    let shown = app.frame(120, 30).0.iter().map(text).collect::<Vec<_>>().join("\n");
+    for expected in ["0 selected", "[ ] local", "Claude Code", "Codex", "Already configured"] {
+        assert!(shown.contains(expected), "{shown}");
+    }
+    app.key(KeyCode::Enter.into());
+    app.key(KeyCode::Char('a').into());
+    app.key(KeyCode::Esc.into());
+    assert!(app.panel.is_none());
+    assert!(!target.exists());
+    app.submit("/mcp import project".into(), false);
+    app.key(KeyCode::Down.into());
+    app.key(KeyCode::Char(' ').into());
+    assert!(matches!(&app.panel, Some(Panel::McpImport { import, .. }) if import.count() == 0));
+    app.key(KeyCode::Char('a').into());
+    app.key(KeyCode::Up.into());
+    app.key(KeyCode::Char(' ').into());
+    app.key(KeyCode::Enter.into());
+    let (servers, error) = app.mcp.list();
+    assert_eq!(error, None);
+    assert_eq!(servers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["shared", "tools"]);
+    assert!(servers.iter().all(|s| s.approval.is_some()));
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(target).unwrap()).unwrap();
+    assert_eq!(saved, json!({"mcpServers":{"tools":{"command":"tools","cwd":"bin"}}}));
+    assert!(!home.join(".agents/mcp.json").exists());
+    std::fs::remove_dir_all(home).unwrap();
+}

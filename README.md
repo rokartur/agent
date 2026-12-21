@@ -60,7 +60,7 @@ Several Claude subscriptions? Connect them to a [usagefleet](https://usagefleet.
 - **Approvals your way.** Ask before every change, let a reviewer model approve, or `--yolo`.
 - **Subagents and sessions.** Parallel child agents, and whole sessions in their own git worktrees, here or on your other computers.
 - **Sessions outlive the terminal.** Close it mid-turn and the turn finishes; `agent attach` picks it up again.
-- **Extensible.** Plugins in any language, MCP servers, skills, prompts and saved workflows, all in `~/.agents`.
+- **Extensible.** Plugins in any language, MCP servers, skills, prompts and saved workflows, all in `~/.agents`. Pick MCP servers from Claude Code and Codex with [`/mcp import global` or `/mcp import project`](cli/docs/configuration.md#import-mcp-servers).
 - **Claude Code files.** Agent reads `~/.claude/CLAUDE.md`, `CLAUDE.md` and `.claude/CLAUDE.md` alongside `AGENTS.md`. In these instructions, `@path/to/file` inserts the file’s text relative to the importing file. Imports stay inside the project (your home directory for global instructions), skip Markdown code, and follow up to five levels and 1 MiB per instruction file. It loads skills from `.claude/skills` and Markdown prompts from `.claude/commands` in your home directory and trusted projects. At the same directory level, `.agents` wins name conflicts. Claude settings and hooks stay separate.
 - **Sees more than code.** Web search and fetch, PDFs, videos, generated images, and pages it opens in your browser.
 

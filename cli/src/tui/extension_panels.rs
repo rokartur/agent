@@ -56,6 +56,49 @@ impl App {
         view.render(width, PANEL_ROWS)
     }
 
+    pub(super) fn mcp_import_panel(&self, import: &crate::mcp::Import, index: usize, width: usize) -> Vec<Line> {
+        let rows: Vec<_> = import.rows.iter().map(|row| list::Row { left: row.label(), right: vec![span(row.blocked.unwrap_or(row.source), MUTED)] }).collect();
+        let view = list::List {
+            title: import.title(),
+            tabs: &[],
+            tab: 0,
+            search: None,
+            rows: &rows,
+            selected: index,
+            empty: if import.project { "No servers to import. Agent reads .mcp.json directly." } else { "No servers found in Claude Code or Codex." },
+            hint: "↑↓ navigate   space toggle   a all/none   enter import   esc cancel",
+        };
+        let mut lines = view.render(width, PANEL_ROWS);
+        if let Some(notice) = import.notices.first() {
+            lines.insert(lines.len().saturating_sub(1), vec![span(notice.clone(), WARN)]);
+        }
+        lines
+    }
+
+    pub(super) fn mcp_import_key(&mut self, code: KeyCode) {
+        let Some(Panel::McpImport { import, index }) = self.panel.as_mut() else { return };
+        match code {
+            KeyCode::Up => *index = index.saturating_sub(1),
+            KeyCode::Down => *index = (*index + 1).min(import.rows.len().saturating_sub(1)),
+            KeyCode::Char(' ') => import.toggle(*index),
+            KeyCode::Char('a') => import.toggle_all(),
+            KeyCode::Enter if import.count() > 0 => {
+                let Some(Panel::McpImport { import, .. }) = self.panel.take() else { return };
+                match self.import_mcp(&import) {
+                    Ok(report) => self.system("mcp", report),
+                    Err(error) => self.push(Item::Error(error)),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn import_mcp(&self, import: &crate::mcp::Import) -> Result<String, String> {
+        let report = self.mcp.save_import(import)?;
+        self.mcp.sync(&self.settings.disabled_mcp, &self.settings.approved_mcp);
+        Ok(report)
+    }
+
     pub(super) fn mcp_key(&mut self, key: KeyEvent) {
         let Some(Panel::Mcp { index, confirm }) = self.panel.as_mut() else { return };
         let code = key.code;
@@ -111,7 +154,7 @@ impl App {
         }
         let empty = match &error {
             Some(error) => error.as_str(),
-            None => "No MCP servers. Add one to ~/.agents/mcp.json or .mcp.json under \"mcpServers\".",
+            None => "No MCP servers. Import from Claude Code and Codex with /mcp import global|project.",
         };
         let view = list::List {
             title: "MCP".into(),

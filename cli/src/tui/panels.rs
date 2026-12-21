@@ -109,6 +109,10 @@ pub(super) enum Panel {
         query: Editor,
         index: usize,
     },
+    McpImport {
+        import: crate::mcp::Import,
+        index: usize,
+    },
     /// `confirm`: space was pressed once on a project server whose entry the panel cuts.
     Mcp {
         index: usize,
@@ -275,6 +279,7 @@ impl App {
             Panel::SettingsInfo(_)
             | Panel::Todos { .. }
             | Panel::Skills { .. }
+            | Panel::McpImport { .. }
             | Panel::Mcp { .. }
             | Panel::Plugins { .. }
             | Panel::Worktrees(_)
@@ -295,6 +300,7 @@ impl App {
             Panel::Todos { .. } => self.todos_key(key.code),
             Panel::Permissions(_) => self.permissions_key(key),
             Panel::Skills { .. } => self.skills_key(key),
+            Panel::McpImport { .. } => self.mcp_import_key(key.code),
             Panel::Mcp { .. } => self.mcp_key(key),
             Panel::Plugins { .. } => self.plugins_key(key.code),
             Panel::Worktrees(_) => self.worktrees_key(key.code),
@@ -455,6 +461,7 @@ impl App {
             Panel::Permissions(panel) => self.permissions_panel(panel, width),
             Panel::Plugins { index, confirm } => self.plugins_panel(index, confirm, width),
             Panel::Skills { query, index } => self.skills_panel(query, index, width),
+            Panel::McpImport { import, index } => self.mcp_import_panel(import, *index, width),
             Panel::Mcp { index, confirm } => self.mcp_panel(index, confirm, width),
             Panel::PluginSettings { plugin, index, edit } => self.plugin_settings_panel(plugin, index, edit, width),
             Panel::Plugin { plugin, data, index } => self.plugin_panel(plugin, data, index, width),
