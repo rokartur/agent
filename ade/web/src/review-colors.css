@@ -1,0 +1,5 @@
+/* DiffReview's split and unified rows select the dark Shiki value in both
+   schemes. Use the light value already supplied on each highlighted token. */
+:root[data-theme="light"] [data-slot="diff-review"] span[style*="--shiki-light:"] {
+  color: var(--shiki-light);
+}

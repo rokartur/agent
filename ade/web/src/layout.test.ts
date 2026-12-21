@@ -3,6 +3,7 @@ import {
   addTerminal,
   allTabs,
   contains,
+  createLayoutWriter,
   fromSaved,
   groupOf,
   groups,
@@ -10,6 +11,8 @@ import {
   openLane,
   removeTab,
   restoreTab,
+  showTab,
+  tabKey,
   shownGroups,
   splitTab,
   stepTab,
@@ -36,6 +39,68 @@ const keys = (workspace: Workspace, region: "center" | "right") => {
 };
 
 describe("layout", () => {
+  test("a flush waits for an earlier save and then saves the latest of several queued edits", async () => {
+    let release!: () => void;
+    const first = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const writes: Layout[] = [];
+    const writer = createLayoutWriter(async (layout) => {
+      writes.push(layout);
+      if (writes.length === 1) await first;
+    });
+    const workspace = fromSaved(saved);
+    writer.stage(workspace);
+    const started = writer.flush();
+    await Promise.resolve();
+    writer.stage(removeTab(workspace, "files"));
+    const latest = removeTab(workspace, "chat");
+    writer.stage(latest);
+    const quitting = writer.flush();
+    expect(writes).toEqual([saved]);
+    release();
+    await Promise.all([started, quitting]);
+    expect(writes).toEqual([saved, toSaved(latest)]);
+  });
+
+  test("a failed layout remains pending for retry, and successful writes are not repeated", async () => {
+    let tries = 0;
+    const writer = createLayoutWriter(async () => {
+      if (++tries === 1) throw new Error("busy");
+    });
+    writer.stage(fromSaved(saved));
+    await expect(writer.flush()).rejects.toThrow("busy");
+    await writer.flush();
+    await writer.flush();
+    expect(tries).toBe(2);
+  });
+
+  test("a queued flush retains both edits when the preceding save fails", async () => {
+    const writes: Layout[] = [];
+    let reject!: (error: Error) => void;
+    const first = new Promise<void>((_, fail) => {
+      reject = fail;
+    });
+    const writer = createLayoutWriter(async (layout) => {
+      writes.push(layout);
+      if (writes.length === 1) await first;
+    });
+    const edited = removeTab(fromSaved(saved), "files");
+    writer.stage(edited);
+    const failed = writer.flush();
+    await Promise.resolve();
+    expect(writes).toEqual([toSaved(edited)]);
+    const latest = removeTab(edited, "diff");
+    writer.stage(latest);
+    const retry = writer.flush();
+    reject(new Error("offline"));
+    await expect(failed).rejects.toThrow("offline");
+    await retry;
+    await writer.flush();
+    expect(writes).toEqual([toSaved(edited), toSaved(latest)]);
+    expect(keys(fromSaved(writes[1]!), "right")).toEqual([["overview"]]);
+  });
+
   test("a saved layout comes back unchanged", () => {
     expect(toSaved(fromSaved(saved))).toEqual(saved);
   });
@@ -96,6 +161,23 @@ test("a new terminal opens the bottom dock and shows there, and every tab of the
   expect(allTabs(workspace).map((tab) => tab.kind)).toEqual(["chat", "diff", "files", "overview", "terminal"]);
 });
 
+test("returning a detached terminal preserves the bottom dock, a custom split and later user edits", () => {
+  const tab = { kind: "terminal", terminal: "one" } as const;
+  const initial = addTerminal(fromSaved(saved), tab.terminal);
+  const closed = removeTab(initial, "terminal:one");
+  expect(toSaved(restoreTab(closed, tab))).toEqual(toSaved(initial));
+  const two = addTerminal(initial, "two");
+  const before = splitTab(two, "terminal:one", "right");
+  const after = removeTab(before, "terminal:one");
+  const original = restoreTab(after, tab, { before, after });
+  expect(toSaved(original).bottom).toEqual(toSaved(before).bottom);
+  const changed = addTerminal(after, "three");
+  const restored = restoreTab(changed, tab, { before, after });
+  expect(groupOf(restored, "terminal:one")?.region).toBe("bottom");
+  expect(groupOf(restored, "terminal:three")?.region).toBe("bottom");
+  expect(restoreTab(restored, tab, { before, after })).toBe(restored);
+});
+
 test("next tab wraps around its group, and F6's order skips a closed dock", () => {
   const workspace = fromSaved(saved);
   expect(shownGroups(workspace).map((group) => group.tabs.length)).toEqual([1, 3]);
@@ -115,4 +197,24 @@ test("the recent tabs put a newly shown tab first and drop a closed one", () => 
   expect(recent).toEqual(["files", "chat", "diff"]);
   workspace = removeTab(workspace, "diff");
   expect(touchRecent(recent, workspace)).toEqual(["files", "chat"]);
+});
+
+test("opening the same file twice gives each editor its own stable position", () => {
+  const file = {
+    kind: "file",
+    session: "s",
+    id: "first",
+    path: "docs/a b.md",
+    preview: false,
+    line: 42,
+    column: 7,
+    document: false,
+  } as const;
+  const first = showTab(fromSaved(saved), file);
+  const two = showTab(first, { ...file, id: "copy", line: 50 });
+  expect(tabKey(file)).toEqual("file:first");
+  const restored = fromSaved(toSaved(two));
+  expect(allTabs(restored).filter((tab) => tab.kind === "file")).toEqual([file, { ...file, id: "copy", line: 50 }]);
+  expect(groupOf(restored, "file:copy")?.region).toEqual("right");
+  expect(contains(removeTab(restored, "file:copy"), "file:first")).toBe(true);
 });

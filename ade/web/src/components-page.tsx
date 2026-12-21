@@ -1,24 +1,29 @@
-import { demos } from "@rokartur/ui/demos";
 import { Link, useLoaderData, useSearch } from "@tanstack/react-router";
 import { Component, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { brands } from "./brands";
-import "./components-page.css";
 import { Brand, Icon } from "./icon";
 import { iconSet, icons } from "virtual:icons";
 import type { IconName } from "../icons";
 import { showTheme } from "./theme";
 
-// All at once before the page renders: with a Suspense boundary per demo, React 19.3 left the first three on their
-// fallback for good.
-export function loadDemos() {
-  return Promise.all(
-    demos.map(async ({ folder, id, load }) => ({
-      folder,
-      id,
-      Demo: (await load()).Route.options.component as ComponentType,
-    })),
-  );
-}
+/** Every demo, loaded with the gallery's styles before the page renders: with a Suspense boundary per demo, React 19.3
+ * left the first three on their fallback for good. NAV-20: only a build with ADE_GALLERY=1, or the dev server, has
+ * them; a production build drops this branch, the demos and their 2.5 MB of CSS. The imports are dynamic, so
+ * `rokartur-ui sources` does not add `sources/demos.css` to the app's CSS entry. */
+export const loadDemos = __ADE_GALLERY__
+  ? async () => {
+      const [{ demos }] = await Promise.all([import("@rokartur/ui/demos"), import("./components-page.css")]);
+      return Promise.all(
+        demos.map(async ({ folder, id, load }) => ({
+          folder,
+          id,
+          Demo: (await load()).Route.options.component as ComponentType,
+        })),
+      );
+    }
+  : async (): Promise<{ folder: string; id: string; Demo: ComponentType }[]> => {
+      throw new Error("This build leaves out the @rokartur/ui gallery: build the app with ADE_GALLERY=1 to test it.");
+    };
 
 /** Every @rokartur/ui item through its gallery demo, ADE's icons and brand marks, all in one theme. A demo runs only
  * while on screen: with all 412 mounted, a theme switch kept the main thread busy for over 30 s. */
@@ -57,7 +62,7 @@ export function ComponentsPage() {
           data-demo={id}
           className="flex flex-col gap-2 rounded-panel border border-border p-4 [contain:layout_paint]"
         >
-          <h2 className="text-sm text-text-muted">
+          <h2 className="text-sm text-muted">
             {folder}/{id}
           </h2>
           <OnScreen>

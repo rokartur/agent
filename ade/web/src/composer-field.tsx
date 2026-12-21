@@ -1,0 +1,334 @@
+// The message field and what its keys do, after T3 Code's `ChatComposer.tsx` and `ComposerPromptEditorTiptap.tsx` at
+// 3f4e5a2: Enter by the send key in effect, Markdown as it is typed, the prompt history on the arrows, the stash and
+// the queue on their keys, a predicted prompt as ghost text, and a large paste as a text attachment.
+import { usePromptInput } from "@rokartur/ui/prompt-input";
+import { useRef, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
+import { CodeLanguagePicker } from "./composer-code-language";
+import { ComposerEditor, applyEdit, caretOnEdge, insertAt } from "./composer-editor";
+import {
+  historyDirection,
+  historyEntries,
+  stepHistory,
+  type HistoryPosition,
+  type PromptHistory,
+} from "./composer-history";
+import { PASTE_REJECTED, pasteDisposition, pastedFileName } from "./composer-limits";
+import {
+  continueBlock,
+  enterAtFence,
+  fenceAt,
+  indentLines,
+  languageOfInfo,
+  setFenceLanguage,
+  surround,
+} from "./composer-markdown";
+import type { KnownMentions } from "./composer-mentions";
+import { enterIntent, isEditQueuedKey, isStashKey, type EnterIntent, type SendShortcut } from "./composer-send";
+
+/** The ways Enter sends: as the setting says, the other follow-up, or with what happens to the window after. */
+export type SendIntent = Extract<NonNullable<EnterIntent>, "send" | "alternate" | "background" | "new" | "next">;
+
+type Props = {
+  /** Whether Markdown is styled and edited as it is typed. */
+  rich: boolean;
+  known: KnownMentions;
+  placeholder: string;
+  shortcut: SendShortcut;
+  mac: boolean;
+  /** A turn runs, or a message is on its way. */
+  working: boolean;
+  /** The session has no history yet. */
+  pristine: boolean;
+  /** Messages waiting in the window's queue. */
+  queued: number;
+  /** A queued message is open in the field. */
+  editing: boolean;
+  /** The agent waits for an answer. */
+  request: boolean;
+  /** The prompt the agent expects next: ghost text in an empty field. */
+  suggestion?: string | null;
+  onSuggestion?: (outcome: "accepted" | "dismissed") => void;
+  /** The thread's sent prompts, read when an arrow asks for them. Without it the arrows only move the caret. */
+  history?: () => PromptHistory;
+  onSend: (intent: SendIntent) => void;
+  onSteerQueued: () => void;
+  onEditQueued: () => void;
+  onStash: () => void;
+  onStop: () => void;
+  report: (error: unknown) => void;
+  children?: ReactNode;
+};
+
+const plainKey = (event: KeyboardEvent) => !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
+
+/** The key as the rules of `composer-send.ts` and `composer-history.ts` read it. */
+const keyOf = (event: globalThis.KeyboardEvent, repeat = event.repeat) => ({
+  key: event.key,
+  code: event.code,
+  shiftKey: event.shiftKey,
+  altKey: event.altKey,
+  metaKey: event.metaKey,
+  ctrlKey: event.ctrlKey,
+  isComposing: event.isComposing,
+  keyCode: event.keyCode,
+  repeat,
+});
+
+export function ComposerField({
+  rich,
+  known,
+  placeholder,
+  shortcut,
+  mac,
+  working,
+  pristine,
+  queued,
+  editing,
+  request,
+  suggestion,
+  onSuggestion,
+  history,
+  onSend,
+  onSteerQueued,
+  onEditQueued,
+  onStash,
+  onStop,
+  report,
+  children,
+}: Props) {
+  const prompt = usePromptInput("ComposerField");
+  const { text, caret, files, textareaRef } = prompt;
+  // The predicted prompt shows only in a composer at rest: empty, with no turn running and nothing being edited.
+  const ghost = suggestion && !text && files.length === 0 && !working && !editing && !request ? suggestion : null;
+  const fence = rich ? fenceAt(text, Math.min(caret, text.length)) : null;
+
+  // Where the arrows are in the thread's prompts. It holds only while the field shows the prompt it was given.
+  const position = useRef<HistoryPosition | null>(null);
+  const reading = useRef(false);
+  const show = (field: HTMLTextAreaElement, step: { position: HistoryPosition | null; text: string }) => {
+    position.current = step.position;
+    applyEdit(field, { text: step.text, start: step.text.length, end: step.text.length });
+  };
+  /** Steps through the sent prompts; false when the arrow is the caret's. */
+  const recall = (field: HTMLTextAreaElement, direction: "backward" | "forward") => {
+    if (!history) return false;
+    const source = history();
+    const current = field.value;
+    const step = stepHistory({
+      direction,
+      entries: historyEntries(source.entries),
+      position: position.current,
+      current,
+    });
+    if (step) {
+      show(field, step);
+      return true;
+    }
+    // At the oldest prompt the thread holds: one page of older ones per press, then the step, if the field still
+    // shows what it showed.
+    const atOldest = current === "" || position.current?.recalled === current;
+    if (direction !== "backward" || !source.earlier || !atOldest) return false;
+    if (reading.current) return true;
+    reading.current = true;
+    void source
+      .earlier()
+      .then(() => {
+        const now = textareaRef.current;
+        if (!now || now.value !== current) return;
+        const again = stepHistory({
+          direction,
+          entries: historyEntries(history().entries),
+          position: position.current,
+          current,
+        });
+        if (again) show(now, again);
+      })
+      .catch(report)
+      .finally(() => {
+        reading.current = false;
+      });
+    return true;
+  };
+
+  const accept = () => {
+    const field = textareaRef.current;
+    if (!field || !ghost) return;
+    applyEdit(field, { text: ghost, start: ghost.length, end: ghost.length });
+    onSuggestion?.("accepted");
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    const native = event.nativeEvent;
+    // While an input method composes, every key is its own.
+    if (native.isComposing || native.keyCode === 229) return;
+    // An open menu has the keys that steer it.
+    if (prompt.menu?.handleKey(event)) return;
+    const field = event.currentTarget;
+    const { value, selectionStart: start, selectionEnd: end } = field;
+    const take = () => event.preventDefault();
+
+    if (ghost && plainKey(event)) {
+      if (event.key === "Tab" || event.key === "ArrowRight") {
+        take();
+        accept();
+        return;
+      }
+      if (event.key === "Escape") {
+        take();
+        onSuggestion?.("dismissed");
+        return;
+      }
+    }
+
+    // composer.stash. A held key stashes once and never reaches the page's own mod+S.
+    if (isStashKey(keyOf(native, false), mac)) {
+      take();
+      if (!native.repeat) onStash();
+      return;
+    }
+
+    // thread.editQueuedMessage, from the start of the field: elsewhere alt+ArrowUp is the caret's.
+    if (queued > 0 && !editing && start === 0 && end === 0 && isEditQueuedKey(keyOf(native))) {
+      take();
+      onEditQueued();
+      return;
+    }
+
+    const direction = historyDirection(keyOf(native));
+    if (direction && history && files.length === 0 && !request && !editing) {
+      if (caretOnEdge(field, direction === "backward" ? "start" : "end") && recall(field, direction)) {
+        take();
+        return;
+      }
+    }
+
+    const intent = enterIntent(keyOf(native), {
+      shortcut,
+      prompt: value,
+      working,
+      pristine,
+      coarse: typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches,
+      mac,
+      queued,
+    });
+    if (intent === "swallow") {
+      take();
+      return;
+    }
+    if (intent === "steer-queued") {
+      take();
+      onSteerQueued();
+      return;
+    }
+    if (intent === "newline") {
+      // A list goes on, a code block keeps its indentation; anywhere else the field breaks the line itself.
+      const edit = rich ? (enterAtFence(value, start, end) ?? continueBlock(value, start, end)) : null;
+      if (edit) {
+        take();
+        applyEdit(field, edit);
+      } else if (event.metaKey || event.ctrlKey) {
+        // With a command key down the field would send: the line break is written here instead.
+        take();
+        insertAt(field, "\n", start, end);
+      }
+      return;
+    }
+    if (intent !== null) {
+      // Enter alone at a code block edits the block: opens it, goes on in it, leaves it. It never sends from there.
+      const edit = intent === "send" && rich && plainKey(event) ? enterAtFence(value, start, end) : null;
+      take();
+      if (edit) applyEdit(field, edit);
+      else onSend(intent);
+      return;
+    }
+
+    if (rich && event.key === "Tab" && !event.altKey && !event.metaKey && !event.ctrlKey) {
+      const edit = indentLines(value, start, end, event.shiftKey);
+      if (edit) {
+        take();
+        applyEdit(field, edit);
+        return;
+      }
+    }
+    if (rich && start !== end && event.key.length === 1 && !event.altKey && !event.metaKey && !event.ctrlKey) {
+      const edit = surround(value, start, end, event.key);
+      if (edit) {
+        take();
+        applyEdit(field, edit);
+        return;
+      }
+    }
+
+    // thread.stop from the field: only an empty composer gives Escape to the turn.
+    if (event.key === "Escape" && plainKey(event) && !native.repeat && working && !value.trim() && files.length === 0) {
+      take();
+      onStop();
+    }
+  };
+
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const data = event.clipboardData;
+    // Pasted files are attached by the field itself.
+    if (data.files.length > 0) return;
+    const plain = data.getData("text/plain");
+    const field = event.currentTarget;
+    const disposition = pasteDisposition({
+      text: plain,
+      valueLength: field.value.length,
+      selection: { start: field.selectionStart, end: field.selectionEnd },
+      attachments: files.length,
+    });
+    if (disposition === "inline") return;
+    event.preventDefault();
+    if (disposition === "reject") {
+      report(`${PASTE_REJECTED.title}. ${PASTE_REJECTED.description}`);
+      return;
+    }
+    const name = pastedFileName(files.map((file) => file.name));
+    prompt.addFiles([new File([plain], name, { type: "text/plain;charset=utf-8" })], { pasted: plain });
+  };
+
+  return (
+    <ComposerEditor
+      rich={rich}
+      known={known}
+      placeholder={ghost ?? placeholder}
+      data-suggestion={ghost ? "" : undefined}
+      onKeyDown={onKeyDown}
+      onPaste={onPaste}
+    >
+      {fence && (
+        <div className="composer-code-language-slot">
+          <CodeLanguagePicker
+            language={languageOfInfo(fence.info)}
+            disabled={prompt.disabled}
+            onChange={(language) => {
+              const field = textareaRef.current;
+              if (!field) return;
+              const edit = setFenceLanguage(field.value, Math.min(caret, field.value.length), language);
+              if (edit) applyEdit(field, edit);
+            }}
+          />
+        </div>
+      )}
+      {ghost && (
+        // The field's placeholder says the same words to a screen reader; these are the ones that are painted, so
+        // the key can follow them.
+        <div className="composer-suggestion" dir="auto">
+          <span aria-hidden="true">{ghost}</span>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Use suggested prompt"
+            // The field keeps the focus: the click only fills it.
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={accept}
+          >
+            <kbd aria-hidden="true">⇥ Tab</kbd>
+          </button>
+        </div>
+      )}
+      {children}
+    </ComposerEditor>
+  );
+}

@@ -1,0 +1,1027 @@
+// The paired device's stand-in for the desktop's IPC (MOB-01, MOB-02, MOB-04). The shared views call `invoke` from
+// `@tauri-apps/api/core`, which hands every call to `window.__TAURI_INTERNALS__`; on the phone that object is this
+// one. It answers each command from one explicit table: a call the computer offers under a scope, a call this device
+// answers itself, or a refusal made here, without a request. Whatever the table leaves out, desktop-only work such as
+// files, windows, settings and updates, is refused (plans/ade-t3-evidence/mobile.md, "Nigdy przez sieć").
+import type { Update } from "./ipc";
+import {
+  DIAGNOSTICS,
+  FILES,
+  OPERATE,
+  READ,
+  RESUMABLE_UPLOADS,
+  TransportError,
+  bytesOfBase64,
+  isNetworkError,
+  messageFor,
+  offers,
+  PRIVATE_ATTACHMENTS,
+  type Transport,
+} from "./mobile-transport";
+import { argsKey, isOfflinePath, offlineName, randomId, type LocalDraft, type Offline } from "./mobile-offline";
+
+type Args = Record<string, unknown>;
+type Options = { headers?: HeadersInit };
+type ChannelRef = { id: number };
+
+/** A read the computer answers; `cache` keeps its answer for when the computer cannot be reached. */
+type Remote = { scope: string; cache?: (args: Args) => boolean };
+
+const always = () => true;
+const unsearched = (args: Args) => !(args.view as { query?: string } | undefined)?.query;
+
+/** Every call this device may send, with the scope the pairing must hold. The computer checks the same table. */
+export const REMOTE: Record<string, Remote> = {
+  sessions: { scope: READ, cache: always },
+  sidebar: { scope: READ, cache: unsearched },
+  projects: { scope: READ, cache: always },
+  session_records: { scope: READ },
+  mark_seen: { scope: READ },
+  attachment_preview: { scope: READ },
+  draft_attachment: { scope: READ },
+  activity: { scope: READ, cache: always },
+  providers_view: { scope: READ, cache: always },
+  agents_on_path: { scope: READ, cache: always },
+  session_limits: { scope: READ, cache: always },
+  // Usage totals and limits are the computer's diagnostics, a scope of their own (T3's `diagnostics:read`).
+  usage_summary: { scope: DIAGNOSTICS, cache: always },
+  usage_limits: { scope: DIAGNOSTICS, cache: always },
+  forge_list: { scope: READ, cache: always },
+  forge_query: { scope: READ, cache: always },
+  forge_item: { scope: READ, cache: always },
+  forge_repo: { scope: READ, cache: always },
+  forge_links: { scope: READ, cache: always },
+  forge_ci: { scope: READ },
+  worktree_jobs: { scope: READ },
+  search_sessions: { scope: READ },
+  // How a message sent under a key ended, when its answer was lost on the way.
+  prompt_status: { scope: READ },
+  widgets_list: { scope: READ, cache: always },
+
+  send_prompt: { scope: OPERATE },
+  cancel_turn: { scope: OPERATE },
+  answer: { scope: OPERATE },
+  save_draft: { scope: OPERATE },
+  save_attachment: { scope: OPERATE },
+  session_action: { scope: OPERATE },
+  session_save_memory: { scope: OPERATE },
+  set_option: { scope: OPERATE },
+  switch_agent: { scope: OPERATE },
+  warm_session: { scope: OPERATE },
+  start_session: { scope: OPERATE },
+  rewind_session: { scope: OPERATE },
+  continue_after_setup: { scope: OPERATE },
+  rename_session: { scope: OPERATE },
+  file_sessions: { scope: OPERATE },
+  restore_sessions: { scope: OPERATE },
+  set_unread: { scope: OPERATE },
+  link_session: { scope: OPERATE },
+  unlink_session: { scope: OPERATE },
+  // A guide is a side turn of the session's agent; its stops are kept to read offline (MOB-04).
+  forge_guide: { scope: OPERATE, cache: always },
+  session_failover: { scope: OPERATE },
+  session_switch_account: { scope: OPERATE },
+  widget_apply_edits: { scope: OPERATE },
+  widget_delete: { scope: OPERATE },
+
+  session_files: { scope: FILES },
+};
+
+/** Calls this device answers without the computer. */
+export const LOCAL = new Set([
+  "subscribe",
+  "version",
+  "show_thread",
+  "system_accent",
+  "dictation_available",
+  "project_clones",
+  "keybindings",
+  "environment_device_name",
+  "open_link",
+  "open_terminal_link",
+  "first_paint",
+  "mark",
+  "finish_bench",
+  "plugin:event|listen",
+  "plugin:event|unlisten",
+  "plugin:event|emit",
+  "plugin:event|emit_to",
+]);
+
+/** Named here so a test can prove each stays on the computer; any other unlisted call is refused the same way. */
+export const NEVER = [
+  "open_cli_session",
+  "close_session",
+  "pop_out",
+  "quit",
+  "working",
+  "layout",
+  "save_layout",
+  "set_keybinding",
+  "set_badge",
+  "notify",
+  "take_opened",
+  "snapshot_windows",
+  "snapshot_window",
+  "media_capture",
+  "media_permissions",
+  "dictation_start",
+  "voice_status",
+  "browser_open",
+  "mcp_app_document",
+  "add_project",
+  "project_pick_folder",
+  "provider_auth_command",
+  "provider_change",
+  "settings_view",
+  "set_setting",
+  "add_mcp_server",
+  "update_install",
+  "environment_run",
+  "worktree_remove",
+  "review_commit",
+  "write_text_file",
+  "read_text_file",
+  "save_editor_draft",
+  "forge_act",
+  "forge_settings",
+  "forge_settings_save",
+  "forge_watch",
+  "start_triage",
+  "launch",
+];
+
+export type Route = { kind: "remote"; scope: string } | { kind: "local" } | { kind: "never" };
+
+export function routeOf(command: string): Route {
+  const remote = REMOTE[command];
+  if (remote) return { kind: "remote", scope: remote.scope };
+  if (LOCAL.has(command)) return { kind: "local" };
+  return { kind: "never" };
+}
+
+export function refusal(command: string) {
+  return new TransportError(
+    "local_only",
+    `This works only on the computer (${command.replace(/^plugin:/, "")}). Open Agent there to do it.`,
+  );
+}
+
+/** How long a sent prompt keeps the composer busy while it waits for the turn to show. */
+const TURN_SHOWS_MS = 3000;
+/** How long a read waits for a first connection before it serves what was saved. */
+const SETTLE_MS = 8000;
+/** How long the computer's answer on which sessions are private holds before a kept list asks again. */
+const PRIVACY_MS = 5000;
+
+export type MobileIpcOptions = {
+  transport: Transport;
+  offline: Offline;
+  /** Enter sends, as the device's keyboard setting says (MOB-05); the computer's setting is not this device's. */
+  enterSends?: () => boolean;
+  /** Opens a web link outside the app. */
+  openUrl?: (url: string) => void;
+};
+
+export type MobileIpc = ReturnType<typeof createMobileIpc>;
+
+export function createMobileIpc(options: MobileIpcOptions) {
+  const { transport, offline } = options;
+  const openUrl = options.openUrl ?? ((url: string) => void window.open(url, "_blank", "noopener,noreferrer"));
+
+  // Callbacks as `@tauri-apps/api`'s Channel registers them, and each channel's next message index.
+  const callbacks = new Map<number, (message: unknown) => void>();
+  const indexes = new Map<number, number>();
+  let nextCallback = 1;
+  let updatesChannel: number | null = null;
+  let listenId = 1;
+
+  /** When each read was last served from what this device kept, by command and arguments. */
+  const stale = new Map<string, number>();
+  const staleWatchers = new Set<() => void>();
+  const lastKept = new Map<string, string>();
+  const waitingTurn = new Set<string>();
+  /** Sessions whose server forbids keeping their data on a device: nothing of theirs is written here. */
+  const privateSessions = new Set<string>();
+  const privacyWatchers = new Set<() => void>();
+  /** Sessions this device knows are not private: only theirs may wait here, in the queue, a draft or a file. */
+  const publicSessions = new Set<string>();
+  /** The computer's session list as last asked for privacy, and when; a new connection asks again. */
+  let privacyCheck: Promise<void> | null = null;
+  let privacyCheckedAt = 0;
+
+  function post(channel: number, message: unknown) {
+    const index = indexes.get(channel) ?? 0;
+    indexes.set(channel, index + 1);
+    callbacks.get(channel)?.({ index, message });
+  }
+
+  function markStale(key: string, at: number | null) {
+    const before = stale.get(key);
+    if (at === null) stale.delete(key);
+    else stale.set(key, at);
+    if (before !== (at ?? undefined)) for (const watcher of staleWatchers) watcher();
+  }
+
+  const online = () => transport.connection.state === "online";
+  const me = () => {
+    const known = transport.known;
+    if (!known) throw new TransportError("unpaired", "This device is not paired with a computer.", 401);
+    return known;
+  };
+  const host = () => me().host.id;
+
+  function needScope(scope: string) {
+    const known = me();
+    if (!known.client.scopes.includes(scope))
+      throw new TransportError("scope", messageFor("scope", 403, scope), 403, scope);
+  }
+
+  /** Refuses here, without a request, what the pairing does not allow or the computer does not offer. */
+  function need(command: string, scope: string) {
+    needScope(scope);
+    if (!offers(me(), command)) throw notOffered(command);
+  }
+
+  function notOffered(command: string) {
+    const name = transport.known?.host.name ?? "The computer";
+    return new TransportError(
+      "unknown_method",
+      `${name} does not offer this to a paired device (${command}). Do it in Agent on the computer.`,
+      404,
+    );
+  }
+
+  function offlineError() {
+    const name = transport.known?.host.name ?? "the computer";
+    return new TransportError("network", `No connection to ${name}. Try again when it is back.`);
+  }
+
+  const isPrivate = (id: string) => privateSessions.has(id);
+  const privateAttachments = () => !!transport.known?.host.features?.includes(PRIVATE_ATTACHMENTS);
+  /** Whether this device may keep data of session `id`: only of one it knows is not private. */
+  const mayKeep = (id: string) => publicSessions.has(id) && !privateSessions.has(id);
+
+  /** Learns from the computer's session list which sessions are private and which are not. */
+  function learnSessions(value: unknown) {
+    if (!Array.isArray(value)) return;
+    for (const info of value as { id: string; command?: string[] }[]) {
+      if (privateCommand(info.command)) learnPrivate(info.id);
+      else publicSessions.add(info.id);
+    }
+  }
+
+  /** Asks the computer which sessions are private, at most once in PRIVACY_MS and again on each new connection. */
+  function checkPrivacy() {
+    if (privacyCheck && Date.now() - privacyCheckedAt < PRIVACY_MS) return privacyCheck;
+    privacyCheckedAt = Date.now();
+    privacyCheck = transport.call("sessions", {}).then(learnSessions, (error: unknown) => {
+      privacyCheck = null;
+      throw error;
+    });
+    return privacyCheck;
+  }
+
+  /** Takes session `id` as private: forgets what this device kept of it before it knew, and keeps nothing more. */
+  function learnPrivate(id: string) {
+    if (privateSessions.has(id)) return;
+    privateSessions.add(id);
+    for (const watcher of privacyWatchers) watcher();
+    void forgetPrivate(id).catch(() => {});
+  }
+
+  async function forgetPrivate(id: string) {
+    const known = transport.known;
+    if (!known) return;
+    const hostId = known.host.id;
+    const store = offline.store;
+    publicSessions.delete(id);
+    await store.delete(`records/${hostId}/${id}`);
+    for (const item of await offline.queued(hostId)) if (item.session === id) await offline.remove(item.key);
+    const draft = await offline.draft(hostId, id);
+    if (draft) {
+      await offline.dropDraft(hostId, id);
+      await offline.forgetBlobs([...draft.paths, ...draft.previousPaths], hostId);
+    }
+    // Any kept answer that names the session goes: its own reads, and lists kept before this device knew. A list
+    // kept since, without the session, stays.
+    const quoted = JSON.stringify(id);
+    const names = (key: string, text: string | undefined) => key.includes(quoted) || !!text?.includes(quoted);
+    for (const key of await store.keys(`cache/${hostId}/`)) {
+      if (names(key, JSON.stringify((await store.get(key))?.value))) await store.delete(key);
+    }
+    // Deleting the entry being visited is safe while iterating a Map, and nothing here awaits.
+    for (const [key, text] of lastKept) if (names(key, text)) lastKept.delete(key);
+    markStale(`session_records:${argsKey({ id })}`, null);
+  }
+
+  /** What of `value` may be written to this device: nothing of a private session. Undefined keeps nothing. */
+  function scrub(method: string, args: Args, value: unknown): unknown {
+    const session = sessionOf(args);
+    if (session && isPrivate(session)) return undefined;
+    const hidden = (id: unknown) => typeof id === "string" && isPrivate(id);
+    switch (method) {
+      case "sessions":
+        return (value as { id: string; command?: string[] }[]).filter(
+          (info) => !hidden(info.id) && !privateCommand(info.command),
+        );
+      case "sidebar": {
+        const listing = value as { groups: { rows: { id: string }[] }[]; notices: { id: string }[] };
+        return {
+          ...listing,
+          groups: listing.groups.map((group) => ({ ...group, rows: group.rows.filter((row) => !hidden(row.id)) })),
+          notices: listing.notices.filter((notice) => !hidden(notice.id)),
+        };
+      }
+      case "activity":
+        return (value as { session?: string }[]).filter((entry) => !hidden(entry.session));
+      case "widgets_list": {
+        const list = value as { widgets?: { threadId?: string }[] };
+        return Array.isArray(list?.widgets)
+          ? { ...list, widgets: list.widgets.filter((widget) => !hidden(widget.threadId)) }
+          : value;
+      }
+      case "usage_limits": {
+        const limits = value as { groups?: { session?: string }[] };
+        return Array.isArray(limits?.groups)
+          ? { ...limits, groups: limits.groups.filter((group) => !hidden(group.session)) }
+          : value;
+      }
+      default:
+        return value;
+    }
+  }
+
+  function privateError(what: "queue" | "attachment" | "unknown") {
+    return new TransportError("private", PRIVATE_MESSAGES[what]);
+  }
+
+  /** Keeps a read for offline use once it holds no private session's data; a list waits for fresh privacy. */
+  async function keepRead(method: string, args: Args, value: unknown) {
+    if (LISTS.includes(method) && method !== "sessions") await checkPrivacy();
+    const kept = scrub(method, args, value);
+    if (kept !== undefined) keep(method, args, kept);
+  }
+
+  /** Resolves once the first connection attempt ends either way, or after `ms`. */
+  function settled(ms = SETTLE_MS) {
+    const done = () => {
+      const state = transport.connection.state;
+      return state === "online" || state === "offline" || state === "unpaired";
+    };
+    if (done()) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(finish, ms);
+      const stop = transport.watch(() => {
+        if (done()) finish();
+      });
+      function finish() {
+        clearTimeout(timer);
+        stop();
+        resolve();
+      }
+    });
+  }
+
+  function keep(method: string, args: Args, value: unknown) {
+    const key = `${method}:${argsKey(args)}`;
+    if (method !== "session_records") {
+      let text: string;
+      try {
+        text = JSON.stringify(value);
+      } catch {
+        return;
+      }
+      if (lastKept.get(key) === text) return;
+      lastKept.set(key, text);
+    }
+    void offline.keep(host(), method, args, value).catch(() => {});
+  }
+
+  /** A read: from the computer when it answers, otherwise what it answered last time, marked stale. */
+  async function read(method: string, args: Args, remote: Remote) {
+    const cacheable = !!remote.cache?.(args);
+    const key = `${method}:${argsKey(args)}`;
+    if (cacheable && !online()) {
+      await settled();
+      if (!online()) {
+        const cached = await offline.cached(host(), method, args);
+        if (cached) {
+          markStale(key, cached.at);
+          if (method === "sessions") learnSessions(cached.value);
+          return cached.value;
+        }
+        if (transport.connection.state === "offline") throw offlineError();
+      }
+    }
+    try {
+      const value = await transport.call(method, args);
+      if (method === "sessions") {
+        learnSessions(value);
+        privacyCheckedAt = Date.now();
+        privacyCheck = Promise.resolve();
+      }
+      if (cacheable) {
+        markStale(key, null);
+        void keepRead(method, args, value).catch(() => {});
+      }
+      return value;
+    } catch (error) {
+      if (!cacheable || !isNetworkError(error)) throw error;
+      const cached = await offline.cached(host(), method, args);
+      if (!cached) throw error;
+      markStale(key, cached.at);
+      if (method === "sessions") learnSessions(cached.value);
+      return cached.value;
+    }
+  }
+
+  /** The computer's paths for `paths` of session `session`, sending the bytes of those only this device holds. */
+  async function remotePaths(paths: string[], session: string) {
+    const out: string[] = [];
+    for (const path of paths) {
+      if (!isOfflinePath(path)) {
+        out.push(path);
+        continue;
+      }
+      const done = await offline.uploaded(host(), path);
+      if (done) {
+        out.push(done);
+        continue;
+      }
+      const blob = await offline.blob(path);
+      if (!blob) {
+        throw new TransportError(
+          "missing",
+          `${offlineName(path)} is no longer on this device. Remove it and attach it again.`,
+        );
+      }
+      const remote = await upload(blob, offlineName(path), session, path);
+      await offline.setUploaded(host(), path, remote);
+      out.push(remote);
+    }
+    return out;
+  }
+
+  /**
+   * Sends a file for `session`: in pieces where the computer takes them, so a lost connection or a restart resumes
+   * the file instead of sending it again. The upload of an offline file `path` is remembered with it; `started`
+   * hears the upload of a file that has no offline path yet.
+   */
+  async function upload(blob: Blob, name: string, session: string, path?: string, started?: (id: string) => void) {
+    if (!transport.known?.host.features?.includes(RESUMABLE_UPLOADS)) return transport.upload(blob, name, session);
+    const hostId = host();
+    const resume = path ? await offline.uploading(hostId, path) : undefined;
+    return transport.uploadInPieces(blob, name, session, {
+      resume,
+      started: async (id) => {
+        started?.(id);
+        if (path) await offline.setUploading(hostId, path, id);
+      },
+    });
+  }
+
+  const eventType = (update: Update) => (update.record.event as { type?: string }).type;
+
+  /** Resolves when session `id` shows its turn, or after `ms`: until then the composer stays busy. */
+  function turnShows(id: string, ms = TURN_SHOWS_MS) {
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(finish, ms);
+      const stop = transport.on("updates", (updates) => {
+        const types = new Set(["turn_start", "turn_end", "replay"]);
+        if (updates.some((update) => update.session === id && types.has(eventType(update) ?? ""))) finish();
+      });
+      function finish() {
+        clearTimeout(timer);
+        stop();
+        resolve();
+      }
+    });
+  }
+
+  async function sendPrompt(args: Args) {
+    needScope(OPERATE);
+    const id = String(args.id);
+    const text = String(args.text ?? "");
+    const attachments = (args.attachments as string[] | undefined) ?? [];
+    const key = randomId();
+    const queue = async () => {
+      if (isPrivate(id)) throw privateError("queue");
+      if (!mayKeep(id)) throw privateError("unknown");
+      await offline.enqueue(host(), id, text, attachments, key);
+      return "queued";
+    };
+    if (!online()) return queue();
+    let paths: string[];
+    try {
+      paths = await remotePaths(attachments, id);
+    } catch (error) {
+      if (isNetworkError(error)) return queue();
+      throw error;
+    }
+    const shows = turnShows(id);
+    try {
+      const result = await transport.call("send_prompt", { id, text, attachments: paths, key });
+      await shows;
+      return result;
+    } catch (error) {
+      // Lost on the way or the session is still busy: the queue sends it again, and `key` keeps it to one message.
+      // A private session's message is never kept: the composer gets it back with the reason.
+      if (!mayKeep(id)) {
+        if (isNetworkError(error)) throw privateError(isPrivate(id) ? "queue" : "unknown");
+        throw error;
+      }
+      if (isNetworkError(error) || (error instanceof TransportError && error.code === "busy")) {
+        if (error instanceof TransportError && error.code === "busy") waitingTurn.add(id);
+        return queue();
+      }
+      throw error;
+    }
+  }
+
+  /** Sends a draft written offline. False when the computer's draft changed meanwhile: the draft keeps both. */
+  async function flushDraft(draft: LocalDraft, force = false) {
+    const paths = await remotePaths(draft.paths, draft.session);
+    const previousPaths = draft.previousPaths.filter((path) => !isOfflinePath(path));
+    try {
+      await transport.call("save_draft", {
+        id: draft.session,
+        draft: draft.text,
+        attachments: paths,
+        ...(force ? {} : { previous: draft.previous, previousAttachments: previousPaths }),
+      });
+    } catch (error) {
+      if (error instanceof TransportError && !error.network && !force && /changed/i.test(error.message)) {
+        await offline.keepDraft({ ...draft, conflict: error.message });
+        return false;
+      }
+      if (error instanceof TransportError && error.code === "not_found") {
+        await offline.dropDraft(draft.host, draft.session);
+        return true;
+      }
+      throw error;
+    }
+    const latest = await offline.draft(draft.host, draft.session);
+    // Typed again while it was on its way: that newer draft goes next time.
+    if (latest && latest.at === draft.at) await offline.dropDraft(draft.host, draft.session);
+    return true;
+  }
+
+  async function saveDraft(args: Args) {
+    needScope(OPERATE);
+    const local = {
+      host: host(),
+      session: String(args.id),
+      text: String(args.draft ?? ""),
+      paths: (args.attachments as string[] | undefined) ?? [],
+      previous: String(args.previous ?? ""),
+      previousPaths: (args.previousAttachments as string[] | undefined) ?? [],
+    };
+    if (!mayKeep(local.session)) {
+      // Kept nowhere on this device: offline it stays only in the open composer.
+      if (!online()) return null;
+      try {
+        await transport.call("save_draft", args);
+      } catch (error) {
+        if (!isNetworkError(error)) throw error;
+      }
+      return null;
+    }
+    if (!online()) {
+      await offline.keepDraft(local);
+      return null;
+    }
+    const pending = await offline.draft(local.host, local.session);
+    try {
+      if (pending) {
+        if (pending.conflict) {
+          await offline.keepDraft(local);
+          return null;
+        }
+        // The computer still has what it had before this device lost the connection: send that history first.
+        const kept = await offline.keepDraft(local);
+        await flushDraft(kept);
+        return null;
+      }
+      const paths = await remotePaths(local.paths, local.session);
+      const previousPaths = await Promise.all(
+        local.previousPaths.map(async (path) =>
+          isOfflinePath(path) ? ((await offline.uploaded(local.host, path)) ?? path) : path,
+        ),
+      );
+      await transport.call("save_draft", { ...args, attachments: paths, previousAttachments: previousPaths });
+      return null;
+    } catch (error) {
+      if (!isNetworkError(error)) throw error;
+      await offline.keepDraft(local);
+      return null;
+    }
+  }
+
+  async function saveAttachment(args: unknown, options?: Options) {
+    needScope(OPERATE);
+    const headers = new Headers(options?.headers);
+    const owner = headers.get("agent-session") ?? undefined;
+    // A private session's file goes only to a computer that keeps it in memory, and never waits on this device.
+    if (owner && isPrivate(owner) && !privateAttachments()) throw privateError("attachment");
+    const encoded = headers.get("name-base64");
+    const name = encoded ? new TextDecoder().decode(new Uint8Array(bytesOfBase64(encoded))) : "file";
+    const bytes = args instanceof Uint8Array ? args : new Uint8Array(args as ArrayBuffer);
+    const blob = new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mimeOf(name) });
+    // The computer takes a file only for a session it names.
+    if (!owner) throw new TransportError("invalid", "A file is sent for a session. Open the session, then attach it.");
+    let begun: string | undefined;
+    if (online()) {
+      try {
+        return await upload(blob, name, owner, undefined, (id) => (begun = id));
+      } catch (error) {
+        if (!isNetworkError(error)) throw error;
+        if (!mayKeep(owner)) throw privateError(isPrivate(owner) ? "attachment" : "unknown");
+      }
+    }
+    if (!mayKeep(owner)) throw privateError(isPrivate(owner) ? "attachment" : "unknown");
+    const path = await offline.keepBlob(blob, name);
+    // What already arrived stays there: sending the message resumes the file.
+    if (begun) await offline.setUploading(host(), path, begun);
+    return path;
+  }
+
+  async function records(args: Args) {
+    const id = String(args.id);
+    const key = `session_records:${argsKey({ id })}`;
+    type Transcript = {
+      records: { event: unknown }[];
+      draft: string;
+      draft_attachments: string[];
+      enter_sends: boolean;
+      working: boolean;
+    };
+    let transcript: Transcript;
+    const fromCache = async (error: unknown) => {
+      if (isPrivate(id)) throw error;
+      const cached = await offline.cached<Transcript>(host(), "session_records", { id });
+      if (!cached) throw error;
+      // Only a session known not to be private was ever kept.
+      publicSessions.add(id);
+      markStale(key, cached.at);
+      // What was running then may have ended: offline nothing shows as working.
+      return { ...cached.value, working: false };
+    };
+    if (!online()) await settled();
+    if (!online() && transport.connection.state === "offline") transcript = await fromCache(offlineError());
+    else {
+      try {
+        transcript = (await transport.call("session_records", { id })) as Transcript;
+        markStale(key, null);
+        if (transcript.records.some((record) => startedPrivate(record.event))) learnPrivate(id);
+        else if (transcript.records.some((record) => isStarted(record.event))) publicSessions.add(id);
+        if (mayKeep(id)) keep("session_records", { id }, transcript);
+      } catch (error) {
+        if (!isNetworkError(error)) throw error;
+        transcript = await fromCache(error);
+      }
+    }
+    const draft = mayKeep(id) ? await offline.draft(host(), id) : undefined;
+    return {
+      ...transcript,
+      ...(draft ? { draft: draft.text, draft_attachments: draft.paths } : {}),
+      enter_sends: options.enterSends ? options.enterSends() : transcript.enter_sends,
+    };
+  }
+
+  async function localBytes(path: string) {
+    const blob = await offline.blob(path);
+    if (!blob) throw new TransportError("missing", `${offlineName(path)} is no longer on this device.`);
+    return blob;
+  }
+
+  async function remote(command: string, args: Args, options?: Options) {
+    const rule = REMOTE[command];
+    if (command === "save_attachment") return saveAttachment(args, options);
+    need(command, rule.scope);
+    switch (command) {
+      case "send_prompt":
+        return sendPrompt(args);
+      case "save_draft":
+        return saveDraft(args);
+      case "session_records":
+        return records(args);
+      case "start_session": {
+        const id = await transport.call<string>(command, args);
+        // The command says whether its server keeps the session; a new one may wait here only if it does.
+        if (privateCommand(args.command)) learnPrivate(id);
+        else publicSessions.add(id);
+        return id;
+      }
+      case "warm_session":
+        // Offline there is no agent to start; `hello` starts it again (mobile-app.tsx).
+        return online() ? transport.call(command, args) : null;
+      case "mark_seen":
+        return online() ? transport.call(command, args).catch(() => null) : null;
+      case "draft_attachment": {
+        const path = String(args.path);
+        if (isOfflinePath(path)) return (await localBytes(path)).arrayBuffer();
+        return transport.call(command, args);
+      }
+      case "attachment_preview": {
+        const path = String(args.path);
+        if (!isOfflinePath(path)) return transport.call(command, args);
+        const blob = await offline.blob(path);
+        return blob && blob.type.startsWith("image/") ? dataUrl(blob) : null;
+      }
+      case "forge_ci": {
+        // Logs are a read; a rerun is a write the computer's own window makes.
+        if ((args.action as { type?: string } | undefined)?.type !== "logs") throw refusal("forge_ci");
+        return transport.call(command, args);
+      }
+    }
+    if (rule.cache) return read(command, args, rule);
+    if (!online() && transport.connection.state === "offline") throw offlineError();
+    return transport.call(command, args);
+  }
+
+  function local(command: string, args: Args) {
+    switch (command) {
+      case "subscribe":
+        updatesChannel = (args.channel as ChannelRef | undefined)?.id ?? null;
+        return null;
+      case "version":
+        return transport.known?.host.version ?? "";
+      case "system_accent":
+      case "environment_device_name":
+        return null;
+      case "dictation_available":
+        return false;
+      case "project_clones":
+        return [];
+      case "keybindings":
+        return {};
+      case "open_link":
+      case "open_terminal_link": {
+        const url = String(args.url ?? "");
+        if (!/^(https?:|mailto:)/i.test(url)) {
+          throw new TransportError("local_only", "Files open on the computer. Open this link in Agent there.");
+        }
+        openUrl(url);
+        return null;
+      }
+      case "plugin:event|listen":
+        return listenId++;
+      default:
+        // show_thread, first_paint, mark, finish_bench, unlisten and emit change nothing on this device.
+        return null;
+    }
+  }
+
+  async function invoke(command: string, args: unknown = {}, options?: Options): Promise<unknown> {
+    const route = routeOf(command);
+    if (route.kind === "never") throw refusal(command);
+    if (route.kind === "local") return local(command, (args ?? {}) as Args);
+    return remote(command, (args ?? {}) as Args, options);
+  }
+
+  // Live records reach the session views through the channel `subscribe` registered.
+  transport.on("updates", (updates) => {
+    // Privacy first: whatever the views do with these records must already know it.
+    for (const update of updates) if (startedPrivate(update.record.event)) learnPrivate(update.session);
+    if (updatesChannel !== null) post(updatesChannel, updates);
+    for (const update of updates) {
+      if (waitingTurn.has(update.session) && eventType(update) === "turn_end") {
+        waitingTurn.delete(update.session);
+        void flush();
+      }
+    }
+  });
+  // A new connection may come with sessions started meanwhile: the next kept list asks again.
+  transport.on("hello", () => {
+    privacyCheck = null;
+  });
+  let flushing: Promise<void> | null = null;
+  let again = false;
+
+  /** Sends what waits for this computer: messages in order, a busy session's later; then drafts. */
+  async function flushOnce() {
+    const known = transport.known;
+    if (!known || !online() || !known.client.scopes.includes(OPERATE)) return;
+    const hostId = known.host.id;
+    const held = new Set<string>();
+    for (const item of await offline.queued(hostId)) {
+      if (!online()) return;
+      if (isPrivate(item.session)) {
+        await offline.remove(item.key);
+        continue;
+      }
+      if (held.has(item.session) || item.state === "failed" || waitingTurn.has(item.session)) {
+        held.add(item.session);
+        continue;
+      }
+      await offline.update({ ...item, state: "sending", problem: "" });
+      try {
+        const attachments = await remotePaths(item.attachments, item.session);
+        await transport.call("send_prompt", { id: item.session, text: item.text, attachments, key: item.id });
+        await offline.remove(item.key);
+        // Its turn runs now: the session's next message waits for its end.
+        waitingTurn.add(item.session);
+        held.add(item.session);
+      } catch (error) {
+        if (isNetworkError(error)) {
+          await offline.update({ ...item, state: "waiting", problem: "" });
+          return;
+        }
+        if (error instanceof TransportError && error.code === "busy") {
+          waitingTurn.add(item.session);
+          await offline.update({ ...item, state: "waiting", problem: "" });
+        } else {
+          await offline.update({ ...item, state: "failed", problem: String(error) });
+        }
+        held.add(item.session);
+      }
+    }
+    for (const draft of await offline.drafts(hostId)) {
+      if (!online()) return;
+      if (draft.conflict) continue;
+      if (isPrivate(draft.session)) {
+        await offline.dropDraft(draft.host, draft.session);
+        continue;
+      }
+      try {
+        await flushDraft(draft);
+      } catch (error) {
+        if (isNetworkError(error)) return;
+        await offline.keepDraft({ ...draft, conflict: String(error) });
+      }
+    }
+  }
+
+  function flush(): Promise<void> {
+    if (flushing) {
+      again = true;
+      return flushing;
+    }
+    flushing = (async () => {
+      try {
+        do {
+          again = false;
+          await flushOnce();
+        } while (again && online());
+      } catch (error) {
+        console.error("The queue could not be sent", error);
+      } finally {
+        flushing = null;
+      }
+    })();
+    return flushing;
+  }
+
+  let wasOnline = online();
+  transport.watch(() => {
+    const up = online();
+    if (up && !wasOnline) {
+      // A turn's end may have passed while the stream was down: the computer says `busy` again if it still runs.
+      waitingTurn.clear();
+      void flush();
+    }
+    wasOnline = up;
+  });
+  offline.watch(() => {
+    if (online() && !flushing) void flush();
+  });
+
+  const internals = {
+    invoke,
+    transformCallback(callback: (message: unknown) => void, once = false) {
+      const id = nextCallback++;
+      callbacks.set(
+        id,
+        once
+          ? (message) => {
+              callbacks.delete(id);
+              callback(message);
+            }
+          : callback,
+      );
+      return id;
+    },
+    unregisterCallback(id: number) {
+      callbacks.delete(id);
+      indexes.delete(id);
+    },
+    runCallback(id: number, data: unknown) {
+      callbacks.get(id)?.(data);
+    },
+    callbacks,
+    convertFileSrc(path: string) {
+      return path;
+    },
+    metadata: { currentWindow: { label: "mobile" }, currentWebview: { windowLabel: "mobile", label: "mobile" } },
+    plugins: {},
+  };
+
+  return {
+    internals,
+    invoke,
+    flush,
+    /** Whether session `id` is private: its data never stays on this device. */
+    isPrivate,
+    watchPrivate(watcher: () => void) {
+      privacyWatchers.add(watcher);
+      return () => void privacyWatchers.delete(watcher);
+    },
+    /** When the answer shown for `method(args)` was saved, while it is not the computer's current one. */
+    staleAt(method: string, args: unknown) {
+      return stale.get(`${method}:${argsKey(args)}`) ?? null;
+    },
+    watchStale(watcher: () => void) {
+      staleWatchers.add(watcher);
+      return () => void staleWatchers.delete(watcher);
+    },
+    /** Sends the draft this device kept over the computer's newer one, or drops it for the computer's. */
+    async resolveConflict(session: string, keepMine: boolean) {
+      const draft = await offline.draft(host(), session);
+      if (!draft) return;
+      if (!keepMine) {
+        await offline.dropDraft(draft.host, session);
+        return;
+      }
+      const { conflict: _conflict, ...rest } = draft;
+      await offline.keepDraft(rest);
+      const fresh = await offline.draft(draft.host, session);
+      if (fresh) {
+        delete fresh.conflict;
+        await flushDraft(fresh, true);
+      }
+    },
+  };
+}
+
+/** The reads that list sessions: a private session's row may be among them. */
+const LISTS = ["sessions", "sidebar", "activity", "widgets_list", "usage_limits"];
+
+const PRIVATE_MESSAGES = {
+  queue:
+    "This is a private session: nothing of it is kept on this device, so a message cannot wait for the connection. Send it once the computer is connected.",
+  attachment:
+    "Attachments are off in this private session: the computer does not promise to keep the file only in memory, and this device keeps nothing of it.",
+  unknown:
+    "This device cannot tell yet whether this session is private, so nothing of it waits here. Send it once the computer is connected.",
+};
+
+/** A session the computer runs through `agent serve --no-session`: as `attach::private_command` decides. */
+export function privateCommand(command: unknown) {
+  if (!Array.isArray(command) || command[1] !== "serve") return false;
+  const args = command.slice(2);
+  const end = args.indexOf("--");
+  return (end === -1 ? args : args.slice(0, end)).includes("--no-session");
+}
+
+/** Any `started` record: the session's server said whether it keeps the session's data. */
+export function isStarted(event: unknown) {
+  return (event as { type?: string } | null)?.type === "started";
+}
+
+/** The `started` record of a private session: its server forbids keeping the session's data. */
+export function startedPrivate(event: unknown) {
+  const started = event as { type?: string; private?: boolean } | null;
+  return started?.type === "started" && started.private === true;
+}
+
+/** The session a call names: `id`, `session`, or a forge scope's `session`. */
+export function sessionOf(args: Args): string | null {
+  for (const value of [args.id, args.session, (args.scope as { session?: unknown } | undefined)?.session]) {
+    if (typeof value === "string" && value) return value;
+  }
+  return null;
+}
+
+/** Installs `mobile` as the page's IPC, before any shared module calls `invoke`. */
+export function installMobileIpc(mobile: MobileIpc, target: Record<string, unknown> = window as never) {
+  target.__TAURI_INTERNALS__ = mobile.internals;
+  target.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+}
+
+function dataUrl(blob: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error("The file could not be read."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+const TYPES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  heic: "image/heic",
+  pdf: "application/pdf",
+  txt: "text/plain",
+  md: "text/markdown",
+  json: "application/json",
+};
+
+export function mimeOf(name: string) {
+  const extension = name.split(".").pop()?.toLowerCase() ?? "";
+  return TYPES[extension] ?? "application/octet-stream";
+}

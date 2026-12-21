@@ -1,22 +1,33 @@
+import { createTauriHost, isTauri, UiHostProvider } from "@rokartur/ui/host";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
-import { launchInfo, reportFirstPaint } from "./ipc";
+import { launchInfo, openLink, reportFirstPaint } from "./ipc";
+import { MemoryEditor } from "./memory-editor";
 import { router } from "./router";
-import { showTheme } from "./theme";
+import { installAppearance } from "./appearance";
 
-showTheme();
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => showTheme());
+installAppearance();
 
 const queryClient = new QueryClient();
+const host = isTauri()
+  ? createTauriHost({
+      openUrl: async (url) => {
+        if (/^(https?:|mailto:)/i.test(url)) await openLink("", url);
+      },
+    })
+  : undefined;
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
+    <UiHostProvider host={host}>
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+        <MemoryEditor />
+      </QueryClientProvider>
+    </UiHostProvider>
   </StrictMode>,
 );
 

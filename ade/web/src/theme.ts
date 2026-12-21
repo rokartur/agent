@@ -46,16 +46,40 @@ let accent = "#3584e4";
 
 let appearance: Appearance = "system";
 
+/** The appearance settings page (appearance.ts) decides the theme in use; without one, ADE's own theme is shown. */
+type ThemeLayer = (appearance: Appearance, systemDark: boolean, accent: string) => ReturnType<typeof themeOf> | null;
+let layer: ThemeLayer | null = null;
+const painted = new Set<() => void>();
+
+/** Lets `next` choose the theme for each paint, or null to leave it to `themeOf`. Paints again at once. */
+export function setThemeLayer(next: ThemeLayer | null) {
+  layer = next;
+  showTheme();
+}
+
+/** Calls `listener` after every paint of the theme, when the document's variables are the new theme's own. */
+export function onThemePainted(listener: () => void) {
+  painted.add(listener);
+  return () => void painted.delete(listener);
+}
+
 /** ADE's own theme in `next`, at once with the last accent, then with the OS's: macOS changes the accent with the
  * appearance. The late paint uses the appearance shown by then, so it never undoes a newer call. */
 export function showTheme(next = appearance) {
   appearance = next;
-  const paint = () => writeTheme(themeOf(appearance, matchMedia("(prefers-color-scheme: dark)").matches, accent));
+  const paint = () => {
+    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    writeTheme(layer?.(appearance, dark, accent) ?? themeOf(appearance, dark, accent));
+  };
   paint();
-  void systemAccent().then((system) => {
-    accent = system ?? accent;
-    paint();
-  });
+  void systemAccent().then(
+    (system) => {
+      accent = system ?? accent;
+      paint();
+    },
+    // Outside the app (a browser tab of the dev server) there is no OS to ask.
+    () => {},
+  );
 }
 
 function writeTheme(theme: ReturnType<typeof themeOf>) {
@@ -63,4 +87,5 @@ function writeTheme(theme: ReturnType<typeof themeOf>) {
   root.dataset.theme = theme.mode;
   for (const [, name] of VARIABLES) root.style.removeProperty(name);
   for (const [name, value] of Object.entries(theme.variables)) root.style.setProperty(name, value);
+  for (const listener of painted) listener();
 }

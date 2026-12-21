@@ -103,6 +103,7 @@ export const ICONLY = {
   palette: ["Light/Design/Color palette.svg"],
   "panel-bottom-open": ["Light/Arrow Actions/Menu open right.svg", TURNED_LEFT],
   "panel-bottom": ["Light/Arrow Actions/Menu close left 56002.svg", TURNED_LEFT],
+  "panel-top": ["Light/Arrow Actions/Menu close left 56002.svg", TURNED_RIGHT],
   "panel-left-close": ["Light/Arrow Actions/Menu close left 56000.svg"],
   "panel-left-open": ["Light/Arrow Actions/Menu open right.svg"],
   "panel-left": ["Light/Arrow Actions/Menu close left 56002.svg"],
@@ -152,7 +153,142 @@ export const ICONLY = {
   "zoom-out": ["Light/Search/zoom out.svg"],
 } satisfies Record<string, [file: string, transform?: string]>;
 
+// Names follow the action in the reference toolbar. Reuse the Agent glyph by
+// name when available, otherwise pick its equivalent in the pinned submodule.
+const TOOLBAR = [
+  "panel-left-close",
+  "panel-left-open",
+  "arrow-left",
+  "arrow-right",
+  "search",
+  "square-pen",
+  "list-filter",
+  "settings",
+  "git-pull-request-arrow",
+  "circle-dot",
+  "chart-no-axes-column",
+  "circle-alert",
+  "shield",
+  "shield-off",
+  "globe",
+  "square-terminal",
+  "square-menu",
+  "panel-bottom",
+  "panel-right",
+  "message-square-dashed",
+  "plus",
+  "folder",
+  "server",
+  "rectangle-ellipsis",
+  "paperclip",
+  "mic",
+  "arrow-up",
+  "square",
+  "ellipsis",
+  "panel-top",
+  "x",
+  "chevron-down",
+  "bell",
+  "panel-left",
+  "panels-top-left",
+  "chevron-right",
+  "check",
+  "maximize-2",
+  "minimize-2",
+] as const;
+export type ToolbarIcon = (typeof TOOLBAR)[number];
+
+const TOOLBAR_EQUIVALENTS = {
+  "square-pen": "pencil",
+  "list-filter": "funnel",
+  "git-pull-request-arrow": "git-pull-request",
+  "circle-dot": "info",
+  "chart-no-axes-column": "chart-pie",
+  shield: "mode-auto",
+  "shield-off": "mode-full-access",
+  "square-menu": "menu",
+  "message-square-dashed": "message-circle",
+  server: "hard-drive",
+  "rectangle-ellipsis": "ellipsis",
+  x: "close",
+  "panels-top-left": "layout-dashboard",
+  "maximize-2": "maximize",
+  "minimize-2": "minimize",
+} satisfies Record<Exclude<ToolbarIcon, keyof typeof ICONLY>, keyof typeof ICONLY>;
+
 export type IconName = keyof typeof ICONLY;
+
+// Only use a substitute when the pinned Iconly set has a matching symbol.
+// Keep distinct Lucide glyphs for concepts missing from the private set.
+const SURFACE = {
+  activity: null,
+  "alarm-clock": "clock",
+  "app-window": "panel-top",
+  archive: "archive",
+  "arrow-left": "arrow-left",
+  battery: "battery",
+  bell: "bell",
+  blocks: null,
+  "book-open": "book-open",
+  bot: "bot",
+  cable: null,
+  "calendar-clock": "calendar",
+  check: "check",
+  "chevron-down": "chevron-down",
+  "chevron-right": "chevron-right",
+  "circle-alert": "circle-alert",
+  "code-xml": null,
+  copy: "copy",
+  cpu: "cpu",
+  database: "hard-drive",
+  diff: null,
+  "external-link": "external-link",
+  "eye-off": "eye-off",
+  "file-spreadsheet": null,
+  "file-text": "file-text",
+  "file-type": null,
+  film: "play",
+  "flask-conical": null,
+  "folder-open": "folder-open",
+  "folder-tree": "folder-open",
+  gauge: null,
+  "git-branch": "git-branch",
+  globe: "globe",
+  "hard-drive": "hard-drive",
+  info: "info",
+  "key-round": null,
+  keyboard: null,
+  layers: "layers",
+  "link-2": null,
+  lock: null,
+  "memory-stick": "memory-stick",
+  "message-square": "message-circle",
+  "message-square-text": "message-circle",
+  "messages-square": "message-circle",
+  mic: "mic",
+  minus: "minus",
+  "monitor-smartphone": null,
+  palette: "palette",
+  "panels-top-left": "layout-dashboard",
+  plug: null,
+  presentation: null,
+  "refresh-cw": "refresh-cw",
+  "rotate-ccw": null,
+  scale: null,
+  search: "search",
+  server: "hard-drive",
+  "settings-2": "settings-2",
+  "shield-check": "mode-auto",
+  smartphone: null,
+  "square-terminal": "square-terminal",
+  stethoscope: null,
+  "triangle-alert": "triangle-alert",
+  "undo-2": "undo-2",
+  variable: null,
+  wrench: null,
+  x: "close",
+} satisfies Record<string, IconName | null>;
+export type SurfaceIcon = keyof typeof SURFACE;
 
 // Names Lucide lacks: the gpui kit's own icons and the composer's modes.
 const LUCIDE_TWINS: Partial<Record<IconName, string>> = {
@@ -192,7 +328,24 @@ export function icons(): Plugin {
             : readFileSync(join(lucide, `${LUCIDE_TWINS[name] ?? name}.svg`), "utf8");
         urls[name] = `data:image/svg+xml,${encodeURIComponent(svg)}`;
       }
-      return `export const iconSet = ${JSON.stringify(set)};\nexport const icons = ${JSON.stringify(urls)};\n`;
+      function entry(name: string, key: IconName | null) {
+        if (set === "iconly" && key) return JSON.stringify(name) + ": icons[" + JSON.stringify(key) + "]";
+        const svg = readFileSync(join(lucide, name + ".svg"), "utf8").replace(
+          'stroke-width="2"',
+          'stroke-width="1.75"',
+        );
+        return JSON.stringify(name) + ": " + JSON.stringify("data:image/svg+xml," + encodeURIComponent(svg));
+      }
+      const toolbar = TOOLBAR.map((name) =>
+        entry(
+          name,
+          name in TOOLBAR_EQUIVALENTS
+            ? TOOLBAR_EQUIVALENTS[name as keyof typeof TOOLBAR_EQUIVALENTS]
+            : (name as IconName),
+        ),
+      );
+      const surface = Object.entries(SURFACE).map(([name, key]) => entry(name, key));
+      return `export const iconSet = ${JSON.stringify(set)};\nexport const icons = ${JSON.stringify(urls)};\nexport const toolbar = {${toolbar.join(",")}};\nexport const surface = {${surface.join(",")}};\n`;
     },
   };
 }

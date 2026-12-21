@@ -1,0 +1,378 @@
+/* Scheduled tasks and Workflows in the settings geometry of T3: a readable column, a 16px section title over a rounded
+   group whose rows sit 12px/16px in and are split by a hairline. Colors come from the design system's tokens. */
+.automations-page {
+  color: var(--foreground);
+  scrollbar-gutter: stable both-edges;
+}
+.automations-column {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  max-width: 64rem;
+  margin-inline: auto;
+  padding: 24px 20px 48px;
+}
+
+.automations-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.automations-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 16px;
+}
+.automations-head h2 {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.automations-head p {
+  max-width: 44rem;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+
+.automations-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-raised, var(--background));
+  overflow: hidden;
+}
+.automations-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+}
+.automations-row + .automations-row {
+  border-top: 1px solid var(--border);
+}
+.automations-row-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+.automations-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.automations-row-text h3 {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.automations-row-text p {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.automations-row-control {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.automations-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-inline: -8px;
+}
+.automations-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.automations-note {
+  padding: 16px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+.automations-quiet {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+.automations-status[data-tone="danger"] {
+  color: var(--danger, #c0392b);
+}
+.automations-status[data-tone="warning"] {
+  color: var(--warning, #b7791f);
+}
+.automations-status[data-tone="success"] {
+  color: var(--success, #2f855a);
+}
+.automations-mono {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.automations-runs,
+.automations-deliveries,
+.automations-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.automations-runs {
+  border-top: 1px solid var(--border);
+  margin-inline: -16px;
+  margin-bottom: -12px;
+}
+.automations-runs li,
+.automations-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.automations-runs li + li,
+.automations-list li + li,
+.automations-deliveries li + li {
+  border-top: 1px solid var(--border);
+}
+.automations-list li {
+  cursor: default;
+}
+.automations-list li:hover {
+  background: var(--surface-muted);
+}
+.automations-list li[aria-selected="true"] {
+  background: var(--surface-muted);
+  box-shadow: inset 2px 0 0 var(--accent, currentColor);
+}
+
+.automations-deliveries {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.automations-deliveries summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  font-size: 13px;
+  cursor: default;
+}
+.automations-deliveries time {
+  flex: none;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.automations-delivery {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 12px 12px;
+}
+.automations-delivery h4 {
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.automations-delivery pre,
+.automations-pre {
+  max-height: 14rem;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.automations-code {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-muted);
+}
+.automations-code code {
+  min-width: 0;
+  flex: 1;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.automations-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.automations-filter {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+@media (max-width: 36rem) {
+  .automations-pair,
+  .automations-filter {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.automations-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.automations-fieldset legend {
+  padding-inline: 4px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.automations-day {
+  min-width: 2.75rem;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+.automations-day:hover {
+  background: var(--surface-muted);
+}
+.automations-day[aria-pressed="true"] {
+  border-color: var(--foreground);
+  background: var(--surface-muted);
+  color: var(--foreground);
+}
+
+.automations-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.automations-tabs button {
+  margin-bottom: -1px;
+  padding: 6px 10px;
+  border-bottom: 2px solid transparent;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+.automations-tabs button:hover {
+  color: var(--foreground);
+}
+.automations-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--foreground);
+  color: var(--foreground);
+}
+.automations-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (min-width: 52rem) {
+  .automations-split {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  }
+}
+.automations-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.automations-detail h2 {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.automations-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 12px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.automations-facts dt {
+  color: var(--text-secondary);
+}
+.automations-facts dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.automations-question {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--surface-muted);
+}
+.automations-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  font-size: 13px;
+  line-height: 18px;
+}
+.automations-choice:hover {
+  border-color: var(--text-secondary);
+}
+.automations-choice[aria-pressed="true"] {
+  border-color: var(--foreground);
+}
+.automations-keys {
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--text-secondary);
+}
+.automations-script textarea {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 18px;
+}
+.automations-page :is(button, summary, [role="option"]):focus-visible,
+.automations-section :is(button, summary):focus-visible {
+  outline: 2px solid var(--focus-ring, var(--foreground));
+  outline-offset: 1px;
+}

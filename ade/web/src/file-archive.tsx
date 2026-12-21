@@ -1,0 +1,287 @@
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { archiveFolder, hexRow, previewSize, type ListedEntry } from "./file-preview-binary";
+import { PreviewImage } from "./file-preview-image";
+import { previewKind } from "./file-preview-kind";
+import { Icon } from "./icon";
+import type { PreviewStat } from "./file-preview-ipc";
+
+export function ArchiveEntryPreview({ name, bytes }: { name: string; bytes: Uint8Array }) {
+  const fallback = <EntryTextOrBytes name={name} bytes={bytes} />;
+  return previewKind(name) === "image" ? <PreviewImage name={name} bytes={bytes} fallback={fallback} /> : fallback;
+}
+
+function EntryTextOrBytes({ name, bytes }: { name: string; bytes: Uint8Array }) {
+  const scroll = useRef<HTMLDivElement>(null);
+  const rows = useVirtualizer({
+    count: Math.ceil(bytes.byteLength / 16),
+    estimateSize: () => 18,
+    getScrollElement: () => scroll.current,
+    overscan: 12,
+  });
+  const [text] = useState(() => {
+    if (bytes.length > 4 << 20 || bytes.includes(0)) return undefined;
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      return undefined;
+    }
+  });
+  return (
+    <div
+      role="document"
+      aria-label={name}
+      ref={scroll}
+      tabIndex={0}
+      className="min-h-0 flex-1 overflow-auto p-3 font-mono text-xs leading-[18px] select-text"
+    >
+      {text !== undefined ? (
+        <pre className="whitespace-pre">{text}</pre>
+      ) : (
+        <div className="relative min-w-[80ch]" style={{ height: rows.getTotalSize() }}>
+          {rows.getVirtualItems().map((row) => (
+            <pre className="absolute left-0" style={{ top: row.start }} key={row.key}>
+              {hexRow(bytes, row.index)}
+            </pre>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const localDate = new Intl.DateTimeFormat();
+const zipDate = new Intl.DateTimeFormat(undefined, { timeZone: "UTC" });
+function modified(value: string | null | undefined) {
+  if (!value) return "-";
+  const local = value.endsWith("Z");
+  const date = new Date(local ? value : value + "Z");
+  return Number.isNaN(date.getTime()) ? "-" : (local ? localDate : zipDate).format(date);
+}
+
+export function ArchiveRows({
+  stat,
+  entries,
+  open,
+  showBytes,
+  encrypted,
+  volume,
+  selected,
+  back,
+  children,
+}: {
+  stat: PreviewStat;
+  entries: ListedEntry[];
+  open: (path: string) => void;
+  showBytes: () => void;
+  encrypted?: boolean;
+  volume?: string;
+  selected?: string;
+  back: () => void;
+  children?: ReactNode;
+}) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const parent = useRef<HTMLButtonElement>(null);
+  const origin = useRef<HTMLButtonElement>(null);
+  const [folder, setFolder] = useState("");
+  const displayed = useMemo(() => archiveFolder(entries, folder), [entries, folder]);
+  const pending = useRef<{ folder: string; row: number; from: EventTarget } | null>(null);
+  const rows = useVirtualizer({
+    count: displayed.length,
+    getScrollElement: () => scroller.current,
+    estimateSize: () => 33,
+    overscan: 20,
+  });
+  const enter = (next: string) => {
+    flushSync(() => setFolder(next));
+    scroller.current?.scrollTo(0, 0);
+    if (next) parent.current?.focus({ preventScroll: true });
+    else scroller.current?.focus({ preventScroll: true });
+  };
+  const ascend = () => {
+    if (selected === undefined) {
+      enter(folder.slice(0, Math.max(0, folder.lastIndexOf("/"))));
+      return;
+    }
+    flushSync(back);
+    const target = origin.current?.isConnected ? origin.current : scroller.current;
+    target?.focus({ preventScroll: true });
+  };
+  const current = selected ?? (folder ? folder + "/" : volume || "Archive contents");
+  const visible = rows.getVirtualItems();
+  const focusRow = (row: number) => {
+    const target = scroller.current?.querySelector<HTMLButtonElement>(`[aria-rowindex="${row + 2}"] button`);
+    if (!target) return false;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "nearest" });
+    return true;
+  };
+  // A virtual row can only receive focus after the scroll has mounted it.
+  useLayoutEffect(() => {
+    const next = pending.current;
+    if (!next) return;
+    if (
+      folder !== next.folder ||
+      selected !== undefined ||
+      scroller.current?.closest("[hidden],[inert]") ||
+      (document.activeElement !== document.body && document.activeElement !== next.from) ||
+      focusRow(next.row)
+    )
+      pending.current = null;
+  }, [visible, folder, selected]);
+  const top = visible[0]?.start ?? 0;
+  const bottom = rows.getTotalSize() - (visible.at(-1)?.end ?? 0);
+  return (
+    <div data-file-preview="archive" className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border-subtle px-3 text-xs">
+        <button
+          ref={parent}
+          type="button"
+          className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-surface-muted disabled:opacity-40"
+          disabled={!folder && selected === undefined}
+          aria-label={selected === undefined ? "Parent folder" : "Back to archive"}
+          onClick={ascend}
+        >
+          <Icon name="chevron-left" className="size-3.5" />
+        </button>
+        <span className="min-w-0 flex-1 truncate" title={current} dir="auto">
+          {current}
+        </span>
+        <span className="shrink-0 text-secondary">
+          {entries.length.toLocaleString("en-US")} {entries.length === 1 ? "entry" : "entries"} ·{" "}
+          {previewSize(stat.size)}
+        </span>
+        {encrypted && <span className="sr-only">Password-protected entries</span>}
+        <button
+          type="button"
+          className="shrink-0 rounded-md px-1.5 py-0.5 text-secondary hover:bg-surface-muted"
+          title="Show bytes"
+          aria-label="Show bytes"
+          onClick={showBytes}
+        >
+          <span aria-hidden className="font-mono">
+            01
+          </span>
+        </button>
+      </div>
+      <div className="relative min-h-0 flex-1">
+        {/* Keep the scroll track mounted behind the selected entry. A failed
+          password, a cancelled read or a long list must all return to the same row. */}
+        <div
+          ref={scroller}
+          tabIndex={-1}
+          inert={selected !== undefined}
+          className={"absolute inset-0 overflow-auto outline-none" + (selected === undefined ? "" : " invisible")}
+          onKeyDown={(event) => {
+            if (event.altKey || event.metaKey || event.ctrlKey) return;
+            if (event.key === "Backspace" && folder) {
+              event.preventDefault();
+              ascend();
+              return;
+            }
+            if (!["ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(event.key)) return;
+            const at = (event.target as Element).closest("tr")?.getAttribute("aria-rowindex");
+            if (!at) return;
+            event.preventDefault();
+            const direction = ["ArrowUp", "End", "PageUp"].includes(event.key) ? -1 : 1;
+            const jump = event.key.startsWith("Page")
+              ? Math.max(1, Math.floor((event.currentTarget.clientHeight - 32) / 33))
+              : 1;
+            let row =
+              event.key === "Home"
+                ? 0
+                : event.key === "End"
+                  ? displayed.length - 1
+                  : Math.max(0, Math.min(displayed.length - 1, Number(at) - 2 + direction * jump));
+            while (displayed[row]?.link !== undefined) row += direction;
+            pending.current = null;
+            if (!displayed[row] || focusRow(row)) return;
+            pending.current = { row, folder, from: event.target };
+            rows.scrollToIndex(row, { align: "center" });
+          }}
+        >
+          <table
+            className="w-full border-separate border-spacing-0 text-xs"
+            aria-label={`Entries of ${stat.path}`}
+            aria-rowcount={displayed.length + 1}
+          >
+            <thead className="sticky top-0 z-10 bg-background text-secondary">
+              <tr>
+                <th scope="col" className="py-2 px-3 text-left font-normal">
+                  Name
+                </th>
+                <th scope="col" className="w-20 py-2 px-3 text-right font-normal">
+                  Size
+                </th>
+                <th scope="col" className="w-28 py-2 px-3 text-right font-normal">
+                  Modified
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {top > 0 && (
+                <tr aria-hidden>
+                  <td colSpan={3} style={{ height: top }} />
+                </tr>
+              )}
+              {visible.map((row) => {
+                const entry = displayed[row.index]!;
+                return (
+                  <tr
+                    key={(entry.folder ? "dir:" : "file:") + entry.name}
+                    aria-rowindex={row.index + 2}
+                    className="hover:bg-surface-muted"
+                  >
+                    <td className="max-w-0 border-b border-border-subtle">
+                      {entry.link !== undefined ? (
+                        <span className="flex items-center gap-2 px-3 py-2" title={entry.label + " → " + entry.link}>
+                          <Icon name="file-text" className="size-4 text-secondary" />
+                          <span className="truncate" dir="auto">
+                            {entry.label} → {entry.link}
+                          </span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label={"Open " + entry.name}
+                          title={entry.name}
+                          className="flex w-full scroll-mt-8 items-center gap-2 px-3 py-2 text-left hover:text-primary focus-visible:ring-2 focus-visible:ring-inset"
+                          onClick={(event) => {
+                            if (entry.folder) return enter(entry.name);
+                            origin.current = event.currentTarget;
+                            flushSync(() => open(entry.name));
+                            parent.current?.focus({ preventScroll: true });
+                          }}
+                        >
+                          <Icon name={entry.folder ? "folder" : "file-text"} className="size-4 text-secondary" />
+                          <span className="truncate" dir="auto">
+                            {entry.label}
+                          </span>
+                          {entry.encrypted && <span className="text-secondary">Encrypted</span>}
+                        </button>
+                      )}
+                    </td>
+                    <td className="border-b border-border-subtle px-3 py-2 text-right whitespace-nowrap text-secondary tabular-nums">
+                      {previewSize(entry.size)}
+                    </td>
+                    <td className="border-b border-border-subtle px-3 py-2 text-right whitespace-nowrap text-secondary">
+                      {modified(entry.modified)}
+                    </td>
+                  </tr>
+                );
+              })}
+              {bottom > 0 && (
+                <tr aria-hidden>
+                  <td colSpan={3} style={{ height: bottom }} />
+                </tr>
+              )}
+            </tbody>
+          </table>
+          {!displayed.length && <p className="p-6 text-xs text-secondary">This folder is empty.</p>}
+        </div>
+        {selected !== undefined && <div className="absolute inset-0 flex min-h-0 flex-col">{children}</div>}
+      </div>
+    </div>
+  );
+}

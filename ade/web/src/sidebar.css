@@ -1,0 +1,1463 @@
+/* The sidebar's list, at T3 Code 0.1.18's geometry (6517, MIT): 8px card padding inside a 10px row inset, a card of
+   a 20px top line, a 20px title 4px below it and a 16px bottom line 2px below that, 2px around each card and 1px
+   between items, shelves 32px tall. Its tones are T3's `[data-app-sidebar]` ones (`apps/web/src/index.css`): in light
+   a row hovers at zinc-25 and the open or picked one is white inside a 70 % border ring; in dark they sit at 8 %,
+   11 % and 7 % of the foreground; the project, the time and the bottom line take the secondary label colour. */
+.session-list {
+  --sb-inset: 0.5rem;
+  --sb-row-inset: 0.625rem;
+  --sb-hover: oklch(99.2% 0 0);
+  --sb-active: #fff;
+  --sb-picked: #fff;
+  --sb-active-ring: color-mix(in srgb, var(--border) 70%, transparent);
+  --sb-draft: color-mix(in srgb, var(--warning) 4%, transparent);
+  --sb-draft-hover: color-mix(in srgb, var(--warning) 8%, transparent);
+  --sb-ring: var(--system-accent, var(--accent));
+  --sb-secondary: var(--text-secondary);
+  --sb-muted: var(--text-muted);
+  --sb-label: var(--text-muted);
+}
+:root[data-theme="dark"] .session-list {
+  --sb-hover: color-mix(in srgb, var(--foreground) 8%, transparent);
+  --sb-active: color-mix(in srgb, var(--foreground) 11%, transparent);
+  --sb-picked: color-mix(in srgb, var(--foreground) 7%, transparent);
+  --sb-active-ring: transparent;
+  --sb-label: #8f8f8f;
+}
+
+/* ADE's own switches (Group by project, Filters, archived, hidden projects) have no place in T3 Code's sidebar. While
+   none is on they take no room: they sit over the list's foot, above the footer whose hover shows them, and are
+   neither seen nor hit until then. A switch that is on keeps them in place above the footer. */
+@media (hover: hover) {
+  .session-list > .sidebar-extra:not([data-active="true"]) {
+    position: relative;
+    z-index: 2;
+    height: 2.25rem;
+    margin-top: -2.25rem;
+    background-color: var(--surface);
+    visibility: hidden;
+  }
+  .session-list:has(
+      .sidebar-tools:hover,
+      .sidebar-extra:hover,
+      .sidebar-extra:focus-within,
+      .sidebar-tools:focus-within
+    )
+    > .sidebar-extra {
+    visibility: visible;
+  }
+}
+
+/* The list: one scroller, the virtual rows placed inside it. */
+.sb-list {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline: var(--sb-inset);
+  outline: none;
+  scrollbar-gutter: stable;
+}
+/* The virtualizer writes their height and offset every frame: none of it may transition, not even for the 0.01 ms
+   that reduced motion leaves on every property (appearance.css, @rokartur/ui), or the list never stops moving. */
+.sb-list-inner {
+  position: relative;
+  width: 100%;
+  transition-property: none;
+}
+.sb-slot-item {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  transition-property: none;
+}
+.sb-item {
+  position: relative;
+  padding-block: 2px;
+}
+.sb-item[data-depth="1"] {
+  padding-inline-start: 0.75rem;
+}
+.sb-item[data-depth="1"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 2px;
+  inset-inline-start: 0.375rem;
+  width: 1px;
+  background: var(--border-subtle);
+}
+.sb-hover {
+  display: block;
+}
+
+/* A row. */
+.sb-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  border-radius: var(--radius-md, 0.5rem);
+  color: var(--foreground);
+  cursor: default;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  text-align: start;
+}
+.sb-row:hover {
+  background: var(--sb-hover);
+}
+.sb-row[aria-pressed="true"],
+.sb-row[data-sweeping="true"] {
+  background: var(--sb-picked);
+  box-shadow: inset 0 0 0 1px var(--sb-active-ring);
+}
+.sb-row[aria-current="true"] {
+  background: var(--sb-active);
+  box-shadow: inset 0 0 0 1px var(--sb-active-ring);
+}
+.sb-row:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--sb-ring);
+}
+.sb-row[data-unsent="true"]:not([aria-current="true"], [aria-pressed="true"]) {
+  background: var(--sb-draft);
+}
+.sb-row[data-unsent="true"]:not([aria-current="true"], [aria-pressed="true"]):hover {
+  background: var(--sb-draft-hover);
+}
+.sb-row[data-drop="true"] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sb-ring) 70%, transparent);
+}
+.sb-row[data-drop="true"]:not([aria-current="true"]) {
+  background: var(--sb-hover);
+}
+/* A busy row and a read one with nothing new step back as T3's do: the title in regular weight at 75 % until pointed
+   at, and a busy row dims to 70 % as well. A settled row's text takes the label colour until pointed at. */
+.sb-row[data-recede] .sb-title {
+  font-weight: 400;
+  color: color-mix(in srgb, var(--foreground) 75%, transparent);
+}
+.sb-row[data-recede]:is(:hover, :focus-visible) .sb-title {
+  color: var(--foreground);
+}
+.sb-row[data-section="settled"]:not([aria-current="true"], :hover, :focus-within)
+  :is(.sb-title, .sb-project, .sb-meta, .sb-time) {
+  color: var(--sb-label);
+}
+.sb-row[data-recede="working"] {
+  opacity: 0.7;
+}
+.sb-row[data-recede="working"]:is(:hover, :focus-within) {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sb-row[data-recede="working"] {
+    transition: opacity 150ms ease;
+  }
+}
+.sb-card {
+  padding: var(--sb-inset) var(--sb-row-inset);
+  gap: 0;
+}
+.sb-row-one {
+  justify-content: center;
+  height: 1.75rem;
+  padding-inline: 0.5rem;
+}
+.sb-row-two {
+  padding: 0.25rem 0.5rem;
+}
+.sb-row-folder {
+  padding-inline-start: 1.5rem;
+}
+.sb-line {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  height: 1.25rem;
+}
+.sb-top {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--sb-label);
+}
+.sb-top-items {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  overflow-x: clip;
+}
+.sb-project {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-title-line {
+  margin-top: 0.25rem;
+}
+.sb-title {
+  flex: 100 1 0;
+  min-width: 3rem;
+  overflow: hidden;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-row-one .sb-title,
+.sb-row-two .sb-line:first-child .sb-title {
+  font-size: 0.8125rem;
+}
+.sb-meta {
+  margin-top: 0.125rem;
+  height: 1rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--sb-label);
+  overflow-x: clip;
+}
+.sb-spacer {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.sb-state,
+.sb-environment {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sb-environment > svg {
+  flex: none;
+  color: var(--sb-muted);
+}
+.sb-agent {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--sb-muted);
+}
+.sb-pin,
+.sb-pen {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: color-mix(in srgb, var(--sb-muted) 65%, transparent);
+  border-radius: var(--radius-sm, 0.25rem);
+}
+.sb-pen {
+  color: var(--warning);
+}
+button.sb-pin:hover {
+  color: var(--foreground);
+}
+button.sb-pin:focus-visible {
+  outline: 2px solid var(--sb-ring);
+  outline-offset: -1px;
+}
+.sb-rename {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 1.25rem;
+  padding: 0 0.25rem;
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  border-radius: var(--radius-sm, 0.25rem);
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  outline: none;
+}
+.sb-rename:focus {
+  box-shadow: inset 0 0 0 1px var(--foreground);
+}
+
+/* The status slot: the label or time, swapped for the row's controls on hover or focus. */
+.sb-slot {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  align-items: center;
+  justify-items: end;
+  margin-inline-start: auto;
+  font-size: 0.75rem;
+}
+.sb-slot > * {
+  grid-area: 1 / 1;
+}
+.sb-slot-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+.sb-controls {
+  display: inline-flex;
+  align-items: center;
+  visibility: hidden;
+  opacity: 0;
+}
+.sb-row:is(:hover, :focus-within) .sb-slot[data-controls="true"] .sb-slot-label,
+.sb-row[data-sweeping="true"] .sb-slot[data-controls="true"] .sb-slot-label {
+  visibility: hidden;
+}
+.sb-row:is(:hover, :focus-within) .sb-controls,
+.sb-row[data-sweeping="true"] .sb-controls {
+  visibility: visible;
+  opacity: 1;
+}
+.sb-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.125rem;
+  height: 1.25rem;
+  padding-inline: 0.375rem;
+  border-radius: 0.375rem;
+  color: var(--sb-muted);
+  font-size: 0.75rem;
+}
+.sb-control:hover {
+  color: var(--foreground);
+}
+.sb-control:focus-visible {
+  outline: 2px solid var(--sb-ring);
+  outline-offset: -2px;
+}
+.sb-settle {
+  gap: 0.25rem;
+  margin-inline-end: -0.25rem;
+}
+.sb-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--sb-label);
+  font-variant-numeric: tabular-nums;
+}
+.sb-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-weight: 500;
+}
+.sb-tone-info {
+  color: var(--info);
+}
+.sb-tone-muted {
+  color: var(--sb-muted);
+}
+.sb-tone-attention,
+.sb-tone-warning {
+  color: var(--warning);
+}
+.sb-tone-error,
+.sb-tone-danger {
+  color: var(--danger);
+}
+.sb-tone-success {
+  color: var(--success);
+}
+.sb-tone-strong {
+  color: var(--foreground);
+}
+
+/* Status glyphs: a spinner while working, dots and rings otherwise. */
+.sb-glyph {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 0.875rem;
+  height: 0.875rem;
+}
+.sb-dot,
+.sb-ring {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+}
+.sb-dot {
+  background: currentColor;
+}
+.sb-ring {
+  border: 1px solid currentColor;
+}
+.sb-spinner {
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 1.5px solid color-mix(in srgb, var(--sb-secondary) 40%, transparent);
+  border-top-color: var(--foreground);
+  border-radius: 999px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sb-spinner {
+    animation: sb-spin 0.8s linear infinite;
+  }
+}
+.sb-spinner[data-offscreen] {
+  animation-play-state: paused;
+}
+@keyframes sb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Project marks: an image, an emoji, a monogram, or a page for a scratch folder. */
+.sb-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  overflow: hidden;
+  border-radius: var(--radius-sm, 0.25rem);
+  background: var(--surface-muted);
+  color: var(--foreground);
+  font-size: 0.5625rem;
+  font-weight: 500;
+  line-height: 1;
+}
+.sb-mark-image {
+  background: none;
+}
+.sb-mark-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.sb-mark-emoji {
+  background: none;
+  font-size: 0.8125rem;
+}
+.sb-mark-scratch {
+  color: var(--sb-secondary);
+}
+/* T3's `ProjectMonogram`: the letters in the project's colour on a 14 % tile of it, 600 in light and 400 in dark. */
+.sb-monogram {
+  border-radius: 0;
+  background: none;
+}
+.sb-monogram svg {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 25%;
+  background-color: color-mix(in srgb, currentColor 14%, transparent);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  user-select: none;
+}
+.sb-monogram[data-color="gray"] {
+  color: oklch(44.6% 0.03 256.802);
+}
+.sb-monogram[data-color="red"] {
+  color: oklch(57.7% 0.245 27.325);
+}
+.sb-monogram[data-color="orange"] {
+  color: oklch(64.6% 0.222 41.116);
+}
+.sb-monogram[data-color="amber"] {
+  color: oklch(66.6% 0.179 58.318);
+}
+.sb-monogram[data-color="yellow"] {
+  color: oklch(68.1% 0.162 75.834);
+}
+.sb-monogram[data-color="lime"] {
+  color: oklch(64.8% 0.2 131.684);
+}
+.sb-monogram[data-color="green"] {
+  color: oklch(62.7% 0.194 149.214);
+}
+.sb-monogram[data-color="emerald"] {
+  color: oklch(59.6% 0.145 163.225);
+}
+.sb-monogram[data-color="teal"] {
+  color: oklch(60% 0.118 184.704);
+}
+.sb-monogram[data-color="cyan"] {
+  color: oklch(60.9% 0.126 221.723);
+}
+.sb-monogram[data-color="sky"] {
+  color: oklch(58.8% 0.158 241.966);
+}
+.sb-monogram[data-color="blue"] {
+  color: oklch(54.6% 0.245 262.881);
+}
+.sb-monogram[data-color="indigo"] {
+  color: oklch(51.1% 0.262 276.966);
+}
+.sb-monogram[data-color="violet"] {
+  color: oklch(54.1% 0.281 293.009);
+}
+.sb-monogram[data-color="purple"] {
+  color: oklch(55.8% 0.288 302.321);
+}
+.sb-monogram[data-color="fuchsia"] {
+  color: oklch(59.1% 0.293 322.896);
+}
+.sb-monogram[data-color="pink"] {
+  color: oklch(59.2% 0.249 0.584);
+}
+.sb-monogram[data-color="rose"] {
+  color: oklch(58.6% 0.253 17.585);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="gray"] {
+  color: oklch(70.7% 0.022 261.325);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="red"] {
+  color: oklch(70.4% 0.191 22.216);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="orange"] {
+  color: oklch(75% 0.183 55.934);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="amber"] {
+  color: oklch(82.8% 0.189 84.429);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="yellow"] {
+  color: oklch(85.2% 0.199 91.936);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="lime"] {
+  color: oklch(84.1% 0.238 128.85);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="green"] {
+  color: oklch(79.2% 0.209 151.711);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="emerald"] {
+  color: oklch(76.5% 0.177 163.223);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="teal"] {
+  color: oklch(77.7% 0.152 181.912);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="cyan"] {
+  color: oklch(78.9% 0.154 211.53);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="sky"] {
+  color: oklch(74.6% 0.16 232.661);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="blue"] {
+  color: oklch(70.7% 0.165 254.624);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="indigo"] {
+  color: oklch(67.3% 0.182 276.935);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="violet"] {
+  color: oklch(70.2% 0.183 293.541);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="purple"] {
+  color: oklch(71.4% 0.203 305.504);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="fuchsia"] {
+  color: oklch(74% 0.238 322.16);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="pink"] {
+  color: oklch(71.8% 0.202 349.761);
+}
+:root[data-theme="dark"] .sb-monogram[data-color="rose"] {
+  color: oklch(71.2% 0.194 13.428);
+}
+
+/* Crew and nested threads. */
+.sb-children {
+  display: block;
+  margin-inline-start: 0.75rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--radius-sm, 0.25rem);
+  color: var(--sb-secondary);
+  font-size: 0.75rem;
+  text-align: start;
+}
+.sb-children:hover {
+  color: var(--foreground);
+}
+.sb-children:focus-visible {
+  outline: 2px solid var(--sb-ring);
+  outline-offset: -2px;
+}
+
+/* Thread groups' outline rows: a connector from the group header down the left. */
+.sb-outline-item {
+  padding-inline-start: 1.25rem;
+}
+.sb-connector {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0.625rem;
+  width: 1px;
+  background: var(--border);
+  pointer-events: none;
+}
+.sb-outline-item[data-last="true"] .sb-connector {
+  bottom: auto;
+  height: calc(1.125rem + 1px);
+}
+.sb-outline-item[data-last="true"] .sb-connector::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  width: 0.5rem;
+  height: 100%;
+  border-bottom: 1px solid var(--border);
+  border-end-start-radius: 0.25rem;
+}
+
+/* Unsent drafts above the threads. */
+.sb-draft {
+  background: var(--sb-draft);
+}
+.sb-draft:hover {
+  background: var(--sb-draft-hover);
+}
+.sb-draft .sb-title {
+  font-weight: 400;
+  color: var(--sb-secondary);
+}
+.sb-divider {
+  height: 1px;
+  margin: 4px 0.25rem;
+  background: var(--border);
+}
+
+/* Shelves (Working, Snoozed, Settled, Archived): T3's `CollapsibleSectionHeader` 2px inside the list, a label, a
+   count in place of the rule, and the fold chevron. */
+.sb-shelf {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: calc(100% - 0.25rem);
+  height: 2rem;
+  margin-inline: 0.125rem;
+  padding-inline: 0.5rem;
+  border-radius: var(--radius-md, 0.5rem);
+  color: var(--sb-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1rem;
+}
+.sb-shelf:focus-visible {
+  outline: 2px solid var(--sb-ring);
+  outline-offset: -2px;
+}
+.sb-shelf[data-drop="true"],
+.sb-folder[data-drop="true"],
+.sb-group[data-drop="true"],
+.sb-boundary[data-drop="true"] {
+  background: var(--sb-hover);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sb-ring) 70%, transparent);
+  border-radius: var(--radius-md, 0.5rem);
+}
+.sb-shelf-label {
+  flex: none;
+}
+.sb-rule {
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--border);
+}
+.sb-rule-hidden {
+  opacity: 0;
+}
+.sb-count {
+  flex: none;
+  color: var(--sb-muted);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+}
+.sb-shelf .sb-count {
+  color: inherit;
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+.sb-shelf .sb-chevron {
+  width: 0.75rem;
+  height: 0.75rem;
+  color: inherit;
+}
+.sb-chevron {
+  flex: none;
+  width: 0.875rem;
+  height: 0.875rem;
+  color: var(--sb-muted);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sb-chevron {
+    transition: transform 150ms ease;
+  }
+}
+.sb-chevron-folded {
+  transform: rotate(-90deg);
+}
+.sb-boundary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 1.5rem;
+  padding-inline: 0.5rem;
+  color: var(--sb-muted);
+  font-size: 0.6875rem;
+}
+.sb-more {
+  display: block;
+  width: 100%;
+  height: 1.625rem;
+  padding-inline: 0.5rem;
+  border-radius: var(--radius-md, 0.5rem);
+  color: var(--sb-secondary);
+  font-size: 0.75rem;
+  text-align: start;
+}
+.sb-more:hover {
+  background: var(--sb-hover);
+  color: var(--foreground);
+}
+.sb-more:focus-visible {
+  outline: 2px solid var(--sb-ring);
+  outline-offset: -2px;
+}
+
+/* Project folders (boring sidebar, Group by project). */
+.sb-folder {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.875rem;
+  padding-inline-end: 0.25rem;
+  border-radius: var(--radius-md, 0.5rem);
+}
+.sb-folder:hover {
+  background: var(--sb-hover);
+}
+.sb-folder-toggle {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  height: 100%;
+  padding-inline: 0.5rem;
+  border-radius: var(--radius-md, 0.5rem);
+  color: var(--sb-secondary);
+  font-size: 0.75rem;
+  text-align: start;
+}
+.sb-folder-toggle:focus-visible,
+.sb-folder-new:focus-visible,
+.sb-group-toggle:focus-visible,
+.sb-group-actions:focus-visible {
+  outline: 2px solid var(--sb-ring);
+  outline-offset: -2px;
+}
+.sb-folder-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--foreground);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-folder-pin {
+  display: inline-flex;
+  flex: none;
+  color: var(--sb-muted);
+}
+.sb-folder-new {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-sm, 0.25rem);
+  color: var(--sb-muted);
+  opacity: 0;
+}
+.sb-folder:is(:hover, :focus-within) .sb-folder-new {
+  opacity: 1;
+}
+.sb-folder-new:hover {
+  background: var(--sb-hover);
+  color: var(--foreground);
+}
+.sb-urgency {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+/* Thread groups. */
+.sb-group {
+  --sb-group-tint: transparent;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.875rem;
+  padding-inline-end: 0.25rem;
+  border-radius: var(--radius-md, 0.5rem);
+  background: var(--sb-group-tint);
+}
+.sb-group:hover {
+  background: color-mix(in srgb, var(--sb-group-tint), var(--foreground) 4.5%);
+}
+.sb-group-toggle {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  height: 100%;
+  padding-inline: 0.5rem;
+  border-radius: var(--radius-md, 0.5rem);
+  color: var(--sb-secondary);
+  font-size: 0.75rem;
+  text-align: start;
+}
+.sb-group-icon {
+  display: inline-flex;
+  flex: none;
+  width: 1rem;
+  justify-content: center;
+  font-size: 0.8125rem;
+}
+.sb-group-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--foreground);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-group-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-sm, 0.25rem);
+  color: var(--sb-muted);
+  opacity: 0;
+}
+.sb-group:is(:hover, :focus-within) .sb-group-actions,
+.sb-group-actions[aria-expanded="true"] {
+  opacity: 1;
+}
+.sb-group-actions:hover {
+  color: var(--foreground);
+}
+.sb-group[data-color="red"],
+.sb-item[data-tint="red"] {
+  --sb-group-tint: color-mix(in srgb, oklch(0.64 0.21 25) 9%, transparent);
+}
+.sb-group[data-color="orange"],
+.sb-item[data-tint="orange"] {
+  --sb-group-tint: color-mix(in srgb, oklch(0.7 0.18 50) 9%, transparent);
+}
+.sb-group[data-color="yellow"],
+.sb-item[data-tint="yellow"] {
+  --sb-group-tint: color-mix(in srgb, oklch(0.8 0.16 90) 10%, transparent);
+}
+.sb-group[data-color="green"],
+.sb-item[data-tint="green"] {
+  --sb-group-tint: color-mix(in srgb, oklch(0.68 0.15 150) 9%, transparent);
+}
+.sb-group[data-color="blue"],
+.sb-item[data-tint="blue"] {
+  --sb-group-tint: color-mix(in srgb, oklch(0.62 0.17 250) 9%, transparent);
+}
+.sb-group[data-color="purple"],
+.sb-item[data-tint="purple"] {
+  --sb-group-tint: color-mix(in srgb, oklch(0.6 0.2 300) 9%, transparent);
+}
+.sb-group[data-color="pink"],
+.sb-item[data-tint="pink"] {
+  --sb-group-tint: color-mix(in srgb, oklch(0.68 0.18 350) 9%, transparent);
+}
+.sb-group[data-color="gray"],
+.sb-item[data-tint="gray"] {
+  --sb-group-tint: color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+.sb-item[data-tint] > .sb-row:not([aria-current="true"], [aria-pressed="true"]) {
+  background: var(--sb-group-tint);
+}
+
+/* Menus. */
+.sb-menu {
+  min-width: 12rem;
+  max-width: 20rem;
+}
+/* The title menu is anchored four pixels below the title by ThreadHeading. */
+.sb-thread-title-menu {
+  width: 251px;
+  max-width: min(100vw - 24px, var(--available-width));
+  border-radius: 8px;
+}
+.sb-row-menu {
+  width: 227px;
+  min-width: 0;
+  border-radius: 8px;
+  max-width: min(100vw - 8px, var(--available-width), 20rem);
+}
+.sb-row-menu [role="menuitem"],
+.sb-thread-title-menu [role="menuitem"] {
+  min-height: 28px;
+  padding-inline: 8px;
+  border-radius: 4px;
+}
+.sb-menu-check {
+  display: inline-flex;
+  width: 0.875rem;
+  justify-content: center;
+}
+.sb-menu-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Header: the project scope trigger beside search. */
+.sb-scope-trigger {
+  position: relative;
+}
+.sb-scope-marks {
+  display: inline-flex;
+  align-items: center;
+}
+.sb-scope-marks > .sb-mark + .sb-mark {
+  margin-inline-start: -0.375rem;
+  box-shadow: 0 0 0 1px var(--background);
+}
+.sb-scope-dot {
+  position: absolute;
+  top: 0.25rem;
+  inset-inline-end: 0.25rem;
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 999px;
+  background: var(--info);
+}
+.sb-scope {
+  display: flex;
+  flex-direction: column;
+  width: 16rem;
+  max-height: min(24rem, 70vh);
+}
+.sb-scope-search {
+  height: 2rem;
+  margin: 0.25rem;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 0.5rem);
+  background: transparent;
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  outline: none;
+}
+.sb-scope-search:focus {
+  border-color: var(--border-strong);
+}
+.sb-scope-empty {
+  padding: 0.75rem 0.5rem;
+  color: var(--sb-muted);
+  font-size: 0.75rem;
+  text-align: center;
+}
+.sb-scope-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.25rem;
+  outline: none;
+}
+.sb-scope-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2rem;
+  padding-inline: 0.5rem;
+  border-radius: var(--radius-md, 0.5rem);
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  cursor: default;
+}
+.sb-scope-item[data-highlighted="true"],
+.sb-scope-item:hover {
+  background: var(--sb-hover);
+}
+.sb-scope-icon {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  color: var(--sb-secondary);
+}
+.sb-scope-icon[data-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: -0.1875rem;
+  bottom: -0.1875rem;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border: 1.5px solid var(--surface-raised, var(--surface));
+  border-radius: 999px;
+  background: var(--success);
+}
+.sb-scope-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-scope-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 0.125rem;
+  opacity: 0;
+}
+.sb-scope-item:is(:hover, [data-highlighted="true"]) .sb-scope-actions,
+.sb-scope-item [data-pinned="true"] {
+  opacity: 1;
+}
+.sb-environments {
+  border-top: 1px solid var(--border);
+  padding: 0.25rem;
+}
+.sb-environments-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  height: 2rem;
+  padding-inline: 0.5rem;
+  border-radius: var(--radius-md, 0.5rem);
+  color: var(--sb-secondary);
+  font-size: 0.8125rem;
+}
+.sb-environments-toggle:hover {
+  background: var(--sb-hover);
+  color: var(--foreground);
+}
+.sb-environments-list {
+  display: flex;
+  flex-direction: column;
+}
+.sb-environment-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 1.75rem;
+  padding-inline: 0.5rem;
+  border-radius: var(--radius-md, 0.5rem);
+  font-size: 0.8125rem;
+}
+.sb-environment-row:hover {
+  background: var(--sb-hover);
+}
+.sb-environment-tag {
+  flex: none;
+  color: var(--sb-muted);
+  font-size: 0.6875rem;
+}
+
+/* Filter chips, the selection bar, notices and messages. */
+.sb-chips {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0 0.5rem 0.25rem;
+}
+.sb-chip {
+  height: 1.5rem;
+  padding-inline: 0.5rem;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--foreground);
+  font-size: 0.75rem;
+}
+.sb-chip-on {
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.sb-selection {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  margin: 0 0.5rem 0.25rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--radius-md, 0.5rem);
+  background: var(--surface-muted);
+  font-size: 0.75rem;
+}
+.sb-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.sb-text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.5rem;
+  padding-inline: 0.375rem;
+  border-radius: var(--radius-sm, 0.25rem);
+  color: var(--foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.sb-text-button:hover {
+  background: var(--sb-hover);
+}
+.sb-text-button:focus-visible {
+  outline: 2px solid var(--sb-ring);
+  outline-offset: -2px;
+}
+.sb-notices {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 0.125rem;
+  margin: 0 0.5rem 0.25rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--radius-md, 0.5rem);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  font-size: 0.75rem;
+}
+.sb-notice {
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-message {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  margin: 0 0.5rem 0.25rem;
+  padding: 0.25rem 0.5rem;
+  color: var(--danger);
+  font-size: 0.75rem;
+}
+
+/* The undo notice takes the footer's spare room, as T3's beside its navigation. */
+.sb-undo {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  min-width: 0;
+  color: var(--sb-secondary);
+  font-size: 0.75rem;
+}
+.sb-undo-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-undo-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.5rem;
+  padding-inline: 0.375rem;
+  border-radius: var(--radius-sm, 0.25rem);
+  color: var(--foreground);
+  font-weight: 500;
+}
+.sb-undo-button:hover {
+  background: var(--sb-hover);
+}
+.sb-undo-button:focus-visible {
+  outline: 2px solid var(--sb-ring);
+  outline-offset: -2px;
+}
+
+/* Dialogs: custom snooze, groups, move, confirmations. */
+.sb-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.sb-dialog-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+.sb-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+.sb-dialog-aside {
+  margin-inline-end: auto;
+}
+.sb-toggles {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 0.125rem;
+  border-radius: var(--radius-md, 0.5rem);
+  background: var(--surface-muted);
+}
+.sb-toggle {
+  height: 1.75rem;
+  padding-inline: 0.75rem;
+  border-radius: calc(var(--radius-md, 0.5rem) - 0.125rem);
+  color: var(--sb-secondary);
+  font-size: 0.8125rem;
+}
+.sb-toggle[aria-pressed="true"],
+.sb-toggle[aria-checked="true"] {
+  background: var(--surface);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px color-mix(in srgb, black 12%, transparent);
+}
+.sb-field {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  color: var(--sb-secondary);
+  font-size: 0.75rem;
+}
+.sb-input {
+  height: 2rem;
+  min-width: 0;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 0.5rem);
+  background: transparent;
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  outline: none;
+}
+.sb-input:focus {
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+.sb-input-number {
+  width: 5rem;
+  font-variant-numeric: tabular-nums;
+}
+.sb-input-icon {
+  width: 3rem;
+  text-align: center;
+}
+.sb-error {
+  color: var(--danger);
+  font-size: 0.75rem;
+}
+.sb-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+.sb-pick {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--radius-md, 0.5rem);
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  text-align: start;
+}
+.sb-pick:hover {
+  background: var(--sb-hover);
+}
+.sb-pick-on {
+  background: var(--sb-active);
+}
+.sb-pick-name {
+  font-weight: 500;
+}
+.sb-pick-path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--sb-muted);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+.sb-color {
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.sb-color-on {
+  box-shadow:
+    0 0 0 2px var(--background),
+    0 0 0 4px var(--sb-ring);
+}
+
+/* Settings rows (Settings → Sidebar). */
+.sb-settings {
+  display: flex;
+  flex-direction: column;
+}
+.sb-setting {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-block: 0.75rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.sb-setting:last-child {
+  border-bottom: none;
+}
+.sb-setting-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.sb-setting-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+.sb-setting-title {
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.sb-setting-description {
+  color: var(--sb-muted);
+  font-size: 0.75rem;
+}
+.sb-setting-control {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+}
+.sb-setting-reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-sm, 0.25rem);
+  color: var(--sb-muted);
+}
+.sb-setting-reset:hover {
+  background: var(--sb-hover);
+  color: var(--foreground);
+}
+.sb-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 2rem;
+  padding-inline: 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 0.5rem);
+  color: var(--foreground);
+  font-size: 0.8125rem;
+}
+.sb-select-trigger:hover {
+  background: var(--sb-hover);
+}
+.sb-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.sb-preset {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.sb-preset-fields {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 0.375rem;
+}
+.sb-preset-preview {
+  display: inline-flex;
+  flex: none;
+  gap: 0.375rem;
+  min-width: 8rem;
+  font-size: 0.75rem;
+}
+.sb-preset-label {
+  color: var(--foreground);
+}
+.sb-preset-when {
+  color: var(--sb-muted);
+}
+.sb-preset-add {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+@media (forced-colors: active) {
+  .sb-row[aria-current="true"] {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+  }
+  .sb-row[aria-pressed="true"] {
+    outline: 1px dashed CanvasText;
+    outline-offset: -2px;
+  }
+}
+
+/* T3's search row and footer buttons round their corners by 8px. */
+.session-search .window-tool,
+.session-list > .sidebar-tools .window-tool {
+  border-radius: 0.5rem;
+}
+
+/* T3's Clear thread search: a 20 px ghost button with a 12 px cross after the query, in place of the field's own. */
+.session-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.sb-search-clear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 0.25rem;
+  color: var(--text-muted);
+}
+.sb-search-clear:hover {
+  background: var(--surface-muted);
+  color: var(--foreground);
+}

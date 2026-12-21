@@ -1,0 +1,559 @@
+// The sidebar's list: what `buildItems` or `buildProjectItems` lists, drawn by TanStack Virtual so a long inbox stays
+// cheap. The list owns no state of its own: the window passes what is open, picked, swept or dragged over, and the list
+// turns keys, drags and the settle sweep into calls (T3 Code 0.1.18, `Sidebar.tsx`, MIT).
+import { HoverCardContent, HoverCardRoot, HoverCardTrigger } from "@rokartur/ui/hover-card";
+import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import {
+  focusAfterChange,
+  isFocusable,
+  moveFocus,
+  parentKey,
+  settleRange,
+  type Item,
+  type ListSection,
+  type ResolvedSnoozePreset,
+  type ShelfKey,
+  type SidebarPrefs,
+  type ThreadGroup,
+  type ThreadRow,
+} from "./sidebar-model";
+import {
+  Boundary,
+  DraftRow,
+  FolderHeader,
+  GroupHeader,
+  MoreButton,
+  ShelfHeader,
+  ThreadCard,
+  type MenuAnchor,
+  type RowHandlers,
+  type SweepAction,
+} from "./sidebar-row";
+
+export const SESSION_MIME = "application/x-ade-session";
+const PADDING = 8;
+
+type GroupItem = Extract<Item, { kind: "group" }>;
+type MoreItem = Extract<Item, { kind: "more" }>;
+
+export type ListProps = {
+  items: Item[];
+  /** The T3 inbox, with the boring sidebar's folders, or ADE's Group by project. */
+  mode: "inbox" | "folders";
+  prefs: SidebarPrefs;
+  current: string | undefined;
+  picked: string[];
+  now: number;
+  presets: ResolvedSnoozePreset[];
+  renaming: string | null;
+  /** Threads whose snooze ended and that say Woke until opened. */
+  woke: Set<string>;
+  sweeping?: string[];
+  dropTarget?: string | null;
+  projectIcon: (project: string) => string | null;
+  /** This machine's name, for the bottom line of a local thread. */
+  machine?: string | null;
+  /** ADE's toggle under a parent: its crew or its folded children. */
+  childToggle: (row: ThreadRow) => string | null;
+  handlers: RowHandlers;
+  onToggleShelf: (shelf: ShelfKey) => void;
+  onToggleFolder: (project: string) => void;
+  onFolderMenu: (project: string, anchor: MenuAnchor) => void;
+  onNewThreadIn: (project: string) => void;
+  onToggleGroup: (group: ThreadGroup) => void;
+  onGroupMenu: (item: GroupItem, anchor: MenuAnchor) => void;
+  onMore: (item: MoreItem) => void;
+  /** A row's drag starts (its id) or ends (null). */
+  onDragRow: (id: string | null) => void;
+  /** Whether dropping row `dragged` on the item with key `target` changes something. */
+  canDrop: (dragged: string, target: string) => boolean;
+  onDropRow: (dragged: string, target: string) => void;
+  onDropTarget?: (key: string | null) => void;
+  hoverCard?: (row: ThreadRow) => ReactNode;
+  /** The size to lay out before the list is measured: tests and the first paint. */
+  initialRect?: { width: number; height: number };
+};
+
+const ESTIMATES: Record<Item["kind"], number> = {
+  // A card inside its 2 px padding, as T3 Code's `py-0.5` item.
+  row: 82,
+  divider: 9,
+  boundary: 24,
+  group: 30,
+  folder: 30,
+  more: 26,
+  spacer: 0,
+  shelf: 32,
+};
+
+function estimate(item: Item | undefined, prefs: SidebarPrefs) {
+  if (!item) return 30;
+  if (item.kind !== "row") return ESTIMATES[item.kind];
+  if (item.section === "drafts") return 54;
+  if (item.group) return 46;
+  if (item.folder) return prefs.multiline ? 46 : 30;
+  return ESTIMATES.row;
+}
+
+const readOnly = (section: ListSection, row: ThreadRow) => section === "archived" || row.archived;
+
+/** Who a sweep from `action`'s button can pick: Settle takes threads still in the inbox, the others their shelf. */
+export function sweepable(item: Item, action: SweepAction) {
+  if (item.kind !== "row" || item.row.archived) return false;
+  if (action === "settle") return item.section !== "settled" && item.section !== "snoozed" && item.section !== "drafts";
+  return item.section === (action === "unsettle" ? "settled" : "snoozed");
+}
+
+/**
+ * The settle sweep (BAR-32): a press on Settle, Un-settle or Wake that moves over more rows picks them all, in list
+ * order; releasing applies the action to them and Escape drops the sweep. A press that stays on its row is a click.
+ */
+export function useSweep(items: Item[], onSweep: (ids: string[], action: SweepAction) => void) {
+  const [sweep, setSweep] = useState<{ action: SweepAction; start: string; end: string; order: string[] } | null>(null);
+  const latest = useRef(sweep);
+  latest.current = sweep;
+  const swept = useRef(false);
+  const cleanup = useRef<(() => void) | null>(null);
+  useEffect(() => () => cleanup.current?.(), []);
+  const start = useCallback(
+    (id: string, action: SweepAction, event: { preventDefault: () => void }) => {
+      // No text selection and no drag of the row under the button while the pointer sweeps.
+      event.preventDefault();
+      cleanup.current?.();
+      const order = items.filter((item) => sweepable(item, action)).map((item) => (item as { row: ThreadRow }).row.id);
+      if (!order.includes(id)) return;
+      setSweep({ action, start: id, end: id, order });
+      const move = (moved: PointerEvent) => {
+        const over = document
+          .elementFromPoint(moved.clientX, moved.clientY)
+          ?.closest("[data-session]")
+          ?.getAttribute("data-session");
+        if (over && order.includes(over)) setSweep((now) => (now && now.end !== over ? { ...now, end: over } : now));
+      };
+      const finish = (apply: boolean) => {
+        const done = latest.current;
+        stop();
+        setSweep(null);
+        if (!apply || !done || done.end === done.start) return;
+        // The click that ends a sweep lands on another row, or on the start's button: it must not act again.
+        swept.current = true;
+        setTimeout(() => (swept.current = false), 0);
+        onSweep(settleRange(done.order, done.start, done.end), done.action);
+      };
+      const up = () => finish(true);
+      const key = (pressed: globalThis.KeyboardEvent) => {
+        if (pressed.key !== "Escape") return;
+        pressed.preventDefault();
+        pressed.stopPropagation();
+        finish(false);
+      };
+      const cancel = () => finish(false);
+      const stop = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", cancel);
+        window.removeEventListener("keydown", key, true);
+        cleanup.current = null;
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", cancel);
+      window.addEventListener("keydown", key, true);
+      cleanup.current = stop;
+    },
+    [items, onSweep],
+  );
+  const ids = sweep ? settleRange(sweep.order, sweep.start, sweep.end) : [];
+  return { sweeping: sweep && ids.length > 1 ? ids : [], start, active: () => latest.current !== null, swept };
+}
+
+/**
+ * The list's geometry for one render: the spacer's fill, the inner height, where a slot goes, which slots are measured.
+ * The spacer is never measured: its place in the virtualizer stays 0 px and what lies past it moves down by the fill,
+ * taken from the measured rest alone. Measured against a cache one frame old, it fed back into itself and the list
+ * grew by the fill every second frame (nav14).
+ */
+export function listLayout(
+  virtual: Pick<Virtualizer<HTMLDivElement, Element>, "getTotalSize">,
+  spacerIndex: number,
+  viewport: number,
+) {
+  const total = virtual.getTotalSize();
+  const fill = spacerIndex === -1 ? 0 : Math.max(0, Math.floor(viewport - total));
+  return {
+    fill,
+    height: total + fill,
+    offset: (index: number) => (spacerIndex !== -1 && index > spacerIndex ? fill : 0),
+    measures: (index: number) => index !== spacerIndex,
+  };
+}
+
+function focusTarget(wrapper: Element | null | undefined) {
+  return wrapper?.querySelector<HTMLElement>("[data-session], button") ?? null;
+}
+
+export function SidebarList(props: ListProps) {
+  const { items, prefs, handlers } = props;
+  const scroll = useRef<HTMLDivElement>(null);
+  const dragged = useRef<string | null>(null);
+  const [viewport, setViewport] = useState(props.initialRect?.height ?? 0);
+  const virtual = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => scroll.current,
+    getItemKey: (index) => items[index]?.key ?? index,
+    estimateSize: (index) => estimate(items[index], prefs),
+    overscan: 8,
+    // T3 Code's list puts 1 px between its items (`gap-px`).
+    gap: 1,
+    paddingStart: 0,
+    paddingEnd: PADDING,
+    initialRect: props.initialRect,
+  });
+
+  useLayoutEffect(() => {
+    const element = scroll.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    setViewport(element.clientHeight);
+    const observer = new ResizeObserver(() => setViewport(element.clientHeight));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  // The spacer takes what the list leaves of the viewport, so the shelves sit at its bottom as in T3.
+  const spacerIndex = items.findIndex((item) => item.kind === "spacer");
+  const layout = listLayout(virtual, spacerIndex, viewport);
+
+  const focusIndex = (index: number) => {
+    virtual.scrollToIndex(index, { align: "auto" });
+    let tries = 0;
+    const attempt = () => {
+      const target = focusTarget(scroll.current?.querySelector(`[data-index="${index}"]`));
+      if (target) target.focus();
+      else if (tries++ < 4) requestAnimationFrame(attempt);
+    };
+    attempt();
+  };
+
+  // T3's `restoreFocus` (`lib/sidebarTree.ts`): a row that moves to a folded shelf leaves the list, and focus drops to
+  // the page. The list keeps a claim on focus while it is in it, or in the menu it opened, and follows the row: to the
+  // same row where it still shows, else to the row now in its place (BAR-44). Focus taken elsewhere, or a press off a
+  // control, drops the claim.
+  const latest = useRef({ items, focusIndex });
+  latest.current = { items, focusIndex };
+  const claim = useRef<{ key: string; parent?: string; place: number } | null>(null);
+  useEffect(() => {
+    const root = scroll.current;
+    if (!root) return;
+    const focused = (event: FocusEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(".sb-menu")) return;
+      const key =
+        target && root.contains(target) ? target.closest("[data-item-key]")?.getAttribute("data-item-key") : null;
+      const listed = latest.current.items;
+      claim.current = key
+        ? {
+            key,
+            parent: parentKey(
+              listed,
+              listed.findIndex((item) => item.key === key),
+            ),
+            place: listed.filter(isFocusable).findIndex((item) => item.key === key),
+          }
+        : null;
+    };
+    const pressed = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(".sb-menu")) return;
+      const control = target?.closest("[data-session], button, a[href], input, [tabindex]");
+      if (!control || !root.contains(control)) claim.current = null;
+    };
+    document.addEventListener("focusin", focused);
+    document.addEventListener("pointerdown", pressed, true);
+    return () => {
+      document.removeEventListener("focusin", focused);
+      document.removeEventListener("pointerdown", pressed, true);
+    };
+  }, []);
+  useEffect(() => {
+    const held = claim.current;
+    const active = document.activeElement;
+    if (!held || (active && active !== document.body && active.isConnected)) return;
+    const next = focusAfterChange(items, held.key, held.place, held.parent);
+    if (next !== -1) latest.current.focusIndex(next);
+  }, [items]);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey) return;
+    const target = event.target as HTMLElement;
+    if (target.closest("input, textarea, select, [contenteditable]")) return;
+    const wrapper = target.closest<HTMLElement>("[data-index]");
+    if (!wrapper) return;
+    const index = Number(wrapper.dataset.index);
+    const item = items[index];
+    if (!item) return;
+    switch (event.key) {
+      case "ArrowDown":
+      case "ArrowUp": {
+        event.preventDefault();
+        const next = moveFocus(items, index, event.key === "ArrowDown" ? 1 : -1);
+        if (next !== index) focusIndex(next);
+        return;
+      }
+      case "Home":
+      case "End": {
+        event.preventDefault();
+        const order = items.map((each, at) => (isFocusable(each) ? at : -1)).filter((at) => at !== -1);
+        const next = event.key === "Home" ? order[0] : order.at(-1);
+        if (next !== undefined) focusIndex(next);
+        return;
+      }
+      case "ArrowLeft":
+      case "ArrowRight": {
+        const expand = event.key === "ArrowRight";
+        if (item.kind === "folder" && item.collapsed === expand) props.onToggleFolder(item.project);
+        else if (item.kind === "group" && item.collapsed === expand) props.onToggleGroup(item.group);
+        else if (
+          item.kind === "shelf" &&
+          item.expanded !== expand &&
+          item.shelf !== "archived" &&
+          item.shelf !== "hidden"
+        )
+          props.onToggleShelf(item.shelf);
+        else if (item.kind === "row" && item.row.childCount > 0) handlers.onToggleChildren(item.row.id);
+        else return;
+        event.preventDefault();
+      }
+    }
+  };
+
+  const keyOf = (event: DragEvent) =>
+    (event.target as HTMLElement | null)?.closest?.("[data-item-key]")?.getAttribute("data-item-key") ?? null;
+  const rowOf = (key: string | null) => {
+    const item = key ? items.find((each) => each.key === key) : undefined;
+    return item?.kind === "row" ? item : undefined;
+  };
+  const filesOver = (event: DragEvent, key: string | null) => {
+    const row = rowOf(key);
+    return event.dataTransfer.types.includes("Files") && !!row && !readOnly(row.section, row.row);
+  };
+  const setTarget = (key: string | null) => {
+    if (key !== (props.dropTarget ?? null)) props.onDropTarget?.(key);
+  };
+
+  const onDragStart = (event: DragEvent) => {
+    const from = event.target as HTMLElement | null;
+    const surface = from?.closest?.("[data-session]");
+    // A group's heading carries its members, as T3's sortable heading does (BAR-60).
+    const heading = surface ? null : from?.closest?.('[data-group][draggable="true"]');
+    const id =
+      surface?.getAttribute("data-session") ?? (heading ? `group:${heading.getAttribute("data-group")}` : null);
+    if (!id) return;
+    event.dataTransfer.setData(SESSION_MIME, id);
+    event.dataTransfer.effectAllowed = "move";
+    dragged.current = id;
+    props.onDragRow(id);
+  };
+  const onDragOver = (event: DragEvent) => {
+    const key = keyOf(event);
+    const scroller = scroll.current;
+    if (scroller) {
+      // Near an edge the list scrolls, so a drop can reach any row.
+      const box = scroller.getBoundingClientRect();
+      if (event.clientY < box.top + 28) scroller.scrollTop -= 12;
+      else if (event.clientY > box.bottom - 28) scroller.scrollTop += 12;
+    }
+    if (event.dataTransfer.types.includes(SESSION_MIME) && dragged.current) {
+      if (key && props.canDrop(dragged.current, key)) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        setTarget(key);
+      } else setTarget(null);
+      return;
+    }
+    if (filesOver(event, key)) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      setTarget(key);
+      return;
+    }
+    setTarget(null);
+  };
+  const onDrop = (event: DragEvent) => {
+    const key = keyOf(event);
+    setTarget(null);
+    if (dragged.current && event.dataTransfer.types.includes(SESSION_MIME)) {
+      const id = dragged.current;
+      if (!key || !props.canDrop(id, key)) return;
+      event.preventDefault();
+      props.onDropRow(id, key);
+      return;
+    }
+    if (filesOver(event, key)) {
+      event.preventDefault();
+      handlers.onDropFiles(rowOf(key)!.row.id, [...event.dataTransfer.files]);
+    }
+  };
+  const onDragEnd = () => {
+    dragged.current = null;
+    setTarget(null);
+    props.onDragRow(null);
+  };
+
+  const virtualItems = virtual.getVirtualItems();
+  return (
+    <div
+      ref={scroll}
+      role="group"
+      aria-label="Thread list"
+      className="sb-list"
+      onKeyDown={onKeyDown}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTarget(null);
+      }}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
+    >
+      <div className="sb-list-inner" style={{ height: layout.height }}>
+        {virtualItems.map((virtualItem) => {
+          const item = items[virtualItem.index]!;
+          const spacer = item.kind === "spacer";
+          const start = virtualItem.start + layout.offset(virtualItem.index);
+          return (
+            <div
+              key={virtualItem.key}
+              data-index={virtualItem.index}
+              data-item-key={item.key}
+              ref={layout.measures(virtualItem.index) ? virtual.measureElement : undefined}
+              className="sb-slot-item"
+              style={{ transform: `translateY(${start}px)`, ...(spacer ? { height: `${layout.fill}px` } : {}) }}
+            >
+              {spacer ? null : <ItemView item={item} index={virtualItem.index} props={props} />}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ItemView({ item, index, props }: { item: Item; index: number; props: ListProps }) {
+  const { prefs, handlers } = props;
+  const target = props.dropTarget === item.key;
+  switch (item.kind) {
+    case "divider":
+      return <div className="sb-divider" data-testid="sidebar-draft-divider" role="separator" />;
+    case "boundary":
+      return <Boundary label={item.label} target={target} />;
+    case "spacer":
+      return null;
+    case "shelf":
+      return (
+        <ShelfHeader
+          shelf={item.shelf}
+          label={item.label}
+          count={item.count}
+          expanded={item.expanded}
+          target={target}
+          onToggle={() => {
+            if (item.shelf !== "archived" && item.shelf !== "hidden") props.onToggleShelf(item.shelf);
+          }}
+        />
+      );
+    case "more":
+      return <MoreButton label={item.label} onClick={() => props.onMore(item)} />;
+    case "folder":
+      return (
+        <FolderHeader
+          project={item.project}
+          label={item.label}
+          icon={props.projectIcon(item.project)}
+          monogram={item.monogram}
+          pinned={item.pinned}
+          hidden={!!item.hidden}
+          collapsed={item.collapsed}
+          count={item.count}
+          urgency={item.urgency}
+          target={target}
+          onToggle={() => props.onToggleFolder(item.project)}
+          onMenu={(anchor) => props.onFolderMenu(item.project, anchor)}
+          onNewThread={() => props.onNewThreadIn(item.project)}
+        />
+      );
+    case "group":
+      return (
+        <GroupHeader
+          group={{ ...item.group, collapsed: item.collapsed }}
+          count={item.rows.length}
+          urgency={item.urgency}
+          tint={prefs.groupTint}
+          target={target}
+          draggable={item.section === "pinned" || item.section === "active"}
+          onToggle={() => props.onToggleGroup(item.group)}
+          onMenu={(anchor) => props.onGroupMenu(item, anchor)}
+        />
+      );
+    case "row": {
+      const row = item.row;
+      if (item.section === "drafts")
+        return (
+          <DraftRow
+            row={row}
+            current={row.id === props.current}
+            picked={props.picked.includes(row.id)}
+            projectIcon={props.projectIcon(row.project)}
+            handlers={handlers}
+          />
+        );
+      const next = props.items[index + 1];
+      const lastInGroup = !!item.group && !(next?.kind === "row" && next.group === item.group);
+      const group = item.group ? prefs.groups.find((each) => each.id === item.group) : undefined;
+      const card = (
+        <ThreadCard
+          row={row}
+          section={item.section}
+          variant={item.group ? "outline" : item.folder || props.mode === "folders" ? "folder" : "card"}
+          multiline={prefs.multiline}
+          depth={item.depth}
+          current={row.id === props.current}
+          picked={props.picked.includes(row.id)}
+          now={props.now}
+          presets={props.presets}
+          renaming={props.renaming === row.id}
+          woke={props.woke.has(row.id)}
+          projectIcon={props.projectIcon(row.project)}
+          machine={props.machine}
+          tint={prefs.groupTint ? (group?.color ?? null) : null}
+          lastInGroup={lastInGroup}
+          childToggle={props.childToggle(row)}
+          sweeping={props.sweeping?.includes(row.id)}
+          dropTarget={target}
+          readOnly={readOnly(item.section, row)}
+          handlers={handlers}
+        />
+      );
+      if (!props.hoverCard) return card;
+      return (
+        <HoverCardRoot openDelay={500}>
+          <HoverCardTrigger>
+            <div className="sb-hover">{card}</div>
+          </HoverCardTrigger>
+          <HoverCardContent side="right" align="start">
+            {props.hoverCard(row)}
+          </HoverCardContent>
+        </HoverCardRoot>
+      );
+    }
+  }
+}

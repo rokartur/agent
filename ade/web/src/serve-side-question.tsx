@@ -1,0 +1,143 @@
+import { Button } from "@rokartur/ui/button";
+import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { Input } from "@rokartur/ui/input";
+import { useLayoutEffect, useRef, useState } from "react";
+import { sessionAction, type SessionReply } from "./ipc";
+import { composing } from "./keys";
+
+type Question = { id: string; text: string; answer?: SessionReply; error?: string };
+
+/** /btw has its own request lifetime. It never submits a prompt to the main conversation. */
+export function useServeSideQuestion(id: string, insert: (draft: string) => void, report: (error: unknown) => void) {
+  const [shown, show] = useState<Question | null>(null);
+  const active = useRef<Question | null>(null);
+  const revision = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      revision.current++;
+      if (active.current?.id !== id) return;
+      active.current = null;
+      void sessionAction(id, "command", "/btw cancel").catch(() => {
+        // Leaving a disconnected session already drops its private conversation on the host.
+      });
+    },
+    [id],
+  );
+
+  const close = () => {
+    const current = ++revision.current;
+    active.current = null;
+    show(null);
+    void sessionAction(id, "command", "/btw cancel").catch((error: unknown) => {
+      if (revision.current === current) report(error);
+    });
+  };
+  const send = async (command: string) => {
+    const request: Question = { id, text: command.replace(/^\/btw(?:\s+follow)?\s*/u, "") };
+    revision.current++;
+    active.current = request;
+    show(request);
+    try {
+      const answer = await sessionAction(id, "command", command);
+      if (active.current !== request) return;
+      if (command === "/btw insert" && answer.draft !== null) {
+        insert(answer.draft);
+        close();
+        return;
+      }
+      show({ ...request, answer });
+    } catch (error) {
+      if (active.current === request) show({ ...request, error: String(error) });
+    }
+  };
+  return {
+    handle(text: string) {
+      const command = text.trim();
+      if (command !== "/btw" && !command.startsWith("/btw ")) return false;
+      if (command === "/btw cancel") close();
+      else void send(command);
+      return true;
+    },
+    dialog: shown?.id === id && <SideQuestion question={shown} send={send} close={close} />,
+  };
+}
+
+function SideQuestion({
+  question,
+  send,
+  close,
+}: {
+  question: Question;
+  send: (text: string) => Promise<void>;
+  close: () => void;
+}) {
+  const { answer, error } = question;
+  const [follow, edit] = useState("");
+  const waiting = !answer && !error;
+  const insert = answer?.choices.find((choice) => choice.command === "/btw insert");
+  const canFollow = answer?.choices.some((choice) => choice.command === "/btw cancel");
+  const ask = () => {
+    if (waiting || !follow.trim()) return;
+    void send(canFollow ? "/btw follow " + follow.trim() : "/btw " + follow.trim());
+    edit("");
+  };
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogPopup className="w-[42rem] max-w-[94vw]">
+        <DialogHeader title="/btw" description="This side question stays out of the main conversation." />
+        <DialogBody>
+          <div className="flex max-h-[72vh] flex-col gap-3 text-sm">
+            {(answer?.text || question.text) && (
+              <pre
+                tabIndex={0}
+                className="min-h-8 shrink overflow-auto font-mono text-xs leading-5 break-words whitespace-pre-wrap select-text"
+              >
+                {answer?.text ?? question.text}
+              </pre>
+            )}
+            {waiting && <p role="status">Waiting for Agent…</p>}
+            {error && (
+              <p role="alert" className="break-words text-danger">
+                {error}
+              </p>
+            )}
+            {!waiting && (
+              <div className="flex items-center gap-2">
+                <Input
+                  label={canFollow ? "Ask a follow-up" : "Ask a side question"}
+                  hideLabel
+                  placeholder={canFollow ? "Ask a follow-up" : "Ask a side question"}
+                  value={follow}
+                  onChange={(event) => edit(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" || event.repeat || composing(event.nativeEvent)) return;
+                    event.preventDefault();
+                    ask();
+                  }}
+                />
+                <Button size="sm" disabled={!follow.trim()} onClick={ask}>
+                  Ask
+                </Button>
+              </div>
+            )}
+            <div className="flex flex-wrap justify-end gap-2">
+              {insert && (
+                <Button size="sm" variant="secondary" onClick={() => void send(insert.command)}>
+                  {insert.label}
+                </Button>
+              )}
+              <Button size="sm" onClick={close}>
+                {waiting ? "Cancel" : "Done"}
+              </Button>
+            </div>
+          </div>
+        </DialogBody>
+      </DialogPopup>
+    </Dialog>
+  );
+}

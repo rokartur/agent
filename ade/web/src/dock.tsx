@@ -1,19 +1,44 @@
-import { ContextTarget } from "./context-target";
+import { useDevicePreferences } from "./settings-store";
+import { platformContext } from "./keys-context";
 // The window's panes: splits with handles to resize them, groups of tabs, docks on three sides. A tab's content lives in
 // one layer over the panes and is placed over its group, so a hidden or moved tab keeps its state.
 import { cn } from "cn";
+import { Button } from "@rokartur/ui/button";
+import { Input } from "@rokartur/ui/input";
+import {
+  closeTargets,
+  selectedRange,
+  tabRange,
+  type BrowserViews,
+  type TabRange,
+  type CloseAction,
+} from "./panel-tabs";
 import { ContextMenuPanel, ContextMenuRoot } from "@rokartur/ui/context-menu";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent } from "react";
+import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import {
+  createContext,
+  Fragment,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type PointerEvent,
+} from "react";
+import { ContextTarget } from "./context-target";
+import { useHotkey } from "@tanstack/react-hotkeys";
+import { commitPanelWidth, DEFAULT_PANEL_WIDTH, MIN_PANEL_WIDTH, panelLimit, type usePanelWidth } from "./panel-width";
+import { Icon } from "./icon";
 import type { SessionInfo, Tab } from "./ipc";
 import {
   activate,
   groupOf,
   groups,
   moveTab,
-  removeTab,
   resize,
   setDock,
   splitTab,
+  updateTab,
   tabKey,
   type Dock,
   type Group,
@@ -21,23 +46,85 @@ import {
   type Workspace,
   type Zone,
 } from "./layout";
-import { terminalRunning, useTerminalTitle } from "./terminal-view";
+import { useTerminalTitle } from "./terminal-view";
+
+type PanelCommands = {
+  selection: TabRange;
+  select: (range: TabRange) => void;
+  close: (tabs: Tab[]) => void;
+  openMain: (id: string) => void;
+  keepFile: () => void;
+  copyPath: (tab: Tab, path: string) => void;
+  browsers: BrowserViews;
+  duplicate: (key: string) => void;
+  mute: (key: string) => void;
+  visit: (key: string) => void;
+};
 
 type Props = {
+  threadNotice?: ReactNode;
+  maximized?: boolean;
+  panelMenu?: ReactNode;
+  panelControls?: ReactNode;
+  panelWidth?: ReturnType<typeof usePanelWidth>;
+  closeSheet?: () => void;
   workspace: Workspace;
   change: (workspace: Workspace) => void;
   /** The session a tab works in: the chat's for the chat and its panes, its own for a lane. */
   place: (tab: Tab) => SessionInfo | undefined;
   popOut: (tab: Tab) => void;
+  commands: PanelCommands;
+  onChatBounds?: (bounds: DOMRect | undefined) => void;
   content: (tab: Tab, visible: boolean) => ReactNode;
 };
 
 type Drop = { group: string; zone: Zone; index?: number; rect: DOMRect };
 
-export function DockView({ workspace, change, place, popOut, content }: Props) {
+export function DockView({
+  threadNotice,
+  maximized = false,
+  panelMenu,
+  panelControls,
+  panelWidth,
+  closeSheet,
+  onChatBounds,
+  workspace,
+  change,
+  place,
+  popOut,
+  commands,
+  content,
+}: Props) {
   const [drop, setDrop] = useState<Drop | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
-  const slots = useSlots(workspace);
+  const root = useRef<HTMLDivElement>(null);
+  const sheet = !!workspace.right?.open && !maximized && !!panelWidth?.sheet;
+  useHotkey(
+    "Escape",
+    ({ repeat, defaultPrevented }) => {
+      if (
+        !repeat &&
+        !defaultPrevented &&
+        !document.querySelector('[role="menu"],[role="listbox"],[role="dialog"]:not([data-panels])')
+      )
+        closeSheet?.();
+    },
+    { target: root, enabled: sheet, ignoreInputs: false, conflictBehavior: "allow", preventDefault: false },
+  );
+  useLayoutEffect(() => {
+    if (!sheet) return;
+    const target = root.current?.querySelector<HTMLElement>(
+      "[data-dock=right] [aria-selected=true], [data-dock=right] button",
+    );
+    target?.focus({ preventScroll: true });
+  }, [sheet]);
+  const slots = useSlots(workspace, maximized);
+  const tabs = everyTab(workspace, maximized);
+  const group = tabs.find((item) => item.shown && item.tab.kind === "chat")?.group;
+  const chatBounds = group ? slots[group] : undefined;
+  useLayoutEffect(() => {
+    onChatBounds?.(chatBounds);
+  }, [onChatBounds, chatBounds]);
 
   function startDrag(key: string, event: PointerEvent) {
     const start = { x: event.clientX, y: event.clientY };
@@ -62,26 +149,59 @@ export function DockView({ workspace, change, place, popOut, content }: Props) {
   }
 
   const region = (dock: Dock | null, side: "left" | "right" | "bottom") =>
-    dock?.open && (
-      <DockRegion side={side} dock={dock} resized={(size) => change(setDock(workspace, side, { size }))}>
-        <NodeView node={dock.node} {...{ workspace, change, place, popOut, startDrag }} />
+    dock?.open &&
+    (!maximized || side === "right") && (
+      <DockRegion
+        panelWidth={panelWidth}
+        maximized={maximized}
+        side={side}
+        dock={dock}
+        resized={(size) => change(setDock(workspace, side, { size }))}
+      >
+        <NodeView
+          panelControls={side === "right" ? panelControls : undefined}
+          panelMenu={side === "right" ? panelMenu : undefined}
+          node={dock.node}
+          {...{ workspace, change, place, popOut, commands, startDrag }}
+        />
       </DockRegion>
     );
 
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1">
+    // A backdrop filter on the whole dialog would offset its fixed-position
+    // tabs by the title bar's height. Only its foreground may be translucent.
+    <div
+      ref={root}
+      data-panels
+      data-sheet={sheet}
+      data-modal-backdrop={sheet || undefined}
+      className="relative flex min-h-0 min-w-0 flex-1"
+      role={sheet ? "dialog" : undefined}
+      aria-label={sheet ? "Workspace panel" : undefined}
+      aria-modal={sheet || undefined}
+    >
+      {sheet && <div className="panel-backdrop" aria-hidden onPointerDown={closeSheet} />}
       {region(workspace.left, "left")}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex min-h-0 flex-1">
-          <NodeView node={workspace.center} {...{ workspace, change, place, popOut, startDrag }} />
-        </div>
+      <div className="flex min-w-0 flex-1 flex-col" hidden={maximized} inert={sheet}>
+        {threadNotice && workspace.center.kind === "group" && !workspace.center.tabs.length ? (
+          <div className="flex min-h-0 flex-1 items-center justify-center">{threadNotice}</div>
+        ) : (
+          <>
+            {threadNotice}
+            <div className="flex min-h-0 flex-1">
+              <NodeView node={workspace.center} {...{ workspace, change, place, popOut, commands, startDrag }} />
+            </div>
+          </>
+        )}
         {region(workspace.bottom, "bottom")}
       </div>
       {region(workspace.right, "right")}
-      {everyTab(workspace).map(({ tab, group, shown }) => (
+      {tabs.map(({ tab, group, shown, right }) => (
         <div
           key={tabKey(tab)}
           data-tab-content={tabKey(tab)}
+          data-panel-content={right || undefined}
+          inert={sheet && !right}
           hidden={!shown || !slots[group]}
           className="fixed overflow-hidden"
           style={
@@ -143,78 +263,229 @@ function NodeView(props: NodeProps) {
   );
 }
 
-function GroupView({ group, workspace, change, place, popOut, startDrag }: NodeProps & { group: Group }) {
+// The tree in Files can display a different document over its lifetime.
+export const OpenFilePath = createContext<string | undefined>(undefined);
+
+const tabIcons = {
+  file: "file-text",
+  device: "cpu",
+  chat: "message-circle",
+  lane: "message-circle",
+  terminal: "square-terminal",
+  diff: "git-branch",
+  files: "folder",
+  overview: "file-text",
+  browser: "globe",
+} as const;
+
+function GroupView({
+  group,
+  workspace,
+  change,
+  place,
+  popOut,
+  commands,
+  startDrag,
+  panelMenu,
+  panelControls,
+}: NodeProps & { group: Group }) {
+  const threadWindows = useDevicePreferences().threadPopoutWindowsEnabled && platformContext().isDesktop;
   const shown = group.tabs[group.active];
-  const close = (tab: Tab) => {
-    if (confirmClose(tab)) change(removeTab(workspace, tabKey(tab)));
-  };
+  const strip = useRef<HTMLDivElement>(null);
+  const preview = useContext(OpenFilePath);
+  const [renaming, setRenaming] = useState(false);
+  const selected = new Set(selectedRange(group, commands.selection));
+  const activeKey = shown && tabKey(shown);
+  useLayoutEffect(() => {
+    const list = strip.current;
+    const active = list?.querySelector<HTMLElement>("[data-active-tab=true]");
+    if (!active || !list) return;
+    // A native browser reports its title after activation. Keep the whole tab in view as its label grows.
+    const reveal = () => {
+      if (list.querySelector('[aria-expanded="true"]')) return;
+      const item = active.getBoundingClientRect();
+      const viewport = list.getBoundingClientRect();
+      if (item.left < viewport.left) list.scrollLeft += item.left - viewport.left;
+      else if (item.right > viewport.right) list.scrollLeft += item.right - viewport.right;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(active);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [activeKey, group.tabs.length]);
+  const rightHeader = workspace.right && groups(workspace.right.node)[0] === group;
+  const inline =
+    group === workspace.center && group.tabs.length === 1 && shown?.kind === "chat" && !workspace.left?.open;
   const session = shown && place(shown);
   return (
     <section
       data-group={group.id}
-      aria-label={shown ? title(shown) : "Empty pane"}
+      aria-label={shown?.kind === "device" ? "Device tabs" : shown ? title(shown) : "Empty pane"}
       className="flex min-h-0 min-w-0 flex-1 flex-col border-border-subtle"
     >
-      <div data-strip={group.id} role="tablist" className="flex h-8 flex-none items-end gap-0.5 overflow-x-auto px-1.5">
-        {group.tabs.map((tab, index) => {
-          const key = tabKey(tab);
-          const items = [
-            {
-              id: "split-right",
-              label: "Split right",
-              disabled: group.tabs.length < 2,
-              onSelect: () => change(splitTab(workspace, key, "right")),
-            },
-            {
-              id: "split-down",
-              label: "Split down",
-              disabled: group.tabs.length < 2,
-              onSelect: () => change(splitTab(workspace, key, "bottom")),
-            },
-            { id: "pop-out", label: "Pop out", onSelect: () => popOut(tab) },
-          ];
-          if (closable(tab)) items.push({ id: "close", label: "Close", onSelect: () => close(tab) });
-          return (
-            <ContextMenuRoot key={key} label={`${title(tab)} tab`} items={items}>
-              <ContextTarget>
-                {(target) => (
-                  <div
-                    {...target}
-                    tabIndex={0}
-                    role="tab"
-                    data-tab={key}
-                    aria-selected={index === group.active}
-                    onPointerDown={(event) => {
-                      if (event.button !== 0) return;
-                      change(activate(workspace, group.id, index));
-                      startDrag(key, event);
+      <div className="flex items-center" data-panel-header={rightHeader || undefined}>
+        <div
+          ref={strip}
+          aria-multiselectable="true"
+          data-strip={group.id}
+          data-inline={inline}
+          role="tablist"
+          className="flex h-10 min-w-0 flex-1 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-surface-raised px-2"
+        >
+          {!inline &&
+            group.tabs.map((tab, index) => {
+              const key = tabKey(tab);
+              const path = tab.kind === "file" ? tab.path : tab.kind === "files" ? preview : undefined;
+              const browser = tab.kind === "browser" ? commands.browsers[key] : undefined;
+              const items: { id: string; label: string; disabled?: boolean; onSelect: () => void }[] = [];
+              if (tab.kind === "lane" && place(tab))
+                items.push({
+                  id: "open-in-main-view",
+                  label: "Open in main view",
+                  onSelect: () => commands.openMain(tab.session),
+                });
+              if (tab.kind === "files" && preview)
+                items.push({ id: "keep-open", label: "Keep open", onSelect: commands.keepFile });
+              if (tab.kind === "device")
+                items.push({ id: "rename", label: "Rename", onSelect: () => setRenaming(true) });
+              if (path)
+                items.push({ id: "copy-path", label: "Copy path", onSelect: () => commands.copyPath(tab, path) });
+              if (tab.kind === "browser")
+                items.push(
+                  { id: "duplicate", label: "Duplicate", onSelect: () => commands.duplicate(key) },
+                  {
+                    id: "toggle-mute",
+                    label: browser?.muted ? "Unmute tab" : "Mute tab",
+                    onSelect: () => commands.mute(key),
+                  },
+                );
+              for (const [side, label] of [
+                ["right", "Split right"],
+                ["bottom", "Split down"],
+              ] as const) {
+                items.push({
+                  id: "split-" + side,
+                  label,
+                  disabled: group.tabs.length < 2,
+                  onSelect: () => change(splitTab(workspace, key, side)),
+                });
+              }
+              if ((tab.kind !== "chat" && tab.kind !== "lane") || (threadWindows && place(tab))) {
+                items.push({ id: "pop-out", label: "Pop out", onSelect: () => popOut(tab) });
+              }
+              const addClose = (action: CloseAction, label: string) => {
+                const targets = closeTargets(group, tab, commands.selection, action);
+                if (action === "close" && !targets.length) return;
+                items.push({
+                  id: "close-" + action,
+                  label,
+                  disabled: !targets.length,
+                  onSelect: () => commands.close(targets),
+                });
+              };
+              addClose("close", selected.has(tab) ? "Close selected tabs" : "Close");
+              addClose("others", "Close others");
+              addClose("right", "Close to the right");
+              addClose("all", "Close all");
+              const activateTab = (shift: boolean) => {
+                commands.select(shift ? tabRange(group, index) : undefined);
+                if (shift) return;
+                commands.visit(key);
+                change(activate(workspace, group.id, index));
+              };
+              const chosen = group.active === index || selected.has(tab);
+              if (tab.kind === "device" && renaming)
+                return (
+                  <RenameDevice
+                    key={key}
+                    name={title(tab)}
+                    finish={(name) => {
+                      setRenaming(false);
+                      if (name) change(updateTab(workspace, key, () => ({ ...tab, name })));
+                      requestAnimationFrame(() =>
+                        strip.current?.querySelector<HTMLElement>('[data-tab="device"]')?.focus(),
+                      );
                     }}
-                    onKeyDown={(event) => {
-                      if (event.key !== "Enter" && event.key !== " ") return;
-                      event.preventDefault();
-                      change(activate(workspace, group.id, index));
-                    }}
-                    className={cn(
-                      "h-7 max-w-48 truncate rounded-t-md px-2.5 text-sm select-none",
-                      index === group.active
-                        ? "bg-surface-raised text-foreground"
-                        : "text-secondary hover:text-foreground",
+                  />
+                );
+              return (
+                <ContextMenuRoot key={key} label={`${title(tab)} tab`} items={items}>
+                  <ContextTarget>
+                    {(target) => (
+                      <div
+                        {...target}
+                        tabIndex={0}
+                        role="tab"
+                        data-tab={key}
+                        aria-selected={chosen}
+                        data-active-tab={index === group.active}
+                        onPointerDown={(event) => {
+                          // Focusing a partially visible tab scrolls the strip and dismisses its context menu.
+                          if (event.button !== 0) {
+                            event.preventDefault();
+                            return;
+                          }
+                          activateTab(event.shiftKey);
+                          if (!event.shiftKey) startDrag(key, event);
+                        }}
+                        onDoubleClick={() => {
+                          if (tab.kind === "device") setRenaming(true);
+                          if (tab.kind === "files" && preview) commands.keepFile();
+                        }}
+                        onAuxClick={(event) => {
+                          if (event.button !== 1) return;
+                          event.preventDefault();
+                          commands.close(closeTargets(group, tab, commands.selection, "close"));
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key !== "Enter" && event.key !== " ") return;
+                          event.preventDefault();
+                          activateTab(event.shiftKey);
+                        }}
+                        className={cn(
+                          "flex h-7 max-w-48 items-center gap-1.5 rounded-md px-2.5 text-[13px] select-none",
+                          chosen
+                            ? "bg-foreground/7 font-medium text-foreground"
+                            : "text-secondary hover:text-foreground",
+                        )}
+                      >
+                        <Icon className="size-3.5" name={tabIcons[tab.kind]} />
+                        <span className="truncate">{browser?.title || <TabLabel tab={tab} place={place} />}</span>
+                        {browser?.audible && (
+                          <button
+                            type="button"
+                            className="relative shrink-0 rounded-sm hover:bg-foreground/10"
+                            aria-label={(browser.muted ? "Unmute " : "Mute ") + (browser.title || "Browser")}
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onKeyDown={(event) => event.stopPropagation()}
+                            onClick={() => commands.mute(key)}
+                          >
+                            <Icon name="volume-2" className="size-3.5" />
+                            {browser.muted && (
+                              <span
+                                aria-hidden
+                                className="absolute inset-x-0 top-1/2 -rotate-45 border-t border-current"
+                              />
+                            )}
+                          </button>
+                        )}
+                      </div>
                     )}
-                  >
-                    <TabLabel tab={tab} place={place} />
-                  </div>
-                )}
-              </ContextTarget>
-              <ContextMenuPanel />
-            </ContextMenuRoot>
-          );
-        })}
+                  </ContextTarget>
+                  <ContextMenuPanel />
+                </ContextMenuRoot>
+              );
+            })}
+          {session && (shown?.kind === "lane" || shown?.kind === "terminal") && (
+            <span data-subtitle={group.id} title={session.cwd} className="ml-auto truncate px-2 text-xs text-muted">
+              {session.branch ?? session.folder}
+            </span>
+          )}
+        </div>
+        {rightHeader && panelMenu}
+        {rightHeader && panelControls}
       </div>
-      {session && (
-        <p data-subtitle={group.id} title={session.cwd} className="flex-none truncate px-3 pb-1 text-xs text-secondary">
-          {session.branch ? `${session.folder} · ${session.branch}` : session.folder}
-        </p>
-      )}
       <div data-slot={group.id} className="min-h-0 flex-1 bg-surface-raised">
         {!shown && <p className="p-4 text-sm text-secondary">Drop a tab here.</p>}
       </div>
@@ -222,18 +493,65 @@ function GroupView({ group, workspace, change, place, popOut, startDrag }: NodeP
   );
 }
 
-/** Terminals and lanes close; the chat, diff, files and overview tabs only move. */
-export function closable(tab: Tab) {
-  return tab.kind === "terminal" || tab.kind === "lane" || tab.kind === "browser";
+/** Inline device titles commit on blur or Enter. Escape leaves the previous name intact. */
+function RenameDevice({ name, finish }: { name: string; finish: (name?: string) => void }) {
+  const done = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.select();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  const commit = (value?: string) => {
+    if (done.current) return;
+    done.current = true;
+    finish(value?.trim() || undefined);
+  };
+  return (
+    <Input
+      ref={input}
+      label="Device tab name"
+      hideLabel
+      className="h-7 w-40 text-[13px]"
+      defaultValue={name}
+      maxLength={120}
+      onBlur={(event) => commit(event.currentTarget.value)}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
+        event.stopPropagation();
+        event.preventDefault();
+        commit(event.key === "Enter" ? event.currentTarget.value : undefined);
+      }}
+    />
+  );
 }
 
-/** Whether `tab` may close: a terminal whose program runs asks first. */
-export function confirmClose(tab: Tab) {
-  // shortcut: browser confirm until the dialog of #510.
-  return !(
-    tab.kind === "terminal" &&
-    terminalRunning(tab.terminal) &&
-    !confirm("Close this terminal? Its program ends.")
+/** Keep the shell alive until confirmation. Native dialogs retained memory in repeated macOS CEF runs. */
+export function CloseTerminalDialog({ finish, count = 1 }: { finish: (confirmed: boolean) => void; count?: number }) {
+  const keep = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog open onOpenChange={(visible) => !visible && finish(false)}>
+      <DialogPopup className="w-96 max-w-[94vw]" initialFocus={() => keep.current}>
+        <DialogHeader
+          title={count > 1 ? "Close " + count + " tabs?" : "Close this terminal?"}
+          description={
+            count > 1
+              ? "Closing these tabs stops their running terminal programs."
+              : "Closing the terminal stops its running program."
+          }
+        />
+        <DialogBody className="flex justify-end gap-2">
+          <Button ref={keep} variant="secondary" onClick={() => finish(false)}>
+            Keep open
+          </Button>
+          <Button variant="danger" onClick={() => finish(true)}>
+            {count > 1 ? "Close tabs" : "Close terminal"}
+          </Button>
+        </DialogBody>
+      </DialogPopup>
+    </Dialog>
   );
 }
 
@@ -251,7 +569,9 @@ export function focusTab(key: string) {
   // A text field first (the composer, the shell, the editor), then a button; a hidden file input refuses focus.
   for (const selector of ["textarea, [contenteditable=true], input", "button"]) {
     for (const inner of content?.querySelectorAll<HTMLElement>(selector) ?? []) {
-      inner.focus();
+      // A long editor can extend far beyond the viewport. Restoring keyboard
+      // focus must not scroll its outer pane to the browser's preferred offset.
+      inner.focus({ preventScroll: inner.matches(".cm-content") });
       if (document.activeElement === inner) return;
     }
   }
@@ -260,11 +580,15 @@ export function focusTab(key: string) {
 
 /** A side or bottom dock, sized in pixels by the handle on its inner edge. */
 function DockRegion({
+  panelWidth,
+  maximized,
   side,
   dock,
   resized,
   children,
 }: {
+  panelWidth?: ReturnType<typeof usePanelWidth>;
+  maximized: boolean;
   side: "left" | "right" | "bottom";
   dock: Dock;
   resized: (size: number) => void;
@@ -273,19 +597,126 @@ function DockRegion({
   const axis = side === "bottom" ? "column" : "row";
   // The handle sits on the inner edge, so a drag toward the center grows the dock.
   const sign = side === "left" ? 1 : -1;
-  const handle = (
-    <Handle axis={axis} resized={(delta) => resized(Math.max(160, Math.round(dock.size + sign * delta)))} />
-  );
+  const right = side === "right";
+  const handle =
+    !maximized &&
+    (right && panelWidth ? (
+      !panelWidth.sheet && <PanelDivider key={panelWidth.key} storageKey={panelWidth.key} commit={resized} />
+    ) : (
+      <Handle axis={axis} resized={(delta) => resized(Math.max(160, Math.round(dock.size + sign * delta)))} />
+    ));
+
   return (
     <div
       data-dock={side}
+      role={right && !panelWidth?.sheet ? "region" : undefined}
+      aria-label={right && !panelWidth?.sheet ? "Workspace panel" : undefined}
       className={cn("flex min-h-0 min-w-0 flex-none", axis === "row" ? "flex-row" : "flex-col")}
-      style={axis === "row" ? { width: dock.size } : { height: dock.size }}
+      style={
+        maximized
+          ? { width: "100%" }
+          : right && panelWidth
+            ? undefined
+            : axis === "row"
+              ? { width: dock.size, maxWidth: "48%" }
+              : { height: dock.size, maxHeight: "65%" }
+      }
     >
       {side !== "left" && handle}
       <div className="flex min-h-0 min-w-0 flex-1">{children}</div>
       {side === "left" && handle}
     </div>
+  );
+}
+
+/** Drag from the displayed width, even if a narrow row is currently clamping
+ * the saved size. Update only the layout variable until the gesture commits. */
+function PanelDivider({ storageKey, commit }: { storageKey: string; commit: (px: number) => void }) {
+  type Drag = { x: number; width: number; element: HTMLElement; pointer: number };
+  const drag = useRef<Drag | null>(null);
+  const divider = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const handle = divider.current!;
+    const panel = handle.parentElement!;
+    const row = handle.closest<HTMLElement>("[data-panels]")!;
+    const measure = () => {
+      const width = Math.round(panel.getBoundingClientRect().width);
+      handle.setAttribute("aria-valuemax", String(Math.max(width, panelLimit(innerWidth, row.clientWidth))));
+      handle.setAttribute("aria-valuenow", String(width));
+      handle.setAttribute("aria-valuetext", String(width) + " px");
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(panel);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, []);
+  const cancel = () => {
+    drag.current?.element.style.removeProperty("--drag-panel-width");
+    drag.current = null;
+  };
+  useLayoutEffect(() => cancel, []);
+  const resize = (width: number) => {
+    commitPanelWidth(storageKey, width);
+    commit(width);
+  };
+  const clamp = (target: HTMLElement, width: number) => {
+    const row = target.closest<HTMLElement>("[data-panels]")!;
+    return Math.max(MIN_PANEL_WIDTH, Math.min(panelLimit(innerWidth, row.clientWidth), Math.round(width)));
+  };
+  return (
+    <div
+      role="separator"
+      ref={divider}
+      aria-label="Resize workspace panel"
+      aria-valuemin={MIN_PANEL_WIDTH}
+      aria-valuenow={DEFAULT_PANEL_WIDTH}
+      aria-orientation="vertical"
+      tabIndex={0}
+      className="workspace-divider"
+      onDoubleClick={() => resize(DEFAULT_PANEL_WIDTH)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && drag.current) {
+          event.stopPropagation();
+          cancel();
+          return;
+        }
+        if (!["ArrowLeft", "ArrowRight", "Enter", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        const width = event.currentTarget.parentElement!.getBoundingClientRect().width;
+        const delta = (event.key === "ArrowLeft" ? 1 : -1) * (event.shiftKey ? 1 : 16);
+        if (event.key === "Enter") resize(DEFAULT_PANEL_WIDTH);
+        else
+          resize(
+            clamp(
+              event.currentTarget,
+              event.key === "Home" ? MIN_PANEL_WIDTH : event.key === "End" ? innerWidth : width + delta,
+            ),
+          );
+      }}
+      onPointerDown={(event) => {
+        if (event.button !== 0 || drag.current) return;
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        const element = event.currentTarget.closest<HTMLElement>(".window-content")!;
+        const width = event.currentTarget.parentElement!.getBoundingClientRect().width;
+        drag.current = { x: event.clientX, width, element, pointer: event.pointerId };
+      }}
+      onPointerMove={(event) => {
+        const start = drag.current;
+        if (!start || start.pointer !== event.pointerId) return;
+        const next = clamp(event.currentTarget, start.width + start.x - event.clientX);
+        start.element.style.setProperty("--drag-panel-width", next + "px");
+      }}
+      onPointerUp={(event) => {
+        const start = drag.current;
+        if (!start || start.pointer !== event.pointerId) return;
+        if (event.clientX !== start.x) resize(clamp(event.currentTarget, start.width + start.x - event.clientX));
+        cancel();
+      }}
+      onPointerCancel={cancel}
+      onLostPointerCapture={cancel}
+    />
   );
 }
 
@@ -306,26 +737,26 @@ function Handle({ axis, resized }: { axis: "row" | "column"; resized: (delta: nu
         event.preventDefault();
         const parent = ref.current!.parentElement!.getBoundingClientRect();
         const extent = row ? parent.width : parent.height;
-        const start = row ? event.clientX : event.clientY;
-        event.currentTarget.setPointerCapture(event.pointerId);
+        let last = row ? event.clientX : event.clientY;
         const move = (move: globalThis.PointerEvent) => {
           const at = row ? move.clientX : move.clientY;
-          resized(at - start, extent);
+          resized(at - last, extent);
+          last = at;
         };
         const up = () => {
           removeEventListener("pointermove", move);
           removeEventListener("pointerup", up);
-          removeEventListener("pointercancel", up);
         };
         addEventListener("pointermove", move);
         addEventListener("pointerup", up);
-        addEventListener("pointercancel", up);
       }}
     />
   );
 }
 
 function TabLabel({ tab, place }: { tab: Tab; place: (tab: Tab) => SessionInfo | undefined }) {
+  const file = useContext(OpenFilePath);
+  if (tab.kind === "files" && file) return <span title={file}>{file.split("/").at(-1)}</span>;
   if (tab.kind === "lane") return place(tab)?.title ?? "Session";
   if (tab.kind === "terminal") return <TerminalTitle terminal={tab.terminal} />;
   return title(tab);
@@ -336,12 +767,14 @@ function TerminalTitle({ terminal }: { terminal: string }) {
 }
 
 export function title(tab: Tab) {
+  if (tab.kind === "device" && tab.name) return tab.name;
+  if (tab.kind === "file") return tab.path.split("/").at(-1) || tab.path;
   if (tab.kind === "terminal") return "Terminal";
   if (tab.kind === "lane") return "Lane";
   return tab.kind[0]!.toUpperCase() + tab.kind.slice(1);
 }
 
-function everyTab(workspace: Workspace) {
+function everyTab(workspace: Workspace, maximized = false) {
   const nodes = [workspace.center, workspace.left?.node, workspace.right?.node, workspace.bottom?.node];
   const shownDocks = new Set([
     workspace.center,
@@ -355,7 +788,8 @@ function everyTab(workspace: Workspace) {
           group.tabs.map((tab, index) => ({
             tab,
             group: group.id,
-            shown: shownDocks.has(node) && index === group.active,
+            right: node === workspace.right?.node,
+            shown: (!maximized || node === workspace.right?.node) && shownDocks.has(node) && index === group.active,
           })),
         )
       : [],
@@ -397,25 +831,25 @@ function previewRect({ zone, rect }: Drop) {
 }
 
 /** Each group's content box on screen, measured after each layout and on each resize. */
-function useSlots(workspace: Workspace) {
+function useSlots(workspace: Workspace, maximized: boolean) {
   const [slots, setSlots] = useState<Record<string, DOMRect>>({});
-  const measure = useRef(() => {});
-  measure.current = () => {
-    const next: Record<string, DOMRect> = {};
-    for (const slot of document.querySelectorAll<HTMLElement>("[data-slot]"))
-      next[slot.dataset.slot!] = slot.getBoundingClientRect();
-    setSlots((old) => (same(old, next) ? old : next));
-  };
-  useLayoutEffect(() => measure.current(), [workspace]);
-  useEffect(() => {
-    const observer = new ResizeObserver(() => measure.current());
-    for (const slot of document.querySelectorAll("[data-slot]")) observer.observe(slot);
-    addEventListener("resize", measure.current);
+  useLayoutEffect(() => {
+    // Measure only the pane placeholders. UI controls elsewhere also have data-slot attributes.
+    const panes = document.querySelectorAll<HTMLElement>("[data-group] > [data-slot]");
+    const measure = () => {
+      const next: Record<string, DOMRect> = {};
+      for (const pane of panes) next[pane.dataset.slot!] = pane.getBoundingClientRect();
+      setSlots((old) => (same(old, next) ? old : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    for (const pane of panes) observer.observe(pane);
+    addEventListener("resize", measure);
     return () => {
       observer.disconnect();
-      removeEventListener("resize", measure.current);
+      removeEventListener("resize", measure);
     };
-  }, [workspace]);
+  }, [workspace, maximized]);
   return slots;
 }
 

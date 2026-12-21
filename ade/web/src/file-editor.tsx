@@ -1,46 +1,102 @@
 import { Button } from "@rokartur/ui/button";
 import { languages } from "@codemirror/language-data";
 import { LanguageDescription } from "@codemirror/language";
-import { Compartment, EditorState } from "@codemirror/state";
+import { Compartment, EditorState, findClusterBreak, type Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 import { useEffect, useRef, useState } from "react";
-import { fileBlame, readTextFile, writeTextFile } from "./ipc";
+import { editorAppearance } from "./editor-appearance";
+import { recoveryWriter } from "./editor-drafts";
+import { openRemoteDraft } from "./file-remote-drafts";
+import { sourceReview } from "./file-comments";
+import { FileReview } from "./file-review";
+import { fileBlame, readEditorDraft, readTextFile, writeTextFile } from "./ipc";
 
 import type { OpenFile } from "./files-tab";
 
+export { flushEditorDrafts, recoveryWriter } from "./editor-drafts";
+
 const AUTOSAVE_MS = 1_000;
+
+/** A source link counts lines and UTF-16 columns from one. Land on the start of the addressed grapheme. */
+export function sourcePosition(doc: Text, row: number, column = 1) {
+  const line = doc.line(Math.max(1, Math.min(doc.lines, Math.trunc(row) || 1)));
+  const offset = Math.max(0, (Math.trunc(column) || 1) - 1);
+  if (!offset) return line.from;
+  if (offset >= line.length) return line.to;
+  return line.from + findClusterBreak(line.text, offset + 1, false);
+}
 
 /** Where the open file stands against the disk. */
 type Status = "saved" | "unsaved" | "conflict";
+
+type HostFile = { text: string; revision: string };
+export type RemoteSource = HostFile & {
+  scope: string;
+  resumeId?: number;
+  read: () => Promise<HostFile>;
+  write: (revision: string, text: string) => Promise<string>;
+};
+
+type OpenEditor = {
+  view: EditorView;
+  saved: string | null;
+  crlf: boolean;
+  dirty: boolean;
+  saving: Promise<void> | null;
+  blocked: boolean;
+  loading: boolean;
+  copy: ReturnType<typeof recoveryWriter> | ReturnType<typeof openRemoteDraft>["copy"];
+  hostRevision?: string;
+};
+
+function contents(open: OpenEditor) {
+  const text = open.view.state.doc.toString();
+  return open.crlf ? text.replaceAll("\n", "\r\n") : text;
+}
 
 /** Session `session`'s file `path` in CodeMirror. Edits save a second after the last key and when the editor loses
  * focus; a save that finds other text on disk stops, and so does a reload over unsaved text: both show the conflict. */
 export function FileEditor({
   session,
   file,
+  uncommitted = false,
+  wrap = true,
   revision,
+  remote,
   onClose,
 }: {
   session: string;
   file: OpenFile;
+  uncommitted?: boolean;
+  wrap?: boolean;
   revision: number;
+  remote?: RemoteSource;
   onClose: () => void;
 }) {
   const { path } = file;
   const [ready, setReady] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<Status>("saved");
   const [deleted, setDeleted] = useState(false);
+  const [recovered, setRecovered] = useState(false);
   const [line, setLine] = useState(1);
   const [attribution, setAttribution] = useState("");
   useEffect(() => {
     let active = true;
     setAttribution("");
-    if (!ready || status !== "saved") return;
+    if (remote || !ready || status !== "saved") return;
+    // Git cannot attribute a line before its first commit. A project outside
+    // Git has no status letters and continues to show just the save state.
+    if (uncommitted) {
+      setAttribution("not committed yet");
+      return;
+    }
     const timer = setTimeout(() => {
       void fileBlame(session, path, line)
         .then((blame) => {
-          if (active && blame) setAttribution(blame.uncommitted ? "Uncommitted" : `${blame.author} · ${blame.summary}`);
+          if (active && blame)
+            setAttribution(blame.uncommitted ? "not committed yet" : `${blame.author} · ${blame.summary}`);
         })
         .catch(() => {});
     }, 200);
@@ -48,21 +104,56 @@ export function FileEditor({
       active = false;
       clearTimeout(timer);
     };
-  }, [line, path, ready, revision, session, status]);
+  }, [line, path, ready, revision, session, status, uncommitted, remote]);
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
-  const editor = useRef<{ view: EditorView; saved: string | null; dirty: boolean } | null>(null);
+  const editor = useRef<OpenEditor | null>(null);
+  const [wrapping] = useState(() => new Compartment());
+  useEffect(() => {
+    if (ready) editor.current?.view.dispatch({ effects: wrapping.reconfigure(wrap ? EditorView.lineWrapping : []) });
+  }, [ready, wrapping, wrap]);
 
-  const save = async () => {
+  const read = async (): Promise<{ text: string | null; revision?: string }> =>
+    remote ? remote.read() : { text: await readTextFile(session, path) };
+
+  const save = (): Promise<void> => {
     const open = editor.current;
-    if (!open?.dirty) return;
-    const text = open.view.state.doc.toString();
+    if (open?.saving) return open.saving;
+    if (!open?.dirty || open.blocked) return Promise.resolve();
+    open.saving = commit(open).finally(() => {
+      open.saving = null;
+    });
+    return open.saving;
+  };
+
+  const commit = async (open: OpenEditor) => {
     try {
-      await writeTextFile(session, path, open.saved, text);
-      open.saved = text;
-      open.dirty = open.view.state.doc.toString() !== text;
-      setStatus(open.dirty ? "unsaved" : "saved");
+      while (open.dirty && !open.blocked) {
+        const text = contents(open);
+        await open.copy(text);
+        if (contents(open) !== text || open.blocked) continue;
+        const committed = await open.copy.commit(text, async (current?: string) => {
+          if (remote) {
+            if (!open.hostRevision) throw new Error("Reload the file from its host before saving.");
+            open.hostRevision = await remote.write(open.hostRevision, text);
+          } else {
+            if (!current) throw new Error("The recovery draft changed. Reopen this file before saving.");
+            await writeTextFile(session, path, open.saved, text, current);
+          }
+        });
+        if (!committed) continue;
+        open.saved = text;
+        open.dirty = contents(open) !== text;
+        if (!open.dirty) await open.copy(null);
+      }
+      if (editor.current === open && !open.blocked) {
+        setError(null);
+        setRecovered(false);
+        setStatus(open.dirty ? "unsaved" : "saved");
+      }
     } catch (failed) {
+      if (editor.current !== open) return;
+      open.blocked = true;
       setStatus("conflict");
       setError(String(failed));
     }
@@ -72,32 +163,49 @@ export function FileEditor({
   const reading = useRef(0);
   const reread = async () => {
     const open = editor.current;
-    if (!open) return;
+    if (!open || open.saving) return;
     const request = ++reading.current;
-    let disk: string | null;
+    let source: Awaited<ReturnType<typeof read>>;
     try {
-      disk = await readTextFile(session, path);
+      source = await read();
     } catch (failure) {
       if (request === reading.current) setError(String(failure));
       return;
     }
-    if (request !== reading.current || open !== editor.current) return;
+    if (request !== reading.current || open !== editor.current || open.saving) return;
+    const disk = source.text;
     setDeleted(disk === null);
-    if (disk === null) {
-      setError(null);
+    if (disk === null || (disk !== open.saved && open.dirty)) {
+      open.blocked = true;
+      if (open.dirty) {
+        try {
+          await open.copy(contents(open));
+          if (open === editor.current) setError(null);
+        } catch (failure) {
+          if (open === editor.current) setError(String(failure));
+        }
+      }
+      if (request !== reading.current || open !== editor.current || !open.blocked) return;
       setStatus("conflict");
       return;
     }
+    if (open.blocked) return;
+    open.hostRevision = source.revision;
     if (disk === open.saved) return;
-    if (open.dirty) setStatus("conflict");
-    else showDisk(disk);
+    showDisk(disk);
   };
 
   const showDisk = (disk: string) => {
     const open = editor.current!;
     open.saved = disk;
+    open.crlf = disk.includes("\r\n");
+    open.loading = true;
     open.view.dispatch({ changes: { from: 0, to: open.view.state.doc.length, insert: disk } });
+    open.loading = false;
     open.dirty = false;
+    open.blocked = false;
+    setDeleted(false);
+    setRecovered(false);
     setError(null);
     setStatus("saved");
   };
@@ -105,42 +213,82 @@ export function FileEditor({
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let view: EditorView | undefined;
+    let stopAppearance: (() => void) | undefined;
+    let volatile: ReturnType<typeof openRemoteDraft> | undefined;
     let gone = false;
     const language = new Compartment();
-    void readTextFile(session, path).then(
-      (text) => {
+    setReady(false);
+    setError(null);
+    setStatus("saved");
+    setRecovered(false);
+    const initial = remote
+      ? Promise.resolve([remote.text, null] as const)
+      : Promise.all([readTextFile(session, path), readEditorDraft(session, path)]);
+    void initial.then(
+      ([text, draft]) => {
         if (gone) return;
-        if (text === null) {
+        if (text === null && !draft) {
           setError("This file was deleted.");
           return;
         }
+        volatile = remote ? openRemoteDraft(remote.scope, save, remote.resumeId) : undefined;
+        const copy = volatile?.copy ?? recoveryWriter(session, path, draft);
+        const previous = volatile?.text ?? draft?.text ?? null;
+        const restore = previous !== null && previous !== text;
+        setDeleted(text === null);
+        setRecovered(restore);
+        if (restore) setStatus("conflict");
+        else if (previous !== null) void copy(null).catch((failure: unknown) => !gone && setError(String(failure)));
+        const appearance = editorAppearance();
         view = new EditorView({
           parent: host.current!,
           state: EditorState.create({
-            doc: text,
+            doc: previous ?? text ?? "",
             extensions: [
               basicSetup,
+              appearance.extension,
+              wrapping.of(wrap ? EditorView.lineWrapping : []),
               language.of([]),
               EditorView.updateListener.of((update) => {
                 if (update.selectionSet || update.docChanged)
                   setLine(update.state.doc.lineAt(update.state.selection.main.head).number);
-                if (!update.docChanged || !editor.current) return;
-                editor.current.dirty = update.state.doc.toString() !== editor.current.saved;
-                setStatus((status) => (status === "conflict" ? status : editor.current!.dirty ? "unsaved" : "saved"));
+                const open = editor.current;
+                if (!update.docChanged || !open || open.loading || gone) return;
+                const next = contents(open);
+                open.dirty = next !== open.saved;
+                if (!open.blocked) setStatus(open.dirty ? "unsaved" : "saved");
+                void open.copy(open.dirty ? next : null).catch((failure: unknown) => {
+                  if (!gone) setError(String(failure));
+                });
                 clearTimeout(timer);
-                timer = setTimeout(() => void save(), AUTOSAVE_MS);
+                if (!open.blocked) timer = setTimeout(() => void save(), AUTOSAVE_MS);
               }),
               EditorView.domEventHandlers({ blur: () => void save() }),
             ],
           }),
         });
-        editor.current = { view, saved: text, dirty: false };
+        stopAppearance = appearance.watch(view);
+        editor.current = {
+          view,
+          saved: text,
+          crlf: (previous ?? text ?? "").includes("\r\n"),
+          dirty: restore,
+          saving: null,
+          blocked: restore,
+          loading: false,
+          copy,
+          hostRevision: remote?.revision,
+        };
         setReady(true);
         void LanguageDescription.matchFilename(languages, path)
           ?.load()
-          .then((support) => view?.dispatch({ effects: language.reconfigure(support) }));
+          .then((support) => {
+            if (!gone) view?.dispatch({ effects: language.reconfigure(support) });
+          });
       },
-      (failed: unknown) => setError(String(failed)),
+      (failed: unknown) => {
+        if (!gone) setError(String(failed));
+      },
     );
     // An agent's write shows when the window comes back to the front.
     const focused = () => void reread();
@@ -149,12 +297,17 @@ export function FileEditor({
       gone = true;
       reading.current++;
       clearTimeout(timer);
+      stopAppearance?.();
       window.removeEventListener("focus", focused);
-      void save().finally(() => view?.destroy());
+      void save().finally(() => {
+        volatile?.detach();
+        view?.destroy();
+      });
+      editor.current = null;
     };
     // The editor is made once per file; FilesTab keys it by path.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [session, path, attempt]);
 
   useEffect(() => {
     if (revision) void reread();
@@ -165,68 +318,140 @@ export function FileEditor({
   useEffect(() => {
     const view = editor.current?.view;
     if (!ready || !view || file.line === undefined) return;
-    const pos = view.state.doc.line(Math.min(file.line, view.state.doc.lines)).from;
+    const pos = sourcePosition(view.state.doc, file.line, file.column);
     view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
+    // The dock can focus an empty file search while the editor module loads.
+    // Complete a line-link navigation in the editor unless the user has since
+    // moved to another tab or started typing a search.
+    const frame = requestAnimationFrame(() => {
+      const tab = view.dom.closest<HTMLElement>("[data-tab-content]");
+      if (!tab || tab.hidden || tab.inert) return;
+      const active = document.activeElement;
+      const fallback =
+        active instanceof HTMLInputElement &&
+        !active.value &&
+        tab.contains(active) &&
+        active.matches("[data-file-explorer] [role=searchbox]");
+      if (active === document.body || active?.getAttribute("data-tab") === tab.dataset.tabContent || fallback)
+        view.focus();
+    });
+    return () => cancelAnimationFrame(frame);
   }, [ready, file]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {status === "conflict" && (
-        <div role="alert" className="flex flex-none items-center gap-2 bg-surface-raised px-3 py-1 text-xs">
+        <div role="alert" className="flex flex-none flex-wrap items-center gap-2 bg-surface-raised px-3 py-1 text-xs">
           <span className="flex-1">
-            {deleted
-              ? "This file was deleted on disk."
-              : (error ?? "The file changed on disk while it had unsaved edits.")}
+            {recovered && "Recovered an unsaved edit. "}
+            {deleted && "This file was deleted on disk. "}
+            {error ??
+              (!deleted &&
+                (recovered
+                  ? "Choose which version to keep."
+                  : remote
+                    ? "The file changed on the host."
+                    : "The file changed on disk while it had unsaved edits."))}
           </span>
           <Button size="sm" variant="secondary" onClick={() => void takeDisk()}>
-            {deleted ? "Discard and close" : "Use the disk's version"}
+            {deleted ? "Discard and close" : remote ? "Use the host's version" : "Use the disk's version"}
           </Button>
           <Button size="sm" variant="secondary" onClick={() => void keepMine()}>
             {deleted ? "Restore my version" : "Keep mine"}
           </Button>
+          {remote && (
+            <Button size="sm" variant="ghost" onClick={() => void discardRemote()}>
+              Discard and close
+            </Button>
+          )}
         </div>
       )}
-      {error && status !== "conflict" && <p className="p-3 text-sm text-danger">{error}</p>}
-      <div ref={host} data-editor={path} className="min-h-0 flex-1 overflow-auto text-[13px]" />
+      {error && status !== "conflict" && (
+        <div role="alert" className="flex items-center gap-2 p-3 text-sm text-danger">
+          <span className="flex-1">{error}</span>
+          {!ready && (
+            <Button size="sm" variant="secondary" onClick={() => setAttempt((n) => n + 1)}>
+              Retry
+            </Button>
+          )}
+        </div>
+      )}
+      <div ref={host} data-editor={path} className="min-h-0 flex-1 overflow-auto" />
       {attribution && (
         <p className="flex-none truncate px-3 text-xs text-secondary">
           Line {line}: {attribution}
         </p>
       )}
-      <p aria-live="polite" className="flex-none px-3 py-0.5 text-xs text-secondary">
-        {status === "saved" ? "Saved" : status === "unsaved" ? "Unsaved" : "Not saved: changed on disk"}
-      </p>
+      {ready && (
+        <FileReview
+          session={session}
+          path={path}
+          label="Comment on selected lines"
+          selection={() => {
+            const state = editor.current?.view.state;
+            if (!state) return;
+            const { anchor, head } = state.selection.main;
+            return sourceReview(path, state.doc, anchor, head);
+          }}
+        >
+          <p aria-live="polite" className="flex-none px-1 text-xs text-secondary">
+            {status === "saved" ? "Saved" : status === "unsaved" ? "Unsaved" : "Not saved"}
+          </p>
+        </FileReview>
+      )}
     </div>
   );
 
   async function takeDisk() {
+    const open = editor.current;
+    if (!open) return;
+    const editing = open.view.state.doc;
     try {
-      const disk = await readTextFile(session, path);
+      const { text: disk, revision: current } = await read();
+      if (editor.current !== open || editing !== open.view.state.doc) return;
+      if (disk === null && !deleted) {
+        setDeleted(true);
+        return;
+      }
+      await open.copy(null);
+      if (editor.current !== open || editing !== open.view.state.doc) return;
+      open.hostRevision = current;
       if (disk !== null) showDisk(disk);
-      else if (deleted) {
-        editor.current!.dirty = false;
+      else {
+        open.dirty = false;
         onClose();
-      } else setDeleted(true);
+      }
     } catch (failure) {
       setError(String(failure));
     }
   }
 
+  async function discardRemote() {
+    const open = editor.current;
+    if (!remote || !open || open.saving) return;
+    open.dirty = false;
+    await open.copy(null);
+    if (editor.current === open && !open.dirty) onClose();
+  }
+
   async function keepMine() {
     const open = editor.current!;
     try {
-      const disk = await readTextFile(session, path);
+      const { text: disk, revision: current } = await read();
+      if (editor.current !== open) return;
       if ((disk === null) !== deleted) {
         setDeleted(disk === null);
         setError("The file changed on disk again.");
         return;
       }
       open.saved = disk;
+      open.hostRevision = current;
     } catch (failure) {
       setError(String(failure));
       return;
     }
-    editor.current!.dirty = true;
+    open.dirty = true;
+    open.blocked = false;
     setError(null);
     setStatus("unsaved");
     await save();

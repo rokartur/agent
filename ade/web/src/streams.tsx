@@ -49,7 +49,7 @@ export function Streams() {
               session {n}: {session.chunks} chunks
             </h2>
             <div className="min-h-0 flex-1">
-              <ThreadView rows={session.thread.rows} live={session.live} onLink={() => {}} />
+              <ThreadView session={id} rows={session.thread.rows} live={session.live} onLink={() => {}} />
             </div>
           </section>
         ))}
@@ -120,7 +120,7 @@ async function streamSessions(
     await sleep(10_000);
     await mark("idle_end");
   }
-  await Promise.all(sessions.map(closeSession));
+  await Promise.all(sessions.map((id) => closeSession(id)));
   return {
     stopReasons,
     messages,

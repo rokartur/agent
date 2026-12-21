@@ -10,6 +10,7 @@ import {
   findMatches,
   foldLive,
   mentions,
+  openRequest,
   promptComments,
   singleChoice,
   storedThread,
@@ -35,6 +36,7 @@ const shown = (rows: Row[]) =>
     switch (row.kind) {
       case "user":
       case "text":
+      case "sent":
       case "note":
       case "divider":
         return `${row.kind}: ${row.text}`;
@@ -57,6 +59,21 @@ const call = (id: string, more: Partial<Extract<Event, { type: "tool_call" }>> =
   content: [],
   locations: [],
   ...more,
+});
+
+test("a full server replay clears stale status and configuration as well as messages", () => {
+  const live = foldLive({ thread: emptyThread, seq: -1, working: false }, [
+    { seq: 0, at: 1, event: { type: "turn_start" } },
+    { seq: 1, at: 2, event: { type: "usage", cost: 9, used: 23, size: 50 } },
+    {
+      seq: 2,
+      at: 3,
+      event: { type: "commands", commands: [{ name: "test", description: "", hint: "", wait_for_turn: null }] },
+    },
+    { seq: 3, at: 4, event: { type: "replay" } },
+  ]);
+  expect(live.working).toBe(false);
+  expect(live.thread).toMatchObject({ rows: [], cost: null, usage: null, commands: [], failed: false });
 });
 
 describe("the recorded agents' events", () => {
@@ -130,6 +147,17 @@ test("rows a record leaves alone stay the same objects, so their view skips the 
   expect(first.rows[1].kind === "text" && first.rows[1].text).toBe("a");
 });
 
+const update = (id: string, more: Partial<Extract<Event, { type: "tool_update" }>>): Event => ({
+  type: "tool_update",
+  id,
+  status: null,
+  title: null,
+  content: null,
+  output: null,
+  input: null,
+  ...more,
+});
+
 test("the turn row sits under the reply while it runs and heads the turn once it ends", () => {
   const events: Event[] = [
     { type: "user", text: "go", attachments: [] },
@@ -141,6 +169,66 @@ test("the turn row sits under the reply while it runs and heads the turn once it
   expect(shown(ended)).toEqual(["user: go", "footer: end_turn", "text: working on it"]);
   const footer = ended[1];
   expect(footer.kind === "footer" && footer.ended!.at - footer.started).toBe(2000);
+});
+
+test("a send_to_user call shows its message as the agent's words, and keeps it after the turn and on a rejoin", () => {
+  const events: Event[] = [
+    { type: "user", text: "go", attachments: [] },
+    { type: "turn_start" },
+    call("ls"),
+    call("s1", { title: "mcp__ade__send_to_user", input: { message: "**Halfway** there" } }),
+    update("s1", { status: "completed" }),
+    { type: "agent_text", text: "done" },
+  ];
+  expect(shown(fold(events))).toEqual([
+    "user: go",
+    "tools: ls (pending)",
+    "sent: **Halfway** there",
+    "text: done",
+    "footer: running",
+  ]);
+  const ended: Event[] = [...events, { type: "turn_end", stop_reason: "end_turn", tokens: null }];
+  const records = ended.map((event, seq) => ({ seq, at: seq, event }));
+  expect(shown(storedThread(records, null).rows)).toEqual([
+    "user: go",
+    "footer: end_turn",
+    "tools: ls (pending)",
+    "sent: **Halfway** there",
+    "text: done",
+  ]);
+  expect(findMatches(fold(ended), "halfway")).toEqual([{ row: 3, nth: 0 }]);
+});
+
+test("a send_to_user message that comes late fills its row; a failed send is a failed call", () => {
+  const late = fold([
+    call("s1", { title: "send_to_user", input: null }),
+    update("s1", { input: { message: "late" } }),
+    call("s2", { title: "t3-code.send_to_user", input: { message: "lost" } }),
+    update("s2", { status: "failed" }),
+    call("s3", { title: "send_to_user_draft", input: { message: "not a send" } }),
+  ]);
+  expect(shown(late)).toEqual(["sent: late", "tools: t3-code.send_to_user (failed), send_to_user_draft (pending)"]);
+});
+
+test("the transient compaction status ends with success, failure, or cancellation and keeps unrelated rows", () => {
+  const start: Event[] = [
+    { type: "user", text: "Compacting context...", attachments: [] },
+    { type: "turn_start" },
+    { type: "notice", text: "Compacting context..." },
+    { type: "notice", text: "Another notice." },
+  ];
+  expect(shown(fold(start))).toContain("note: Compacting context...");
+  const done = shown(fold([...start, { type: "compacted" }]));
+  expect(done).toEqual([
+    "user: Compacting context...",
+    "note: Another notice.",
+    "divider: Compacted the conversation",
+    "footer: running",
+  ]);
+  for (const reason of ["error", "cancelled", "end_turn"]) {
+    const ended = shown(fold([...start, { type: "turn_end", stop_reason: reason, tokens: null }]));
+    expect(ended).toEqual(["user: Compacting context...", `footer: ${reason}`, "note: Another notice."]);
+  }
 });
 
 test("the worktree steps share one line until the first prompt", () => {
@@ -197,6 +285,26 @@ test("the agent's replay replaces the prompts ADE typed into a TUI", () => {
     { type: "started", agent_session: "s", resumed: true, version: "" },
   ]);
   expect(shown(rows)).toEqual(["user: replayed", "divider: Resumed the agent's session"]);
+});
+
+test("interactive resources keep the result of their own call, even when two tools return the same document", () => {
+  const resource = { uri: "ui://server/chart", mimeType: "text/html;profile=mcp-app", text: "<p>Chart</p>" };
+  const content = [{ type: "content", content: { type: "resource", resource } }];
+  const rows = fold([
+    call("one", { input: { filter: 1 }, content }),
+    { type: "tool_update", id: "one", status: "completed", title: null, content: null, output: "42", input: null },
+    call("two", { input: { filter: 2 }, content }),
+    { type: "tool_update", id: "two", status: "failed", title: null, content, output: "offline", input: null },
+  ]);
+  const apps = rows.flatMap((row) => (row.kind === "html" && row.app ? [row.app] : []));
+  expect(apps).toMatchObject([
+    { key: "one:ui://server/chart", input: { filter: 1 }, result: { content: [{ type: "text", text: "42" }] } },
+    {
+      key: "two:ui://server/chart",
+      input: { filter: 2 },
+      result: { content: [{ type: "text", text: "offline" }], isError: true },
+    },
+  ]);
 });
 
 test("an HTML render shows as one frame row, though the call's update repeats it", () => {
@@ -315,6 +423,15 @@ describe("markdown blocks", () => {
     expect(splitBlocks(text)).toEqual(["One", "```\na\n\nb\n```", "- x\n\n- y\n\n  more", "Two"]);
   });
 
+  test("a <details> section is one block, its blank lines and all", () => {
+    const text = "Intro\n\n<details>\n<summary>Log</summary>\n\nline 1\n\nline 2\n\n</details>\n\nAfter";
+    expect(splitBlocks(text)).toEqual([
+      "Intro",
+      "<details>\n<summary>Log</summary>\n\nline 1\n\nline 2\n\n</details>",
+      "After",
+    ]);
+  });
+
   test("the last block is the one still streaming", () => {
     expect(splitBlocks("Done\n\nStill wri")).toEqual(["Done", "Still wri"]);
   });
@@ -325,5 +442,45 @@ describe("markdown blocks", () => {
     expect(finished.map(([key]) => key)).toEqual(["group 0", "block 8", "block 9"]);
     expect(tail).toBe("block 10");
     expect([...finished.map(([, block]) => block), tail].join("\n\n")).toBe(text);
+  });
+});
+
+test("cancelled questions stay closed when a new terminal turn arrives", () => {
+  const request = {
+    type: "question",
+    request: "q1",
+    message: "Ready?",
+    schema: { properties: { ready: { type: "boolean" } } },
+  } as const;
+  const rows = fold([
+    { type: "turn_start" },
+    request,
+    { type: "turn_end", stop_reason: "cancelled", tokens: null },
+    { type: "turn_start" },
+  ]);
+  expect(openRequest(rows)).toBeUndefined();
+  const next = openRequest(fold([{ type: "turn_start" }, request]));
+  expect(next?.kind === "question" && next.schema).toEqual(request.schema);
+});
+
+test("link loss is visible until the server confirms the reconnection", () => {
+  const lost = applyRecords(emptyThread, [{ at: 1, event: { type: "link", up: false } }]);
+  expect(lost.offline).toBe(true);
+  expect(applyRecords(lost, [{ at: 2, event: { type: "link", up: true } }]).offline).toBe(false);
+});
+
+describe("the turn each row is in (feedback cards, T3 Code's FeedbackRequestCard)", () => {
+  test("a prompt's seq names its turn; a turn_start names only a turn no prompt began", () => {
+    const records: { at: number; seq: number; event: Event }[] = [
+      { at: 100, seq: 1, event: { type: "user", text: "Build", attachments: [] } as Event },
+      { at: 101, seq: 2, event: { type: "turn_start" } as Event },
+      { at: 102, seq: 3, event: { type: "turn_end", stop_reason: "end_turn", tokens: null } as Event },
+      { at: 103, seq: 4, event: { type: "turn_start" } as Event },
+    ];
+    const rows = applyRecords(emptyThread, records).rows;
+    const prompt = rows.find((row) => row.kind === "user");
+    expect(prompt).toMatchObject({ seq: 1, at: 100 });
+    const footers = rows.filter((row) => row.kind === "footer");
+    expect(footers.map((row) => row.kind === "footer" && row.turn)).toEqual([undefined, 4]);
   });
 });

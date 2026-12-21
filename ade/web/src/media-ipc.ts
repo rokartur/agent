@@ -1,0 +1,140 @@
+// The commands of ade/tauri/src/{speech,media}.rs. They live here rather than in ipc.ts, which the integrator owns; the
+// types are written by hand in the shape of the Rust ones, so the generated bindings can replace them unchanged
+// (plans/ade-t3-evidence/media.md, "Kontrakt integracji").
+import { Channel, invoke } from "@tauri-apps/api/core";
+
+export type DictationMode = "transcribe" | "audio";
+
+export type DictationOptions = {
+  mode: DictationMode;
+  /** An engine of `voiceStatus`; null lets the app choose. */
+  engine: string | null;
+  /** A language code for the whisper engine; null uses `voice_language`. */
+  language: string | null;
+};
+
+export type DictationEvent =
+  | { kind: "started"; engine: string }
+  | { kind: "level"; level: number }
+  | { kind: "partial"; text: string }
+  | { kind: "transcribing" }
+  | { kind: "final"; text: string }
+  | { kind: "audio"; name: string; seconds: number }
+  | { kind: "error"; code: string; message: string }
+  | { kind: "stopped" };
+
+export type VoiceEngine = {
+  id: string;
+  label: string;
+  available: boolean;
+  /** It reports words while the user still speaks. */
+  live: boolean;
+  /** Why it cannot run, with what to do about it. */
+  reason: string | null;
+};
+
+export type VoiceModelState = "installed" | "downloading" | "partial" | "missing";
+
+/** A whisper model of the CLI's `/voice settings`, or one the user put into `~/.agents/models`. */
+export type VoiceModel = {
+  name: string;
+  /** Its size when complete; of a model the list does not know, the size of its file. */
+  bytes: number;
+  /** The CLI's marks, 1 to 5; 0 for a model the list does not know. */
+  speed: number;
+  accuracy: number;
+  /** Whether the list knows it, and so can fetch it. */
+  known: boolean;
+  state: VoiceModelState;
+  /** The bytes on disk of a download that runs or was cut. */
+  received: number;
+  /** Why its last download ended without the model, until the next try. */
+  problem: string | null;
+};
+
+export type VoiceStatus = {
+  engines: VoiceEngine[];
+  /** The engine a start without a choice uses; null when none can run. */
+  engine: string | null;
+  /** Why raw audio cannot be recorded; null when it can. */
+  recorder: string | null;
+  /** The CLI's `voice_model` and `voice_language`. */
+  model: string;
+  language: string;
+  models: VoiceModel[];
+};
+
+export type CaptureSource =
+  | { kind: "window"; id: number }
+  | { kind: "simulator"; id: string }
+  | { kind: "android"; id: string };
+
+export type WindowSource = { id: number; app: string; title: string; label: string };
+export type DeviceKind = "simulator" | "android";
+export type DeviceSource = { id: string; kind: DeviceKind; name: string; detail: string };
+export type MediaSources = { windows: WindowSource[]; devices: DeviceSource[]; notes: string[] };
+export type MediaFile = { name: string; mime: string; data: string };
+export type RecordingInfo = { id: string; name: string; limit_seconds: number };
+export type MediaClip = { id: string; name: string; mime: string; bytes: number; seconds: number };
+export type Permission = "granted" | "denied" | "unknown";
+export type MediaPermissions = { screen_recording: Permission; accessibility: Permission };
+export type PrivacyPane = "screen_recording" | "accessibility" | "microphone" | "speech_recognition";
+
+/** Whether any dictation engine can run now. Asking never opens a system prompt. */
+export const dictationAvailable = () => invoke<boolean>("dictation_available");
+
+export const voiceStatus = () => invoke<VoiceStatus>("voice_status");
+
+/** Writes the CLI's `voice_language` and `voice_model`; what is left out stays. A model must be on this device. */
+export const voiceSettingsSet = (change: { language?: string; model?: string }) =>
+  invoke<VoiceStatus>("voice_settings_set", { language: change.language ?? null, model: change.model ?? null });
+
+/** Starts fetching a model; `voiceStatus` then tells how far it is. Once here it is the model in use. */
+export const voiceModelDownload = (name: string) => invoke<VoiceStatus>("voice_model_download", { name });
+
+export const voiceModelCancel = (name: string) => invoke<VoiceStatus>("voice_model_cancel", { name });
+
+/** Removes a model or what a cut download left of it; the model in use stays. */
+export const voiceModelDelete = (name: string) => invoke<VoiceStatus>("voice_model_delete", { name });
+
+/** Starts a recording; its events arrive in order and end with `stopped`. */
+export function dictationStart(options: DictationOptions, onEvent: (event: DictationEvent) => void) {
+  const channel = new Channel<DictationEvent>();
+  channel.onmessage = onEvent;
+  return invoke<void>("dictation_start", { channel, options });
+}
+
+/** Ends the recording and asks for its text or audio. */
+export const dictationStop = () => invoke<void>("dictation_stop");
+
+/** Drops the recording: no text, no audio. */
+export const dictationCancel = () => invoke<void>("dictation_cancel");
+
+/** The WAV of the recording an `audio` event announced, once. */
+export const dictationAudio = () => invoke<ArrayBuffer>("dictation_audio");
+
+export const mediaSources = () => invoke<MediaSources>("media_sources");
+
+/** A picture of a window or device screen; a window also gives a note with its accessible text. */
+export const mediaCapture = (source: CaptureSource) => invoke<MediaFile[]>("media_capture", { source });
+
+export const mediaRecordStart = (source: CaptureSource) => invoke<RecordingInfo>("media_record_start", { source });
+
+export const mediaRecordStop = (id: string) => invoke<MediaClip>("media_record_stop", { id });
+
+export const mediaRecordCancel = (id: string) => invoke<void>("media_record_cancel", { id });
+
+/** The bytes of a finished recording, once. */
+export const mediaClip = (id: string) => invoke<ArrayBuffer>("media_clip", { id });
+
+/** The bytes of an attachment kept in the app's store, for its player. */
+export const mediaAttachment = (path: string) => invoke<ArrayBuffer>("media_attachment", { path });
+
+export const mediaOpen = (path: string) => invoke<void>("media_open", { path });
+
+/** Copies an attachment to the Downloads folder and resolves with the copy's path. */
+export const mediaSave = (path: string) => invoke<string>("media_save", { path });
+
+export const mediaPermissions = () => invoke<MediaPermissions>("media_permissions");
+
+export const mediaOpenPrivacy = (pane: PrivacyPane) => invoke<void>("media_open_privacy", { pane });

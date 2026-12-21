@@ -1,0 +1,433 @@
+// The paired device's IPC (MOB-01, MOB-02, MOB-04) and its privacy rules: a session whose server runs with
+// `--no-session` leaves nothing on the device, not in IndexedDB, the queue, a draft or a kept file. Fake data only.
+import { describe, expect, it } from "vitest";
+import { createMobileIpc, privateCommand, routeOf } from "./mobile-ipc";
+import { createOffline, isOfflinePath } from "./mobile-offline";
+import { memoryStore } from "./mobile-store";
+import {
+  DIAGNOSTICS,
+  OPERATE,
+  READ,
+  TransportError,
+  type Connection,
+  type Me,
+  type StreamEvents,
+  type Transport,
+} from "./mobile-transport";
+
+const HOST = "host-test";
+const me = (features: string[] = [], scopes = [READ, OPERATE]): Me => ({
+  client: { id: "client-test", label: "Test phone · Test browser", scopes, created: 1, last_seen: 1, expires: 0 },
+  host: { id: HOST, name: "Test computer", version: "0.0.0-test", features },
+});
+
+type Answers = Record<string, (args: Record<string, unknown>) => unknown>;
+
+function fakeTransport(answers: Answers, known: Me = me()) {
+  let connection: Connection = { state: "online", me: known, epoch: "epoch-1", since: 0 };
+  const watchers = new Set<() => void>();
+  const listeners = new Map<string, Set<(data: unknown) => void>>();
+  const calls: { method: string; args: Record<string, unknown> }[] = [];
+  const uploads: { name: string; session: string | undefined; size: number }[] = [];
+  /** Files sent in pieces, by upload id, and where each try started. */
+  const pieced = new Map<string, { offset: number; size: number }>();
+  const tries: { id: string; from: number }[] = [];
+  let breakAt = -1;
+  const transport = {
+    get connection() {
+      return connection;
+    },
+    get known() {
+      return known;
+    },
+    watch(watcher: () => void) {
+      watchers.add(watcher);
+      return () => void watchers.delete(watcher);
+    },
+    on(type: string, listener: (data: unknown) => void) {
+      const group = listeners.get(type) ?? new Set();
+      listeners.set(type, group);
+      group.add(listener);
+      return () => void group.delete(listener);
+    },
+    async call(method: string, args: Record<string, unknown>) {
+      calls.push({ method, args });
+      if (connection.state !== "online") throw new TransportError("network", "No connection.");
+      const answer = answers[method];
+      return answer ? answer(args) : null;
+    },
+    async upload(blob: Blob, name: string, session?: string) {
+      if (connection.state !== "online") throw new TransportError("network", "No connection.");
+      uploads.push({ name, session, size: blob.size });
+      return `/attachments/${name}`;
+    },
+    async uploadInPieces(
+      blob: Blob,
+      name: string,
+      session: string,
+      options: { resume?: string; started?: (id: string) => Promise<void> | void } = {},
+    ) {
+      if (connection.state !== "online") throw new TransportError("network", "No connection.");
+      let id = options.resume && pieced.has(options.resume) ? options.resume : "";
+      if (!id) {
+        id = `upload-${pieced.size + 1}`;
+        pieced.set(id, { offset: 0, size: blob.size });
+        await options.started?.(id);
+      }
+      const upload = pieced.get(id)!;
+      tries.push({ id, from: upload.offset });
+      while (upload.offset < upload.size) {
+        if (upload.offset >= breakAt && breakAt >= 0) {
+          breakAt = -1;
+          throw new TransportError("network", "The connection dropped.");
+        }
+        upload.offset = Math.min(upload.size, upload.offset + 4);
+      }
+      uploads.push({ name, session, size: blob.size });
+      return `/attachments/${name}`;
+    },
+  };
+  return {
+    transport: transport as unknown as Transport,
+    calls,
+    uploads,
+    tries,
+    /** The connection drops once a file in pieces reaches `bytes`. */
+    breakAt(bytes: number) {
+      breakAt = bytes;
+    },
+    disconnect() {
+      connection = { state: "offline", me: known, since: 0, problem: "Test" };
+      for (const watcher of watchers) watcher();
+    },
+    reconnect() {
+      connection = { state: "online", me: known, epoch: "epoch-2", since: 0 };
+      for (const watcher of watchers) watcher();
+    },
+    emit<K extends keyof StreamEvents>(type: K, data: StreamEvents[K]) {
+      for (const listener of listeners.get(type) ?? []) listener(data);
+    },
+  };
+}
+
+function setup(answers: Answers = {}, known?: Me) {
+  const fake = fakeTransport(answers, known);
+  const store = memoryStore();
+  const offline = createOffline(store);
+  const ipc = createMobileIpc({ transport: fake.transport, offline, openUrl: () => {} });
+  return { ...fake, store, offline, ipc };
+}
+
+/** Lets the device's background writes, which nothing awaits, finish. */
+const settle = async () => {
+  for (let round = 0; round < 20; round++) await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+/** Everything the device keeps, as text, to look for a word in it. */
+async function kept(store: ReturnType<typeof memoryStore>) {
+  const parts: string[] = [];
+  for (const key of await store.keys("")) parts.push(key, JSON.stringify((await store.get(key))?.value));
+  return parts.join("\n");
+}
+
+const PRIVATE = "session-private";
+const PUBLIC = "session-public";
+const transcript = (id: string, privateServer: boolean, text: string) => ({
+  records: [
+    { seq: 1, event: { type: "started", agent_session: `agent-${id}`, private: privateServer } },
+    { seq: 2, event: { type: "user", text } },
+  ],
+  seen: 2,
+  draft: "",
+  draft_attachments: [],
+  working: false,
+  enter_sends: true,
+});
+const answers: Answers = {
+  session_records: (args) =>
+    args.id === PRIVATE
+      ? transcript(PRIVATE, true, "private plan words")
+      : transcript(String(args.id), false, "public words"),
+  sessions: () => [
+    {
+      id: PUBLIC,
+      title: "Public",
+      project: "/fake/project",
+      cwd: "/fake/project",
+      folder: "~/project",
+      branch: null,
+      pristine: false,
+      command: ["agent", "serve"],
+    },
+    {
+      id: PRIVATE,
+      title: "Private session",
+      project: "/fake/project",
+      cwd: "/fake/project",
+      folder: "~/project",
+      branch: null,
+      pristine: false,
+      command: ["agent", "serve", "--no-session"],
+    },
+  ],
+  sidebar: () => ({
+    groups: [
+      {
+        title: "project",
+        kind: "project",
+        rows: [
+          { id: PUBLIC, title: "Public" },
+          { id: PRIVATE, title: "Private session" },
+        ],
+      },
+    ],
+    notices: [],
+  }),
+};
+const nameHeader = (name: string) => btoa(name);
+
+describe("private sessions on the paired device", () => {
+  it("keeps nothing of a conversation whose server started it private", async () => {
+    const { ipc, store } = setup(answers);
+    await ipc.invoke("session_records", { id: PRIVATE });
+    await ipc.invoke("session_records", { id: PUBLIC });
+    await settle();
+    const all = await kept(store);
+    expect(all).toContain("public words");
+    expect(all).not.toContain("private plan words");
+    expect(all).not.toContain(PRIVATE);
+  });
+
+  it("does not queue a private session's message offline, and says why", async () => {
+    const { ipc, offline, ...fake } = setup(answers);
+    await ipc.invoke("session_records", { id: PRIVATE });
+    fake.disconnect();
+    const sent = ipc.invoke("send_prompt", { id: PRIVATE, text: "private message words" });
+    await expect(sent).rejects.toMatchObject({ code: "private" });
+    expect(await offline.queued(HOST)).toEqual([]);
+    expect(await offline.drafts(HOST)).toEqual([]);
+  });
+
+  it("keeps no offline draft of a private session", async () => {
+    const { ipc, store, ...fake } = setup(answers);
+    await ipc.invoke("session_records", { id: PRIVATE });
+    fake.disconnect();
+    await ipc.invoke("save_draft", { id: PRIVATE, draft: "private draft words", attachments: [] });
+    await settle();
+    expect(await kept(store)).not.toContain("private draft words");
+  });
+
+  it("refuses a private session's attachment before any upload, unless the computer keeps it in memory", async () => {
+    const bytes = new TextEncoder().encode("private file words");
+    const headers = { "name-base64": nameHeader("plan.txt"), "agent-session": PRIVATE };
+
+    const strict = setup(answers);
+    await strict.ipc.invoke("session_records", { id: PRIVATE });
+    await expect(strict.ipc.invoke("save_attachment", bytes, { headers })).rejects.toMatchObject({ code: "private" });
+    strict.disconnect();
+    await expect(strict.ipc.invoke("save_attachment", bytes, { headers })).rejects.toMatchObject({ code: "private" });
+    expect(strict.uploads).toEqual([]);
+    expect((await strict.store.usage()).bytes).toBe(0);
+
+    const memory = setup(answers, me(["private-attachments"]));
+    await memory.ipc.invoke("session_records", { id: PRIVATE });
+    await expect(memory.ipc.invoke("save_attachment", bytes, { headers })).resolves.toBe("/attachments/plan.txt");
+    expect(memory.uploads).toEqual([{ name: "plan.txt", session: PRIVATE, size: bytes.length }]);
+    memory.disconnect();
+    await expect(memory.ipc.invoke("save_attachment", bytes, { headers })).rejects.toMatchObject({ code: "private" });
+    expect((await memory.store.usage()).bytes).toBe(0);
+  });
+
+  it("keeps the session list without private sessions, while the live answer shows them", async () => {
+    const { ipc, store, ...fake } = setup(answers);
+    const live = (await ipc.invoke("sessions")) as { id: string }[];
+    expect(live.map((info) => info.id)).toEqual([PUBLIC, PRIVATE]);
+    await settle();
+    fake.disconnect();
+    const saved = (await ipc.invoke("sessions")) as { id: string }[];
+    expect(saved.map((info) => info.id)).toEqual([PUBLIC]);
+    expect(await kept(store)).not.toContain(PRIVATE);
+  });
+
+  it("asks which sessions are private before it keeps a list that names them", async () => {
+    const { ipc, store, calls } = setup(answers);
+    await ipc.invoke("sidebar", { view: { query: "" } });
+    await settle();
+    expect(calls.map((call) => call.method)).toContain("sessions");
+    const all = await kept(store);
+    expect(all).toContain(PUBLIC);
+    expect(all).not.toContain(PRIVATE);
+  });
+
+  it("forgets what it kept of a session once it learns the session is private", async () => {
+    const { ipc, store, offline, ...fake } = setup(answers);
+    const id = "session-later";
+    await ipc.invoke("session_records", { id });
+    fake.disconnect();
+    await ipc.invoke("save_draft", { id, draft: "later draft words", attachments: [] });
+    await ipc.invoke("send_prompt", { id, text: "later queued words" });
+    await settle();
+    expect(await kept(store)).toContain("later queued words");
+    fake.emit("updates", [{ session: id, record: { seq: 9, event: { type: "started", private: true } } }] as never);
+    await settle();
+    const all = await kept(store);
+    expect(all).not.toContain("later draft words");
+    expect(all).not.toContain("later queued words");
+    expect(all).not.toContain("public words");
+    expect(await offline.queued(HOST)).toEqual([]);
+  });
+
+  it("queues offline only for a session it knows keeps its data", async () => {
+    const { ipc, offline, ...fake } = setup(answers);
+    fake.disconnect();
+    await expect(ipc.invoke("send_prompt", { id: "session-unknown", text: "unknown words" })).rejects.toMatchObject({
+      code: "private",
+    });
+    expect(await offline.queued(HOST)).toEqual([]);
+  });
+
+  it("reads a private session's server as the computer's attach::private_command does", () => {
+    expect(privateCommand(["agent", "serve", "--no-session"])).toBe(true);
+    expect(privateCommand(["agent", "serve", "--ask", "--no-session", "--", "x"])).toBe(true);
+    expect(privateCommand(["agent", "serve", "--", "--no-session"])).toBe(false);
+    expect(privateCommand(["claude", "--no-session"])).toBe(false);
+    expect(privateCommand(["agent", "serve"])).toBe(false);
+    expect(privateCommand(undefined)).toBe(false);
+  });
+});
+
+describe("the paired device's IPC", () => {
+  it("refuses desktop-only commands without a request", async () => {
+    const { ipc, calls } = setup(answers);
+    for (const command of [
+      "read_text_file",
+      "write_text_file",
+      "forge_settings",
+      "settings_view",
+      "launch",
+      "made_up",
+    ]) {
+      expect(routeOf(command).kind).toBe("never");
+      await expect(ipc.invoke(command, {})).rejects.toMatchObject({ code: "local_only" });
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses a call the pairing's scopes leave out", async () => {
+    const { ipc, calls } = setup(answers, me([], [READ]));
+    await expect(ipc.invoke("send_prompt", { id: PUBLIC, text: "words" })).rejects.toMatchObject({
+      code: "scope",
+      scope: OPERATE,
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it("serves a saved list offline, marked stale", async () => {
+    const { ipc, ...fake } = setup(answers);
+    await ipc.invoke("sessions");
+    await settle();
+    expect(ipc.staleAt("sessions", {})).toBeNull();
+    fake.disconnect();
+    await ipc.invoke("sessions");
+    expect(ipc.staleAt("sessions", {})).toEqual(expect.any(Number));
+  });
+
+  it("sends offline messages in order with their own keys once the computer is back", async () => {
+    const { ipc, offline, calls, ...fake } = setup({ ...answers, send_prompt: () => "sent" });
+    await ipc.invoke("session_records", { id: PUBLIC });
+    fake.disconnect();
+    expect(await ipc.invoke("send_prompt", { id: PUBLIC, text: "first" })).toBe("queued");
+    expect(await ipc.invoke("send_prompt", { id: PUBLIC, text: "second" })).toBe("queued");
+    const queued = await offline.queued(HOST);
+    expect(queued.map((item) => item.text)).toEqual(["first", "second"]);
+    fake.reconnect();
+    await ipc.flush();
+    // The first holds the session until its turn ends; the turn's end lets the second go.
+    fake.emit("updates", [{ session: PUBLIC, record: { seq: 10, event: { type: "turn_end" } } }] as never);
+    await settle();
+    await ipc.flush();
+    const sent = calls.filter((call) => call.method === "send_prompt");
+    expect(sent.map((call) => call.args.text)).toEqual(["first", "second"]);
+    expect(sent.map((call) => call.args.key)).toEqual(queued.map((item) => item.id));
+    expect(await offline.queued(HOST)).toEqual([]);
+  });
+
+  it("sends a queued message only to the computer it was written for", async () => {
+    const offline = createOffline(memoryStore());
+    const first = fakeTransport({ ...answers, send_prompt: () => "sent" });
+    const ipc = createMobileIpc({ transport: first.transport, offline, openUrl: () => {} });
+    await ipc.invoke("session_records", { id: PUBLIC });
+    first.disconnect();
+    expect(await ipc.invoke("send_prompt", { id: PUBLIC, text: "for the first computer" })).toBe("queued");
+    // Paired with another computer since: the same device store, another computer's id.
+    const other: Me = { ...me(), host: { ...me().host, id: "host-other", name: "Other computer" } };
+    const second = fakeTransport({ ...answers, send_prompt: () => "sent" }, other);
+    await createMobileIpc({ transport: second.transport, offline, openUrl: () => {} }).flush();
+    await settle();
+    expect(second.calls.filter((call) => call.method === "send_prompt")).toEqual([]);
+    expect((await offline.queued(HOST)).map((item) => item.text)).toEqual(["for the first computer"]);
+    expect(await offline.queued("host-other")).toEqual([]);
+  });
+
+  it("opens only web and mail links on the device", async () => {
+    const opened: string[] = [];
+    const fake = fakeTransport(answers);
+    const ipc = createMobileIpc({
+      transport: fake.transport,
+      offline: createOffline(memoryStore()),
+      openUrl: (url) => opened.push(url),
+    });
+    await ipc.invoke("open_link", { url: "https://example.com/pr/1" });
+    await expect(ipc.invoke("open_link", { url: "file:///etc/hosts" })).rejects.toMatchObject({ code: "local_only" });
+    expect(opened).toEqual(["https://example.com/pr/1"]);
+  });
+
+  it("refuses what the computer does not offer, and asks for usage under its own permission", async () => {
+    const listed: Me = { ...me([], [READ, OPERATE]), methods: ["sessions", "session_records", "send_prompt"] };
+    const { ipc, calls } = setup(answers, listed);
+    await expect(ipc.invoke("widgets_list")).rejects.toMatchObject({ code: "unknown_method" });
+    await expect(ipc.invoke("providers_view")).rejects.toMatchObject({
+      code: "unknown_method",
+      message: expect.stringContaining("Test computer does not offer this"),
+    });
+    await expect(ipc.invoke("usage_limits")).rejects.toMatchObject({
+      code: "scope",
+      scope: DIAGNOSTICS,
+      message: expect.stringContaining('"View diagnostics and usage"'),
+    });
+    expect(calls).toEqual([]);
+    await ipc.invoke("sessions");
+    expect(calls.map((call) => call.method)).toEqual(["sessions"]);
+  });
+
+  it("resumes an attachment whose upload broke off, from where the computer has it", async () => {
+    const { ipc, store, ...fake } = setup(answers, me(["resumable-uploads"]));
+    await ipc.invoke("sessions");
+    const bytes = new TextEncoder().encode("0123456789abcdef");
+    fake.breakAt(8);
+    const path = (await ipc.invoke("save_attachment", bytes, {
+      headers: { "name-base64": nameHeader("log.txt"), "agent-session": PUBLIC },
+    })) as string;
+    // Half of it is on the computer; the rest waits here with the upload it belongs to.
+    expect(isOfflinePath(path)).toBe(true);
+    expect(fake.uploads).toEqual([]);
+    expect(await kept(store)).toContain("uploading/host-test/");
+    await ipc.invoke("save_draft", { id: PUBLIC, draft: "see the log", attachments: [path] });
+    expect(fake.tries).toEqual([
+      { id: "upload-1", from: 0 },
+      { id: "upload-1", from: 8 },
+    ]);
+    expect(fake.uploads).toEqual([{ name: "log.txt", session: PUBLIC, size: 16 }]);
+    expect(fake.calls.find((call) => call.method === "save_draft")?.args.attachments).toEqual(["/attachments/log.txt"]);
+    expect(await kept(store)).not.toContain("uploading/");
+  });
+
+  it("asks for a file only with the session it is for", async () => {
+    const { ipc, uploads } = setup(answers, me(["resumable-uploads"]));
+    const bytes = new TextEncoder().encode("words");
+    await expect(
+      ipc.invoke("save_attachment", bytes, { headers: { "name-base64": nameHeader("a.txt") } }),
+    ).rejects.toMatchObject({ code: "invalid" });
+    expect(uploads).toEqual([]);
+  });
+});

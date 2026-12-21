@@ -1,25 +1,34 @@
+// The way files reach a session's composer from outside it: a capture dialog, the review, the files tab. The composer
+// of the session listens; files sent before it mounts wait for it.
+
 type Listener = (files: File[]) => void;
 
-const listeners = new Map<string, Set<Listener>>();
+/** T3 Code's limit of files in one message: more than that never fits, so more than that does not wait either. */
+const WAITING_LIMIT = 100;
 
-/** Delivers files (such as design mode element picks) to the mounted composer for `sessionId`. */
+const listeners = new Map<string, Listener[]>();
+const waiting = new Map<string, File[]>();
+
+/** Adds `files` to the draft of session `sessionId`, now or when its composer mounts. */
 export function attachToComposer(sessionId: string, files: File[]) {
-  const targets = listeners.get(sessionId);
-  if (!targets || targets.size === 0) return false;
-  for (const listener of targets) listener(files);
-  return true;
+  if (!files.length) return;
+  // A session shown twice has two composers on one draft: the one mounted last takes the files.
+  const listener = listeners.get(sessionId)?.at(-1);
+  if (listener) return listener(files);
+  waiting.set(sessionId, [...(waiting.get(sessionId) ?? []), ...files].slice(-WAITING_LIMIT));
 }
 
-/** Subscribes a composer to external file attachments for `sessionId`. */
+/** Listens for files sent to session `sessionId`; the result stops listening. */
 export function onComposerAttach(sessionId: string, listener: Listener) {
-  let set = listeners.get(sessionId);
-  if (!set) {
-    set = new Set();
-    listeners.set(sessionId, set);
+  listeners.set(sessionId, [...(listeners.get(sessionId) ?? []), listener]);
+  const early = waiting.get(sessionId);
+  if (early) {
+    waiting.delete(sessionId);
+    listener(early);
   }
-  set.add(listener);
   return () => {
-    set.delete(listener);
-    if (set.size === 0) listeners.delete(sessionId);
+    const rest = (listeners.get(sessionId) ?? []).filter((other) => other !== listener);
+    if (rest.length) listeners.set(sessionId, rest);
+    else listeners.delete(sessionId);
   };
 }

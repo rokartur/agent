@@ -1,28 +1,63 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect, test as base, type Page } from "@playwright/test";
+import { connectApp, endpointFrom, reservePort, ownedBrowser, pageTargets, PortCollision } from "./app-cdp";
 
 // ADE_E2E_PORT moves every port, so two worktrees' suites can run side by side on one machine.
 const PORT = Number(process.env.ADE_E2E_PORT ?? 9333);
 // Past the worker's app on PORT and the bench's on PORT + 1.
 // Playwright replaces a worker after a failure. Its old CEF helpers may still hold their profiles.
-let nextPort = PORT + 2 + 64 * Number(process.env.TEST_WORKER_INDEX ?? 0);
+const firstPort = PORT + 2 + 64 * Number(process.env.TEST_WORKER_INDEX ?? 0);
+let nextPort = firstPort;
+const live = new Map<string, number>();
+const previous = new Map<string, number>();
 // Every fake agent session streams this many chunks.
 export const FAKE_CHUNKS = 200;
 
 /** The built app, `ADE_APP`, on a home of its own, with its window driven over CDP. */
-type Launch = (home: string, env?: Record<string, string>) => ReturnType<typeof launch>;
+export type Launch = (home: string, env?: Record<string, string>, options?: LaunchOptions) => ReturnType<typeof launch>;
+
+/** Drive the compact and desktop layouts in the same packaged window. */
+export async function workspaceViewport(page: Page, width: 720 | 1100) {
+  const cdp = await page.context().newCDPSession(page);
+  const height = width === 720 ? 620 : 780;
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
+  await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio])).toEqual([width, height, 2]);
+  await expect(page.locator("main.workspace")).toHaveAttribute("data-compact", String(width === 720));
+}
+
+export async function backToThread(page: Page) {
+  const back = page.getByRole("button", { name: "Go back", exact: true });
+  const drawer = page.getByRole("dialog", { name: "Threads", exact: true });
+  if ((await page.locator("main.workspace").getAttribute("data-compact")) === "true") {
+    await expect(back).toBeHidden();
+    await page.getByRole("button", { name: "Toggle main sidebar", exact: true }).click();
+    await expect(drawer).toBeVisible();
+  }
+  await expect(back).toBeVisible();
+  await back.click();
+  await expect(drawer).toHaveCount(0);
+}
 
 export const test = base.extend<{ launch: Launch }, { app: Page; home: string }>({
-  // An app a test starts itself, on a DevTools port of its own: the port names the CEF profile too, and CEF's helper
-  // processes outlive a quit for a moment, holding the profile. Killed after the test should it fail before quitting.
+  // Each test owns its CEF profile and live DevTools port. A failed test may leave an app running.
   // oxlint-disable-next-line no-empty-pattern
   launch: async ({}, use) => {
     const launched: ChildProcess[] = [];
-    await use(async (home, env) => {
-      const app = await launch(home, nextPort++, env);
+    await use(async (home, env, options) => {
+      const app = await launch(home, options?.preferredPort, env, options);
       launched.push(app.process);
       return app;
     });
@@ -32,8 +67,23 @@ export const test = base.extend<{ launch: Launch }, { app: Page; home: string }>
   home: [
     // Playwright reads a fixture's dependencies from the pattern of its first parameter, so it must be `{}`.
     // oxlint-disable-next-line no-empty-pattern
-    async ({}, use) => use(newHome()),
-    { scope: "worker" },
+    async ({}, use) => {
+      await use(newHome());
+      if (process.platform !== "darwin") return;
+      // On macOS CEF can recreate chrome_debug.log after its parent exits. Check once per worker,
+      // including suites that only open their own homes through launch.
+      await expect
+        .poll(
+          async () => {
+            removeHomes();
+            await delay(100);
+            return [...homes].filter(existsSync);
+          },
+          { message: "CEF released this worker's test profiles" },
+        )
+        .toEqual([]);
+    },
+    { scope: "worker", auto: process.platform === "darwin" },
   ],
   app: [
     async ({ home }, use) => {
@@ -46,43 +96,124 @@ export const test = base.extend<{ launch: Launch }, { app: Page; home: string }>
   ],
 });
 
-/** A home for one app: its store lands in `.agents/app` there. */
-export function newHome() {
-  return mkdtempSync(join(tmpdir(), "ade-e2e-"));
+// A CEF helper can recreate Library after the fixture's own cleanup. Only revisit paths made by this worker.
+const homes = new Set<string>();
+
+function removeHomes() {
+  for (const path of homes) rmSync(path, { recursive: true, force: true, maxRetries: 5 });
 }
 
-/** Starts the app on `home` with its DevTools port at `port`, and waits for its window. */
-async function launch(home: string, port: number, env: Record<string, string> = {}) {
+/** A home for one app: its store lands in `.agents/app` there. */
+export function newHome(prefix: "ade-t3-e2e-" | "ade-t3-serve-" = "ade-t3-e2e-") {
+  const root = process.platform !== "win32" && Buffer.byteLength(tmpdir()) > 52 ? "/tmp" : tmpdir();
+  // macOS aliases /tmp to /private/tmp. CEF, the CLI and the cleanup registry need one identity.
+  const home = realpathSync(mkdtempSync(join(root, prefix)));
+  if (!homes.size) process.once("exit", removeHomes);
+  homes.add(home);
+  return home;
+}
+
+type LaunchOptions = { inheritEnv?: boolean; preferredPort?: number };
+
+function sandboxEnv(home: string, env: Record<string, string>, options?: LaunchOptions) {
+  // A test that wants the CLI supplies a PATH with its own executable and provider configuration.
+  const agent = process.platform === "win32" ? "agent.exe" : "agent";
+  const path = (process.env.PATH ?? "")
+    .split(delimiter)
+    .filter((dir) => dir && !existsSync(join(dir, agent)))
+    .join(delimiter);
+  const base =
+    options?.inheritEnv === false
+      ? Object.fromEntries(
+          [
+            "SystemRoot",
+            "WINDIR",
+            "ComSpec",
+            "PATHEXT",
+            "TMPDIR",
+            "TEMP",
+            "TMP",
+            "DISPLAY",
+            "XAUTHORITY",
+            "WAYLAND_DISPLAY",
+            "XDG_RUNTIME_DIR",
+            "LANG",
+            "LC_ALL",
+          ].map((key) => [key, process.env[key]]),
+        )
+      : process.env;
+  // CEF names its debugging directory after the port under std::env::temp_dir().
+  // Reusing the same port for a different home must not reuse its browser storage.
+  const tmp = join(home, "tmp");
+  mkdirSync(tmp, { recursive: true });
+  return {
+    ...base,
+    PATH: path,
+    HOME: home,
+    USERPROFILE: home,
+    CFFIXED_USER_HOME: home,
+    TMPDIR: tmp,
+    TMP: tmp,
+    TEMP: tmp,
+    // These profiles begin after setup. The first-run suite opts into
+    // onboarding explicitly. Agent reads this override only in a CDP run.
+    ADE_ONBOARDING: "off",
+    ...env,
+  };
+}
+
+/** A restart prefers its old port and always uses the same home. */
+async function launch(home: string, preferred?: number, env: Record<string, string> = {}, options?: LaunchOptions) {
+  for (let attempt = 0; attempt < 64; attempt++) {
+    const port = (attempt === 0 ? (preferred ?? previous.get(home)) : undefined) ?? nextPort++;
+    if (nextPort === firstPort + 62) nextPort = firstPort;
+    const release = await reservePort(port);
+    if (!release) continue;
+    try {
+      const app = await launchOnPort(home, port, env, options);
+      live.set(home, port);
+      previous.set(home, port);
+      app.process.once("exit", () => {
+        if (live.get(home) === port) live.delete(home);
+      });
+      return app;
+    } catch (error) {
+      if (!(error instanceof PortCollision)) throw error;
+    } finally {
+      release();
+    }
+  }
+  throw new Error(`No available DevTools port for the ADE worker starting at ${firstPort}`);
+}
+
+async function launchOnPort(home: string, port: number, env: Record<string, string>, options?: LaunchOptions) {
   const exe = process.env.ADE_APP;
   if (!exe) throw new Error("ADE_APP names the built app's executable");
+  const isolated = sandboxEnv(home, env, options);
+  const tmp = join(home, "tmp");
+  // A busy former port must not force a fresh profile. Only create links in this
+  // worker's own temporary homes. Windows directory junctions need no elevation.
+  if (homes.has(home) && isolated.TMPDIR === tmp && isolated.TMP === tmp && isolated.TEMP === tmp) {
+    const profile = join(tmp, "cef-profile");
+    const alias = join(tmp, `ade-remote-debugging-${port}`);
+    mkdirSync(profile, { recursive: true });
+    if (!existsSync(alias)) symlinkSync(profile, alias, process.platform === "win32" ? "junction" : "dir");
+  }
   const child = spawn(exe, [`--remote-debugging-port=${port}`], {
-    stdio: "inherit",
-    env: { ...process.env, HOME: home, USERPROFILE: home, ...env },
+    stdio: ["inherit", "inherit", "pipe"],
+    env: isolated,
   });
-  let spawnError: Error | undefined;
-  child.once("error", (error) => {
-    spawnError = error;
+  const exited = new Promise<number | null>((resolve) => {
+    child.once("exit", resolve);
+    child.once("error", () => resolve(null));
   });
-  const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
-  // Playwright never sees a CEF page made after it connected, so it connects once the window's page is there.
+  let watchdog = false;
   // A start that fails takes its process along: left running, it holds CEF and every later launch fails too.
   const started = async () => {
-    await expect
-      .poll(
-        () => {
-          if (spawnError) throw spawnError;
-          if (child.exitCode !== null || child.signalCode !== null)
-            throw new Error(
-              `ADE exited with ${child.signalCode ?? `code ${child.exitCode}`} before opening CDP port ${port}`,
-            );
-          return pageTargets(port).catch(() => []);
-        },
-        { timeout: 30_000, message: `waiting for the ADE window on CDP port ${port}` },
-      )
-      .not.toHaveLength(0);
-    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
-    const page = browser.contexts()[0]!.pages()[0]!;
-    await page.locator("#root > *").first().waitFor();
+    const endpoint = await endpointFrom(child, port, () => {
+      watchdog = true;
+    });
+    const { browser, page } = await connectApp(child, port, endpoint);
     const positions = process.env.ADE_TEST_POSITIONS;
     if (positions) {
       await expect
@@ -94,8 +225,9 @@ async function launch(home: string, port: number, env: Record<string, string> = 
     }
     return { browser, page };
   };
-  const { browser, page } = await started().catch((error: unknown) => {
+  const { browser, page } = await started().catch(async (error: unknown) => {
     child.kill("SIGKILL");
+    await exited;
     throw error;
   });
   return {
@@ -107,7 +239,12 @@ async function launch(home: string, port: number, env: Record<string, string> = 
     async quit() {
       await invoke(page, "quit").catch(() => {});
       await browser.close();
-      return exited;
+      const code = await exited;
+      if (watchdog || code !== 0)
+        throw new Error(
+          `ADE ${child.pid} shutdown failed (${watchdog ? "teardown watchdog" : (child.signalCode ?? code)})`,
+        );
+      return code;
     },
   };
 }
@@ -116,9 +253,11 @@ async function launch(home: string, port: number, env: Record<string, string> = 
 export function launchAgain(home: string, args: string[]) {
   const exe = process.env.ADE_APP;
   if (!exe) throw new Error("ADE_APP names the built app's executable");
-  const launch = spawn(exe, [`--remote-debugging-port=${PORT}`, ...args], {
+  const port = live.get(home);
+  if (port === undefined) throw new Error("Cannot hand a link to a test home without a running ADE instance");
+  const launch = spawn(exe, [`--remote-debugging-port=${port}`, ...args], {
     stdio: "inherit",
-    env: { ...process.env, HOME: home, USERPROFILE: home },
+    env: sandboxEnv(home, {}),
   });
   return new Promise<number | null>((resolve) => launch.on("exit", resolve));
 }
@@ -191,16 +330,61 @@ function crc32(bytes: Buffer) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-/** The app's windows, as CEF lists them on its DevTools port: the ones made after Playwright connected too. */
-export async function pageTargets(port: number) {
-  const response = await fetch(`http://127.0.0.1:${port}/json/list`);
-  const targets = (await response.json()) as { id: string; type: string; url: string }[];
-  return targets.filter((target) => target.type === "page");
+export { pageTargets };
+
+/** CEF lists a new target before it navigates from about:blank. Wait for the requested tab and window count together. */
+export async function poppedTab(
+  port: number,
+  kind: "chat" | "diff" | "files" | "overview" | "terminal" | "browser",
+  count: number,
+) {
+  let id = "";
+  await expect
+    .poll(async () => {
+      const pages = await pageTargets(port);
+      const popup = pages.find(({ url }) => {
+        const query = url.split("#/pop-out?")[1];
+        const tab = query && new URLSearchParams(query).get("tab");
+        return tab && JSON.parse(tab).kind === kind;
+      });
+      id = popup?.id ?? "";
+      return { count: pages.length, ready: !!id };
+    })
+    .toEqual({ count, ready: true });
+  return id;
+}
+
+/** Playwright sees only the CEF windows that existed at connection time. Attach a second observer to the popup. */
+export async function withPopup(port: number, id: string, run: (page: Page) => Promise<void>, close = true) {
+  const second = await chromium.connectOverCDP(ownedBrowser(port).endpoint);
+  try {
+    const target = (await pageTargets(port)).find((candidate) => candidate.id === id);
+    const popup = second
+      .contexts()[0]!
+      .pages()
+      .find((page) => page.url() === target?.url);
+    if (!popup) throw new Error("The requested popup closed before Playwright could attach.");
+    await run(popup);
+    if (close) await closeTarget(port, id);
+  } finally {
+    await second.close();
+  }
 }
 
 /** Closes a window the way its close button does. */
 export async function closeTarget(port: number, id: string) {
-  await fetch(`http://127.0.0.1:${port}/json/close/${id}`);
+  await ownedBrowser(port).session.send("Target.closeTarget", { targetId: id });
+}
+
+/** Simulate a change from the Labs panel in another window of this disposable profile. */
+export async function enableThreadWindows(page: Page, enabled = true) {
+  await page.evaluate((enabled) => {
+    const key = "agent.settings.device.v1";
+    const current = JSON.parse(localStorage.getItem(key) ?? "{}");
+    const newValue = JSON.stringify({ ...current, version: 1, threadPopoutWindowsEnabled: enabled });
+    localStorage.setItem(key, newValue);
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue }));
+  }, enabled);
 }
 
 export { expect };

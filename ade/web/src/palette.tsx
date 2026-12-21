@@ -9,8 +9,11 @@ import {
 import { Dialog, DialogPopup, DialogTitle } from "@rokartur/ui/dialog";
 import { useEffect, useRef, useState } from "react";
 import { searchFiles, searchSessions, type Row, type SessionInfo } from "./ipc";
+import { actionCommand, paletteItems, type Action } from "./worktrees";
 import { STATUS_LABELS } from "./sidebar";
 import { COMMANDS, label, type CommandId, type Stroke } from "./keys";
+import { TRIAGE_ACTION, useStartTriage } from "./diagnostics-triage";
+import { useTranslation } from "./internationalization";
 
 export type PaletteKind = "commands" | "sessions" | "files" | "search" | "found";
 
@@ -36,6 +39,10 @@ export function Palette({
   close,
   keys,
   run,
+  actions,
+  runScript,
+  openMcp,
+  popoutTitle,
   sessions,
   openSession,
   rows,
@@ -47,6 +54,10 @@ export function Palette({
   close: () => void;
   keys: Map<CommandId, Stroke | null>;
   run: (id: CommandId) => void;
+  actions: Action[];
+  runScript: (action: Action) => void;
+  openMcp: () => void;
+  popoutTitle?: string;
   sessions: SessionInfo[];
   openSession: (id: string) => void;
   /** Each session's status as the sidebar shows it; typing a status filters by it. */
@@ -55,8 +66,16 @@ export function Palette({
   chat: string | undefined;
   /** The chat session's files, `/`-separated. */
   files: string[];
-  openFile: (path: string) => void;
+  openFile: (path: string, line?: number) => void;
 }) {
+  const t = useTranslation();
+  const currentChat = useRef(chat);
+  currentChat.current = chat;
+  const startTriage = useStartTriage({
+    command: sessions.find((session) => session.id === chat)?.command ?? [],
+    openSession,
+    shouldOpen: () => currentChat.current === chat,
+  });
   const [found, setFound] = useState<CommandItem[]>([]);
   const [filters, setFilters] = useState<JumpFilters>({});
   useEffect(() => {
@@ -70,9 +89,13 @@ export function Palette({
     // A slower search for an older query must not replace the newer one's results.
     if (latest.current === query) setFound(items);
   };
-  const commands = COMMANDS.map((command) => {
+  const commands = COMMANDS.filter((command) => command.id !== "ade::PopOutTab" || popoutTitle).map((command) => {
     const key = keys.get(command.id);
-    return { id: command.id, label: command.title, shortcut: key ? label(key) : undefined };
+    return {
+      id: command.id,
+      label: command.id === "ade::PopOutTab" ? popoutTitle! : command.title,
+      shortcut: key ? label(key) : undefined,
+    };
   });
   const jumps = sessions.flatMap((session) => {
     const row = rows.get(session.id);
@@ -84,13 +107,36 @@ export function Palette({
     const cut = path.lastIndexOf("/");
     return { id: path, label: path.slice(cut + 1), description: cut < 0 ? undefined : path.slice(0, cut) };
   });
-  const items = { commands, sessions: jumps, files: paths, search: found, found };
+  const triage: CommandItem = {
+    ...TRIAGE_ACTION,
+    label: t(TRIAGE_ACTION.label),
+    keywords: [...TRIAGE_ACTION.keywords],
+  };
+  const mcp: CommandItem = {
+    id: "connect-agent-mcp",
+    label: t("Use Agent in another app (MCP)"),
+    keywords: ["OAuth", "MCP", "endpoint"],
+  };
+  const items = {
+    commands: [...commands, triage, mcp, ...paletteItems(actions)],
+    sessions: jumps,
+    files: paths,
+    search: found,
+    found,
+  };
   const pick = (item: CommandItem) => {
     close();
     setFound([]);
     if (kind === "sessions" || kind === "found") return openSession(item.id);
-    // shortcut: a search hit opens its file at the top, not at its line, until the editor takes a line.
-    if (kind === "files" || kind === "search") return openFile(item.id.split("\0")[0]!);
+    if (kind === "files") return openFile(item.id);
+    if (kind === "search") {
+      const [path, line] = item.id.split("\0");
+      return openFile(path!, Number(line));
+    }
+    if (item.id === mcp.id) return openMcp();
+    if (item.id === TRIAGE_ACTION.id) return void startTriage();
+    const action = actions.find((action) => actionCommand(action) === item.id);
+    if (action) return runScript(action);
     const command = COMMANDS.find((command) => command.id === item.id);
     if (command) run(command.id);
   };

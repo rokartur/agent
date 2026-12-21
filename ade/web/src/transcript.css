@@ -1,0 +1,206 @@
+/* The transcript in T3 Code's geometry: a reply's Markdown spaced as `.chat-markdown`, the prompt bubble's surface and
+   the code block's frame. The measures are adapted from T3 Code, apps/web/src/index.css (`.chat-markdown`,
+   `--message-surface`), apps/web/src/components/ChatMarkdown.tsx, apps/web/src/components/chat/MarkdownCodeBlock.tsx
+   and packages/contracts/src/settings.ts (`DEFAULT_CODE_FONT_SIZE`) at 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
+   Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
+
+   The kit's Markdown lays its blocks out in a flex column, where margins do not collapse. T3 Code's blocks are in
+   normal flow: 0.65rem between paragraphs, lists and code, 1.25rem above a heading and its 0.5rem below folded into
+   the next block's 0.65rem. Here the column's gap is 0.65rem and a heading adds 0.6rem above it, which gives the same
+   distances. Unlayered, so these rules win over the kit's utilities. */
+
+:root {
+  /* T3 Code's --message-surface: zinc-200 55% into zinc-100, and neutral-950 92% into white. */
+  --transcript-message-surface: color-mix(in srgb, #e4e4e7 55%, #f4f4f5);
+  /* T3 Code's code block: bg-secondary with border-border/70, and in dark bg-input/32 with no border. */
+  --transcript-code-surface: #fafafa;
+  --transcript-code-border: #ebebed;
+}
+
+:root[data-theme="dark"] {
+  --transcript-message-surface: color-mix(in srgb, #0a0a0a 92%, #fff);
+  --transcript-code-surface: #090909;
+  --transcript-code-border: transparent;
+}
+
+.transcript-markdown {
+  --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.65rem;
+  font-size: 0.875rem;
+  line-height: 1.625;
+  color: color-mix(in srgb, var(--foreground) 90%, transparent);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.transcript-markdown [data-slot="markdown"] {
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+
+.transcript-markdown :is([data-streamdown="root"], [data-transcript-segments]) {
+  gap: 0.65rem;
+}
+
+.transcript-markdown :is(p, h1, h2, h3, h4, h5, h6) {
+  text-wrap: wrap;
+}
+
+.transcript-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0.6rem 0 0;
+  padding-top: 0;
+  font-family: inherit;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: normal;
+  color: var(--foreground);
+}
+
+/* The reply's first block has nothing above it. */
+.transcript-markdown
+  > [data-slot="markdown"]:first-child
+  > [data-streamdown="root"]
+  > :first-child
+  > :is(h1, h2, h3, h4, h5, h6):first-child,
+.transcript-markdown
+  > [data-transcript-segments]:first-child
+  > [data-slot="markdown"]:first-child
+  > [data-streamdown="root"]
+  > :first-child
+  > :is(h1, h2, h3, h4, h5, h6):first-child {
+  margin-top: 0;
+}
+
+.transcript-markdown h1 {
+  font-size: 1.25rem;
+}
+
+.transcript-markdown h2 {
+  font-size: 1.125rem;
+}
+
+.transcript-markdown h3 {
+  font-size: 1rem;
+}
+
+.transcript-markdown :is(h4, h5, h6) {
+  font-size: 0.875rem;
+}
+
+.transcript-markdown h6 {
+  color: var(--text-muted);
+}
+
+.transcript-markdown :is(ul, ol) {
+  display: block;
+  padding-inline-start: 1.25rem;
+}
+
+.transcript-markdown ul {
+  list-style-type: disc;
+}
+
+.transcript-markdown ol {
+  list-style-type: decimal;
+}
+
+.transcript-markdown ul ul {
+  list-style-type: circle;
+}
+
+.transcript-markdown ul ul ul {
+  list-style-type: square;
+}
+
+.transcript-markdown ol ol {
+  list-style-type: lower-alpha;
+}
+
+.transcript-markdown ol ol ol {
+  list-style-type: lower-roman;
+}
+
+.transcript-markdown li::marker {
+  color: inherit;
+}
+
+.transcript-markdown ol > li::marker {
+  font-variant-numeric: tabular-nums;
+}
+
+.transcript-markdown li + li {
+  margin-top: 0.25rem;
+}
+
+.transcript-markdown li > :is(ul, ol, p) {
+  margin-top: 0.65rem;
+}
+
+.transcript-markdown strong {
+  font-weight: 700;
+}
+
+.transcript-markdown :not(pre, [data-slot="code-line-content"]) > code:not([data-tex]) {
+  border: 1px solid transparent;
+  border-radius: 0.25rem;
+  box-decoration-break: clone;
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+  padding: 0.1em 0.35em;
+  color: var(--foreground);
+  font-size: 0.85em;
+}
+
+/* T3 Code's MarkdownCodeBlock: one surface, the language and two 24px buttons on its first line, 13px code. */
+.transcript-code {
+  border-radius: 0.5rem;
+  border-color: var(--transcript-code-border);
+  background: var(--transcript-code-surface);
+  line-height: 1.375;
+}
+
+.transcript-code-header {
+  display: flex;
+  min-height: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-bottom: 0;
+  background: transparent;
+  padding: 0.375rem 0.375rem 0 0.75rem;
+  color: color-mix(in srgb, var(--foreground) 72%, transparent);
+  user-select: none;
+}
+
+/* T3 Code's icon-xs buttons: 24px square. The kit's copy button keeps a 28px min-height, which would win over the
+   height alone. */
+.transcript-code-header button {
+  width: 1.5rem;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  min-height: 1.5rem;
+  padding: 0;
+  border-radius: 0.375rem;
+}
+
+.transcript-code-header button svg {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+.transcript-code pre {
+  padding: 0.8rem 0;
+  font-size: 13px;
+  line-height: 1.375;
+}
+
+.transcript-code pre > div {
+  padding-inline: 0.9rem;
+}
+
+.transcript-code [data-slot="code-line-content"] {
+  min-height: 0;
+}

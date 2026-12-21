@@ -1,0 +1,215 @@
+/* The paired device's terminal screen (MOB-05), over the screen and sheet rules of mobile.css. It loads with the
+   screen. Touch targets are at least 44 px, apart from the lines of captured output, which are 36 px rows as in
+   T3 Code's sheet. */
+
+/* Where the browser leaves the page as tall as it was under an on-screen keyboard (iOS), the screen ends above it. */
+.m-terminal.mt-screen {
+  padding-bottom: var(--mt-keyboard, 0px);
+}
+
+.mt-status {
+  margin: -4px 0 0;
+  min-height: 18px;
+  color: var(--color-secondary);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mt-view {
+  position: relative;
+  background: var(--color-background);
+  border: 1px solid var(--color-border-subtle);
+}
+.mt-view > .mt-surface {
+  position: absolute;
+  inset: 6px;
+  height: auto;
+}
+.mt-surface .xterm {
+  height: 100%;
+}
+.mt-view > .mt-cover {
+  position: absolute;
+  inset: 0;
+  height: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow: auto;
+  background: var(--color-background);
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.mt-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 480px;
+}
+.m-screen > .mt-notice {
+  padding: 4px 0;
+}
+.mt-notice-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.mt-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+  font-size: 14px;
+}
+.mt-banner[data-kind="gone"] {
+  border-color: var(--color-danger);
+}
+.mt-banner-text {
+  flex: 1 1 180px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.mt-banner-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* The bar of keys: a held modifier, a key that cannot be pressed, and the keys named by a word. */
+.m-accessory .m-key[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-foreground);
+}
+.m-accessory .m-key:disabled {
+  opacity: 0.45;
+}
+.m-accessory .m-key:focus-visible,
+.mt-line:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+.m-accessory .m-key[data-kind="action"] {
+  font-family: var(--font-sans);
+  font-size: 14px;
+}
+
+/* The options sheet. */
+.mt-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mt-size {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 8px;
+}
+.mt-size-label {
+  flex: 1;
+}
+.mt-size-value {
+  min-width: 4ch;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.mt-size button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.mt-terminals {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--color-border-subtle);
+}
+.mt-terminal-row[aria-current="true"] {
+  background: var(--color-surface-muted);
+}
+.mt-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 6px 0;
+}
+.mt-row-title {
+  font-weight: 600;
+}
+.mt-row-note {
+  color: var(--color-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.mt-row-hint {
+  margin: -6px 0 4px;
+  padding-left: 44px;
+  font-size: 13px;
+}
+.m-sheet-action:disabled {
+  opacity: 0.5;
+}
+.mt-danger {
+  color: var(--color-danger);
+}
+
+/* Attach output: the lines of the screen, to choose a range from. */
+.mt-attach {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mt-lines {
+  max-height: 50dvh;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  border-radius: 10px;
+  background: var(--color-surface-muted);
+}
+.mt-line {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-align: left;
+}
+.mt-line[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+.mt-line-number {
+  flex: none;
+  width: 3ch;
+  color: var(--color-secondary);
+  text-align: right;
+}
+.mt-line-text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

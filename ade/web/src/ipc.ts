@@ -1,10 +1,10 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
-  Blame,
   ActivityEntry,
+  Blame,
+  EditorDraft,
   Card_Serialize as Card,
   Changes,
-  DictationEvent,
   FileListing,
   Form,
   ForgeAction,
@@ -22,6 +22,7 @@ import type {
   Event_Serialize as Event,
   PermissionOption_Serialize as PermissionOption,
   PlanEntry_Serialize as PlanEntry,
+  PreviousHistory_Serialize as PreviousHistory,
   SessionRecord_Serialize as SessionRecord,
   Tokens_Serialize as Tokens,
   Filed,
@@ -33,11 +34,14 @@ import type {
   Status,
   View_Deserialize as View,
   Layout_Serialize,
-  Node,
+  Node_Serialize as Node,
   SessionInfo_Serialize,
   SetupAsk,
   AgentChoice,
-  Tab,
+  CliSession_Serialize as CliSession,
+  SessionReply_Serialize as SessionReply,
+  SessionAction,
+  Tab_Serialize as Tab,
   Transcript_Serialize as Transcript,
   Update_Serialize,
 } from "./bindings";
@@ -48,9 +52,11 @@ export type SessionInfo = SessionInfo_Serialize;
 export type SidebarGroup = Group_Serialize;
 export type Row = Row_Serialize;
 export type {
-  SetupAsk,
   ActivityEntry,
   Card,
+  CliSession,
+  SessionReply,
+  SessionAction,
   Command,
   ConfigOption,
   Event,
@@ -78,6 +84,7 @@ export type {
 // tauri-apps/tauri#15326.
 export const appVersion = () => invoke<string>("version");
 
+export const deviceName = () => invoke<string | null>("environment_device_name");
 export const launchInfo = () => invoke<LaunchInfo>("launch");
 
 export const reportFirstPaint = () => invoke("first_paint", { userAgent: navigator.userAgent });
@@ -97,7 +104,17 @@ export function subscribe(onUpdates: (updates: Update[]) => void) {
   return invoke("subscribe", { channel });
 }
 
+export const cliHosts = () => invoke<Array<[string, boolean]>>("cli_hosts");
+export const cliSessions = (host: string | null, source: string | null = null) =>
+  invoke<CliSession[]>("cli_sessions", { host, source });
+export const stopCliSession = (source: string, host: string | null, session: string, server: number) =>
+  invoke<void>("stop_cli_session", { source, host, session, server });
+export const openCliSession = (host: string | null, session: string, freshFrom: string | null = null) =>
+  invoke<string>("open_cli_session", { host, session, freshFrom });
+
 /** Makes a new session; its agent starts with the first prompt. */
+export const startSessionOnBranch = (source: string, branch: string) =>
+  invoke<string>("start_session_on_branch", { source, branch });
 export const startSession = (command: string[], cwd: string) => invoke<string>("start_session", { command, cwd });
 
 /** Starts or resumes session `id`'s agent and resolves with ACP's stop reason when the turn ends. */
@@ -116,12 +133,15 @@ export const attachmentPreview = (path: string) => invoke<string | null>("attach
 /** The files of session `id`'s folder, for the composer's `@` menu. */
 export const sessionFiles = (id: string) => invoke<string[]>("session_files", { id });
 
-/** Keeps a file for a prompt in the store and resolves with its path. */
-export async function saveAttachment(file: File) {
-  // A header holds ASCII only.
-  const name = file.name.replace(/[^\w.-]/g, "_");
-  return invoke<string>("save_attachment", new Uint8Array(await file.arrayBuffer()), { headers: { name } });
+/** A private session gets a memory handle. Other sessions get a path in the attachment store. */
+export async function saveAttachment(id: string, file: File) {
+  const name = new TextEncoder().encode(file.name).toBase64();
+  return invoke<string>("save_attachment", new Uint8Array(await file.arrayBuffer()), {
+    headers: { "name-base64": name, "agent-session": id },
+  });
 }
+
+export const draftAttachment = (id: string, path: string) => invoke<ArrayBuffer>("draft_attachment", { id, path });
 
 export const snapshotWindows = () => invoke<[number, string][]>("snapshot_windows");
 export async function snapshotWindow(id: number) {
@@ -139,46 +159,75 @@ export const cancelTurn = (id: string) => invoke("cancel_turn", { id });
 export const answer = (id: string, request: unknown, answer: unknown) => invoke("answer", { id, request, answer });
 
 /** Tells whether a window shows session `id`: a turn that ends there is seen rather than unread. */
-export const showThread = (id: string, shown: boolean) => invoke("show_thread", { id, shown });
+export const showThread = (id: string, shown: boolean, view?: string) => invoke("show_thread", { id, shown, view });
 
-export const closeSession = (id: string) => invoke("close_session", { id });
+export const closeSession = (id: string, detachView?: string) => invoke("close_session", { id, detachView });
 
 /** The setup script of `project`'s repository when the user has not approved it in this text. */
 export const setupToAsk = (project: string) => invoke<SetupAsk | null>("setup_to_ask", { project });
 
 /** A new session in a new worktree of `project`; `consent` is the setup script the user approved, null to skip it. */
+export const continueAfterSetup = (id: string) => invoke("continue_after_setup", { id });
 export const startInWorktree = (project: string, consent: string | null) =>
   invoke<string>("start_in_worktree", { project, consent });
 
 /** Starts session `id`'s agent before its first prompt, so its pickers show (mechanic 22). */
-export const folderMissing = (id: string) => invoke<boolean>("folder_missing", { id });
-export const chooseSessionFolder = (id: string, cwd: string) => invoke<void>("choose_session_folder", { id, cwd });
-
 export const warmSession = (id: string) => invoke("warm_session", { id });
 
-export const setOption = (id: string, option: ConfigOption, value: string) =>
-  invoke("set_option", { id, option, value });
+export const setOption = (id: string, option: ConfigOption, value: string, confirmed = false) =>
+  invoke("set_option", { id, option, value, confirmed });
 
-export const saveDraft = (id: string, draft: string) => invoke("save_draft", { id, draft });
-
-export const copyThread = (
+export const saveDraft = (
   id: string,
-  turns: number,
-  quote: string | null,
-  side: boolean,
-  consent: string | null = null,
-) => invoke<void>("copy_thread", { id, turns, quote, side, consent });
+  draft: string,
+  attachments?: string[],
+  previous?: string,
+  previousAttachments?: string[],
+  fresh?: { previous: boolean; value: boolean },
+) => invoke("save_draft", { id, draft, attachments, previous, previousAttachments, fresh });
+export const saveMemory = (id: string, ticket: number, text: string) =>
+  invoke<string>("session_save_memory", { id, ticket, text });
+export const sessionAction = (id: string, action: SessionAction, text: string) =>
+  invoke<SessionReply>("session_action", { id, action, text });
+export const sessionPluginStatus = (id: string) =>
+  invoke<import("./bindings").PluginStatus_Serialize[]>("session_plugin_status", { id });
+export const sessionHandoffStatus = (id: string) => invoke<boolean>("session_handoff_status", { id });
+export const sessionHandoff = (id: string, text: string, handoff?: import("./bindings").HandoffOptions) =>
+  invoke<SessionReply>("session_handoff", { id, text, handoff });
 
 /** A stored session's records, without those a rewind retired, and the last one its thread showed. */
 export const sessionRecords = (id: string) => invoke<Transcript>("session_records", { id });
+export const previousHistory = (id: string) => invoke<PreviousHistory>("previous_history", { id });
 
 /** Remembers `seq` as the last record session `id`'s thread showed. */
 export const markSeen = (id: string, seq: number) => invoke("mark_seen", { id, seq });
 
-export const renameSession = (id: string, title: string) => invoke("rename_session", { id, title });
+// Both the title bar and the sidebar can start a rename. Keep the lock per
+// conversation, including while the user is looking at a different thread.
+const titleWrites = new Map<string, "manual" | "generate">();
+export const regeneratingTitle = (id: string) => titleWrites.get(id) === "generate";
+
+async function writeTitle(id: string, title: string | null) {
+  if (titleWrites.has(id)) throw new Error("A title change is already in progress. Try again when it finishes.");
+  titleWrites.set(id, title === null ? "generate" : "manual");
+  try {
+    if (title === null) {
+      // The CLI commits the name and publishes session_info_update. Never
+      // parse the human-readable reply or send a slash command as a prompt.
+      await sessionAction(id, "command", "/rename-title-ai");
+    } else {
+      await invoke("rename_session", { id, title });
+    }
+  } finally {
+    titleWrites.delete(id);
+  }
+}
+export const renameSession = (id: string, title: string) => writeTitle(id, title);
+export const regenerateTitle = (id: string) => writeTitle(id, null);
 
 /** Retires the `nth` prompt the thread shows and all after it, and puts that prompt back in the session's draft. */
-export const rewindSession = (id: string, nth: number) => invoke("rewind_session", { id, nth });
+export const rewindSession = (id: string, nth: number, files: boolean, expected: string) =>
+  invoke<string>("rewind_session", { id, nth, files, expected });
 
 /** Opens a link from session `id`'s thread in the browser, a document's app or its folder. */
 export const openLink = (id: string, url: string) => invoke("open_link", { id, url });
@@ -205,20 +254,18 @@ export function openTerminal(
 export const sessionChanges = (id: string, against: string | null = null) =>
   invoke<Changes | null>("session_changes", { id, against });
 
-export const reviewImages = (id: string, against: string | null, path: string, oldPath?: string) =>
-  invoke<[string | null, string | null]>("review_images", { id, against, path, oldPath: oldPath ?? null });
-
 /** Session `id`'s files with the git status of each changed one. */
 let watchToken = 0;
 export function watchFiles(id: string, notify: () => void) {
   const token = ++watchToken;
   const changed = new Channel<void>();
   changed.onmessage = notify;
-  const ready = invoke("watch_files", { id, token, changed }).catch((error) =>
-    console.error("Cannot watch files", error),
-  );
+  // An error may contain a private path. File-listing failures are already
+  // shown by the panel where the user can act on them.
+  const ready = invoke("watch_files", { id, token, changed }).catch(() => console.error("Cannot watch files"));
   return () => {
-    void ready.then(() => invoke("unwatch_files", { token }));
+    changed.onmessage = () => {};
+    void ready.then(() => invoke("unwatch_files", { token })).catch(() => console.error("Cannot stop watching files"));
   };
 }
 export const sessionListing = (id: string) => invoke<FileListing>("session_listing", { id });
@@ -236,9 +283,15 @@ export const readImageFile = (id: string, path: string) => invoke<string>("read_
 
 export const readTextFile = (id: string, path: string) => invoke<string | null>("read_text_file", { id, path });
 
-/** Saves `text` to `path` unless the disk no longer holds `expected`; then it fails with "<path> changed on disk.". */
-export const writeTextFile = (id: string, path: string, expected: string | null, text: string) =>
-  invoke("write_text_file", { id, path, expected, text });
+/** Both the disk contents and this tab's recovery revision must still match. */
+export const writeTextFile = (id: string, path: string, expected: string | null, text: string, revision: string) =>
+  invoke<void>("write_text_file", { id, path, expected, text, revision });
+
+export const readEditorDraft = (id: string, path: string) =>
+  invoke<EditorDraft | null>("read_editor_draft", { id, path });
+
+export const saveEditorDraft = (id: string, path: string, expected: string | null, text: string | null) =>
+  invoke<string | null>("save_editor_draft", { id, path, expected, text });
 
 /** The diff comments as one prompt, anchored by path and line. */
 export const reviewPrompt = (comments: ReviewComment[]) => invoke<string>("review_prompt", { comments });
@@ -274,7 +327,7 @@ export const addMcpServer = (project: string | null, name: string, target: strin
 
 export const removeMcpServer = (project: string | null, at: number) => invoke("remove_mcp_server", { project, at });
 
-/** A scratch session on `command`'s agent, titled "Triage ADE", and the prompt that asks it to read ADE's log. */
+/** A scratch session on `command`'s agent, titled "Triage Agent", and the prompt that asks it to read Agent's log. */
 export const startTriage = (command: string[]) => invoke<{ id: string; prompt: string }>("start_triage", { command });
 
 /** The open pull requests or issues of session `id`'s repository, through `gh`. */
@@ -312,11 +365,14 @@ export const keybindings = () => invoke<Record<string, string | null>>("keybindi
 export const setKeybinding = (id: string, key: string | null, isDefault: boolean) =>
   invoke<Record<string, string | null>>("set_keybinding", { id, key, default: isDefault });
 
-/** The stored sessions, the most recently updated first. */
+/** The sessions not archived, the most recently updated first. */
 export const sessions = () => invoke<SessionInfo[]>("sessions");
 
 /** Shows `tab` in a window of its own; it comes back as a `popped_in` event when that window closes. */
-export const popOut = (tab: Tab, title: string) => invoke("pop_out", { tab, title });
+export const popOut = (tab: Tab, title: string, session: string | null) =>
+  invoke<string>("pop_out", { tab, title, session });
+export const revealPopOut = (label: string) => invoke<void>("reveal_pop_out", { label });
+export const requestPopIn = (label: string, session: string) => invoke<void>("request_pop_in", { label, session });
 
 /** Whether a turn runs: quitting then waits for a held key. */
 export const working = () => invoke<boolean>("working");
@@ -348,16 +404,3 @@ export const setProject = (path: string, change: { hidden?: boolean; pinned?: bo
 
 /** The branch of `cwd` and the pull request open from it. */
 export const sessionCard = (cwd: string) => invoke<Card>("session_card", { cwd });
-
-/** Whether on-device dictation is available on this OS (cached in Rust). */
-export const dictationAvailable = () => invoke<boolean>("dictation_available");
-
-/** Starts on-device dictation and streams events until stopped or finished. */
-export const dictationStart = (onEvent: (event: DictationEvent) => void) => {
-  const channel = new Channel<DictationEvent>();
-  channel.onmessage = onEvent;
-  return invoke("dictation_start", { channel });
-};
-
-/** Stops the active dictation session and flushes any final transcript. */
-export const dictationStop = () => invoke("dictation_stop");

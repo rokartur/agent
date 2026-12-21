@@ -6,15 +6,60 @@ import {
   lazyRouteComponent,
   Outlet,
 } from "@tanstack/react-router";
+import { lazy, Suspense } from "react";
 import { Home } from "./home";
 import type { Tab } from "./ipc";
 import { PopOut } from "./pop-out";
 import { Streams } from "./streams";
 import { WorkspacePage } from "./workspace";
+import { environmentsSearch } from "./environment-search";
+import { FirstRunGate, validateWelcomeSearch } from "./onboarding-route";
 
+import { agentSignInSearch } from "./external-mcp-search";
 const rootRoute = createRootRoute({ component: Outlet });
 
-const workspaceRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: WorkspacePage });
+const workspaceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/",
+  component: () => (
+    <FirstRunGate>
+      <WorkspacePage />
+    </FirstRunGate>
+  ),
+});
+
+const welcomeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/welcome",
+  validateSearch: validateWelcomeSearch,
+  component: lazyRouteComponent(() => import("./onboarding-page"), "WelcomePage"),
+});
+
+const AppearancePage = lazy(async () => ({ default: (await import("./appearance-page")).AppearancePage }));
+const appearanceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/appearance",
+  component: function AppearanceRoute() {
+    const navigate = appearanceRoute.useNavigate();
+    return (
+      <Suspense fallback={<p role="status">Reading appearance…</p>}>
+        <AppearancePage close={() => void navigate({ to: "/" })} />
+      </Suspense>
+    );
+  },
+});
+
+const EnvironmentsPage = lazyRouteComponent(() => import("./environment-route"), "EnvironmentsRoute");
+const environmentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/environments",
+  validateSearch: environmentsSearch,
+  component: function EnvironmentRoute() {
+    const navigate = environmentsRoute.useNavigate();
+    const search = environmentsRoute.useSearch();
+    return <EnvironmentsPage search={search} close={() => void navigate({ to: "/" })} />;
+  },
+});
 
 const aboutRoute = createRoute({ getParentRoute: () => rootRoute, path: "/about", component: Home });
 
@@ -22,9 +67,13 @@ const aboutRoute = createRoute({ getParentRoute: () => rootRoute, path: "/about"
 const popOutRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/pop-out",
-  validateSearch: (search): { tab: Tab } => ({ tab: search.tab as Tab }),
+  validateSearch: (search) => ({
+    tab: search.tab as Tab,
+    session: typeof search.session === "string" ? search.session : null,
+  }),
   component: function PopOutRoute() {
-    return <PopOut tab={popOutRoute.useSearch().tab} />;
+    const { tab, session } = popOutRoute.useSearch();
+    return <PopOut tab={tab} owner={session} />;
   },
 });
 
@@ -37,24 +86,64 @@ const terminalBenchRoute = createRoute({
   component: lazyRouteComponent(() => import("./terminal-bench"), "TerminalBench"),
 });
 
-// 412 demos in chunks of their own: only this page loads them.
-const componentsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/components",
-  validateSearch: (search): { theme: "light" | "dark" } => ({ theme: search.theme === "dark" ? "dark" : "light" }),
-  loader: async () => (await import("./components-page")).loadDemos(),
-  component: lazyRouteComponent(() => import("./components-page"), "ComponentsPage"),
-});
+// NAV-20: the @rokartur/ui gallery, 412 demos in chunks of their own, is a test page. Only a build with
+// ADE_GALLERY=1 or the dev server has the route; a production build drops it with its page, demos and styles.
+const componentsRoute = () =>
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/components",
+    validateSearch: (search): { theme: "light" | "dark" } => ({ theme: search.theme === "dark" ? "dark" : "light" }),
+    loader: async () => (await import("./components-page")).loadDemos(),
+    component: lazyRouteComponent(() => import("./components-page"), "ComponentsPage"),
+  });
 
 // Hash history: the app's asset protocol serves index.html at its root only.
+const ConnectAgentPage = lazyRouteComponent(() => import("./external-mcp-routes"), "ConnectAgentPage");
+const ApproveAgentPage = lazyRouteComponent(() => import("./external-mcp-routes"), "ApproveAgentPage");
+const connectAgentRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/connect-agent",
+  component: function ConnectAgentRoute() {
+    const navigate = connectAgentRoute.useNavigate();
+    return (
+      <ConnectAgentPage
+        close={() => void navigate({ to: "/" })}
+        review={(request) => void navigate({ to: "/approve-agent", search: { request } })}
+      />
+    );
+  },
+});
+const approveAgentRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/approve-agent",
+  validateSearch: agentSignInSearch,
+  component: function ApproveAgentRoute() {
+    const navigate = approveAgentRoute.useNavigate();
+    const { request } = approveAgentRoute.useSearch();
+    return (
+      <ApproveAgentPage
+        request={request}
+        review={(next) => void navigate({ to: "/approve-agent", search: next ? { request: next } : {} })}
+        connect={() => void navigate({ to: "/connect-agent" })}
+        close={() => void navigate({ to: "/" })}
+      />
+    );
+  },
+});
+
 export const router = createRouter({
   routeTree: rootRoute.addChildren([
     workspaceRoute,
+    connectAgentRoute,
+    approveAgentRoute,
+    welcomeRoute,
     aboutRoute,
+    appearanceRoute,
+    environmentsRoute,
     popOutRoute,
     streamsRoute,
     terminalBenchRoute,
-    componentsRoute,
+    ...(__ADE_GALLERY__ ? [componentsRoute()] : []),
   ]),
   history: createHashHistory(),
 });

@@ -1,0 +1,315 @@
+// The Voice page of Settings: what it works out of the app's answer, and the page rendered to a string for the labels
+// a screen reader and the e2e suite find. The status here is made up; no command is called.
+import type { ComponentProps } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, test } from "vitest";
+import type { VoiceModel, VoiceStatus } from "./media-ipc";
+import {
+  SPEED_CHOICES,
+  VOICE_LANGUAGES,
+  actionLabel,
+  engineChoices,
+  engineLine,
+  englishOnly,
+  languageChoices,
+  languageNote,
+  meter,
+  modelRow,
+  modelRows,
+  modelSize,
+  percent,
+} from "./voice-settings-model";
+import { VoiceSettingsView, type VoiceSettingsActions } from "./voice-settings.tsx";
+
+const model = (name: string, change: Partial<VoiceModel> = {}): VoiceModel => ({
+  name,
+  bytes: 574_041_195,
+  speed: 3,
+  accuracy: 4,
+  known: true,
+  state: "missing",
+  received: 0,
+  problem: null,
+  ...change,
+});
+
+const STOPPED = "The download of base stopped: (18) transfer closed. Download it again to go on from where it stopped.";
+
+const STATUS: VoiceStatus = {
+  engines: [
+    { id: "apple", label: "On-device (Apple)", available: true, live: true, reason: null },
+    {
+      id: "whisper",
+      label: "Whisper (local model)",
+      available: false,
+      live: false,
+      reason: "Transcription needs whisper-server. Install it: brew install whisper-cpp",
+    },
+  ],
+  engine: "apple",
+  recorder: null,
+  model: "large-v3-turbo-q5_0",
+  language: "pl",
+  models: [
+    model("large-v3-turbo-q5_0", { state: "installed" }),
+    model("large-v3", { bytes: 3_095_033_483, speed: 1, accuracy: 5 }),
+    model("small.en", { bytes: 487_614_201, speed: 4, accuracy: 3, state: "installed" }),
+    model("base", {
+      bytes: 147_951_465,
+      speed: 5,
+      accuracy: 2,
+      state: "partial",
+      received: 73_000_000,
+      problem: STOPPED,
+    }),
+    model("tiny", { bytes: 77_691_713, speed: 5, accuracy: 1, state: "downloading", received: 31_000_000 }),
+    model("my-own", { bytes: 1_234_567, speed: 0, accuracy: 0, known: false, state: "installed" }),
+  ],
+};
+
+describe("the choices of the Voice page (SET-14, SET-15)", () => {
+  test("the languages are the CLI's, with the one in settings.json when it is another code", () => {
+    expect(VOICE_LANGUAGES.map((language) => language.value)).toEqual([
+      "auto",
+      "en",
+      "pl",
+      "de",
+      "es",
+      "fr",
+      "it",
+      "pt",
+      "uk",
+      "ru",
+      "ja",
+      "zh",
+    ]);
+    expect(languageChoices("pl")).toHaveLength(12);
+    expect(languageChoices("pl")[2]).toEqual({ value: "pl", label: "Polish" });
+    expect(languageChoices("")).toHaveLength(12);
+    expect(languageChoices("pt-BR").at(-1)).toEqual({ value: "pt-BR", label: "pt-BR" });
+    // The list handed out is a copy: a caller that changes it does not change the next one.
+    languageChoices("pl").pop();
+    expect(languageChoices("pl")).toHaveLength(12);
+  });
+
+  test("the engines start with the app's own pick and keep the ones that cannot run, marked", () => {
+    expect(engineChoices(STATUS, "auto")).toEqual([
+      { value: "auto", label: "Automatic (On-device (Apple))" },
+      { value: "apple", label: "On-device (Apple)" },
+      { value: "whisper", label: "Whisper (local model) (not available)" },
+    ]);
+    expect(engineChoices({ engines: [], engine: null }, "auto")).toEqual([{ value: "auto", label: "Automatic" }]);
+    expect(engineChoices(STATUS, "cloud").at(-1)).toEqual({ value: "cloud", label: "cloud (not on this device)" });
+    expect(engineChoices(STATUS, "whisper")).toHaveLength(3);
+  });
+
+  test("an engine's line says how it hears, or why it cannot", () => {
+    expect(engineLine({ available: true, live: true, reason: null })).toBe("Ready. Shows the words while you speak.");
+    expect(engineLine({ available: true, live: false, reason: null })).toBe(
+      "Ready. Writes the words when the recording ends.",
+    );
+    expect(engineLine({ available: false, live: false, reason: " Recording needs ffmpeg. " })).toBe(
+      "Recording needs ffmpeg.",
+    );
+    expect(engineLine({ available: false, live: true, reason: null })).toBe("Not available on this device.");
+  });
+
+  test("the read-aloud speeds are T3 Code's four", () => {
+    expect(SPEED_CHOICES).toEqual([
+      { value: "0.75", label: "0.75×" },
+      { value: "1", label: "1×" },
+      { value: "1.25", label: "1.25×" },
+      { value: "1.5", label: "1.5×" },
+    ]);
+  });
+});
+
+describe("the whisper models of the Voice page (CMD-20, SET-15)", () => {
+  test("a size reads as in the CLI", () => {
+    expect(modelSize(574_041_195)).toBe("574 MB");
+    expect(modelSize(999_999_999)).toBe("999 MB");
+    expect(modelSize(1_000_000_000)).toBe("1.0 GB");
+    expect(modelSize(3_095_033_483)).toBe("3.1 GB");
+    expect(modelSize(0)).toBe("");
+    expect(modelSize(Number.NaN)).toBe("");
+  });
+
+  test("a mark is five dots", () => {
+    expect(meter(3)).toBe("●●●○○");
+    expect(meter(0)).toBe("○○○○○");
+    expect(meter(9)).toBe("●●●●●");
+    expect(meter(Number.NaN)).toBe("○○○○○");
+  });
+
+  test("the percent on disk never reads 100 before the app says the model is whole", () => {
+    expect(percent({ bytes: 200, received: 50 })).toBe(25);
+    expect(percent({ bytes: 200, received: 199 })).toBe(99);
+    expect(percent({ bytes: 200, received: 200 })).toBe(99);
+    expect(percent({ bytes: 200, received: 900 })).toBe(99);
+    expect(percent({ bytes: 0, received: 5 })).toBe(0);
+    expect(percent({ bytes: 200, received: -1 })).toBe(0);
+  });
+
+  test("a row says its state and offers what can be done with it", () => {
+    const rows = Object.fromEntries(modelRows(STATUS, "").map((row) => [row.model.name, row]));
+    expect(rows["large-v3-turbo-q5_0"]).toMatchObject({ inUse: true, status: "In use", actions: [] });
+    expect(rows["large-v3"]).toMatchObject({ inUse: false, status: "", actions: ["download"] });
+    expect(rows["small.en"]).toMatchObject({ status: "Installed", actions: ["use", "delete"] });
+    expect(rows.base).toMatchObject({ status: "Paused at 49% · 73 of 147 MB", actions: ["resume", "delete"] });
+    expect(rows.tiny).toMatchObject({ status: "Downloading 39% · 31 of 77 MB", actions: ["cancel"] });
+    expect(rows["my-own"]).toMatchObject({ status: "Installed", actions: ["use", "delete"] });
+  });
+
+  test("the model in use is never offered for deleting, and one that is not here says so", () => {
+    expect(modelRow(model("base", { state: "partial", received: 5 }), "base").actions).toEqual(["resume"]);
+    expect(modelRow(model("base"), "base")).toMatchObject({
+      inUse: true,
+      status: "In use, but not on this device",
+      actions: ["download"],
+    });
+    // A name from settings.json the list does not know cannot be fetched.
+    expect(modelRow(model("distil", { known: false, bytes: 0, speed: 0, accuracy: 0 }), "distil")).toMatchObject({
+      status: "In use, but not on this device",
+      actions: [],
+    });
+  });
+
+  test("the search keeps the models whose name has every word, in the CLI's order", () => {
+    const names = (query: string) => modelRows(STATUS, query).map((row) => row.model.name);
+    expect(names("")).toEqual(STATUS.models.map((entry) => entry.name));
+    expect(names("  LARGE   q5 ")).toEqual(["large-v3-turbo-q5_0"]);
+    expect(names("large")).toEqual(["large-v3-turbo-q5_0", "large-v3"]);
+    expect(names(".en")).toEqual(["small.en"]);
+    expect(names("zzz")).toEqual([]);
+  });
+
+  test("an English-only model with another language warns as the CLI does", () => {
+    expect(englishOnly("small.en-q5_1")).toBe(true);
+    expect(englishOnly("small")).toBe(false);
+    expect(languageNote({ model: "small.en", language: "pl" })).toBe(
+      "small.en hears English only, so Voice language pl does not apply.",
+    );
+    expect(languageNote({ model: "small.en", language: "en" })).toBeNull();
+    expect(languageNote({ model: "small.en", language: "auto" })).toBeNull();
+    expect(languageNote({ model: "small", language: "pl" })).toBeNull();
+  });
+
+  test("deleting asks twice", () => {
+    expect(actionLabel("delete", false)).toBe("Delete");
+    expect(actionLabel("delete", true)).toBe("Delete for good?");
+    expect(actionLabel("use", true)).toBe("Use");
+    expect((["download", "resume", "cancel"] as const).map((action) => actionLabel(action, false))).toEqual([
+      "Download",
+      "Resume",
+      "Cancel",
+    ]);
+  });
+});
+
+describe("the Voice page as it renders (CMD-20, SET-14, SET-15)", () => {
+  const actions: VoiceSettingsActions = {
+    engine: () => {},
+    language: () => {},
+    model: () => {},
+    rate: () => {},
+    skipCode: () => {},
+    privacy: () => {},
+  };
+  const page = (change: Partial<ComponentProps<typeof VoiceSettingsView>> = {}) =>
+    renderToStaticMarkup(
+      <VoiceSettingsView
+        status={STATUS}
+        prefs={{ voiceEngine: "auto", readAloudRate: 1.25, skipCodeBlocks: true }}
+        problem=""
+        privacy
+        actions={actions}
+        {...change}
+      />,
+    );
+  const text = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  /** The names of the buttons of the model rows, in the order they are read. */
+  const modelButtons = (markup: string) =>
+    [...markup.matchAll(/aria-label="((?:Use|Download|Resume|Cancel|Delete)[^"]*)"/g)].map((found) => found[1]);
+
+  test("it has the three parts with their choices as they stand", () => {
+    const html = page();
+    const read = text(html);
+    for (const heading of ["Voice input", "Whisper", "Read aloud"]) {
+      expect(html).toContain(`<section aria-label="${heading}"`);
+      expect(read).toContain(heading);
+    }
+    for (const label of ["Engine", "Language", "Speed", "Find a model", "Skip code blocks"]) {
+      expect(read).toContain(label);
+    }
+    expect(read).toContain("Automatic (On-device (Apple))");
+    expect(read).toContain("Polish");
+    expect(read).toContain("1.25×");
+    expect(read).toContain("Model in use: large-v3-turbo-q5_0");
+  });
+
+  test("each engine says that it is ready or what it needs", () => {
+    const read = text(page());
+    expect(read).toContain("On-device (Apple) — Ready. Shows the words while you speak.");
+    expect(read).toContain(
+      "Whisper (local model) — Transcription needs whisper-server. Install it: brew install whisper-cpp",
+    );
+    expect(read).not.toContain("Audio recordings:");
+    expect(text(page({ status: { ...STATUS, recorder: "Recording needs ffmpeg." } }))).toContain(
+      "Audio recordings: Recording needs ffmpeg.",
+    );
+  });
+
+  test("the privacy pages are offered only where the system has them", () => {
+    expect(text(page())).toContain("Open Microphone settings");
+    expect(text(page())).toContain("Open Speech Recognition settings");
+    expect(text(page({ privacy: false }))).not.toContain("Open Microphone settings");
+  });
+
+  test("each model is a named row with its marks, size, state and buttons", () => {
+    const html = page();
+    for (const entry of STATUS.models) expect(html).toContain(`<li aria-label="${entry.name}"`);
+    expect(modelButtons(html)).toEqual([
+      "Download large-v3",
+      "Use small.en",
+      "Delete small.en",
+      "Resume base",
+      "Delete base",
+      "Cancel tiny",
+      "Use my-own",
+      "Delete my-own",
+    ]);
+    expect(html).toContain('aria-label="Speed 1 of 5, accuracy 5 of 5"');
+    const read = text(html);
+    expect(read).toContain("speed ●○○○○ accuracy ●●●●●");
+    expect(read).toContain("3.1 GB");
+    expect(read).toContain("In use");
+    expect(read).toContain("Downloading 39% · 31 of 77 MB");
+    expect(read).toContain("Paused at 49% · 73 of 147 MB");
+    expect(read.match(/English only/g)).toHaveLength(1);
+    // A model the list does not know has no marks.
+    expect(html.match(/aria-label="Speed \d of 5, accuracy \d of 5"/g)).toHaveLength(STATUS.models.length - 1);
+  });
+
+  test("a download that stopped says why in its row, and a refused change at the top", () => {
+    const html = page({ problem: "small is not on this device yet. Download it first." });
+    const alerts = [...html.matchAll(/<p role="alert"[^>]*>([^<]*)<\/p>/g)].map((found) => found[1]);
+    expect(alerts).toEqual(["small is not on this device yet. Download it first.", STOPPED]);
+    expect(page()).not.toContain("small is not on this device yet.");
+  });
+
+  test("an English-only model in use with another language shows the CLI's warning", () => {
+    const status = { ...STATUS, model: "small.en" };
+    const html = page({ status });
+    expect(html).toMatch(
+      /<p role="status"[^>]*>small\.en hears English only, so Voice language pl does not apply\.<\/p>/,
+    );
+    expect(text(html)).toContain("Model in use: small.en");
+    // The model in use has no Delete; the one it replaced has it back.
+    expect(modelButtons(html).slice(0, 3)).toEqual([
+      "Use large-v3-turbo-q5_0",
+      "Delete large-v3-turbo-q5_0",
+      "Download large-v3",
+    ]);
+    expect(page()).not.toContain("hears English only");
+  });
+});

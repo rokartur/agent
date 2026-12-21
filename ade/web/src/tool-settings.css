@@ -1,0 +1,223 @@
+/* Settings → Tools in T3's settings geometry (WorkspacePageContainer "readable", SettingsSection, SettingsRow): a
+   column of at most 56rem with 20px gutters (24px from 40rem), sections 32px apart, a 16px semibold title over a
+   rounded group whose rows sit 12px/16px in and are split by a hairline. Colors come from the design system's tokens. */
+.tool-settings-page {
+  color: var(--foreground);
+}
+.tool-settings-page h1:focus {
+  outline: none;
+}
+.tool-settings-scroll {
+  scrollbar-gutter: stable both-edges;
+}
+.tool-settings-column {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  width: 100%;
+  max-width: 56rem;
+  margin-inline: auto;
+  padding: 24px 20px 48px;
+}
+@media (min-width: 40rem) {
+  .tool-settings-column {
+    padding-inline: 24px;
+  }
+}
+
+.tool-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tool-settings-section:focus {
+  outline: none;
+}
+.tool-settings-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  column-gap: 16px;
+  row-gap: 4px;
+  min-height: 28px;
+  padding-inline: 12px;
+}
+@media (min-width: 40rem) {
+  .tool-settings-section-head {
+    padding-inline: 16px;
+  }
+}
+.tool-settings-section-head h2 {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.tool-settings-section-action {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-height: 28px;
+}
+.tool-settings-section-description {
+  width: 100%;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+
+.tool-settings-group {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-raised, var(--background));
+  overflow: hidden;
+}
+.tool-settings-group > * + * {
+  border-top: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+}
+
+.tool-settings-row {
+  container: tool-settings-row / inline-size;
+  padding: 12px;
+}
+@media (min-width: 40rem) {
+  .tool-settings-row {
+    padding-inline: 16px;
+  }
+}
+.tool-settings-row:focus-within {
+  background: color-mix(in oklab, var(--foreground) 2%, transparent);
+}
+.tool-settings-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+@container tool-settings-row (min-width: 32rem) {
+  .tool-settings-row-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 32px;
+  }
+  .tool-settings-row-control {
+    justify-content: flex-end;
+    width: auto;
+  }
+}
+.tool-settings-row-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+.tool-settings-row-text h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.tool-settings-row-text > p {
+  max-width: 42rem;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.tool-settings-row-status {
+  padding-top: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+.tool-settings-row-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.tool-settings-note {
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+@media (min-width: 40rem) {
+  .tool-settings-note {
+    padding-inline: 16px;
+  }
+}
+.tool-settings-note[data-tone="warning"] {
+  color: var(--color-tone-amber, var(--text-secondary));
+}
+
+.tool-settings-mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* A server's target and an approval entry: code text that never pushes the row wider than the column. */
+.tool-settings-target {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.tool-settings-entry {
+  max-height: 16rem;
+  overflow: auto;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--foreground) 4%, transparent);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre;
+}
+
+/* Pairs in the server dialog: name, value, the remove button. */
+.tool-settings-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+
+.tool-settings-skill-list {
+  max-height: 28rem;
+  overflow-y: auto;
+}
+
+.tool-settings-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-settings-row:focus-within {
+    transition: none;
+  }
+}

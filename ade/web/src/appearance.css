@@ -1,0 +1,416 @@
+/* Appearance (T3-143, T3-144, T3-145). appearance.ts sets the variables and attributes on the root element; the rules
+   here are what reads them. Every rule on the app's own classes has the specificity of `:root` plus one class, so it wins
+   over index.css and window.css whatever order the style sheets load in. */
+
+/* Chat width: comfortable is index.css's own 736px; wide and full let the transcript and the composer grow with it. */
+:root[data-chat-width="wide"] .chat-body {
+  --content-width: min(60rem, calc(100% - var(--content-gutter) * 2));
+}
+:root[data-chat-width="full"] .chat-body {
+  --content-width: calc(100% - var(--content-gutter) * 2);
+}
+
+/* Fonts. The window's own text takes the interface family; the composer has its own pair of variables, which equal the
+   interface's until fonts are separated; code takes its own once its size or family was changed. */
+:root .workspace {
+  --window-font: var(
+    --appearance-font-sans,
+    -apple-system,
+    "system-ui",
+    "Inter Variable",
+    "Segoe UI",
+    system-ui,
+    sans-serif
+  );
+}
+:root .composer-wrap [data-slot="prompt-input-textarea"] {
+  font-family: var(--appearance-font-composer, var(--window-font, system-ui));
+  font-size: var(--appearance-font-size-prompt, 14px);
+  line-height: calc(var(--appearance-font-size-prompt, 14px) * 1.625);
+}
+:root[data-code-font="true"] :is(pre, .cm-editor) {
+  font-family: var(--appearance-font-code, var(--font-mono));
+  font-size: var(--appearance-font-size-code, 13px);
+}
+
+/* Glass: what floats over the page lets it show through by as much as the setting leaves, and blurs what is behind.
+   The kit paints a menu, the popup of a select, a popover and a dialog on the element its SDK marks `data-presentation`:
+   that element takes the glass, and what is in it (the list of a select, a group in a popover) is not painted again, or
+   the popup would let nothing through. A menu written by hand floats the same way. The composer and what opens out
+   of it read `--appearance-glass` themselves (index.css, composer-editor.css, question-form.css), with the same
+   blur. Where nothing can be blurred the surfaces stay solid, as theirs do. */
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  :root[data-glass="true"]
+    :is([data-presentation][data-slot$="-content"], [role="menu"]:not([data-presentation], [data-presentation] *)) {
+    background-color: color-mix(in srgb, var(--surface-raised) var(--appearance-glass, 80%), transparent);
+    -webkit-backdrop-filter: var(--composer-backdrop, blur(12px) saturate(1.14));
+    backdrop-filter: var(--composer-backdrop, blur(12px) saturate(1.14));
+  }
+}
+
+/* Reduced motion, from the system or from the setting: nothing animates, everything still arrives. */
+:root[data-reduced-motion="true"] *,
+:root[data-reduced-motion="true"] *::before,
+:root[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  animation-delay: 0s !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+}
+
+/* High contrast: the focus ring is the one thing that must never be hard to find. */
+:root[data-high-contrast="true"] :focus-visible {
+  outline: 3px solid var(--focus-outline, currentColor) !important;
+  outline-offset: 2px !important;
+}
+:root[data-high-contrast="true"] .appearance-page {
+  --appearance-line: var(--foreground);
+}
+
+/* ---- the page ------------------------------------------------------------------------------------------------ */
+
+.appearance-page {
+  --appearance-line: var(--border-strong);
+  font-family: var(--appearance-font-sans, var(--window-font, system-ui));
+  color: var(--foreground);
+}
+.appearance-page h1:focus {
+  outline: none;
+}
+.appearance-body {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  min-height: 0;
+  max-width: 760px;
+  width: 100%;
+  padding-bottom: 48px;
+}
+.appearance-section > h2 {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding-bottom: 8px;
+}
+.appearance-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.appearance-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 12px 16px;
+  min-height: 56px;
+}
+.appearance-row + .appearance-row {
+  border-top: 1px solid var(--border);
+}
+.appearance-row[data-stack="true"] {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.appearance-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  /* Beside its control when there is room, above it when there is not. */
+  flex: 1 1 14rem;
+}
+.appearance-theme .appearance-row-text {
+  flex: none;
+}
+.appearance-row-text > :first-child {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+.appearance-row-text > :not(:first-child) {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+.appearance-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* A native range, drawn with the kit's tokens: it keeps the keyboard, the pointer and the screen reader of the browser. */
+.appearance-range {
+  --fill: 0%;
+  -webkit-appearance: none;
+  appearance: none;
+  width: 200px;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 auto;
+  height: 24px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.appearance-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--surface-muted) var(--fill));
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.appearance-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: var(--surface-raised);
+  border: 2px solid var(--accent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 20%);
+}
+.appearance-range:focus-visible {
+  outline: none;
+}
+.appearance-range:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--focus-outline, var(--accent));
+  outline-offset: 2px;
+}
+.appearance-range:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.appearance-value {
+  min-width: 52px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* Theme cards */
+.appearance-themes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 12px;
+  padding: 16px;
+}
+.appearance-theme {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  cursor: pointer;
+}
+.appearance-theme:hover {
+  border-color: var(--border-strong);
+}
+.appearance-theme[aria-checked="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.appearance-theme:focus-visible {
+  outline: 2px solid var(--focus-outline, var(--accent));
+  outline-offset: 2px;
+}
+.appearance-swatch {
+  display: flex;
+  height: 44px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  forced-color-adjust: none;
+}
+.appearance-swatch > span {
+  flex: 1;
+}
+.appearance-swatch > span:first-child {
+  flex: 2.4;
+}
+.appearance-theme-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 16px 14px;
+}
+
+/* The theme editor */
+.appearance-tokens {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px 16px;
+  padding: 16px;
+}
+.appearance-token {
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  align-items: center;
+  border-radius: 8px;
+  padding: 4px;
+}
+.appearance-token[data-picked="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.appearance-token > label {
+  grid-column: 2;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.appearance-token > input[type="text"] {
+  grid-column: 2;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--background);
+  color: var(--foreground);
+  font: 12px/16px var(--font-mono, monospace);
+}
+.appearance-token > input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.appearance-token > .appearance-chip {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  forced-color-adjust: none;
+  position: relative;
+  overflow: hidden;
+}
+/* The native color picker sits over the chip, invisible: a click on the chip opens it. */
+.appearance-chip > input[type="color"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+}
+.appearance-chip > input[type="color"]:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--focus-outline);
+  outline-offset: 1px;
+}
+/* Custom CSS says itself when it is paused: appearance-css.ts keeps the switch this asks about. */
+.appearance-css-paused {
+  display: none;
+}
+@container style(--appearance-custom-css: paused) {
+  .appearance-css-paused {
+    display: block;
+  }
+}
+/* appearance-apply.ts names the text tokens it had to replace on the root element. */
+.appearance-legibility-note {
+  display: none;
+}
+:root[data-appearance-legibility] .appearance-legibility-note {
+  display: block;
+}
+
+.appearance-css {
+  width: 100%;
+  min-height: 160px;
+  resize: vertical;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--background);
+  color: var(--foreground);
+  font: 12px/18px var(--font-mono, monospace);
+  tab-size: 2;
+}
+
+/* Typography previews */
+.appearance-sample {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--border-strong);
+  background: var(--background);
+  overflow-wrap: anywhere;
+}
+.appearance-sample[data-kind="interface"] {
+  font-family: var(--appearance-font-sans, var(--window-font, system-ui));
+  font-size: var(--appearance-font-size-ui, 16px);
+}
+.appearance-sample[data-kind="prompt"] {
+  font-family: var(--appearance-font-composer, var(--window-font, system-ui));
+  font-size: var(--appearance-font-size-prompt, 14px);
+}
+.appearance-sample[data-kind="code"] {
+  font-family: var(--appearance-font-code, var(--font-mono, monospace));
+  font-size: var(--appearance-font-size-code, 13px);
+  white-space: pre;
+  overflow-x: auto;
+}
+.appearance-sample[data-kind="terminal"] {
+  font-family: var(--appearance-font-terminal, var(--font-mono, monospace));
+  font-size: var(--appearance-font-size-terminal, 12px);
+  white-space: pre;
+  overflow-x: auto;
+  background: #101014;
+  color: #e6e6ea;
+}
+
+/* The panel animation preview */
+.appearance-stage {
+  position: relative;
+  height: 56px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  overflow: hidden;
+}
+.appearance-panel-demo {
+  position: absolute;
+  inset: 6px auto 6px 6px;
+  width: 38%;
+  border-radius: 6px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-strong);
+  transform: translateX(0);
+  transition: transform var(--appearance-panel-duration, 0ms) ease-out;
+}
+.appearance-stage[data-open="false"] .appearance-panel-demo {
+  transform: translateX(-110%);
+}
+
+@media (forced-colors: active) {
+  .appearance-range::-webkit-slider-thumb {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: ButtonText;
+  }
+  .appearance-theme[aria-checked="true"] {
+    outline: 2px solid Highlight;
+  }
+}
+
+/* The kit draws an unselected segment in its muted gray, which is 4.39:1 on the segment track in the light theme:
+   a shade short of 4.5:1. On this page it takes the secondary text color. */
+.appearance-page button[data-value][aria-pressed="false"],
+.appearance-page button[data-value][aria-pressed="false"] span {
+  color: var(--text-secondary);
+}

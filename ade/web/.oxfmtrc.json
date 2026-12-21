@@ -1,1 +1,1 @@
-{ "printWidth": 120, "ignorePatterns": ["src/bindings.ts"] }
+{ "printWidth": 120, "ignorePatterns": ["src/bindings.ts", "src/*-bindings.ts"] }

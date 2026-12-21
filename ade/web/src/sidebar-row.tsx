@@ -1,0 +1,787 @@
+// The sidebar's rows and headings, as T3 Code 0.1.18 (6517, MIT) draws them in `SidebarThreadRow.tsx`,
+// `SidebarDraftBlock.tsx`, `SidebarProjectFolderHeader.tsx`, `SidebarThreadGroup.tsx` and `SidebarListMarkers.tsx`: a
+// card with the project and the status on top, the title in the middle and the machine and agent below; a
+// one-line row in a project folder; an outline row under a thread group. They only draw: the list in sidebar.tsx
+// lays them out, drags them and opens their menus.
+import { cn } from "cn";
+import { useEffect, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { brands } from "./brands";
+import { Brand, Icon } from "./icon";
+import type { Status } from "./ipc";
+import {
+  projectColor,
+  projectMonogram,
+  snoozeWakeLabel,
+  type ListSection,
+  type ResolvedSnoozePreset,
+  type ThreadGroup,
+  type ThreadRow,
+} from "./sidebar-model";
+
+export type Modifiers = { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean };
+/** Where a menu opens: at the pointer, or beside an element for the keyboard (BAR-46). */
+export type MenuAnchor = { x: number; y: number } | Element;
+export type MenuKind = "row" | "snooze";
+export type SweepAction = "settle" | "unsettle" | "unsnooze";
+
+export type RowHandlers = {
+  onClick: (id: string, event: Modifiers) => void;
+  onMenu: (id: string, anchor: MenuAnchor, kind?: MenuKind) => void;
+  onSettle: (id: string) => void;
+  onUnsettle: (id: string) => void;
+  onWake: (id: string) => void;
+  onSnooze: (id: string, until: string) => void;
+  onCustomSnooze: (id: string) => void;
+  onDismissWoke: (id: string) => void;
+  onDiscard: (id: string) => void;
+  onUnpin: (id: string) => void;
+  /** Commits a new title, or cancels the rename with null. */
+  onRename: (id: string, title: string | null) => void;
+  onStartRename?: (id: string) => void;
+  onToggleChildren: (id: string) => void;
+  onDropFiles: (id: string, files: File[]) => void;
+  /** A press on Settle, Un-settle or Wake, which a drag over more rows turns into a sweep (BAR-32). */
+  onSweepStart: (id: string, action: SweepAction, event: PointerEvent) => void;
+};
+
+export const STATUS_LABELS: Record<Status, string> = {
+  needs_you: "Needs you",
+  failed: "Failed",
+  done: "Done",
+  working: "Working",
+  waiting: "Waiting",
+  starting: "Starting",
+  idle: "Idle",
+  asleep: "Asleep",
+};
+
+export type RowStatus = {
+  label: string;
+  tone: "info" | "muted" | "attention" | "error" | "success";
+  status: Status | "woke";
+};
+
+/** The label that takes the time's place, as T3's `resolveThreadStatusPresentation`; null leaves the time. */
+export function rowStatus(row: Pick<ThreadRow, "status">, woke: boolean): RowStatus | null {
+  switch (row.status) {
+    case "working":
+      return { label: "Working", tone: "info", status: "working" };
+    case "starting":
+      return { label: "Starting", tone: "info", status: "starting" };
+    case "waiting":
+      return { label: "Waiting", tone: "muted", status: "waiting" };
+    case "needs_you":
+      return { label: "Needs you", tone: "attention", status: "needs_you" };
+    case "failed":
+      return { label: "Failed", tone: "error", status: "failed" };
+  }
+  if (woke) return { label: "Woke", tone: "info", status: "woke" };
+  if (row.status === "done") return { label: "Done", tone: "success", status: "done" };
+  return null;
+}
+
+/** `now`, `5m`, `3h`, `2d`: core's `ago`, for times the client keeps. */
+export function compactAgo(at: number, now: number) {
+  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
+  if (minutes === 0) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;
+  return `${Math.floor(minutes / 1440)}d`;
+}
+
+/** One glyph per status, the same in a row, a card and the bell (BAR-26). */
+export function StatusGlyph({ status }: { status: Status }) {
+  const dot = (tone: string) => <span className={cn("sb-dot", tone)} />;
+  const ring = (tone: string) => <span className={cn("sb-ring", tone)} />;
+  const glyph = {
+    working: <Spinner />,
+    starting: ring("sb-tone-strong"),
+    needs_you: dot("sb-tone-warning"),
+    done: dot("sb-tone-success"),
+    failed: dot("sb-tone-danger"),
+    waiting: <Icon name="bell" className="size-3.5" />,
+    idle: ring("sb-tone-muted"),
+    asleep: <Icon name="moon" className="size-3.5" />,
+  }[status];
+  return (
+    <span role="img" aria-label={STATUS_LABELS[status]} data-status={status} className="sb-glyph">
+      {glyph}
+    </span>
+  );
+}
+
+let offscreen: IntersectionObserver | undefined;
+/** Mechanic 9: every spinner turns on the compositor's clock, and one off screen stops. */
+function Spinner() {
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const spinner = ref.current;
+    if (!spinner || typeof IntersectionObserver === "undefined") return;
+    offscreen ??= new IntersectionObserver((entries) => {
+      for (const entry of entries) entry.target.toggleAttribute("data-offscreen", !entry.isIntersecting);
+    });
+    offscreen.observe(spinner);
+    return () => offscreen?.unobserve(spinner);
+  }, []);
+  return <span ref={ref} className="sb-spinner" />;
+}
+
+const IMAGE = /^(\/|data:|https?:|asset:|blob:)/;
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** Whether a row steps back, as T3's `shouldRecedeThreadListRow`: busy, which also dims it, or read with nothing new. */
+export function recedes(
+  row: Pick<ThreadRow, "status" | "info">,
+  state: { current: boolean; picked: boolean; woke: boolean },
+): "working" | "quiet" | null {
+  if (state.current || state.picked) return null;
+  switch (row.status) {
+    case "working":
+    case "starting":
+      return "working";
+    case "waiting":
+      return "quiet";
+    case "idle":
+    case "asleep":
+      return row.info?.unread || state.woke ? null : "quiet";
+    default:
+      // Done is unread; Needs you and Failed ask for the user.
+      return null;
+  }
+}
+
+/** A project's icon: its emoji or image, else T3's two-letter monogram; a session without a project shows a sheet. */
+export function ProjectMark({
+  label,
+  icon,
+  scratch,
+  className,
+}: {
+  label: string;
+  icon: string | null | undefined;
+  scratch?: boolean;
+  className?: string;
+}) {
+  if (icon && IMAGE.test(icon))
+    return (
+      <span className={cn("sb-mark sb-mark-image", className)} aria-hidden>
+        <img src={icon} alt="" />
+      </span>
+    );
+  if (icon)
+    return (
+      <span className={cn("sb-mark sb-mark-emoji", className)} aria-hidden>
+        {icon}
+      </span>
+    );
+  if (scratch)
+    return (
+      <span className={cn("sb-mark sb-mark-scratch", className)} data-scratch="true" aria-hidden>
+        <Icon name="file-text" className="size-3" />
+      </span>
+    );
+  // T3's `ProjectMonogram`: a tinted 16-unit tile, its letters squeezed to one or two glyph widths.
+  const text = projectMonogram(label);
+  const one = [...graphemes.segment(text)].length === 1;
+  return (
+    <span className={cn("sb-mark sb-monogram", className)} data-color={projectColor(label)} aria-hidden>
+      <svg viewBox="0 0 16 16">
+        <text
+          x="8"
+          y="10.8"
+          textAnchor="middle"
+          fill="currentColor"
+          fontSize="8.25"
+          fontWeight="700"
+          textLength={one ? 6 : 12}
+          lengthAdjust="spacingAndGlyphs"
+          textRendering="geometricPrecision"
+        >
+          {text}
+        </text>
+      </svg>
+    </span>
+  );
+}
+
+function AgentMark({ agent }: { agent: string }) {
+  return (
+    <span className="sb-agent" title={agent}>
+      <Brand name={brands[agent] ? agent : "agent"} className="size-3.5" />
+    </span>
+  );
+}
+
+function stopped(handler: () => void) {
+  return (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    handler();
+  };
+}
+
+/** The title's field while renaming: Enter or leaving it saves, Escape keeps the old title (BAR-45). */
+function RenameField({ id, title, onRename }: { id: string; title: string; onRename: RowHandlers["onRename"] }) {
+  const done = useRef(false);
+  const finish = (value: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    const next = value?.trim();
+    onRename(id, next && next !== title ? next : null);
+  };
+  return (
+    <input
+      aria-label="Thread title"
+      dir="auto"
+      className="sb-rename"
+      defaultValue={title}
+      // oxlint-disable-next-line jsx-a11y/no-autofocus -- the rename starts from F2 or the menu, which asked for the field.
+      autoFocus
+      onFocus={(event) => event.currentTarget.select()}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        if (event.key === "Enter") finish(event.currentTarget.value);
+        else if (event.key === "Escape") finish(null);
+      }}
+      onBlur={(event) => finish(event.currentTarget.value)}
+    />
+  );
+}
+
+export type ThreadCardProps = {
+  row: ThreadRow;
+  section: ListSection;
+  /** A card in the inbox, a one-line row in a project folder, or an outline row under a thread group. */
+  variant: "card" | "folder" | "outline";
+  /** Folder rows on two lines (`boringSidebarMultilineRows`). */
+  multiline?: boolean;
+  depth?: number;
+  current: boolean;
+  picked: boolean;
+  now: number;
+  presets: ResolvedSnoozePreset[];
+  renaming: boolean;
+  woke: boolean;
+  projectIcon?: string | null;
+  /** This machine's name, which a local thread's bottom line shows as T3 Code's environment label. */
+  machine?: string | null;
+  /** The group's color behind an outline row (`sidebarThreadGroupTint`). */
+  tint?: string | null;
+  lastInGroup?: boolean;
+  /** ADE's toggle under a parent: its crew, or its folded children. */
+  childToggle?: string | null;
+  /** Picked by a settle sweep, or the row a drag lands on. */
+  sweeping?: boolean;
+  dropTarget?: boolean;
+  /** Archived or read-only: no controls change it and it is not dragged. */
+  readOnly?: boolean;
+  handlers: RowHandlers;
+};
+
+export function ThreadCard(props: ThreadCardProps) {
+  const { row, section, variant, handlers, current } = props;
+  const info = row.info;
+  const status = rowStatus(row, props.woke);
+  const unsentDraft = !!info?.draft && !row.draft;
+  const pinned = section === "pinned" || row.section === "pinned";
+  const recede = recedes(row, { current, picked: props.picked, woke: props.woke });
+  const environment = info?.host ?? props.machine ?? null;
+  const time =
+    section === "snoozed"
+      ? snoozeWakeLabel(info?.sidebar.snoozedUntil, props.now)
+      : section === "settled" && typeof info?.sidebar.settledAt === "string"
+        ? compactAgo(Date.parse(info.sidebar.settledAt), props.now)
+        : row.ago;
+  const label = status ? (
+    <span className={cn("sb-status", `sb-tone-${status.tone}`)}>
+      {status.status === "woke" ? <Icon name="bell" className="size-3" /> : <StatusGlyph status={status.status} />}
+      {status.label}
+    </span>
+  ) : (
+    <span className="sb-time">
+      {row.status === "asleep" && <StatusGlyph status="asleep" />}
+      {time}
+    </span>
+  );
+  const sweep = (action: SweepAction) => (event: PointerEvent) => {
+    if (event.button === 0) handlers.onSweepStart(row.id, action, event);
+  };
+  const controls = props.readOnly ? null : section === "snoozed" ? (
+    <button
+      type="button"
+      aria-label="Wake thread now"
+      title="Wake thread now"
+      className="sb-control"
+      onPointerDown={sweep("unsnooze")}
+      onClick={stopped(() => handlers.onWake(row.id))}
+    >
+      <Icon name="sun" className="size-3.5" />
+    </button>
+  ) : section === "settled" ? (
+    <button
+      type="button"
+      aria-label="Un-settle thread"
+      title="Un-settle thread"
+      className="sb-control"
+      onPointerDown={sweep("unsettle")}
+      onClick={stopped(() => handlers.onUnsettle(row.id))}
+    >
+      <Icon name="undo-2" className="size-3.5" />
+    </button>
+  ) : (
+    <>
+      {unsentDraft && (
+        <button
+          type="button"
+          aria-label="Discard draft"
+          title="Discard draft"
+          className="sb-control"
+          onClick={stopped(() => handlers.onDiscard(row.id))}
+        >
+          <Icon name="close" className="size-3.5" />
+        </button>
+      )}
+      <button
+        type="button"
+        aria-label={props.woke ? "Woke from snooze" : "Snooze thread"}
+        title={props.woke ? "Woke from snooze" : "Snooze thread"}
+        aria-haspopup="menu"
+        className={cn("sb-control", props.woke && "sb-tone-info")}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          handlers.onMenu(row.id, event.currentTarget, "snooze");
+        }}
+      >
+        <Icon name={props.woke ? "bell" : "clock"} className="size-3" />
+      </button>
+      <button
+        type="button"
+        aria-label="Settle thread"
+        title="Settle thread"
+        className="sb-control sb-settle"
+        onPointerDown={sweep("settle")}
+        onClick={stopped(() => handlers.onSettle(row.id))}
+      >
+        <Icon name="check" className="size-3.5" />
+        {variant === "card" && <span>Settle</span>}
+      </button>
+    </>
+  );
+  const pin =
+    pinned &&
+    (props.readOnly ? (
+      <span role="img" aria-label="Pinned" className="sb-pin">
+        <Icon name="pin" className="size-3" />
+      </span>
+    ) : (
+      <button
+        type="button"
+        aria-label="Unpin thread"
+        title="Unpin thread"
+        className="sb-pin"
+        onClick={stopped(() => handlers.onUnpin(row.id))}
+      >
+        <Icon name="pin" className="size-3" />
+      </button>
+    ));
+  const draftMark = unsentDraft && (
+    <span role="img" aria-label="Unsent draft" title="Unsent draft" className="sb-pen">
+      <Icon name="pencil" className="size-3" />
+    </span>
+  );
+  const title = props.renaming ? (
+    <RenameField id={row.id} title={row.title} onRename={handlers.onRename} />
+  ) : (
+    <span className="sb-title">{row.title}</span>
+  );
+  const extraState = row.state && row.state !== STATUS_LABELS[row.status] ? row.state : null;
+  const meta = (
+    <>
+      {environment && (
+        <span className="sb-environment">
+          <Icon name="hard-drive" className="size-3.5" />
+          <span className="truncate">{environment}</span>
+        </span>
+      )}
+      {extraState && <span className="sb-state">{extraState}</span>}
+      <span className="sb-spacer" />
+      <AgentMark agent={row.agent} />
+    </>
+  );
+  const slot = (
+    <span className="sb-slot" data-controls={controls ? "true" : undefined}>
+      <span className="sb-slot-label">{label}</span>
+      {controls && <span className="sb-controls">{controls}</span>}
+    </span>
+  );
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      handlers.onClick(row.id, event);
+    } else if (event.key === "F2" && !props.readOnly) {
+      event.preventDefault();
+      handlers.onStartRename?.(row.id);
+    } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      event.preventDefault();
+      handlers.onMenu(row.id, event.currentTarget);
+    }
+  };
+  const surface = {
+    role: "button",
+    tabIndex: 0,
+    "data-session": row.id,
+    "data-section": section,
+    "data-recede": recede ?? undefined,
+    "data-unsent": unsentDraft ? "true" : undefined,
+    "data-sweeping": props.sweeping ? "true" : undefined,
+    "data-drop": props.dropTarget ? "true" : undefined,
+    "aria-current": current ? ("true" as const) : undefined,
+    "aria-pressed": props.picked,
+    draggable: !props.readOnly && !props.renaming,
+    onClick: (event: MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      handlers.onClick(row.id, event);
+    },
+    onDoubleClick: (event: MouseEvent) => {
+      if (props.readOnly || (event.target as HTMLElement).closest("button")) return;
+      handlers.onStartRename?.(row.id);
+    },
+    onContextMenu: (event: MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      handlers.onMenu(row.id, { x: event.clientX, y: event.clientY });
+    },
+    onKeyDown,
+  };
+  const children = props.childToggle ? (
+    <button
+      type="button"
+      className="sb-children"
+      onClick={(event) => {
+        event.stopPropagation();
+        handlers.onToggleChildren(row.id);
+      }}
+    >
+      {props.childToggle}
+    </button>
+  ) : null;
+  const wrap = (node: ReactNode) => (
+    <div
+      className={cn("sb-item", variant === "outline" && "sb-outline-item")}
+      data-depth={props.depth ?? 0}
+      data-last={props.lastInGroup ? "true" : undefined}
+      data-tint={props.tint ?? undefined}
+    >
+      {variant === "outline" && <span aria-hidden className="sb-connector" />}
+      {node}
+      {children}
+    </div>
+  );
+
+  if (variant !== "card") {
+    const multiline = variant === "outline" || !!props.multiline;
+    return wrap(
+      <div
+        {...surface}
+        data-testid={variant === "outline" ? "sidebar-row-outline" : "sidebar-row-folder"}
+        className={cn("sb-row", multiline ? "sb-row-two" : "sb-row-one", variant === "folder" && "sb-row-folder")}
+      >
+        <div className="sb-line">
+          {draftMark}
+          {pin}
+          {title}
+          {slot}
+        </div>
+        {multiline && <div className="sb-line sb-meta">{meta}</div>}
+      </div>,
+    );
+  }
+  return wrap(
+    <div {...surface} data-testid="sidebar-row-card" className="sb-row sb-card">
+      <div className="sb-line sb-top">
+        <div className="sb-top-items">
+          {draftMark}
+          <ProjectMark label={row.project_label} icon={props.projectIcon} scratch={row.monogram === null} />
+          {pin}
+          <span className="sb-project">{row.project_label}</span>
+        </div>
+        {slot}
+      </div>
+      <div className="sb-line sb-title-line">{title}</div>
+      <div className="sb-line sb-meta">{meta}</div>
+    </div>,
+  );
+}
+
+/** An unsent draft above the threads: pen, project and Discard on top, the prompt below (BAR-20, BAR-22). */
+export function DraftRow({
+  row,
+  current,
+  picked = false,
+  projectIcon,
+  handlers,
+}: {
+  row: ThreadRow;
+  current: boolean;
+  picked?: boolean;
+  projectIcon?: string | null;
+  handlers: RowHandlers;
+}) {
+  const info = row.info;
+  const count = info?.attachments ?? 0;
+  const preview = info?.preview.trim() || (count ? `${count} ${count === 1 ? "attachment" : "attachments"}` : "");
+  const label = preview || row.title;
+  return (
+    <div className="sb-item">
+      <div
+        role="button"
+        tabIndex={0}
+        data-session={row.id}
+        data-section="drafts"
+        data-testid="sidebar-draft-row"
+        aria-current={current ? "true" : undefined}
+        aria-pressed={picked}
+        className="sb-row sb-card sb-draft"
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          handlers.onClick(row.id, event);
+        }}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          handlers.onMenu(row.id, { x: event.clientX, y: event.clientY });
+        }}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            handlers.onClick(row.id, event);
+          } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+            event.preventDefault();
+            handlers.onMenu(row.id, event.currentTarget);
+          }
+        }}
+      >
+        {label !== row.title && <span className="sr-only">{row.title}</span>}
+        <div className="sb-line sb-top">
+          <div className="sb-top-items">
+            <span className="sb-pen" aria-hidden>
+              <Icon name="pencil" className="size-3" />
+            </span>
+            <ProjectMark label={row.project_label} icon={projectIcon} scratch={row.monogram === null} />
+            <span className="sb-project">{row.project_label}</span>
+          </div>
+          <span className="sb-slot" data-controls="true">
+            <span className="sb-slot-label" />
+            <span className="sb-controls">
+              <button
+                type="button"
+                aria-label="Discard draft"
+                title="Discard draft"
+                className="sb-control"
+                onClick={stopped(() => handlers.onDiscard(row.id))}
+              >
+                <Icon name="close" className="size-3" />
+              </button>
+            </span>
+          </span>
+        </div>
+        <div className="sb-line sb-title-line">
+          <span className="sb-title">{label}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Chevron({ expanded }: { expanded: boolean }) {
+  return <Icon name="chevron-down" className={cn("sb-chevron", !expanded && "sb-chevron-folded")} />;
+}
+
+function Urgency({ status }: { status: Status }) {
+  return (
+    <span className="sb-urgency">
+      <StatusGlyph status={status} />
+      <span className="sr-only">{STATUS_LABELS[status]}</span>
+    </span>
+  );
+}
+
+/** Working, Snoozed or Settled: its label, a rule, its count and the fold (T3's `SidebarSectionHeader`). */
+export function ShelfHeader({
+  shelf,
+  label,
+  count,
+  expanded,
+  target,
+  onToggle,
+}: {
+  shelf: string;
+  label: string;
+  count: number;
+  expanded: boolean;
+  target?: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      data-testid={`sidebar-${shelf}-shelf-toggle`}
+      data-drop={target ? "true" : undefined}
+      className="sb-shelf"
+      onClick={onToggle}
+    >
+      <span className="sb-shelf-label">{label}</span>
+      <span aria-hidden className="sb-rule sb-rule-hidden" />
+      <span className="sb-count">{count}</span>
+      <Chevron expanded={expanded} />
+    </button>
+  );
+}
+
+/** A project's folder in the boring sidebar and in Group by project (T3's `SidebarProjectFolderHeader`). */
+export function FolderHeader(props: {
+  project: string;
+  label: string;
+  icon: string | null;
+  monogram: string | null;
+  pinned: boolean;
+  hidden: boolean;
+  collapsed: boolean;
+  count: number;
+  urgency: Status | null;
+  target?: boolean;
+  onToggle: () => void;
+  onMenu: (anchor: MenuAnchor) => void;
+  onNewThread: () => void;
+}) {
+  return (
+    <div className="sb-folder" data-project={props.project} data-drop={props.target ? "true" : undefined}>
+      <button
+        type="button"
+        aria-label={`${props.label} project`}
+        aria-expanded={!props.collapsed}
+        className="sb-folder-toggle"
+        onClick={props.onToggle}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          props.onMenu({ x: event.clientX, y: event.clientY });
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+            event.preventDefault();
+            props.onMenu(event.currentTarget);
+          }
+        }}
+      >
+        <ProjectMark label={props.label} icon={props.icon} scratch={props.monogram === null} />
+        <span className="sb-folder-name">{props.label}</span>
+        {props.pinned && (
+          <span role="img" aria-label="Pinned" className="sb-folder-pin">
+            <Icon name="pin" className="size-3" />
+          </span>
+        )}
+        {props.hidden && (
+          <span role="img" aria-label="Hidden" className="sb-folder-pin">
+            <Icon name="eye-off" className="size-3" />
+          </span>
+        )}
+        {props.collapsed && props.urgency ? (
+          <Urgency status={props.urgency} />
+        ) : (
+          props.count > 0 && <span className="sb-count">{props.count}</span>
+        )}
+        <Chevron expanded={!props.collapsed} />
+      </button>
+      <button
+        type="button"
+        aria-label={`New thread in ${props.label}`}
+        title={`New thread in ${props.label}`}
+        className="sb-folder-new"
+        onClick={props.onNewThread}
+      >
+        <Icon name="plus" className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
+/** A thread group's heading: icon, name, the count or a folded group's most urgent status (BAR-58, BAR-59). */
+export function GroupHeader(props: {
+  group: ThreadGroup;
+  count: number;
+  urgency: Status | null;
+  tint: boolean;
+  target?: boolean;
+  /** In Pinned and Active a drag of the heading moves the group with its members (BAR-60). */
+  draggable?: boolean;
+  onToggle: () => void;
+  onMenu: (anchor: MenuAnchor) => void;
+}) {
+  const { group } = props;
+  return (
+    <div
+      className="sb-group"
+      data-group={group.id}
+      data-color={props.tint && group.color ? group.color : undefined}
+      data-drop={props.target ? "true" : undefined}
+      draggable={props.draggable}
+    >
+      <button
+        type="button"
+        aria-expanded={!group.collapsed}
+        className="sb-group-toggle"
+        onClick={props.onToggle}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          props.onMenu({ x: event.clientX, y: event.clientY });
+        }}
+      >
+        <span className="sb-group-icon" aria-hidden>
+          {group.icon ?? <Icon name="layers" className="size-3.5" />}
+        </span>
+        <span className="sb-group-name">{group.name}</span>
+        {group.collapsed && props.urgency ? (
+          <Urgency status={props.urgency} />
+        ) : (
+          <span className="sb-count">{props.count}</span>
+        )}
+        <Chevron expanded={!group.collapsed} />
+      </button>
+      <button
+        type="button"
+        aria-label={`Group actions for ${group.name}`}
+        title={`Group actions for ${group.name}`}
+        className="sb-group-actions"
+        onClick={(event) => props.onMenu(event.currentTarget)}
+      >
+        <Icon name="ellipsis" className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
+/** Where Pinned ends and Active starts, shown while a row is dragged. */
+export function Boundary({ label, target }: { label: string; target: boolean }) {
+  return (
+    <div className="sb-boundary" data-drop={target ? "true" : undefined}>
+      <span>{label}</span>
+      <span aria-hidden className="sb-rule" />
+    </div>
+  );
+}
+
+export function MoreButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" className="sb-more" onClick={onClick}>
+      {label}
+    </button>
+  );
+}

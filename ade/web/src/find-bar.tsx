@@ -25,7 +25,7 @@ export function FindBar({
       className="absolute top-2 right-4 flex items-center gap-1 rounded-lg border border-border bg-surface p-1 shadow-md"
       onKeyDown={(event) => {
         if (event.key === "Escape") onClose();
-        else if (event.key === "Enter" && event.target === inputRef.current) onStep(event.shiftKey ? -1 : 1);
+        else if (event.key === "Enter") onStep(event.shiftKey ? -1 : 1);
         else return;
         event.preventDefault();
       }}

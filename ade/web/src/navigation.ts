@@ -1,0 +1,127 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { SessionInfo } from "./ipc";
+
+const compactQuery = "(max-width: 767.98px)";
+const sidebarSize = "agent:sidebar-width";
+const sidebarOpen = "agent:sidebar-open";
+const WIDTH = 256;
+const readCompact = () => matchMedia(compactQuery).matches;
+
+function subscribeCompact(onChange: () => void) {
+  const media = matchMedia(compactQuery);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+
+export function clampWidth(px: number, viewport: number) {
+  return Math.round(Math.max(WIDTH, Math.min(Number.isFinite(px) ? px : WIDTH, viewport - 360, 640)));
+}
+
+/** Desktop width survives a restart. A phone-sized overlay never changes the desktop preference. */
+export function useSidePanel() {
+  const compact = useSyncExternalStore(subscribeCompact, readCompact);
+  const [desktop, showDesktop] = useState(() => localStorage.getItem(sidebarOpen) !== "false");
+  const [mobile, showMobile] = useState(false);
+  const [width, resize] = useState(() => clampWidth(Number(localStorage.getItem(sidebarSize)), innerWidth));
+  const shown = compact ? mobile : desktop;
+  const toggle = () => {
+    if (compact) showMobile(!mobile);
+    else {
+      localStorage.setItem(sidebarOpen, String(!desktop));
+      showDesktop(!desktop);
+    }
+  };
+  useEffect(() => {
+    if (!compact) showMobile(false);
+    const onResize = () => resize((width) => clampWidth(width, innerWidth));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [compact]);
+  const setWidth = (value: number, commit = true) => {
+    const next = clampWidth(value, innerWidth);
+    resize(next);
+    if (commit) localStorage.setItem(sidebarSize, String(next));
+  };
+  return { shown, compact, toggle, closeMobile: () => showMobile(false), width, setWidth };
+}
+
+export type SidePanel = ReturnType<typeof useSidePanel>;
+
+export type Visits = { path: (string | null)[]; at: number };
+
+export function visit(state: Visits, next: string | null): Visits {
+  if (state.path[state.at] === next) return state;
+  const path = [...state.path.slice(0, state.at + 1), next].slice(-256);
+  return { path, at: path.length - 1 };
+}
+
+export function destination(state: Visits, by: -1 | 1, known: Set<string>) {
+  for (let i = state.at + by; i >= 0 && i < state.path.length; i += by) {
+    const id = state.path[i];
+    if (id === null || known.has(id)) return i;
+  }
+  return -1;
+}
+
+const lastSession = "agent.workspace.active-session.v1";
+type Choice = Pick<SessionInfo, "id" | "command" | "side_parent" | "private">;
+type Device = Pick<Storage, "getItem" | "setItem">;
+
+// This window remembers one public conversation. A child panel or private session
+// cannot replace the last restorable tab, even before a private handshake finishes.
+function restorable(item: Choice) {
+  return !item.side_parent && !item.private && !item.command.includes("--no-session");
+}
+
+export function initialSession(list: readonly Choice[], device?: Device) {
+  let last: string | null = null;
+  try {
+    last = (device ?? localStorage).getItem(lastSession);
+  } catch {
+    // Device storage can be disabled. Prefer an ordinary conversation in that case.
+  }
+  return (list.find((item) => item.id === last && restorable(item)) ?? list.find(restorable))?.id ?? null;
+}
+
+export function rememberSession(item: Choice, device?: Device) {
+  if (!restorable(item)) return;
+  try {
+    (device ?? localStorage).setItem(lastSession, item.id);
+  } catch {
+    // A storage failure must not block opening a conversation.
+  }
+}
+
+/** Only explicit navigation affects history. A new message may reorder the sidebar, never the active conversation. */
+export function useVisits(list: SessionInfo[] | undefined) {
+  const [state, setState] = useState<Visits>({ path: [], at: -1 });
+  const initialized = useRef(false);
+  useLayoutEffect(() => {
+    if (initialized.current || list === undefined) return;
+    initialized.current = true;
+    setState((current) => (current.at < 0 ? visit(current, initialSession(list)) : current));
+  }, [list]);
+  const current = state.path[state.at];
+  const known = new Set(list?.map((s) => s.id));
+  const selected = list?.find((item) => item.id === current);
+  const session = current === null ? undefined : (selected ?? list?.find(restorable));
+  useLayoutEffect(() => {
+    if (selected) rememberSession(selected);
+  }, [selected]);
+  const open = useCallback((id: string) => setState((old) => visit(old, id)), []);
+  const back = destination(state, -1, known);
+  const forward = destination(state, 1, known);
+  const step = (at: number, by: -1 | 1) =>
+    at < 0
+      ? undefined
+      : () =>
+          setState((old) => {
+            const next = destination(old, by, known);
+            return next < 0 ? old : { ...old, at: next };
+          });
+  return { session, open, back: step(back, -1), forward: step(forward, 1) };
+}
+
+export function isScratch(session: SessionInfo) {
+  return /[\\/]\.agents[\\/]app[\\/]scratch(?:[\\/][^\\/]+)?[\\/]?$/.test(session.project);
+}

@@ -1,0 +1,285 @@
+import { Button } from "@rokartur/ui/button";
+import { AlertDialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { useState } from "react";
+import { Icon } from "./icon";
+import type {
+  CommitError,
+  CommitMode,
+  CommitOutcome,
+  CommitRequest,
+  ReviewCommitResponse,
+  ReviewSnapshot,
+} from "./review-ipc";
+import { needsCommitConfirmation, summarizeFiles, type CommitConfirmationRequirement } from "./review-model";
+
+type ReviewCommitBarProps = {
+  snapshot: ReviewSnapshot;
+  busy: boolean;
+  onCommit: (request: CommitRequest) => Promise<ReviewCommitResponse>;
+  onRefresh: () => void;
+};
+
+/**
+ * Commit confirmation bar with protected-branch / detached-HEAD / untracked-file confirmation dialog
+ * and structured error recovery that preserves the user's message and staged state across failures.
+ */
+export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewCommitBarProps) {
+  const counts = summarizeFiles(snapshot.files);
+  const [message, setMessage] = useState("");
+  const [modeChoice, setModeChoice] = useState<"auto" | "staged" | "all">("auto");
+  const [submitting, setSubmitting] = useState(false);
+  const [confirming, setConfirming] = useState<CommitConfirmationRequirement | null>(null);
+  const [commitError, setCommitError] = useState<CommitError | null>(null);
+  const [lastOutcome, setLastOutcome] = useState<CommitOutcome | null>(null);
+  const [showDetail, setShowDetail] = useState(false);
+
+  const effectiveMode: CommitMode =
+    modeChoice === "staged" || (modeChoice === "auto" && counts.staged > 0) ? { kind: "staged" } : { kind: "all" };
+
+  const executeCommit = async (overrides?: {
+    allowProtected?: boolean;
+    allowDetached?: boolean;
+    ignoreBranch?: boolean;
+  }) => {
+    setSubmitting(true);
+    setCommitError(null);
+    setLastOutcome(null);
+    try {
+      const response = await onCommit({
+        message,
+        mode: effectiveMode,
+        expected_branch: overrides?.ignoreBranch || snapshot.detached ? null : snapshot.branch || null,
+        allow_protected_branch: overrides?.allowProtected ?? false,
+        allow_detached_head: overrides?.allowDetached ?? false,
+      });
+      if (response.status === "committed") {
+        setMessage("");
+        setLastOutcome(response);
+        setShowDetail(false);
+      } else {
+        if (response.kind === "protected_branch_confirmation_required") {
+          setConfirming({
+            reason: "protected_branch",
+            title: `Commit directly to ${response.current_branch || snapshot.branch}?`,
+            description: response.message,
+            confirmLabel: `Commit to ${response.current_branch || snapshot.branch}`,
+          });
+        } else if (response.kind === "detached_head_confirmation_required") {
+          setConfirming({
+            reason: "detached_head",
+            title: "Commit on detached HEAD?",
+            description: response.message,
+            confirmLabel: "Commit on detached HEAD",
+          });
+        } else {
+          setCommitError(response);
+          setShowDetail(response.kind === "hook_failed" || response.kind === "unresolved_conflicts");
+        }
+      }
+    } catch (error: unknown) {
+      setCommitError({
+        kind: "git_failed",
+        message: "Commit request failed.",
+        detail: String(error),
+        preserved: "Your commit message and staged changes were preserved.",
+        recovery_hint: "Check that the repository is accessible, refresh status, and retry.",
+        current_branch: snapshot.branch || null,
+        conflicted_files: snapshot.conflicts,
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCommitClick = () => {
+    if (!message.trim()) {
+      setCommitError({
+        kind: "empty_message",
+        message: "Write a commit message before committing.",
+        detail: "",
+        preserved: "Your staged and unstaged changes were not modified.",
+        recovery_hint: "Add a summary line above, then click Commit.",
+        current_branch: snapshot.branch || null,
+        conflicted_files: [],
+      });
+      return;
+    }
+    const req = needsCommitConfirmation(snapshot, effectiveMode);
+    if (req) {
+      setConfirming(req);
+      return;
+    }
+    void executeCommit();
+  };
+
+  const handleConfirm = () => {
+    const reason = confirming?.reason;
+    setConfirming(null);
+    void executeCommit({
+      allowProtected: reason === "protected_branch",
+      allowDetached: reason === "detached_head",
+    });
+  };
+
+  const disabled = busy || submitting || counts.total === 0 || counts.conflicted > 0;
+  const primaryLabel =
+    effectiveMode.kind === "staged" ? `Commit staged (${counts.staged})` : `Commit all (${counts.total})`;
+
+  return (
+    <div
+      className="flex flex-none flex-col gap-2 border-t border-border bg-surface px-3 py-2 text-xs"
+      data-testid="review-commit-bar"
+    >
+      {commitError && (
+        <div
+          role="alert"
+          data-testid="review-commit-error"
+          className="flex flex-col gap-1.5 rounded border border-danger/40 bg-danger/10 p-2.5 text-xs"
+        >
+          <div className="flex items-start gap-2">
+            <Icon name="circle-alert" className="mt-0.5 size-4 shrink-0 text-danger" />
+            <div className="min-w-0 flex-1">
+              <p className="font-medium text-danger">{commitError.message}</p>
+              <p className="mt-0.5 text-secondary">{commitError.preserved}</p>
+              <p className="mt-0.5 text-secondary">{commitError.recovery_hint}</p>
+            </div>
+          </div>
+
+          {commitError.conflicted_files.length > 0 && (
+            <ul className="list-disc pl-6 font-mono text-[11px] text-danger">
+              {commitError.conflicted_files.map((file) => (
+                <li key={file}>{file}</li>
+              ))}
+            </ul>
+          )}
+
+          {commitError.detail && (
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowDetail((v) => !v)}
+                className="text-[11px] font-medium text-secondary underline"
+              >
+                {showDetail ? "Hide git output" : "Show git output"}
+              </button>
+              {showDetail && (
+                <pre className="mt-1 max-h-32 overflow-auto rounded bg-background p-2 font-mono text-[11px] whitespace-pre-wrap text-foreground">
+                  {commitError.detail}
+                </pre>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {commitError.kind === "branch_mismatch" ? (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setCommitError(null);
+                  onRefresh();
+                }}
+              >
+                Refresh on {commitError.current_branch || "current HEAD"}
+              </Button>
+            ) : (
+              <Button size="sm" disabled={submitting} onClick={handleCommitClick}>
+                Retry commit
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" onClick={onRefresh}>
+              Refresh status
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setCommitError(null)}>
+              Dismiss
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {lastOutcome && (
+        <div
+          role="status"
+          data-testid="review-commit-success"
+          className="flex items-center gap-2 rounded border border-border bg-background px-2.5 py-1.5 text-xs"
+        >
+          <Icon name="circle-check" className="size-3.5 shrink-0 text-success" />
+          <span className="truncate">
+            Committed <span className="font-mono font-medium">{lastOutcome.short_sha}</span>: {lastOutcome.subject}
+          </span>
+          <button
+            type="button"
+            aria-label="Dismiss commit notice"
+            onClick={() => setLastOutcome(null)}
+            className="ml-auto text-secondary hover:text-foreground"
+          >
+            <Icon name="close" className="size-3" />
+          </button>
+        </div>
+      )}
+
+      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-end">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <textarea
+            aria-label="Commit message"
+            rows={2}
+            placeholder={
+              counts.conflicted > 0
+                ? "Resolve merge conflicts before committing…"
+                : "Commit message (subject, blank line, optional body)…"
+            }
+            value={message}
+            onChange={(event) => {
+              setMessage(event.target.value);
+              if (commitError?.kind === "empty_message") setCommitError(null);
+            }}
+            onKeyDown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                event.preventDefault();
+                if (!disabled) handleCommitClick();
+              }
+            }}
+            className="min-h-12 w-full resize-y rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-foreground/40"
+          />
+        </div>
+        <div className="flex flex-none flex-wrap items-center gap-1.5">
+          <select
+            aria-label="Commit scope"
+            value={effectiveMode.kind}
+            onChange={(event) => setModeChoice(event.target.value === "staged" ? "staged" : "all")}
+            className="rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground"
+          >
+            <option value="staged" disabled={counts.staged === 0}>
+              Staged ({counts.staged})
+            </option>
+            <option value="all">All changes ({counts.total})</option>
+          </select>
+          <Button size="sm" disabled={disabled} onClick={handleCommitClick}>
+            <Icon name="git-commit-horizontal" className="size-3.5" />
+            {submitting ? "Committing…" : primaryLabel}
+          </Button>
+        </div>
+      </div>
+
+      <AlertDialog open={confirming !== null} onOpenChange={(open) => !open && setConfirming(null)}>
+        <DialogPopup className="max-w-md">
+          <DialogHeader title={confirming?.title ?? "Confirm commit"} description={confirming?.description ?? ""} />
+          <DialogBody>
+            <div className="flex flex-col gap-3">
+              <div className="rounded border border-border bg-surface p-2 font-mono text-xs whitespace-pre-wrap text-foreground">
+                {message.trim()}
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <Button variant="ghost" size="sm" onClick={() => setConfirming(null)}>
+                  Cancel
+                </Button>
+                <Button size="sm" onClick={handleConfirm}>
+                  {confirming?.confirmLabel ?? "Confirm commit"}
+                </Button>
+              </div>
+            </div>
+          </DialogBody>
+        </DialogPopup>
+      </AlertDialog>
+    </div>
+  );
+}

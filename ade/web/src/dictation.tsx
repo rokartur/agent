@@ -1,120 +1,583 @@
-import { Button } from "@rokartur/ui/button";
-import { IconMicrophone, IconPlayerStop } from "@tabler/icons-react";
+// The composer's voice input: a mic button, and while it records a meter, the words heard so far and the time. The
+// words go into the draft at the cursor when the recording ends; Escape drops it; Send while it records ends it,
+// adds its words and sends them (T3 Code's voice input, with the engines of ade/tauri/src/speech.rs). The composer's
+// `/voice` starts the same recording through the controls' ref, with the CLI's keys: Enter ends it and leaves the
+// words in the draft, Esc or Ctrl+C drops it. Given a `target`, the same controls stand under an agent's question and
+// write into its answer instead: only into the field the recording started in, and never into the message.
+import { insertText, matchesHotkey, usePromptInput } from "@rokartur/ui/prompt-input";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
-import { dictationAvailable, dictationStart, dictationStop } from "./ipc";
+import { cn } from "cn";
+import {
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type Ref,
+} from "react";
+import { ToolbarGlyph } from "./icon";
+import { formatDuration } from "./media";
+import { IconAlertTriangle, IconLoader2, IconPlayerStopFilled, IconX } from "./media-icons";
+import {
+  dictationAudio,
+  dictationAvailable,
+  dictationCancel,
+  dictationStart,
+  dictationStop,
+  mediaOpenPrivacy,
+  voiceStatus,
+} from "./media-ipc";
+import { loadPrefs } from "./media-prefs";
+import {
+  LEVEL_BARS,
+  createVoiceController,
+  requestDictation,
+  transcriptInsertion,
+  unavailableReason,
+  type DictationStart,
+  type VoiceController,
+  type VoiceError,
+  type VoiceErrorCode,
+  type VoiceMode,
+  type VoicePhase,
+  type VoiceSink,
+  type VoiceState,
+} from "./voice";
 
-const BARS = 5;
+export type { DictationRefusal, DictationStart } from "./voice";
 
-type Props = {
-  /** Called when dictation commits recognized text into the composer draft. */
-  onTranscript: (text: string) => void;
-  /** Called when dictation reports an error or clears it on start. */
-  onError: (message: string | null) => void;
+/** T3 Code's `composer.dictation` key. */
+export const DICTATION_SHORTCUT = "Mod+Shift+D";
+
+let shared: VoiceController | null = null;
+/** The composer, or dialog, whose recording runs: a window has one microphone and so one recording. */
+let holder: string | null = null;
+
+/** The window's voice input, shared by its composers and the audio recorder. */
+export function voiceInput() {
+  shared ??= createVoiceController({
+    start: dictationStart,
+    stop: dictationStop,
+    cancel: dictationCancel,
+    audio: dictationAudio,
+  });
+  return shared;
+}
+
+/** Starts a recording for `owner`; while it runs, the other composers show a busy microphone. Resolves once the app
+ * has answered the start, and never rejects: a refused start is the controller's `error` phase. */
+export function startVoice(owner: string, mode: VoiceMode, sink: VoiceSink): Promise<void> {
+  const voice = voiceInput();
+  if (voice.active()) return Promise.resolve();
+  holder = owner;
+  const engine = loadPrefs().voiceEngine;
+  return voice.start(mode, sink, { engine: engine === "auto" ? null : engine });
+}
+
+/** Whether the running recording, if any, was started by `owner`. */
+export const holdsVoice = (owner: string) => holder === owner;
+
+/** The recording's state as `owner` sees it: its own recording, or an idle one that is `busy` elsewhere. */
+export function useVoice(owner: string) {
+  const voice = voiceInput();
+  const state = useSyncExternalStore(voice.subscribe, voice.state, voice.state);
+  const mine = holder === owner && state.phase !== "idle";
+  return { voice, mine, state, busy: !mine && voice.active() };
+}
+
+const RETRIABLE: VoiceErrorCode[] = ["transcription-failed", "start-failed", "microphone-failed", "interrupted"];
+
+/** A level as the height of its bar, in percent: quiet speech still shows, loud speech does not clip early. */
+export function barHeight(level: number) {
+  return Math.round(12 + 88 * Math.min(1, Math.max(0, level)) ** 0.75);
+}
+
+/** The level history as bars, newest on the right. With reduced motion a steady dot stands in for it. */
+export function LevelMeter({ levels, className }: { levels: number[]; className?: string }) {
+  const quiet = Array.from({ length: Math.max(0, LEVEL_BARS - levels.length) }, () => 0);
+  const bars = [...quiet, ...levels.slice(-LEVEL_BARS)];
+  return (
+    <span aria-hidden className={cn("flex h-4 items-center", className)}>
+      <span className="flex h-full items-center gap-[3px] motion-reduce:hidden">
+        {bars.map((level, ix) => (
+          <span key={ix} className="w-0.5 rounded-full bg-current" style={{ height: `${barHeight(level)}%` }} />
+        ))}
+      </span>
+      <span className="hidden size-2 rounded-full bg-current motion-reduce:inline-block" />
+    </span>
+  );
+}
+
+const glyph = "size-4 shrink-0";
+/** T3 Code's composer buttons are 28 px with a 16 px glyph. */
+const iconButton =
+  "inline-flex size-7 shrink-0 items-center justify-center rounded-full text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-50 disabled:hover:bg-transparent";
+
+export function VoiceButton({
+  phase,
+  busy = false,
+  disabled = false,
+  shortcut,
+  onClick,
+}: {
+  phase: VoicePhase;
+  /** Another composer of the window is recording. */
+  busy?: boolean;
+  disabled?: boolean;
+  shortcut?: string | false;
+  onClick: () => void;
+}) {
+  const recording = phase === "preparing" || phase === "recording";
+  const label =
+    phase === "transcribing" ? "Transcribing voice input" : recording ? "Stop voice input" : "Start voice input";
+  const hint = busy
+    ? "Voice input is recording in another thread"
+    : recording
+      ? "Stop voice input. Esc discards the recording"
+      : shortcut
+        ? `${label} (${shortcut.replace("Mod", /mac/i.test(globalThis.navigator?.platform ?? "") ? "⌘" : "Ctrl")})`
+        : label;
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={hint}
+      aria-pressed={recording}
+      disabled={disabled || busy || phase === "transcribing"}
+      onClick={onClick}
+      className={cn(iconButton, recording && "bg-[color-mix(in_srgb,#ef4444_18%,transparent)] text-[#ef4444]")}
+    >
+      {phase === "transcribing" ? (
+        <IconLoader2 className={cn(glyph, "animate-spin motion-reduce:animate-none")} />
+      ) : recording ? (
+        <IconPlayerStopFilled className={glyph} />
+      ) : (
+        // The toolbar's own microphone, so the button matches the composer's other glyphs.
+        <ToolbarGlyph name="mic" className="size-4" />
+      )}
+    </button>
+  );
+}
+
+/** What a running recording shows beside the button: the phase, the words so far, the meter and the time. */
+export function VoicePill({
+  state,
+  elapsed,
+  hint,
+  onCancel,
+}: {
+  state: Pick<VoiceState, "phase" | "partial" | "levels" | "mode">;
+  /** Seconds since the recording started. */
+  elapsed: number;
+  /** The key that ends the recording, where it is not the one the button's tooltip names. */
+  hint?: string;
+  onCancel: () => void;
+}) {
+  const phase =
+    state.phase === "preparing" ? "Starting…" : state.phase === "transcribing" ? "Transcribing…" : "Listening…";
+  return (
+    <div
+      role="group"
+      aria-label={state.mode === "audio" ? "Audio recording" : "Voice input"}
+      className="flex min-w-0 items-center gap-2 rounded-full bg-surface-muted py-1 pr-1 pl-3 text-xs text-secondary"
+    >
+      {state.phase === "recording" && <LevelMeter levels={state.levels} className="text-[#ef4444]" />}
+      {state.partial && state.phase === "recording" ? (
+        <>
+          <span role="status" className="sr-only">
+            {phase}
+          </span>
+          {/* The words change several times a second: shown, but not read out one by one. */}
+          <span aria-hidden className="max-w-56 truncate text-foreground [direction:rtl]">
+            <bdi>{state.partial}</bdi>
+          </span>
+        </>
+      ) : (
+        <span role="status">{phase}</span>
+      )}
+      {state.phase === "recording" && <span className="tabular-nums">{formatDuration(elapsed)}</span>}
+      {hint && state.phase !== "transcribing" && <span className="whitespace-nowrap text-muted">{hint}</span>}
+      {state.phase !== "transcribing" && (
+        <button
+          type="button"
+          aria-label="Discard recording"
+          title="Discard recording (Esc)"
+          onClick={onCancel}
+          className="inline-flex size-6 items-center justify-center rounded-full hover:bg-surface hover:text-foreground"
+        >
+          <IconX className="size-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Why voice input did not work, with the next step where there is one. */
+export function VoiceNote({
+  error,
+  onRetry,
+  onSettings,
+  onDismiss,
+}: {
+  error: VoiceError;
+  onRetry?: () => void;
+  onSettings?: () => void;
+  onDismiss: () => void;
+}) {
+  const link = "rounded px-1 font-medium text-foreground underline-offset-2 hover:underline";
+  return (
+    <div
+      role="alert"
+      title={error.message}
+      className="flex min-w-0 items-center gap-1.5 rounded-full bg-surface-muted py-1 pr-1 pl-3 text-xs text-secondary"
+    >
+      <IconAlertTriangle className="size-3.5 shrink-0" />
+      <span className="truncate">
+        <span className="font-medium text-foreground">{error.label}</span>
+        {error.message !== error.label && <span className="sr-only">. {error.message}</span>}
+      </span>
+      {onRetry && RETRIABLE.includes(error.code) && (
+        <button type="button" className={link} onClick={onRetry}>
+          {error.code === "transcription-failed" ? "Retry" : "Try again"}
+        </button>
+      )}
+      {onSettings && error.code === "microphone-blocked" && (
+        <button type="button" className={link} onClick={onSettings}>
+          Open settings
+        </button>
+      )}
+      <button
+        type="button"
+        aria-label="Dismiss"
+        onClick={onDismiss}
+        className="inline-flex size-6 items-center justify-center rounded-full hover:bg-surface hover:text-foreground"
+      >
+        <IconX className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
+/** Whether a key press is the CLI's Ctrl+C for a recording (KEY-17). With something selected it stays the copy key
+ * of Windows and Linux; `selected` is asked only for a Ctrl+C. */
+export function cancelsByCopyKey(
+  event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">,
+  selected: () => boolean,
+) {
+  const plainCtrl = event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+  return plainCtrl && event.key.toLowerCase() === "c" && !selected();
+}
+
+/** What is asked of a field before the words of a recording go into it. */
+export type DictationField = {
+  isConnected: boolean;
+  disabled: boolean;
+  readOnly: boolean;
+  /** Null for a field without a caret: a date, an e-mail address. */
+  selectionStart: number | null;
+  getClientRects(): { length: number };
 };
 
-/** Mic button and live dictation pill (level meter + partial transcript). Hidden when dictation is unavailable. */
-export function DictationControls({ onTranscript, onError }: Props) {
+/**
+ * Whether the words of a recording may go into `started`, the field it began in: only while that is still the field
+ * they are for (`current`), on the page, shown, and one that can be typed in. Otherwise they are dropped: words spoken
+ * for one answer never land in another field.
+ */
+export function takesDictation<Field extends DictationField>(
+  started: Field | null,
+  current: DictationField | null | undefined,
+): started is Field {
+  if (!started || started !== current) return false;
+  if (!started.isConnected || started.disabled || started.readOnly || started.selectionStart === null) return false;
+  return started.getClientRects().length > 0;
+}
+
+/** The CLI's line for a `/voice` recording, as short as the pill allows. */
+export const VOICE_COMMAND_HINT = "Enter to finish";
+
+/** The seconds a recording has run, refreshed while it records. */
+export function useElapsed(startedAt: number | null) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (startedAt === null) return;
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [startedAt]);
+  // Until the first tick `now` is the time of an earlier render: the recording then shows 0:00, never a negative time.
+  return startedAt === null ? 0 : Math.max(0, (now - startedAt) / 1000);
+}
+
+/** What the send key does while a recording runs: `send` ends it, adds its words and sends the message, as the mic
+ * button of T3 Code; `stop` ends it and leaves the words in the draft, as Enter in the CLI's `/voice`. */
+export type DictationEnter = "send" | "stop";
+
+/** The controls as the composer holds them by `ref`, for `/voice`. It is there also while no button shows. */
+export type DictationHandle = {
+  /** Starts voice input as the mic button does and resolves with how that went, once the app has answered. It never
+   * rejects and never changes the draft or its attachments: the words go in at the cursor only when a recording
+   * ends well. `enter` is `send` unless given. */
+  start(options?: { enter?: DictationEnter }): Promise<DictationStart>;
+  /** Ends this composer's recording and resolves once its words are in the draft. With none running it does nothing. */
+  stop(): Promise<void>;
+  /** Drops this composer's recording: no words. */
+  cancel(): Promise<void>;
+  /** Whether this composer's voice input records or transcribes now. */
+  recording(): boolean;
+};
+
+type Props = {
+  /** The key that starts and ends voice input while the composer has the focus; false for none. */
+  shortcut?: string | false;
+  disabled?: boolean;
+  /**
+   * The field the words go to in place of the message: the written answer to an agent's question, while its form
+   * holds these controls. Null while that answer has no field: nothing is recorded then. A recording made for an
+   * answer writes only to the field it began in, and its sound is not kept as an attachment.
+   */
+  target?: HTMLTextAreaElement | HTMLInputElement | null;
+  ref?: Ref<DictationHandle>;
+};
+
+/** The mic button of a composer, for `PromptInputActions`. Nothing shows when the app has no voice engine. */
+export function DictationControls({ shortcut = DICTATION_SHORTCUT, disabled = false, target, ref }: Props) {
+  const owner = useId();
+  const prompt = usePromptInput();
+  const { voice, mine, state, busy } = useVoice(owner);
+  const elapsed = useElapsed(mine ? state.startedAt : null);
+  // A build without the speech commands answers with an error: then there is no button, and no retry storm.
   const available = useQuery({
     queryKey: ["dictation-available"],
-    queryFn: dictationAvailable,
-    staleTime: 2_000,
-    refetchOnWindowFocus: true,
+    queryFn: () => dictationAvailable().catch(() => false),
+    staleTime: 10_000,
   });
-  const [active, setActive] = useState(false);
-  const [partial, setPartial] = useState("");
-  const [levels, setLevels] = useState<number[]>(() => Array<number>(BARS).fill(0));
-  const activeRef = useRef(false);
-  const callbacks = useRef({ onTranscript, onError });
-  callbacks.current = { onTranscript, onError };
 
-  useEffect(
-    () => () => {
-      if (activeRef.current) {
-        activeRef.current = false;
-        void dictationStop();
-      }
-    },
+  // The composer's state changes with every key; the listeners below read the latest through this.
+  const composer = useRef(prompt);
+  composer.current = prompt;
+  const sink = useMemo<VoiceSink>(
+    () => ({
+      text: (text) => {
+        const now = composer.current;
+        const field = now.textareaRef.current;
+        if (!field) return;
+        const start = field.selectionStart;
+        const end = field.selectionEnd;
+        const words = transcriptInsertion(field.value, start, end, text);
+        if (!words) return;
+        insertText(field, words, start, end);
+        now.announce("Voice input added to the message.");
+      },
+      audio: (file) => composer.current.addFiles([file]),
+    }),
     [],
   );
-
-  if (!available.data) return null;
-
-  const toggle = async () => {
-    if (activeRef.current) {
-      await dictationStop();
-      return;
-    }
-    callbacks.current.onError(null);
-    setPartial("");
-    setLevels(Array<number>(BARS).fill(0));
-    activeRef.current = true;
-    setActive(true);
-    try {
-      await dictationStart((event) => {
-        switch (event.kind) {
-          case "started":
-            callbacks.current.onError(null);
-            break;
-          case "level":
-            setLevels((prev) => [...prev.slice(1), Math.max(0, Math.min(1, event.level ?? 0))]);
-            break;
-          case "partial":
-            setPartial(event.text);
-            break;
-          case "final":
-            if (event.text.trim()) callbacks.current.onTranscript(event.text.trim());
-            break;
-          case "error":
-            callbacks.current.onError(event.message);
-            break;
-          case "stopped":
-            activeRef.current = false;
-            setActive(false);
-            setPartial("");
-            setLevels(Array<number>(BARS).fill(0));
-            break;
-        }
-      });
-    } catch (error) {
-      activeRef.current = false;
-      setActive(false);
-      setPartial("");
-      callbacks.current.onError(String(error));
-    }
+  /** The answer's field as of the latest render; undefined while the words are for the message. */
+  const aim = useRef(target);
+  aim.current = target;
+  const root = useRef<HTMLDivElement>(null);
+  // The form's own live region is hidden with the message field while an answer is written: said here instead.
+  const [said, setSaid] = useState("");
+  /** The sink of a recording for an answer: its words go into the field it started in, or nowhere. */
+  const answerSink = (started: HTMLTextAreaElement | HTMLInputElement): VoiceSink => ({
+    text: (text) => {
+      if (!takesDictation(started, aim.current)) {
+        setSaid("Voice input was discarded: its answer is no longer shown.");
+        return;
+      }
+      const start = started.selectionStart ?? started.value.length;
+      const end = started.selectionEnd ?? start;
+      const words = transcriptInsertion(started.value, start, end, text);
+      if (!words) return;
+      // The kit's insertion asks of the field only what a one-line text field has too.
+      insertText(started as HTMLTextAreaElement, words, start, end);
+      setSaid("Voice input added to the answer.");
+    },
+    // An answer takes no recording yet, and the message's attachments are not the place for one made here.
+    audio: () => setSaid("The recording was not kept: an answer takes text only."),
+  });
+  /** Whether a recording can start now: always for the message, for an answer only while its field takes words. */
+  const ready = () => aim.current === undefined || takesDictation(aim.current, aim.current);
+  /** What the send key does in the recording that runs; each start sets it. The listeners read the ref, the pill
+   * the state. */
+  const enter = useRef<DictationEnter>("send");
+  const [enterKey, setEnterKey] = useState<DictationEnter>("send");
+  const begin = (mode: DictationEnter) => {
+    const field = aim.current;
+    // In an answer Enter only ends the recording: sending the answer is its form's own step.
+    const key = field === undefined ? mode : "stop";
+    enter.current = key;
+    setEnterKey(key);
+    if (field === undefined) return startVoice(owner, "transcribe", sink);
+    setSaid("");
+    if (!takesDictation(field, field)) return Promise.resolve();
+    return startVoice(owner, "transcribe", answerSink(field));
   };
+  const off = disabled || prompt.disabled || target === null;
+  const toggle = () => {
+    if (off || busy) return;
+    if (mine && (state.phase === "preparing" || state.phase === "recording")) return void voice.stop();
+    if (mine && state.phase === "transcribing") return;
+    if (!ready()) return setSaid("The answer cannot take voice input right now.");
+    // Idle, or showing an error: a click starts over.
+    voice.dismiss();
+    void begin("send");
+  };
+  const latest = useRef({ toggle, shortcut, off, begin, ready });
+  latest.current = { toggle, shortcut, off, begin, ready };
 
+  const { refetch } = available;
+  useImperativeHandle(
+    ref,
+    (): DictationHandle => ({
+      start: (options = {}) =>
+        requestDictation({
+          voice,
+          disabled: latest.current.off || !latest.current.ready(),
+          mine: () => holder === owner,
+          // Asked again, not read from the last answer: a model or a permission may have arrived since.
+          available: async () => (await refetch()).data === true,
+          why: async () => unavailableReason((await voiceStatus()).engines, loadPrefs().voiceEngine),
+          begin: () => {
+            const mode = options.enter ?? "send";
+            const field = aim.current;
+            // Enter and Esc reach the recording through the field the words are for.
+            (field ?? composer.current.textareaRef.current)?.focus();
+            const keys = "Recording. Enter ends it, Esc or Ctrl+C discards it.";
+            if (field) setSaid(keys);
+            else if (mode === "stop") composer.current.announce(keys);
+            return latest.current.begin(mode);
+          },
+        }),
+      stop: () => (holder === owner ? voice.finish() : Promise.resolve()),
+      cancel: () => (holder === owner ? voice.cancel() : Promise.resolve()),
+      recording: () => holder === owner && voice.active() && voice.state().mode === "transcribe",
+    }),
+    [owner, voice, refetch],
+  );
+
+  const shows = available.data === true;
+  useEffect(() => {
+    const recording = () => holder === owner && voice.active() && voice.state().mode === "transcribe";
+    const take = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    if (target !== undefined) {
+      if (!target) return;
+      // The part of the page that holds both the field and these controls: the form of the question.
+      let scope: Element = target;
+      const own = root.current;
+      while (own && !scope.contains(own) && scope.parentElement) scope = scope.parentElement;
+      const onAnswerKey = (event: Event) => {
+        if (!(event instanceof KeyboardEvent)) return;
+        const now = latest.current;
+        if (now.shortcut && matchesHotkey(event, now.shortcut)) {
+          take(event);
+          now.toggle();
+          return;
+        }
+        if (!recording()) return;
+        const selected = () => target.selectionStart !== target.selectionEnd || !!getSelection()?.toString();
+        if (event.key === "Escape" || cancelsByCopyKey(event, selected)) {
+          // The question would be dismissed, or the turn stopped, on Escape: the recording takes the key first.
+          take(event);
+          void voice.cancel();
+          return;
+        }
+        // Enter in the answer ends the recording and leaves the words there; a button keeps its own Enter.
+        if (event.key !== "Enter" || event.shiftKey || event.altKey || event.isComposing) return;
+        if (event.target !== target) return;
+        take(event);
+        void voice.stop();
+      };
+      scope.addEventListener("keydown", onAnswerKey, true);
+      return () => scope.removeEventListener("keydown", onAnswerKey, true);
+    }
+    const form = prompt.textareaRef.current?.form;
+    if (!form) return;
+    // Send while recording: the words first, then the message. After `/voice` the words only, as in the CLI.
+    const send = (event: Event) => {
+      if (!recording()) return;
+      take(event);
+      if (enter.current === "stop") return void voice.stop();
+      void voice.finish().then(() => setTimeout(() => composer.current.submit(), 50));
+    };
+    const onKey = (event: KeyboardEvent) => {
+      const now = latest.current;
+      if (now.shortcut && matchesHotkey(event, now.shortcut)) {
+        take(event);
+        now.toggle();
+        return;
+      }
+      if (!recording()) return;
+      const field = composer.current;
+      const selected = () => {
+        const input = field.textareaRef.current;
+        return (!!input && input.selectionStart !== input.selectionEnd) || !!getSelection()?.toString();
+      };
+      if (event.key === "Escape" || cancelsByCopyKey(event, selected)) {
+        // The composer would stop the running turn on Escape: the recording takes the key first.
+        take(event);
+        void voice.cancel();
+        return;
+      }
+      if (event.key !== "Enter" || event.shiftKey || event.altKey || event.isComposing || field.menu) return;
+      const mod = event.metaKey || event.ctrlKey;
+      // After `/voice` Enter ends the recording whatever key sends a message.
+      const sends = field.submitOn === "enter" && !matchMedia("(pointer: coarse)").matches;
+      if (mod || sends || enter.current === "stop") send(event);
+    };
+    form.addEventListener("keydown", onKey, true);
+    form.addEventListener("submit", send, true);
+    return () => {
+      form.removeEventListener("keydown", onKey, true);
+      form.removeEventListener("submit", send, true);
+    };
+    // `shows`: the controls are on the page once an engine answered, and an answer's keys are looked for around them.
+  }, [owner, voice, prompt.textareaRef, target, shows]);
+
+  // A composer that goes away takes its recording with it: no microphone stays open without a button to stop it.
+  useEffect(
+    () => () => {
+      if (holder === owner && voice.active()) void voice.cancel();
+    },
+    [owner, voice],
+  );
+
+  if (!shows) return null;
+  const shown = mine && state.mode === "transcribe";
   return (
-    <div className="flex items-center gap-1.5">
-      {active && (
-        <div
-          role="status"
-          aria-label="Dictation"
-          className="border-border text-muted-foreground flex h-7 max-w-80 items-center gap-2 rounded-full border px-2.5 text-xs"
-        >
-          <span aria-label="Audio level" className="flex h-3.5 items-end gap-0.5">
-            {levels.map((level, index) => (
-              <span
-                key={index}
-                className="bg-primary w-0.5 rounded-full transition-[height] duration-75"
-                style={{ height: `${Math.round(20 + level * 80)}%` }}
-              />
-            ))}
-          </span>
-          <span className="min-w-0 truncate">{partial || "Listening…"}</span>
-        </div>
+    <div ref={root} className="flex min-w-0 items-center gap-1.5" data-voice={shown ? state.phase : "idle"}>
+      {target !== undefined && (
+        <span role="status" className="sr-only">
+          {said}
+        </span>
       )}
-      <Button
-        type="button"
-        size="sm"
-        className="size-7 p-0"
-        variant={active ? "primary" : "ghost"}
-        aria-label={active ? "Stop dictation" : "Dictate"}
-        aria-pressed={active}
-        onClick={() => void toggle()}
-      >
-        {active ? <IconPlayerStop className="size-4" /> : <IconMicrophone className="size-4" />}
-      </Button>
+      {shown && state.error && (
+        <VoiceNote
+          error={state.error}
+          onRetry={toggle}
+          onSettings={() => void mediaOpenPrivacy("microphone").catch(() => {})}
+          onDismiss={voice.dismiss}
+        />
+      )}
+      {shown && !state.error && (
+        <VoicePill
+          state={state}
+          elapsed={elapsed}
+          hint={enterKey === "stop" ? VOICE_COMMAND_HINT : undefined}
+          onCancel={() => void voice.cancel()}
+        />
+      )}
+      <VoiceButton
+        phase={shown ? state.phase : "idle"}
+        busy={busy}
+        disabled={off}
+        shortcut={shortcut}
+        onClick={toggle}
+      />
     </div>
   );
 }

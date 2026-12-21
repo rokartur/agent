@@ -1,0 +1,582 @@
+// The environments view: this computer and whether it accepts sessions, the computers sessions can run on, who this
+// computer's listener admits, and how new sessions are spread. It needs no account and no relay: computers find each
+// other on the user's tailnet, and `ssh` or WSL only set a host up. `EnvironmentsSettings` is the body, for a page of
+// Settings; `EnvironmentsPage` wraps it as a page of its own.
+import { Badge } from "@rokartur/ui/badge";
+import { Button } from "@rokartur/ui/button";
+import { Switch } from "@rokartur/ui/switch";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AddEnvironmentDialog, DescribeDialog } from "./environment-add";
+import { EnvironmentIcon } from "./environment-icons";
+import {
+  AUTO,
+  LOCAL,
+  environmentBalancing,
+  environmentDefault,
+  environmentForget,
+  environmentLaunch,
+  environmentSave,
+  environmentWeight,
+  environmentsRefresh,
+  environmentsView,
+  type EnvironmentsView,
+  type HostView,
+} from "./environment-ipc";
+import { useHostAction } from "./environment-job";
+import { WEIGHTS, ago, hostStatus, localStatus, weightSummary } from "./environment-model";
+
+export const ENVIRONMENTS_QUERY = ["environments"] as const;
+
+type Props = {
+  /** Starts a session with the agent command of the picked environment. Without it the rows offer no start. */
+  start?: (command: string[], environment: string) => void;
+};
+
+export function EnvironmentsPage({ close, ...props }: Props & { close: () => void }) {
+  return (
+    <section aria-label="Environments" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+      <header className="flex items-center gap-2">
+        <h1 className="flex-1 text-lg font-medium">Environments</h1>
+        <Button variant="ghost" onClick={close}>
+          Done
+        </Button>
+      </header>
+      <EnvironmentsSettings {...props} />
+    </section>
+  );
+}
+
+export function EnvironmentsSettings({ start }: Props) {
+  const client = useQueryClient();
+  const view = useQuery({ queryKey: ENVIRONMENTS_QUERY, queryFn: environmentsView });
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [describing, setDescribing] = useState<HostView | null>(null);
+  const show = (next: EnvironmentsView) => client.setQueryData(ENVIRONMENTS_QUERY, next);
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      show(await environmentsRefresh());
+      setError("");
+    } catch (failure) {
+      setError(String(failure));
+    }
+    setRefreshing(false);
+  };
+  /** Applies a change that answers with the page as it is now; its error shows over the page. */
+  const change = async (changed: Promise<EnvironmentsView>) => {
+    try {
+      show(await changed);
+      setError("");
+      return true;
+    } catch (failure) {
+      setError(String(failure));
+      return false;
+    }
+  };
+  const action = useHostAction(() => void refresh());
+  // Opening the page is the request to look: it asks Tailscale and the hosts once, then only on Refresh.
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current) return;
+    asked.current = true;
+    void refresh();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const shown = view.data;
+  if (!shown)
+    return (
+      <p role={view.isError ? "alert" : "status"} className="text-sm text-secondary">
+        {view.isError ? String(view.error) : "Reading environments…"}
+      </p>
+    );
+  const startOn = async (id: string) => {
+    try {
+      start?.(await environmentLaunch(id), id);
+      setError("");
+    } catch (failure) {
+      setError(String(failure));
+    }
+  };
+  const named = shown.hosts.filter((host) => host.name);
+  const problem = error || action.error;
+  return (
+    <div className="flex max-w-3xl min-w-0 flex-col gap-5">
+      <div className="flex items-center gap-2">
+        <p role="status" className="flex-1 text-xs text-secondary">
+          {refreshing
+            ? "Asking Tailscale and your computers…"
+            : shown.checked
+              ? `Checked ${ago(shown.checked, Date.now())}${shown.agent ? ` · ${shown.agent}` : ""}`
+              : "Not checked yet."}
+        </p>
+        <Button size="sm" variant="ghost" disabled={refreshing} onClick={() => void refresh()}>
+          Refresh
+        </Button>
+        <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
+          Add environment
+        </Button>
+      </div>
+      {problem && (
+        <p role="alert" className="text-sm break-words text-danger">
+          {problem}
+        </p>
+      )}
+      {shown.notices.map((notice) => (
+        <p key={notice} role="alert" className="text-sm break-words text-danger">
+          {notice}
+        </p>
+      ))}
+
+      <LocalSection view={shown} busy={action.busy} run={action.start} start={start && (() => void startOn(LOCAL))} />
+
+      <Section
+        title="Your computers"
+        description="Computers on your tailnet signed in as you. A session there uses that computer's files, shell and accounts."
+      >
+        {shown.hosts.length === 0 ? (
+          <p className="text-sm text-secondary">
+            No other computer yet. Add one by its Tailscale name, or set one up over ssh.
+          </p>
+        ) : (
+          <ul aria-label="Environments" className="grid gap-1">
+            {shown.hosts.map((host) => (
+              <HostRow
+                key={host.id}
+                host={host}
+                checked={shown.checked !== null}
+                busy={action.busy}
+                run={action.start}
+                start={start && host.name ? () => void startOn(host.id) : undefined}
+                keep={() => void change(environmentSave(host.id))}
+                forget={() => void change(environmentForget(host.id))}
+                makeDefault={(on) => void change(environmentDefault(on ? host.id : LOCAL))}
+                describe={() => setDescribing(host)}
+              />
+            ))}
+          </ul>
+        )}
+        <label className="flex items-center gap-2 text-sm">
+          <span>New sessions start on</span>
+          <select
+            aria-label="Default environment"
+            className="min-w-0 rounded-md border border-border bg-background px-2 py-1 text-sm"
+            value={shown.default_environment}
+            onChange={(event) => void change(environmentDefault(event.target.value))}
+          >
+            <option value={LOCAL}>This computer</option>
+            <option value={AUTO}>The least loaded computer</option>
+            {named.map((host) => (
+              <option key={host.id} value={host.id}>
+                {host.label}
+              </option>
+            ))}
+            {![LOCAL, AUTO, ...named.map((host) => host.id)].includes(shown.default_environment) && (
+              <option value={shown.default_environment}>{shown.default_environment} (not offered)</option>
+            )}
+          </select>
+        </label>
+      </Section>
+
+      <AccessSection view={shown} />
+
+      {named.length > 0 && (
+        <Section
+          title="Load balancing"
+          description="On this device, a new session in a folder starts on the computer with the least work for its weight, among those that used the folder before."
+          control={
+            <Switch
+              aria-label="Load balancing"
+              checked={shown.balancing}
+              onCheckedChange={(enabled) => void change(environmentBalancing(enabled))}
+            />
+          }
+        >
+          <p className="text-xs text-secondary">
+            {shown.balancing ? weightSummary(shown) || "All computers weigh the same." : "Off"}
+          </p>
+          {shown.balancing && (
+            <ul aria-label="Weights" className="grid gap-1">
+              {[
+                { id: LOCAL, label: "This computer", weight: shown.local.weight, note: "" },
+                ...named.map((host) => ({
+                  id: host.id,
+                  label: host.label,
+                  weight: host.weight,
+                  note: host.often_offline
+                    ? "Often offline: picked only when no other computer can take the session."
+                    : "",
+                })),
+              ].map((row) => (
+                <li key={row.id} className="flex items-center gap-2 text-sm">
+                  <span className="min-w-0 flex-1 truncate">
+                    {row.label}
+                    {row.note && <span className="block truncate text-xs text-secondary">{row.note}</span>}
+                  </span>
+                  <select
+                    aria-label={`Weight of ${row.label}`}
+                    className="rounded-md border border-border bg-background px-2 py-1 text-sm"
+                    value={row.weight}
+                    onChange={(event) => void change(environmentWeight(row.id, Number(event.target.value)))}
+                  >
+                    {WEIGHTS.map((weight) => (
+                      <option key={weight.value} value={weight.value}>
+                        {weight.label}
+                      </option>
+                    ))}
+                  </select>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
+      )}
+
+      {adding && (
+        <AddEnvironmentDialog
+          view={shown}
+          close={() => setAdding(false)}
+          changed={show}
+          check={(id) => {
+            setAdding(false);
+            void action.start({ kind: "check", id });
+          }}
+        />
+      )}
+      {describing && <DescribeDialog host={describing} close={() => setDescribing(null)} changed={show} />}
+      {action.dialogs}
+    </div>
+  );
+}
+
+function Section({
+  title,
+  description,
+  control,
+  children,
+}: {
+  title: string;
+  description: string;
+  control?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section aria-label={title} className="grid gap-2">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-sm font-medium">{title}</h2>
+          <p className="text-xs text-secondary">{description}</p>
+        </div>
+        {control}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+type Run = ReturnType<typeof useHostAction>["start"];
+
+function LocalSection({
+  view,
+  busy,
+  run,
+  start,
+}: {
+  view: EnvironmentsView;
+  busy: boolean;
+  run: Run;
+  start?: () => void;
+}) {
+  const local = view.local;
+  const status = localStatus(local, view.platform);
+  const installed = ["running", "stopped", "not_loaded", "failed"].includes(local.service.kind);
+  const canServe = view.platform !== "windows" && local.tailscale?.kind === "running" && !local.tagged && !!view.agent;
+  return (
+    <Section
+      title="This computer"
+      description="Off by default: until you turn it on, this computer opens no network port and accepts no session from another computer."
+    >
+      <div className="flex items-start gap-3 rounded-md border border-border p-3">
+        <EnvironmentIcon name="" fallback="laptop" className="mt-0.5 size-5 flex-none" />
+        <div className="grid min-w-0 flex-1 gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="truncate text-sm font-medium">{local.name || "This computer"}</span>
+            <Badge tone={status.tone} size="sm" data-testid="local-status">
+              {status.label}
+            </Badge>
+          </div>
+          <p className="text-xs text-secondary">{status.detail}</p>
+          {local.login && (
+            <p className="text-xs text-secondary">
+              Tailscale: {local.login} · {local.addresses.join(", ")}
+            </p>
+          )}
+          {local.service_log && installed && (
+            <p className="truncate text-xs text-secondary">Log: {local.service_log}</p>
+          )}
+          <div className="mt-1 flex flex-wrap gap-2">
+            {start && (
+              <Button size="sm" variant="secondary" onClick={start}>
+                New session here
+              </Button>
+            )}
+            {!installed && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy || !canServe}
+                onClick={() => void run({ kind: "service_install", id: LOCAL })}
+              >
+                Accept sessions…
+              </Button>
+            )}
+            {installed && (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => void run({ kind: "service_install", id: LOCAL })}
+                >
+                  Repair…
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => void run({ kind: "service_restart", id: LOCAL })}
+                >
+                  Restart listener…
+                </Button>
+              </>
+            )}
+            {(installed || local.serve_tailnet) && view.platform !== "windows" && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy || !view.agent}
+                onClick={() => void run({ kind: "service_uninstall", id: LOCAL })}
+              >
+                Stop accepting…
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+function HostRow({
+  host,
+  checked,
+  busy,
+  run,
+  start,
+  keep,
+  forget,
+  makeDefault,
+  describe,
+}: {
+  host: HostView;
+  checked: boolean;
+  busy: boolean;
+  run: Run;
+  start?: () => void;
+  keep: () => void;
+  forget: () => void;
+  makeDefault: (on: boolean) => void;
+  describe: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const status = hostStatus(host, checked);
+  const route = host.route;
+  const via = route
+    ? route.kind === "ssh"
+      ? `ssh ${route.target}`
+      : `WSL ${route.distro}`
+    : host.name
+      ? `ssh ${host.name}`
+      : "";
+  const facts = host.facts;
+  return (
+    <li aria-label={host.label} className="rounded-md border border-border">
+      <div className="flex items-center gap-2 p-2">
+        <EnvironmentIcon
+          name={host.icon}
+          fallback={host.kind === "tailnet" ? "desktop" : host.kind === "wsl" ? "box" : "terminal"}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="truncate text-sm font-medium">{host.label}</span>
+            {host.name && host.name !== host.label && (
+              <span className="truncate text-xs text-secondary">{host.name}</span>
+            )}
+            <Badge tone={status.tone} size="sm">
+              {status.label}
+            </Badge>
+            {host.is_default && (
+              <Badge tone="info" size="sm">
+                Default
+              </Badge>
+            )}
+            {host.discovered && (
+              <Badge tone="neutral" size="sm">
+                Found on tailnet
+              </Badge>
+            )}
+          </div>
+          {status.detail && <p className="truncate text-xs text-secondary">{status.detail}</p>}
+        </div>
+        {start && (
+          <Button size="sm" variant="secondary" disabled={!host.online} onClick={start}>
+            New session
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-expanded={open}
+          aria-label={`Manage ${host.label}`}
+          onClick={() => setOpen(!open)}
+        >
+          Manage
+        </Button>
+      </div>
+      {open && (
+        <div className="grid gap-2 border-t border-border p-2">
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
+            {via && (
+              <>
+                <dt className="text-secondary">Administered over</dt>
+                <dd className="truncate">{via}</dd>
+              </>
+            )}
+            {facts && (
+              <>
+                <dt className="text-secondary">System</dt>
+                <dd className="truncate">
+                  {facts.os} {facts.arch}
+                </dd>
+                <dt className="text-secondary">agent</dt>
+                <dd className="truncate">{facts.agent || "not installed"}</dd>
+                <dt className="text-secondary">Listener</dt>
+                <dd className="truncate">{facts.service || "none"}</dd>
+                <dt className="text-secondary">Tailscale name</dt>
+                <dd className="truncate">{facts.tailscale || "not running"}</dd>
+                <dt className="text-secondary">Checked</dt>
+                <dd>{ago(facts.checked, Date.now())}</dd>
+              </>
+            )}
+          </dl>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ kind: "check", id: host.id })}>
+              Check
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void run({ kind: "service_install", id: host.id })}
+            >
+              Set up…
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void run({ kind: "service_restart", id: host.id })}
+            >
+              Restart listener…
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void run({ kind: "service_uninstall", id: host.id })}
+            >
+              Stop listener…
+            </Button>
+            {host.name && !host.saved && (
+              <Button size="sm" variant="ghost" onClick={keep}>
+                Keep while offline
+              </Button>
+            )}
+            {host.name && (
+              <Button size="sm" variant="ghost" onClick={() => makeDefault(!host.is_default)}>
+                {host.is_default ? "Stop using as default" : "Use as default"}
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" onClick={describe}>
+              Rename…
+            </Button>
+            {(host.saved || host.route) && (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={forget}>
+                Forget
+              </Button>
+            )}
+          </div>
+          {host.saved || host.route ? (
+            <p className="text-xs text-secondary">
+              Forget removes it from this device's list. It changes nothing on that computer: to stop it accepting
+              sessions, stop its listener first.
+            </p>
+          ) : null}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function AccessSection({ view }: { view: EnvironmentsView }) {
+  const accepting = view.local.listening || view.local.service.kind === "running";
+  const admitted = view.devices.filter((device) => device.admitted);
+  const refused = view.devices.filter((device) => !device.admitted);
+  return (
+    <Section
+      title="Sharing & access"
+      description={
+        accepting
+          ? "This computer's listener lets these devices start, open and message sessions here. It checks each connection with Tailscale; there is no code or token to leak."
+          : "This computer accepts no session now. These devices would be let in if you turned it on."
+      }
+    >
+      {view.devices.length === 0 ? (
+        <p className="text-sm text-secondary">
+          {view.local.tailscale?.kind === "running"
+            ? "No other device on your tailnet."
+            : "Tailscale is not running, so no device can reach this computer."}
+        </p>
+      ) : (
+        <ul aria-label="Devices" className="grid gap-0.5">
+          {[...admitted, ...refused].map((device) => (
+            <li key={device.name} className="flex items-center gap-2 rounded-md px-2 py-1 text-sm">
+              <span className="min-w-0 flex-1 truncate">
+                {device.name}
+                <span className="ml-2 text-xs text-secondary">
+                  {device.os}
+                  {device.online ? "" : " · offline"}
+                </span>
+              </span>
+              {device.admitted ? (
+                <Badge tone={accepting ? "success" : "neutral"} size="sm">
+                  {accepting ? "Admitted" : "Would be admitted"}
+                </Badge>
+              ) : (
+                <Badge tone="neutral" size="sm" title={device.refused}>
+                  Refused: {device.refused}
+                </Badge>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-xs text-secondary">
+        To take one device's access away, remove it from your tailnet in the Tailscale admin console: the listener
+        refuses it from its next connection. To refuse every device at once, use Stop accepting above.
+      </p>
+    </Section>
+  );
+}

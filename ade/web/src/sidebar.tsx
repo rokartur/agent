@@ -1,75 +1,692 @@
-import { ContextTarget } from "./context-target";
-// The sidebar: every session in the index, grouped by project or sorted by attention into sections, as
-// ade-core's sidebar module lists them. Rows pick with cmd-click and shift-click, file by menu or drag, and an archive
-// can be undone for 5 s.
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+// The sidebar, as T3 Code 0.1.18 (6517, MIT) draws it over ade-core's sessions: unsent drafts on top, Pinned and
+// Active (or the boring sidebar's project folders), and the Working, Snoozed and Settled shelves at the bottom; ADE's
+// Group by project, chips, picking, archive and worktree sessions beside it. `sidebar-model.ts` decides what is listed,
+// `sidebar-list.tsx` draws the list and `sidebar-row.tsx` a row; this file holds the state and runs the actions.
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
-import { cn } from "cn";
-import { ContextMenuPanel, ContextMenuRoot } from "@rokartur/ui/context-menu";
-import { HoverCardContent, HoverCardRoot, HoverCardTrigger } from "@rokartur/ui/hover-card";
-import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
-import { selectRows } from "./selection";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from "react";
+import type { ToolbarIcon } from "../icons";
+import { KeepAwakeToggle } from "./background-awake";
 import { Bell } from "./bell";
-import { Icon, IconButton } from "./icon";
+import { notify } from "./add-project-toasts";
+import { buildThreadLink } from "./desktop-prompt-link";
+import { Icon, IconButton, ToolbarGlyph } from "./icon";
 import {
+  addProject as addFolder,
+  deviceName,
   dropSession,
   fileSessions,
+  projects,
+  regenerateTitle,
+  regeneratingTitle,
+  renameSession,
   restoreSessions,
+  saveAttachment,
+  saveDraft,
   sessionCard,
   setProject,
   setUnread,
-  sidebar,
   setupToAsk,
+  sidebar,
   startInWorktree,
   startSession,
-  type Filed,
+  type ForgeKind,
   type Row,
   type Section,
+  type SessionInfo,
   type SidebarGroup,
-  type Status,
   type View,
 } from "./ipc";
+import type { SidePanel } from "./navigation";
+import { NewSessionProjectMenu } from "./onboarding-new-session";
+import { selectRows } from "./selection";
+import { OPTIONS_KEY } from "./side-chat-actions";
+import { registerSidebarCommand } from "./sidebar-commands";
+import {
+  ConfirmDialog,
+  CustomSnoozeDialog,
+  GroupDialog,
+  MoveDialog,
+  confirmation,
+  type Confirmation,
+  type GroupRequest,
+} from "./sidebar-dialogs";
+import {
+  Chips,
+  ProjectScopeMenu,
+  SelectionBar,
+  UndoNotice,
+  type Environment,
+  type ScopeProject,
+  type UndoEntry,
+} from "./sidebar-filters";
+import {
+  attachToDraft,
+  deleteSessions,
+  isMissingCommand,
+  moveSession,
+  restoreViews,
+  setPref as setRawPref,
+  turnIntoProject,
+  updateViews,
+} from "./sidebar-ipc";
+import { SidebarList, useSweep } from "./sidebar-list";
+import { rowMenuPoint, SidebarMenu, useSidebarMenu } from "./sidebar-menu";
+import {
+  LOCAL_ENVIRONMENT,
+  SETTLED_INITIAL_COUNT,
+  SETTLED_PAGE_COUNT,
+  UNDO_MS,
+  adjacentThread,
+  autoSettleCandidates,
+  buildItems,
+  buildProjectItems,
+  draftMenu,
+  dropIntent,
+  groupMenu,
+  groupMoves,
+  headerMenu,
+  isRunning,
+  joinedWake,
+  listedAncestor,
+  navigationEntries,
+  newThreadIntent,
+  partition,
+  projectMenu,
+  resolveSnoozePresets,
+  runThreadAction,
+  sectionOf,
+  snoozeChildren,
+  threadMenu,
+  threadRows,
+  traversalOrder,
+  undoSummary,
+  type FolderInfo,
+  type Item,
+  type MenuNode,
+  type NavEntry,
+  type SessionView,
+  type ThreadActions,
+  type ThreadGroup,
+  type ThreadRow,
+  type TraversalDirection,
+  type UndoAction,
+} from "./sidebar-model";
+import { VIEWS_KEY, rereadViews, useSidebarPrefs } from "./sidebar-prefs";
+import { STATUS_LABELS, type MenuAnchor, type MenuKind, type Modifiers, type RowHandlers } from "./sidebar-row";
+import { UpdatePill } from "./update-pill";
+import { HeaderControls, ResizeRail, Tool } from "./window-controls";
+import "./sidebar.css";
 
-const UNDO_MS = 5000;
-const mac = navigator.userAgent.includes("Mac");
-/** The status chip's choices, as `STATUSES` in ade-core's sidebar module. */
-const STATUS_CHIPS = ["Needs you", "Working", "Waiting", "Done", "Failed", "Idle"];
+export { STATUS_LABELS };
 
-type Modifiers = { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean };
+const mac = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
+
+/** The list core gives first: sorted by attention, nothing folded, no search. */
+export const INITIAL_VIEW: View = { by_project: false, folded: [], crew_shown: [], query: "" };
+
+/** What core lists: by project for Group by project and the boring sidebar, else by attention. */
+export function coreView(view: View, boring: boolean): View {
+  return { ...view, by_project: !!view.by_project || boring };
+}
+
+type Page = "projects" | "settings" | "activity" | "usage" | ForgeKind;
 
 type Props = {
+  panel: SidePanel;
+  prepareRestart: () => Promise<void>;
+  back?: () => void;
+  forward?: () => void;
+  create: (folder?: string) => void;
+  addProject: () => void;
+  pristineScratch?: boolean;
   current: string | undefined;
   open: (id: string) => void;
   openInLane: (id: string) => void;
-  openPage: (page: "projects" | "settings" | "activity") => void;
+  openPage: (page: Page) => void;
+  /** A project's settings; the Projects page without it. */
+  openProjectSettings?: (project: string) => void;
+  /** The thread in a window of its own (T3's `popout`); the menu leaves it out without it. */
+  popOut?: (id: string) => void;
+  poppedOut?: ReadonlyMap<string, string>;
+  canPopOut?: boolean;
+  /** Continue on another machine (T3's hand off); the menu leaves it out without it. */
+  handOff?: (id: string) => void;
+  /** The key a thread action runs on the open thread, shown beside its menu entry. */
+  shortcutLabel?: (command: string) => string | null;
+  /** A client without the operate scope: what changes threads is disabled (BAR-52). */
+  readOnly?: boolean;
+  /** Filled with the open thread's title menu, for the header to open (T3's `ChatHeader`). */
+  headerActions?: RefObject<HeaderActions | null>;
 };
 
-export function Sidebar({ current, open, openInLane, openPage }: Props) {
-  // As T3 Code's list: what is put away waits folded at the bottom.
-  const [view, setView] = useState<View>({ by_project: false, folded: ["Settled", "Snoozed"], query: "" });
+/** What the header's own controls do; the title menu runs Find, Rename and New thread on the branch through them. */
+export type HeaderExtras = {
+  find: () => void;
+  rename: () => void;
+  fork: () => void;
+  newThread: () => void;
+  sideChat: () => void;
+};
+
+/**
+ * The open thread's title menu, as T3's `ChatHeader` opens it: under the title on a click, at the pointer for a
+ * right-click on the header. T3's header has no Fork or Side chat entry; those stay in the palette and composer.
+ */
+export type HeaderActions = {
+  /**
+   * Opens thread `id`'s title menu at `anchor`. False when the sidebar does not list the thread or it has no menu
+   * there: a draft has none under its title and only Project settings, when it has a project, on a right-click
+   * (`via: "context"`).
+   */
+  open(id: string, anchor: { x: number; y: number }, extras: HeaderExtras, via?: "title" | "context"): boolean;
+  /**
+   * Whether `open` would show a menu, for the header to leave the title plain without one, as T3 does for a draft. It
+   * reads the sidebar's last render; a thread the sidebar has not listed yet has none.
+   */
+  available(id: string, via?: "title" | "context"): boolean;
+  close(): void;
+};
+
+const NAVIGATION: Record<NavEntry | "settings", { icon: ToolbarIcon; page: Page; label: string }> = {
+  settings: { icon: "settings", page: "settings", label: "Settings" },
+  pullRequests: { icon: "git-pull-request-arrow", page: "pull_requests", label: "Pull requests" },
+  issues: { icon: "circle-dot", page: "issues", label: "Issues" },
+  usage: { icon: "chart-no-axes-column", page: "usage", label: "Usage" },
+};
+
+type RowItem = Extract<Item, { kind: "row" }>;
+type GroupItem = Extract<Item, { kind: "group" }>;
+
+function hasFilter(view: View) {
+  return !!(view.status || view.agent || view.project);
+}
+
+const toggled = (list: string[], value: string) =>
+  list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
+const iso = () => new Date().toISOString();
+const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+
+/** Every row by its id, nested ones too. */
+function indexRows(rows: ThreadRow[]) {
+  const map = new Map<string, ThreadRow>();
+  const walk = (row: ThreadRow) => {
+    map.set(row.id, row);
+    row.children.forEach(walk);
+  };
+  rows.forEach(walk);
+  return map;
+}
+
+type Kept = {
+  /** The blank scratch thread is open and nothing narrows the list. */
+  pristineScratch: boolean;
+  current: string | undefined;
+  picked: string[];
+  projectScope: string[];
+  hiddenEnvironments: string[];
+  infos: SessionView[];
+};
+
+/** What the list keeps of core's groups: the blank scratch thread left out, then the project scope and the machines. */
+function keptGroups(all: SidebarGroup[], keep: Kept): SidebarGroup[] {
+  const { current, picked, projectScope, hiddenEnvironments, infos } = keep;
+  // The blank editor itself is the current scratch thread. A selection, pin, draft, error, running turn or any
+  // previous conversation stays reachable.
+  const kept: SidebarGroup[] = keep.pristineScratch
+    ? all.flatMap((group) => {
+        if (!group.rows.length) return [group];
+        const rows = group.rows.filter(
+          (row) =>
+            row.id !== current ||
+            row.status !== "idle" ||
+            row.section !== "active" ||
+            row.children > 0 ||
+            row.coordinator ||
+            picked.includes(row.id),
+        );
+        return rows.length ? [{ ...group, rows }] : [];
+      })
+    : all;
+  if (!projectScope.length && !hiddenEnvironments.length) return kept;
+  const hosts = new Map(infos.map((info) => [info.id, info.host ?? LOCAL_ENVIRONMENT]));
+  const shown = (row: Row) =>
+    (!projectScope.length || projectScope.includes(row.project)) &&
+    !hiddenEnvironments.includes(hosts.get(row.id) ?? LOCAL_ENVIRONMENT);
+  return kept
+    .filter((group) => group.kind.kind !== "project" || !projectScope.length || projectScope.includes(group.title))
+    .map((group) => ({ ...group, rows: group.rows.filter(shown) }));
+}
+
+/** The boring sidebar's folders: core's project groups. */
+function folderInfosOf(groups: SidebarGroup[]): FolderInfo[] {
+  return groups.flatMap((group) =>
+    group.kind.kind === "project"
+      ? [{ project: group.title, label: group.kind.label, monogram: group.kind.monogram, pinned: group.kind.pinned }]
+      : [],
+  );
+}
+
+function useNow(interval: number) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), interval);
+    return () => clearInterval(timer);
+  }, [interval]);
+  return [now, setNow] as const;
+}
+
+export function Sidebar(props: Props) {
+  const { panel, back, forward, create, addProject, current, pristineScratch, open, openInLane, openPage } = props;
+  const client = useQueryClient();
+  const [prefs, setPref, views] = useSidebarPrefs();
+  const [view, setView] = useState<View>(INITIAL_VIEW);
+  const byProject = !!view.by_project;
+  const asked = coreView(view, prefs.boring);
+  const listing = useQuery({ queryKey: ["sidebar", asked], queryFn: () => sidebar(asked), refetchInterval: 60_000 });
+  const folders = useQuery({ queryKey: ["projects"], queryFn: projects });
+  // T3 Code's environment label: a local thread names this machine.
+  const machine = useQuery({ queryKey: ["device-name"], queryFn: deviceName, staleTime: Infinity }).data ?? null;
+  const [now, setNow] = useNow(60_000);
   const [picked, setPicked] = useState<string[]>([]);
   const [chips, setChips] = useState(false);
-  const [undo, setUndo] = useState<{ message: string; filed: Filed[] } | null>(null);
-  const listing = useQuery({ queryKey: ["sidebar", view], queryFn: () => sidebar(view) });
-  const queryClient = useQueryClient();
-  const refresh = async () => {
-    await Promise.all(["sidebar", "sessions"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
-  };
-  const dismissUndo = useCallback(() => setUndo(null), []);
-  const newSession = async (cwd: string) => {
-    // An empty command starts the default agent, `agent acp`, with the first prompt.
-    const id = await startSession([], cwd);
-    await refresh();
-    open(id);
-  };
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [settledLimit, setSettledLimit] = useState(SETTLED_INITIAL_COUNT);
+  const [showAllFolders, setShowAllFolders] = useState<string[]>([]);
+  const [undo, setUndo] = useState<UndoEntry | null>(null);
+  const [message, setMessage] = useState("");
+  const [snoozeFor, setSnoozeFor] = useState<string[] | null>(null);
+  const [groupRequest, setGroupRequest] = useState<GroupRequest | null>(null);
+  const [moving, setMoving] = useState<{ id: string; from: string; to: string | null } | null>(null);
+  const [confirming, setConfirming] = useState<{ request: Confirmation; run: () => unknown } | null>(null);
   const [setup, setSetup] = useState<{ project: string; script: string; file: string } | null>(null);
   const [startError, setStartError] = useState("");
+  const [choosing, setChoosing] = useState(false);
+  const menu = useSidebarMenu();
+  const aside = useRef<HTMLElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
+  const local = !views || views.local;
+
+  const refresh = useCallback(async () => {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ["sidebar"] }),
+      client.invalidateQueries({ queryKey: VIEWS_KEY }),
+    ]);
+  }, [client]);
+  const dismissUndo = useCallback((key: number) => setUndo((entry) => (entry?.key === key ? null : entry)), []);
+
+  // The views follow the core list, which changes under every turn and every new thread. The thread the window leaves
+  // saves its draft as its composer closes: its row shows that prompt once it is on disk (BAR-20).
+  const listed = listing.dataUpdatedAt;
+  const seenListing = useRef(listed);
+  useEffect(() => {
+    if (seenListing.current === listed) return;
+    seenListing.current = listed;
+    // A read already under way, as `refresh` starts one beside the list's, is as new as the list.
+    void client.invalidateQueries({ queryKey: VIEWS_KEY }, { cancelRefetch: false });
+  }, [listed, client]);
+  const shown = useRef(current);
+  useEffect(() => {
+    if (shown.current === current) return;
+    shown.current = current;
+    void rereadViews(client);
+  }, [current, client]);
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // What is listed.
+
+  const infos = useMemo(() => views?.sessions ?? [], [views]);
+  const allGroups = useMemo(() => listing.data?.groups ?? [], [listing.data]);
+  // Turns running in any listed thread, filtered out or not: the keep awake button reads the hold again as it changes.
+  const working = useMemo(
+    () => allGroups.reduce((count, group) => count + group.rows.filter((row) => isRunning(row.status)).length, 0),
+    [allGroups],
+  );
+  const filtering = !!view.query || hasFilter(view);
+  const searching = !!view.query?.trim();
+  const groups = useMemo(
+    () =>
+      keptGroups(allGroups, {
+        pristineScratch: !!pristineScratch && !filtering,
+        current,
+        picked,
+        projectScope: prefs.projectScope,
+        hiddenEnvironments: prefs.hiddenEnvironments,
+        infos,
+      }),
+    [allGroups, pristineScratch, filtering, current, picked, prefs.projectScope, prefs.hiddenEnvironments, infos],
+  );
+
+  const rows = useMemo(() => threadRows(groups, infos), [groups, infos]);
+  const rowById = useMemo(() => indexRows(rows), [rows]);
+  // The title menu finds the open thread where the list leaves it out: out of scope, as the blank scratch thread, or
+  // behind a search, a filter or a folded folder, which core's listing itself drops.
+  const listedById = useMemo(() => indexRows(threadRows(allGroups, infos)), [allGroups, infos]);
+  const plain = coreView(INITIAL_VIEW, prefs.boring);
+  const unfiltered = useQuery({
+    queryKey: ["sidebar", plain],
+    queryFn: () => sidebar(plain),
+    enabled: !!current && !rowById.has(current) && !listedById.has(current),
+  });
+  const unfilteredById = useMemo(
+    () => indexRows(threadRows(unfiltered.data?.groups ?? [], infos)),
+    [unfiltered.data, infos],
+  );
+  const options = useMemo(
+    () => ({
+      now,
+      workingShelf: prefs.workingShelf,
+      boring: prefs.boring,
+      threadSort: prefs.threadSort,
+      groups: prefs.groupsEnabled ? prefs.groups : [],
+    }),
+    [now, prefs],
+  );
+  const parts = useMemo(() => partition(rows, options), [rows, options]);
+  const folderInfos = useMemo(() => folderInfosOf(groups), [groups]);
+  const itemOptions = useMemo(
+    () => ({
+      ...options,
+      prefs,
+      current,
+      dragging: dragging !== null,
+      settledLimit,
+      showHidden: !!view.show_hidden,
+      showArchived: !!view.show_archived,
+      showAllFolders,
+    }),
+    [options, prefs, current, dragging, settledLimit, view.show_hidden, view.show_archived, showAllFolders],
+  );
+  const items = useMemo(
+    () =>
+      byProject
+        ? buildProjectItems(groups, infos, { prefs, current, now })
+        : buildItems(parts, { ...itemOptions, query: view.query, folders: folderInfos }),
+    [byProject, groups, infos, prefs, current, now, parts, itemOptions, view.query, folderInfos],
+  );
+  const order = useMemo(() => items.flatMap((item) => (item.kind === "row" ? [item.row.id] : [])), [items]);
+  // T3's `thread.next` walks the thread list a search hides, so the list without the query stays at hand meanwhile.
+  const unsearchedView = coreView({ ...view, query: "" }, prefs.boring);
+  const unsearched = useQuery({
+    queryKey: ["sidebar", unsearchedView],
+    queryFn: () => sidebar(unsearchedView),
+    enabled: searching,
+  });
+  /** The threads `thread.next` and `thread.previous` walk; read as a key asks, not on every render. */
+  const traversal = () => {
+    if (!searching) return traversalOrder(items, false);
+    if (!unsearched.data) return traversalOrder(items, true);
+    const kept = keptGroups(unsearched.data.groups, {
+      pristineScratch: !!pristineScratch && !hasFilter(view),
+      current,
+      picked,
+      projectScope: prefs.projectScope,
+      hiddenEnvironments: prefs.hiddenEnvironments,
+      infos,
+    });
+    const listed = byProject
+      ? buildProjectItems(kept, infos, { prefs, current, now })
+      : buildItems(partition(threadRows(kept, infos), options), { ...itemOptions, folders: folderInfosOf(kept) });
+    return traversalOrder(listed, true);
+  };
+  const woke = useMemo(
+    () => new Set([...rowById.values()].filter((row) => row.info?.sidebar.wokeAt).map((row) => row.id)),
+    [rowById],
+  );
+  const anyRows = groups.some((group) => group.rows.length > 0);
+  const empty = !current && !folders.data?.length && !anyRows && !filtering;
+  const presets = useMemo(() => resolveSnoozePresets(new Date(now), prefs.snoozePresets), [now, prefs.snoozePresets]);
+
+  // The scope menu lists every project, scoped or not, with the machines its sessions run on.
+  const scopeProjects = useMemo<ScopeProject[]>(() => {
+    const machines = new Map<string, Set<string>>();
+    const hosts = new Map(infos.map((info) => [info.id, info.host ?? LOCAL_ENVIRONMENT]));
+    const all = new Map<string, ScopeProject>();
+    for (const group of allGroups) {
+      for (const row of group.rows) {
+        if (!machines.has(row.project)) machines.set(row.project, new Set());
+        machines.get(row.project)!.add(hosts.get(row.id) ?? LOCAL_ENVIRONMENT);
+        if (!all.has(row.project))
+          all.set(row.project, {
+            path: row.project,
+            label: row.project_label,
+            icon: prefs.projectIcons[row.project] ?? null,
+            scratch: row.monogram === null,
+            pinned: false,
+            environments: [],
+          });
+      }
+      if (group.kind.kind === "project")
+        all.set(group.title, {
+          path: group.title,
+          label: group.kind.label,
+          icon: prefs.projectIcons[group.title] ?? null,
+          scratch: group.kind.monogram === null,
+          pinned: group.kind.pinned,
+          environments: [],
+        });
+    }
+    for (const folder of folders.data ?? [])
+      if (!all.has(folder.path))
+        all.set(folder.path, {
+          path: folder.path,
+          label: folder.name,
+          icon: prefs.projectIcons[folder.path] ?? null,
+          scratch: false,
+          pinned: false,
+          environments: [],
+        });
+    return [...all.values()]
+      .map((project) => ({ ...project, environments: [...(machines.get(project.path) ?? [LOCAL_ENVIRONMENT])] }))
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.label.localeCompare(b.label));
+  }, [allGroups, folders.data, infos, prefs.projectIcons]);
+  const environments = useMemo<Environment[]>(() => {
+    const ids = new Set<string>([LOCAL_ENVIRONMENT]);
+    for (const info of infos) if (info.host) ids.add(info.host);
+    for (const hidden of prefs.hiddenEnvironments) ids.add(hidden);
+    return [...ids].map((id) => ({ id, label: id === LOCAL_ENVIRONMENT ? "Local" : id }));
+  }, [infos, prefs.hiddenEnvironments]);
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Actions. Each one refreshes the list; Settle, Snooze, Unpin, Archive and Discard offer Undo for 5 s (BAR-33).
+
+  const run = useCallback(
+    async (task: () => Promise<unknown>) => {
+      setMessage("");
+      try {
+        await task();
+      } catch (error) {
+        setMessage(String(error));
+      }
+      await refresh();
+    },
+    [refresh],
+  );
+  /** Archive and its undo change whether the thread can fork or open a side chat: the store answers that again. */
+  const refreshBranchOptions = () => client.invalidateQueries({ queryKey: [OPTIONS_KEY] });
+  const offer = (action: UndoAction, count: number, revert: () => Promise<unknown>) =>
+    setUndo({
+      key: Date.now() + Math.random(),
+      summary: undoSummary(action, count),
+      message: `${action} ${count} ${count === 1 ? "thread" : "threads"}.`,
+      undo: async () => {
+        await revert();
+        await Promise.all([refresh(), refreshBranchOptions()]);
+      },
+    });
+  /** Files sessions and merges `patch` into their sidebar state; without the sidebar's commands only the section moves. */
+  const change = async (ids: string[], patch: Record<string, unknown>, spec: { section?: Section } = {}) => {
+    try {
+      const previous = await updateViews(ids, patch, spec);
+      return () => restoreViews(previous);
+    } catch (error) {
+      if (!isMissingCommand(error) || spec.section === undefined) throw error;
+      const filed = await fileSessions(ids, spec.section, false);
+      return () => restoreSessions(filed);
+    }
+  };
+  const confirmFirst = (request: Confirmation | null, task: () => unknown) => {
+    if (request) setConfirming({ request, run: task });
+    else void task();
+  };
+  const titles = (ids: string[]) => ids.map((id) => rowById.get(id)?.title ?? id);
+  const copy = (text: string) =>
+    void navigator.clipboard.writeText(text).catch((error: unknown) => setMessage(String(error)));
+  const selection = (id: string) => (picked.includes(id) && picked.length > 1 ? picked : [id]);
+  const openRow = (id: string) => {
+    // A key can open a thread a search leaves out of the list (`thread.next`).
+    const info = rowById.get(id)?.info ?? infos.find((each) => each.id === id);
+    if (info?.sidebar.wokeAt) void updateViews([id], { wokeAt: null }).then(refresh, () => {});
+    open(id);
+  };
+
+  const settle = (ids: string[]) =>
+    run(async () => {
+      const patch = { settledAt: iso(), snoozedUntil: null, snoozedAt: null, wokeAt: null };
+      const busy = ids.filter((id) => isRunning(rowById.get(id)?.status ?? "idle"));
+      const idle = ids.filter((id) => !busy.includes(id));
+      const reverts: (() => Promise<unknown>)[] = [];
+      if (idle.length) reverts.push(await change(idle, patch, { section: "settled" }));
+      // A running thread settled by hand stays settled when its turn ends.
+      if (busy.length) reverts.push(await change(busy, { ...patch, settledRunning: true }, { section: "settled" }));
+      setPicked([]);
+      offer("Settled", ids.length, () => Promise.all(reverts.map((revert) => revert())));
+    });
+  const unsettle = (ids: string[]) =>
+    run(() => change(ids, { settledAt: null, settledRunning: null }, { section: "active" }));
+  const snooze = (ids: string[], until: string) =>
+    run(async () => {
+      const revert = await change(
+        ids,
+        { snoozedUntil: until, snoozedAt: iso(), wokeAt: null, settledAt: null, settledRunning: null },
+        { section: "snoozed" },
+      );
+      setPicked([]);
+      offer("Snoozed", ids.length, revert);
+    });
+  const wake = (ids: string[]) =>
+    run(() => change(ids, { snoozedUntil: null, snoozedAt: null, wokeAt: null }, { section: "active" }));
+  const dismissWoke = (ids: string[]) => run(() => updateViews(ids, { wokeAt: null }));
+  const pin = (ids: string[]) =>
+    run(async () => {
+      await change(
+        ids,
+        { settledAt: null, settledRunning: null, snoozedUntil: null, snoozedAt: null, wokeAt: null },
+        { section: "pinned" },
+      );
+      setPicked([]);
+    });
+  const doUnpin = (ids: string[]) =>
+    run(async () => {
+      const revert = await change(ids, {}, { section: "active" });
+      setPicked([]);
+      offer("Unpinned", ids.length, revert);
+    });
+  const unpin = (ids: string[]) =>
+    confirmFirst(prefs.confirmUnpin ? confirmation("unpin", titles(ids)) : null, () => doUnpin(ids));
+  const archive = (ids: string[]) =>
+    confirmFirst(prefs.confirmArchive ? confirmation("archive", titles(ids)) : null, () =>
+      run(async () => {
+        const filed = await fileSessions(ids, null, true);
+        void refreshBranchOptions();
+        setPicked([]);
+        offer("Archived", filed.length, () => restoreSessions(filed));
+      }),
+    );
+  const unarchive = (ids: string[]) =>
+    run(async () => {
+      const filed = await fileSessions(ids, null, false);
+      void refreshBranchOptions();
+      setPicked([]);
+      offer("Unarchived", filed.length, () => restoreSessions(filed));
+    });
+  const remove = (ids: string[]) =>
+    confirmFirst(prefs.confirmDelete ? confirmation("delete", titles(ids)) : null, () =>
+      run(async () => {
+        if (current && ids.includes(current)) {
+          const next = order.find((id) => !ids.includes(id));
+          if (next) open(next);
+        }
+        await deleteSessions(ids);
+        setPicked((picked) => picked.filter((id) => !ids.includes(id)));
+        await client.invalidateQueries({ queryKey: ["sessions"] });
+      }),
+    );
+  const markRead = (ids: string[], unread: boolean) => run(() => setUnread(ids, unread));
+  const rename = (id: string, title: string | null) => {
+    setRenaming(null);
+    if (title)
+      void run(async () => {
+        await renameSession(id, title);
+        await client.invalidateQueries({ queryKey: ["sessions"] });
+      });
+  };
+  // A discarded draft's session waits out its Undo before it is deleted, attachments and all (BAR-22).
+  const keep = useRef(new Set<string>());
+  const discard = (id: string) => {
+    const row = rowById.get(id);
+    if (!row) return;
+    if (row.draft) {
+      keep.current.delete(id);
+      void run(async () => {
+        const previous = await updateViews([id], { discardedAt: iso() });
+        offer("Discarded", 1, async () => {
+          keep.current.add(id);
+          await restoreViews(previous);
+        });
+      });
+      return;
+    }
+    // The open thread's composer holds its draft: it clears its own.
+    if (id === current) {
+      window.dispatchEvent(new CustomEvent("ade:discard-draft", { detail: { id } }));
+      return;
+    }
+    const text = row.info?.draft_text;
+    const paths = row.info?.draft_paths ?? [];
+    void run(async () => {
+      await saveDraft(id, "", []);
+      if (text !== undefined) offer("Discarded", 1, () => saveDraft(id, text, paths, "", []));
+    });
+  };
+  const moveTo = (id: string, project: string) => {
+    setMoving(null);
+    void run(async () => {
+      await moveSession(id, project);
+      await client.invalidateQueries({ queryKey: ["sessions"] });
+    });
+  };
+  const promote = (id: string) =>
+    run(async () => {
+      await turnIntoProject(id);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["projects"] }),
+        client.invalidateQueries({ queryKey: ["sessions"] }),
+      ]);
+    });
+  const openProjectSettings = (project: string) =>
+    props.openProjectSettings ? props.openProjectSettings(project) : openPage("projects");
+
+  const newSession = async (cwd: string, group?: string) => {
+    setStartError("");
+    try {
+      const id = await startSession([], cwd);
+      if (group) await updateViews([id], { group }).catch(() => {});
+      await Promise.all([refresh(), client.invalidateQueries({ queryKey: ["sessions"] })]);
+      open(id);
+    } catch (error) {
+      setStartError(String(error));
+    }
+  };
   const createWorktree = async (project: string, consent: string | null) => {
     setSetup(null);
     try {
       const id = await startInWorktree(project, consent);
-      await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: ["sessions"] })]);
+      await Promise.all([refresh(), client.invalidateQueries({ queryKey: ["sessions"] })]);
       open(id);
     } catch (error) {
       setStartError(String(error));
@@ -86,93 +703,808 @@ export function Sidebar({ current, open, openInLane, openPage }: Props) {
     }
   };
 
-  const groups = listing.data?.groups ?? [];
-  const rows = groups.flatMap((group) => (isFolded(view, group.title) ? [] : group.rows));
-  const order = rows.map((row) => row.id);
-
-  const file = async (ids: string[], section: Section | null, archived: boolean, label: string) => {
-    const filed = await fileSessions(ids, section, archived);
-    setPicked([]);
-    setUndo({ message: filed.length === 1 ? label : `${label}: ${filed.length} sessions`, filed });
-    await refresh();
-  };
-  const toggle = (key: "folded" | "crew_shown", value: string) =>
-    setView((view) => {
-      const list = view[key] ?? [];
-      return { ...view, [key]: list.includes(value) ? list.filter((item) => item !== value) : [...list, value] };
+  // Thread groups (BAR-58 to BAR-62).
+  const saveGroups = (groups: ThreadGroup[]) => setPref("groups", groups);
+  /** Puts `ids` in group `group`; a thread joining a group asleep to the last member sleeps until its latest wake. */
+  const join = async (ids: string[], group: string) => {
+    const members = [...rowById.values()].filter((row) => row.info?.sidebar.group === group);
+    const at = Date.now();
+    const wakes = ids.map((id) => {
+      const row = rowById.get(id);
+      return row ? joinedWake(row, members, group, at) : null;
     });
+    const until = wakes.find((wake) => wake !== null);
+    const sleeping = ids.filter((_, index) => wakes[index] !== null);
+    const awake = ids.filter((_, index) => wakes[index] === null);
+    if (awake.length) await updateViews(awake, { group, groupRemoved: null });
+    if (until && sleeping.length)
+      await change(
+        sleeping,
+        { group, groupRemoved: null, snoozedUntil: until, snoozedAt: iso(), wokeAt: null },
+        { section: "snoozed" },
+      );
+  };
+  const submitGroup = (group: ThreadGroup, request: GroupRequest) => {
+    setGroupRequest(null);
+    void run(async () => {
+      const known = prefs.groups.some((each) => each.id === group.id);
+      await saveGroups(
+        known ? prefs.groups.map((each) => (each.id === group.id ? group : each)) : [...prefs.groups, group],
+      );
+      if (request.kind !== "edit") await join(request.ids, group.id);
+      setPicked([]);
+    });
+  };
+  const ungroup = (ids: string[]) => run(() => updateViews(ids, { group: null, groupRemoved: true }));
+  const dissolve = (group: ThreadGroup) =>
+    run(async () => {
+      const members = [...rowById.values()].filter((row) => row.info?.sidebar.group === group.id).map((row) => row.id);
+      if (members.length) await updateViews(members, { group: null });
+      await saveGroups(prefs.groups.filter((each) => each.id !== group.id));
+    });
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Menus.
+
+  const presetUntil = (choice: string, prefix: string) => {
+    const fresh = resolveSnoozePresets(new Date(), prefs.snoozePresets);
+    return fresh.find((preset) => `${prefix}:${preset.id}` === choice)?.until ?? null;
+  };
+  const sessionById = (id: string) =>
+    client.getQueryData<SessionInfo[]>(["sessions"])?.find((session) => session.id === id);
+  const canGenerate = (row: ThreadRow) =>
+    !props.readOnly && !row.draft && !row.archived && sessionById(row.id)?.command[1] === "serve";
+  const regenerate = (row: ThreadRow) => {
+    if (!canGenerate(row) || isRunning(row.status) || regeneratingTitle(row.id)) return false;
+    void regenerateTitle(row.id)
+      .then(() => Promise.all([refresh(), client.invalidateQueries({ queryKey: ["sessions"] })]))
+      .catch((error: unknown) =>
+        notify({
+          type: "error",
+          title: "Failed to regenerate title",
+          description: String(error) + " Check the current title, then choose Regenerate title to try again.",
+        }),
+      );
+    return true;
+  };
+  const branchOf = (id: string) => sessionById(id)?.branch ?? rowById.get(id)?.info?.branch ?? null;
+  const actions: ThreadActions = {
+    pin: (ids) => void pin(ids),
+    unpin,
+    settle: (ids) => void settle(ids),
+    unsettle: (ids) => void unsettle(ids),
+    snooze: (ids, preset) => {
+      const until = presetUntil(`snooze:${preset}`, "snooze");
+      if (until) void snooze(ids, until);
+    },
+    customSnooze: setSnoozeFor,
+    wake: (ids) => void wake(ids),
+    dismissWoke: (ids) => void dismissWoke(ids),
+    markRead: (ids, unread) => void markRead(ids, unread),
+    rename: (row) => setRenaming(row.id),
+    regenerateTitle: regenerate,
+    group: (ids) => setGroupRequest({ kind: prefs.groups.length ? "add" : "create", ids }),
+    joinGroup: (ids, group) => {
+      if (prefs.groups.some((each) => each.id === group))
+        void run(async () => {
+          await join(ids, group);
+          setPicked([]);
+        });
+    },
+    ungroup: (ids) => void ungroup(ids),
+    // BAR-36: Never keeps the thread out of auto-settle; Follow settings drops the opt-out.
+    autoSettle: (ids, enabled) => void run(() => updateViews(ids, { autoSettle: enabled ? null : "never" })),
+    moveWorkspace: (row) => setMoving({ id: row.id, from: row.project, to: null }),
+    turnIntoProject: (row) => void promote(row.id),
+    handOff: (row) => props.handOff?.(row.id),
+    popOut: (row) => props.popOut?.(row.id),
+    openInLane: (row) => openInLane(row.id),
+    copy,
+    link: buildThreadLink,
+    branchOf,
+    archive,
+    unarchive: (ids) => void unarchive(ids),
+    remove,
+    discard: (row) => discard(row.id),
+    projectSettings: (row) => openProjectSettings(row.project),
+  };
+  const runRowAction = (choice: string, ids: string[], row: ThreadRow) => runThreadAction(choice, ids, row, actions);
+  const rowMenu = (id: string, anchor: MenuAnchor, kind: MenuKind = "row") => {
+    const row = rowById.get(id);
+    if (!row) return;
+    const ids = selection(id);
+    const item = items.find((each): each is RowItem => each.kind === "row" && each.row.id === id);
+    const section = item?.section ?? sectionOf(row, now, false);
+    let entries: MenuNode[];
+    if (kind === "snooze") {
+      const wokeUp = woke.has(id);
+      const choices = snoozeChildren(presets);
+      entries = wokeUp
+        ? [
+            { id: "dismiss-woke", label: "Dismiss Woke notification" },
+            ...choices.map((node, index) => (index === 0 ? { ...node, separatorBefore: true } : node)),
+          ]
+        : choices;
+    } else if (row.draft) {
+      entries = draftMenu({ hasPath: !!row.cwd, hasBranch: !!branchOf(id), hasProject: row.monogram !== null });
+    } else {
+      entries = threadMenu({
+        canOperate: !props.readOnly,
+        canTriage: !props.readOnly,
+        isPinned: row.section === "pinned",
+        isSettled: section === "settled",
+        isSnoozed: section === "snoozed",
+        canSnoozeNow: true,
+        isRunning: isRunning(row.status),
+        hasCompletedRun: row.info?.titled ?? true,
+        isUnread: row.info ? row.info.unread : row.status === "done",
+        isArchived: row.archived,
+        branch: branchOf(id),
+        grouped: prefs.groupsEnabled ? typeof row.info?.sidebar.group === "string" : undefined,
+        canMoveWorkspace: !row.archived && !local,
+        canTurnIntoProject: row.monogram === null && !local,
+        canContinueElsewhere: !!props.handOff,
+        canPopout: (!!props.popOut && props.canPopOut !== false) || !!props.poppedOut?.has(id),
+        isPoppedOut: props.poppedOut?.has(id),
+        canOpenInLane: true,
+        supportsTitleRegeneration: canGenerate(row),
+        isRegeneratingTitle: regeneratingTitle(id),
+        confirmsDelete: prefs.confirmDelete,
+        presets,
+        shortcutLabel: props.shortcutLabel,
+      });
+    }
+    const trigger = kind === "row" && anchor instanceof Element ? anchor : null;
+    menu.open(
+      { label: `${row.title} session`, items: entries, run: (choice) => runRowAction(choice, ids, row) },
+      trigger ? rowMenuPoint(trigger, entries) : anchor,
+      trigger,
+    );
+  };
+  // The open thread's title menu (T3's `ChatHeader`), opened by the header through `headerActions`. It runs the row
+  // menu's actions on that one thread, and the header's own for Find, Rename and New thread on the branch. Its menu is
+  // drawn into the page's body, so it opens while the sidebar is hidden.
+  const header = useSidebarMenu();
+  /** Thread `id`'s title menu, or null where the header shows none: see `HeaderActions.open`. */
+  const headerEntries = (id: string, via: "title" | "context") => {
+    const row = rowById.get(id) ?? listedById.get(id) ?? unfilteredById.get(id);
+    if (!row) return null;
+    let entries: MenuNode[];
+    if (row.draft || (id === current && pristineScratch)) {
+      // T3's header names a draft without a menu; a right-click offers its project's settings.
+      entries =
+        via === "context" && row.monogram !== null ? [{ id: "project-settings", label: "Project settings" }] : [];
+    } else {
+      const item = items.find((each): each is RowItem => each.kind === "row" && each.row.id === id);
+      const section = item?.section ?? sectionOf(row, now, false);
+      const group = row.info?.sidebar.group;
+      entries = headerMenu({
+        canOperate: !props.readOnly,
+        canTriage: !props.readOnly,
+        canFind: true,
+        canPopout: (!!props.popOut && props.canPopOut !== false) || !!props.poppedOut?.has(id),
+        isPoppedOut: props.poppedOut?.has(id),
+        canRename: true,
+        groups: prefs.groupsEnabled ? prefs.groups.filter((each) => each.id !== group) : undefined,
+        grouped: typeof group === "string",
+        branch: branchOf(id),
+        isPinned: row.section === "pinned",
+        isSettled: section === "settled",
+        autoSettleEnabled: row.info?.sidebar.autoSettle !== "never",
+        isSnoozed: section === "snoozed",
+        canSnoozeNow: true,
+        isRunning: isRunning(row.status),
+        hasCompletedRun: row.info?.titled ?? true,
+        isArchived: row.archived,
+        supportsTitleRegeneration: canGenerate(row),
+        isRegeneratingTitle: regeneratingTitle(id),
+        canMoveWorkspace: !row.archived && !local,
+        canContinueElsewhere: !!props.handOff,
+        canTurnIntoProject: row.monogram === null && !local,
+        hasProject: row.monogram !== null,
+        presets,
+        shortcutLabel: props.shortcutLabel,
+      });
+    }
+    return entries.length ? { row, entries } : null;
+  };
+  const openHeaderMenu: HeaderActions["open"] = (id, anchor, extras, via = "title") => {
+    const menuFor = headerEntries(id, via);
+    if (!menuFor) return false;
+    const { row, entries } = menuFor;
+    // Focus goes back where it was, the title for a menu opened from the keyboard.
+    const focused = document.activeElement;
+    header.open(
+      {
+        label: `${row.title} session`,
+        items: entries,
+        run: (choice) =>
+          runThreadAction(choice, [row.id], row, {
+            ...actions,
+            rename: () => extras.rename(),
+            find: () => extras.find(),
+            newThreadOnBranch: () => extras.newThread(),
+          }),
+      },
+      anchor,
+      focused instanceof HTMLElement && focused !== document.body ? focused : null,
+    );
+    return true;
+  };
+  useImperativeHandle(props.headerActions, () => ({
+    available: (id, via = "title") => headerEntries(id, via) !== null,
+    open: openHeaderMenu,
+    close: () => void header.controller.close(),
+  }));
+  const projectMenuFor = (project: string, anchor: MenuAnchor) => {
+    const group = groups.find((each) => each.title === project) ?? allGroups.find((each) => each.title === project);
+    const kind = group?.kind.kind === "project" ? group.kind : null;
+    const label = kind?.label ?? basename(project);
+    menu.open(
+      {
+        label: `${label} project`,
+        items: projectMenu({ pinned: !!kind?.pinned, hidden: !!kind?.hidden, hasSettings: true }),
+        run: (choice) => {
+          switch (choice) {
+            case "new-session":
+              return void newSession(project);
+            case "new-worktree-session":
+              return void newWorktreeSession(project);
+            case "copy-path":
+              return copy(project);
+            case "pin-project":
+            case "unpin-project":
+              return void run(async () => {
+                await setProject(project, { pinned: choice === "pin-project" });
+                await client.invalidateQueries({ queryKey: ["projects"] });
+              });
+            case "hide-project":
+            case "show-project":
+              return void run(() => setProject(project, { hidden: choice === "hide-project" }));
+            case "project-settings":
+              return openProjectSettings(project);
+          }
+        },
+      },
+      anchor,
+    );
+  };
+  const groupMenuFor = (item: GroupItem, anchor: MenuAnchor) => {
+    const members = item.rows.map((row) => row.id);
+    const destinations = [...new Map(item.rows.map((row) => [row.project, row.project_label])).entries()].map(
+      ([project, label]) => ({ project, label }),
+    );
+    menu.open(
+      {
+        label: `Group actions for ${item.group.name}`,
+        items: groupMenu({
+          section: item.section,
+          settled: item.section === "settled",
+          snoozed: item.section === "snoozed",
+          canEdit: !props.readOnly,
+          destinations,
+          presets,
+        }),
+        run: (choice) => {
+          if (choice === "group-new")
+            return void (destinations[0] && newSession(destinations[0].project, item.group.id));
+          if (choice.startsWith("group-new:")) return void newSession(choice.slice("group-new:".length), item.group.id);
+          if (choice === "group-pin") return void pin(members);
+          if (choice === "group-unpin")
+            return confirmFirst(prefs.confirmUnpin ? confirmation("unpin-group", [item.group.name]) : null, () =>
+              doUnpin(members),
+            );
+          if (choice === "group-settle") return void settle(members);
+          if (choice === "group-unsettle") return void unsettle(members);
+          if (choice === "group-wake") return void wake(members);
+          if (choice === "group-snooze:custom") return setSnoozeFor(members);
+          if (choice === "group-edit") return setGroupRequest({ kind: "edit", group: item.group });
+          if (choice === "group-dissolve") return void dissolve(item.group);
+          const until = choice.startsWith("group-snooze:") ? presetUntil(choice, "group-snooze") : null;
+          if (until) void snooze(members, until);
+        },
+      },
+      anchor,
+    );
+  };
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Rows: picking, dragging, the settle sweep and file drops.
 
   /** A plain click opens; cmd-click (ctrl-click off macOS) picks a row, shift-click the rows from the last picked. */
   const click = (id: string, event: Modifiers) => {
     if (!(mac ? event.metaKey : event.ctrlKey) && !event.shiftKey) {
       setPicked([]);
-      open(id);
+      openRow(id);
       return;
     }
     setPicked((picked) => selectRows(picked, current, order, id, event.shiftKey));
   };
+  const toggle = (key: "folded" | "crew_shown", value: string) =>
+    setView((view) => ({ ...view, [key]: toggled(view[key] ?? [], value) }));
+  const sweep = useSweep(items, (ids, action) => {
+    if (action === "settle") void settle(ids);
+    else if (action === "unsettle") void unsettle(ids);
+    else void wake(ids);
+  });
+  const dropFiles = (id: string, files: File[]) => {
+    if (!files.length) return;
+    if (id === current) {
+      // The open composer takes them itself.
+      window.dispatchEvent(new CustomEvent("ade:attach-files", { detail: { id, files } }));
+      return;
+    }
+    void run(async () => {
+      const paths = await Promise.all(files.map((file) => saveAttachment(id, file)));
+      await attachToDraft(id, paths);
+      openRow(id);
+    });
+  };
+  const dropRow = (dragged: string, target: string) => {
+    const intent = dropIntent(items, dragged, target);
+    if (!intent) return;
+    switch (intent.kind) {
+      case "reorder":
+        return void run(async () => {
+          await dropSession(dragged, intent.target, byProject ? null : intent.section, byProject);
+          // Out among the loose rows, by hand: a fork's group does not take it back.
+          if (intent.ungroup) await updateViews([dragged], { group: null, groupRemoved: true });
+        });
+      case "file":
+        if (intent.section === "settled") return void settle([dragged]);
+        if (intent.section === "pinned") return void pin([dragged]);
+        return void run(() =>
+          change([dragged], { settledAt: null, snoozedUntil: null, snoozedAt: null }, { section: "active" }),
+        );
+      case "move":
+        return setMoving({ id: dragged, from: rowById.get(dragged)?.project ?? "", to: intent.project });
+      case "group":
+        return void run(() => join([dragged], intent.group));
+      case "move-group":
+        // The group moves within its section: each member keeps its own, pinned or not (BAR-60).
+        return void run(async () => {
+          for (const [id, below] of groupMoves(intent.members, intent.target))
+            await dropSession(id, below, null, false);
+        });
+    }
+  };
+  const handlers: RowHandlers = {
+    onClick: click,
+    onMenu: rowMenu,
+    onSettle: (id) => !sweep.swept.current && void settle([id]),
+    onUnsettle: (id) => !sweep.swept.current && void unsettle([id]),
+    onWake: (id) => !sweep.swept.current && void wake([id]),
+    onSnooze: (id, until) => void snooze([id], until),
+    onCustomSnooze: (id) => setSnoozeFor([id]),
+    onDismissWoke: (id) => void dismissWoke([id]),
+    onDiscard: discard,
+    onUnpin: (id) => unpin([id]),
+    onRename: rename,
+    onStartRename: (id) => {
+      if (!props.readOnly) setRenaming(id);
+    },
+    onToggleChildren: (id) => toggle(rowById.get(id)?.coordinator ? "crew_shown" : "folded", id),
+    onDropFiles: dropFiles,
+    onSweepStart: sweep.start,
+  };
+  const childToggle = (row: ThreadRow) =>
+    row.childCount <= 0
+      ? null
+      : row.coordinator
+        ? view.crew_shown?.includes(row.id)
+          ? "Show only the crew that needs you"
+          : `Show the crew (${row.childCount})`
+        : view.folded?.includes(row.id)
+          ? `Show ${row.childCount} more`
+          : "Fold";
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Timers: snoozes wake at their time, reopened settles return, auto-settle, discarded drafts finish.
+
+  const storing = useRef(new Set<string>());
+  useEffect(() => {
+    const fresh = parts.woke.filter((id) => !storing.current.has(id));
+    if (!fresh.length) return;
+    for (const id of fresh) storing.current.add(id);
+    const snoozed = fresh.filter((id) => rowById.get(id)?.section === "snoozed");
+    const settled = fresh.filter((id) => rowById.get(id)?.section === "settled");
+    void (async () => {
+      try {
+        if (snoozed.length)
+          await change(snoozed, { snoozedUntil: null, snoozedAt: null, wokeAt: iso() }, { section: "active" });
+        if (settled.length) await change(settled, { settledAt: null, settledRunning: null }, { section: "active" });
+        for (const id of fresh) storing.current.delete(id);
+      } catch (error) {
+        // Left in `storing`, so a failing write is not retried on every render.
+        setMessage(String(error));
+      }
+      await refresh();
+    })();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `change` and `refresh` read the latest rows by ref.
+  }, [parts.woke]);
+  useEffect(() => {
+    if (parts.nextWakeAt === null) return;
+    const timer = setTimeout(
+      () => setNow(Date.now()),
+      Math.min(2 ** 31 - 1, Math.max(0, parts.nextWakeAt - Date.now()) + 250),
+    );
+    return () => clearTimeout(timer);
+  }, [parts.nextWakeAt, setNow]);
+
+  const since = typeof prefs.extra.sidebarAutoSettleSince === "number" ? prefs.extra.sidebarAutoSettleSince : null;
+  const settling = useRef(new Set<string>());
+  const marking = useRef(false);
+  useEffect(() => {
+    if (local || prefs.autoSettleAfterDays === null) return;
+    if (since === null) {
+      // The device's first run: threads idle from before it count from now, not from their last turn. Asked once.
+      if (marking.current) return;
+      marking.current = true;
+      void setRawPref("sidebarAutoSettleSince", Date.now()).then(
+        () => client.invalidateQueries({ queryKey: VIEWS_KEY }),
+        (error) => setMessage(String(error)),
+      );
+      return;
+    }
+    const ids = autoSettleCandidates([...rowById.values()], prefs, now, since).filter(
+      (id) => !settling.current.has(id) && id !== current,
+    );
+    if (!ids.length) return;
+    for (const id of ids) settling.current.add(id);
+    void updateViews(ids, { settledAt: iso(), autoSettled: true }, { section: "settled" }).then(refresh, (error) =>
+      setMessage(String(error)),
+    );
+  }, [local, prefs, since, rowById, now, current, client, refresh]);
+
+  const finishing = useRef(new Set<string>());
+  useEffect(() => {
+    if (local || !parts.discarded.length) return;
+    const due = parts.discarded.filter(
+      (each) => each.at + UNDO_MS <= Date.now() && !finishing.current.has(each.id) && !keep.current.has(each.id),
+    );
+    if (due.length) {
+      const ids = due.map((each) => each.id);
+      for (const id of ids) finishing.current.add(id);
+      void deleteSessions(ids).then(refresh, (error) => setMessage(String(error)));
+    }
+    const next = Math.min(...parts.discarded.map((each) => each.at + UNDO_MS));
+    if (!Number.isFinite(next) || next <= Date.now()) return;
+    const timer = setTimeout(() => setNow(Date.now()), next - Date.now() + 50);
+    return () => clearTimeout(timer);
+  }, [local, parts.discarded, refresh, setNow]);
+
+  // A folder dropped from the system on the sidebar, off a row, becomes a project (BAR-13).
+  const addDropped = useRef<(paths: string[]) => void>(() => {});
+  addDropped.current = (paths) =>
+    void run(async () => {
+      const failed: string[] = [];
+      for (const path of paths) await addFolder(path).catch(() => failed.push(basename(path)));
+      await client.invalidateQueries({ queryKey: ["projects"] });
+      if (failed.length)
+        throw new Error(failed.map((name) => `Could not add "${name}": it is not a folder.`).join(" "));
+    });
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let gone = false;
+    let listening: Promise<() => void>;
+    try {
+      listening = getCurrentWebview().onDragDropEvent((event) => {
+        if (event.payload.type !== "drop" || !event.payload.paths.length) return;
+        const scale = window.devicePixelRatio || 1;
+        const at = document.elementFromPoint(event.payload.position.x / scale, event.payload.position.y / scale);
+        if (!at || !aside.current?.contains(at) || at.closest("[data-session]")) return;
+        addDropped.current(event.payload.paths);
+      });
+    } catch {
+      // Outside the app's webview, as in a plain browser, nothing drops from the system.
+      return;
+    }
+    listening.then(
+      (unlisten) => {
+        if (gone) unlisten();
+        else stop = unlisten;
+      },
+      () => {},
+    );
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, []);
+
+  // The window's keys act on the open thread through these (`sidebar-commands.ts`).
+  const latest = useRef({
+    undo,
+    current,
+    rowById,
+    settle,
+    unsettle,
+    pin,
+    unpin,
+    markRead,
+    regenerate,
+    traversal,
+    infos,
+    openRow,
+  });
+  latest.current = {
+    undo,
+    current,
+    rowById,
+    settle,
+    unsettle,
+    pin,
+    unpin,
+    markRead,
+    regenerate,
+    traversal,
+    infos,
+    openRow,
+  };
+  useEffect(() => {
+    const open = () => {
+      const { current, rowById } = latest.current;
+      return current ? rowById.get(current) : undefined;
+    };
+    // T3's `thread.next` and `thread.previous` open the thread after or before the open one, round from end to end,
+    // and drop the selection as any navigation does. The only listed thread has none, so the key falls through.
+    const step = (direction: TraversalDirection) => {
+      const { current, infos, traversal, openRow } = latest.current;
+      const order = traversal();
+      const parents = new Map(infos.map((info) => [info.id, info.parent]));
+      const at = listedAncestor(order, current, (id) => parents.get(id));
+      const target = adjacentThread(order, at, direction);
+      if (!target) return false;
+      setPicked((picked) => (picked.length ? [] : picked));
+      openRow(target);
+      return true;
+    };
+    const stops = [
+      registerSidebarCommand("thread.next", () => step("next")),
+      registerSidebarCommand("thread.previous", () => step("previous")),
+      registerSidebarCommand("thread.undo", () => {
+        const entry = latest.current.undo;
+        if (!entry) return false;
+        void entry.undo().then(() => setUndo((now) => (now?.key === entry.key ? null : now)));
+        return true;
+      }),
+      registerSidebarCommand("thread.settle", () => {
+        const row = open();
+        if (!row) return false;
+        if (row.section === "settled") void latest.current.unsettle([row.id]);
+        else void latest.current.settle([row.id]);
+        return true;
+      }),
+      registerSidebarCommand("thread.pin", () => {
+        const row = open();
+        if (!row) return false;
+        if (row.section === "pinned") latest.current.unpin([row.id]);
+        else void latest.current.pin([row.id]);
+        return true;
+      }),
+      registerSidebarCommand("thread.regenerateTitle", () => {
+        const row = open();
+        return row ? latest.current.regenerate(row) : false;
+      }),
+      registerSidebarCommand("thread.toggleRead", () => {
+        const row = open();
+        if (!row) return false;
+        void latest.current.markRead([row.id], !(row.info?.unread ?? row.status === "done"));
+        return true;
+      }),
+    ];
+    return () => stops.forEach((stop) => stop());
+  }, []);
+
+  // ---------------------------------------------------------------------------------------------------------------
+
+  const pickedRows = picked.map((id) => rowById.get(id)).filter((row): row is ThreadRow => !!row);
+  const scopedLabels = scopeProjects.filter((project) => prefs.projectScope.includes(project.path)).map((p) => p.label);
+  // T3 Code's words for a search that finds nothing; ADE's chips say what they narrowed.
+  const emptyText = view.query?.trim()
+    ? "No threads found"
+    : filtering
+      ? "No matching sessions"
+      : empty
+        ? "No projects yet"
+        : prefs.hiddenEnvironments.length && !anyRows
+          ? "No threads in the selected environments"
+          : scopedLabels.length
+            ? `No threads in ${scopedLabels.join(", ")} yet`
+            : "No threads yet";
 
   return (
-    <aside aria-label="Sessions" className="flex w-72 flex-none flex-col border-r border-border-subtle bg-surface">
-      <div className="flex flex-none items-center gap-1 p-2">
-        <input
-          type="search"
-          aria-label="Search sessions"
-          placeholder="Search"
-          value={view.query}
-          onChange={(event) => setView({ ...view, query: event.target.value })}
-          className="h-7 min-w-0 flex-1 rounded-md bg-surface-muted px-2 text-sm outline-none placeholder:text-secondary"
+    <aside ref={aside} aria-label="Sessions" className="session-list">
+      <HeaderControls panel={panel} back={back} forward={forward} />
+      <div className="session-search">
+        <label>
+          <ToolbarGlyph name="search" className="size-4 shrink-0" />
+          <input
+            ref={searchField}
+            type="search"
+            aria-label="Search threads"
+            placeholder="Search"
+            value={view.query}
+            onChange={(event) => setView({ ...view, query: event.target.value })}
+          />
+          {view.query && (
+            <button
+              type="button"
+              aria-label="Clear thread search"
+              className="sb-search-clear"
+              onClick={() => {
+                setView({ ...view, query: "" });
+                searchField.current?.focus();
+              }}
+            >
+              <Icon name="close" className="size-3" />
+            </button>
+          )}
+        </label>
+        {!empty && (
+          <ProjectScopeMenu
+            projects={scopeProjects}
+            scope={prefs.projectScope}
+            environments={environments}
+            hiddenEnvironments={prefs.hiddenEnvironments}
+            onScope={(scope) => void setPref("projectScope", scope)}
+            onToggleScope={(project) => void setPref("projectScope", toggled(prefs.projectScope, project))}
+            onPin={(project, pinned) =>
+              void run(async () => {
+                await setProject(project, { pinned });
+                await client.invalidateQueries({ queryKey: ["projects"] });
+              })
+            }
+            onSettings={openProjectSettings}
+            onAddProject={addProject}
+            onEnvironments={(hidden) =>
+              void setPref("hiddenEnvironments", hidden).then(() => {
+                // Hiding every machine of the scoped projects shows all projects and remembers the scope (T3).
+                const visible = (project: string) =>
+                  (scopeProjects.find((each) => each.path === project)?.environments ?? [LOCAL_ENVIRONMENT]).some(
+                    (machine) => !hidden.includes(machine),
+                  );
+                if (prefs.projectScope.length && !prefs.projectScope.some(visible)) {
+                  void setPref("rememberedScope", prefs.projectScope);
+                  void setPref("projectScope", []);
+                } else if (!prefs.projectScope.length && prefs.rememberedScope.some(visible)) {
+                  void setPref("projectScope", prefs.rememberedScope);
+                  void setPref("rememberedScope", []);
+                }
+              })
+            }
+          />
+        )}
+        <Tool
+          label="New thread"
+          title="New session"
+          icon="square-pen"
+          disabled={newThreadIntent(current, folders.data?.length ?? 0) === "none"}
+          onClick={() => {
+            // With no thread open there is no project to start in: the projects menu asks (WIN-27).
+            if (newThreadIntent(current, folders.data?.length ?? 0) === "choose") setChoosing(true);
+            else create();
+          }}
         />
-        <IconButton
-          label={view.by_project ? "Sort by attention" : "Group by project"}
-          icon={view.by_project ? "inbox" : "folder"}
-          onClick={() => setView({ ...view, by_project: !view.by_project })}
-        />
-        <IconButton label="Filters" icon="funnel" pressed={chips || hasFilter(view)} onClick={() => setChips(!chips)} />
       </div>
       {(chips || hasFilter(view)) && (
         <Chips view={view} rows={groups.flatMap((group) => group.rows)} setView={setView} />
       )}
       {picked.length > 0 && (
         <SelectionBar
-          picked={picked}
-          rows={groups.flatMap((group) => group.rows)}
-          file={file}
-          clear={() => setPicked([])}
-          markUnread={async (unread) => {
-            await setUnread(picked, unread);
-            await refresh();
-          }}
+          count={picked.length}
+          archived={pickedRows.length > 0 && pickedRows.every((row) => row.archived)}
+          pinned={pickedRows.length > 0 && pickedRows.every((row) => row.section === "pinned")}
+          settled={pickedRows.length > 0 && pickedRows.every((row) => row.section === "settled")}
+          onArchive={() =>
+            pickedRows.length > 0 && pickedRows.every((row) => row.archived) ? void unarchive(picked) : archive(picked)
+          }
+          onPin={() => (pickedRows.every((row) => row.section === "pinned") ? unpin(picked) : void pin(picked))}
+          onSettle={() =>
+            pickedRows.every((row) => row.section === "settled") ? void unsettle(picked) : void settle(picked)
+          }
+          onMarkRead={() => void markRead(picked, false)}
+          onClear={() => setPicked([])}
         />
       )}
       {(listing.data?.notices.length ?? 0) > 0 && (
-        <div role="status" className="mx-2 mb-1 flex flex-col gap-0.5 rounded-md bg-warning/12 px-2 py-1 text-xs">
+        <div role="status" className="sb-notices">
           {listing.data!.notices.map((notice) => (
-            <button key={notice.id} onClick={() => open(notice.id)} className="truncate text-left">
+            <button key={notice.id} type="button" onClick={() => openRow(notice.id)} className="sb-notice">
               {notice.text}
             </button>
           ))}
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-2">
-        {groups.map((group) => (
-          <GroupView
-            key={group.title}
-            group={group}
-            view={view}
-            current={current}
-            picked={picked}
-            toggle={toggle}
-            click={click}
-            openInLane={openInLane}
-            file={file}
-            refresh={refresh}
-            newSession={newSession}
-            newWorktreeSession={newWorktreeSession}
-          />
-        ))}
-      </div>
-      <div className="flex flex-none items-center gap-1 border-t border-border-subtle p-1">
+      {message && (
+        <p role="alert" className="sb-message">
+          <span className="sb-grow">{message}</span>
+          <button type="button" className="sb-text-button" onClick={() => setMessage("")}>
+            Dismiss
+          </button>
+        </p>
+      )}
+      {listing.isError && (
+        <p role="alert" className="sb-message">
+          {String(listing.error)}{" "}
+          <button type="button" className="sb-text-button" onClick={() => void listing.refetch()}>
+            Retry
+          </button>
+        </p>
+      )}
+      {listing.isSuccess && !anyRows && (
+        <div className="sidebar-empty" role={view.query?.trim() ? "status" : undefined}>
+          {emptyText}
+          {empty && (
+            <Button variant="secondary" size="sm" onClick={addProject}>
+              <ToolbarGlyph name="plus" />
+              Add project
+            </Button>
+          )}
+          {!filtering && !empty && scopedLabels.length > 0 && (
+            <Button variant="secondary" size="sm" onClick={() => void setPref("projectScope", [])}>
+              Show all projects
+            </Button>
+          )}
+          {!filtering && !empty && prefs.hiddenEnvironments.length > 0 && (
+            <Button variant="secondary" size="sm" onClick={() => void setPref("hiddenEnvironments", [])}>
+              Show all environments
+            </Button>
+          )}
+        </div>
+      )}
+      <SidebarList
+        items={items}
+        machine={machine}
+        mode={byProject ? "folders" : "inbox"}
+        prefs={prefs}
+        current={current}
+        picked={picked}
+        now={now}
+        presets={presets}
+        renaming={renaming}
+        woke={woke}
+        sweeping={sweep.sweeping}
+        dropTarget={dropTarget}
+        projectIcon={(project) => prefs.projectIcons[project] ?? null}
+        childToggle={childToggle}
+        handlers={handlers}
+        onToggleShelf={(shelf) => {
+          if (shelf === "working" || shelf === "snoozed" || shelf === "settled")
+            void setPref("shelves", { ...prefs.shelves, [shelf]: !prefs.shelves[shelf] });
+        }}
+        onToggleFolder={(project) => void setPref("collapsedFolders", toggled(prefs.collapsedFolders, project))}
+        onFolderMenu={projectMenuFor}
+        onNewThreadIn={(project) => create(project)}
+        onToggleGroup={(group) =>
+          void saveGroups(
+            prefs.groups.map((each) => (each.id === group.id ? { ...each, collapsed: !each.collapsed } : each)),
+          )
+        }
+        onGroupMenu={groupMenuFor}
+        onMore={(item) => {
+          if (item.target === "settled") setSettledLimit((limit) => limit + SETTLED_PAGE_COUNT);
+          else setShowAllFolders((shown) => toggled(shown, item.target));
+        }}
+        onDragRow={setDragging}
+        canDrop={(dragged, target) => !props.readOnly && dropIntent(items, dragged, target) !== null}
+        onDropRow={dropRow}
+        onDropTarget={setDropTarget}
+        hoverCard={(row) => <SessionCard row={row} />}
+        // Rows paint on the first frame, before the list has measured itself.
+        initialRect={{ width: panel.width, height: typeof window === "undefined" ? 800 : window.innerHeight }}
+      />
+      <div
+        className="sidebar-extra"
+        data-active={chips || hasFilter(view) || !!view.show_archived || !!view.show_hidden || byProject}
+      >
+        <IconButton
+          label={byProject ? "Sort by attention" : "Group by project"}
+          icon="folder"
+          pressed={byProject}
+          onClick={() => setView({ ...view, by_project: !byProject })}
+        />
+        <IconButton label="Filters" icon="funnel" pressed={chips || hasFilter(view)} onClick={() => setChips(!chips)} />
         <IconButton
           label={view.show_archived ? "Hide archived" : "Show archived"}
           icon="archive"
@@ -185,16 +1517,88 @@ export function Sidebar({ current, open, openInLane, openPage }: Props) {
           pressed={!!view.show_hidden}
           onClick={() => setView({ ...view, show_hidden: !view.show_hidden })}
         />
-        <span className="flex-1" />
-        <Bell open={open} showActivity={() => openPage("activity")} />
-        <IconButton label="Projects" icon="folder-open" onClick={() => openPage("projects")} />
-        <IconButton label="Settings" icon="settings" onClick={() => openPage("settings")} />
       </div>
+      <footer className="sidebar-tools">
+        {navigationEntries(prefs).map((entry) => (
+          <Tool
+            key={entry}
+            label={NAVIGATION[entry].label}
+            icon={NAVIGATION[entry].icon}
+            onClick={() => openPage(NAVIGATION[entry].page)}
+          />
+        ))}
+        <UndoNotice entry={undo} onDone={dismissUndo} />
+        <div className="session-actions">
+          <KeepAwakeToggle running={working} />
+          <UpdatePill prepareRestart={props.prepareRestart} />
+          <Bell open={openRow} showActivity={() => openPage("activity")} />
+          <IconButton label="Projects" icon="folder-open" onClick={() => openPage("projects")} />
+        </div>
+      </footer>
+      {!panel.compact && <ResizeRail panel={panel} />}
       {startError && (
-        <p role="alert" className="p-2 text-xs text-danger">
+        <p role="alert" className="sb-message">
           {startError}
         </p>
       )}
+      <SidebarMenu controller={menu.controller} anchor={menu.anchor} />
+      <SidebarMenu
+        threadTitle
+        controller={header.controller}
+        anchor={header.anchor}
+        container={typeof document === "undefined" ? undefined : document.body}
+      />
+      <NewSessionProjectMenu
+        open={choosing}
+        onPick={(path) => {
+          setChoosing(false);
+          // "" is No project: a scratch folder of its own.
+          create(path);
+        }}
+        onClose={() => setChoosing(false)}
+      />
+      {snoozeFor && (
+        <CustomSnoozeDialog
+          open
+          onSnooze={(until) => {
+            const ids = snoozeFor;
+            setSnoozeFor(null);
+            void snooze(ids, until);
+          }}
+          onClose={() => setSnoozeFor(null)}
+          onEditOptions={() => {
+            setSnoozeFor(null);
+            openPage("settings");
+          }}
+        />
+      )}
+      {groupRequest && (
+        <GroupDialog
+          key={JSON.stringify(groupRequest)}
+          request={groupRequest}
+          groups={prefs.groups}
+          onSubmit={submitGroup}
+          onClose={() => setGroupRequest(null)}
+        />
+      )}
+      {moving && (
+        <MoveDialog
+          key={`${moving.id}:${moving.to ?? ""}`}
+          request={moving}
+          projects={folders.data ?? []}
+          onMove={moveTo}
+          onClose={() => setMoving(null)}
+        />
+      )}
+      <ConfirmDialog
+        request={confirming?.request ?? null}
+        onConfirm={() => {
+          const task = confirming;
+          setConfirming(null);
+          void task?.run();
+        }}
+        onClose={() => setConfirming(null)}
+      />
       <Dialog
         open={setup !== null}
         onOpenChange={(open) => {
@@ -219,250 +1623,19 @@ export function Sidebar({ current, open, openInLane, openPage }: Props) {
           </DialogPopup>
         )}
       </Dialog>
-      {undo && (
-        <UndoToast
-          key={undo.message + undo.filed.map((filed) => filed.id).join()}
-          message={undo.message}
-          undo={async () => {
-            await restoreSessions(undo.filed);
-            setUndo(null);
-            await refresh();
-          }}
-          dismiss={dismissUndo}
-        />
-      )}
     </aside>
   );
 }
 
-type GroupProps = {
-  group: SidebarGroup;
-  view: View;
-  current: string | undefined;
-  picked: string[];
-  toggle: (key: "folded" | "crew_shown", value: string) => void;
-  click: (id: string, event: Modifiers) => void;
-  openInLane: (id: string) => void;
-  file: (ids: string[], section: Section | null, archived: boolean, label: string) => Promise<void>;
-  refresh: () => Promise<void>;
-  newSession: (cwd: string) => Promise<void>;
-  newWorktreeSession: (project: string) => Promise<void>;
-};
-
-function GroupView({ group, view, ...props }: GroupProps) {
-  const folded = isFolded(view, group.title);
-  const kind = group.kind;
-  // Rows take a drop where it has a meaning: within a project, or into a stored section.
-  const dropSection: Section | null | undefined =
-    kind.kind === "project" ? null : kind.kind === "section" && kind.section ? kind.section : undefined;
-  const heading = (target?: ComponentProps<"div">) => (
-    <div
-      {...target}
-      role="button"
-      tabIndex={0}
-      aria-label={kind.kind === "project" ? `${kind.label} project` : undefined}
-      aria-expanded={!folded}
-      onClick={() => props.toggle("folded", group.title)}
-      onKeyDown={(event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        props.toggle("folded", group.title);
-      }}
-      className="group/heading flex h-7 items-center gap-1.5 px-2 text-xs text-secondary"
-    >
-      {kind.kind === "project" && <Monogram letter={kind.monogram} />}
-      <span className="truncate font-medium">{kind.kind === "project" ? kind.label : group.title}</span>
-      <span className="flex-1">{group.rows.length}</span>
-      <Icon name={folded ? "chevron-right" : "chevron-down"} className="size-3.5" />
-    </div>
-  );
-  return (
-    <section data-section={group.title} className="mt-1">
-      {kind.kind === "project" ? (
-        <ContextMenuRoot
-          label={`${kind.label} project`}
-          items={[
-            { id: "new", label: "New session", onSelect: () => void props.newSession(group.title) },
-            {
-              id: "new-worktree",
-              label: "New session in a worktree",
-              onSelect: () => void props.newWorktreeSession(group.title),
-            },
-            {
-              id: "pin",
-              label: kind.pinned ? "Unpin project" : "Pin project",
-              onSelect: () => void setProject(group.title, { pinned: !kind.pinned }).then(props.refresh),
-            },
-            {
-              id: "hide",
-              label: kind.hidden ? "Show project" : "Hide project",
-              onSelect: () => void setProject(group.title, { hidden: !kind.hidden }).then(props.refresh),
-            },
-          ]}
-        >
-          <ContextTarget>{heading}</ContextTarget>
-          <ContextMenuPanel />
-        </ContextMenuRoot>
-      ) : (
-        heading()
-      )}
-      {!folded && (
-        <ul className="flex flex-col gap-0.5">
-          {group.rows.map((row) => (
-            <RowView key={row.id} row={row} view={view} dropSection={dropSection} {...props} />
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-function RowView({
-  row,
-  view,
-  current,
-  picked,
-  toggle,
-  click,
-  openInLane,
-  file,
-  refresh,
-  dropSection,
-}: Omit<GroupProps, "group"> & { row: Row; dropSection: Section | null | undefined }) {
-  const [over, setOver] = useState(false);
-  const isPicked = picked.includes(row.id);
-  const selection = isPicked && picked.length > 1 ? picked : [row.id];
-  const section = (label: string, to: Section) =>
-    row.section === to && !row.archived
-      ? []
-      : [{ id: `section-${to}`, label, onSelect: () => void file(selection, to, false, label) }];
-  const items = [
-    { id: "lane", label: "Open in new lane", onSelect: () => openInLane(row.id) },
-    ...section("Pin", "pinned"),
-    ...section(row.section === "pinned" ? "Unpin" : "Move to Active", "active"),
-    ...section("Settle", "settled"),
-    ...section("Snooze", "snoozed"),
-    {
-      id: "unread",
-      label: row.status === "done" ? "Mark read" : "Mark unread",
-      onSelect: () => void setUnread(selection, row.status !== "done").then(refresh),
-    },
-    row.archived
-      ? { id: "unarchive", label: "Unarchive", onSelect: () => void file(selection, null, false, "Unarchive") }
-      : { id: "archive", label: "Archive", onSelect: () => void file(selection, null, true, "Archive") },
-  ];
-  const active = row.id === current || isPicked;
-  return (
-    <li className={cn(row.nested && "ml-3 border-l border-border-subtle pl-1")}>
-      <ContextMenuRoot label={`${row.title} session`} items={items}>
-        <ContextTarget>
-          {(target) => (
-            <HoverCardRoot openDelay={500}>
-              <HoverCardTrigger>
-                <div
-                  {...target}
-                  role="button"
-                  tabIndex={0}
-                  data-session={row.id}
-                  aria-current={row.id === current ? "true" : undefined}
-                  aria-pressed={isPicked}
-                  draggable
-                  // The context menu's trigger opens on a plain click and the hover card's at once: a click here opens the
-                  // session, so neither sees it.
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    click(row.id, event);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Enter" && event.key !== " ") return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    click(row.id, event);
-                  }}
-                  onDragStart={(event) => event.dataTransfer.setData("application/x-ade-session", row.id)}
-                  onDragOver={(event) => {
-                    if (dropSection === undefined || !event.dataTransfer.types.includes("application/x-ade-session"))
-                      return;
-                    event.preventDefault();
-                    setOver(true);
-                  }}
-                  onDragLeave={() => setOver(false)}
-                  onDrop={(event) => {
-                    setOver(false);
-                    const dragged = event.dataTransfer.getData("application/x-ade-session");
-                    if (!dragged || dropSection === undefined) return;
-                    event.preventDefault();
-                    void dropSession(dragged, row.id, dropSection, !!view.by_project).then(refresh);
-                  }}
-                  className={cn(
-                    "flex cursor-default flex-col gap-0.5 rounded-lg border border-transparent p-2 select-none",
-                    active
-                      ? "bg-foreground/7 dark:bg-foreground/8"
-                      : "hover:bg-foreground/4.5 dark:hover:bg-foreground/5",
-                    over && "border-accent",
-                  )}
-                >
-                  <div className="flex items-center gap-1.5 text-xs text-secondary">
-                    <Monogram letter={row.monogram} />
-                    <span className="min-w-0 flex-1 truncate">{row.project_label}</span>
-                    <span className="flex-none">{row.ago}</span>
-                  </div>
-                  <div
-                    className={cn(
-                      "flex min-w-0 items-center gap-1.5 text-sm",
-                      active ? "text-foreground" : "text-foreground/85",
-                      row.status === "done" && "font-medium",
-                    )}
-                  >
-                    {row.coordinator && (
-                      <span className="flex size-4 flex-none items-center justify-center rounded-full bg-accent text-[9px] text-accent-foreground">
-                        {row.title.charAt(0).toUpperCase()}
-                      </span>
-                    )}
-                    <span className="min-w-0 flex-1 truncate">{row.title}</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 text-xs text-secondary">
-                    <Glyph status={row.status} />
-                    <span className="min-w-0 flex-1 truncate">{row.state}</span>
-                    <span className="flex-none">{row.agent}</span>
-                  </div>
-                </div>
-              </HoverCardTrigger>
-              <HoverCardContent side="right" align="start">
-                <SessionCard row={row} />
-              </HoverCardContent>
-            </HoverCardRoot>
-          )}
-        </ContextTarget>
-        <ContextMenuPanel />
-      </ContextMenuRoot>
-      {row.children > 0 && (
-        <button
-          onClick={() => toggle(row.coordinator ? "crew_shown" : "folded", row.id)}
-          className="ml-3 px-2 text-xs text-secondary hover:text-foreground"
-        >
-          {row.coordinator
-            ? view.crew_shown?.includes(row.id)
-              ? "Show only the crew that needs you"
-              : `Show the crew (${row.children})`
-            : view.folded?.includes(row.id)
-              ? `Show ${row.children} more`
-              : "Fold"}
-        </button>
-      )}
-    </li>
-  );
-}
-
-/** Title, project and branch, and the pull request open from the branch with its checks. */
-function SessionCard({ row }: { row: Row }) {
+/** Title, project and branch, and the pull request open from the branch with its checks (BAR-63). */
+function SessionCard({ row }: { row: ThreadRow }) {
   const card = useQuery({ queryKey: ["card", row.cwd], queryFn: () => sessionCard(row.cwd), staleTime: 30_000 });
   const place = [row.project_label, card.data?.branch].filter(Boolean).join(" / ");
   return (
     <div data-card={row.id} className="flex w-72 flex-col gap-1 text-sm">
       <p className="font-medium">{row.title}</p>
       <p className="text-xs text-secondary">{place}</p>
+      {row.info?.preview && row.info.draft && <p className="truncate text-xs text-secondary">{row.info.preview}</p>}
       {card.data?.pr != null && (
         <p className="text-xs text-secondary">
           #{card.data.pr}: {card.data.checks}
@@ -470,168 +1643,4 @@ function SessionCard({ row }: { row: Row }) {
       )}
     </div>
   );
-}
-
-function SelectionBar({
-  picked,
-  rows,
-  file,
-  clear,
-  markUnread,
-}: {
-  picked: string[];
-  rows: Row[];
-  file: GroupProps["file"];
-  clear: () => void;
-  markUnread: (unread: boolean) => Promise<void>;
-}) {
-  const archived = picked.every((id) => rows.find((row) => row.id === id)?.archived);
-  const label = archived ? "Unarchive" : "Archive";
-  return (
-    <div
-      role="toolbar"
-      aria-label="Selected sessions"
-      className="mx-2 mb-1 flex items-center gap-1 rounded-md bg-surface-muted px-2 py-1 text-xs"
-    >
-      <span className="flex-1">{picked.length} selected</span>
-      <button data-testid="archive-selected" onClick={() => void file(picked, null, !archived, label)}>
-        {label}
-      </button>
-      <IconButton label="Mark read" icon="eye" onClick={() => void markUnread(false)} />
-      <IconButton label="Clear selection" icon="close" onClick={clear} />
-    </div>
-  );
-}
-
-function Chips({ view, rows, setView }: { view: View; rows: Row[]; setView: (view: View) => void }) {
-  const unique = (values: string[]) => [...new Set(values)].sort();
-  const chip = (field: "status" | "agent" | "project", name: string, choices: [string, string][]) => (
-    <select
-      aria-label={name}
-      value={view[field] ?? ""}
-      onChange={(event) => setView({ ...view, [field]: event.target.value || null })}
-      className={cn("h-6 rounded-full bg-surface-muted px-2 text-xs", view[field] && "text-accent")}
-    >
-      <option value="">{name}</option>
-      {choices.map(([value, label]) => (
-        <option key={value} value={value}>
-          {label}
-        </option>
-      ))}
-    </select>
-  );
-  return (
-    <div className="flex flex-none flex-wrap gap-1 px-2 pb-1">
-      {chip(
-        "status",
-        "Status",
-        STATUS_CHIPS.map((label) => [label, label]),
-      )}
-      {chip(
-        "agent",
-        "Agent",
-        unique(rows.map((row) => row.agent)).map((agent) => [agent, agent]),
-      )}
-      {chip(
-        "project",
-        "Project",
-        unique(rows.map((row) => row.project)).map((project) => [
-          project,
-          rows.find((row) => row.project === project)!.project_label,
-        ]),
-      )}
-    </div>
-  );
-}
-
-function UndoToast({ message, undo, dismiss }: { message: string; undo: () => void; dismiss: () => void }) {
-  useEffect(() => {
-    const timer = setTimeout(dismiss, UNDO_MS);
-    return () => clearTimeout(timer);
-  }, [dismiss]);
-  return (
-    <div
-      role="status"
-      className="fixed bottom-4 left-4 z-50 flex items-center gap-3 rounded-xl border border-border bg-surface px-3 py-2 text-sm shadow-lg"
-    >
-      <span>{message}</span>
-      <button onClick={undo} className="font-medium text-accent">
-        Undo
-      </button>
-    </div>
-  );
-}
-
-/** A spinner while working, amber needs you, green done and unread, red failed, gray otherwise. */
-function Glyph({ status }: { status: Status }) {
-  const label = STATUS_LABELS[status];
-  const dot = (color: string) => <span className={cn("size-2 rounded-full", color)} />;
-  const ring = (color: string) => <span className={cn("size-2 rounded-full border", color)} />;
-  const glyph = {
-    working: <Spinner />,
-    starting: ring("border-foreground"),
-    needs_you: dot("bg-warning"),
-    done: dot("bg-success"),
-    failed: dot("bg-danger"),
-    waiting: <Icon name="bell" className="size-3.5" />,
-    idle: ring("border-secondary"),
-    asleep: <Icon name="moon" className="size-3.5" />,
-  }[status];
-  return (
-    <span
-      role="img"
-      aria-label={label}
-      data-status={status}
-      className="flex size-4 flex-none items-center justify-center"
-    >
-      {glyph}
-    </span>
-  );
-}
-
-export const STATUS_LABELS: Record<Status, string> = {
-  needs_you: "Needs you",
-  failed: "Failed",
-  done: "Done",
-  working: "Working",
-  waiting: "Waiting",
-  starting: "Starting",
-  idle: "Idle",
-  asleep: "Asleep",
-};
-
-/** Mechanic 9: every spinner turns on the compositor's clock, and one off screen stops. */
-function Spinner() {
-  const ref = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const spinner = ref.current!;
-    offscreen.observe(spinner);
-    return () => offscreen.unobserve(spinner);
-  }, []);
-  return (
-    <span
-      ref={ref}
-      className="size-3 animate-spin rounded-full border-[1.5px] border-secondary/40 border-t-foreground [&[data-offscreen]]:[animation-play-state:paused]"
-    />
-  );
-}
-
-const offscreen = new IntersectionObserver((entries) => {
-  for (const entry of entries) entry.target.toggleAttribute("data-offscreen", !entry.isIntersecting);
-});
-
-function Monogram({ letter }: { letter: string | null }) {
-  return (
-    <span className="flex size-4 flex-none items-center justify-center rounded-sm bg-surface-muted text-[9px] text-foreground">
-      {letter ?? <Icon name="file-text" className="size-3" />}
-    </span>
-  );
-}
-
-function isFolded(view: View, title: string) {
-  return view.folded?.includes(title) ?? false;
-}
-
-function hasFilter(view: View) {
-  return !!(view.status || view.agent || view.project);
 }

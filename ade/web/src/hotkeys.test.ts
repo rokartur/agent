@@ -1,0 +1,104 @@
+// The window's commands on TanStack Hotkeys under keybindings.json's rules: one registration per rule, and the rule
+// that runs on a press is the last that matches it with its condition holding, as T3 Code's resolveShortcutCommand.
+import { expect, test, vi } from "vitest";
+import { definitions } from "./hotkeys";
+import { RULE_CONTEXT, type CommandId } from "./keys";
+import { keyState } from "./keys-rules";
+
+// Node's navigator is no Mac: mod is ctrl here.
+const press = (
+  code: string,
+  key: string,
+  mods: { ctrl?: boolean; shift?: boolean; alt?: boolean; meta?: boolean } = {},
+) => ({
+  type: "keydown",
+  code,
+  key,
+  ctrlKey: !!mods.ctrl,
+  altKey: !!mods.alt,
+  shiftKey: !!mods.shift,
+  metaKey: !!mods.meta,
+  location: 0,
+  repeat: false,
+  isComposing: false,
+  keyCode: 0,
+  getModifierState: () => false,
+});
+const inside = (...selectors: string[]) =>
+  ({ closest: (query: string) => (query.split(", ").some((part) => selectors.includes(part)) ? {} : null) }) as never;
+
+type Registration = ReturnType<typeof definitions>[number];
+/** Whether the registration takes a press with the focus on `focused`, and with `event` being dispatched if given. */
+const live = (entry: Registration, focused: unknown, event?: unknown) => {
+  vi.stubGlobal("document", { activeElement: focused, querySelector: () => null });
+  if (event) vi.stubGlobal("window", { event });
+  try {
+    const value = entry.options!.enabled;
+    return typeof value === "function" ? value() : value;
+  } finally {
+    vi.unstubAllGlobals();
+  }
+};
+const of = (registered: Registration[], id: CommandId) =>
+  registered.filter((entry) => entry.options?.meta?.description === id);
+
+test("a rule with a condition runs only where it holds, and wins over the default on its key there", () => {
+  const { rules } = keyState(
+    JSON.stringify([{ key: "mod+k", command: "ade::ToggleSidebar", when: "composerFocus" }]),
+    RULE_CONTEXT,
+  );
+  const registered = definitions(rules, () => {});
+  const composer = inside('[data-slot="prompt-input-textarea"]');
+  const [mine] = of(registered, "ade::ToggleSidebar");
+  const [palette] = of(registered, "ade::CommandPalette");
+  expect(live(mine!, composer)).toBe(true);
+  expect(live(palette!, composer)).toBe(false);
+  expect(live(mine!, inside())).toBe(false);
+  expect(live(palette!, inside())).toBe(true);
+  // The rule replaces the command's default key, mod+b.
+  expect(of(registered, "ade::ToggleSidebar")).toHaveLength(1);
+});
+
+test("with the press in hand, the last rule that matches it wins even when it spells the key otherwise", () => {
+  const { rules } = keyState(JSON.stringify([{ key: "ctrl+}", command: "ade::ShowUsage" }]), RULE_CONTEXT);
+  const registered = definitions(rules, () => {});
+  const event = press("BracketRight", "}", { ctrl: true, shift: true });
+  const [next] = of(registered, "ade::NextTab");
+  const [usage] = of(registered, "ade::ShowUsage");
+  expect(live(usage!, inside(), event)).toBe(true);
+  expect(live(next!, inside(), event)).toBe(false);
+  // Another key leaves Next tab alone.
+  expect(live(next!, inside(), press("BracketLeft", "{", { ctrl: true, shift: true }))).toBe(false);
+});
+
+test("when false unassigns a key: no registration takes it, and the command's other keys go too", () => {
+  const { rules } = keyState(
+    JSON.stringify([{ key: "mod+n", command: "ade::NewSession", when: "false" }]),
+    RULE_CONTEXT,
+  );
+  const registered = definitions(rules, () => {});
+  expect(of(registered, "ade::NewSession")).toHaveLength(0);
+  const [terminal] = of(registered, "terminal::NewTerminal");
+  expect(live(terminal!, inside())).toBe(false);
+  expect(live(terminal!, inside(".xterm"))).toBe(true);
+});
+
+test("a registration runs its rule's command, once per press unless the command repeats", () => {
+  const ran: CommandId[] = [];
+  const { rules } = keyState(JSON.stringify({ "ade::ToggleSidebar": "ctrl-shift-u" }), RULE_CONTEXT);
+  const registered = definitions(rules, (id) => ran.push(id), ["ade::Quit"]);
+  expect(of(registered, "ade::Quit")).toHaveLength(0);
+  const [sidebar] = of(registered, "ade::ToggleSidebar");
+  expect(sidebar!.hotkey).toEqual({ code: "KeyU", ctrl: true, alt: false, shift: true, meta: false });
+  sidebar!.callback(press("KeyU", "U", { ctrl: true, shift: true }) as never, {} as never);
+  sidebar!.callback({ ...press("KeyU", "U", { ctrl: true, shift: true }), repeat: true } as never, {} as never);
+  expect(ran).toEqual(["ade::ToggleSidebar"]);
+});
+
+test("Quit's key goes to the workspace's hold when Quit is the rule that wins it", () => {
+  const { rules } = keyState(null, RULE_CONTEXT);
+  const registered = definitions(rules, () => {}, ["ade::Quit"]);
+  // No other rule wins ctrl-q, so nothing registered takes it from the hold.
+  const event = press("KeyQ", "q", { ctrl: true });
+  expect(registered.filter((entry) => live(entry, inside(), event))).toEqual([]);
+});
