@@ -7,10 +7,9 @@ import { Textarea } from "@rokartur/ui/textarea";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { folderName, relativeTime } from "./automations-model";
 import { Figure } from "./bots-figure";
-import { Text } from "./bots-inbox";
 import { saveRoomFile, type Bot, type Room } from "./bots-ipc";
 import { JOB_LABEL, jobTone, mentionAt } from "./bots-model";
-import { BotName, Empty, Notices, PageHead, type PageProps } from "./bots-parts";
+import { BotName, Empty, Notices, PageHead, Text, type PageProps } from "./bots-parts";
 import { checkAttachments } from "./media";
 
 export function RoomPage(props: PageProps & { id: string }) {

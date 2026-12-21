@@ -316,6 +316,10 @@ pub enum BotChange {
         text: String,
         attachments: Vec<String>,
     },
+    /// Writes the bot's profile into its project, for everyone who works there.
+    Share {
+        bot: String,
+    },
     /// A conversation with the bot alone, in its own folder or `project`.
     Open {
         bot: String,
@@ -432,8 +436,22 @@ fn apply(app: &AppHandle, change: BotChange) -> Result<String, String> {
             }
             // What a page may say about a job; the rest is the engine's.
             let id = job.id.clone();
-            let Job { id: _, bot, title, prompt, budget, links, project, worktree, no_merge, session, .. } = job;
-            let job = Job { id: id.clone(), bot, title, prompt, budget, links, project, worktree, no_merge, session, ..Job::default() };
+            let Job { id: _, bot, title, prompt, budget, links, about, project, worktree, no_merge, session, .. } = job;
+            let mut job = Job { id: id.clone(), bot, title, prompt, budget, links, about, project, worktree, no_merge, session, ..Job::default() };
+            if !job.about.is_empty() {
+                let store = app.state::<Mutex<Store>>();
+                let store = store.lock().unwrap();
+                let about = store.session(&job.about).ok_or("The session no longer exists.")?;
+                if about.private {
+                    return Err("A private conversation is not kept, so no bot can read it.".into());
+                }
+                if about.bot == job.bot {
+                    return Err("This is the bot's own session. Write to it here.".into());
+                }
+                // It goes on in the conversation it had about this session.
+                let before = bots.load()?.jobs.into_iter().rev().find(|other| other.about == job.about && other.bot == job.bot && !other.session.is_empty());
+                job.session = before.map(|before| before.session).filter(|id| store.session(id).is_some_and(|meta| meta.bot == job.bot && !meta.archived)).unwrap_or_default();
+            }
             bots.change(app, |bots| bots.writable().and_then(|()| bots.add_job(job, now)))?;
             return Ok(id);
         }
@@ -466,13 +484,24 @@ fn apply(app: &AppHandle, change: BotChange) -> Result<String, String> {
             bots.change(app, |bots| bots.writable().and_then(|()| bots.post(&room, Message { id: made.clone(), text, attachments, at: now, ..Message::default() }, now)))?;
             return Ok(made);
         }
+        BotChange::Share { bot } => {
+            let bot = bots.load()?.bot(&bot)?.clone();
+            if bot.project.is_empty() {
+                return Err("Choose the bot's project first.".into());
+            }
+            return core::shared::write(Path::new(&bot.project), &bot).map(|path| path.to_string_lossy().into_owned());
+        }
         BotChange::Open { bot, project } => {
             let all = bots.load()?;
             all.writable()?;
             let bot = all.bot(&bot)?.clone();
             let id = format!("b{made}");
-            engine::make_session(app, &bot, &id, &project, false, "", &[])?;
+            engine::make_session(app, &bot, &id, engine::Place { project: &project, ..Default::default() }, "", &[])?;
             bots.changed(app);
+            if ![&bot.model, &bot.effort, &bot.mode].iter().all(|value| value.is_empty()) {
+                let (app, id) = (app.clone(), id.clone());
+                tauri::async_runtime::spawn(async move { engine::settle(&app, &id, &bot).await.unwrap_or_else(|error| report(&error)) });
+            }
             return Ok(id);
         }
         BotChange::Attach { session, bot } => {
@@ -551,6 +580,57 @@ pub async fn bots_change(app: AppHandle, change: BotChange) -> Result<Changed, S
         Ok(Changed { view: view(app)?, made })
     })
     .await
+}
+
+/// The pickers a session of `command` under `account` has on `model`: its models, thinking levels and permission modes. The agent
+/// starts once, in an empty folder, and closes.
+#[tauri::command]
+pub async fn bots_options(app: AppHandle, command: Vec<String>, account: String, model: String) -> Result<Vec<ade_core::event::ConfigOption>, String> {
+    use crate::providers::probe;
+    let bot = Bot { command, account, ..Bot::default() };
+    check_command(&bot)?;
+    let command = if bot.command.is_empty() { default_command() } else { bot.command };
+    let folder = probe::scratch()?;
+    let cwd = folder.path().to_string_lossy().into_owned();
+    let (line, mut launch) = {
+        let store = app.state::<Mutex<Store>>();
+        let store = store.lock().unwrap();
+        ipc::launch_of(&store, &SessionMeta { command, account: bot.account, cwd: cwd.clone(), ..SessionMeta::default() })
+    };
+    launch.mcp_servers.clear();
+    let late = "The agent did not list its models in time. Type the name instead.".to_string();
+    probe::within(crate::providers::PROBE_LIMIT, late, ade_core::agents::options(&line, &launch, &cwd, &model)).await.map_err(|error| redact(&error))
+}
+
+/// The bots the project keeps in `.agents/bots`, as a form starts with them.
+#[tauri::command]
+pub async fn bots_shared(app: AppHandle, project: String) -> Result<Vec<Bot>, String> {
+    work(app, move |_| core::shared::read(Path::new(&project))).await
+}
+
+/// A bot's form filled in from a sentence about what it should do. Nothing is saved.
+#[tauri::command]
+pub async fn bots_draft(app: AppHandle, text: String, command: Vec<String>) -> Result<Bot, String> {
+    work(app, move |app| {
+        if text.trim().is_empty() {
+            return Err("Say what the bot should do.".into());
+        }
+        let bot = Bot { command, ..Bot::default() };
+        check_command(&bot)?;
+        let folder = state(app).root.join("bots").join("draft");
+        draft(&importer::ask(app, &folder, bot.command, format!("{DRAFT}\n\n{}", text.trim()))?)
+    })
+    .await
+}
+
+const DRAFT: &str = "Write the profile of a software project's helper bot from the wish below. Answer with one JSON object and nothing else: {\"name\": one or two words, \"role\": one line of at most 60 characters, \"instructions\": what it does, how it checks its work, when it asks the user and what it reports, in the wish's language, at most 250 words}. Add nothing the wish does not call for, and no permission it does not name.\n\n# The wish";
+
+fn draft(answer: &str) -> Result<Bot, String> {
+    let object = answer.find('{').zip(answer.rfind('}')).filter(|(from, to)| from < to).and_then(|(from, to)| serde_json::from_str::<Value>(&answer[from..=to]).ok());
+    let Some(object) = object else { return Err("The agent did not answer with a profile. Try again, or fill the form in yourself.".into()) };
+    let text = |key: &str, max: usize| object[key].as_str().unwrap_or_default().trim().chars().take(max).collect::<String>();
+    let bot = Bot { name: text("name", 60), role: text("role", 120), instructions: text("instructions", 32_000), ..Bot::default() };
+    if bot.name.is_empty() || bot.instructions.is_empty() { Err("The agent's answer has no name or no instructions. Try again, or fill the form in yourself.".into()) } else { Ok(bot) }
 }
 
 /// What a bot did, newest first; of every bot when `bot` is empty.
@@ -711,6 +791,13 @@ mod tests {
         assert!(with(&[]).is_ok() && with(&["agent", "acp"]).is_ok());
         assert!(with(&["agent", "serve"]).is_err() || !ade_core::agents::attaches(&["agent".into(), "serve".into()]));
         assert!(with(&["codex", "app-server"]).is_err());
+    }
+
+    #[test]
+    fn a_draft_takes_the_profile_out_of_the_answer_and_nothing_else() {
+        let bot = draft("Here it is:\n```json\n{\"name\": \" Ana \", \"role\": \"QA\", \"instructions\": \"Test.\", \"access\": \"operate\"}\n```").unwrap();
+        assert_eq!(bot, Bot { name: "Ana".into(), role: "QA".into(), instructions: "Test.".into(), ..Bot::default() });
+        assert!(draft("no").is_err() && draft("} {").is_err() && draft("{\"name\": \"Ana\"}").is_err());
     }
 
     #[test]

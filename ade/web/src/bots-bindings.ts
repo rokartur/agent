@@ -208,6 +208,8 @@ export type BotChange_Deserialize = { type: "save"; bot: Bot_Deserialize } | { t
 { type: "test"; memory: string } | 
 /**  The bot writes down how something was done in `session` and proposes it as a procedure. */
 { type: "learn"; bot: string; session: string; what: string } | { type: "start"; job: Job_Deserialize } | { type: "accept"; job: string; yes: boolean } | { type: "cancel"; job: string } | { type: "resume"; job: string; text: string } | { type: "hand_over"; job: string; bot: string } | { type: "read"; jobs: string[] } | { type: "room"; id: string; name: string; members: string[] } | { type: "post"; room: string; text: string; attachments: string[] } | 
+/**  Writes the bot's profile into its project, for everyone who works there. */
+{ type: "share"; bot: string } | 
 /**  A conversation with the bot alone, in its own folder or `project`. */
 { type: "open"; bot: string; project: string } | 
 /**  Gives a session to a bot, or takes it from one with an empty `bot`. Its history stays. */
@@ -226,6 +228,8 @@ export type BotChange_Serialize = { type: "save"; bot: Bot_Serialize } | { type:
 { type: "test"; memory: string } | 
 /**  The bot writes down how something was done in `session` and proposes it as a procedure. */
 { type: "learn"; bot: string; session: string; what: string } | { type: "start"; job: Job_Serialize } | { type: "accept"; job: string; yes: boolean } | { type: "cancel"; job: string } | { type: "resume"; job: string; text: string } | { type: "hand_over"; job: string; bot: string } | { type: "read"; jobs: string[] } | { type: "room"; id: string; name: string; members: string[] } | { type: "post"; room: string; text: string; attachments: string[] } | 
+/**  Writes the bot's profile into its project, for everyone who works there. */
+{ type: "share"; bot: string } | 
 /**  A conversation with the bot alone, in its own folder or `project`. */
 { type: "open"; bot: string; project: string } | 
 /**  Gives a session to a bot, or takes it from one with an empty `bot`. Its history stays. */
@@ -269,6 +273,20 @@ export type Bot_Deserialize = {
 	team?: string[],
 	/**  The model its new sessions run, as the agent's picker names it; empty for the agent's own. */
 	model?: string,
+	/**  How hard its new sessions think, as the agent's picker names it; empty for the agent's own. */
+	effort?: string,
+	/**
+	 *  The permission mode its new sessions run in, as the agent's picker names it. The user chose it in the bot's
+	 *  form, which is the yes full access needs; empty for the agent's own.
+	 */
+	mode?: string,
+	/**  New work in a repository starts in a worktree of its own. */
+	worktree?: boolean,
+	/**  How many of its jobs run at once; 0 for no limit. */
+	at_once?: number,
+	/**  The tokens its jobs may use in 24 hours before the next one waits; 0 for no limit. */
+	daily_tokens?: number,
+	notify?: Notify,
 	/**  The skills it is told to use when they fit. */
 	skills?: string[],
 	/**  The groups of tools it gets (`Group`), within `access`; empty for all of them. */
@@ -301,6 +319,20 @@ export type Bot_Serialize = {
 	team: string[],
 	/**  The model its new sessions run, as the agent's picker names it; empty for the agent's own. */
 	model: string,
+	/**  How hard its new sessions think, as the agent's picker names it; empty for the agent's own. */
+	effort: string,
+	/**
+	 *  The permission mode its new sessions run in, as the agent's picker names it. The user chose it in the bot's
+	 *  form, which is the yes full access needs; empty for the agent's own.
+	 */
+	mode: string,
+	/**  New work in a repository starts in a worktree of its own. */
+	worktree: boolean,
+	/**  How many of its jobs run at once; 0 for no limit. */
+	at_once: number,
+	/**  The tokens its jobs may use in 24 hours before the next one waits; 0 for no limit. */
+	daily_tokens: number,
+	notify: Notify,
 	/**  The skills it is told to use when they fit. */
 	skills: string[],
 	/**  The groups of tools it gets (`Group`), within `access`; empty for all of them. */
@@ -710,6 +742,8 @@ export type Job_Deserialize = {
 	/**  A root's token limit for itself and all jobs below it. */
 	budget?: number,
 	links?: Link[],
+	/**  The user's session the job is about: it works in that session's folder, may read it, and its report shows there. */
+	about?: string,
 	/**  The folder it works in; empty for the bot's own. */
 	project?: string,
 	/**  It gets a worktree of that folder's repository. */
@@ -752,6 +786,8 @@ export type Job_Serialize = {
 	/**  A root's token limit for itself and all jobs below it. */
 	budget: number,
 	links: Link[],
+	/**  The user's session the job is about: it works in that session's folder, may read it, and its report shows there. */
+	about: string,
 	/**  The folder it works in; empty for the bot's own. */
 	project: string,
 	/**  It gets a worktree of that folder's repository. */
@@ -853,6 +889,13 @@ export type Message_Serialize = {
 	attachments: string[],
 	at: number,
 };
+
+/**  When a bot's work makes a system notification, while no window of Agent is in front. */
+export type Notify = 
+/**  A question, a request for a yes, and every job the user started that ended. */
+"all" | 
+/**  Only what waits for the user, and a failure. */
+"needed" | "none";
 
 /**  A bot found in what the user chose, before anything is taken. */
 export type Offer = Offer_Serialize | Offer_Deserialize;

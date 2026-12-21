@@ -20,7 +20,15 @@ type Bot = { id: string } & Record<string, unknown>;
 type View = {
   read_only: boolean;
   bots: (Bot & { name: string; state: string })[];
-  jobs: ({ id: string; bot: string; state: string; session: string; report: string; parent: string } & Bot)[];
+  jobs: ({
+    id: string;
+    bot: string;
+    about: string;
+    state: string;
+    session: string;
+    report: string;
+    parent: string;
+  } & Bot)[];
   sessions: { id: string; bot: string }[];
   memories: ({ kind: string; versions: { text: string }[] } & Bot)[];
   approvals: { id: string; verdict: string; outcome: string }[];
@@ -585,7 +593,10 @@ test("a bot that watches CI over a restart comments once when it passes, and gre
   writeFileSync(join(bin, "answer-4"), JSON.stringify(passed));
   await expect.poll(async () => (await view(again.page)).jobs[0]?.state, { timeout: 40_000 }).toBe("done");
   await again.page.waitForTimeout(1_500);
-  expect(calls().filter((call) => call.startsWith("pr comment 7"))).toHaveLength(1);
+  expect(
+    calls().filter((call) => call.startsWith("pr comment 7")),
+    JSON.stringify(said()),
+  ).toHaveLength(1);
   expect(calls().filter((call) => call.startsWith("pr merge"))).toEqual([]);
   expect((await view(again.page)).approvals, "nobody was asked to merge").toEqual([]);
   await again.quit();
@@ -662,6 +673,167 @@ test("an issue is given to a bot from its page, leads to the session and back, a
   await page.getByTitle("Writer works here").click();
   await page.getByRole("button", { name: "Take it from the bot" }).click();
   await expect.poll(async () => (await view(page)).sessions.find((one) => one.id === "h")).toBeUndefined();
+  await quit();
+});
+
+test("a bot asked with @name in a session reads it, works beside it and answers there", async ({ launch }) => {
+  const { home, env, said } = botsHome();
+  const project = repo(home, "lighthouse");
+  writeFileSync(
+    join(home, ".agents", "app", "bots", "bots.json"),
+    JSON.stringify({
+      bots: [
+        {
+          id: "ana",
+          name: "Ana",
+          role: "Reads changes",
+          access: "none",
+          model: "deep",
+          effort: "high",
+          mode: "full-access",
+          worktree: true,
+        },
+      ],
+    }),
+  );
+  seedIndex(home, [
+    { id: "a", title: "Mine", cwd: project, updated: NOW, command: [process.env.ADE_APP!, "--fake-agent"] },
+    { id: "b", title: "Private notes", cwd: home, updated: NOW, command: [process.env.ADE_APP!, "--fake-agent"] },
+  ]);
+  const { page, quit } = await launch(home, env);
+  await showBots(page);
+  const chat = page.getByTestId("chat");
+  const threads = page.getByRole("complementary", { name: "Sessions" });
+  await threads.locator('[data-session="a"]').click();
+  await expect(chat).toHaveAttribute("data-thread", "a");
+  const field = chat.getByRole("textbox", { name: "Message" });
+  await field.click();
+  await page.keyboard.type("Hello");
+  await page.keyboard.press("Enter");
+  await expect(field).toHaveText("");
+  await page.keyboard.type("@an");
+  await expect(page.getByRole("option", { name: /Ana/ }).first()).toBeVisible();
+  await shot(page, "ask-menu");
+  await page.keyboard.press("Enter");
+  await expect(field).toContainText("@Ana");
+  await page.keyboard.insertText(
+    '%%session_read {"session":"a"}\n%%session_read {"session":"b"}\n%%say The **count** is wrong.',
+  );
+  await page.keyboard.press("Enter");
+
+  const answers = page.getByRole("region", { name: "Bots asked about this session" });
+  await expect(answers).toContainText("Ana");
+  await expect(answers.getByRole("group", { name: "Its answer" })).toContainText("The count is wrong.", {
+    timeout: 60_000,
+  });
+  await shot(page, "ask-answer");
+  const first = (await view(page)).jobs[0]!;
+  expect(first).toMatchObject({ bot: "ana", about: "a", state: "done" });
+  const made = readIndex(home).findLast((record) => record.id === first.session)!;
+  expect(made.cwd, "it works where the session does, not in a worktree").toBe(project);
+  const entries = said();
+  expect(
+    entries.filter((entry) => entry.tool).map((entry) => entry.failed),
+    "the session it was asked about, without any access, and no other",
+  ).toEqual([false, true]);
+  const upTo = entries.findIndex((entry) => entry.prompt?.includes("%%session_read"));
+  expect(
+    entries.slice(0, upTo).flatMap((entry) => (entry.option ? [`${entry.option}=${entry.value}`] : [])),
+    "the bot's own model, level and mode, before its first prompt",
+  ).toEqual(["model=deep", "effort=high", "mode=full-access"]);
+  const own = (await invoke(page, "session_records", { id: "a" })) as { records: unknown[] };
+  expect(JSON.stringify(own.records), "the message did not go to the session itself").not.toContain("session_read");
+
+  await answers.getByRole("button", { name: "Use in the message" }).click();
+  await expect(field).toContainText("Ana says:");
+  await expect(answers).toHaveCount(0);
+
+  // Asked again from the menu, it goes on in the conversation it has about this session.
+  await threads.locator('[data-session="a"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Give to a bot…" }).click();
+  const give = page.getByRole("dialog", { name: "Give to a bot" });
+  await give.getByRole("textbox", { name: "What to do" }).fill("%%say Twice.");
+  await shot(page, "give-to-a-bot");
+  await give.getByRole("button", { name: "Ask" }).click();
+  await expect(answers.getByRole("group", { name: "Its answer" })).toContainText("Twice.", { timeout: 60_000 });
+  const jobs = (await view(page)).jobs;
+  expect(jobs.map((job) => job.session)).toEqual([first.session, first.session]);
+  await answers.getByRole("button", { name: "Its session" }).click();
+  await expect(chat).toHaveAttribute("data-thread", first.session);
+  await page.getByTitle("Ana works here").click();
+  await page.getByRole("button", { name: "Open the session it is about" }).click();
+  await expect(chat).toHaveAttribute("data-thread", "a");
+  await quit();
+});
+
+test("a new bot of a project starts from a role, a wish or the repository, with the agent's own models", async ({
+  launch,
+}) => {
+  const { home, env } = botsHome();
+  const project = repo(home, "lighthouse");
+  seedIndex(home, [
+    { id: "a", title: "Mine", cwd: project, updated: NOW, command: [process.env.ADE_APP!, "--fake-agent"] },
+  ]);
+  const { page, quit } = await launch(home, env);
+  await showBots(page);
+  const newInProject = async () => {
+    await page
+      .getByRole("complementary", { name: "Sessions" })
+      .getByRole("button", { name: "lighthouse project" })
+      .click({ button: "right" });
+    await page.getByRole("menuitem", { name: "New bot…" }).click();
+  };
+  const form = page.getByRole("region", { name: "New bot" });
+  const pick = async (label: string, option: string | RegExp) => {
+    await form.getByRole("combobox", { name: label, exact: true }).click();
+    await page.getByRole("option", { name: option }).click();
+  };
+  await newInProject();
+  await form.getByRole("button", { name: /^Reviewer/ }).click();
+  await expect(form.getByLabel("Name")).toHaveValue("Reviewer");
+  await expect(form.getByLabel("Instructions")).toHaveValue(/Order by severity/);
+  await expect(form.getByRole("combobox", { name: "Thinking" }), "this model has no levels").toHaveCount(0);
+  await pick("Model", "Deep");
+  await pick("Thinking", "High");
+  await pick("Permissions", "Full access");
+  await expect(form.getByText("run every command without asking you")).toBeVisible();
+  await form.getByLabel("Jobs at once").fill("1");
+  await form.getByLabel("Tokens in 24 hours").fill("50000");
+  await shot(page, "bot-form");
+  const { violations } = await new AxeBuilder({ page }).setLegacyMode().include(".bots-page").analyze();
+  expect(violations.flatMap(({ id, nodes }) => nodes.map((node) => `${id}: ${node.html}`))).toEqual([]);
+  await form.getByRole("button", { name: "Make the bot" }).click();
+  await expect(page.getByRole("region", { name: "Reviewer" })).toBeVisible();
+  expect((await view(page)).bots[0]).toMatchObject({
+    name: "Reviewer",
+    project,
+    model: "deep",
+    effort: "high",
+    mode: "full-access",
+    at_once: 1,
+    daily_tokens: 50_000,
+  });
+
+  // Kept in the repository without its rights, and offered to the next new bot there.
+  await page.getByRole("button", { name: "Keep in the repository" }).click();
+  await expect(page.getByText("Written to .agents/bots.")).toBeVisible();
+  const kept = JSON.parse(readFileSync(join(project, ".agents", "bots", "reviewer.json"), "utf8"));
+  expect(kept).toMatchObject({ name: "Reviewer", model: "deep" });
+  expect(Object.keys(kept)).not.toContain("mode");
+  await newInProject();
+  await form
+    .getByRole("group", { name: "Bots kept in lighthouse" })
+    .getByRole("button", { name: /^Reviewer/ })
+    .click();
+  await expect(form.getByLabel("Instructions")).toHaveValue(/Order by severity/);
+  await expect(form.getByRole("combobox", { name: "Permissions" })).toContainText("The agent's own");
+
+  // An agent writes the profile from a wish; nothing is made until the user says so.
+  await form.getByLabel("What should it do?").fill("Look at the failing tests every night.");
+  await form.getByRole("button", { name: "Write the profile for me" }).click();
+  await expect(form.getByLabel("Name")).toHaveValue("Nightly", { timeout: 60_000 });
+  await expect(form.getByLabel("Instructions")).toHaveValue("Look at the failing tests every night.");
+  expect((await view(page)).bots).toHaveLength(1);
   await quit();
 });
 

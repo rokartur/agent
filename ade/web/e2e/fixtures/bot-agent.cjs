@@ -45,6 +45,37 @@ function connect({ command, args, env }) {
 }
 
 const sessions = new Map();
+/** The pickers of a session, as an agent with models, levels and modes has them. The level only the deep model has. */
+const chosen = new Map();
+const picker = (id, name, category, currentValue, options) => ({
+  id,
+  name,
+  category,
+  type: "select",
+  currentValue,
+  options,
+});
+const pickers = (sessionId) => {
+  const { model = "fast", effort = "low", mode = "ask" } = chosen.get(sessionId) ?? {};
+  return [
+    picker("model", "Model", "model", model, [
+      { value: "fast", name: "Fast" },
+      { value: "deep", name: "Deep" },
+    ]),
+    ...(model === "deep"
+      ? [
+          picker("effort", "Thinking", "thought_level", effort, [
+            { value: "low", name: "Low" },
+            { value: "high", name: "High" },
+          ]),
+        ]
+      : []),
+    picker("mode", "Permissions", "mode", mode, [
+      { value: "ask", name: "Ask first" },
+      { value: "full-access", name: "Full access" },
+    ]),
+  ];
+};
 const cancelled = new Set();
 const answers = new Map();
 /** `%%later <line>` of a session: run when the pull request's watch wakes it. On disk, for a restart in between. */
@@ -70,7 +101,7 @@ async function turn(sessionId, text) {
     if (name === "wait") {
       for (let left = Number(rest); left > 0 && !cancelled.has(sessionId); left -= 50)
         await new Promise((resolve) => setTimeout(resolve, 50));
-    } else if (name === "later") appendFileSync(later(sessionId), `${rest}\n`);
+    } else if (name === "later") appendFileSync(later(sessionId), `%%${rest}\n`);
     else if (name === "say") say(sessionId, `${rest}\n\n`);
     else if (name === "fail") throw new Error(rest);
     else if (name === "ask") {
@@ -158,12 +189,18 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     case "session/new": {
       const sessionId = `bot-${process.pid}`;
       sessions.set(sessionId, params.mcpServers ?? []);
-      return reply({ sessionId });
+      return reply({ sessionId, configOptions: pickers(sessionId) });
     }
     case "session/resume":
     case "session/load":
       sessions.set(params.sessionId, params.mcpServers ?? []);
-      return reply({});
+      return reply({ configOptions: pickers(params.sessionId) });
+    case "session/set_config_option": {
+      const { sessionId, configId, value } = params;
+      chosen.set(sessionId, { ...chosen.get(sessionId), [configId]: value });
+      log({ session: sessionId, option: configId, value });
+      return reply({ configOptions: pickers(sessionId) });
+    }
     case "session/cancel":
       cancelled.add(params.sessionId);
       for (const [key, resolve] of answers) {
@@ -175,9 +212,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const { sessionId, prompt } = params;
       cancelled.delete(sessionId);
       const text = prompt.map((part) => part.text ?? "").join("\n");
-      const work = text.includes('"withdrawn"') || text.startsWith("These are the summaries")
-        ? Promise.resolve(say(sessionId, JSON.stringify(analysis(text))))
-        : turn(sessionId, text);
+      if (text.startsWith("Write the profile of")) {
+        const wish = text.trim().split("\n").at(-1);
+        say(sessionId, `Here:\n${JSON.stringify({ name: "Nightly", role: "Checks tests", instructions: wish })}`);
+        return reply({ stopReason: "end_turn" });
+      }
+      const work =
+        text.includes('"withdrawn"') || text.startsWith("These are the summaries")
+          ? Promise.resolve(say(sessionId, JSON.stringify(analysis(text))))
+          : turn(sessionId, text);
       return void work.then(
         () => reply({ stopReason: cancelled.has(sessionId) ? "cancelled" : "end_turn" }),
         (error) => send({ id, error: { code: -32000, message: error.message } }),

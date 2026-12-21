@@ -54,6 +54,7 @@ import { historySearch, type PromptHistory } from "./composer-history";
 import { useComposerHotkeys } from "./composer-hotkeys";
 import { NARROW_VIEW, collapsesComposer, compactFooter, showsContextRow } from "./composer-layout";
 import { MAX_ATTACHMENTS, lengthProblem } from "./composer-limits";
+import { useBotsToAsk } from "./bots-session";
 import { withoutChip, type Chip, type KnownMentions } from "./composer-mentions";
 import { ComposerMenu } from "./composer-menu";
 import type { MentionSources } from "./composer-menu-items";
@@ -126,6 +127,8 @@ export type ComposerHandle = {
   mentionFile: (path: string) => void;
   /** Names another session by its link (`ade://session/<id>`) once, on a line of its own after what is written. */
   appendMention: (link: string) => void;
+  /** Puts `text` after what is written, set apart by an empty line. */
+  append: (text: string) => void;
   /**
    * Quotes a reply in the draft: a block quote where the caret is, drawn as a chip that leads back to the reply.
    * `"reply"` quotes how the response starts, before the draft, in place of an earlier reply's quote. False when the
@@ -292,6 +295,8 @@ export function Composer({
   onRevealCitation,
 }: Props) {
   const client = useQueryClient();
+  const { bots, ask: askBot } = useBotsToAsk(id, agent.includes("--no-session"));
+  const menuSources = useMemo(() => (bots.length ? { ...mentions, bots } : mentions), [mentions, bots]);
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
@@ -440,6 +445,14 @@ export function Composer({
         // A folded composer opens, so the mention is seen where it went.
         if (field.offsetParent === null) setFocusedWithin(true);
         insertText(field, mention(field.value.slice(0, start)), start, end);
+      },
+      append(text) {
+        const after = (draft: string) => (draft.trim() ? `${draft.trimEnd()}\n\n${text}\n\n` : `${text}\n\n`);
+        if (!messageField()) return setText(after);
+        withField((field) => {
+          const next = after(field.value);
+          applyEdit(field, { text: next, start: next.length, end: next.length });
+        });
       },
       appendMention(link) {
         if (!messageField()) {
@@ -725,6 +738,12 @@ export function Composer({
    * waits. Rejects with why it was not taken.
    */
   const route = async (message: string, attached: PromptFile[], intent: SendIntent | null) => {
+    // Work for a bot leaves this session alone, busy or not; its answer shows over the composer.
+    const asked = askBot(
+      message,
+      attached.map((file) => file.result as string),
+    );
+    if (asked) return void (await asked);
     // Before anything else has the message: a side question is never queued behind a turn or steered into it.
     if (await leavesAsSide(message, attached)) return;
     const command = served && isCommand(message) && attached.length === 0;
@@ -1326,7 +1345,7 @@ export function Composer({
           showSkills={showSkillsInSlashMenu}
           hiddenSkills={hiddenSkills}
           expandSkill={expandSkill}
-          sources={mentions}
+          sources={menuSources}
           // `/workspace add` and `/workspace remove` complete folders with a menu of their own.
           suspended={served && /^\/workspace (?:add|remove) /u.test(text)}
           onPullRequest={attachPullRequest}

@@ -512,7 +512,8 @@ div.bots-subhead {
   font-size: 13px;
 }
 .bots-notice[data-tone="danger"] {
-  color: var(--danger);
+  /* The danger colour alone is too light for small text on this surface. */
+  color: color-mix(in srgb, var(--danger) 80%, var(--foreground));
 }
 .bots-empty {
   display: flex;
@@ -549,6 +550,52 @@ div.bots-subhead {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.bots-starts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+}
+.bots-starts > p {
+  grid-column: 1 / -1;
+}
+.bots-starts button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  text-align: start;
+  font-size: 13px;
+}
+.bots-starts button:hover {
+  background: var(--surface-muted);
+}
+.bots-starts strong {
+  font-weight: 600;
+}
+.bots-starts span {
+  color: var(--text-secondary);
+}
+
+/* Over a session's composer. */
+.bots-answers {
+  display: flex;
+  width: 100%;
+  max-width: 48rem;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 auto;
+  padding: 0 16px 8px;
+}
+.bots-answers header {
+  min-width: 0;
+}
+.bots-answer {
+  max-height: min(40vh, 320px);
+  overflow: auto;
 }
 .bots-under {
   padding-left: 24px;

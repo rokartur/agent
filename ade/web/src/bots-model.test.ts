@@ -5,6 +5,8 @@ import {
   age,
   ALL_WORK,
   amount,
+  askedAbout,
+  askedBot,
   byBot,
   columns,
   dayIn,
@@ -23,6 +25,8 @@ import {
   type PanelInput,
 } from "./bots-model";
 import { parseBotPrefs } from "./bots-prefs";
+import type { Bot, Job } from "./bots-ipc";
+import { TEMPLATES } from "./bots-templates";
 
 const status = (patch: Parameters<typeof view>[0]) => {
   const all = view({ bots: [bot("ada")], ...patch });
@@ -299,5 +303,58 @@ test("damaged panel preferences fall back to the defaults", () => {
     ...defaults,
     collapsed: ["Site"],
     filter: { ...defaults.filter, group: "Site" },
+  });
+});
+
+describe("the bots of a session", () => {
+  const bots = [bot("a", { name: "Ana" }), bot("b", { name: "Ana QA" }), bot("c", { name: "Żuk" })];
+
+  test("takes a message that starts with a bot's name to that bot, the longest name first", () => {
+    expect(askedBot("@ana check this", bots)).toMatchObject({ bot: { id: "a" }, text: "check this" });
+    expect(askedBot("  @Ana QA: test it\nall", bots)).toMatchObject({ bot: { id: "b" }, text: "test it\nall" });
+    expect(askedBot("@żuk", bots)).toMatchObject({ bot: { id: "c" }, text: "" });
+  });
+
+  test("leaves a file, another word and a name later in the message to the session", () => {
+    for (const text of ["@ana.md is wrong", "@anabel", "ask @ana", "ana, look", "@ ana"])
+      expect(askedBot(text, bots)).toBeNull();
+  });
+
+  test("shows what was asked about a session until its answer is put away", () => {
+    const all = view({
+      jobs: [
+        job("3", "a", { about: "s", state: "done", unread: true, created: NOW + 2 }),
+        job("1", "a", { about: "s", state: "working", created: NOW + 1 }),
+        job("2", "a", { about: "s", state: "done", unread: false }),
+        job("4", "a", { about: "other", state: "working" }),
+        job("5", "a", { state: "working" }),
+      ],
+    });
+    expect(askedAbout(all, "s").map((one) => one.id)).toEqual(["1", "3"]);
+    expect(askedAbout(undefined, "s")).toEqual([]);
+  });
+
+  test("says why a bot's limits hold a job back", () => {
+    const why = (patch: Partial<Bot>, jobs: Job[]) =>
+      activeWork(
+        view({ bots: [bot("a", patch)], jobs: [...jobs, job("q", "a", { state: "queued" })] }),
+        undefined,
+        NOW,
+      ).find((entry) => entry.key === "job:q")!.why;
+    const running = [job("1", "a", { state: "working", session: "s1" })];
+    expect(why({ at_once: 1 }, running)).toBe("a does one job at once.");
+    expect(why({ at_once: 2 }, running)).toBe("Starts when the bot is free.");
+    const used = (updated: number) => [job("1", "a", { state: "done", tokens: 5_000, updated })];
+    expect(why({ daily_tokens: 5_000 }, used(NOW - 1))).toContain("used its 5k tokens for 24 hours");
+    expect(why({ daily_tokens: 5_000 }, used(NOW - 25 * 60 * 60 * 1000))).toBe("Starts when the bot is free.");
+  });
+
+  test("offers roles whose names a bot may have, and that grant nothing", () => {
+    expect(new Set(TEMPLATES.map((one) => one.name)).size).toBe(TEMPLATES.length);
+    for (const one of TEMPLATES) {
+      expect(one.name.length).toBeLessThanOrEqual(60);
+      expect(Object.keys(one)).not.toEqual(expect.arrayContaining(["access"]));
+      expect(Object.keys(one)).not.toEqual(expect.arrayContaining(["mode"]));
+    }
   });
 });

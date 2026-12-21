@@ -174,6 +174,11 @@ pub fn states(root: &Path) -> Vec<ForgeWatchState> {
         .collect()
 }
 
+/// Whether a watch of `session` is saved: its record goes once the watch ended and the session heard of it.
+pub fn kept(root: &Path, session: &str) -> bool {
+    disk::load(root).unwrap_or_default().iter().any(|record| record.session == session)
+}
+
 /// A watch's thread: ticks the state machine with the real clock and waits for its answers.
 struct Drive {
     key: Key,

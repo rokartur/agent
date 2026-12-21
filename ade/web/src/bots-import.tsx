@@ -10,7 +10,6 @@ import { useEffect, useState } from "react";
 import { formatWhen } from "./automations-model";
 import { zoneOptions } from "./bots-calendar";
 import type { Role, Section, Status, Change, Standing, FindingKind } from "./bots-bindings";
-import { Text } from "./bots-inbox";
 import {
   importApply,
   importHistory,
@@ -32,7 +31,7 @@ import {
   type Routine,
 } from "./bots-ipc";
 import { dayIn, timeIn } from "./bots-model";
-import { botOptions, Choice, Empty, Notices, PageHead, type PageProps } from "./bots-parts";
+import { botOptions, Choice, Empty, Notices, PageHead, Text, type PageProps } from "./bots-parts";
 import { pickFolder } from "./project-sources-ipc";
 
 const COMPLETE: Record<Completeness, { label: string; tone: "success" | "warning" | "danger" }> = {

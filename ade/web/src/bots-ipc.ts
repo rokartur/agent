@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
+import type { ConfigOption } from "./ipc";
 import type {
   Access,
   Action_Serialize,
@@ -68,6 +69,14 @@ export const botsLog = (bot: string) => invoke<Action[]>("bots_log", { bot });
 /** Runs one of the session's bot tools for the user, with the bot's access and the read-only mode in force. */
 export const botsAct = (session: string, tool: string, input: Value) =>
   invoke<Value>("bots_act", { session, tool, input });
+
+/** The models, thinking levels and permission modes the agent offers: it starts once to list them. */
+export const botsOptions = (command: string[], account: string, model: string) =>
+  invoke<ConfigOption[]>("bots_options", { command, account, model });
+/** The bots a repository keeps in `.agents/bots`, without an id and with no rights. */
+export const botsShared = (project: string) => invoke<Bot[]>("bots_shared", { project });
+/** A profile an agent writes from a wish. Nothing is saved. */
+export const botsDraft = (text: string, command: string[]) => invoke<Bot>("bots_draft", { text, command });
 
 /** The folder Grok Bot keeps on this computer, or "". */
 export const importLocal = () => invoke<string>("bots_import_local");
@@ -138,6 +147,12 @@ export const NEW_BOT: Bot = {
   captain: false,
   team: [],
   model: "",
+  effort: "",
+  mode: "",
+  worktree: false,
+  at_once: 0,
+  daily_tokens: 0,
+  notify: "all",
   skills: [],
   tools: [],
   computer: { host: "", device: "", taken: false },
@@ -160,6 +175,7 @@ export const NEW_JOB: Job = {
   tokens: 0,
   budget: 0,
   links: [],
+  about: "",
   project: "",
   worktree: false,
   no_merge: false,

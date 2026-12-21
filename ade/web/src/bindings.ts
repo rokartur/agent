@@ -2931,7 +2931,9 @@ export type Opened =
 /**  A directory a launch named, as an absolute path. */
 { kind: "project"; dir: string } | 
 /**  A click on the notification of this session; the page finds where it shows at click time. */
-{ kind: "session"; session: number };
+{ kind: "session"; session: number } | 
+/**  A click on a bot's notification. */
+{ kind: "thread"; id: string };
 
 /**  Everything the new-session controls show for a project folder. */
 export type Options = Options_Serialize | Options_Deserialize;

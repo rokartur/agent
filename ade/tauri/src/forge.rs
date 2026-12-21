@@ -614,9 +614,9 @@ pub fn curl(config: &str) -> Result<std::process::Output, String> {
     Cli::default().run(run::Program::Curl, &std::env::temp_dir(), &["--silent", "--show-error", "--max-time", "60", "--config", "-"], Some(config.as_bytes()), run::WRITE)
 }
 
-/// Whether a pull request watch still wakes `session`.
+/// Whether a pull request watch still wakes `session`: one that runs, or one the start of the app has yet to bring back.
 pub fn watching(store_root: &Path, session: &str) -> bool {
-    watch::states(store_root).iter().any(|state| state.session == session && state.watching)
+    watch::states(store_root).iter().any(|state| state.session == session && state.watching) || watch::kept(store_root, session)
 }
 
 /// Stops the watches of a session that was stopped, settled or archived.

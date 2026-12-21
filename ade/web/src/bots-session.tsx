@@ -5,13 +5,13 @@ import { Checkbox } from "@rokartur/ui/checkbox";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
 import { Textarea } from "@rokartur/ui/textarea";
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import { openBots, openBotSession } from "./bots-events";
 import { Figure } from "./bots-figure";
-import { NEW_JOB, useBots, type Bot } from "./bots-ipc";
-import { JOB_LABEL, jobsOn, jobTone } from "./bots-model";
-import { BotName, Choice, Notices, useActs } from "./bots-parts";
+import { changeBots, NEW_JOB, useBots, type Bot, type Job } from "./bots-ipc";
+import { askedAbout, askedBot, ended, JOB_LABEL, jobsOn, jobTone } from "./bots-model";
+import { BotName, Choice, Notices, Text, useActs } from "./bots-parts";
 import { Icon } from "./icon";
 import { forgeRepo } from "./forge-ipc";
 import { sessions } from "./ipc";
@@ -27,7 +27,8 @@ export function SessionBot({ session, project }: { session: string; project: str
   if (!on || !view?.bots.length) return null;
   const held = view.sessions.find((one) => one.id === session);
   const bot = view.bots.find((one) => one.id === held?.bot);
-  const job = view.jobs.find((one) => one.session === session && !["done", "failed", "cancelled"].includes(one.state));
+  const job = view.jobs.find((one) => one.session === session && !ended(one.state));
+  const about = view.jobs.findLast((one) => one.session === session && one.about)?.about;
   const give = (to: string, note: string) =>
     void acts
       .change({ type: "attach", session, bot: to }, note)
@@ -51,6 +52,18 @@ export function SessionBot({ session, project }: { session: string; project: str
             >
               Open {bot.name}
             </Button>
+            {about && (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setOpen(false);
+                  openBotSession(about);
+                }}
+              >
+                Open the session it is about
+              </Button>
+            )}
             <Button
               size="sm"
               variant="secondary"
@@ -97,6 +110,185 @@ const ranked = (bots: Bot[], project: string) =>
   bots
     .filter((bot) => bot.state === "active")
     .sort((a, b) => Number(b.project === project) - Number(a.project === project) || a.name.localeCompare(b.name));
+
+const askAbout = (session: string, bot: string, prompt: string): Job => ({
+  ...NEW_JOB,
+  bot,
+  about: session,
+  prompt,
+  title: prompt.trim().split("\n", 1)[0]!.slice(0, 80),
+});
+
+/**
+ * The bots a message of `session` can be for, as `@name` at its start, and what sends it to one. `off` for a session
+ * that leaves no trace. A bot's own session names none: what is written there is for that bot.
+ */
+export function useBotsToAsk(session: string, off: boolean) {
+  const on = useDevicePreferences().bots && !off;
+  const { data: view } = useBots(on);
+  const client = useQueryClient();
+  const bots = useMemo(
+    () => (!view || view.sessions.some((one) => one.id === session) ? [] : ranked(view.bots, "")),
+    [view, session],
+  );
+  /** False when the message is for the session itself; else a promise that settles once the bot has it. */
+  const ask = (message: string, files: string[]): false | Promise<unknown> => {
+    const asked = askedBot(message, bots);
+    if (!asked) return false;
+    if (!asked.text.trim()) return Promise.reject(new Error(`Write what ${asked.bot.name} should do.`));
+    const attached = files.length ? `\n\nAttached:\n${files.map((file) => `- ${file}`).join("\n")}` : "";
+    return changeBots(client, { type: "start", job: askAbout(session, asked.bot.id, asked.text + attached) });
+  };
+  return { bots, ask };
+}
+
+/** What bots were asked about this session, over its composer, until the user puts the answer away. */
+export function BotAnswers({ session, onUse }: { session: string; onUse?: (text: string) => void }) {
+  const on = useDevicePreferences().bots;
+  const { data: view } = useBots(on);
+  const acts = useActs();
+  const jobs = on ? askedAbout(view, session) : [];
+  if (!view || !jobs.length) return null;
+  return (
+    <section aria-label="Bots asked about this session" className="bots-answers">
+      {jobs.map((job) => {
+        const bot = view.bots.find((one) => one.id === job.bot);
+        const over = ended(job.state);
+        return (
+          <article key={job.id} className="bots-card" aria-label={`${bot?.name ?? "A bot"}: ${job.title}`}>
+            <header>
+              <BotName bot={bot} onOpen={bot && (() => openBots({ page: "bot", id: bot.id }))} />
+              <Badge size="sm" tone={jobTone(job.state)}>
+                {JOB_LABEL[job.state]}
+              </Badge>
+              <span className="bots-quiet flex-1 truncate">{job.title}</span>
+              {job.session && (
+                <Button size="sm" variant="ghost" onClick={() => openBotSession(job.session)}>
+                  {job.state === "waiting" ? "Answer it" : "Its session"}
+                </Button>
+              )}
+              {over ? (
+                <>
+                  {onUse && job.state === "done" && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        onUse(`${bot?.name ?? "A bot"} says:\n\n${job.report}`);
+                        void acts.change({ type: "read", jobs: [job.id] });
+                      }}
+                    >
+                      Use in the message
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={!!acts.busy}
+                    onClick={() => void acts.change({ type: "read", jobs: [job.id] })}
+                  >
+                    Dismiss
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!!acts.busy}
+                  onClick={() => void acts.change({ type: "cancel", job: job.id })}
+                >
+                  Cancel
+                </Button>
+              )}
+            </header>
+            {over && job.report && (
+              <div className="bots-answer" tabIndex={0} role="group" aria-label="Its answer">
+                <Text text={job.report} />
+              </div>
+            )}
+          </article>
+        );
+      })}
+      <Notices acts={acts} />
+    </section>
+  );
+}
+
+/** Asks a bot about a session, or hands the session to it. */
+export function GiveSession({
+  session,
+  title,
+  project,
+  onClose,
+}: {
+  session: string;
+  title: string;
+  project: string;
+  onClose: () => void;
+}) {
+  const { data: view } = useBots();
+  const acts = useActs();
+  const owner = view?.sessions.find((one) => one.id === session)?.bot ?? "";
+  const bots = ranked(view?.bots ?? [], project).filter((bot) => bot.id !== owner);
+  const [picked, setPicked] = useState("");
+  const [how, setHow] = useState("ask");
+  const [text, setText] = useState("");
+  const bot = picked || (bots[0]?.id ?? "");
+  const hand = how === "hand";
+  const give = async () => {
+    if (hand && (await acts.change({ type: "attach", session, bot })) === null) return;
+    const job = hand ? { ...askAbout(session, bot, text), about: "", session } : askAbout(session, bot, text);
+    if (text.trim() && (await acts.change({ type: "start", job })) === null) return;
+    onClose();
+    if (hand) openBotSession(session);
+  };
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogPopup className="w-[min(96vw,32rem)]">
+        <DialogHeader title="Give to a bot" description={title} />
+        <DialogBody>
+          <form
+            className="flex flex-col gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void give();
+            }}
+          >
+            {bots.length ? (
+              <Choice label="Bot" value={bot} options={bots.map((one) => [one.id, one.name])} onChange={setPicked} />
+            ) : (
+              <p className="bots-quiet">No bot can take it now. Make one, or resume a paused one.</p>
+            )}
+            <Choice
+              label="How"
+              value={how}
+              options={[
+                ["ask", "Ask it: the session stays yours and the answer comes back"],
+                ["hand", "Hand it over: the bot goes on in this session"],
+              ]}
+              onChange={setHow}
+            />
+            <Textarea
+              label={hand ? "What to do next (optional)" : "What to do"}
+              rows={4}
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+            />
+            <Notices acts={acts} />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={onClose}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={!bot || view?.read_only || (!hand && !text.trim())} loading={!!acts.busy}>
+                {hand ? "Hand it over" : "Ask"}
+              </Button>
+            </div>
+          </form>
+        </DialogBody>
+      </DialogPopup>
+    </Dialog>
+  );
+}
 
 /** The bots on an issue or a pull request, and a way to order work on it. Its assignees on the host are not touched. */
 export function ForgeBots({
@@ -183,6 +375,7 @@ function Order({
   const [text, setText] = useState(TASKS[kind]);
   const [worktree, setWorktree] = useState(true);
   const [noMerge, setNoMerge] = useState(true);
+  const own = !!bots.find((one) => one.id === bot)?.worktree;
   const what = `${kind === "pr" ? "Pull request" : "Issue"} #${number}`;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -214,7 +407,8 @@ function Order({
             <Textarea label="What to do" rows={4} value={text} onChange={(event) => setText(event.target.value)} />
             <Checkbox
               label="In a new worktree"
-              checked={worktree}
+              checked={worktree || own}
+              disabled={own}
               onCheckedChange={(next) => setWorktree(next === true)}
             />
             <Checkbox

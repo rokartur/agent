@@ -10,7 +10,7 @@ mod accounts;
 mod catalog;
 mod config;
 mod failover;
-mod probe;
+pub(crate) mod probe;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -487,4 +487,4 @@ pub fn session_switch_account(app: AppHandle, id: String, account: String) -> Re
 }
 
 /// How long the slowest step of a probe may take before it is stopped.
-const PROBE_LIMIT: Duration = Duration::from_secs(20);
+pub(crate) const PROBE_LIMIT: Duration = Duration::from_secs(20);

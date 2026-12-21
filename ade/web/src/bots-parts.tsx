@@ -1,5 +1,6 @@
 // The parts the bots' pages share.
 import { Button } from "@rokartur/ui/button";
+import { Markdown } from "@rokartur/ui/markdown";
 import { SelectControl, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur/ui/select";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState, type ReactNode } from "react";
@@ -131,6 +132,16 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
     <div className="bots-empty" role="status">
       <p>{title}</p>
       {children}
+    </div>
+  );
+}
+
+/** What a bot wrote, or was told. */
+export function Text({ text }: { text: string }) {
+  if (!text.trim()) return null;
+  return (
+    <div className="bots-text">
+      <Markdown>{text}</Markdown>
     </div>
   );
 }

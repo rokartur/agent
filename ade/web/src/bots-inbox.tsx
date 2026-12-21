@@ -2,7 +2,6 @@
 // job or session it is for, and Rust refuses the second answer to the same question.
 import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
-import { Markdown } from "@rokartur/ui/markdown";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -21,7 +20,7 @@ import {
   type WorkEntry,
   type WorkFilter,
 } from "./bots-model";
-import { BotName, botOptions, Choice, Empty, Notices, PageHead, type PageProps } from "./bots-parts";
+import { BotName, botOptions, Choice, Empty, Notices, PageHead, Text, type PageProps } from "./bots-parts";
 import { setBotPrefs, useBotPrefs } from "./bots-prefs";
 import { answer, sessionRecords, setUnread } from "./ipc";
 import { openRequest, storedThread } from "./thread";
@@ -265,15 +264,6 @@ function Entry({ entry, view, now, go, openSession, acts }: PageProps & { entry:
         )}
       </footer>
     </article>
-  );
-}
-
-export function Text({ text }: { text: string }) {
-  if (!text.trim()) return null;
-  return (
-    <div className="bots-text">
-      <Markdown>{text}</Markdown>
-    </div>
   );
 }
 

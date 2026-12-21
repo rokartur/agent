@@ -375,7 +375,15 @@ fn run(app: &AppHandle, session: &str, name: &str, input: &Value, user: bool) ->
     if let Some((missing, ..)) = tool.input.iter().find(|(key, _, _, required)| *required && input.get(*key).is_none_or(Value::is_null)) {
         return Err(format!("{missing} is required."));
     }
-    check(&file, &meta.bot, tool)?;
+    // The user pointed at a session: that one may be read whatever the bot's access is.
+    let named = input["session"].as_str().map(|id| id.strip_prefix("ade://session/").unwrap_or(id)).unwrap_or_default();
+    if matches!(name, "session_read" | "session_changes") && file.asked_about(session, named) {
+        if file.bot(&meta.bot)?.state != BotState::Active {
+            return Err("The user paused this bot. Stop and wait.".into());
+        }
+    } else {
+        check(&file, &meta.bot, tool)?;
+    }
     let bot = file.bot(&meta.bot)?.clone();
     let call = Call { app, meta, bot, input, user };
     let outcome = call.dispatch(&file, tool.name);
@@ -786,6 +794,9 @@ impl Call<'_> {
 
     /// Whether the bot may see the session: its own, one it handed on, or one of the user's in the bot's project.
     fn sees(&self, file: &core::Bots, meta: &SessionMeta) -> bool {
+        if !meta.private && file.asked_about(&self.meta.id, &meta.id) {
+            return true;
+        }
         if meta.private || !file.reads(&self.bot.id, &meta.id, &meta.bot) {
             return false;
         }
@@ -849,7 +860,7 @@ impl Call<'_> {
         let links: Vec<Link> =
             [("issue", "issue"), ("pull_request", "pr")].into_iter().filter_map(|(field, kind)| Some(Link { repo: String::new(), kind: kind.into(), number: self.input[field].as_u64()? })).collect();
         let id = format!("b{}", ipc::new_id());
-        engine::make_session(self.app, &self.bot, &id, &project, self.flag("worktree"), &title, &links)?;
+        engine::make_session(self.app, &self.bot, &id, engine::Place { project: &project, worktree: self.flag("worktree"), beside: None }, &title, &links)?;
         self.prompt(&id, prompt);
         Ok(Done { result: json!({ "session": id, "message": id }), what: title, key })
     }
@@ -1016,7 +1027,11 @@ impl Call<'_> {
             at: now_ms(),
             ..Approval::default()
         };
+        let asked = format!("Asks for your yes: {}", approval.title);
         state(self.app).change(self.app, |bots| bots.ask(approval))?;
+        if !self.user {
+            engine::notify(self.app, &self.bot, true, &self.meta.id, &asked);
+        }
         Ok(done(json!({ "asked": true, "message": "The user decides on this in the Inbox. End your turn: the decision comes to you as a message." }), what))
     }
 

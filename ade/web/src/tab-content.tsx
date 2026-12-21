@@ -13,6 +13,7 @@ import { useSideChat, type Opener } from "./side-chat-actions";
 import type { SideThreadOpenTarget } from "./side-chat-model";
 import type { Mention } from "./bindings";
 import { handoffSendBlock, transferState } from "./environment-handoff-model";
+import { BotAnswers } from "./bots-session";
 import { Composer, type ComposerHandle } from "./composer";
 import type { OpenFile } from "./files-tab";
 import { fileLink, type OutsideFile } from "./file-link";
@@ -747,6 +748,7 @@ function SessionThread({
           {moveBlock}
         </p>
       )}
+      <BotAnswers session={id} onUse={canCompose ? (text) => composer.current?.append(text) : undefined} />
       {!moveBlock && !detached && records.data && !records.isPending && (
         <Composer
           pristine={blank}

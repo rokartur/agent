@@ -1601,3 +1601,11 @@ describe("Group by project (ADE)", () => {
     expect(dropIntent(items, "c", "a")).toEqual({ kind: "reorder", target: "a", section: "pinned" });
   });
 });
+
+describe("bots in the menus", () => {
+  it("a project makes a bot of its own only while bots are on", () => {
+    const project = { pinned: false, hidden: false, hasSettings: true };
+    expect(projectMenu(project).some((item) => item.id === "new-bot")).toBe(false);
+    expect(projectMenu({ ...project, bots: true })[2]).toEqual({ id: "new-bot", label: "New bot…" });
+  });
+});

@@ -322,7 +322,8 @@ describe("headings", () => {
     expect(markup).toContain('aria-expanded="true"');
     expect(markup).toContain('aria-label="Pinned"');
     expect(buttons(markup)).toContain("New thread in repo");
-    expect(text(markup)).toContain("3");
+    // Drawn by the style sheet: the button is named by its label alone.
+    expect(markup).toContain('data-count="3"');
   });
 
   it("a folded folder shows its most urgent status in place of the count", () => {

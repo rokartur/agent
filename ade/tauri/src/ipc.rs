@@ -713,15 +713,30 @@ pub async fn set_option(app: AppHandle, id: String, option: ConfigOption, value:
     Ok(())
 }
 
-/// Puts the session on `model`, named as the agent's own picker names it. Nothing changes when it runs on it already.
-pub(crate) async fn choose_model(app: AppHandle, id: String, model: String) -> Result<(), String> {
+/// Puts the session's picker of `category` on `value`, named as the agent names it. Nothing changes when it is there
+/// already. The caller has the user's yes for a permission mode.
+pub(crate) async fn choose(app: AppHandle, id: String, category: &str, value: String) -> Result<(), String> {
     let (meta, launch, live) = prepare(&app, &id)?;
     agent(&live, &meta, &launch).await?;
-    let shown = live.state.lock().unwrap().options.iter().find(|option| option.category == "model").cloned().ok_or("The agent offers no choice of model. Clear the bot's model.")?;
-    if shown.current == model {
+    let word = match category {
+        "thought_level" => "thinking level",
+        "mode" => "permission mode",
+        other => other,
+    };
+    let mut shown = None;
+    // A new model brings its own levels a moment after it was chosen.
+    for _ in 0..20 {
+        shown = live.state.lock().unwrap().options.iter().find(|option| option.category == category).cloned();
+        if shown.as_ref().is_some_and(|option| option.choices.iter().any(|choice| choice.value == value)) {
+            break;
+        }
+        tauri::async_runtime::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_millis(100))).await.map_err(|error| error.to_string())?;
+    }
+    let shown = shown.ok_or_else(|| format!("The agent offers no choice of {word}. Clear the bot's {word}."))?;
+    if shown.current == value {
         return Ok(());
     }
-    set_option(app, id, shown, model.clone(), None).await.map_err(|error| format!("The agent does not run {model}: {error}"))
+    set_option(app, id, shown, value.clone(), Some(category == "mode")).await.map_err(|error| format!("The agent did not take the {word} {value}: {error}"))
 }
 
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]

@@ -1,11 +1,9 @@
-// A bot's own page: its conversations, work, memory, routines, computer and history, and the form its profile is
-// changed in.
+// A bot's own page: its conversations, work, memory, routines, computer and history.
 import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { Checkbox } from "@rokartur/ui/checkbox";
 import { Input } from "@rokartur/ui/input";
 import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
-import { Switch } from "@rokartur/ui/switch";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -13,25 +11,11 @@ import { folderName, formatWhen, relativeTime } from "./automations-model";
 import { CalendarPage } from "./bots-calendar";
 import { BotComputer } from "./bots-computer";
 import { Figure } from "./bots-figure";
-import { avatarOf, COLOR_NAMES, DRAWING_NAMES, FIGURE_COLORS, figureOf } from "./bots-figures";
-import { Links, Resume, Text } from "./bots-inbox";
-import { botsLog, NEW_BOT, NEW_JOB, newMemory, type Bot, type Job, type Memory } from "./bots-ipc";
-import {
-  amount,
-  byBot,
-  ended,
-  groupNames,
-  JOB_LABEL,
-  jobTone,
-  STATUS_LABEL,
-  statusOf,
-  type BotTab,
-} from "./bots-model";
-import { Choice, Empty, Notices, PageHead, type PageProps } from "./bots-parts";
-import { useDeviceState } from "./device-ipc";
+import { Links, Resume } from "./bots-inbox";
+import { botsLog, NEW_JOB, newMemory, type Bot, type Job, type Memory } from "./bots-ipc";
+import { amount, byBot, ended, JOB_LABEL, jobTone, STATUS_LABEL, statusOf, type BotTab } from "./bots-model";
+import { Choice, Empty, Notices, Text, type PageProps } from "./bots-parts";
 import { Icon } from "./icon";
-import { agentsOnPath, projects as listProjects } from "./ipc";
-import { pickFolder } from "./project-sources-ipc";
 
 const TABS: { value: BotTab; label: string }[] = [
   { value: "chats", label: "Conversations" },
@@ -100,6 +84,22 @@ export function BotPage(props: PageProps & { id: string; tab: BotTab }) {
         <Button size="sm" variant="secondary" onClick={() => go({ page: "edit", id })}>
           Edit
         </Button>
+        {bot.project && (
+          <Button
+            size="sm"
+            variant="ghost"
+            title="Writes its profile to .agents/bots of the project, without its access, account or agent"
+            disabled={!!acts.busy}
+            onClick={() =>
+              void acts.change(
+                { type: "share", bot: id },
+                "Written to .agents/bots. Commit it, and everyone who works in the project can add this bot.",
+              )
+            }
+          >
+            Keep in the repository
+          </Button>
+        )}
         {bot.state !== "archived" && (
           <Button
             size="sm"
@@ -209,8 +209,8 @@ function Jobs({ bot, view, now, openSession, acts }: PageProps & { bot: Bot }) {
           <footer>
             <Checkbox
               label="Work in a new worktree"
-              checked={worktree}
-              disabled={!bot.project}
+              checked={worktree || bot.worktree}
+              disabled={!bot.project || bot.worktree}
               onCheckedChange={(on) => setWorktree(on === true)}
             />
             <Checkbox
@@ -610,270 +610,5 @@ function Log({ bot, view, now, openSession }: PageProps & { bot: string }) {
         </li>
       ))}
     </ul>
-  );
-}
-
-// ---- The profile ----------------------------------------------------------------------------------------------------
-
-const GROUPS: [string, string][] = [
-  ["sessions", "Sessions"],
-  ["issues", "Issues"],
-  ["pull_requests", "Pull requests and CI"],
-  ["computer", "Its browser and device"],
-];
-const lines = (text: string) =>
-  text
-    .split(/[\n,]/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-
-export function BotForm({ id, view, go, acts }: PageProps & { id: string }) {
-  const saved = view.bots.find((bot) => bot.id === id);
-  // Made once: a change that comes in meanwhile must not take the typed text away.
-  const [bot, setBot] = useState<Bot>(
-    () => saved ?? { ...NEW_BOT, avatar: 1 + Math.floor(Math.random() * DRAWING_NAMES.length * COLOR_NAMES.length) },
-  );
-  const [skills, setSkills] = useState(bot.skills.join(", "));
-  const set = (patch: Partial<Bot>) => setBot((old) => ({ ...old, ...patch }));
-  const found = useQuery({ queryKey: ["agents-on-path"], queryFn: agentsOnPath });
-  const folders = useQuery({ queryKey: ["projects"], queryFn: listProjects });
-  const devices = useDeviceState();
-  const { drawing, color } = figureOf(bot.avatar);
-  const groups = groupNames(view.bots);
-  const command = JSON.stringify(bot.command);
-  const save = async () => {
-    const made = await acts.change(
-      { type: "save", bot: { ...bot, skills: lines(skills) } },
-      "Saved. The next prompt uses it.",
-    );
-    if (made) go({ page: "bot", id: made });
-  };
-  return (
-    <section aria-label={saved ? `Edit ${saved.name}` : "New bot"} className="bots-page">
-      <PageHead
-        title={saved ? `Edit ${saved.name}` : "New bot"}
-        note="Its conversations keep their history whatever you change here."
-      >
-        {!saved && (
-          <Button size="sm" variant="secondary" onClick={() => go({ page: "import", id: "" })}>
-            Import from Grok Bot
-          </Button>
-        )}
-      </PageHead>
-      <Notices acts={acts} />
-      <form
-        className="bots-scroll bots-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void save();
-        }}
-      >
-        <fieldset>
-          <legend>Profile</legend>
-          <Input label="Name" value={bot.name} maxLength={60} onChange={(event) => set({ name: event.target.value })} />
-          <Input
-            label="Role"
-            description="One line, shown under the name."
-            value={bot.role}
-            onChange={(event) => set({ role: event.target.value })}
-          />
-          <Textarea
-            label="Instructions"
-            description="Sent with the first prompt of every session, with its memory."
-            rows={8}
-            value={bot.instructions}
-            onChange={(event) => set({ instructions: event.target.value })}
-          />
-          <div role="radiogroup" aria-label="Figure" className="bots-figures">
-            {DRAWING_NAMES.map((name) => (
-              <button
-                key={name}
-                type="button"
-                role="radio"
-                aria-label={name}
-                aria-checked={name === drawing}
-                onClick={() => set({ avatar: avatarOf(name, color) })}
-              >
-                <Figure avatar={avatarOf(name, color)} size={28} />
-              </button>
-            ))}
-          </div>
-          <div role="radiogroup" aria-label="Color" className="bots-figures">
-            {COLOR_NAMES.map((name) => (
-              <button
-                key={name}
-                type="button"
-                role="radio"
-                aria-label={name}
-                aria-checked={name === color}
-                onClick={() => set({ avatar: avatarOf(drawing, name) })}
-              >
-                <span className="bots-swatch" style={{ background: FIGURE_COLORS[name] }} />
-              </button>
-            ))}
-          </div>
-        </fieldset>
-        <fieldset>
-          <legend>Place</legend>
-          <Switch label="Captain" checked={bot.captain} onCheckedChange={(captain) => set({ captain: !!captain })} />
-          {bot.captain ? (
-            <div role="group" aria-label="Team" className="bots-checks">
-              <p className="bots-quiet">Whom it may hand work to:</p>
-              {view.bots
-                .filter((one) => one.id !== bot.id && one.state !== "archived")
-                .map((one) => (
-                  <Checkbox
-                    key={one.id}
-                    label={one.name}
-                    checked={bot.team.includes(one.id)}
-                    onCheckedChange={(on) =>
-                      set({
-                        team: on === true ? [...bot.team, one.id] : bot.team.filter((member) => member !== one.id),
-                      })
-                    }
-                  />
-                ))}
-            </div>
-          ) : (
-            <Input
-              label="Group"
-              description="Its heading in the panel. Without one it stands right under the captains."
-              list="bots-groups"
-              value={bot.group}
-              onChange={(event) => set({ group: event.target.value })}
-            />
-          )}
-          <datalist id="bots-groups">
-            {groups.map((name) => (
-              <option key={name} value={name} />
-            ))}
-          </datalist>
-          <div className="flex items-end gap-2">
-            <div className="flex-1">
-              <Choice
-                label="Project"
-                value={bot.project}
-                options={[
-                  ["", "None: a folder of its own"],
-                  ...(folders.data ?? []).map((one) => [one.path, one.name] as [string, string]),
-                ]}
-                onChange={(project) => set({ project })}
-              />
-            </div>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() =>
-                void acts.run(() => pickFolder(bot.project || null)).then((path) => path && set({ project: path }))
-              }
-            >
-              Choose a folder…
-            </Button>
-          </div>
-        </fieldset>
-        <fieldset>
-          <legend>Agent</legend>
-          <Choice
-            label="Agent"
-            value={command === "[]" ? "" : command}
-            options={[
-              ["", "Agent"],
-              ...(found.data ?? []).map((one) => [JSON.stringify(one.command), one.name] as [string, string]),
-            ]}
-            onChange={(next) => set({ command: next ? (JSON.parse(next) as string[]) : [] })}
-          />
-          <p className="bots-quiet">A bot needs an agent that speaks ACP on this computer.</p>
-          <Input
-            label="Model"
-            description="As the agent's model list names it. Empty for the agent's own choice."
-            value={bot.model}
-            onChange={(event) => set({ model: event.target.value })}
-          />
-          <Input
-            label="Agent account"
-            description="The account its sessions sign in with. A clone starts without it."
-            value={bot.account}
-            onChange={(event) => set({ account: event.target.value })}
-          />
-          <Input
-            label="Skills"
-            description="Names, separated by commas, it should use when they fit."
-            value={skills}
-            onChange={(event) => setSkills(event.target.value)}
-          />
-        </fieldset>
-        <fieldset>
-          <legend>Access</legend>
-          <Choice
-            label="What its tools may do"
-            value={bot.access}
-            options={[
-              ["none", "Nothing: talk and work in its own session"],
-              ["read", "Read only"],
-              ["operate", "Read and change"],
-            ]}
-            onChange={(access) => set({ access: access as Bot["access"] })}
-          />
-          {bot.access !== "none" && (
-            <div role="group" aria-label="Tools" className="bots-checks">
-              {GROUPS.map(([group, label]) => (
-                <Checkbox
-                  key={group}
-                  label={label}
-                  checked={!bot.tools.length || bot.tools.includes(group)}
-                  onCheckedChange={(on) => {
-                    const all = GROUPS.map(([one]) => one);
-                    const now = bot.tools.length ? bot.tools : all;
-                    const next = on === true ? [...now, group] : now.filter((one) => one !== group);
-                    // An empty list means every group, so the last one cannot be taken this way.
-                    if (next.length) set({ tools: next.length === all.length ? [] : next });
-                  }}
-                />
-              ))}
-            </div>
-          )}
-          <p className="bots-quiet">
-            Merging, an approving review and anything the host asks to confirm always wait for you in the Inbox, for one
-            commit.
-          </p>
-        </fieldset>
-        <fieldset>
-          <legend>Computer</legend>
-          <Choice
-            label="Device"
-            value={bot.computer.device ? `${bot.computer.host}\n${bot.computer.device}` : ""}
-            options={[
-              ["", devices.data?.enabled ? "None" : "None. Turn devices on in Settings → Devices"],
-              ...(devices.data?.devices ?? []).map((device) => {
-                const host = devices.data?.hosts.find((one) => one.id === device.host);
-                return [`${device.host}\n${device.id}`, `${device.name}, ${host?.label ?? "this computer"}`] as [
-                  string,
-                  string,
-                ];
-              }),
-            ]}
-            onChange={(next) => {
-              const [host = "", device = ""] = next.split("\n");
-              set({ computer: { ...bot.computer, host, device } });
-            }}
-          />
-          <p className="bots-quiet">
-            Its browser is always its own, with sign-ins no other bot and no tab of yours sees.
-          </p>
-        </fieldset>
-        <div className="flex justify-end gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => go(saved ? { page: "bot", id: saved.id } : { page: "inbox" })}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" disabled={!bot.name.trim()} loading={acts.busy === "save"}>
-            {saved ? "Save" : "Make the bot"}
-          </Button>
-        </div>
-      </form>
-    </section>
   );
 }

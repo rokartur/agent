@@ -1,9 +1,10 @@
 // The bots' pages, beside their panel. They take the place of the conversation, so the panel stays in sight.
 import { Button } from "@rokartur/ui/button";
 import { useNow } from "./automations-tasks";
-import { BotForm, BotPage } from "./bots-bot";
+import { BotPage } from "./bots-bot";
 import { CalendarPage } from "./bots-calendar";
 import { ChannelsPage } from "./bots-channels";
+import { BotForm } from "./bots-form";
 import { ImportPage } from "./bots-import";
 import { InboxPage, WorkPage } from "./bots-inbox";
 import { useBots } from "./bots-ipc";
@@ -65,7 +66,8 @@ export function BotsPages({
 }
 
 /** A page keeps its state while its tab changes, and starts over for another bot, room or import. */
-const keyOf = (place: BotPlace) => `${place.page}:${"id" in place ? place.id : ""}`;
+const keyOf = (place: BotPlace) =>
+  `${place.page}:${"id" in place ? place.id : ""}:${"project" in place ? place.project : ""}`;
 
 function Page({ place, ...rest }: Omit<PageProps, "acts"> & { place: BotPlace }) {
   const props: PageProps = { ...rest, acts: useActs() };
@@ -79,7 +81,7 @@ function Page({ place, ...rest }: Omit<PageProps, "acts"> & { place: BotPlace })
     case "bot":
       return <BotPage {...props} id={place.id} tab={place.tab ?? "chats"} />;
     case "edit":
-      return <BotForm {...props} id={place.id} />;
+      return <BotForm {...props} id={place.id} project={place.project} />;
     case "room":
       return <RoomPage {...props} id={place.id} />;
     case "import":

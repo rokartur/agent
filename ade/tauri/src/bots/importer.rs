@@ -227,7 +227,8 @@ fn part(app: &AppHandle, id: &str) -> Result<bool, String> {
         Ok((prompt, import.command.clone()))
     })?;
     let Some(prompt) = prompt else { return Ok(false) };
-    let answer = ask(app, id, command, prompt.clone());
+    let folder = plan::folder(&state(app).root, id).join("read");
+    let answer = ask(app, &folder, command, prompt.clone());
     let failed = change(app, id, |import, history| {
         // More messages came or the user started over: this answer is about another part than the next one.
         if import.analysis.next(history).as_deref() != Some(prompt.as_str()) {
@@ -246,13 +247,12 @@ fn part(app: &AppHandle, id: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Asks the import's agent in a process of its own, in an empty folder and without tools of the user's servers.
-fn ask(app: &AppHandle, id: &str, command: Vec<String>, prompt: String) -> Result<String, String> {
+/// Asks `command` in a process of its own, in an empty `folder` and without tools of the user's servers.
+pub fn ask(app: &AppHandle, folder: &Path, command: Vec<String>, prompt: String) -> Result<String, String> {
     let (agent, folder) = {
         let store = app.state::<Mutex<Store>>();
         let store = store.lock().unwrap();
-        let folder = plan::folder(&store.root, id).join("read");
-        std::fs::create_dir_all(&folder).map_err(|error| format!("Cannot create {}: {error}", folder.display()))?;
+        std::fs::create_dir_all(folder).map_err(|error| format!("Cannot create {}: {error}", folder.display()))?;
         let folder = folder.to_string_lossy().into_owned();
         let command = if command.is_empty() { super::default_command() } else { command };
         let (mut line, mut launch) = ipc::launch_of(&store, &SessionMeta { command: command.clone(), cwd: folder.clone(), ..SessionMeta::default() });

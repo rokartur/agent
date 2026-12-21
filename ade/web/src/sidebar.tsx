@@ -45,6 +45,7 @@ import { selectRows } from "./selection";
 import { OPTIONS_KEY } from "./side-chat-actions";
 import { BotRooms, BotsPanel, Miniatures, ProjectBot, useBotsInList } from "./bots-panel";
 import { projectBots, type BotPlace } from "./bots-model";
+import { GiveSession } from "./bots-session";
 import { useDevicePreferences } from "./settings-store";
 import { registerSidebarCommand } from "./sidebar-commands";
 import {
@@ -328,6 +329,7 @@ export function Sidebar(props: Props) {
   const [message, setMessage] = useState("");
   const [snoozeFor, setSnoozeFor] = useState<string[] | null>(null);
   const [groupRequest, setGroupRequest] = useState<GroupRequest | null>(null);
+  const [giving, setGiving] = useState<ThreadRow | null>(null);
   const [moving, setMoving] = useState<{ id: string; from: string; to: string | null } | null>(null);
   const [confirming, setConfirming] = useState<{ request: Confirmation; run: () => unknown } | null>(null);
   const [setup, setSetup] = useState<{ project: string; script: string; file: string } | null>(null);
@@ -824,6 +826,7 @@ export function Sidebar(props: Props) {
     moveWorkspace: (row) => setMoving({ id: row.id, from: row.project, to: null }),
     turnIntoProject: (row) => void promote(row.id),
     handOff: (row) => props.handOff?.(row.id),
+    giveToBot: (row) => setGiving(row),
     popOut: (row) => props.popOut?.(row.id),
     openInLane: (row) => openInLane(row.id),
     copy,
@@ -836,6 +839,8 @@ export function Sidebar(props: Props) {
     projectSettings: (row) => openProjectSettings(row.project),
   };
   const runRowAction = (choice: string, ids: string[], row: ThreadRow) => runThreadAction(choice, ids, row, actions);
+  const canGiveToBot = (row: ThreadRow) =>
+    !!bots.view?.bots.some((bot) => bot.state === "active") && !row.archived && !row.draft;
   const rowMenu = (id: string, anchor: MenuAnchor, kind: MenuKind = "row") => {
     const row = rowById.get(id);
     if (!row) return;
@@ -871,6 +876,7 @@ export function Sidebar(props: Props) {
         canMoveWorkspace: !row.archived && !local,
         canTurnIntoProject: row.monogram === null && !local,
         canContinueElsewhere: !!props.handOff,
+        canGiveToBot: canGiveToBot(row),
         canPopout: (!!props.popOut && props.canPopOut !== false) || !!props.poppedOut?.has(id),
         isPoppedOut: props.poppedOut?.has(id),
         canOpenInLane: true,
@@ -927,6 +933,7 @@ export function Sidebar(props: Props) {
         isRegeneratingTitle: regeneratingTitle(id),
         canMoveWorkspace: !row.archived && !local,
         canContinueElsewhere: !!props.handOff,
+        canGiveToBot: canGiveToBot(row),
         canTurnIntoProject: row.monogram === null && !local,
         hasProject: row.monogram !== null,
         presets,
@@ -970,13 +977,15 @@ export function Sidebar(props: Props) {
     menu.open(
       {
         label: `${label} project`,
-        items: projectMenu({ pinned: !!kind?.pinned, hidden: !!kind?.hidden, hasSettings: true }),
+        items: projectMenu({ pinned: !!kind?.pinned, hidden: !!kind?.hidden, hasSettings: true, bots: botsOn }),
         run: (choice) => {
           switch (choice) {
             case "new-session":
               return void newSession(project);
             case "new-worktree-session":
               return void newWorktreeSession(project);
+            case "new-bot":
+              return props.openBots?.({ page: "edit", id: "", project });
             case "copy-path":
               return copy(project);
             case "pin-project":
@@ -1635,6 +1644,14 @@ export function Sidebar(props: Props) {
           groups={prefs.groups}
           onSubmit={submitGroup}
           onClose={() => setGroupRequest(null)}
+        />
+      )}
+      {giving && (
+        <GiveSession
+          session={giving.id}
+          title={giving.title}
+          project={giving.project}
+          onClose={() => setGiving(null)}
         />
       )}
       {moving && (

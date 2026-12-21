@@ -1264,6 +1264,8 @@ export type ThreadMenuState = {
   canMoveWorkspace: boolean;
   canTurnIntoProject: boolean;
   canContinueElsewhere: boolean;
+  /** A bot of the window can take the session. */
+  canGiveToBot?: boolean;
   canPopout: boolean;
   isPoppedOut?: boolean;
   canOpenInLane: boolean;
@@ -1410,6 +1412,7 @@ export function threadMenu(state: ThreadMenuState): MenuNode[] {
       ...(state.canPopout
         ? [{ id: "popout", label: state.isPoppedOut ? "Return to main window" : "Pop out into window" }]
         : []),
+      ...(state.canGiveToBot ? [{ id: "give-to-bot", label: "Give to a bot…" }] : []),
       ...submenuOrSingle({ id: "hand-off", label: "Hand off" }, handOff),
       ...(state.canOpenInLane ? [{ id: "open-in-lane", label: "Open in new lane" }] : []),
       ...copy,
@@ -1458,6 +1461,7 @@ export type HeaderMenuState = {
   isRegeneratingTitle: boolean;
   canMoveWorkspace: boolean;
   canContinueElsewhere: boolean;
+  canGiveToBot?: boolean;
   canTurnIntoProject: boolean;
   hasProject: boolean;
   presets: ResolvedSnoozePreset[];
@@ -1521,6 +1525,7 @@ export function headerMenu(state: HeaderMenuState): MenuNode[] {
     ...(state.canContinueElsewhere
       ? [{ id: "continue-elsewhere", label: "Continue on another machine…", disabled: state.isRunning }]
       : []),
+    ...(state.canGiveToBot ? [{ id: "give-to-bot", label: "Give to a bot…" }] : []),
     ...(state.canTurnIntoProject
       ? [{ id: "turn-into-project", label: "Turn into project", disabled: state.isRunning }]
       : []),
@@ -1570,6 +1575,7 @@ export type ThreadActions = {
   moveWorkspace: (row: ThreadRow) => void;
   turnIntoProject: (row: ThreadRow) => void;
   handOff: (row: ThreadRow) => void;
+  giveToBot?: (row: ThreadRow) => void;
   popOut: (row: ThreadRow) => void;
   openInLane: (row: ThreadRow) => void;
   copy: (text: string) => void;
@@ -1624,6 +1630,8 @@ export function runThreadAction(choice: string, ids: string[], row: ThreadRow, o
       return on.turnIntoProject(row);
     case "continue-elsewhere":
       return on.handOff(row);
+    case "give-to-bot":
+      return on.giveToBot?.(row);
     case "popout":
       return on.popOut(row);
     case "open-in-lane":
@@ -1671,10 +1679,16 @@ export function draftMenu(options: { hasPath: boolean; hasBranch: boolean; hasPr
 }
 
 /** A project heading's menu: ADE's new session, worktree and hiding beside T3's copy, pin and settings. */
-export function projectMenu(options: { pinned: boolean; hidden: boolean; hasSettings: boolean }): MenuNode[] {
+export function projectMenu(options: {
+  pinned: boolean;
+  hidden: boolean;
+  hasSettings: boolean;
+  bots?: boolean;
+}): MenuNode[] {
   return [
     { id: "new-session", label: "New session" },
     { id: "new-worktree-session", label: "New session in a worktree" },
+    ...(options.bots ? [{ id: "new-bot", label: "New bot…" }] : []),
     { id: "copy-path", label: "Copy path" },
     options.pinned ? { id: "unpin-project", label: "Unpin project" } : { id: "pin-project", label: "Pin project" },
     ...(options.hasSettings ? [{ id: "project-settings", label: "Project settings" }] : []),

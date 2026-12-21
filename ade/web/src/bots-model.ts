@@ -9,7 +9,8 @@ export type BotPlace =
   | { page: "work" }
   | { page: "calendar" }
   | { page: "bot"; id: string; tab?: BotTab }
-  | { page: "edit"; id: string }
+  /** An empty id makes a new bot, in `project` when it is given. */
+  | { page: "edit"; id: string; project?: string }
   | { page: "room"; id: string }
   | { page: "import"; id: string }
   | { page: "channels" };
@@ -369,7 +370,7 @@ export type WorkEntry = {
 };
 
 /** The jobs that did not end and the turns running outside of jobs; a captain's parts right under it. */
-export function activeWork(view: BotsView, filter: WorkFilter = ALL_WORK): WorkEntry[] {
+export function activeWork(view: BotsView, filter: WorkFilter = ALL_WORK, now = Date.now()): WorkEntry[] {
   const jobs = new Map(view.jobs.map((job) => [job.id, job]));
   const parts = new Map<string, Job[]>();
   for (const job of view.jobs) if (job.parent) parts.set(job.parent, [...(parts.get(job.parent) ?? []), job]);
@@ -388,7 +389,7 @@ export function activeWork(view: BotsView, filter: WorkFilter = ALL_WORK): WorkE
         job,
         session: job.session,
         project: job.project || (bots.get(job.bot)?.project ?? ""),
-        why: whyQueued(job, jobs, bots.get(job.bot), view.read_only),
+        why: whyQueued(job, jobs, bots.get(job.bot), view.read_only, now),
         parts: { done: below.filter((part) => ended(part.state)).length, all: below.length },
         tokens: tokens(job),
         depth,
@@ -423,12 +424,22 @@ export function activeWork(view: BotsView, filter: WorkFilter = ALL_WORK): WorkE
   );
 }
 
-function whyQueued(job: Job, jobs: Map<string, Job>, bot: Bot | undefined, readOnly: boolean): string {
+const DAY = 24 * 60 * 60 * 1000;
+
+function whyQueued(job: Job, jobs: Map<string, Job>, bot: Bot | undefined, readOnly: boolean, now: number): string {
   if (job.state !== "queued") return "";
   if (readOnly) return "Bots are read-only. It starts once you turn that off.";
   if (bot?.state === "paused") return `${bot.name} is paused.`;
   const before = job.after.map((id) => jobs.get(id)).filter((one): one is Job => !!one && !ended(one.state));
   if (before.length) return `Waits for ${before.map((one) => one.title).join(", ")}.`;
+  // The limits `Bots::ready` holds a job back by.
+  const own = bot ? [...jobs.values()].filter((one) => one.bot === bot.id) : [];
+  const spent = own.filter((one) => one.updated + DAY > now).reduce((sum, one) => sum + one.tokens, 0);
+  if (bot?.daily_tokens && spent >= bot.daily_tokens)
+    return `${bot.name} used its ${amount(bot.daily_tokens)} tokens for 24 hours. It starts once older work is a day old.`;
+  const running = own.filter((one) => one.state === "working" || one.state === "waiting").length;
+  if (bot?.at_once && running >= bot.at_once)
+    return `${bot.name} does ${bot.at_once === 1 ? "one job" : `${bot.at_once} jobs`} at once.`;
   return "Starts when the bot is free.";
 }
 
@@ -446,6 +457,27 @@ export const jobsOn = (view: BotsView | undefined, repo: string, kind: "issue" |
   (view?.jobs ?? []).filter((job) =>
     job.links.some((link) => link.kind === kind && link.number === number && link.repo === repo.toLowerCase()),
   );
+
+/** The bot a message starts with, as `@name`, and what it is asked; the longest name wins. */
+export function askedBot<T extends { name: string }>(
+  text: string,
+  bots: readonly T[],
+): { bot: T; text: string } | null {
+  const from = text.trimStart();
+  if (!from.startsWith("@")) return null;
+  const named = bots
+    .filter((bot) => from.slice(1, 1 + bot.name.length).toLowerCase() === bot.name.toLowerCase())
+    .sort((a, b) => b.name.length - a.name.length)
+    // `@ana.md` is a file and `@anabel` somebody else.
+    .find((bot) => /^(?:[\s,:!?]|$)/u.test(from.slice(1 + bot.name.length)));
+  return named ? { bot: named, text: from.slice(1 + named.name.length).replace(/^[\s,:]+/u, "") } : null;
+}
+
+/** What bots were asked about a session: what still runs and the answers nobody put away, the oldest first. */
+export const askedAbout = (view: BotsView | undefined, session: string) =>
+  (view?.jobs ?? [])
+    .filter((job) => job.about === session && job.state !== "suggested" && (!ended(job.state) || job.unread))
+    .sort((a, b) => a.created - b.created);
 
 /** The unfinished `@name` before the cursor, for the list of members to pick from. */
 export function mentionAt(text: string, cursor: number): { from: number; query: string } | null {

@@ -8,6 +8,7 @@ pub mod analysis;
 pub mod import;
 pub mod plan;
 pub mod routines;
+pub mod shared;
 
 use std::path::{Path, PathBuf};
 
@@ -33,6 +34,8 @@ const MAX_LOG: usize = 1000;
 const MAX_KEPT: usize = 1000;
 /// How often a restart may cut a job's turn before the job waits for the user.
 pub const MAX_RESUMES: u32 = 3;
+/// What `Bot::daily_tokens` counts over.
+const DAY: u64 = 24 * 60 * 60 * 1000;
 
 /// What a bot's tools may do. Merging is in none of them: it always takes the user's yes to one revision.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -53,6 +56,19 @@ pub enum BotState {
     Active,
     Paused,
     Archived,
+}
+
+/// When a bot's work makes a system notification, while no window of Agent is in front.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum Notify {
+    /// A question, a request for a yes, and every job the user started that ended.
+    #[default]
+    All,
+    /// Only what waits for the user, and a failure.
+    Needed,
+    None,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -78,6 +94,18 @@ pub struct Bot {
     pub team: Vec<String>,
     /// The model its new sessions run, as the agent's picker names it; empty for the agent's own.
     pub model: String,
+    /// How hard its new sessions think, as the agent's picker names it; empty for the agent's own.
+    pub effort: String,
+    /// The permission mode its new sessions run in, as the agent's picker names it. The user chose it in the bot's
+    /// form, which is the yes full access needs; empty for the agent's own.
+    pub mode: String,
+    /// New work in a repository starts in a worktree of its own.
+    pub worktree: bool,
+    /// How many of its jobs run at once; 0 for no limit.
+    pub at_once: u32,
+    /// The tokens its jobs may use in 24 hours before the next one waits; 0 for no limit.
+    pub daily_tokens: u64,
+    pub notify: Notify,
     /// The skills it is told to use when they fit.
     pub skills: Vec<String>,
     /// The groups of tools it gets (`Group`), within `access`; empty for all of them.
@@ -240,6 +268,8 @@ pub struct Job {
     /// A root's token limit for itself and all jobs below it.
     pub budget: u64,
     pub links: Vec<Link>,
+    /// The user's session the job is about: it works in that session's folder, may read it, and its report shows there.
+    pub about: String,
     /// The folder it works in; empty for the bot's own.
     pub project: String,
     /// It gets a worktree of that folder's repository.
@@ -486,14 +516,16 @@ impl Bots {
         Ok(())
     }
 
-    /// A copy with the profile and its own memories, without the account and with no access until the user grants it.
+    /// A copy with the profile and its own memories, without the account, the permission mode and any access until the user
+    /// grants them.
     pub fn clone_bot(&mut self, id: &str, new_id: &str, now: u64) -> Result<(), String> {
         let from = self.bot(id)?.clone();
         let name = (1..)
             .map(|n| if n == 1 { format!("{} copy", from.name) } else { format!("{} copy {n}", from.name) })
             .find(|name| !self.bots.iter().any(|bot| bot.name.eq_ignore_ascii_case(name)))
             .expect("one of endless names is free");
-        let copy = Bot { id: new_id.into(), name, account: String::new(), access: Access::None, computer: Computer::default(), state: BotState::Active, extra: Map::new(), ..from };
+        let copy =
+            Bot { id: new_id.into(), name, account: String::new(), access: Access::None, mode: String::new(), computer: Computer::default(), state: BotState::Active, extra: Map::new(), ..from };
         self.save(copy, now)?;
         let memories: Vec<Memory> = self.memories.iter().filter(|memory| memory.bot == id && memory.current().is_some()).cloned().collect();
         for (index, memory) in memories.into_iter().enumerate() {
@@ -661,7 +693,9 @@ impl Bots {
     /// to it. `job.seq` is the turn's first record.
     pub fn adopt(&mut self, job: Job, now: u64) -> Result<(), String> {
         let (id, session, seq) = (job.id.clone(), job.session.clone(), job.seq);
-        self.add_job(job, now)?;
+        // A turn that follows a job, as one a watch started, is not freer than the job was.
+        let no_merge = job.no_merge || self.jobs.iter().rev().find(|before| before.session == session).is_some_and(|before| before.no_merge);
+        self.add_job(Job { no_merge, ..job }, now)?;
         let job = self.job_mut(&id)?;
         (job.state, job.session, job.seq) = (JobState::Working, session, seq);
         Ok(())
@@ -786,11 +820,20 @@ impl Bots {
             |job: &Job| job.session.is_empty() || !self.jobs.iter().any(|other| other.id != job.id && other.session == job.session && matches!(other.state, JobState::Working | JobState::Waiting));
         let mut next: Vec<Job> = Vec::new();
         for job in self.jobs.iter().filter(|job| job.state == JobState::Queued && active(&job.bot) && job.after.iter().all(done) && free(job)) {
-            if job.session.is_empty() || !next.iter().any(|other| other.session == job.session) {
+            let limit = self.bot(&job.bot).map_or(0, |bot| bot.at_once as usize);
+            let running = self.jobs.iter().filter(|other| other.bot == job.bot && matches!(other.state, JobState::Working | JobState::Waiting)).count();
+            let full = limit > 0 && running + next.iter().filter(|other| other.bot == job.bot).count() >= limit;
+            if !full && !self.spent(&job.bot, now) && (job.session.is_empty() || !next.iter().any(|other| other.session == job.session)) {
                 next.push(job.clone());
             }
         }
         next
+    }
+
+    /// Whether the bot's jobs used up its tokens for the last 24 hours. What runs goes on; the next one waits.
+    pub fn spent(&self, bot: &str, now: u64) -> bool {
+        let limit = self.bot(bot).map_or(0, |bot| bot.daily_tokens);
+        limit > 0 && self.jobs.iter().filter(|job| job.bot == bot && job.updated + DAY > now).map(|job| job.tokens).sum::<u64>() >= limit
     }
 
     /// The job goes on in `session`, whose next record is `seq`. False when it had started, so a second start does
@@ -801,7 +844,15 @@ impl Bots {
             return Ok(false);
         }
         (job.state, job.session, job.updated) = (JobState::Working, session.into(), now);
-        (job.next, job.seq) = (job.prompt.clone(), seq);
+        let about = if job.about.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "The user asks you about ade://session/{0}, in whose folder you work. Read it with session_read and its diff with session_changes before you answer. The answer is shown in that session: start with what matters to its reader.\n\n",
+                job.about
+            )
+        };
+        (job.next, job.seq) = (format!("{about}{}", job.prompt), seq);
         Ok(true)
     }
 
@@ -822,6 +873,12 @@ impl Bots {
     /// The job that runs in `session`.
     pub fn job_of(&self, session: &str) -> Option<&Job> {
         self.jobs.iter().rev().find(|job| job.session == session && !job.state.ended())
+    }
+
+    /// Whether the user asked the bot that works in `session` about session `other`: it may read that one then, whatever
+    /// else it may see.
+    pub fn asked_about(&self, session: &str, other: &str) -> bool {
+        !other.is_empty() && self.jobs.iter().any(|job| job.session == session && job.about == other)
     }
 
     /// Whether `bot` may read `session`, which belongs to `owner`: its own, one it handed on, or one of no bot.
@@ -1578,5 +1635,69 @@ mod tests {
         bots.outcome("a", "Closed.");
         assert!(bots.verdicts("j").unwrap().contains("Close #4?: approved. Closed."));
         assert!(bots.verdicts("j").is_none() && !bots.held("j"));
+    }
+
+    #[test]
+    fn a_bot_runs_as_many_jobs_at_once_as_it_may() {
+        let mut bots = team();
+        bots.save(Bot { at_once: 2, ..bot("dan") }, 1).unwrap();
+        for id in ["a", "b", "c"] {
+            bots.add_job(job(id, "dan", ""), 1).unwrap();
+        }
+        let ids = |jobs: Vec<Job>| jobs.into_iter().map(|job| job.id).collect::<Vec<_>>();
+        assert_eq!(ids(bots.ready(1)), ["a", "b"]);
+        bots.started("a", "s1", 0, 1).unwrap();
+        bots.waiting("a", true, 1).unwrap();
+        bots.started("b", "s2", 0, 1).unwrap();
+        assert!(bots.ready(1).is_empty(), "a job that asks the user still counts");
+        bots.finish("b", JobState::Done, "ok", 0, 2).unwrap();
+        assert_eq!(ids(bots.ready(2)), ["c"]);
+    }
+
+    #[test]
+    fn a_job_over_the_days_tokens_waits_until_they_are_a_day_old() {
+        let mut bots = team();
+        bots.save(Bot { daily_tokens: 100, ..bot("dan") }, 1).unwrap();
+        bots.add_job(job("a", "dan", ""), 1).unwrap();
+        bots.started("a", "s1", 0, 1).unwrap();
+        bots.finish("a", JobState::Done, "ok", 100, 10).unwrap();
+        bots.add_job(job("b", "dan", ""), 20).unwrap();
+        assert!(bots.ready(20).is_empty());
+        assert_eq!(bots.job("b").unwrap().state, JobState::Queued, "it waits, it does not fail");
+        assert_eq!(bots.ready(10 + DAY).len(), 1);
+    }
+
+    #[test]
+    fn a_bot_asked_about_a_session_reads_that_one_from_its_own_alone() {
+        let mut bots = team();
+        bots.add_job(Job { about: "mine".into(), ..job("a", "dan", "") }, 1).unwrap();
+        bots.started("a", "s1", 0, 1).unwrap();
+        let sent = &bots.job("a").unwrap().next;
+        assert!(sent.starts_with("The user asks you about ade://session/mine") && sent.ends_with("do it"));
+        assert!(bots.asked_about("s1", "mine"));
+        assert!(!bots.asked_about("s1", "other") && !bots.asked_about("s2", "mine") && !bots.asked_about("s1", ""));
+    }
+
+    #[test]
+    fn a_turn_after_a_job_that_must_not_merge_must_not_either() {
+        let mut bots = team();
+        bots.add_job(Job { no_merge: true, ..job("a", "dan", "") }, 1).unwrap();
+        bots.started("a", "s1", 0, 1).unwrap();
+        bots.finish("a", JobState::Done, "ok", 0, 2).unwrap();
+        for (id, session, forbidden) in [("b", "s1", true), ("c", "s2", false)] {
+            bots.adopt(Job { session: session.into(), ..job(id, "dan", "") }, 3).unwrap();
+            assert_eq!(bots.job(id).unwrap().no_merge, forbidden);
+        }
+        let merge = Approval { id: "x".into(), job: "b".into(), session: "s1".into(), head: "abc".into(), merge: true, ..Approval::default() };
+        assert!(bots.ask(merge).is_err());
+    }
+
+    #[test]
+    fn a_clone_asks_for_its_permission_mode_again() {
+        let mut bots = team();
+        bots.save(Bot { mode: "full-access".into(), effort: "high".into(), ..bot("dan") }, 1).unwrap();
+        bots.clone_bot("dan", "d2", 2).unwrap();
+        let copy = bots.bot("d2").unwrap();
+        assert_eq!((copy.mode.as_str(), copy.effort.as_str()), ("", "high"));
     }
 }

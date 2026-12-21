@@ -16,11 +16,35 @@ A blue dot marks an unread result and a green bubble marks work. A question or a
 
 Use the plus beside **Captains** to make a bot or a group conversation, or to import from Grok Bot. Drag a bot to a group, a project or the captains to move it. Drag a session onto a bot to give it that session. Arrow keys walk the panel, and Shift+F10 opens a bot's menu.
 
+## Make a bot
+
+A new bot starts from an empty form, or from one of these:
+
+- **Write the profile for me** has an agent fill the form in from a sentence about what the bot should do.
+- A role, such as Captain, Builder, Reviewer or Triage.
+- A bot kept in the project's repository. It comes without access, an account, an agent command or a permission mode. Read its instructions first: anyone who can change the repository wrote them.
+
+**New bot…** in a project's menu opens the form with that project chosen. **Keep in the repository** on a bot's page writes its profile to `.agents/bots`. Commit the file, and others who work in the project can add the same bot.
+
+## How it works
+
+These settings are in the bot's form:
+
+| Setting | What it does |
+| --- | --- |
+| Model, Thinking, Permissions | The agent's own choices, listed by the agent. New sessions of the bot start with them. Full access runs every command without asking |
+| New work in a worktree of its own | Work in a repository stays apart from your checkout and from other bots |
+| Jobs at once | More jobs wait in the queue |
+| Tokens in 24 hours | The next job waits once the bot's jobs used them. A scheduled run is reported as failed. Direct conversations do not count |
+| System notifications | For everything, only when it needs you or fails, or none. They come while no Agent window is in front, and a click opens the session |
+
+Active work says why a job waits.
+
 ## Profiles and access
 
 **What its tools may do** has three settings: nothing beyond the bot's own session, read only, or read and change. You can narrow the tools to sessions, issues, pull requests and CI, or its browser and device.
 
-- **Clone without credentials** copies a profile without its account.
+- **Clone without credentials** copies a profile without its account, access and permission mode.
 - **Pause** stops new work. **Archive** also takes the bot off the list and keeps its history.
 - **Read-only bots** in Settings → Labs stops all bots from starting work or changing anything, by tool or by button.
 
@@ -31,6 +55,12 @@ Bots run on agents that speak ACP on this computer. The default is Agent's own C
 Click a bot to see its conversations, work, memory, routines, computer and history. In a group conversation, name the bot that should answer with `@name`. It gets the last 30 messages of that group and nothing from the others' private conversations.
 
 The chip in a session's header names the bot it belongs to. Use it to give the session to a bot or take it back. The history stays either way.
+
+### Ask a bot about your own session
+
+Start a message with `@` and the bot's name in any session, also while the session works. The message goes to the bot and not to the session's agent. The bot opens a session of its own in the same folder and may read the one you asked about, whatever its access is. Its answer appears above the message field. **Use in the message** puts the answer into your draft. Ask the same bot again and it goes on in the conversation it has about this session.
+
+**Give to a bot…** in a session's menu does the same, or hands the session over so the bot goes on in it.
 
 ## Memory
 

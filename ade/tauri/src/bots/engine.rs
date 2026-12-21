@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use ade_core::bots::{Bot, BotState, Bots as File, Job, JobState, Link, Progress, progress};
+use ade_core::bots::{Bot, BotState, Bots as File, Job, JobState, Link, Notify, Progress, progress};
 use ade_core::event::Record;
 use ade_core::store::{SessionMeta, Store, now_ms};
 use tauri::{AppHandle, Manager as _};
@@ -100,7 +100,8 @@ fn step(app: &AppHandle, bots: &Bots) -> Result<bool, String> {
     if !file.read_only {
         tell(app, bots)?;
     }
-    Ok(bots.load()?.jobs.iter().any(|job| !job.state.ended() && job.state != JobState::Suggested))
+    // A job that only waits, for its bot or for tomorrow's tokens, is looked at with the slow beat.
+    Ok(!ready.is_empty() || bots.load()?.jobs.iter().any(|job| matches!(job.state, JobState::Working | JobState::Waiting)))
 }
 
 /// Starts job `id` now when it may start, and returns its session.
@@ -113,7 +114,9 @@ pub fn begin(app: &AppHandle, id: &str) -> Result<String, String> {
         return if job.session.is_empty() { Err("The job ended before it started.".into()) } else { Ok(job.session.clone()) };
     }
     file.writable()?;
-    match open(app, &file, job) {
+    // A scheduled run is on time or not at all, so it does not queue behind `at_once` and never waits for tomorrow.
+    let opened = if file.spent(&job.bot, now_ms()) { Err("The bot used up its tokens for the last 24 hours.".into()) } else { open(app, &file, job) };
+    match opened {
         Ok(session) => Ok(session),
         Err(error) => {
             finish(app, &bots, id, JobState::Failed, &error, 0)?;
@@ -131,7 +134,11 @@ fn open(app: &AppHandle, file: &File, job: &Job) -> Result<String, String> {
     let session = if job.session.is_empty() {
         let id = session_id(&job.id, &bot.id);
         if !known(&id) {
-            make_session(app, bot, &id, &job.project, job.worktree, &job.title, &job.links)?;
+            let beside = match job.about.as_str() {
+                "" => None,
+                about => Some(app.state::<Mutex<Store>>().lock().unwrap().session(about).ok_or("The session it is about was deleted.")?),
+            };
+            make_session(app, bot, &id, Place { project: &job.project, worktree: job.worktree, beside: beside.as_ref() }, &job.title, &job.links)?;
         }
         id
     } else if known(&job.session) {
@@ -148,13 +155,27 @@ fn session_id(job: &str, bot: &str) -> String {
     format!("b-{job}-{bot}").chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect()
 }
 
-/// A session of `bot` under `id`: in `project`, in the bot's own project, or in a folder only this bot works in.
-pub fn make_session(app: &AppHandle, bot: &Bot, id: &str, project: &str, worktree: bool, title: &str, links: &[Link]) -> Result<(), String> {
+/// Where a session works.
+#[derive(Default)]
+pub struct Place<'a> {
+    /// Empty for the bot's own.
+    pub project: &'a str,
+    /// In a new worktree, whatever the bot's own setting says.
+    pub worktree: bool,
+    /// In this session's folder, over the others.
+    pub beside: Option<&'a SessionMeta>,
+}
+
+/// A session of `bot` under `id`: beside another one, in `project`, in the bot's own project, or in a folder only
+/// this bot works in.
+pub fn make_session(app: &AppHandle, bot: &Bot, id: &str, place: Place, title: &str, links: &[Link]) -> Result<(), String> {
     super::check_command(bot)?;
     if bot.state != BotState::Active {
         return Err(format!("{} is not active. Resume it first.", bot.name));
     }
-    let project = if project.is_empty() { bot.project.as_str() } else { project };
+    let Place { project, worktree, beside } = place;
+    let project = beside.map_or(if project.is_empty() { bot.project.as_str() } else { project }, |beside| &beside.cwd);
+    let worktree = beside.is_none() && (worktree || (bot.worktree && !project.is_empty() && ade_core::workspace::repo_of(Path::new(project)).is_ok()));
     if !project.is_empty() && !Path::new(project).is_dir() {
         return Err(format!("{project} is not a folder on this computer."));
     }
@@ -170,7 +191,8 @@ pub fn make_session(app: &AppHandle, bot: &Bot, id: &str, project: &str, worktre
         std::fs::create_dir_all(&home).map_err(|error| format!("Cannot create {}: {error}", home.display()))?;
         SessionMeta { id: id.into(), cwd: home.to_string_lossy().into_owned(), project: ade_core::workspace::scratch_root(&root).to_string_lossy().into_owned(), ..SessionMeta::default() }
     } else {
-        SessionMeta { id: id.into(), cwd: project.into(), ..SessionMeta::default() }
+        let of = beside.map(|beside| beside.project.clone()).unwrap_or_default();
+        SessionMeta { id: id.into(), cwd: project.into(), project: of, ..SessionMeta::default() }
     };
     meta.command = if bot.command.is_empty() { super::default_command() } else { bot.command.clone() };
     (meta.bot, meta.account, meta.updated) = (bot.id.clone(), bot.account.clone(), now_ms());
@@ -184,17 +206,42 @@ pub fn make_session(app: &AppHandle, bot: &Bot, id: &str, project: &str, worktre
     app.state::<Mutex<Store>>().lock().unwrap().save_session(meta)
 }
 
+/// Puts the session's agent on the bot's model, thinking level and permission mode.
+pub async fn settle(app: &AppHandle, session: &str, bot: &Bot) -> Result<(), String> {
+    // The model first: the levels are its own.
+    for (category, value) in [("model", &bot.model), ("thought_level", &bot.effort), ("mode", &bot.mode)] {
+        if !value.is_empty() {
+            ipc::choose(app.clone(), session.into(), category, value.clone()).await?;
+        }
+    }
+    Ok(())
+}
+
+/// A system notification that opens `session`, when the bot may send one and no window of Agent is in front.
+/// `needed`: the work waits for the user or failed.
+pub fn notify(app: &AppHandle, bot: &Bot, needed: bool, session: &str, text: &str) {
+    let wanted = match bot.notify {
+        Notify::All => true,
+        Notify::Needed => needed,
+        Notify::None => false,
+    };
+    if wanted && !app.webview_windows().values().any(|window| window.is_focused().unwrap_or(false)) {
+        let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(240).collect();
+        crate::os::notify_bot(app, session, &bot.name, &text).unwrap_or_else(|error| report(&error));
+    }
+}
+
 /// Sends what the job is to be told, once nothing else runs in its session.
 fn send(app: &AppHandle, bots: &Bots, bot: &Bot, job: &Job) {
     if !bots.sending.lock().unwrap().insert(job.id.clone()) {
         return;
     }
-    let (app, id, session, text, model) = (app.clone(), job.id.clone(), job.session.clone(), job.next.clone(), bot.model.clone());
+    // The user may have changed the pickers of a session that ran before; only its model follows the bot.
+    let bot = if job.seq == 0 { bot.clone() } else { Bot { model: bot.model.clone(), ..Bot::default() } };
+    let (app, id, session, text) = (app.clone(), job.id.clone(), job.session.clone(), job.next.clone());
     tauri::async_runtime::spawn(async move {
         let sent = async {
-            if !model.is_empty() {
-                ipc::choose_model(app.clone(), session.clone(), model).await?;
-            }
+            settle(&app, &session, &bot).await?;
             ipc::send_prompt(app.clone(), session.clone(), text, Vec::new()).await
         }
         .await;
@@ -258,7 +305,14 @@ fn follow(app: &AppHandle, bots: &Bots, file: &File, job: &Job) -> Result<(), St
         }
         Progress::Working | Progress::Waiting => {
             let waits = seen == Progress::Waiting;
-            if waits == (job.state == JobState::Waiting) { Ok(()) } else { bots.change(app, |bots| bots.waiting(&job.id, waits, now)) }
+            if waits == (job.state == JobState::Waiting) {
+                return Ok(());
+            }
+            bots.change(app, |bots| bots.waiting(&job.id, waits, now))?;
+            if waits && let Ok(bot) = file.bot(&job.bot) {
+                notify(app, bot, true, &job.session, &format!("Asks you: {}", job.title));
+            }
+            Ok(())
         }
         Progress::Ended { .. } if busy => Ok(()),
         Progress::Ended { cut: true, .. } => cut(app, bots, job, &records),
@@ -312,6 +366,15 @@ fn finish(app: &AppHandle, bots: &Bots, id: &str, state: JobState, text: &str, t
     let file = bots.load()?;
     for (id, _) in ended {
         tell_task(app, &file, &id);
+    }
+    // The parts of a request speak through its report.
+    if let Ok(job) = file.job(id)
+        && job.parent.is_empty()
+        && job.state != JobState::Cancelled
+        && let Ok(bot) = file.bot(&job.bot)
+    {
+        let failed = job.state == JobState::Failed;
+        notify(app, bot, failed, &job.session, &format!("{}: {}", if failed { "Failed" } else { "Done" }, job.title));
     }
     Ok(())
 }
