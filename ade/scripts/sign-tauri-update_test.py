@@ -552,13 +552,20 @@ class VerifyTest(TempTest):
             result = self.tree.run("verify", package, "--version", "0.1.150", "--target", "linux-x86_64")
             self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_unflagged_non_ascii_zip_names_are_refused(self) -> None:
+        # Windows tar uses the local code page for unflagged names. Info-ZIP versions
+        # differ in whether they set the flag, so create the ambiguous bytes directly.
+        # Replace equal-length ASCII names in both the local and central headers.
+        marker = b"ADE/locales/xx.pak"
+        files = {name.replace("é.pak", "xx.pak"): data for name, data in self.signed.items()}
+        archive = write_zip(self.base / "unflagged.zip", files)
+        data = archive.read_bytes()
+        self.assertEqual(data.count(marker), 2)
+        archive.write_bytes(data.replace(marker, "ADE/locales/é.pak".encode("utf-8")))
+        self.refused(archive, "lacks the zip's UTF-8 flag")
+
     @unittest.skipUnless(shutil.which("zip"), "no Info-ZIP zip")
     def test_an_info_zip_archive_passes_while_its_names_are_ascii(self) -> None:
-        # Info-ZIP, which package-tauri.sh uses for a Windows cross build without 7-Zip, stores a name's bytes without
-        # the UTF-8 flag. Windows' tar reads such a name in the machine's code page, so é.pak would unpack under
-        # another name and fail Agent's check after the download; the gate refuses it before the release.
-        run("zip", "-q", "-X", "-9", "-r", self.base / "accent.zip", "ADE", cwd=self.base / "build", check=True)
-        self.refused(self.base / "accent.zip", "lacks the zip's UTF-8 flag")
         ascii_folder = make_folder(self.base / "ascii")
         (ascii_folder / "locales" / "é.pak").unlink()
         signed = self.tree.run("sign", ascii_folder, "--version", "0.1.150", "--target", "windows-x86_64", key=self.tree.key)
@@ -630,7 +637,7 @@ class VerifyTest(TempTest):
         self.refused(self.folder, "is not a file", detached=detached)
 
 
-SHIMMED = ("bash", "dirname", "rm", "mkdir", "cp", "tar", "zip", "wc", "du", "cut", "awk", "basename", "cmp", "grep")
+SHIMMED = ("bash", "dirname", "rm", "mkdir", "cp", "tar", "gzip", "zip", "wc", "du", "cut", "awk", "basename", "cmp", "grep")
 
 
 @unittest.skipIf(os.name == "nt" or not all(shutil.which(name, path="/usr/bin:/bin") for name in SHIMMED), "needs a Unix shell and its tools")
