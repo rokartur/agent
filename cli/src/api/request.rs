@@ -3,7 +3,7 @@ use super::*;
 /// The tools nearly every coding turn calls. Anthropic's tool search loads any other when the model asks for it,
 /// so their definitions stay out of the context until then: about 6.5k tokens for the built-in ones alone.
 /// `Code` is in the list only once the user turned Code mode on, and a model that cannot read its description never writes a script.
-const CORE_TOOLS: [&str; 12] = ["Read", "Bash", "Write", "ReplaceLines", "Edit", "InsertLines", "Grep", "Glob", "Code", "wait", "web_search", "web_fetch"];
+const CORE_TOOLS: [&str; 12] = ["Read", "Bash", "Write", "ReplaceLines", "Edit", "InsertLines", "Grep", "Glob", "Code", "wait", "web_search", "WebFetch"];
 
 /// Anthropic server-side web tool tier: newest dynamic-filtering versions first, downgrading to basic or local on refusal.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -16,25 +16,20 @@ pub(super) enum AnthropicWebTools {
 
 /// Only isolated search requests use the lowercase server tool. The main
 /// conversation must call WebSearch locally so every invocation is metered.
+/// WebFetch stays local: server web_fetch refuses a URL not already in the context (url_not_in_prior_context).
 pub(super) fn use_anthropic_web_tools(body: &mut Value, mode: AnthropicWebTools) {
-    let (search_type, fetch_type) = match mode {
-        AnthropicWebTools::Latest => ("web_search_20260209", "web_fetch_20260309"),
-        AnthropicWebTools::Basic => ("web_search_20250305", "web_fetch_20250910"),
+    let search_type = match mode {
+        AnthropicWebTools::Latest => "web_search_20260209",
+        AnthropicWebTools::Basic => "web_search_20250305",
         AnthropicWebTools::Local => return,
     };
     let Some(tools) = body.get_mut("tools").and_then(Value::as_array_mut) else { return };
-    for tool in tools.iter_mut() {
-        let replacement = match tool["name"].as_str() {
-            Some("web_search") if tool["type"] == "web_search_20250305" => Some(json!({"type": search_type, "name": "web_search", "max_uses": 8})),
-            Some("WebFetch") => Some(json!({"type": fetch_type, "name": "web_fetch", "max_uses": 5})),
-            _ => None,
-        };
-        if let Some(mut next) = replacement {
-            if let Some(cache_control) = tool.get("cache_control").cloned() {
-                next["cache_control"] = cache_control;
-            }
-            *tool = next;
+    for tool in tools.iter_mut().filter(|tool| tool["name"] == "web_search" && tool["type"] == "web_search_20250305") {
+        let mut next = json!({"type": search_type, "name": "web_search", "max_uses": 8});
+        if let Some(cache_control) = tool.get("cache_control").cloned() {
+            next["cache_control"] = cache_control;
         }
+        *tool = next;
     }
 }
 
