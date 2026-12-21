@@ -167,6 +167,17 @@ test("the page stays out of the app: no IPC, no permissions, no popups, no downl
       await expect(tab.getByRole("alert")).toContainText("not javascript: links");
       await expect(tab.getByRole("alert")).not.toContainText("document.cookie");
 
+      // The narrow dock is itself a dialog, but its own page must remain visible.
+      const cdp = await app.page.context().newCDPSession(app.page);
+      await cdp.send("Emulation.setDeviceMetricsOverride", {
+        width: 940,
+        height: 780,
+        deviceScaleFactor: 1,
+        mobile: false,
+        dontSetVisibleSize: true,
+      });
+      await expect(app.page.getByRole("dialog", { name: "Workspace panel" })).toBeVisible();
+
       // BRW-03: a menu over the page hides it, since a native view draws above every popup.
       const visibility = () => pages.evaluate(url, "document.visibilityState");
       await expect.poll(visibility).toBe("visible");
