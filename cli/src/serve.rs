@@ -62,6 +62,17 @@ pub fn socket(home: &Path, pid: u32) -> PathBuf {
     dir(home).join(format!("{pid}.sock"))
 }
 
+fn successor_path(home: &Path, pid: u32) -> PathBuf {
+    socket(home, pid).with_extension("reloaded")
+}
+
+/// Windows /reload: names the server that takes over from this one, for the terminals that lose it.
+#[cfg(windows)]
+pub fn hand_over_to(home: &Path, successor: u32) -> Result<(), String> {
+    let path = successor_path(home, std::process::id());
+    std::fs::write(&path, successor.to_string()).map_err(|e| format!("Cannot write {}: {e}", path.display()))
+}
+
 fn log(home: &Path, pid: u32) -> PathBuf {
     dir(home).join(format!("{pid}.log"))
 }
@@ -477,12 +488,16 @@ fn goto(home: &Path, settings: &Settings, environment: &str, target: &Target) ->
     }
 }
 
-/// /reload execs the server on the same pid, which listens again once the new binary has started.
-pub fn listening_again(home: &Path, server: u32) -> Result<local_socket::Stream, String> {
+/// /reload execs the server on the same pid, which listens again once the new binary has started. On Windows the
+/// new server runs on a pid of its own, which the old one names in `successor_path` before it exits.
+pub fn listening_again(home: &Path, mut server: u32) -> Result<local_socket::Stream, String> {
     let deadline = Instant::now() + START_TIMEOUT;
     loop {
         if let Ok(stream) = connect(home, server) {
             return Ok(stream);
+        }
+        if let Some(successor) = std::fs::read_to_string(successor_path(home, server)).ok().and_then(|pid| pid.trim().parse().ok()) {
+            server = successor;
         }
         if !crate::process::alive(server) || Instant::now() > deadline {
             return Err(format!("The session server stopped; its output is in {}.", log(home, server).display()));
@@ -691,6 +706,18 @@ mod tests {
         let _listener = listener.join().unwrap();
         assert!(reconnected.is_ok(), "{:?}", reconnected.err());
         assert!(listening_again(&home, 999_999_999).unwrap_err().starts_with("The session server stopped"));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_lost_terminal_follows_a_windows_reload_to_the_new_pid() {
+        let home = std::env::temp_dir().join(format!("agent-serve-successor-{}", std::process::id()));
+        std::fs::create_dir_all(dir(&home)).unwrap();
+        let _listener = local_socket::bind(&socket(&home, std::process::id())).unwrap();
+        // Above every pid_max, so no process has it.
+        std::fs::write(successor_path(&home, 999_999_999), std::process::id().to_string()).unwrap();
+        let reconnected = listening_again(&home, 999_999_999);
+        assert!(reconnected.is_ok(), "{:?}", reconnected.err());
         std::fs::remove_dir_all(&home).unwrap();
     }
 

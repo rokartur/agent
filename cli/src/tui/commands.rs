@@ -612,11 +612,12 @@ impl App {
         }
     }
 
-    /// /reload execs this server again on the same pid (`reload_server` in main.rs); `handover` keeps its terminals,
-    /// subagents and scheduled tasks, but a workflow's script runs in this process and would end.
+    /// /reload starts the binary on disk as this session's server (`reload_server` in main.rs); `handover` keeps its
+    /// scheduled tasks, on Unix also its terminals and subagents, but a workflow's script runs in this process and would end.
     fn reload(&mut self) {
-        if cfg!(windows) {
-            self.push(Item::Error(format!("/reload needs Unix exec. Quit and run `agent --resume {}`.", self.session_id)));
+        // Windows has no exec: the new server gets a pid of its own, and this one's job ends every child it started.
+        if cfg!(windows) && self.terminals.lock().unwrap().running() + self.subagents.lock().unwrap().running() > 0 {
+            self.push(Item::Error("Background terminals or subagents still run, and on Windows a restart would end them. Stop them, or wait, then /reload.".into()));
             return;
         }
         if self.session_path.is_none() {

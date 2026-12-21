@@ -171,6 +171,8 @@ impl Client {
 /// `Msg::Input` and `Msg::Detached`.
 pub fn listen(socket: &Path, events: Sender<Msg>) -> Result<(), String> {
     let _ = std::fs::remove_file(socket);
+    // Left by an earlier server with this pid whose Windows /reload started another; it would send terminals there.
+    let _ = std::fs::remove_file(socket.with_extension("reloaded"));
     let listener = crate::local_socket::bind(socket).map_err(|e| format!("Cannot listen on {}: {e}", socket.display()))?;
     crate::process::make_private(socket).map_err(|e| format!("Cannot restrict {}: {e}", socket.display()))?;
     std::thread::spawn(move || {

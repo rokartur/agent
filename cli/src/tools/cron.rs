@@ -69,8 +69,7 @@ impl Crons {
         &self.jobs
     }
 
-    /// /reload: the jobs, for `adopt` in the server it execs.
-    #[cfg(unix)]
+    /// /reload: the jobs, for `adopt` in the new server.
     pub fn hand_over(&self) -> Value {
         let jobs: Vec<Value> = self
             .jobs
@@ -113,7 +112,6 @@ fn resume(crons: &Arc<Mutex<Crons>>, id: String, when: When, prompt: String, fol
 }
 
 /// The jobs `Crons::hand_over` listed before /reload, each watched again.
-#[cfg(unix)]
 pub fn adopt(crons: &Arc<Mutex<Crons>>, handed: &Value, follow_ups: &Arc<Mutex<Vec<FollowUp>>>) {
     crons.lock().unwrap().next_id = handed["next_id"].as_u64().unwrap_or_default() as usize;
     for job in handed["jobs"].as_array().into_iter().flatten() {
@@ -256,7 +254,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
     fn handed_over_jobs_keep_their_ids_and_still_fire() {
         let (crons, follow_ups) = (Arc::new(Mutex::new(Crons::default())), Arc::new(Mutex::new(Vec::new())));
         create(&crons, &json!({"cron": "0 9 * * 1-5", "prompt": "standup", "recurring": false}), &follow_ups).unwrap();

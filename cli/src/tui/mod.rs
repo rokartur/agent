@@ -770,11 +770,10 @@ pub fn run(agent: Agent, setup: Setup, model_lists: JoinHandle<Vec<String>>, soc
     }
     let _ = std::fs::remove_file(socket);
     crate::serve::remove_shown(&app.home);
-    // No goodbye: the terminals see the connection drop and reconnect to the same pid once the new server listens.
+    // No goodbye: the terminals see the connection drop and reconnect once the new server listens.
     if let Some(command) = reload {
         result?;
-        #[cfg(unix)]
-        let command = crate::handover::prepare(command, &app.terminals, &app.subagents, &app.crons, &app.follow_ups, &app.first_session);
+        let command = crate::handover::prepare(&app.home, command, &app.terminals, &app.subagents, &app.crons, &app.follow_ups, &app.first_session);
         return Ok(Some(command));
     }
     let summary = match &app.session_path {

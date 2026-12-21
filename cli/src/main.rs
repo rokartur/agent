@@ -6,7 +6,6 @@ mod agent;
 mod api;
 mod crew;
 mod eval_reviewer;
-#[cfg(unix)]
 mod handover;
 mod headroom;
 mod hook;
@@ -329,6 +328,8 @@ fn main() {
     tools::remove_spills();
     #[cfg(windows)]
     tools::remove_dead_agents_spills();
+    #[cfg(windows)]
+    handover::wait_for_previous_server();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = match args.first().map(String::as_str) {
         Some("plugin") => Some(plugin_command(&args[1..])),
@@ -793,7 +794,6 @@ fn run(options: Options) -> Result<(), String> {
     // Its card is how `agent attach` finds this session, so a session server without one would be unreachable.
     agent.inbox = Some(agent::peers::open(&home, &agent.follow_ups).map_err(|error| format!("Cannot list this session for agent attach: {error}"))?);
     agent.started_by = options.started_by;
-    #[cfg(unix)]
     if let Err(error) = handover::adopt(&mut agent, &settings) {
         eprintln!("{error}");
     }
@@ -823,6 +823,8 @@ fn run(options: Options) -> Result<(), String> {
     match result {
         #[cfg(unix)]
         Ok(Some(reload)) => reload_server(reload),
+        #[cfg(windows)]
+        Ok(Some(reload)) => reload_server(&home, reload),
         Ok(_) => {
             serve::remove_log(&home);
             Ok(())
@@ -839,6 +841,17 @@ fn reload_server(mut command: std::process::Command) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     tools::shell_snapshot::cleanup();
     Err(format!("Cannot restart the session server: {}", command.exec()))
+}
+
+/// /reload on Windows, which has no exec: the new server gets a pid of its own and waits for this one to exit, which
+/// closes the session file and, through this process's job, its children. Terminals find it through `serve::hand_over_to`.
+#[cfg(windows)]
+fn reload_server(home: &std::path::Path, mut command: std::process::Command) -> Result<(), String> {
+    command.env(handover::PREVIOUS_ENV, std::process::id().to_string()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let server = process::spawn_detached(&mut command).map_err(|e| format!("Cannot restart the session server: {e}"))?;
+    serve::hand_over_to(home, server.id())?;
+    serve::remove_log(home);
+    Ok(())
 }
 
 /// The panic hook's terminal restore does not run when a signal ends the process, so a `kill` would leave the shell in raw mode.
