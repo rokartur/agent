@@ -1244,6 +1244,31 @@ fn memory_panel_edits_selected_instructions_and_opens_the_project_memory_index()
 }
 
 #[test]
+fn memory_panel_lists_files_imported_by_instructions() {
+    use crate::settings::ContextSource;
+    let home = std::env::temp_dir().join(format!("agent-memory-panel-imports-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let project = app.cwd.clone();
+    std::fs::create_dir(project.join(".git")).unwrap();
+    std::fs::create_dir(project.join("docs")).unwrap();
+    std::fs::write(project.join("AGENTS.md"), "See @docs/rules.md and @../outside.md").unwrap();
+    std::fs::write(project.join("docs/rules.md"), "Rules, then @more.md").unwrap();
+    std::fs::write(project.join("docs/more.md"), "More rules").unwrap();
+    std::fs::write(home.join("outside.md"), "Outside").unwrap();
+    app.settings.context_source = ContextSource::Agents;
+    app.open_memory();
+    let screen = |app: &mut App| app.frame(120, 25).0.iter().map(text).collect::<Vec<_>>().join("\n").replace('\\', "/");
+    let menu = screen(&mut app);
+    assert!(menu.contains("  @rules.md") && menu.contains("    @more.md"), "{menu}");
+    assert!(!menu.contains("@outside.md"), "{menu}");
+    for key in [KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Enter] {
+        app.key(key.into());
+    }
+    assert!(screen(&mut app).contains("Rules, then @more.md"));
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
 fn ctrl_s_stashes_and_restores_draft_with_pastes_and_images_and_ctrl_g_requests_editor() {
     let home = std::env::temp_dir().join(format!("agent-tui-stash-{}", std::process::id()));
     let mut app = test_app(&home);

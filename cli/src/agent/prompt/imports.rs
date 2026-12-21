@@ -7,17 +7,29 @@ pub(super) fn expand(path: &Path, content: String, root: &Path) -> String {
     if !content.contains('@') {
         return content;
     }
-    let mut imports = Imports { root: instruction_key(root), seen: HashSet::from([instruction_key(path)]), remaining: 1024 * 1024 };
-    imports.expand(path, content, 0)
+    Imports::new(path, root).expand(path, content, 0)
+}
+
+/// The files `path` pulls in through `@path` imports, in load order, with their import depth from 1.
+pub fn imported(path: &Path, root: &Path) -> Vec<(PathBuf, usize)> {
+    let Some(content) = read_text(path) else { return Vec::new() };
+    let mut imports = Imports::new(path, root);
+    imports.expand(path, content, 0);
+    imports.loaded
 }
 
 struct Imports {
     root: PathBuf,
     seen: HashSet<PathBuf>,
+    loaded: Vec<(PathBuf, usize)>,
     remaining: u64,
 }
 
 impl Imports {
+    fn new(path: &Path, root: &Path) -> Self {
+        Self { root: instruction_key(root), seen: HashSet::from([instruction_key(path)]), loaded: Vec::new(), remaining: 1024 * 1024 }
+    }
+
     fn load(&mut self, path: &Path, depth: usize) -> Option<String> {
         let key = crate::process::canonicalize(path).ok()?;
         if !key.starts_with(&self.root) {
@@ -32,7 +44,8 @@ impl Imports {
         }
         let text = read_text(&key)?;
         self.remaining -= meta.len();
-        self.seen.insert(key);
+        self.seen.insert(key.clone());
+        self.loaded.push((key, depth));
         Some(self.expand(path, text, depth))
     }
 

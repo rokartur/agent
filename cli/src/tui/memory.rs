@@ -21,7 +21,7 @@ impl Page {
         for (label, dir, global) in [("User instructions", home.join(".agents"), true), ("Project instructions", project.to_owned(), false)] {
             if source.agents() {
                 let path = prompt::CONTEXT_FILES.iter().map(|name| dir.join(name)).find(|path| path.is_file()).unwrap_or_else(|| dir.join("AGENTS.md"));
-                entries.push((label.into(), Target::File(path)));
+                push_instructions(&mut entries, label, path, if global { home } else { project });
                 if global {
                     let append = dir.join("APPEND_SYSTEM.md");
                     if append.is_file() {
@@ -30,21 +30,21 @@ impl Page {
                 } else {
                     let override_file = dir.join("AGENTS.override.md");
                     if override_file.is_file() && !entries.iter().any(|(_, t)| matches!(t, Target::File(p) if p == &override_file)) {
-                        entries.push(("Project override".into(), Target::File(override_file)));
+                        push_instructions(&mut entries, "Project override", override_file, project);
                     }
                 }
             }
             if source.claude() {
                 if global {
-                    entries.push((label.into(), Target::File(home.join(".claude/CLAUDE.md"))));
+                    push_instructions(&mut entries, label, home.join(".claude/CLAUDE.md"), home);
                 } else {
                     let root = project.join("CLAUDE.md");
                     let nested = project.join(".claude/CLAUDE.md");
                     if root.is_file() || !nested.is_file() {
-                        entries.push((label.into(), Target::File(root)));
+                        push_instructions(&mut entries, label, root, project);
                     }
                     if nested.is_file() {
-                        entries.push((label.into(), Target::File(nested)));
+                        push_instructions(&mut entries, label, nested, project);
                     }
                 }
             }
@@ -83,6 +83,15 @@ impl Page {
         }
         entries.sort_by(|(a, _), (b, _)| (a != "MEMORY.md", a).cmp(&(b != "MEMORY.md", b)));
         Ok(Self { title: path.display().to_string(), entries, index: 0 })
+    }
+}
+
+fn push_instructions(entries: &mut Vec<(String, Target)>, label: &str, path: PathBuf, scope: &Path) {
+    let imported = prompt::imported(&path, scope);
+    entries.push((label.into(), Target::File(path)));
+    for (path, depth) in imported {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        entries.push((format!("{}@{name}", "  ".repeat(depth)), Target::File(path)));
     }
 }
 
