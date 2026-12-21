@@ -1,6 +1,6 @@
 import { paintedTheme } from "./theme";
 import AxeBuilder from "@axe-core/playwright";
-import type { Locator, Page } from "@playwright/test";
+import type { CDPSession, Locator, Page } from "@playwright/test";
 import { appendFileSync, mkdirSync, rmSync, statSync, truncateSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, readIndex, seedIndex, seedSession, test as base } from "./app";
@@ -37,6 +37,20 @@ async function openActivity(window: Page) {
   const page = window.getByRole("region", { name: "Activity" });
   await expect(page).toBeVisible();
   return page;
+}
+
+async function activityViewport(page: Page, cdp: CDPSession, width: number, height: number, deviceScaleFactor: number) {
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width,
+    height,
+    deviceScaleFactor,
+    mobile: false,
+    // Let CEF own the native surface size. Waiting for its resize can stall the CDP command.
+    dontSetVisibleSize: true,
+  });
+  await expect
+    .poll(() => page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]))
+    .toEqual([width, height, deviceScaleFactor]);
 }
 
 async function checkAccessibility(page: Page) {
@@ -195,18 +209,18 @@ test("a narrow window goes back from the reply to its filter and selected row", 
     ]),
   );
   const app = await launch(home);
-  await app.page.setViewportSize({ width: 460, height: 680 });
-  await app.page.getByRole("button", { name: "Toggle main sidebar" }).click();
   const page = await openActivity(app.page);
+  const cdp = await app.page.context().newCDPSession(app.page);
+  await activityViewport(app.page, cdp, 460, 680, 1);
   const query = page.getByRole("searchbox", { name: "Filter activity" });
   await expect(query).toBeVisible();
   await query.fill("distinctive");
   const item = page.getByRole("button", { name: new RegExp("^" + title) });
-  await item.click();
+  await item.press("Space");
   await expect(page.getByRole("article", { name: title })).toContainText("A distinctive reply");
   await expect(page.getByRole("button", { name: "Open session" })).toBeInViewport();
   expect(await page.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await page.getByRole("button", { name: "Back to the list" }).click();
+  await page.getByRole("button", { name: "Back to the list" }).press("Enter");
   await expect(item).toBeFocused();
   await expect(query).toHaveValue("distinctive");
   // Match the T3 inbox split above the 48rem breakpoint, including both width limits.
@@ -216,13 +230,14 @@ test("a narrow window goes back from the reply to its filter and selected row", 
     [1100, 462],
     [1680, 620],
   ]) {
-    await app.page.setViewportSize({ width, height: 780 });
+    await activityViewport(app.page, cdp, width, 780, 1);
     await expect(article).toBeVisible();
     await expect.poll(() => article.evaluate((element) => element.getBoundingClientRect().x)).toBe(split);
     await expect(item).toBeInViewport();
     await expect(page.getByRole("button", { name: "Open session" })).toBeInViewport();
     expect(await page.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   }
+  await cdp.detach();
   await app.quit();
 });
 
@@ -369,10 +384,7 @@ test("Activity preserves its accessible controls with reduced motion at each ref
     ["default", 1100, 780],
     ["wide", 1440, 900],
   ] as const) {
-    await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
-    await expect
-      .poll(() => app.page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]))
-      .toEqual([width, height, 2]);
+    await activityViewport(app.page, cdp, width, height, 2);
     const article = region.getByRole("article", { name: rows[0][0] });
     for (const colorScheme of ["light", "dark"] as const) {
       await paintedTheme(app.page, colorScheme);
@@ -405,11 +417,11 @@ test("Activity preserves its accessible controls with reduced motion at each ref
       };
       await checkView("");
       if (size === "compact") {
-        await first.click();
+        await first.press("Space");
         await expect(article).toContainText("All 12 keyboard tests passed.");
         await expect(region.getByRole("button", { name: "Open session" })).toBeInViewport();
         await checkView("-detail");
-        await region.getByRole("button", { name: "Back to the list" }).click();
+        await region.getByRole("button", { name: "Back to the list" }).press("Enter");
         await expect(first).toBeFocused();
       }
     }
