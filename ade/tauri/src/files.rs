@@ -152,6 +152,18 @@ fn replace_text(file: &Path, path: &str, expected: Option<&str>, write: impl FnO
         if read_editor_text(&handle, path)? != expected || store::current_file_len(&handle, file).map_err(failed)? != Some(metadata.len()) {
             return Err(format!("{path} changed on disk."));
         }
+        #[cfg(windows)]
+        {
+            // Keep the original locked. Unlike tempfile's MoveFileExW, std retries with
+            // POSIX rename semantics when the destination is open. Clear the temporary
+            // attribute before publishing, and remove the staged file on failure.
+            let staged = temp.into_temp_path().keep().map_err(|error| failed(error.error))?;
+            if let Err(error) = std::fs::rename(&staged, file) {
+                let _ = std::fs::remove_file(staged);
+                return Err(failed(error));
+            }
+        }
+        #[cfg(not(windows))]
         temp.persist(file).map_err(|error| failed(error.error))?;
     } else {
         temp.as_file().sync_all().map_err(failed)?;

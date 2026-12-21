@@ -237,7 +237,8 @@ mod tests {
         // The same text written again is no change.
         fs::write(&path, "{}").unwrap();
         assert!(!watch.changed(&path));
-        fs::write(&path, "[]").unwrap();
+        // Change the size so the next poll sees it even on a coarse file clock.
+        fs::write(&path, "[]\n").unwrap();
         assert!(watch.changed(&path));
         fs::remove_file(&path).unwrap();
         assert!(watch.changed(&path));

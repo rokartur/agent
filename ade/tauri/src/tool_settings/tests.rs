@@ -16,8 +16,8 @@ struct Dirs {
 fn dirs() -> Dirs {
     let temp = tempfile::tempdir().unwrap();
     // Canonical, as the CLI's project root is: macOS puts temp folders behind /var -> /private/var.
-    let root = std::fs::canonicalize(temp.path()).unwrap();
-    let (home, project) = (root.join("home"), root.join("work/repo"));
+    let root = files::canonical(temp.path());
+    let (home, project) = (root.join("home"), root.join("work").join("repo"));
     std::fs::create_dir_all(home.join(".agents")).unwrap();
     std::fs::create_dir_all(project.join(".git")).unwrap();
     Dirs { _temp: temp, home, project }
@@ -97,7 +97,8 @@ fn approval_key_is_the_clis() {
         r#"{"mcpServers": {"local": {"command": "node", "args": ["s.js", "--port", 8080], "env": {"Z": "1", "A": "${T}"}, "cwd": "tools", "timeout": 30, "type": "stdio"}}}"#,
     );
     let (servers, _) = mcp::load(&dirs.home, Some(&dirs.project));
-    let raw = format!(r#"{{"command":"node","args":["s.js","--port",8080],"cwd":"{}/tools","env":{{"A":"${{T}}","Z":"1"}},"timeout":30,"type":"stdio"}}"#, dirs.project.display());
+    let cwd = serde_json::to_string(&dirs.project.join("tools")).unwrap();
+    let raw = format!(r#"{{"command":"node","args":["s.js","--port",8080],"cwd":{cwd},"env":{{"A":"${{T}}","Z":"1"}},"timeout":30,"type":"stdio"}}"#);
     assert_eq!(servers[0].approval.as_deref(), Some(super::sha256::hash(&format!("{} local {raw}", dirs.project.display())).as_str()));
 }
 
@@ -322,12 +323,12 @@ fn skills_load_like_the_cli_and_profiles_follow_its_rules() {
     let shown = view(&dirs, true);
     assert!(!shown.skills.project_loaded);
     assert_eq!(shown.skills.skills.iter().find(|row| row.name == "tdd").unwrap().description, "Test first");
-    assert!(shown.project.as_ref().unwrap().untrusted_files.iter().any(|file| file.ends_with(".agents/skills")));
+    assert!(shown.project.as_ref().unwrap().untrusted_files.iter().any(|file| Path::new(file).ends_with(".agents/skills")));
     set_trust(&dirs.home, &dirs.project, true).unwrap();
     assert_eq!(read(&settings_path(&dirs.home))["trusted_projects"], json!([dirs.project.display().to_string()]));
     let shown = view(&dirs, true);
     let tdd = shown.skills.skills.iter().find(|row| row.name == "tdd").unwrap();
-    assert!(!tdd.global && tdd.shadows.as_deref().is_some_and(|path| path.contains("home/.agents")), "the project wins by default");
+    assert!(!tdd.global && tdd.shadows.as_deref().is_some_and(|path| Path::new(path).starts_with(dirs.home.join(".agents"))), "the project wins by default");
 
     let change = |change: skills::SkillChange| {
         update_settings(&dirs.home, |settings| {

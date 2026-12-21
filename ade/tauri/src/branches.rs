@@ -937,7 +937,9 @@ mod tests {
         let (home, store, _) = home();
         let repo = repo(home.path());
         let head = git(&repo, &["rev-parse", "HEAD"]);
-        assert_eq!(base_of(&repo, &repo), Some((repo.clone(), head.trim().to_string())));
+        let (checkout, commit) = base_of(&repo, &repo).unwrap();
+        assert_eq!(checkout.canonicalize().unwrap(), repo);
+        assert_eq!(commit, head.trim());
         let layers = store.layers(&repo.to_string_lossy());
         assert_eq!(plan(&store.root, &repo, &repo, &layers, false).unwrap(), ForkPlan { worktree: true, base: head.trim().into(), setup: None, note: String::new() });
         // A limit the worktree's session would lose keeps the fork in the folder.
@@ -948,7 +950,7 @@ mod tests {
         let planned = plan(&store.root, &repo, &repo, &layers, false).unwrap();
         assert_eq!(planned.setup.as_ref().map(|setup| setup.script.as_str()), Some("echo ready"));
         assert_eq!(planned.note, UNCOMMITTED);
-        workspace::approve(&store.root, &repo, "echo ready").unwrap();
+        workspace::approve(&store.root, &checkout, "echo ready").unwrap();
         assert_eq!(plan(&store.root, &repo, &repo, &layers, false).unwrap().setup, None);
     }
 

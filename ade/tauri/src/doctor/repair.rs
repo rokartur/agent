@@ -745,6 +745,8 @@ mod tests {
         other.try_lock().unwrap();
         let ran = run(&inspection, &[RepairId::Reclaim], Writer::Alone, &no_limit, &mut |_| {});
         assert_eq!(ran.error.as_deref(), Some(LOCKED));
+        // Windows blocks reads from the snapshot's separate handle while the lock is held.
+        drop(other);
         assert_eq!(snapshot(&paths.root), before);
     }
 

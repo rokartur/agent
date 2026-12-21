@@ -169,10 +169,10 @@ mod tests {
         let names = |depth| {
             let (files, unreadable) = jsonl_files(&root, depth).unwrap();
             assert_eq!(unreadable, 0);
-            files.iter().map(|path| path.strip_prefix(&root).unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>()
+            files.iter().map(|path| path.strip_prefix(&root).unwrap().to_path_buf()).collect::<Vec<_>>()
         };
-        assert_eq!(names(5), vec!["a/b/three.jsonl", "a/two.jsonl", "one.jsonl"]);
-        assert_eq!(names(1), vec!["a/two.jsonl", "one.jsonl"], "the depth bounds the walk");
+        assert_eq!(names(5), ["a/b/three.jsonl", "a/two.jsonl", "one.jsonl"].map(PathBuf::from));
+        assert_eq!(names(1), ["a/two.jsonl", "one.jsonl"].map(PathBuf::from), "the depth bounds the walk");
         assert!(jsonl_files(&dir.path().join("none"), 3).is_err());
     }
 
