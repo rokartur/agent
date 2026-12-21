@@ -674,7 +674,9 @@ pub fn snapshot(dir: &Path, scope: &DiffScope, records: &[Record], ignore_whites
             let base = if unborn_head { EMPTY_TREE_SHA } else { "HEAD" };
             let mut patch = diff_with_options(&checkout_canon, &[base, "--"], ignore_whitespace)?;
             let omitted = append_untracked_diffs(&checkout_canon, &mut patch, None)?;
-            (patch, omitted, HashMap::new(), Vec::new(), None, base.into())
+            let all_wrote: Vec<Record> = buckets.iter().flat_map(|b| b.wrote_records.iter().cloned()).collect();
+            let marks = review::agent_lines_for(&all_wrote, &checkout_canon);
+            (patch, omitted, marks, Vec::new(), None, base.into())
         }
         DiffScope::Branch { against } => {
             let base = if unborn_head {

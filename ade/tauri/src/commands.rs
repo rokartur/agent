@@ -101,6 +101,7 @@ macro_rules! all {
             ipc::switch_agent,
             thread::open_terminal_link,
             review::session_changes,
+            review::review_images,
             review::commands::review_snapshot,
             review::commands::review_checkouts,
             review::commands::review_stage_file,
