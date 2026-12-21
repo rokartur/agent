@@ -1439,6 +1439,20 @@ mod tests {
 
     #[gpui_kit::test]
     fn agent_status_from_a_sessions_worktree_shows_on_its_row(cx: &mut gpui_kit::TestAppContext) {
+        // A real hook broadcasts to every sidebar in the process. GPUI test schedulers
+        // reject a wake from another test's thread, so give this publisher its own process.
+        const CHILD: &str = "ADE_SIDEBAR_STATUS_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "ui::sidebar::tests::agent_status_from_a_sessions_worktree_shows_on_its_row"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+            return;
+        }
+
         let root = std::env::temp_dir().join(format!("ade-sidebar-status-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
