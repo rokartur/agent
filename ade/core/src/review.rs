@@ -220,10 +220,24 @@ fn nearest(now: &[u32], from: usize, expected: usize, hash: u32) -> Option<usize
     }
 }
 
-/// The image at `path` before and after: the base commit's blob and the file on disk, each absent when missing.
+/// The base commit's image blob at its original path, including the old name after a rename.
+pub fn base_image(worktree: &Worktree, path: &str) -> Option<Vec<u8>> {
+    let output = git_raw(&worktree.path, &["cat-file", "blob", &format!("{}:{path}", worktree.base)]).ok()?;
+    output.status.success().then_some(output.stdout)
+}
+
+/// Resolve the current image relative to the worktree handle, even while the checkout is being edited.
+pub fn working_image(worktree: &Worktree, path: &str) -> Option<Vec<u8>> {
+    let root = cap_std::fs::Dir::open_ambient_dir(&worktree.path, cap_std::ambient_authority()).ok()?;
+    if !root.is_file(path) {
+        return None;
+    }
+    root.read(path).ok()
+}
+
+/// The base and working versions of an image with the same path.
 pub fn image_sides(worktree: &Worktree, path: &str) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
-    let before = git_raw(&worktree.path, &["show", &format!("{}:{path}", worktree.base)]).ok().filter(|output| output.status.success());
-    (before.map(|output| output.stdout), std::fs::read(worktree.path.join(path)).ok())
+    (base_image(worktree, path), working_image(worktree, path))
 }
 
 const COMMENTS_INTRO: &str = "Review comments on your changes. Address each one:\n";
@@ -291,6 +305,18 @@ mod tests {
             })
             .collect();
         assert_eq!(runs, [(1, 1, 2), (4, 1, 0), (10, 2, 0), (17, 1, 1)]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn working_images_resolve_relative_links_inside_the_checkout() {
+        let repo = workspace::test_support::repo("ade-507-working-image");
+        let worktree = workspace::test_support::new_worktree(&repo, "images");
+        std::fs::write(worktree.path.join("source.png"), b"image bytes").unwrap();
+        std::os::unix::fs::symlink("source.png", worktree.path.join("link.png")).unwrap();
+        std::os::unix::fs::symlink(repo.join("README.md"), worktree.path.join("outside.png")).unwrap();
+        assert_eq!(working_image(&worktree, "link.png").as_deref(), Some(b"image bytes".as_slice()));
+        assert!(working_image(&worktree, "outside.png").is_none());
     }
 
     #[test]
