@@ -588,7 +588,10 @@ export function DiffTab({
               size="sm"
               aria-label="Find in diff"
               aria-pressed={finding}
-              onClick={() => setFinding((open) => !open)}
+              onClick={() => {
+                setFindIndex(0);
+                setFinding((open) => !open);
+              }}
             >
               <Icon name="search" className="size-3.5" />
             </Button>
@@ -622,6 +625,7 @@ export function DiffTab({
             }
             onClose={() => {
               setFinding(false);
+              setFindIndex(0);
               findToggleRef.current?.focus();
             }}
           />
