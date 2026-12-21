@@ -55,13 +55,18 @@ test("a key set at project scope is marked as overriding settings.json, which ke
   for (const title of ["General", "Worktree", "Scripts", "Notifications"])
     await expect(pages.getByRole("button", { name: title, exact: true })).toBeVisible();
   // An enum key offers its variants as choices.
-  await page.getByRole("combobox", { name: "Tool calls" }).click();
+  const toolCalls = page.getByRole("combobox", { name: "Tool calls" });
+  await toolCalls.click();
   await expect(app.page.getByRole("option")).toHaveText(["all", "failed", "none", "zen"]);
   await app.page.keyboard.press("Escape");
+  // Wait for the select to return focus before Enter can reopen it over the settings tabs.
+  await expect(app.page.getByRole("option")).toHaveCount(0);
+  await expect(toolCalls).toBeFocused();
   await expect(page.getByRole("tab", { name: "repo" })).toHaveAttribute("aria-selected", "true");
   const field = page.getByLabel("Hibernate minutes");
   await expect(field).toHaveAccessibleDescription(/120, from settings\.json/);
   await field.fill("5");
+  await expect(field).toBeFocused();
   await field.press("Enter");
   await expect(field).toHaveAccessibleDescription(/Overrides settings\.json/);
   expect(
