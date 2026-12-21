@@ -23,6 +23,7 @@ pub(super) enum Setting {
     ExpandThinking,
     Condense,
     SwitchAt,
+    DefaultAccount,
     WhenAllOverLimit,
     FallbackModel,
     ContextWindow,
@@ -79,6 +80,7 @@ impl Setting {
             Setting::ExpandThinking => "Thinking on Ctrl+O",
             Setting::Condense => "Clear old tool output",
             Setting::SwitchAt => "Switch account at",
+            Setting::DefaultAccount => "Default account",
             Setting::WhenAllOverLimit => "When all over limit",
             Setting::FallbackModel => "Fallback model",
             Setting::ContextWindow => "Context window",
@@ -152,6 +154,7 @@ pub(super) const CONFIG_ROWS: &[Setting] = {
         MaxSessions,
         ReviewerModel,
         SmallModel,
+        DefaultAccount,
         SwitchAt,
         WhenAllOverLimit,
         FallbackModel,
@@ -480,8 +483,28 @@ impl App {
             MaxSubagents => SettingOptions::field(s, &MAX_SUBAGENTS, limit_label, |s| &mut s.max_subagents),
             MaxSessions => SettingOptions::field(s, &MAX_SESSIONS, limit_label, |s| &mut s.max_sessions),
             VoiceLanguage => SettingOptions::field(s, &voice_models::VOICE_LANGUAGES, |v| v, |s| &mut s.voice_language),
+            DefaultAccount => {
+                let accounts = self.client.accounts();
+                if accounts.is_empty() {
+                    return None;
+                }
+                let rows = accounts.iter().map(|a| list::Row { left: format!("{} · {}", a.provider, a.name), right: if a.pinned { vec![span("✓", OK)] } else { vec![] } }).collect();
+                // No current: picking the session's pinned account must still save it.
+                SettingOptions { rows, current: None, apply: Box::new(move |app, index| app.save_default_account(&accounts[index].provider, &accounts[index].name)) }
+            }
             _ => return None,
         })
+    }
+
+    /// Saves the account even when /account or --resume already picked it for this session only.
+    fn save_default_account(&mut self, provider: &str, name: &str) {
+        let mut before = self.apply_settings(|s| {
+            s.default_accounts.insert(provider.into(), name.into());
+        });
+        before.default_accounts.remove(provider);
+        if let Err(error) = settings::save_change(&self.home, &before, &self.settings) {
+            self.push(Item::Error(error));
+        }
     }
 
     pub(super) fn setting_choices_key(&mut self, code: KeyCode) {
@@ -516,6 +539,7 @@ impl App {
             Model | FallbackModel | ReviewerModel | SubagentModel | SmallModel => return self.open_models(row, "", ModelsBack::Settings),
             ContextWindow => return self.open_context_windows(),
             VoiceModel => return self.open_voice_models(),
+            DefaultAccount => return self.push(Item::Error("No saved accounts. Use /login to add one.".into())),
             HeadroomUrl | HeadroomToken => {
                 let mut input = Editor::new();
                 input.set(match row {
@@ -541,7 +565,7 @@ impl App {
             _ if value.is_empty() => self.panel = Some(Panel::Settings { row, query: None, focus: SettingsFocus::List }),
             Thinking => self.effort_command(value),
             Model => self.open_models(row, value, ModelsBack::Close),
-            FallbackModel | ReviewerModel | SubagentModel | SmallModel | ContextWindow | HeadroomUrl | HeadroomToken | VoiceModel => {
+            FallbackModel | ReviewerModel | SubagentModel | SmallModel | ContextWindow | HeadroomUrl | HeadroomToken | VoiceModel | DefaultAccount => {
                 self.push(Item::Error(format!("{} has its own picker: /config {key} opens it.", row.name())));
             }
             _ => self.set_config_row(row, value),
@@ -594,6 +618,11 @@ impl App {
             Setting::ExpandThinking => on_off(s.expand_thinking),
             Setting::Condense => on_off(s.condense),
             Setting::SwitchAt => choice(switch_label(s.switch_at_percent)),
+            Setting::DefaultAccount => {
+                let mut pinned: Vec<String> = s.default_accounts.iter().map(|(provider, name)| format!("{provider} · {name}")).collect();
+                pinned.sort();
+                choice(if pinned.is_empty() { "first saved".into() } else { pinned.join(", ") })
+            }
             Setting::WhenAllOverLimit => choice(s.when_all_over_limit.label()),
             Setting::FallbackModel => auto(&s.fallback_model),
             Setting::ContextWindow => match self.model() {
@@ -1161,7 +1190,7 @@ fn step_setting(s: &mut Settings, row: Setting, forward: bool) {
         MaxSubagents => s.max_subagents = step(&MAX_SUBAGENTS, &s.max_subagents, forward),
         MaxSessions => s.max_sessions = step(&MAX_SESSIONS, &s.max_sessions, forward),
         VoiceLanguage => s.voice_language = step(&voice_models::VOICE_LANGUAGES, &s.voice_language.as_str(), forward).to_string(),
-        Thinking | Model | FallbackModel | ReviewerModel | SubagentModel | SmallModel | ContextWindow | HeadroomUrl | HeadroomToken | VoiceModel => {
+        Thinking | Model | FallbackModel | ReviewerModel | SubagentModel | SmallModel | ContextWindow | HeadroomUrl | HeadroomToken | VoiceModel | DefaultAccount => {
             unreachable!("{row:?} opens its own panel")
         }
     }

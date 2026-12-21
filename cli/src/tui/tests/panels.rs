@@ -25,8 +25,8 @@ fn changing_a_settings_row_changes_that_row_and_no_other() {
     app.client.configure(&app.settings);
     let all = all_settings();
     use Setting::*;
-    // These open their own panel; Ponytail and Caveman would download their rules.
-    let skipped = [Model, FallbackModel, ReviewerModel, SubagentModel, SmallModel, ContextWindow, HeadroomUrl, HeadroomToken, VoiceModel, Ponytail, Caveman];
+    // These open their own panel; Ponytail and Caveman would download their rules; Default account needs saved accounts.
+    let skipped = [Model, FallbackModel, ReviewerModel, SubagentModel, SmallModel, ContextWindow, HeadroomUrl, HeadroomToken, VoiceModel, Ponytail, Caveman, DefaultAccount];
     let values = |app: &App| all.iter().map(|&row| text(&app.setting_value(row))).collect::<Vec<_>>();
     let mut changed = Vec::new();
     for &row in all.iter().filter(|row| !skipped.contains(row)) {
@@ -266,6 +266,36 @@ fn reset_times_read_like_claude_codes() {
     assert_eq!(clock_label(&tm(2026, 10, 1, 0, 30), &now, false), "12:30am");
     assert_eq!(clock_label(&tm(2026, 10, 9, 14, 5), &now, true), "Oct 9, 2:05pm");
     assert_eq!(clock_label(&tm(2027, 1, 2, 12, 0), &now, true), "Jan 2, 2027, 12pm");
+}
+
+#[test]
+fn default_account_row_saves_the_picked_account_even_when_this_session_already_uses_it() {
+    use crate::api::accounts::{self, Account, Secret};
+    let home = std::env::temp_dir().join(format!("agent-default-account-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let key = |name: &str| Account { provider: "anthropic".into(), name: name.into(), secret: Secret::ApiKey(format!("sk-{name}")) };
+    accounts::update(&home, |list| {
+        *list = vec![key("home"), key("work")];
+        Ok(())
+    })
+    .unwrap();
+    app.client = Client::new(&home).unwrap();
+    app.settings.default_accounts.insert("anthropic".into(), "work".into());
+    app.client.configure(&app.settings);
+    let pick = |app: &mut App, index: usize| {
+        app.panel = Some(Panel::Settings { row: Setting::DefaultAccount, query: None, focus: SettingsFocus::List });
+        app.settings_key(KeyEvent::from(KeyCode::Enter));
+        let Some(Panel::SettingChoices { index: selected, .. }) = &mut app.panel else { panic!() };
+        *selected = index;
+        app.setting_choices_key(KeyCode::Enter);
+    };
+    let saved = |home: &Path| crate::settings::load(home).unwrap().default_accounts;
+    pick(&mut app, 1);
+    assert_eq!(saved(&home), HashMap::from([("anthropic".to_string(), "work".to_string())]));
+    pick(&mut app, 0);
+    assert_eq!(saved(&home), HashMap::from([("anthropic".to_string(), "home".to_string())]));
+    assert_eq!(text(&app.setting_value(Setting::DefaultAccount)), "anthropic · home ›");
+    std::fs::remove_dir_all(&home).ok();
 }
 
 #[test]
