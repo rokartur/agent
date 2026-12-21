@@ -809,8 +809,8 @@ fn saving_never_runs_the_script_and_never_approves_it() {
     assert!(snapshot.scripts.iter().all(|script| script.approval.as_ref().is_some_and(|approval| !approval.approved)), "{:?}", snapshot.scripts);
     assert_eq!(snapshot.setup.as_ref().map(|setup| (setup.file.as_str(), setup.approved)), Some(("t3.json", false)));
     // The user approves the text they saw; an edit afterwards makes it unapproved again.
-    // Approvals are keyed by the repository as Git names it, which is the real path.
-    let real = repo.path().canonicalize().unwrap();
+    // Use Git's spelling of the repository path. Windows canonicalization adds a verbatim prefix.
+    let real = ade_core::workspace::repo_of(repo.path()).unwrap();
     ade_core::workspace::approve(&world.store.root, &real, &settle.command).unwrap();
     let snapshot = svc::snapshot(&world.store, &target).unwrap();
     assert_eq!(snapshot.scripts.iter().find(|script| script.id == "clean").unwrap().approval.as_ref().map(|approval| approval.approved), Some(true));

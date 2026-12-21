@@ -298,7 +298,7 @@ mod tests {
         assert_eq!(offer(&json!([escaping]), false, "0.1.149", &MAC, &local).unwrap(), None);
         let mut bare = release("v0.1.150", false, &["ADE-macos-arm64.zip"]);
         bare["assets"][0]["browser_download_url"] = json!("ADE-macos-arm64.zip");
-        assert_eq!(offer(&json!([bare]), false, "0.1.149", &MAC, &local).unwrap().unwrap().location, "/feed/ADE-macos-arm64.zip");
+        assert_eq!(offer(&json!([bare]), false, "0.1.149", &MAC, &local).unwrap().unwrap().location, std::path::Path::new("/feed").join("ADE-macos-arm64.zip").to_string_lossy());
     }
 
     #[test]

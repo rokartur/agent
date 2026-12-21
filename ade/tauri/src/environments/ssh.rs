@@ -297,10 +297,10 @@ mod tests {
         let account = Path::new("/Users/someone/.ssh");
         let args = arguments(home.path(), Some(account), "box", true);
         assert_eq!(&args[..2], ["-F".to_string(), "none".to_string()]);
-        assert!(args.contains(&format!("UserKnownHostsFile={}", home.path().join(".ssh/known_hosts").display())));
+        assert!(args.contains(&format!("UserKnownHostsFile={}", home.path().join(".ssh").join("known_hosts").display())));
         std::fs::create_dir_all(home.path().join(".ssh")).unwrap();
-        std::fs::write(home.path().join(".ssh/config"), "").unwrap();
-        assert_eq!(arguments(home.path(), Some(account), "box", true)[1], home.path().join(".ssh/config").to_string_lossy());
+        std::fs::write(home.path().join(".ssh").join("config"), "").unwrap();
+        assert_eq!(arguments(home.path(), Some(account), "box", true)[1], home.path().join(".ssh").join("config").to_string_lossy());
     }
 
     #[test]
