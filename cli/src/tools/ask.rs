@@ -98,20 +98,11 @@ pub fn response(questions: &[Question], answers: &[Option<Answer>]) -> String {
             unanswered.push(format!("\"{}\"", question.question));
             continue;
         };
-        let label = |i: &usize| question.options[*i].label.clone();
-        let (value, preview) = match answer {
-            Answer::Picked(i) => (label(i), question.options[*i].preview.clone()),
-            Answer::Typed(text) => (text.clone(), None),
-            Answer::Multi { picked, typed } => {
-                let mut values: Vec<String> = picked.iter().map(label).collect();
-                if !typed.is_empty() {
-                    values.push(typed.clone());
-                }
-                (values.join(", "), None)
-            }
+        let preview = match answer {
+            Answer::Picked(i) => question.options[*i].preview.clone(),
+            _ => None,
         };
-        let value = if value.is_empty() { "(no input)".to_string() } else { value };
-        let mut segment = format!("\"{}\"=\"{value}\"", question.question);
+        let mut segment = format!("\"{}\"=\"{}\"", question.question, value(question, answer));
         if let Some(preview) = preview.filter(|p| !p.is_empty()) {
             segment.push_str(&format!(". selected preview: {preview}"));
         }
@@ -124,6 +115,23 @@ pub fn response(questions: &[Question], answers: &[Option<Answer>]) -> String {
         segments.push(format!("unanswered: {}.", unanswered.join(", ")));
     }
     format!("User has answered your questions: {} You can now continue with the user's answers in mind.", segments.join(" "))
+}
+
+/// An answer as the agent reads it: picked labels, then the typed text.
+pub fn value(question: &Question, answer: &Answer) -> String {
+    let label = |i: &usize| question.options[*i].label.clone();
+    let value = match answer {
+        Answer::Picked(i) => label(i),
+        Answer::Typed(text) => text.clone(),
+        Answer::Multi { picked, typed } => {
+            let mut values: Vec<String> = picked.iter().map(label).collect();
+            if !typed.is_empty() {
+                values.push(typed.clone());
+            }
+            values.join(", ")
+        }
+    };
+    if value.is_empty() { "(no input)".to_string() } else { value }
 }
 
 /// Reads `response`'s envelope back as (question, answer) pairs for the transcript; None when declined.

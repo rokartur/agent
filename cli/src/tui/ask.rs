@@ -6,15 +6,17 @@ use super::editor::Editor;
 use super::list;
 use super::render::{ACTIVE_TAB, BRIGHT, Line, MUTED, PLAIN, Style, span, wrap};
 use super::{OK, PERMISSION};
-use crate::tools::ask::{Answer, Question, TYPE_SOMETHING};
+use crate::tools::ask::{self, Answer, Question, TYPE_SOMETHING};
 
 const PREVIEW_LINES: usize = 8;
 
-/// The ask_user_question panel: one question at a time, the agent thread waits on `reply`.
+/// The ask_user_question panel: one question at a time, then a review of all answers when there are several.
+/// The agent thread waits on `reply`.
 pub struct AskPanel {
     questions: Vec<Question>,
     reply: Sender<(Vec<Option<Answer>>, Vec<Value>)>,
     answers: Vec<Option<Answer>>,
+    /// `questions.len()` is the review tab.
     current: usize,
     drafts: Vec<Draft>,
     /// Images pasted into any question's typed answer; `[Image #n]` refers to `images[n - 1]`.
@@ -47,6 +49,9 @@ impl AskPanel {
 
     /// Pasted text can only be a typed answer, so it moves to the "Type something." row.
     pub fn paste(&mut self, text: &str) {
+        if self.reviewing() {
+            return;
+        }
         let draft = &mut self.drafts[self.current];
         draft.row = self.questions[self.current].options.len();
         draft.typed.insert(text);
@@ -59,17 +64,17 @@ impl AskPanel {
 
     /// Returns true once the answers (or the cancel) went back to the agent.
     pub fn key(&mut self, key: KeyEvent) -> bool {
+        if self.reviewing() {
+            return self.review_key(key);
+        }
         let question = &self.questions[self.current];
         let draft = &mut self.drafts[self.current];
         let custom_row = question.options.len();
         let editing = draft.row == custom_row && !draft.typed.is_empty();
         match key.code {
-            KeyCode::Esc => {
-                let _ = self.reply.send((vec![None; self.questions.len()], Vec::new()));
-                return true;
-            }
+            KeyCode::Esc => return self.cancel(),
             KeyCode::Left if !editing => self.current = self.current.saturating_sub(1),
-            KeyCode::Right if !editing => self.current = (self.current + 1).min(self.questions.len() - 1),
+            KeyCode::Right if !editing => self.current = (self.current + 1).min(self.last_tab()),
             KeyCode::Up => draft.row = draft.row.saturating_sub(1),
             KeyCode::Down => draft.row = (draft.row + 1).min(custom_row),
             KeyCode::Char(' ') if question.multi && draft.row < custom_row => match draft.picked.iter().position(|i| *i == draft.row) {
@@ -91,11 +96,8 @@ impl AskPanel {
                 let count = self.questions.len();
                 match (1..=count).map(|step| (self.current + step) % count).find(|&i| self.answers[i].is_none()) {
                     Some(unanswered) => self.current = unanswered,
-                    None => {
-                        let images = referenced_images(std::mem::take(&mut self.images), &self.answers);
-                        let _ = self.reply.send((std::mem::take(&mut self.answers), images));
-                        return true;
-                    }
+                    None if count > 1 => self.current = count,
+                    None => return self.submit(),
                 }
             }
             _ if draft.row == custom_row => _ = draft.typed.edit_key(key),
@@ -104,7 +106,40 @@ impl AskPanel {
         false
     }
 
+    fn reviewing(&self) -> bool {
+        self.current == self.questions.len()
+    }
+
+    /// A single question submits on enter, several end on the review tab.
+    fn last_tab(&self) -> usize {
+        if self.questions.len() > 1 { self.questions.len() } else { 0 }
+    }
+
+    fn review_key(&mut self, key: KeyEvent) -> bool {
+        match key.code {
+            KeyCode::Esc => return self.cancel(),
+            KeyCode::Left => self.current -= 1,
+            KeyCode::Enter => return self.submit(),
+            _ => {}
+        }
+        false
+    }
+
+    fn submit(&mut self) -> bool {
+        let images = referenced_images(std::mem::take(&mut self.images), &self.answers);
+        let _ = self.reply.send((std::mem::take(&mut self.answers), images));
+        true
+    }
+
+    fn cancel(&mut self) -> bool {
+        let _ = self.reply.send((vec![None; self.questions.len()], Vec::new()));
+        true
+    }
+
     pub fn render(&self, width: usize) -> Vec<Line> {
+        if self.reviewing() {
+            return self.render_review(width);
+        }
         let question = &self.questions[self.current];
         let draft = &self.drafts[self.current];
         let mut lines = vec![vec![span("─".repeat(width), PERMISSION)]];
@@ -141,7 +176,26 @@ impl AskPanel {
         lines
     }
 
-    /// One tab per question header: the current one bright, answered ones checked.
+    fn render_review(&self, width: usize) -> Vec<Line> {
+        let indent = vec![span("    ", PLAIN)];
+        let mut lines = vec![vec![span("─".repeat(width), PERMISSION)]];
+        lines.extend(wrap(&self.tabs(), width, &vec![span("  ", PLAIN)]));
+        lines.extend(wrap(&[span("Review your answers", BRIGHT.bold())], width, &vec![span("  ", PLAIN)]));
+        for (question, answer) in self.questions.iter().zip(&self.answers) {
+            lines.push(Vec::new());
+            lines.extend(list::hang(vec![span("  • ", MUTED)], &vec![span(question.question.as_str(), BRIGHT)], width));
+            let answer = match answer {
+                Some(answer) => vec![span("→ ", OK), span(ask::value(question, answer), PLAIN)],
+                None => vec![span("(unanswered)", MUTED)],
+            };
+            lines.extend(wrap(&answer, width, &indent));
+        }
+        lines.push(Vec::new());
+        lines.extend(list::hints("← back     enter submit answers     esc cancel", width));
+        lines
+    }
+
+    /// One tab per question header and a final Submit tab: the current one bright, answered ones checked.
     fn tabs(&self) -> Line {
         let mut line = Vec::new();
         for (index, question) in self.questions.iter().enumerate() {
@@ -151,6 +205,10 @@ impl AskPanel {
             let mark = if self.answers[index].is_some() { "✓ " } else { "" };
             let tab = format!("{mark}{}", question.header);
             line.push(if index == self.current { span(format!(" {tab} "), ACTIVE_TAB) } else { span(tab, MUTED) });
+        }
+        if self.last_tab() > 0 {
+            line.push(span("   ", PLAIN));
+            line.push(if self.reviewing() { span(" Submit ", ACTIVE_TAB) } else { span("Submit", MUTED) });
         }
         line
     }
@@ -237,8 +295,11 @@ mod tests {
         ]});
         let (reply, answers) = mpsc::channel();
         let mut panel = AskPanel::new(crate::tools::ask::parse(&input).unwrap(), reply);
-        let keys = [KeyCode::Down, KeyCode::Down, KeyCode::Char('x'), KeyCode::Enter, KeyCode::Down, KeyCode::Char(' '), KeyCode::Up, KeyCode::Char(' ')];
+        let keys = [KeyCode::Down, KeyCode::Down, KeyCode::Char('x'), KeyCode::Enter, KeyCode::Down, KeyCode::Char(' '), KeyCode::Up, KeyCode::Char(' '), KeyCode::Enter];
         assert!(keys.into_iter().all(|code| !panel.key(code.into())));
+        let text: Vec<String> = panel.render(40).iter().map(|l| l.iter().map(|s| s.text.as_str()).collect()).collect();
+        assert!(text.contains(&"    → x".to_string()) && text.contains(&"    → c, d".to_string()), "{text:#?}");
+        assert!(answers.try_recv().is_err(), "nothing goes back before the review is submitted");
         assert!(panel.key(KeyCode::Enter.into()));
         assert_eq!(answers.recv().unwrap().0, [Some(Answer::Typed("x".into())), Some(Answer::Multi { picked: vec![0, 1], typed: String::new() })]);
     }
@@ -267,7 +328,7 @@ mod tests {
         ]});
         let (reply, answers) = mpsc::channel();
         let mut panel = AskPanel::new(crate::tools::ask::parse(&input).unwrap(), reply);
-        let keys = [KeyCode::Enter, KeyCode::Char(' '), KeyCode::Left, KeyCode::Down, KeyCode::Enter];
+        let keys = [KeyCode::Enter, KeyCode::Char(' '), KeyCode::Enter, KeyCode::Left, KeyCode::Left, KeyCode::Down, KeyCode::Enter];
         assert!(keys.into_iter().all(|code| !panel.key(code.into())));
         assert!(panel.key(KeyCode::Enter.into()));
         assert_eq!(answers.recv().unwrap().0, [Some(Answer::Picked(1)), Some(Answer::Multi { picked: vec![0], typed: String::new() })]);
@@ -283,6 +344,6 @@ mod tests {
         let mut panel = AskPanel::new(crate::tools::ask::parse(&input).unwrap(), reply);
         panel.key(KeyCode::Enter.into());
         let text: Vec<String> = panel.render(40).iter().map(|l| l.iter().map(|s| s.text.as_str()).collect()).collect();
-        assert_eq!(text[1], "  ✓ One    Two ", "{text:#?}");
+        assert_eq!(text[1], "  ✓ One    Two    Submit", "{text:#?}");
     }
 }
