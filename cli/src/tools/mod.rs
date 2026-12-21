@@ -1231,7 +1231,7 @@ mod tests {
         let (terminals, follow_ups) = (std::sync::Mutex::default(), Arc::default());
         let mut seen = Vec::new();
         let (out, is_error) =
-            bash_foreground(&json!({"command": "echo one; sleep 0.3; echo two"}), Path::new("/tmp"), &Rtk::OFF, &abort, &bg_flag, &terminals, &follow_ups, None, &mut |text| seen.push(text));
+            bash_foreground(&json!({"command": "echo one; sleep 0.3; echo two"}), &std::env::temp_dir(), &Rtk::OFF, &abort, &bg_flag, &terminals, &follow_ups, None, &mut |text| seen.push(text));
         assert!(!is_error && out.trim_end() == "one\ntwo", "{out:?}");
         assert_eq!(seen.first().map(String::as_str), Some("one"), "{seen:?}");
     }
