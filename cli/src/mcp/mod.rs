@@ -2,6 +2,8 @@
 
 mod client;
 mod config;
+mod import;
+pub use import::Import;
 mod oauth;
 
 use std::collections::HashSet;
