@@ -1158,38 +1158,41 @@ pub(super) mod tests {
 
     #[test]
     fn the_homes_follow_settings_then_the_variable_then_the_default() {
-        let home = Path::new("/Users/u");
+        let root = tempfile::tempdir().unwrap();
+        let home = &root.path().join("Users/u");
+        let account = home.join(".agents/app/accounts/Claude Code/work");
         let env = |name: &str| (name == "CODEX_HOME").then(|| "~/custom-codex".to_string());
-        let claude = homes(Source::Claude, home, &no_env, &[], &[("work".into(), PathBuf::from("/Users/u/.agents/app/accounts/Claude Code/work"))]);
-        assert_eq!(
-            claude.iter().map(|home| (home.dir.clone(), home.account.clone())).collect::<Vec<_>>(),
-            vec![(PathBuf::from("/Users/u/.claude"), String::new()), (PathBuf::from("/Users/u/.agents/app/accounts/Claude Code/work"), "work".to_string())]
-        );
-        let codex = homes(Source::Codex, home, &env, &[None, Some("/elsewhere/codex".into())], &[]);
-        assert_eq!(codex.iter().map(|home| home.dir.clone()).collect::<Vec<_>>(), vec![PathBuf::from("/Users/u/custom-codex"), PathBuf::from("/elsewhere/codex")]);
+        let claude = homes(Source::Claude, home, &no_env, &[], &[("work".into(), account.clone())]);
+        assert_eq!(claude.iter().map(|home| (home.dir.clone(), home.account.clone())).collect::<Vec<_>>(), vec![(home.join(".claude"), String::new()), (account, "work".to_string())]);
+        let configured = root.path().join("elsewhere/codex");
+        let codex = homes(Source::Codex, home, &env, &[None, Some(configured.to_string_lossy().into_owned())], &[]);
+        assert_eq!(codex.iter().map(|home| home.dir.clone()).collect::<Vec<_>>(), vec![home.join("custom-codex"), configured]);
         let pi = homes(Source::Pi, home, &no_env, &[], &[]);
-        assert_eq!(pi[0].dir, PathBuf::from("/Users/u/.pi/agent/sessions"));
+        assert_eq!(pi[0].dir, home.join(".pi/agent/sessions"));
     }
 
     #[test]
     fn scratch_downloads_and_agents_own_folders_are_never_projects() {
-        let exclusions = Exclusions::new(Path::new("/Users/u"), Path::new("/var/folders/x/T"), Path::new("/Users/u/.agents/app"));
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("Users/u");
+        let temp = root.path().join("temp");
+        let exclusions = Exclusions::new(&home, &temp, &home.join(".agents/app"));
         for excluded in [
-            "/Users/u",
-            "/Users/u/",
-            "/tmp",
-            "/private/tmp",
-            "/var/folders/x/T",
-            "/Users/u/Downloads",
-            "/Users/u/Downloads/repo",
-            "/Users/u/Documents/Codex/chat",
-            "/Users/u/.agents/app/scratch/1",
-            "/Users/u/.agents/app/worktrees/r/b",
+            home.clone(),
+            home.join(""),
+            PathBuf::from("/tmp"),
+            PathBuf::from("/private/tmp"),
+            temp.clone(),
+            home.join("Downloads"),
+            home.join("Downloads/repo"),
+            home.join("Documents/Codex/chat"),
+            home.join(".agents/app/scratch/1"),
+            home.join(".agents/app/worktrees/r/b"),
         ] {
-            assert!(exclusions.excludes(Path::new(excluded)), "{excluded}");
+            assert!(exclusions.excludes(&excluded), "{excluded:?}");
         }
-        for kept in ["/Users/u/code/repo", "/Users/u/Downloadsx", "/tmp/project", "/Users/u/Documents/Codexy"] {
-            assert!(!exclusions.excludes(Path::new(kept)), "{kept}");
+        for kept in [home.join("code/repo"), home.join("Downloadsx"), temp.join("project"), PathBuf::from("/tmp/project"), home.join("Documents/Codexy")] {
+            assert!(!exclusions.excludes(&kept), "{kept:?}");
         }
     }
 

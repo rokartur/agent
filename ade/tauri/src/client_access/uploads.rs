@@ -262,8 +262,8 @@ fn is_id(id: &str) -> bool {
 /// character a prompt's attachment list or a file system reads specially.
 fn file_name(name: &str) -> Option<String> {
     let name = name.rsplit(['/', '\\']).next()?;
-    let name = Path::new(name).file_name()?.to_str()?;
-    let plain = !name.contains([':', '\0']) && !name.chars().any(char::is_control) && name.len() <= NAME_MAX && !name.starts_with('.');
+    // Validate the raw segment before Windows can interpret "a:b" as a drive-relative path.
+    let plain = !name.is_empty() && !name.contains([':', '\0']) && !name.chars().any(char::is_control) && name.len() <= NAME_MAX && !name.starts_with('.');
     plain.then(|| name.to_string())
 }
 

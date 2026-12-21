@@ -181,12 +181,12 @@ mod tests {
         assert_eq!(page.host_str(), Some("127.0.0.1"));
         assert!(page.path().ends_with("/Read%20me.html"), "{page}");
         let shown = pages.display(&page).unwrap();
-        assert_eq!(Url::parse(&shown).unwrap().to_file_path().unwrap(), root.join("docs/Read me.html"));
+        assert_eq!(Url::parse(&shown).unwrap().to_file_path().unwrap().canonicalize().unwrap(), root.join("docs/Read me.html"));
         // The same folder keeps its address for the tab, so the tab's history still loads.
         assert_eq!(pages.open_file("main", "tab", &root.join("docs/Read me.html").to_string_lossy()).unwrap(), page);
         let index = pages.open_file("main", "tab", &root.to_string_lossy()).unwrap();
         assert!(index.path().ends_with("/index.html"));
-        assert_eq!(Url::parse(&pages.display(&index).unwrap()).unwrap().to_file_path().unwrap(), root.join("index.html"));
+        assert_eq!(Url::parse(&pages.display(&index).unwrap()).unwrap().to_file_path().unwrap().canonicalize().unwrap(), root.join("index.html"));
         pages.release_tab("main", "tab");
         assert_eq!(pages.display(&page), None);
         std::fs::remove_dir_all(root).unwrap();

@@ -1123,7 +1123,7 @@ mod tests {
             let output = git.command().args(args).current_dir(&source).output().unwrap();
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         }
-        format!("file://{}", source.display())
+        tauri::Url::from_file_path(source).unwrap().to_string()
     }
 
     /// The store's folder of a test, where its ledger goes.
@@ -1167,13 +1167,14 @@ mod tests {
         let root = store(temp.path());
         let git = fixture_git(temp.path(), "[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n");
         let url = source_repository(temp.path(), &git);
-        let destination = temp.path().join("nested/demo");
+        let destination = temp.path().join("nested").join("demo");
         let claimed = claim(Request { remote_url: url.clone(), destination: destination.clone(), repository: Some("octo/demo".into()) }, git.clone(), &root).unwrap();
         assert!(destination.is_dir(), "the project folder is there before git starts");
         assert_eq!(clone_block_reason(&root, &claimed.path), Some(STILL_CLONING));
         assert_eq!(claimed.repository.as_deref(), Some("octo/demo"));
-        let ledger = std::fs::read_to_string(root.join(LEDGER)).unwrap();
-        assert!(ledger.contains(&claimed.path) && ledger.contains("octo/demo"), "{ledger}");
+        let ledger: Ledger = serde_json::from_slice(&std::fs::read(root.join(LEDGER)).unwrap()).unwrap();
+        assert_eq!(ledger.clones[0].path, claimed.path);
+        assert_eq!(ledger.clones[0].repository, claimed.repository);
         launch(&claimed.path);
         let path = claimed.path;
         let done = wait_until_settled(&path);
@@ -1224,7 +1225,7 @@ mod tests {
         let root = store(temp.path());
         let git = fixture_git(temp.path(), "");
         let destination = temp.path().join("broken");
-        let missing = format!("file://{}", temp.path().join("no-such-repository").display());
+        let missing = tauri::Url::from_file_path(temp.path().join("no-such-repository")).unwrap().to_string();
         let path = start(&missing, &destination, &git, &root).unwrap();
         let failed = wait_until_settled(&path);
         assert_eq!(failed.phase, Phase::Failed);

@@ -1660,14 +1660,16 @@ mod tests {
     // USG-21
     #[test]
     fn the_folders_come_from_the_agents_own_variables_only_when_absolute() {
-        let home = Path::new("/home/test");
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home/test");
+        let claude = root.path().join("data/claude");
         let none = |_: &str| None;
-        assert_eq!(outside_dirs(home, none), (PathBuf::from("/home/test/.claude/projects"), PathBuf::from("/home/test/.codex/sessions")));
+        assert_eq!(outside_dirs(&home, none), (home.join(".claude/projects"), home.join(".codex/sessions")));
         let set = |name: &str| match name {
-            "CLAUDE_CONFIG_DIR" => Some("/data/claude".to_string()),
+            "CLAUDE_CONFIG_DIR" => Some(claude.to_string_lossy().into_owned()),
             "CODEX_HOME" => Some("relative/codex".to_string()),
             _ => None,
         };
-        assert_eq!(outside_dirs(home, set), (PathBuf::from("/data/claude/projects"), PathBuf::from("/home/test/.codex/sessions")));
+        assert_eq!(outside_dirs(&home, set), (claude.join("projects"), home.join(".codex/sessions")));
     }
 }
