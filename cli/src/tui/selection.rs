@@ -82,17 +82,17 @@ impl Selection {
         std::mem::take(&mut self.dragging)
     }
 
-    /// `lines` new lines landed below the transcript, so every line counted from the bottom moves up by that many.
-    pub fn shift(&mut self, lines: usize) {
+    /// The transcript below gained `lines` lines (fewer when negative), so every line counted from the bottom moves by that many.
+    pub fn shift(&mut self, lines: isize) {
         for point in [&mut self.anchor, &mut self.cursor, &mut self.pressed].into_iter().flatten() {
-            point.line += lines;
+            point.line = point.line.saturating_add_signed(lines);
         }
         if let Some((_, start, end)) = &mut self.unit {
-            start.line += lines;
-            end.line += lines;
+            start.line = start.line.saturating_add_signed(lines);
+            end.line = end.line.saturating_add_signed(lines);
         }
         if let Some((_, point, _)) = &mut self.last_click {
-            point.line += lines;
+            point.line = point.line.saturating_add_signed(lines);
         }
     }
 

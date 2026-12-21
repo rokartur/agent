@@ -199,17 +199,18 @@ impl App {
         // The last two columns are kept for a gap and the scrollbar, so text does not rewrap when it appears.
         let content_width = width.saturating_sub(2);
         let (mut transcript, mut total, mut prompts) = self.transcript_tail(content_width, room + self.scroll);
-        // Scroll counts lines up from the bottom, so a scrolled-up view or a drag in progress moves up by what streamed in below it.
+        // Scroll counts lines up from the bottom, so a scrolled-up view or a drag in progress moves by what streamed in or folded away below it.
         let (last_total, last_width) = (self.layout.transcript_total, self.layout.content_width);
         // A new width rewraps every line, so the selected lines no longer hold the selected text.
         if content_width != last_width {
             self.selection = Selection::default();
             self.edge_drag = None;
         }
-        if content_width == last_width && total > last_total {
-            self.selection.shift(total - last_total);
+        if content_width == last_width && total != last_total {
+            let moved = total as isize - last_total as isize;
+            self.selection.shift(moved);
             if self.scroll > 0 || self.selection.dragging {
-                self.scroll += total - last_total;
+                self.scroll = self.scroll.saturating_add_signed(moved);
                 (transcript, total, prompts) = self.transcript_tail(content_width, room + self.scroll);
             }
         }

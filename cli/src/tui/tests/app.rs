@@ -735,6 +735,28 @@ fn a_jump_to_the_bottom_follows_new_output_while_a_finished_selection_is_still_h
 }
 
 #[test]
+fn a_selection_stays_on_its_text_when_lines_below_it_fold_away() {
+    let home = std::env::temp_dir().join(format!("agent-tui-fold-below-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let _ = std::fs::remove_dir_all(&home);
+    app.push(Item::User("https://nlnet.nl/propose/ ogarnij ten wniosek".into()));
+    app.push(Item::Error("one".into()));
+    app.push(Item::Error("two\nthree\nfour".into()));
+    let prompt_row = |rows: &[Line]| rows.iter().position(|row| text(row).contains("ogarnij")).expect("the prompt is drawn");
+    let selected = |row: &Line| row.iter().filter(|s| s.style.selected).map(|s| s.text.as_str()).collect::<String>();
+    let row = prompt_row(&app.frame(200, 20).0) as u16;
+    let mouse = |kind, column| MouseEvent { kind, row, column, modifiers: KeyModifiers::NONE };
+    app.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 30));
+    app.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 40));
+    let rows = app.frame(200, 20).0;
+    assert_eq!(selected(&rows[prompt_row(&rows)]), "arnij ten w");
+
+    app.entries.pop();
+    let rows = app.frame(200, 20).0;
+    assert_eq!(selected(&rows[prompt_row(&rows)]), "arnij ten w");
+}
+
+#[test]
 fn a_click_on_the_jump_pill_returns_to_the_bottom() {
     let home = std::env::temp_dir().join(format!("agent-tui-pill-{}", std::process::id()));
     let mut app = test_app(&home);
