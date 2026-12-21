@@ -459,6 +459,9 @@ pub struct SessionMeta {
     /// The account of its agent the session runs under; empty for the agent's own config directory.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub account: String,
+    /// The bot that owns the session (`bots::Bot`); empty for one without a bot.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bot: String,
     /// Keep fields from a newer window when a rename or a draft rewrites this entry.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
