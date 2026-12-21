@@ -1595,6 +1595,75 @@ pub(super) fn anthropic_reply(call: Option<(&str, &str, Value)>) -> String {
     events.iter().map(|event| format!("event: x\ndata: {event}\n\n")).collect()
 }
 
+#[test]
+fn web_search_allows_another_model_step_before_the_results_arrive() {
+    if std::env::var("SEARXNG_URL").is_ok() {
+        return;
+    }
+    for async_tools in [false, true] {
+        let home = std::env::temp_dir().join(format!("agent-cli-web-bg-{}-{async_tools}", std::process::id()));
+        std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let config = json!({"searxngUrl": format!("http://{}", server.local_addr().unwrap())});
+        std::fs::write(home.join(".agents/web-search.json"), config.to_string()).unwrap();
+        let (release, proceed) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut reader = BufReader::new(&stream);
+            while reader.read_line(&mut String::new()).unwrap() > 2 {}
+            proceed.recv_timeout(Duration::from_secs(5)).unwrap();
+            let body = r#"{"results":[{"title":"Test hit","url":"https://example.org","content":"delayed snippet"}]}"#;
+            write!(stream, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        });
+        let search = anthropic_reply(Some(("toolu_search", "WebSearch", json!({"query":"test", "provider":"searxng"}))));
+        let next = if async_tools { anthropic_reply(Some(("toolu_wait", "wait", json!({})))) } else { anthropic_reply(None) };
+        let (client, requests) = crate::api::images::tests::fake_anthropic_client(&home, &[(200, &search), (200, &next), (200, &anthropic_reply(None))]);
+        let model = "claude-web";
+        let listed = Model { provider: "anthropic".into(), id: model.into(), context_window: 200_000, max_tokens: 8192, async_tools, ..Default::default() };
+        std::fs::write(home.join(".agents/cache/models.json"), crate::api::models::to_cache(&[listed])).unwrap();
+        assert!(client.load_cached_catalog(model));
+        let settings = crate::settings::load(&home).unwrap();
+        let session = Session::start(&home.join("sessions"), true, &home, model).unwrap();
+        let mut agent = Agent::new(client, &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+        agent.auto_compact = false;
+        agent.web = Arc::new(tools::web::Web::new(&home, home.join("store")));
+        agent.model = model.into();
+        agent.tools = agent.tool_schemas();
+        *agent.permission_mode.lock().unwrap() = Mode::FullAccess;
+        let (fetch, _) = agent.run_tool("fetch", "WebFetch", &json!({"url":"http://localhost/"}), &[], &mut |_| {});
+        assert!(fetch.contains("local or private address"), "{fetch}");
+        let mut steps = 0;
+        let mut reports = Vec::new();
+        let answer = agent.prompt("search", &mut |event| match event {
+            Event::TurnEnd { .. } => {
+                steps += 1;
+                if steps == 2 {
+                    release.send(()).unwrap();
+                }
+            }
+            Event::FollowUp { text, .. } => reports.push(text),
+            _ => {}
+        });
+        assert_eq!(answer, Ok("ok".into()));
+        worker.join().unwrap();
+        assert_eq!(reports.len(), 1);
+        assert!(!agent.has_background_work());
+        let bodies: Vec<_> = requests.try_iter().map(|(_, _, body)| body).collect();
+        assert_eq!(bodies.len(), 3);
+        let last = |i: usize| bodies[i]["messages"].as_array().unwrap().last().unwrap()["content"].clone();
+        assert_eq!(last(1)[0]["status"] == "running", async_tools);
+        assert!(!last(1).to_string().contains("Test hit"));
+        assert!(last(2).to_string().contains("Test hit"), "{}", last(2));
+        if async_tools {
+            assert_eq!(last(2)[1]["tool_use_id"], "toolu_search");
+        }
+        let id = reports[0].split("responseId \"").nth(1).unwrap().split('"').next().unwrap();
+        let content = agent.web.run("GetSearchContent", &json!({"responseId":id, "queryIndex":0})).unwrap();
+        assert!(content.contains("delayed snippet"));
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
 /// Prompts an agent on `model`, which takes async tools, with `command` in a background Bash call and then `wait`
 /// with `wait_input`; returns the last message of each request, the reply, and the agent.
 fn run_async_bash(name: &str, model: &str, command: &str, wait_input: Value) -> (Vec<Value>, Result<String, String>, Agent) {

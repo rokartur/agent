@@ -728,7 +728,7 @@
   },
   {
     "name": "WebSearch",
-    "description": "Search the web for titles and source URLs. Each call allows up to eight backend searches. Call again for additional research. Use WebFetch to read a page. When a responseId is returned, retrieve stored results with GetSearchContent.",
+    "description": "Search the web in the background for titles and source URLs. Continue independent work while results arrive automatically. Inside Code, await the result directly. Each call allows up to eight backend searches. Call again for additional research. Use WebFetch to read a page. When a responseId is returned, retrieve stored results with GetSearchContent.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -752,7 +752,7 @@
   },
   {
     "name": "WebFetch",
-    "description": "Fetch web pages or GitHub repositories; full content is kept for GetSearchContent by the returned responseId.",
+    "description": "Fetch web pages or GitHub repositories without a prior WebSearch; full content is kept for GetSearchContent by the returned responseId.",
     "input_schema": {
       "type": "object",
       "properties": {

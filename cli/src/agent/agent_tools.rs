@@ -34,7 +34,7 @@ impl Agent {
         let limit = Duration::from_secs(input["timeout_seconds"].as_u64().unwrap_or(u64::MAX)).min(bg::BLOCK_AT_MOST);
         let running = || self.has_background_work() || self.terminals.lock().unwrap().running() > 0;
         let typed = || !self.steering.lock().unwrap().is_empty();
-        let arrived = || !self.follow_ups.lock().unwrap().is_empty();
+        let arrived = || self.search_ready() || !self.follow_ups.lock().unwrap().is_empty();
         let mut aborted = false;
         while alone && started.elapsed() < limit && running() && !typed() && !arrived() {
             if self.abort.load(Ordering::Relaxed) {

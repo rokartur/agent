@@ -12,6 +12,7 @@ use find::Mode;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// pi's maxInlineContentChars: the most one tool result or content page carries.
@@ -64,12 +65,12 @@ pub struct Web {
     home: PathBuf,
     config_path: PathBuf,
     dir: PathBuf,
-    ids: VecDeque<String>,
+    ids: Mutex<VecDeque<String>>,
 }
 
 impl Drop for Web {
     fn drop(&mut self) {
-        if !self.ids.is_empty() {
+        if !self.ids.get_mut().unwrap().is_empty() {
             _ = std::fs::remove_dir_all(&self.dir);
         }
     }
@@ -77,7 +78,7 @@ impl Drop for Web {
 
 impl Web {
     pub fn new(home: &Path, dir: PathBuf) -> Web {
-        Web { home: home.to_path_buf(), config_path: home.join(".agents/web-search.json"), dir, ids: VecDeque::new() }
+        Web { home: home.to_path_buf(), config_path: home.join(".agents/web-search.json"), dir, ids: Mutex::default() }
     }
 
     /// The provider order from /settings, read per call like the other settings.
@@ -85,7 +86,7 @@ impl Web {
         Ok(crate::settings::load(&self.home)?.sort_providers(&providers::PROVIDERS))
     }
 
-    pub fn run(&mut self, name: &str, input: &Value) -> Result<String, String> {
+    pub fn run(&self, name: &str, input: &Value) -> Result<String, String> {
         match name {
             "WebSearch" => self.web_search(input),
             "WebFetch" => self.fetch_content(input),
@@ -94,14 +95,15 @@ impl Web {
     }
 
     /// Stores `entry` under a fresh responseId, dropping the oldest past the limit.
-    fn store(&mut self, mut entry: Value) -> Result<String, String> {
+    fn store(&self, mut entry: Value) -> Result<String, String> {
         let id = format!("{}{}", crate::process::base36(crate::process::now_ms()), crate::api::oauth::random_hex(3));
         entry["id"] = json!(id);
         crate::process::private_dir(&self.dir)?;
         std::fs::write(self.dir.join(format!("{id}.json")), entry.to_string()).map_err(|e| format!("Cannot store web result: {e}"))?;
-        self.ids.push_back(id.clone());
-        while self.ids.len() > STORED_RESPONSES {
-            let old = self.ids.pop_front().expect("ids is over the limit");
+        let mut ids = self.ids.lock().unwrap();
+        ids.push_back(id.clone());
+        while ids.len() > STORED_RESPONSES {
+            let old = ids.pop_front().expect("ids is over the limit");
             _ = std::fs::remove_file(self.dir.join(format!("{old}.json")));
         }
         Ok(id)
@@ -109,14 +111,14 @@ impl Web {
 
     /// Only ids this session stored are read, so a responseId never names a path.
     fn stored(&self, id: &str) -> Option<Value> {
-        if !self.ids.iter().any(|known| known == id) {
+        if !self.ids.lock().unwrap().iter().any(|known| known == id) {
             return None;
         }
         let text = std::fs::read_to_string(self.dir.join(format!("{id}.json"))).ok()?;
         serde_json::from_str(&text).ok()
     }
 
-    fn web_search(&mut self, input: &Value) -> Result<String, String> {
+    fn web_search(&self, input: &Value) -> Result<String, String> {
         let mut queries = search_queries(input);
         if queries.is_empty() {
             return Err("Error: No query provided. Use 'query' or 'queries' parameter.".into());
@@ -461,19 +463,20 @@ mod tests {
 
     #[test]
     fn store_keeps_the_last_twenty_and_refuses_unknown_ids() {
-        let mut web = web("store");
+        let web = web("store");
         let first = web.store(json!({"type": "fetch", "urls": []})).unwrap();
         for _ in 0..STORED_RESPONSES {
             web.store(json!({"type": "fetch", "urls": []})).unwrap();
         }
         assert!(web.stored(&first).is_none());
-        assert!(web.stored(web.ids.back().unwrap()).is_some());
+        let last = web.ids.lock().unwrap().back().unwrap().clone();
+        assert!(web.stored(&last).is_some());
         assert!(web.stored("../../etc/passwd").is_none());
     }
 
     #[test]
     fn get_search_content_pages_a_fetched_url() {
-        let mut web = web("page");
+        let web = web("page");
         let content = "line\n".repeat(10_000);
         let id = web.store(fetch_entry(&[Page { url: "https://a.dev".into(), title: "A".into(), content, error: None }])).unwrap();
         let page = web.get_search_content(&json!({"responseId": id, "offset": 49_990, "limit": 100})).unwrap();
@@ -486,7 +489,7 @@ mod tests {
 
     #[test]
     fn get_search_content_slices_search_results_under_the_cap() {
-        let mut web = web("search");
+        let web = web("search");
         let hits: Vec<Value> = (0..400).map(|i| json!({"title": format!("T{i}"), "url": format!("https://x.dev/{i}"), "snippet": "s".repeat(100)})).collect();
         let id = web.store(json!({"type": "search", "queries": [{"query": "q", "answer": "", "results": hits, "providers": ["ddg"]}]})).unwrap();
         let page = web.get_search_content(&json!({"responseId": id, "queryIndex": 0})).unwrap();
