@@ -10,8 +10,6 @@ pub(super) struct Info {
     pub focused: bool,
 }
 
-const ACCENT: Style = Style::rgb(0xff535f).bold();
-
 impl App {
     pub(super) fn info_key(&mut self, key: KeyEvent) {
         if key.code == KeyCode::Char('s') && key.modifiers.contains(KeyModifiers::CONTROL) {
@@ -228,7 +226,7 @@ fn stats(report: &usage::Totals, info: &Info, width: usize, now: u64) -> Vec<Lin
         if i > 0 {
             ranges.push(span(" · ", MUTED));
         }
-        ranges.push(span(*label, if info.period == i { ACCENT } else { MUTED }));
+        ranges.push(span(*label, if info.period == i { BRIGHT.bold() } else { MUTED }));
     }
     rows.extend(wrap(&ranges, width, &vec![]));
     rows.push(vec![]);
@@ -270,7 +268,7 @@ fn stats(report: &usage::Totals, info: &Info, width: usize, now: u64) -> Vec<Lin
         let days: usage::Days = period.daily.keys().map(|d| (*d, report.days[d])).collect();
         let (current, longest) = streaks(&days, now);
         let peak = days.iter().max_by_key(|(day, n)| (**n, **day)).map(|(day, _)| format!("{} {}", MONTHS[(day / 100 % 100 - 1) as usize], day % 100)).unwrap_or_default();
-        let field = |key: &str, value: String| vec![span(format!("{key}: "), PLAIN), span(value, ACCENT)];
+        let field = |key: &str, value: String| vec![span(format!("{key}: "), MUTED), span(value, BRIGHT)];
         pair(field("Favorite model", models[0].0.clone()), field("Total tokens", tokens(total)));
         pair(field("Sessions", period.sessions.to_string()), field("Longest session span", duration(Duration::from_millis(period.longest_ms))));
         pair(field("Active days", days.len().to_string()), field("Longest streak", format!("{longest} days")));
