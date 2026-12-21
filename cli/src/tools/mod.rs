@@ -688,23 +688,43 @@ const DEFAULT_MATCHES: u64 = 100;
 const MAX_MATCHES: u64 = 1000;
 
 fn search(program: &str, args: &[String], cwd: &Path, abort: &AtomicBool, ok_codes: &[i32]) -> Result<String, String> {
-    let mut child = process::command(program).args(args).current_dir(cwd).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("Cannot run {program}: {e}"))?;
-    let mut stderr = child.stderr.take().expect("stderr is piped");
-    let stderr = std::thread::spawn(move || {
-        let mut text = Vec::new();
-        let _ = stderr.read_to_end(&mut text);
-        String::from_utf8_lossy(&text).trim().to_string()
-    });
-    let mut stdout = Vec::new();
-    // Headless and print mode have no Esc, so a walk of `/` or a hung network mount needs its own limit.
+    // A shim can print partial results before retrying rg on exit 2. Buffer each
+    // attempt separately so Grep and Glob never see the same matches twice.
     let deadline = Instant::now().checked_add(Duration::from_secs(120));
-    let (status, killed) = wait_streaming(child, abort, deadline, |chunk| stdout.extend_from_slice(chunk))?;
-    match killed {
-        Some(Killed::Timeout) => return Err(format!("{program} timed out after 120s")),
-        Some(Killed::Aborted) => return Err(format!("{program} aborted")),
-        None => {}
-    }
-    let code = exit_code(status);
+    let mut blood = cfg!(unix) && program == "rg" && std::env::var_os("BLOOD_SHIM_OFF").as_deref() != Some(std::ffi::OsStr::new("1"));
+    let (code, stdout, stderr) = loop {
+        let mut cmd = process::tool_command(if blood { "bgrep" } else { program });
+        if cfg!(unix) && !blood {
+            cmd.env("BLOOD_SHIM_OFF", "1");
+        }
+        let mut child = match cmd.args(args).current_dir(cwd).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+            Ok(child) => child,
+            Err(_) if blood => {
+                blood = false;
+                continue;
+            }
+            Err(e) => return Err(format!("Cannot run {program}: {e}")),
+        };
+        let mut stderr = child.stderr.take().expect("stderr is piped");
+        let stderr = std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = stderr.read_to_end(&mut text);
+            String::from_utf8_lossy(&text).trim().to_string()
+        });
+        let mut stdout = Vec::new();
+        let (status, killed) = wait_streaming(child, abort, deadline, |chunk| stdout.extend_from_slice(chunk))?;
+        match killed {
+            Some(Killed::Timeout) => return Err(format!("{program} timed out after 120s")),
+            Some(Killed::Aborted) => return Err(format!("{program} aborted")),
+            None => {}
+        }
+        let code = exit_code(status);
+        if blood && code == 2 {
+            blood = false;
+            continue;
+        }
+        break (code, stdout, stderr);
+    };
     let stdout = String::from_utf8_lossy(&stdout).trim_end_matches('\n').to_string();
     // rg exits 2 when any path failed; with --json it still prints a summary event, so only a match makes it a partial success.
     let matched = if args.iter().any(|arg| arg == "--json") { stdout.contains("\"type\":\"match\"") } else { !stdout.is_empty() };

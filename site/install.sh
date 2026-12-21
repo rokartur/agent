@@ -50,6 +50,63 @@ package() {
   esac
 }
 
+# Private tools for Agent. Keep the system commands available for fallback.
+blood_tool() (
+  tool=$1
+  version=$2
+  archive="$tool-$version-$platform.tar.gz"
+  dest="$blood/bin/$tool"
+  if [ -x "$dest" ] && "$dest" --version >/dev/null 2>&1; then return 0; fi
+  echo "Installing $tool $version for Agent"
+  curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 10 --max-time 60 \
+    "https://blood-lang.org/releases/$tool/v$version/$archive" -o "$scratch/$archive" || return 1
+  [ "$(checksum "$scratch/$archive")" = "$3" ] || return 1
+  tar -xOzf "$scratch/$archive" "$tool" > "$scratch/$tool" || return 1
+  chmod 755 "$scratch/$tool" && "$scratch/$tool" --version >/dev/null && mv "$scratch/$tool" "$dest"
+)
+
+install_blood() (
+  [ "${AGENT_INSTALL_BLOOD:-1}" != 0 ] || return 0
+  case "$os-$arch" in
+    macos-aarch64) platform=macos-arm64 ;;
+    macos-x86_64) [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = 1 ] || return 0; platform=macos-arm64 ;;
+    linux-aarch64) platform=linux-arm64 ;;
+    linux-x86_64) platform=linux-x86_64-baseline ;;
+    *) return 0 ;;
+  esac
+  if [ "$os" = linux ] && ! getconf GNU_LIBC_VERSION >/dev/null 2>&1; then return 0; fi
+  blood="$(cd "$dir" && pwd -P)/.agent-blood"
+  mkdir -p "$blood/bin" || return 1
+  case "$platform" in
+    macos-arm64)
+      blood_tool bgrep 0.1.7 703ec8375514d3df9766e55b6d1fb4808be2fe4a436f2adfa0be6fab77621880 || warn bgrep
+      blood_tool bfd 0.1.2 98f58a5f0cd5b16379774e23f280b5c733b6664d188457c47eda6b57d6185a07 || warn bfd
+      blood_tool bdu 0.1.1 a38e2f7dbdbd5981c7fcfeecd1b9e95b36fbba3410e3356ab765a8fdd3b3203e || warn bdu
+      blood_tool bjq 0.1.1 925d9e7f916bc19da97105fc5376711c7f9c6b9102b64bdc4a0285b6b08f550f || warn bjq
+      blood_tool bawk 0.1.1 769563443294f135e85c322ff4a4e6b79a1f6188ca4f543e85c234d59cece025 || warn bawk
+      blood_tool blood-tools 0.2.0 63c5a5765ef1847f95c499aa370a7d18fc9eab59935908a6d5c3c1e6873fd03c || warn blood-tools
+      ;;
+    linux-arm64)
+      blood_tool bgrep 0.1.7 43a42d64d1d865c31e8c68d7f28cbd7e5e68468a47aa822eaf2ba8f5c8079907 || warn bgrep
+      blood_tool bfd 0.1.2 c5345c3eaa4f64775d0448458c535bd2e4873c5e5d24878a80ca5e05e8e024da || warn bfd
+      blood_tool bdu 0.1.1 078f9fe417faf4319e95432f9f8f04b51c0883d63dbf4e1b01708f351644f2ca || warn bdu
+      blood_tool bjq 0.1.1 0cdde2d0d8165cd9e4465078700ba9a6cd37ab0f255ae63d45ad14d11d9be26d || warn bjq
+      blood_tool bawk 0.1.1 0901611f1458dee32495c1066779bf5f1b74588948dfce0a4f5b94f6519cfc8d || warn bawk
+      blood_tool blood-tools 0.2.0 e9c29c2a842d753bac059e9839947cc50ff3741e878793fd08370c1107887a8f || warn blood-tools
+      ;;
+    linux-x86_64-baseline)
+      blood_tool bgrep 0.1.7 a90b04b757c5e06066c7af1ce5783b796010681f3ec817fd2c4b42e4e2b57d59 || warn bgrep
+      blood_tool bfd 0.1.2 4db5411ac587ff0eb314d0e1d683ceca46796c8e52d0ea0df933fe425297690a || warn bfd
+      blood_tool bdu 0.1.1 5879248182be54f8ea2aa17616d3e53dd4891d4c562f17df71a803e68275e59d || warn bdu
+      blood_tool bjq 0.1.1 d1e54ee9a7af3a09183441ece842d0d402009f4b74042980a74ee575477f2852 || warn bjq
+      blood_tool bawk 0.1.1 d811d127d51830664fe3a366c9a8943dde49625a77b6d51809f9168343b9a0a4 || warn bawk
+      blood_tool blood-tools 0.2.0 c725c78a6db08f48ca5ea067e063368095369ce82f33e514a53f746a0673c8c4 || warn blood-tools
+      ;;
+  esac
+  [ -x "$blood/bin/blood-tools" ] || return 1
+  PATH="$blood/bin:$PATH" "$blood/bin/blood-tools" shim --all --dir "$blood/shims"
+)
+
 dependencies() {
   manager=
   sudo=
@@ -114,6 +171,7 @@ dependencies() {
   portable rg "BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-$target.tar.gz" "$rg_sha" || warn rg
   portable fd "sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-$target.tar.gz" "$fd_sha" || warn fd
 
+  install_blood || warn blood-tools
   [ "${AGENT_INSTALL_DEPS:-all}" = all ] || return 0
   if [ "$os" = linux ] && ! has convert; then
     package magick imagemagick || warn ImageMagick

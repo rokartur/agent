@@ -82,6 +82,10 @@ Rerun the install command to fill in missing tools. Set `AGENT_INSTALL_DEPS` in 
 - `core` checks for Bun, Git, Bash, grep, ripgrep and fd.
 - `none` installs only the agent.
 
+Both `core` and `all` try to install Blood on Apple Silicon and glibc Linux (arm64 and x86_64). Agent checks each archive against a pinned SHA-256 and runs the tool before enabling it. Set `AGENT_INSTALL_BLOOD=0` to skip this step. Intel Macs and musl Linux keep the regular tools. Windows uses ripgrep, fd and the usual shell commands.
+
+Agent looks in `.agent-blood` beside its executable for `bgrep`, `bfd`, `bdu`, `bjq` and `bawk`. In Agent shells these take the names `rg`, `fd`, `du`, `jq` and `awk`. The installer leaves system commands and shell profiles alone. Grep and Glob retry with ripgrep if bgrep cannot start or exits with code 2. Start Agent with `BLOOD_SHIM_OFF=1` to bypass the replacements.
+
 On macOS and Linux the installer verifies the SHA-256 of Bun, ripgrep and fd before installing them alongside the agent. Add that directory to your PATH. Other packages use Homebrew, apt-get, dnf, pacman or apk and may require sudo on Linux. On Windows the installer uses winget or Chocolatey. Open a new terminal after installation. If a package fails, the installer warns and continues. Features that need that package remain unavailable until you install it.
 
 ## Windows
