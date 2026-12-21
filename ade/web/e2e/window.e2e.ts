@@ -1,13 +1,33 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { closeTarget, expect, invoke, newHome, pageTargets, readIndex, readSession, seedIndex, test } from "./app";
+import {
+  enableThreadWindows,
+  closeTarget,
+  expect,
+  invoke,
+  newHome,
+  pageTargets,
+  poppedTab,
+  readIndex,
+  readSession,
+  seedIndex,
+  test,
+  withPopup,
+} from "./app";
 import type { Page } from "@playwright/test";
 
-const session = (id: string, title: string, updated: number) => ({
+function windowRepo(home: string) {
+  const cwd = join(home, "repo");
+  mkdirSync(cwd);
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd });
+  return cwd;
+}
+
+const session = (cwd: string, id: string, title: string, updated: number) => ({
   id,
   title,
-  cwd: process.cwd(),
+  cwd,
   updated,
   command: [],
 });
@@ -58,7 +78,10 @@ test("a layout the gpui ADE wrote opens, and a lane comes back after a restart w
   launch,
 }) => {
   const home = newHome();
-  seedIndex(home, [session("first", "First", 2), session("second", "Second", 1), gpuiLayout]);
+  const cwd = windowRepo(home);
+  seedIndex(home, [session(cwd, "first", "First", 2), session(cwd, "second", "Second", 1), gpuiLayout]);
+  const index = join(home, ".agents", "app", "index.log");
+  const before = readFileSync(index);
   let app = await launch(home);
   const lane = app.page.locator('[data-tab="lane:second"]');
   await expect(lane).toHaveText("Second");
@@ -88,6 +111,7 @@ test("a layout the gpui ADE wrote opens, and a lane comes back after a restart w
   await expect.poll(() => below(app.page)).toBe(true);
   // A press on the tab saved its activation before the drop; the quit below must come after the drop's save.
   await expect.poll(() => JSON.stringify(lastLayout(home))).toContain('"axis":"column"');
+  expect(readFileSync(index + ".pre-migration").subarray(0, before.length)).toEqual(before);
 
   expect(await app.quit()).toBe(0);
   app = await launch(home);
@@ -96,15 +120,182 @@ test("a layout the gpui ADE wrote opens, and a lane comes back after a restart w
   await app.quit();
 });
 
+test("WIN-58/59: Labs gates the thread menu, and both windows can return the last edit", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(windowRepo(home), "first", "First", 1)]);
+  const app = await launch(home);
+  const page = app.page;
+  const title = page.getByRole("button", { name: "Thread actions for First", exact: true });
+  const action = page.getByRole("menuitem", { name: "Pop out into window" });
+  await title.click();
+  const find = page.getByRole("menuitem", { name: "Find in thread" });
+  await expect(find).toBeVisible();
+  await expect(find.locator('[aria-hidden="true"][style*="mask-image"]')).toHaveCount(1);
+  expect(await find.evaluate((item) => item instanceof HTMLElement && item.offsetHeight)).toBe(28);
+  expect(await find.evaluate((item) => item.closest<HTMLElement>('[role="menu"]')?.offsetWidth)).toBe(251);
+  await expect(action).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+," : "Control+,");
+  await page.locator("nav.settings-nav").getByRole("button", { name: "Labs", exact: true }).click();
+  await page.getByRole("button", { name: "I understand" }).click();
+  const toggle = page.getByRole("switch", { name: "Thread pop-out windows" });
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await page.keyboard.press("Escape");
+  const message = (target: Page) => target.getByTestId("chat").getByRole("textbox", { name: "Message", exact: true });
+  await message(page).fill("main draft");
+  for (const source of ["popup", "main"]) {
+    await title.click();
+    await action.click();
+    const id = await poppedTab(app.port, "chat", 2);
+    await withPopup(
+      app.port,
+      id,
+      async (popup) => {
+        await expect(message(popup)).toHaveValue(source === "popup" ? "main draft" : "popup edit");
+        await expect(page.getByText("This thread is in its own window", { exact: true })).toBeVisible();
+        await page.getByRole("button", { name: "Show window", exact: true }).click();
+        await expect.poll(() => popup.evaluate(() => document.hasFocus())).toBe(true);
+        await expect(page.getByTestId("chat")).toHaveCount(0);
+        await message(popup).fill(source + " edit");
+        if (source === "popup") await popup.getByRole("button", { name: "Return to main window", exact: true }).click();
+        else await page.getByRole("button", { name: "Bring back here" }).click();
+        await expect(message(page)).toHaveValue(source + " edit");
+      },
+      false,
+    );
+  }
+  expect(await app.quit()).toBe(0);
+});
+
+test("WIN-58: the thread.popout binding and sidebar return a thread even after disabling Labs", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(windowRepo(home), "first", "First", 1)]);
+  writeFileSync(
+    join(home, ".agents", "app", "keybindings.json"),
+    JSON.stringify([{ key: "mod+shift+u", command: "thread.popout" }]),
+  );
+  const app = await launch(home);
+  const page = app.page;
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+  await enableThreadWindows(page);
+  await page.keyboard.press("ControlOrMeta+Shift+KeyU");
+  const target = await poppedTab(app.port, "chat", 2);
+  await withPopup(
+    app.port,
+    target,
+    async (popup) => {
+      await expect(popup.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+      await enableThreadWindows(page, false);
+      await page.locator('[data-session="first"]').click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Return to main window" }).click();
+      await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+    },
+    false,
+  );
+  await page.locator('[data-session="first"]').click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Rename…" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Pop out into window" })).toHaveCount(0);
+  await app.quit();
+});
+
+test("WIN-58: command palette moves a conversation and brings it back", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(windowRepo(home), "first", "First", 1)]);
+  const app = await launch(home);
+  const page = app.page;
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+  const palette = async (label: string) => {
+    await page.keyboard.press("ControlOrMeta+k");
+    const dialog = page.getByRole("dialog", { name: "Command palette" });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.type(label);
+    await expect(dialog.getByText(label, { exact: true })).toBeVisible();
+    await page.keyboard.press("Enter");
+  };
+  await enableThreadWindows(page);
+  await palette("Pop out into window");
+  const id = await poppedTab(app.port, "chat", 2);
+  await withPopup(
+    app.port,
+    id,
+    async (popup) => {
+      await expect(popup.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+      await palette("Return to main window");
+      await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+    },
+    false,
+  );
+  await app.quit();
+});
+
+test("WIN-60: closing the main window closes both detached windows", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(windowRepo(home), "first", "First", 1)]);
+  const app = await launch(home);
+  const [main] = await pageTargets(app.port);
+  for (const [tab, count] of [
+    ["diff", 2],
+    ["files", 3],
+  ] as const) {
+    await app.page.locator('[data-tab="' + tab + '"]').click({ button: "right" });
+    await app.page.getByRole("menuitem", { name: "Pop out", exact: true }).click();
+    await poppedTab(app.port, tab, count);
+  }
+  await closeTarget(app.port, main!.id);
+  await expect.poll(() => app.process.exitCode, { timeout: 10000 }).toBe(0);
+  await app.browser.close();
+});
+
+test("WIN-60: the native browser stays in the main window when its tab is popped out", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(windowRepo(home), "first", "First", 1)]);
+  const app = await launch(home);
+  const page = app.page;
+  await page.getByRole("button", { name: "Open browser", exact: true }).click();
+  const tab = page.locator('[data-tab^="browser"]');
+  await tab.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Pop out", exact: true }).click();
+  const target = await poppedTab(app.port, "browser", 2);
+  await withPopup(
+    app.port,
+    target,
+    async (popup) => {
+      await expect(page.locator("[data-browser-tab]:visible")).toHaveCount(1);
+      await expect(popup.locator("[data-browser-tab]")).toHaveCount(0);
+      await expect(popup.getByText("This browser tab is in the main window", { exact: true })).toBeVisible();
+      await test
+        .info()
+        .attach("browser-placeholder", { body: await popup.screenshot({ scale: "css" }), contentType: "image/png" });
+      await Promise.all([
+        popup.waitForEvent("close"),
+        popup.getByRole("button", { name: "Return to main window to view browser" }).click(),
+      ]);
+    },
+    false,
+  );
+  await expect(tab).toHaveCount(1);
+  await expect(page.locator("[data-browser-tab]:visible")).toHaveCount(1);
+  await app.quit();
+});
+
 test("a layout saved while the chat is popped out has the chat in the center after a restart", async ({ launch }) => {
   const home = newHome();
-  seedIndex(home, [session("first", "First", 1)]);
+  seedIndex(home, [session(windowRepo(home), "first", "First", 1)]);
   let app = await launch(home);
+  await enableThreadWindows(app.page);
   await app.page.locator('[data-tab="chat"]').click({ button: "right" });
+  // CEF can suspend timers as soon as the other window becomes active.
+  // Leave them paused through the disk assertion so a debounced write cannot rescue it.
+  const clockStart = Date.now();
+  await app.page.clock.install({ time: clockStart });
+  await app.page.clock.pauseAt(clockStart + 1_000);
   await app.page.getByRole("menuitem", { name: "Pop out" }).click();
-  await expect.poll(async () => (await pageTargets(app.port)).length).toBe(2);
+  await poppedTab(app.port, "chat", 2);
   await expect(app.page.locator('[data-tab="chat"]')).toHaveCount(0);
   await expect.poll(() => savedWithout(home, "chat")).toBe(true);
+  await app.page.clock.resume();
 
   expect(await app.quit()).toBe(0);
   app = await launch(home);
@@ -119,14 +310,292 @@ test("a layout saved while the chat is popped out has the chat in the center aft
   };
   await popOut("diff");
   await popOut("files");
-  await expect.poll(async () => (await pageTargets(app.port)).length).toBe(3);
-  const diff = (await pageTargets(app.port)).find((target) => target.url.includes("diff"))!;
-  await closeTarget(app.port, diff.id);
+  await poppedTab(app.port, "files", 3);
+  await closeTarget(app.port, await poppedTab(app.port, "diff", 3));
   await expect(app.page.locator('[data-tab="diff"]')).toHaveCount(1);
   expect(await inDock(app.page, "diff")).toBe("right");
   await popOut("overview");
-  await expect.poll(async () => (await pageTargets(app.port)).length).toBe(3);
+  await poppedTab(app.port, "overview", 3);
   await app.quit();
+});
+
+test("a detached chat stays on the selected session even when the most recent session differs", async ({ launch }) => {
+  const home = newHome();
+  const cwd = windowRepo(home);
+  seedIndex(home, [session(cwd, "latest", "Latest", 99), session(cwd, "007", "Selected", 1)]);
+  const app = await launch(home, {}, { inheritEnv: false });
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "latest");
+  await app.page.locator('[data-session="007"]').click();
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "007");
+  await enableThreadWindows(app.page);
+  await app.page.locator('[data-tab="chat"]').click({ button: "right" });
+  await app.page.getByRole("menuitem", { name: "Pop out" }).click();
+  const target = await poppedTab(app.port, "chat", 2);
+  await withPopup(app.port, target, async (popup) => {
+    await expect(popup.getByTestId("chat")).toHaveAttribute("data-thread", "007");
+  });
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "007");
+  expect(await app.quit()).toBe(0);
+});
+
+test("closing a subscribed chat window releases its read state and keeps the main subscription", async ({ launch }) => {
+  const home = newHome();
+  const cwd = windowRepo(home);
+  const command = [process.env.ADE_APP!, "--fake-agent"];
+  seedIndex(home, [
+    { ...session(cwd, "first", "First", 2), command },
+    { ...session(cwd, "other", "Other", 1), command },
+  ]);
+  const app = await launch(home, { ADE_FAKE_CHUNKS: "3" }, { inheritEnv: false });
+  const { page } = app;
+  const chat = page.getByTestId("chat");
+  const latest = (id: string) => readIndex(home).findLast((row) => row.id === id);
+  const finished = (id: string, unread: boolean) =>
+    expect.poll(() => latest(id)).toMatchObject({ working: false, unread });
+  const send = (target: Page, id: string, text: string) => invoke(target, "send_prompt", { id, text, attachments: [] });
+  await expect(chat).toHaveAttribute("data-thread", "first");
+  await enableThreadWindows(page);
+  await page.locator('[data-tab="chat"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Pop out" }).click();
+  const target = await poppedTab(app.port, "chat", 2);
+  await withPopup(app.port, target, async (popup) => {
+    const detached = popup.getByTestId("chat");
+    await expect(detached.getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();
+    await send(popup, "first", "While detached");
+    await expect(detached.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
+    await finished("first", false);
+    // Switch before closing the popup. Remounting "first" in the main window would hide a leaked view on exit.
+    await page.locator('[data-session="other"]').click();
+    await expect(page.locator("header.window-titlebar h2")).toHaveText("Other");
+    await expect(detached).toHaveAttribute("data-thread", "first");
+    await expect(chat).toHaveAttribute("data-thread", "other");
+    const otherMessage = chat.getByRole("textbox", { name: "Message", exact: true });
+    await otherMessage.fill("Other draft");
+    await page.locator('[data-session="first"]').click();
+    await expect(page.getByRole("button", { name: "Bring back here" })).toBeVisible();
+    await expect(chat).toHaveCount(0);
+    await page.locator('[data-session="other"]').click();
+    await expect(otherMessage).toHaveValue("Other draft");
+  });
+  await expect(chat).toHaveAttribute("data-thread", "other");
+  await expect(chat.getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();
+  await send(page, "first", "After the popup closed");
+  await finished("first", true);
+  await send(page, "other", "Only the main window");
+  await expect(chat.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
+  await finished("other", false);
+  await page.locator('[data-session="first"]').click();
+  await expect(chat.locator('[data-row="user"]')).toHaveText([/While detached/, /After the popup closed/]);
+  await finished("first", false);
+  expect(await app.quit()).toBe(0);
+});
+
+test("a detached terminal keeps the shell, cwd, size, searchable scrollback and single input stream", async ({
+  launch,
+}) => {
+  test.skip(process.platform === "win32", "This PTY probe uses a POSIX shell and stty.");
+  const home = newHome();
+  const cwd = windowRepo(home);
+  const nested = join(cwd, "nested");
+  mkdirSync(nested);
+  // The program asks for the cursor position once on startup, then once while detached. A replay of old output
+  // or two active terminal parsers would send an extra answer to the program. No clipboard access is involved.
+  writeFileSync(
+    join(nested, "probe.cjs"),
+    String.raw`
+const fs = require("node:fs");
+let input = "";
+const ask = () => process.stdout.write("\x1b[6n");
+process.stdin.setRawMode(true);
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  input += chunk;
+  const replies = String((input.match(/\x1b\[\d+;\d+R/g) ?? []).length);
+  fs.writeFileSync("replies", replies);
+  if (chunk.includes("i")) setTimeout(() => fs.writeFileSync("idle", fs.readFileSync("replies")), 5_500);
+  if (chunk.includes("r")) ask();
+  if (chunk.includes("q")) {
+    process.stdin.setRawMode(false);
+    fs.writeFileSync("total", replies);
+    process.exit(0);
+  }
+});
+ask();
+`,
+  );
+  seedIndex(home, [session(cwd, "shell-owner", "Shell owner", 2), session(home, "elsewhere", "Elsewhere", 1)]);
+  const app = await launch(home, { SHELL: "/bin/sh" }, { inheritEnv: false });
+  const { page } = app;
+  const read = (file: string) => {
+    const path = join(nested, file);
+    return existsSync(path) ? readFileSync(path, "utf8").trim() : "";
+  };
+  const run = async (target: Page, command: string) => {
+    const terminal = target.locator("[data-terminal]");
+    await expect(terminal.locator(".xterm")).toBeVisible();
+    await terminal.click();
+    await target.keyboard.type(command + "\n");
+  };
+  const find = async (target: Page, needle: string) => {
+    await target.locator("[data-terminal]").click();
+    await target.keyboard.press("ControlOrMeta+f");
+    const field = target.getByRole("textbox", { name: "Find in terminal" });
+    await field.fill(needle);
+    await expect(target.getByRole("search")).toContainText("1 of 1");
+    await field.press("Escape");
+  };
+
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "shell-owner");
+  await page.getByRole("button", { name: "New terminal" }).click();
+  await run(page, "cd nested; echo $$ > start.pid; stty size > start.size; printf 'before-%s\\n' detach; seq 1 80");
+  await expect.poll(() => read("start.size")).toMatch(/^\d+ \d+$/);
+  const pid = read("start.pid");
+  expect(pid).toMatch(/^\d+$/);
+  await find(page, "before-detach");
+  await run(page, `"${process.execPath}" probe.cjs`);
+  await expect.poll(() => read("replies")).toBe("1");
+  await page.locator('[data-session="elsewhere"]').click();
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "elsewhere");
+  const tab = page.locator('[data-tab^="terminal:"]');
+  await tab.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Pop out" }).click();
+  const target = await poppedTab(app.port, "terminal", 2);
+  await withPopup(app.port, target, async (popup) => {
+    const query = new URLSearchParams(popup.url().split("#/pop-out?")[1]);
+    expect(query.get("session")).toBe(JSON.stringify("shell-owner"));
+    // Let the PTY itself mark an idle interval with the other window in front. Reactivating the popup
+    // must not replay the program's earlier cursor-position request or restart its input stream.
+    await popup.locator("[data-terminal]").click();
+    await popup.keyboard.press("i");
+    await page.locator('[data-session="elsewhere"]').click();
+    await expect.poll(() => read("idle"), { timeout: 10_000 }).toBe("1");
+    await find(popup, "before-detach");
+    expect(read("replies")).toBe("1");
+    await popup.keyboard.press("r");
+    await expect.poll(() => read("replies")).toBe("2");
+    await popup.keyboard.press("q");
+    await expect.poll(() => read("total")).toBe("2");
+    await run(popup, "echo $$ > popup.pid; stty size > popup.size; echo once >> writes; printf 'after-%s\\n' detach");
+    await expect.poll(() => read("popup.pid")).toBe(pid);
+    await expect.poll(() => read("writes")).toBe("once");
+    expect(read("popup.size")).toMatch(/^\d+ \d+$/);
+    expect(read("popup.size")).not.toBe(read("start.size"));
+    await find(popup, "after-detach");
+  });
+  await expect(tab).toHaveCount(1);
+  await find(page, "before-detach");
+  await find(page, "after-detach");
+  await run(page, "echo $$ > returned.pid; stty size > returned.size");
+  await expect.poll(() => read("returned.size")).toBe(read("start.size"));
+  expect(read("returned.pid")).toBe(pid);
+  expect(read("writes")).toBe("once");
+  await run(page, "exit 3");
+  await expect(page.locator('[data-testid^="terminal-"]').getByRole("status")).toContainText("Exited with code 3.");
+  expect(await app.quit()).toBe(0);
+});
+
+function processAlive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    throw error;
+  }
+}
+
+test("closing the terminal never submits an unfinished shell command", async ({ launch }) => {
+  test.skip(process.platform === "win32", "The incomplete-input probe uses a POSIX shell.");
+  const home = newHome();
+  const cwd = windowRepo(home);
+  seedIndex(home, [session(cwd, "cancel", "Cancel", 1)]);
+  const app = await launch(home, { SHELL: "/bin/sh" }, { inheritEnv: false });
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "cancel");
+  await app.page.getByRole("button", { name: "New terminal" }).click();
+  const terminal = app.page.locator("[data-terminal]");
+  await terminal.click();
+  await app.page.keyboard.type("echo $$ > child.pid\necho unfinished > unintended.txt");
+  await app.page.keyboard.press("ControlOrMeta+f");
+  const field = app.page.getByRole("textbox", { name: "Find in terminal" });
+  await field.fill("unintended.txt");
+  await expect(app.page.getByRole("search")).toContainText("1 of 1");
+  await field.press("Escape");
+  const pid = Number(readFileSync(join(cwd, "child.pid"), "utf8"));
+  expect(pid).toBeGreaterThan(1);
+  const tab = app.page.locator('[data-tab^="terminal:"]');
+  await tab.click({ button: "right" });
+  await app.page.getByRole("menuitem", { name: "Close", exact: true }).click();
+  await app.page
+    .getByRole("dialog", { name: "Close this terminal?" })
+    .getByRole("button", { name: "Close terminal" })
+    .click();
+  await expect(tab).toHaveCount(0);
+  await expect.poll(() => processAlive(pid)).toBe(false);
+  expect(existsSync(join(cwd, "unintended.txt"))).toBe(false);
+  expect(await app.quit()).toBe(0);
+});
+
+test("WIN-61: returning a detached terminal keeps its process until the main window quits", async ({ launch }) => {
+  test.skip(process.platform === "win32", "The PID probe uses a POSIX shell.");
+  const home = newHome();
+  const cwd = windowRepo(home);
+  seedIndex(home, [session(cwd, "detached", "Detached terminal", 1)]);
+  const app = await launch(home, { SHELL: "/bin/sh" }, { inheritEnv: false });
+  const page = app.page;
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "detached");
+  await page.getByRole("button", { name: "New terminal" }).click();
+  await page.locator("[data-terminal]").click();
+  await page.keyboard.type("echo $$ > shell.pid; sh -c 'echo $$ > job.pid; exec sleep 120'\n");
+  const pid = (name: string) => {
+    const path = join(cwd, name);
+    return existsSync(path) ? Number(readFileSync(path, "utf8")) : 0;
+  };
+  await expect.poll(() => pid("job.pid")).toBeGreaterThan(1);
+  const processes = [pid("shell.pid"), pid("job.pid")];
+  const tab = page.locator('[data-tab^="terminal:"]');
+  const detach = async () => {
+    await tab.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Pop out" }).click();
+    await expect(tab).toHaveCount(0);
+    return poppedTab(app.port, "terminal", 2);
+  };
+  await closeTarget(app.port, await detach());
+  await expect(tab).toHaveCount(1);
+  expect(processes.map(processAlive)).toEqual([true, true]);
+  await detach();
+  expect(processes.map(processAlive)).toEqual([true, true]);
+  expect(await app.quit()).toBe(0);
+  await expect.poll(() => processes.map(processAlive)).toEqual([false, false]);
+});
+
+test("closing the final terminal tab stops its shell before Agent exits", async ({ launch }) => {
+  test.skip(process.platform === "win32", "The PID probe uses a POSIX shell.");
+  const home = newHome();
+  const cwd = windowRepo(home);
+  seedIndex(home, [session(cwd, "closed", "Close me", 1)]);
+  const app = await launch(home, { SHELL: "/bin/sh" }, { inheritEnv: false });
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "closed");
+  await app.page.getByRole("button", { name: "New terminal" }).click();
+  await app.page.locator("[data-terminal]").click();
+  // An idle shell can exit merely by reading EOF. Its foreground program must also close.
+  await app.page.keyboard.type("echo $$ > shell.pid; sh -c 'echo $$ > job.pid; exec sleep 15'\n");
+  const pid = (name: string) => {
+    const path = join(cwd, name);
+    return existsSync(path) ? Number(readFileSync(path, "utf8")) : 0;
+  };
+  await expect.poll(() => pid("job.pid")).toBeGreaterThan(1);
+  const processes = [pid("shell.pid"), pid("job.pid")];
+  expect(processes.map(processAlive)).toEqual([true, true]);
+  const tab = app.page.locator('[data-tab^="terminal:"]');
+  await tab.click({ button: "right" });
+  await app.page.getByRole("menuitem", { name: "Close", exact: true }).click();
+  await app.page
+    .getByRole("dialog", { name: "Close this terminal?" })
+    .getByRole("button", { name: "Close terminal" })
+    .click();
+  await expect(tab).toHaveCount(0);
+  await expect.poll(() => processes.map(processAlive)).toEqual([false, false]);
+  expect(await app.quit()).toBe(0);
 });
 
 test("New terminal runs the user's shell in the session's folder and types into it", async ({ launch }) => {
@@ -136,7 +605,7 @@ test("New terminal runs the user's shell in the session's folder and types into 
   seedIndex(home, [{ id: "t", title: "T", cwd: folder, updated: 1, command: [] }]);
   const app = await launch(home, { SHELL: "/bin/sh" });
   // Before the session list loads, a new terminal has no session and opens in HOME.
-  await expect(app.page.getByTitle("Rename")).toHaveText("T");
+  await expect(app.page.locator("header.window-titlebar h2")).toHaveText("T");
   await app.page.getByRole("button", { name: "New terminal" }).click();
   const terminal = app.page.locator("[data-terminal]");
   await expect(terminal.locator(".xterm")).toBeVisible();
@@ -155,7 +624,7 @@ test("An ended shell says how and restarts; closing a running terminal's tab ask
   mkdirSync(folder);
   seedIndex(home, [{ id: "t", title: "T", cwd: folder, updated: 1, command: [] }]);
   const app = await launch(home, { SHELL: "/bin/sh" });
-  await expect(app.page.getByTitle("Rename")).toHaveText("T");
+  await expect(app.page.locator("header.window-titlebar h2")).toHaveText("T");
   await app.page.getByRole("button", { name: "New terminal" }).click();
   const terminal = app.page.locator("[data-terminal]");
   const ended = app.page.locator('[data-testid^="terminal-"]').getByRole("status");
@@ -171,19 +640,19 @@ test("An ended shell says how and restarts; closing a running terminal's tab ask
 
   const tab = app.page.locator('[data-tab^="terminal:"]');
   const close = async (answer: boolean) => {
-    const asked = new Promise<string>((resolve) =>
-      app.page.once("dialog", (dialog) => {
-        resolve(dialog.message());
-        void (answer ? dialog.accept() : dialog.dismiss());
-      }),
-    );
     await tab.click({ button: "right" });
-    await app.page.getByRole("menuitem", { name: "Close" }).click();
+    await app.page.getByRole("menuitem", { name: "Close", exact: true }).click();
     await expect(app.page.getByRole("menuitem")).toHaveCount(0);
-    return asked;
+    const dialog = app.page.getByRole("dialog", { name: "Close this terminal?" });
+    await expect(dialog.getByRole("button", { name: "Keep open" })).toBeFocused();
+    await dialog.getByRole("button", { name: answer ? "Close terminal" : "Keep open" }).click();
+    await expect(dialog).toHaveCount(0);
   };
-  expect(await close(false)).toContain("Close this terminal?");
+  await close(false);
   await expect(tab).toHaveCount(1);
+  await terminal.click();
+  await app.page.keyboard.type("echo stayed > kept.txt\n");
+  await expect.poll(() => existsSync(join(folder, "kept.txt"))).toBe(true);
   await close(true);
   await expect(tab).toHaveCount(0);
   await app.quit();
@@ -194,7 +663,7 @@ test("mod+f in a terminal finds in its output and Escape gives the keys back", a
   const home = newHome();
   seedIndex(home, [{ id: "t", title: "T", cwd: home, updated: 1, command: [] }]);
   const app = await launch(home, { SHELL: "/bin/sh" });
-  await expect(app.page.getByTitle("Rename")).toHaveText("T");
+  await expect(app.page.locator("header.window-titlebar h2")).toHaveText("T");
   await app.page.getByRole("button", { name: "New terminal" }).click();
   await app.page.locator("[data-terminal]").click();
   // The typed command holds no "needle", so only the output matches.
@@ -215,7 +684,7 @@ test("A terminal program names its tab and copies with OSC 52, and a paste reach
   const home = newHome();
   seedIndex(home, [{ id: "t", title: "T", cwd: home, updated: 1, command: [] }]);
   const app = await launch(home, { SHELL: "/bin/sh" });
-  await expect(app.page.getByTitle("Rename")).toHaveText("T");
+  await expect(app.page.locator("header.window-titlebar h2")).toHaveText("T");
   await app.page.getByRole("button", { name: "New terminal" }).click();
   await app.page.locator("[data-terminal]").click();
   await app.page.keyboard.type("printf '\\033]2;build log\\a\\033]52;c;%s\\a' $(printf 'copied ż' | base64)\n");
@@ -263,9 +732,16 @@ test("The diff tab shows every changed and untracked file of the session's repos
   ).toBeVisible();
   // The right dock is narrower than the file tree's 768px, so the files show as their headers.
   await expect(diff.locator("[data-slot=diff-review-file]")).toHaveText([/a\.txt/, /new\.txt/]);
+  // The branch comparison has its own source. Selecting a base must not
+  // change the uncommitted view when the user switches back.
+  const source = diff.getByRole("combobox", { name: "Git scope" });
+  await expect(source).toHaveValue("uncommitted");
+  await source.selectOption("branch");
   await diff.getByRole("combobox", { name: "Diff base" }).selectOption("initial");
   await expect(diff.locator("[data-slot=diff-review-file]")).toHaveText([/a\.txt/, /committed\.txt/, /new\.txt/]);
   await diff.getByRole("combobox", { name: "Diff base" }).selectOption("");
+  await source.selectOption("uncommitted");
+  await expect(diff.locator("[data-slot=diff-review-file]")).toHaveText([/a\.txt/, /new\.txt/]);
   const changed = diff.getByText("TWO", { exact: true });
   await expect(changed).toBeVisible();
   await expect(diff.getByRole("button", { name: /^(Accept|Reject)/ })).toHaveCount(0);
@@ -275,10 +751,6 @@ test("The diff tab shows every changed and untracked file of the session's repos
   await app.page.keyboard.press("c");
   await app.page.keyboard.type("say why");
   await diff.getByRole("button", { name: "Send comment" }).click();
-  await diff.getByRole("combobox", { name: "Diff base" }).selectOption("initial");
-  await expect(diff.locator("[data-slot=diff-review-file-header]")).toHaveCount(3);
-  await expect(diff.getByRole("button", { name: "Send 1 comment" })).toHaveCount(0);
-  await diff.getByRole("combobox", { name: "Diff base" }).selectOption("");
   await diff.getByRole("button", { name: "Send 1 comment" }).click();
   await expect(diff.getByRole("button", { name: "Send 1 comment" })).toHaveCount(0);
   const prompt = readSession(home, "t")
@@ -300,7 +772,7 @@ test("The files tab opens a file in the editor, saves an edit, and takes an outs
   git("init", "-q");
   git("add", "src/a.txt");
   git("commit", "-qm", "Initial text");
-  seedIndex(home, [{ id: "t", title: "T", cwd: folder, updated: 1, command: [] }]);
+  seedIndex(home, [{ id: "t", title: "T", cwd: folder, updated: 1, command: [process.env.ADE_APP!, "--fake-agent"] }]);
   const app = await launch(home);
   await app.page.locator('[data-tab="files"]').click();
   const files = app.page.getByTestId("files");
@@ -330,6 +802,7 @@ test("The files tab opens a file in the editor, saves an edit, and takes an outs
   await expect.poll(() => readFileSync(join(folder, "src", "a.txt"), "utf8")).toBe("agent\ndraft");
 
   const path = join(folder, "src", "a.txt");
+  const beforeDeletion = await editor.elementHandle();
   await editor.click();
   await app.page.keyboard.press("ControlOrMeta+End");
   await app.page.keyboard.type(" kept");
@@ -339,10 +812,12 @@ test("The files tab opens a file in the editor, saves an edit, and takes an outs
   // Exercise an autosave/blur while the conflict is open.
   await conflict.getByRole("button", { name: "Restore my version" }).focus();
   await expect(editor).toContainText("draft kept");
+  expect(await beforeDeletion.evaluate((element) => element.isConnected)).toBe(true);
   expect(existsSync(path)).toBe(false);
   await conflict.getByRole("button", { name: "Restore my version" }).click();
   await expect.poll(() => (existsSync(path) ? readFileSync(path, "utf8") : null)).toBe("agent\ndraft kept");
   unlinkSync(path);
+  await expect(conflict).toContainText("deleted on disk");
   await conflict.getByRole("button", { name: "Discard and close" }).click();
   await expect(files.locator(".cm-content")).toHaveCount(0);
   expect(existsSync(path)).toBe(false);
@@ -356,16 +831,15 @@ test("The files tab opens a file in the editor, saves an edit, and takes an outs
   const image = files.getByRole("img", { name: "diagram.svg" });
   await expect.poll(() => image.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(13);
   await files.getByRole("button", { name: "Back to the files" }).click();
-  if (process.platform === "win32") {
-    // Windows ReadDirectoryChangesW holds an open handle on the watched folder; switch away to release it before deleting.
-    await app.page.locator('[data-tab="diff"]').click();
-    rmSync(folder, { recursive: true, maxRetries: 20, retryDelay: 100 });
-    await app.page.locator('[data-tab="files"]').click();
-  } else {
-    rmSync(folder, { recursive: true });
-  }
+  rmSync(folder, { recursive: true });
   await expect(files).toContainText("Cannot read");
   await expect(files.getByRole("treeitem")).toHaveCount(0);
+  mkdirSync(folder);
+  writeFileSync(join(folder, "restored.txt"), "restored");
+  await files.getByRole("button", { name: "Refresh workspace files" }).click();
+  await expect(files.getByRole("treeitem", { name: /restored\.txt/ })).toBeVisible();
+  writeFileSync(join(folder, "watched.txt"), "new root");
+  await expect(files.getByRole("treeitem", { name: /watched\.txt/ })).toBeVisible();
   await app.quit();
 });
 
@@ -391,4 +865,96 @@ test("cmd-q while an agent works holds under an overlay, and a release keeps the
     true,
   );
   expect(await app.quit()).toBe(0);
+});
+
+test("WIN-56: discard a missing lane and dead terminal without losing a sibling across migration and restart", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const cwd = windowRepo(home);
+  const dock = structuredClone(gpuiLayout.dock);
+  dock.center.children[1] = tabs(0, [
+    panel("Lane", { session: "missing" }),
+    panel("Terminal", { terminal: "missing-shell-1" }),
+    panel("Lane", { session: "second" }),
+  ]);
+  seedIndex(home, [session(cwd, "first", "First", 2), session(cwd, "second", "Second", 1), { kind: "layout", dock }]);
+  for (const pass of [1, 2]) {
+    const app = await launch(home);
+    const page = app.page;
+    await expect(page.locator('[data-tab="lane:second"]')).toHaveText("Second");
+    await expect(page.locator('[data-tab="lane:missing"],[data-tab^="terminal:"]')).toHaveCount(0);
+    await expect(page.locator('[data-tab="chat"]')).toHaveCount(1);
+    expect(await inDock(page, "lane:second")).toBeNull();
+    expect(await inDock(page, "files")).toBe("right");
+    if (pass === 1) {
+      await page.locator('[data-tab="files"]').click();
+      // app.quit() exits the native process directly, bypassing the keyboard save handler.
+      await expect
+        .poll(() => lastLayout(home))
+        .toMatchObject({
+          version: 2,
+          layout: { right: { node: { active: 1 } } },
+        });
+    }
+    await expect(page.locator('[data-tab="files"]')).toHaveAttribute("aria-selected", "true");
+    expect(await app.quit()).toBe(0);
+    const saved = lastLayout(home);
+    expect(saved?.version).toBe(2);
+    expect(JSON.stringify(saved?.layout)).not.toContain("missing");
+    expect(JSON.stringify(saved?.layout)).toContain('"second"');
+  }
+});
+
+test("WIN-59: closing the window immediately after an edit retains the draft", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(windowRepo(home), "first", "First", 1)]);
+  const app = await launch(home);
+  const message = (page: Page) => page.getByTestId("chat").getByRole("textbox", { name: "Message", exact: true });
+  await enableThreadWindows(app.page);
+  await message(app.page).fill("before");
+  await app.page.locator('[data-tab="chat"]').click({ button: "right" });
+  await app.page.getByRole("menuitem", { name: "Pop out" }).click();
+  const id = await poppedTab(app.port, "chat", 2);
+  await withPopup(app.port, id, async (popup) => {
+    await expect(message(popup)).toHaveValue("before");
+    // Hold the autosave until destruction without pausing IPC timers in the main window.
+    await popup.evaluate(() => {
+      const schedule = window.setTimeout.bind(window);
+      window.setTimeout = ((fn: TimerHandler, delay?: number, ...args: unknown[]) =>
+        schedule(fn, delay === 120 ? 60000 : delay, ...args)) as typeof window.setTimeout;
+    });
+    await message(popup).fill("after");
+  });
+  await expect(message(app.page)).toHaveValue("after");
+  await app.quit();
+});
+
+test("WIN-46, WIN-52: mod+w stays in a terminal and disabling confirmation lets its menu close it directly", async ({
+  launch,
+}) => {
+  test.skip(process.platform === "win32", "Uses /bin/sh");
+  const home = newHome();
+  seedIndex(home, [{ id: "t", title: "T", cwd: home, updated: 1, command: [] }]);
+  const app = await launch(home, { SHELL: "/bin/sh" });
+  const { page } = app;
+  await expect(page.locator("header.window-titlebar h2")).toHaveText("T");
+  await page.evaluate(() => {
+    const key = "agent.settings.device.v1";
+    localStorage.setItem(key, JSON.stringify({ version: 1, confirmTerminalClose: false }));
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  });
+  await page.getByRole("button", { name: "New terminal" }).click();
+  await page.locator("[data-terminal]").click();
+  await page.keyboard.type("echo ready > ready.txt\n");
+  await expect.poll(() => existsSync(join(home, "ready.txt"))).toBe(true);
+  await page.keyboard.press("ControlOrMeta+w");
+  await page.keyboard.type("echo stayed > stayed.txt\n");
+  await expect.poll(() => existsSync(join(home, "stayed.txt"))).toBe(true);
+  const tab = page.locator('[data-tab^="terminal:"]');
+  await tab.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Close", exact: true }).click();
+  await expect(tab).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Close this terminal?" })).toHaveCount(0);
+  await app.quit();
 });

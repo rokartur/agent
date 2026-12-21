@@ -94,8 +94,14 @@ test("the tab keys step and close the focused group's tabs, and F6 moves between
   await expect(app.page.locator("[data-terminal] .xterm")).toBeVisible();
   // On its tab, not in the shell: off macOS ctrl-w in the shell deletes a word.
   await app.page.locator('[data-tab^="terminal:"]').click();
-  app.page.once("dialog", (dialog) => void dialog.accept());
   await app.page.keyboard.press("ControlOrMeta+w");
+  const dialog = app.page.getByRole("dialog", { name: "Close this terminal?" });
+  await expect(dialog.getByRole("button", { name: "Keep open" })).toBeFocused();
+  await app.page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(app.page.locator('[data-tab^="terminal:"]')).toBeFocused();
+  await app.page.keyboard.press("ControlOrMeta+w");
+  await dialog.getByRole("button", { name: "Close terminal" }).press("Enter");
   await expect(app.page.locator('[data-tab^="terminal:"]')).toHaveCount(0);
   await app.quit();
 });
@@ -154,11 +160,50 @@ test("the file search opens the file holding the words, and the session search t
   await app.page.keyboard.type("needle");
   await app.page.getByRole("option", { name: /notes\.txt:2/ }).click();
   await expect(app.page.getByTestId("files").locator(".cm-content")).toContainText("the Needle here");
+  await expect(app.page.getByTestId("files").locator(".cm-activeLine")).toHaveText("the Needle here");
 
-  await app.page.keyboard.press("ControlOrMeta+Shift+KeyJ");
+  // T3 binds mod-shift-j to preview.toggle. The session search keeps its own key, even inside the file editor.
+  await app.page.keyboard.press("ControlOrMeta+Alt+KeyF");
   await app.page.keyboard.type("haystack");
   await app.page.getByRole("option", { name: /Alpha/ }).click();
   await expect(chat).toHaveAttribute("data-thread", "a");
+  await app.quit();
+});
+
+test("preview.toggle, panel maximization and thread toggling preserve a draft and the dock width", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [session("panel")]);
+  const app = await launch(home);
+  const { page } = app;
+  const chat = page.getByTestId("chat");
+  const editor = chat.getByRole("textbox", { name: "Message", exact: true });
+  await editor.fill("keep this unsent idea");
+  await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
+  await expect(page.getByTestId("browser")).toBeVisible();
+  const panel = page.locator('[data-dock="right"]');
+  const width = await panel.evaluate((e) => e.getBoundingClientRect().width);
+  await page.keyboard.press("ControlOrMeta+Alt+KeyE");
+  await expect(chat).toBeHidden();
+  await expect.poll(() => panel.evaluate((e) => e.getBoundingClientRect().width)).toBeGreaterThan(width + 10);
+  await page.getByRole("button", { name: "Restore panel size" }).click();
+  await expect.poll(() => panel.evaluate((e) => e.getBoundingClientRect().width)).toBe(width);
+  await expect(editor).toHaveValue("keep this unsent idea");
+  await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
+  await expect(panel).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+Alt+KeyE");
+  await expect(chat).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+Alt+KeyE");
+  await expect(editor).toBeVisible();
+  // The actual Nightly opens the thread's details, keeping its conversation and scroll position intact.
+  await page.keyboard.press("ControlOrMeta+Shift+KeyB");
+  const details = page.getByRole("region", { name: "Thread details", exact: true });
+  await expect(details).toBeVisible();
+  await expect(editor).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Shift+KeyB");
+  await expect(details).toBeHidden();
+  await expect(editor).toHaveValue("keep this unsent idea");
   await app.quit();
 });
 
@@ -181,14 +226,21 @@ test("the command palette runs a command, and the jump palette opens a session",
   await app.page.keyboard.type("Toggle terminal");
   await app.page.keyboard.press("Enter");
   await expect(bottom).toHaveAttribute("aria-pressed", was === "true" ? "false" : "true");
-  await app.page.keyboard.press("ControlOrMeta+j");
+  // T3 Code gives mod-j to the terminal, so the jumper has no key of its own; the command palette opens it.
+  const jump = async () => {
+    await app.page.keyboard.press("ControlOrMeta+k");
+    await app.page.keyboard.type("Jump to session");
+    await app.page.keyboard.press("Enter");
+    await expect(app.page.getByPlaceholder("Jump to a session...")).toBeFocused();
+  };
+  await jump();
   const failed = app.page.getByRole("group", { name: "Filter by status" }).getByRole("button", { name: "Failed" });
   await failed.click();
   await expect(app.page.getByRole("option", { name: /Alpha/ })).toBeVisible();
   await expect(app.page.getByRole("option", { name: /Beta/ })).toHaveCount(0);
   await app.page.keyboard.press("Enter");
   await expect(chat).toHaveAttribute("data-thread", "a");
-  await app.page.keyboard.press("ControlOrMeta+j");
+  await jump();
   const project = app.page.getByRole("group", { name: "Filter by project" });
   await project.getByRole("button", { name: "beta-project" }).click();
   await expect(app.page.getByRole("option", { name: /Alpha/ })).toHaveCount(0);
@@ -205,5 +257,128 @@ test("the command palette runs a command, and the jump palette opens a session",
   );
   await app.page.keyboard.press("Enter");
   await expect(chat).toHaveAttribute("data-thread", "a");
+  await expect(app.page).toHaveTitle(/^Alpha.* - Agent$/);
+  await app.quit();
+});
+
+test("T3 Code's keys run the same actions: mod-j and ctrl-` the terminal, mod-d the changes", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("a")]);
+  const app = await launch(home, { SHELL: "/bin/sh" });
+  const bottom = app.page.getByRole("button", { name: "Bottom panel" });
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+  const was = await bottom.getAttribute("aria-pressed");
+  const flipped = was === "true" ? "false" : "true";
+  await app.page.keyboard.press("ControlOrMeta+j");
+  await expect(bottom).toHaveAttribute("aria-pressed", flipped);
+  await app.page.keyboard.press("Control+Backquote");
+  await expect(bottom).toHaveAttribute("aria-pressed", was ?? "false");
+  // A held key toggles once, not on every repeat.
+  await app.page.keyboard.down("ControlOrMeta");
+  await app.page.keyboard.down("j");
+  await app.page.keyboard.down("j");
+  await app.page.keyboard.down("j");
+  await app.page.keyboard.up("j");
+  await app.page.keyboard.up("ControlOrMeta");
+  await expect(bottom).toHaveAttribute("aria-pressed", flipped);
+  await app.page.keyboard.press("ControlOrMeta+d");
+  await expect(app.page.locator('[data-tab="diff"]')).toHaveAttribute("aria-selected", "true");
+  await app.quit();
+});
+
+test("in a terminal mod-n opens another terminal and leaves the sessions alone", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("a")]);
+  const app = await launch(home, { SHELL: "/bin/sh" });
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+  await app.page.getByRole("button", { name: "New terminal" }).click();
+  const terminals = app.page.locator('[data-tab^="terminal:"]');
+  await expect(terminals).toHaveCount(1);
+  await app.page.locator("[data-terminal] .xterm").first().click();
+  await expect.poll(() => app.page.evaluate(() => !!document.activeElement?.closest(".xterm"))).toBe(true);
+  await app.page.keyboard.press("ControlOrMeta+n");
+  await expect(terminals).toHaveCount(2);
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+  await app.quit();
+});
+
+test("a key an input method composes runs no command, and the same key after it does", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session("a")]);
+  const app = await launch(home);
+  const composer = app.page.getByTestId("chat").locator("textarea");
+  await expect(composer).toBeEnabled();
+  await composer.focus();
+  // CDP cannot press a key mid-composition, so the page sends the keydown a Japanese or Chinese IME sends.
+  const send = (composing: boolean) =>
+    composer.evaluate((field, composing) => {
+      const mac = navigator.userAgent.includes("Mac");
+      const init = { key: "k", code: "KeyK", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true };
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", { ...init, isComposing: composing, keyCode: composing ? 229 : 75 }),
+      );
+    }, composing);
+  await send(true);
+  await expect(app.page.getByPlaceholder("Run a command...")).toHaveCount(0);
+  await send(false);
+  await expect(app.page.getByPlaceholder("Run a command...")).toBeVisible();
+  await app.quit();
+});
+
+test("the file editor keeps mod-/ and mod-d, which the window gives other commands elsewhere", async ({ launch }) => {
+  const home = newHome();
+  const folder = join(home, "work");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "main.ts"), "const a = 1;\nconst a2 = a;\n");
+  seedIndex(home, [{ ...session("a"), cwd: folder }]);
+  const app = await launch(home);
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+  await app.page.keyboard.press("ControlOrMeta+p");
+  await app.page.keyboard.type("main.ts");
+  await expect(app.page.getByRole("option", { name: /main\.ts/ })).toBeVisible();
+  await app.page.keyboard.press("Enter");
+  const editor = app.page.getByTestId("files").locator(".cm-content");
+  await expect(editor).toContainText("const a = 1;");
+  await expect(app.page.locator('[data-tab="diff"][aria-selected="true"]')).toHaveCount(0);
+  await editor.click();
+  await app.page.keyboard.press("ControlOrMeta+Home");
+  await app.page.keyboard.press("ControlOrMeta+Slash");
+  await expect(app.page.getByRole("dialog")).toHaveCount(0);
+  await expect(editor.locator(".cm-line").first()).toHaveText("// const a = 1;");
+  // CodeMirror adds the next `const` to the selection; Review the changes stays shut.
+  await editor.locator(".cm-line").nth(1).getByText("const").dblclick();
+  await app.page.keyboard.press("ControlOrMeta+d");
+  // The layout may hold a changes tab already; it stays in the background.
+  await expect(app.page.locator('[data-tab="diff"][aria-selected="true"]')).toHaveCount(0);
+  await expect(app.page.getByTestId("files").locator(".cm-selectionBackground")).toHaveCount(2);
+  await app.quit();
+});
+
+test("the shortcut sheet stops recording on Escape and stays open, and Backspace records nothing", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [session("a")]);
+  const app = await launch(home);
+  const file = join(home, ".agents", "app", "keybindings.json");
+  await app.page.keyboard.press("ControlOrMeta+Slash");
+  const row = app.page.getByRole("listitem", { name: "Toggle sidebar" });
+  const change = row.getByTitle("Change");
+  await change.click();
+  await expect(change).toHaveAttribute("data-recording", "true");
+  // A lone modifier waits for its key.
+  await app.page.keyboard.press("Shift");
+  await expect(change).toHaveText("Press a key...");
+  await app.page.keyboard.press("Escape");
+  await expect(change).not.toHaveAttribute("data-recording", "true");
+  await expect(app.page.getByRole("dialog")).toBeVisible();
+  await change.click();
+  await app.page.keyboard.press("Backspace");
+  await expect(change).not.toHaveAttribute("data-recording", "true");
+  await expect(change).toHaveText(process.platform === "darwin" ? "⌘B" : "Ctrl+B");
+  expect(existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}).toEqual({});
+  // The new command, unbound by default, takes a key.
+  const cli = app.page.getByRole("listitem", { name: "Open Agent CLI session" });
+  await expect(cli.getByTitle("Change")).toHaveText("None");
   await app.quit();
 });

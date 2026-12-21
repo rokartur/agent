@@ -1,10 +1,10 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, newHome, seedIndex, test } from "./app";
 
 const fakeAgent = () => [process.env.ADE_APP!, "--fake-agent"];
 
-test("an MCP server added on its page lands in settings.json, and Triage starts a session on ADE's log", async ({
+test("an MCP server added on its page lands in settings.json, and Triage prepares an unsent draft with log context", async ({
   launch,
 }) => {
   const home = newHome();
@@ -27,10 +27,14 @@ test("an MCP server added on its page lands in settings.json, and Triage starts 
   await page.getByRole("button", { name: "Diagnostics", exact: true }).click();
   await page.getByRole("button", { name: "Triage" }).click();
   await expect(page).toHaveCount(0);
-  await expect(app.page.getByTitle("Rename")).toHaveText("Triage ADE");
-  await expect(app.page.getByTestId("chat").locator('[data-row="user"]').first()).toContainText(
-    "Read the end of the log",
-  );
+  await expect(app.page.locator("header.window-titlebar h2")).toHaveText("Triage Agent");
+  const chat = app.page.getByTestId("chat");
+  const composer = chat.getByRole("textbox", { name: "Message", exact: true });
+  await expect(composer).toHaveValue(/^Read the file ".+triage-playbook\.md" and follow it\. $/);
+  const playbook = (await composer.inputValue()).split('"')[1]!;
+  expect(readFileSync(playbook, "utf8")).toContain("context.md");
+  expect(readFileSync(join(dirname(playbook), "context.md"), "utf8")).toContain("ade.log");
+  await expect(chat.locator('[data-row="user"]')).toHaveCount(0);
   await app.quit();
 });
 

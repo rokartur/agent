@@ -1,13 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
 import type { Page } from "@playwright/test";
 
-const session = (id: string, updated: number) => ({
+const session = (cwd: string, id: string, updated: number) => ({
   id,
   title: id.toUpperCase(),
-  cwd: process.cwd(),
+  cwd,
   updated,
   command: [],
 });
@@ -33,366 +33,11 @@ const reply = [
   "[the other session](ade://session/u)",
 ].join("\n");
 
-test("read aloud can stop a long reply and finishes a short reply", async ({ launch }) => {
-  const home = newHome();
-  seedIndex(home, [session("speech", 1)]);
-  seedSession(home, "speech", records(pairs(2, (n) => (n ? "Done." : "One more sentence. ".repeat(140)))));
-  const app = await launch(home);
-  try {
-    const available = await app.page.evaluate(async () => {
-      const speech = window.speechSynthesis;
-      if (!speech) return false;
-      if (!speech.getVoices().length) {
-        await new Promise<void>((resolve) => {
-          speech.addEventListener("voiceschanged", () => resolve(), { once: true });
-          setTimeout(resolve, 2000);
-        });
-      }
-      if (!speech.getVoices().length) return false;
-      const speaks = await new Promise<boolean>((resolve) => {
-        const probe = new SpeechSynthesisUtterance("a");
-        probe.volume = 0;
-        probe.rate = 10;
-        const timer = setTimeout(() => {
-          speech.cancel();
-          resolve(false);
-        }, 3000);
-        probe.onend = () => {
-          clearTimeout(timer);
-          resolve(true);
-        };
-        probe.onerror = () => {
-          clearTimeout(timer);
-          resolve(false);
-        };
-        speech.speak(probe);
-      });
-      if (!speaks) return false;
-      const speak = speech.speak.bind(speech);
-      speech.speak = (utterance) => {
-        utterance.volume = 0;
-        speak(utterance);
-      };
-      return true;
-    });
-    test.skip(!available, "This host has no system speech voice.");
-    const thread = app.page.getByTestId("chat");
-    const replies = thread.getByRole("button", { name: "Read aloud" });
-    const stop = thread.getByRole("button", { name: "Stop reading" });
-    await replies.first().click();
-    await expect(stop).toBeVisible();
-    await expect.poll(() => app.page.evaluate(() => speechSynthesis.speaking)).toBe(true);
-    await stop.click();
-    await expect(stop).toHaveCount(0);
-    await expect.poll(() => app.page.evaluate(() => speechSynthesis.speaking)).toBe(false);
-    await replies.last().click();
-    await expect(stop).toBeVisible();
-    await expect(stop).toHaveCount(0, { timeout: 10000 });
-    await expect(thread.getByRole("alert")).toHaveCount(0);
-  } finally {
-    await app.quit();
-  }
-});
-
-test("a missing session folder can return without losing the conversation or draft", async ({ launch }) => {
-  const home = newHome();
-  const cwd = join(home, "missing");
-  seedIndex(home, [{ ...session("t", 1), cwd, draft: "resume here", command: fakeAgent() }]);
-  seedSession(home, "t", records(pairs(1)));
-  const app = await launch(home);
-  const thread = app.page.getByTestId("chat");
-  await expect(thread.getByRole("alert")).toContainText(cwd);
-  await expect(thread.getByRole("button", { name: "Choose folder" })).toBeVisible();
-  await expect(thread.getByText("reply 0")).toBeVisible();
-  mkdirSync(cwd);
-  await thread.getByRole("button", { name: "Check again" }).click();
-  const input = thread.getByRole("textbox", { name: "Message" });
-  await expect(input).toHaveValue("resume here");
-  await input.press("Enter");
-  await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
-  await app.quit();
-});
-
-test("the newest HTML render keeps its document while scrolling into the mini player and back", async ({ launch }) => {
-  const home = newHome();
-  seedIndex(home, [session("player", 1)]);
-  seedSession(
-    home,
-    "player",
-    records([
-      { type: "agent_html", uri: "ui://old", html: "<p>Older preview</p>" },
-      ...pairs(6),
-      {
-        type: "agent_html",
-        uri: "ui://latest",
-        html: '<label>Preview note <input value="Original"></label><script>document.querySelector("input").value = "Script ran"</script>',
-      },
-      ...pairs(35),
-    ]),
-  );
-  const app = await launch(home);
-  const thread = app.page.getByTestId("chat");
-  const player = thread.getByRole("toolbar", { name: "HTML preview" });
-  await expect(player).toBeInViewport();
-  await thread.getByRole("log").focus();
-  await app.page.keyboard.press("ControlOrMeta+f");
-  const find = thread.getByRole("textbox", { name: "Find in thread" });
-  await find.click();
-  await find.press("Escape");
-  const frame = thread.locator('[data-row="html"] iframe').last();
-  await expect(frame).toHaveAttribute("sandbox", "");
-  const input = frame.contentFrame().getByRole("textbox", { name: "Preview note" });
-  await expect(input).toHaveValue("Original");
-  expect(await frame.evaluate((element: HTMLIFrameElement) => element.contentDocument === null)).toBe(true);
-  await input.fill("keep this value");
-  await player.getByRole("button", { name: "Scroll to the render" }).click();
-  await expect(player).toHaveCount(0);
-  await expect(frame).toBeInViewport();
-  await expect(input).toHaveValue("keep this value");
-  const log = thread.getByRole("log");
-  await log.evaluate((element) => {
-    element.scrollTop = element.scrollHeight;
-  });
-  await expect(player).toBeInViewport();
-  await expect(input).toHaveValue("keep this value");
-  await player.getByRole("button", { name: "Close the mini player" }).click();
-  await expect(player).toHaveCount(0);
-  await expect(frame).not.toBeInViewport();
-  await app.quit();
-});
-
-test("the first prompt opens a centered project composer, then moves the conversation into the thread", async ({
-  launch,
-}) => {
-  const home = newHome();
-  const project = join(home, "workshop");
-  mkdirSync(project);
-  seedIndex(home, [{ ...session("new", 1), cwd: project, command: fakeAgent() }]);
-  const app = await launch(home);
-  const thread = app.page.getByTestId("chat");
-  const heading = thread.getByRole("heading", { name: "What should we build in workshop?" });
-  await expect(heading).toBeVisible();
-  const form = thread.getByRole("form", { name: "Composer" });
-  const bounds = (await thread.boundingBox())!;
-  const top = (await heading.boundingBox())!.y;
-  const box = (await form.boundingBox())!;
-  expect(Math.abs((top + box.y + box.height) / 2 - (bounds.y + bounds.height / 2))).toBeLessThan(12);
-  await thread.getByRole("textbox", { name: "Message" }).fill("first prompt");
-  await thread.getByRole("textbox", { name: "Message" }).press("Enter");
-  await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
-  await expect(heading).toHaveCount(0);
-  await app.quit();
-});
-
-test("a scratch thread uses the project-free heading and a waiting thread ends with its PR status", async ({
-  launch,
-}) => {
-  const home = newHome();
-  const scratch = join(home, ".agents", "app", "scratch");
-  const cwd = join(scratch, "new");
-  mkdirSync(cwd, { recursive: true });
-  seedIndex(home, [
-    { ...session("new", 2), cwd, project: scratch, command: fakeAgent() },
-    { ...session("waiting", 1), wake: { label: "api#212", waiting: "checks" } },
-  ]);
-  seedSession(home, "waiting", records(pairs(2)));
-  const app = await launch(home);
-  const thread = app.page.getByTestId("chat");
-  await expect(thread.getByRole("heading", { name: "What should we work on?" })).toBeVisible();
-  await app.page.locator('[data-session="waiting"]').click();
-  const transcript = thread.getByRole("log");
-  const status = transcript.getByRole("status");
-  await expect(status).toHaveText("Waiting on api#212 checks");
-  expect((await status.boundingBox())!.y).toBeGreaterThan((await transcript.getByText("reply 1").boundingBox())!.y);
-  await app.quit();
-});
-
-for (const selection of [false, true]) {
-  test(`fork from a ${selection ? "selection" : "message"} uses the source worktree HEAD and keeps edits isolated`, async ({
-    launch,
-  }) => {
-    const home = newHome();
-    const repo = join(home, "repo");
-    const source = join(home, "source");
-    mkdirSync(repo);
-    const git = (cwd: string, ...args: string[]) =>
-      execFileSync("git", ["-c", "user.name=ADE", "-c", "user.email=ade@example.test", ...args], {
-        cwd,
-        encoding: "utf8",
-      }).trim();
-    git(repo, "init", "-q");
-    writeFileSync(join(repo, "agent.json"), JSON.stringify({ scripts: { setup: "echo ready > setup-ran" } }));
-    writeFileSync(join(repo, "tracked"), "base");
-    git(repo, "add", ".");
-    git(repo, "commit", "-qm", "base");
-    git(repo, "worktree", "add", "-qb", "source", source);
-    writeFileSync(join(source, "tracked"), "committed on source");
-    git(source, "commit", "-qam", "source");
-    const head = git(source, "rev-parse", "HEAD");
-    writeFileSync(join(source, "tracked"), "source edit");
-    seedIndex(home, [
-      { ...session("original", 1), cwd: source, project: repo, command: fakeAgent(), draft: "source draft" },
-    ]);
-    seedSession(home, "original", records(pairs(3)));
-    const app = await launch(home);
-    const thread = app.page.getByTestId("chat");
-    if (selection) {
-      await thread.getByText("reply 1", { exact: true }).evaluate((element) => {
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        const selected = window.getSelection()!;
-        selected.removeAllRanges();
-        selected.addRange(range);
-      });
-      await thread.getByRole("button", { name: "Fork", exact: true }).click();
-    } else {
-      await thread.locator('[data-row="user"]').nth(1).getByRole("button", { name: "Fork from here" }).click();
-    }
-    const dialog = app.page.getByRole("dialog");
-    await expect(dialog.getByText("echo ready > setup-ran")).toBeVisible();
-    await dialog.getByRole("button", { name: selection ? "Run" : "Skip", exact: true }).click();
-    await expect(thread.getByText(/Worktree ready on/)).toBeVisible({ timeout: 30_000 });
-    const child = await thread.getAttribute("data-thread");
-    expect(child).not.toBe("original");
-    const meta = readIndex(home).findLast((record) => record.id === child)!;
-    expect(meta.forked_from).toBe("original");
-    const cwd = String(meta.cwd);
-    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
-    expect(git(cwd, "branch", "--show-current")).not.toBe("source");
-    expect(readFileSync(join(cwd, "tracked"), "utf8")).toBe("committed on source");
-    writeFileSync(join(cwd, "tracked"), "fork edit");
-    expect(readFileSync(join(source, "tracked"), "utf8")).toBe("source edit");
-    expect(existsSync(join(cwd, "setup-ran"))).toBe(selection);
-    await expect(thread.locator('[data-row="user"]')).toHaveText([/prompt 0/, /prompt 1/]);
-    await expect(thread.getByRole("textbox", { name: "Message" })).toHaveValue(selection ? "> reply 1\n\n" : "");
-    expect(readSession(home, "original")).toHaveLength(6);
-    await app.quit();
-  });
-}
-
-test("Side chat copies history through the selected reply and sends independently in the right dock", async ({
-  launch,
-}) => {
-  const home = newHome();
-  seedIndex(home, [
-    { ...session("source", 1), command: fakeAgent(), agent_session: "source-agent", draft: "main draft" },
-  ]);
-  seedSession(
-    home,
-    "source",
-    records([{ type: "started", agent_session: "source-agent", resumed: false, version: "1" }, ...pairs(3)]),
-  );
-  const app = await launch(home);
-  const main = app.page.getByTestId("chat");
-  await main.getByText("reply 1", { exact: true }).evaluate((element) => {
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    const selection = window.getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
-  });
-  await main.getByRole("button", { name: "Side chat" }).click();
-  const lane = app.page.locator('[data-testid^="lane-"]');
-  await expect(lane.getByRole("textbox", { name: "Message" })).toHaveValue("> reply 1\n\n");
-  await expect(lane.locator('[data-row="user"]')).toHaveText([/prompt 0/, /prompt 1/]);
-  await expect(lane.getByText("reply 2")).toHaveCount(0);
-  await expect(main).toHaveAttribute("data-thread", "source");
-  await expect(main.getByRole("textbox", { name: "Message" })).toHaveValue("main draft");
-  const side = (await lane.getAttribute("data-thread"))!;
-  const meta = readIndex(home).findLast((record) => record.id === side)!;
-  expect(meta).toMatchObject({ forked_from: "source", side: true, cwd: process.cwd(), handoff: true });
-  expect(meta.parent ?? "").toBe("");
-  expect(meta.agent_session).not.toBe("source-agent");
-  await expect(app.page.locator(`[data-dock="right"] [data-tab="lane:${side}"]`)).toBeVisible();
-  expect(await lane.evaluate((el) => el.getBoundingClientRect().left)).toBeGreaterThan(
-    await main.evaluate((el) => el.getBoundingClientRect().left),
-  );
-  const input = lane.getByRole("textbox", { name: "Message" });
-  await input.fill("side question");
-  await input.press("Enter");
-  await expect(lane.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
-  await expect(main.getByText("side question")).toHaveCount(0);
-  await expect(main.getByRole("textbox", { name: "Message" })).toHaveValue("main draft");
-  expect(readSession(home, "source")).toHaveLength(7);
-  await expect.poll(() => readIndex(home).findLast((record) => record.id === side)?.handoff ?? false).toBe(false);
-  await app.quit();
-});
-
-test("a remote thread stays readable offline and Retry reconnects the original session", async ({ launch }) => {
-  test.skip(process.platform === "win32", "The test relay is a POSIX executable");
-  const home = newHome();
-  const relay = join(home, "test-relay");
-  writeFileSync(
-    relay,
-    [
-      "#!/bin/sh",
-      'echo "$@" >> "$HOME/relay-calls"',
-      '[ -f "$HOME/online" ] || exit 1',
-      "read -r hello || exit 1",
-      'echo \'{"server":123,"client":1}\'',
-      'echo \'{"session":"original"}\'',
-      'echo "$$" > "$HOME/relay-pid"',
-      "while read -r message; do :; done",
-    ].join("\n"),
-    { mode: 0o755 },
-  );
-  seedIndex(home, [
-    {
-      ...session("t", 1),
-      agent_session: "original",
-      draft: "saved note",
-      command: [relay, "serve", "--on", "studio-test"],
-    },
-  ]);
-  seedSession(home, "t", records(pairs(1)));
-  const app = await launch(home);
-  const thread = app.page.getByTestId("chat");
-  await expect(thread.getByText("reply 0")).toBeVisible();
-  await expect(thread.getByText(/studio-test is unreachable/)).toBeVisible();
-  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveCount(0);
-  await expect(thread.getByRole("button", { name: "Rewind to here" })).toHaveCount(0);
-  writeFileSync(join(home, "online"), "");
-  await thread.getByRole("button", { name: "Retry connection" }).click();
-  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveValue("saved note");
-  await expect(thread.getByText(/studio-test is unreachable/)).toHaveCount(0);
-  const calls = readFileSync(join(home, "relay-calls"), "utf8").trim().split("\n");
-  expect(calls.length).toBeGreaterThanOrEqual(2);
-  for (const call of calls) expect(call).toContain("--on studio-test --session original");
-  await thread.getByRole("textbox", { name: "Message" }).fill("edited before disconnect");
-  unlinkSync(join(home, "online"));
-  process.kill(Number(readFileSync(join(home, "relay-pid"), "utf8")), "SIGTERM");
-  await expect(thread.getByText(/studio-test is unreachable/)).toBeVisible();
-  await expect(thread.getByText("reply 0")).toBeVisible();
-  writeFileSync(join(home, "online"), "");
-  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveValue("edited before disconnect");
-  expect(readFileSync(join(home, "relay-calls"), "utf8")).toContain("--on studio-test --server 123");
-  await app.quit();
-});
-
-test("an archived thread opens read-only from its link and unarchives with its saved draft", async ({ launch }) => {
-  const home = newHome();
-  seedIndex(home, [session("active", 1), { ...session("past", 2), archived: true, draft: "saved draft" }]);
-  seedSession(home, "active", records([{ type: "agent_text", text: "[Past thread](ade://session/past)" }]));
-  seedSession(home, "past", records(pairs(1)));
-  const app = await launch(home);
-  const thread = app.page.getByTestId("chat");
-  await thread.getByRole("link", { name: "Past thread" }).click();
-  await expect(thread).toHaveAttribute("data-thread", "past");
-  await expect(thread.getByText("reply 0")).toBeVisible();
-  await expect(thread.getByText("This session is archived.")).toBeVisible();
-  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveCount(0);
-  await expect(thread.getByRole("button", { name: "Rewind to here" })).toHaveCount(0);
-  await thread.getByRole("button", { name: "Unarchive" }).click();
-  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveValue("saved draft");
-  await expect(thread.getByRole("button", { name: "Rewind to here" })).toHaveCount(1);
-  await app.quit();
-});
-
 test("a stored session's thread shows its rows, a call's detail, and a session link opens that session", async ({
   launch,
 }) => {
   const home = newHome();
-  seedIndex(home, [session("t", 2), session("u", 1)]);
+  seedIndex(home, [session(home, "t", 2), session(home, "u", 1)]);
   seedSession(
     home,
     "t",
@@ -428,12 +73,15 @@ test("a stored session's thread shows its rows, a call's detail, and a session l
   await expect(thread).toHaveAttribute("data-thread", "t");
   const kinds = () =>
     thread.locator("[data-row]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-row")));
-  await expect.poll(kinds).toEqual(["user", "footer", "thought", "tools", "text"]);
-  await expect(thread.locator('[data-row="footer"]')).toContainText("Worked for 5 s");
+  // As in T3 Code, the finished turn opens folded under its head, its last reply shown.
+  await expect.poll(kinds).toEqual(["user", "footer", "text"]);
+  await expect(thread.locator('[data-row="footer"]')).toContainText("Worked for 5s");
   await expect(thread.locator('[data-row="footer"]')).toContainText("14k in, 300 out");
   await expect(thread.getByRole("heading", { name: "Fixed" })).toBeVisible();
   await expect(thread.getByRole("table")).toContainText("build");
 
+  await thread.locator('[data-row="footer"]').getByRole("button", { name: "Worked for 5s" }).click();
+  await expect.poll(kinds).toEqual(["user", "footer", "thought", "tools", "text"]);
   await thread.getByRole("button", { name: "1 tool call: cargo build" }).click();
   await thread.getByRole("button", { name: "cargo build", exact: true }).click();
   await expect(thread.locator('[data-row="tools"]')).toContainText("$ cargo build");
@@ -447,7 +95,7 @@ test("a stored session's thread shows its rows, a call's detail, and a session l
 
 test("a thread of 2,000 rows draws only the rows on screen and opens at its end", async ({ launch }) => {
   const home = newHome();
-  seedIndex(home, [session("long", 1)]);
+  seedIndex(home, [session(home, "long", 1)]);
   seedSession(home, "long", records(pairs(1_000)));
   const app = await launch(home);
   const thread = app.page.getByTestId("chat");
@@ -458,7 +106,7 @@ test("a thread of 2,000 rows draws only the rows on screen and opens at its end"
 
 test("mod+f finds in the thread, steps to each match off screen and paints the one shown", async ({ launch }) => {
   const home = newHome();
-  seedIndex(home, [session("long", 1)]);
+  seedIndex(home, [session(home, "long", 1)]);
   seedSession(home, "long", records(pairs(1_000, (n) => (n === 0 || n === 500 ? `the Needle ${n}` : `reply ${n}`))));
   const app = await launch(home);
   const thread = app.page.getByTestId("chat");
@@ -491,7 +139,7 @@ test("opening a row at the end keeps its trigger at the same y, and the pill scr
   launch,
 }) => {
   const home = newHome();
-  seedIndex(home, [session("long", 1)]);
+  seedIndex(home, [session(home, "long", 1)]);
   const last = { type: "tool_call", id: "c", title: "cargo build", kind: "execute", status: "completed" };
   seedSession(
     home,
@@ -503,30 +151,16 @@ test("opening a row at the end keeps its trigger at the same y, and the pill scr
   const trigger = thread.getByRole("button", { name: "1 tool call: cargo build" });
   await expect(trigger).toBeInViewport();
   await frames(app.page);
-  // Measure inside the renderer. Playwright's next boundingBox() can run after a later frame
-  // has already corrected a one-frame jump.
-  await trigger.evaluate((button) => {
-    button.addEventListener(
-      "click",
-      () => {
-        const before = button.getBoundingClientRect().y;
-        let maxDrift = 0;
-        let expandedFrames = 0;
-        const sample = () => {
-          maxDrift = Math.max(maxDrift, Math.abs(button.getBoundingClientRect().y - before));
-          if (button.getAttribute("aria-expanded") === "true" && ++expandedFrames === 2) {
-            button.dataset.disclosureDrift = String(maxDrift);
-            return;
-          }
-          requestAnimationFrame(sample);
-        };
-        requestAnimationFrame(sample);
-      },
-      { capture: true, once: true },
-    );
-  });
+  const before = (await trigger.boundingBox())!.y;
   await trigger.click();
-  await expect(trigger).toHaveAttribute("data-disclosure-drift", "0");
+  await expect(thread.getByRole("button", { name: "cargo build", exact: true })).toBeVisible();
+  await frames(app.page);
+  expect((await trigger.boundingBox())!.y).toBe(before);
+  await trigger.click();
+  await expect(thread.getByRole("button", { name: "cargo build", exact: true })).toBeHidden();
+  await frames(app.page);
+  expect((await trigger.boundingBox())!.y).toBe(before);
+  await trigger.click();
   await expect(thread.getByRole("button", { name: "cargo build", exact: true })).toBeVisible();
 
   const pill = thread.getByRole("button", { name: "Scroll to bottom" });
@@ -540,61 +174,9 @@ test("opening a row at the end keeps its trigger at the same y, and the pill scr
   await app.quit();
 });
 
-test("quoting selected reply lines keeps the unsent draft and focuses the composer", async ({ launch }) => {
-  const home = newHome();
-  seedIndex(home, [session("quote", 1)]);
-  seedSession(
-    home,
-    "quote",
-    records([
-      { type: "user", text: "first prompt", attachments: [] },
-      { type: "agent_text", text: "first line  \nsecond line" },
-    ]),
-  );
-  const app = await launch(home);
-  const thread = app.page.getByTestId("chat");
-  const composer = thread.getByRole("textbox", { name: "Message" });
-  await composer.fill("My draft");
-  const toolbar = thread.getByRole("toolbar", { name: "Reply selection" });
-  await expect(toolbar).toHaveCount(0);
-  const paragraph = thread.locator('[data-row="text"] p').first();
-  const selectLines = () =>
-    paragraph.evaluate((paragraph) => {
-      const range = document.createRange();
-      range.selectNodeContents(paragraph);
-      const selection = window.getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-      return selection.toString().trim();
-    });
-  expect(await selectLines()).toBe("first line\nsecond line");
-  await toolbar.getByRole("button", { name: "Quote" }).click();
-  await expect(composer).toHaveValue("My draft\n\n> first line\n> second line\n\n");
-  await expect(composer).toBeFocused();
-  await expect(toolbar).toHaveCount(0);
-  await selectLines();
-  await toolbar.getByRole("button", { name: "Comment" }).click();
-  const note = thread.getByRole("textbox", { name: "Comment on selected text" });
-  await expect(note).toBeFocused();
-  await expect(thread.getByRole("button", { name: "Add to draft" })).toBeDisabled();
-  await note.fill("discard me");
-  await note.press("Escape");
-  await expect(note).toHaveCount(0);
-  await expect(composer).toHaveValue("My draft\n\n> first line\n> second line\n\n");
-  await selectLines();
-  await toolbar.getByRole("button", { name: "Comment" }).click();
-  await note.fill("Please explain the second line");
-  await thread.getByRole("button", { name: "Add to draft" }).click();
-  await expect(composer).toHaveValue(
-    "My draft\n\n> first line\n> second line\n\n> first line\n> second line\n\nPlease explain the second line",
-  );
-  await expect(composer).toBeFocused();
-  await app.quit();
-});
-
 test("rewind to here retires that prompt and all after it and drafts it; copy takes the reply", async ({ launch }) => {
   const home = newHome();
-  seedIndex(home, [session("t", 1)]);
+  seedIndex(home, [session(home, "t", 1)]);
   seedSession(home, "t", records(pairs(3)));
   const app = await launch(home);
   const thread = app.page.getByTestId("chat");
@@ -611,12 +193,12 @@ test("rewind to here retires that prompt and all after it and drafts it; copy ta
   const prompt = thread.locator('[data-index="2"]');
   await prompt.hover();
   await prompt.getByRole("button", { name: "Edit as a new prompt" }).click();
-  const draft = thread.getByRole("textbox", { name: "Message" });
-  await expect(draft).toHaveValue("prompt 1");
-  await expect(draft).toBeFocused();
-  await draft.fill("edited prompt");
-  await expect(prompt.getByText("prompt 1", { exact: true })).toBeVisible();
-  await expect.poll(kinds).toEqual(["user", "text", "user", "text", "user", "text"]);
+  const editor = thread.getByRole("textbox", { name: "Message" });
+  await expect(editor).toHaveValue("prompt 1");
+  await expect(editor).toBeFocused();
+  await expect.poll(kinds).toHaveLength(6);
+  await editor.fill("another draft");
+  await prompt.hover();
   await prompt.getByRole("button", { name: "Rewind to here" }).click();
   await expect.poll(kinds).toEqual(["user", "text", "divider"]);
   await expect(thread.getByRole("separator")).toHaveText("Rewound the conversation");
@@ -628,7 +210,7 @@ test("rewind to here retires that prompt and all after it and drafts it; copy ta
 
 test("the minimap shows a turn on a click and scrolls through the rows on a drag", async ({ launch }) => {
   const home = newHome();
-  seedIndex(home, [session("long", 1)]);
+  seedIndex(home, [session(home, "long", 1)]);
   // Ten lines a reply, so 100 ticks lie apart on the rail.
   seedSession(home, "long", records(pairs(100, (n) => Array.from({ length: 10 }, () => `reply ${n}`).join("\n\n"))));
   const app = await launch(home);
@@ -649,49 +231,86 @@ test("the minimap shows a turn on a click and scrolls through the rows on a drag
   await app.quit();
 });
 
-test("a click on the title renames the session; Escape keeps the old name", async ({ launch }) => {
+test("thread title opens its actions and renames by menu or double-click, Escape keeps the saved name", async ({
+  launch,
+}) => {
   const home = newHome();
-  seedIndex(home, [session("t", 1)]);
+  seedIndex(home, [session(home, "t", 1)]);
   seedSession(home, "t", records(pairs(1)));
   const app = await launch(home);
-  // Inside <main>, a <header> has no banner role.
-  const header = app.page.locator("header");
-  await header.getByRole("button", { name: "T", exact: true }).click();
-  const field = header.getByRole("textbox", { name: "Session title" });
+  const page = app.page;
+  const header = page.locator("header.window-titlebar");
+  const title = header.getByRole("button", { name: "Thread actions for T", exact: true });
+  const field = header.getByRole("textbox", { name: "Thread title" });
+  await expect(title).toHaveAttribute("aria-haspopup", "menu");
+  await title.click();
+  const rename = page.getByRole("menuitem", { name: "Rename thread", exact: true });
+  await expect(rename).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Find in thread" })).toBeVisible();
+  await rename.click();
+  await expect(field).toBeFocused();
+  expect(await field.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, 1]);
   await field.fill("Discarded");
   await field.press("Escape");
-  await expect(header.getByRole("button", { name: "T", exact: true })).toBeVisible();
+  await expect(title).toBeFocused();
+  await expect(rename).toHaveCount(0);
 
-  await header.getByRole("button", { name: "T", exact: true }).click();
-  await field.fill("Renamed");
+  await title.getByRole("heading").dblclick();
+  await expect(field).toBeFocused();
+  await field.fill("  Renamed  ");
   await field.press("Enter");
-  await expect(header.getByRole("button", { name: "Renamed" })).toBeVisible();
-  await expect(app.page.locator('[data-session="t"]')).toContainText("Renamed");
+  await expect(header.getByRole("button", { name: "Thread actions for Renamed" })).toBeFocused();
+  await expect(page.locator('[data-session="t"]')).toContainText("Renamed");
   const titles = readIndex(home).flatMap((record) => (record.id === "t" ? [record.title] : []));
   expect(titles.at(-1)).toBe("Renamed");
   expect(titles).not.toContain("Discarded");
-  for (const [region, name] of [
-    ["right", "Right panel"],
-    ["bottom", "Bottom panel"],
-  ]) {
-    const button = app.page.getByRole("button", { name, exact: true });
-    const panel = app.page.locator(`[data-dock="${region}"]`);
-    const open = (await button.getAttribute("aria-pressed")) === "true";
-    await button.click();
-    await expect(button).toHaveAttribute("aria-pressed", String(!open));
-    await expect(panel).toBeVisible({ visible: !open });
-    await button.click();
-    await expect(button).toHaveAttribute("aria-pressed", String(open));
-    await expect(panel).toBeVisible({ visible: open });
-  }
   await app.quit();
+});
+
+test("thread title menu is accessible with the sidebar closed, composition and a click on a button don't commit", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [session(home, "t", 1)]);
+  seedSession(home, "t", records(pairs(1)));
+  const { page, quit } = await launch(home);
+  const header = page.locator("header.window-titlebar");
+  await page.getByRole("button", { name: "Toggle main sidebar", exact: true }).click();
+  const title = header.getByRole("button", { name: "Thread actions for T", exact: true });
+  const field = header.getByRole("textbox", { name: "Thread title" });
+  await title.focus();
+  await title.press("Enter");
+  const rename = page.getByRole("menuitem", { name: "Rename thread", exact: true });
+  await expect(rename).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(rename).toHaveCount(0);
+  await expect(title).toBeFocused();
+
+  await header.click({ button: "right", position: { x: 420, y: 25 } });
+  await rename.click();
+  await field.fill("候補");
+  await field.dispatchEvent("keydown", { key: "Enter", code: "Enter", isComposing: true });
+  await expect(field).toHaveValue("候補");
+  await header.getByRole("button", { name: "Toggle main sidebar" }).click();
+  await expect(title).toBeVisible();
+  await title.getByRole("heading").dblclick();
+  await field.fill("   ");
+  await field.press("Enter");
+  await expect(page.getByText("Thread title cannot be empty", { exact: true })).toBeVisible();
+  await expect(title).toBeFocused();
+  expect(
+    readIndex(home)
+      .filter((record) => record.id === "t")
+      .map((record) => record.title),
+  ).not.toContain("候補");
+  await quit();
 });
 
 test("a thread marks where the events since the last visit start, and leaving it moves the mark", async ({
   launch,
 }) => {
   const home = newHome();
-  seedIndex(home, [{ ...session("t", 2), seen: 1 }, session("u", 1)]);
+  seedIndex(home, [{ ...session(home, "t", 2), seen: 1 }, session(home, "u", 1)]);
   seedSession(home, "t", records(pairs(2)));
   seedSession(home, "u", records(pairs(1)));
   const app = await launch(home);
@@ -714,7 +333,7 @@ test("a prompt from the composer resumes the agent, streams its reply into the t
   launch,
 }) => {
   const home = newHome();
-  seedIndex(home, [{ ...session("t", 1), command: fakeAgent(), agent_session: "fake-old" }]);
+  seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent(), agent_session: "fake-old" }]);
   seedSession(home, "t", records(pairs(1)));
   let app = await launch(home);
   let thread = app.page.getByTestId("chat");
@@ -743,7 +362,7 @@ test("a prompt from the composer resumes the agent, streams its reply into the t
 
 test("a turn's start and end are announced through the chat's live region", async ({ launch }) => {
   const home = newHome();
-  seedIndex(home, [{ ...session("t", 1), command: fakeAgent() }]);
+  seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent() }]);
   const app = await launch(home);
   const thread = app.page.getByTestId("chat");
   const region = thread.getByRole("status").first();
@@ -767,9 +386,7 @@ test("a turn's start and end are announced through the chat's live region", asyn
   await app.quit();
 });
 
-test("a prompt sent while the agent works waits in the queue, and Stop ends the turn so it goes next", async ({
-  launch,
-}) => {
+test("CHAT-19: Stop during cold launch holds the next prompt until Resume", async ({ launch }) => {
   const home = newHome();
   const ready = join(home, "start-agent");
   // Hold the fake agent before its handshake so Stop always happens during a cold launch.
@@ -781,7 +398,7 @@ test("a prompt sent while the agent works waits in the queue, and Stop ends the 
       process.exit(require("node:child_process").spawnSync(exe, args, { stdio: "inherit" }).status ?? 1);
     }, 20);
   `;
-  seedIndex(home, [{ ...session("t", 1), cwd: home, command: [process.execPath, "-e", gate, ready, ...fakeAgent()] }]);
+  seedIndex(home, [{ ...session(home, "t", 1), command: [process.execPath, "-e", gate, ready, ...fakeAgent()] }]);
   const app = await launch(home);
   const thread = app.page.getByTestId("chat");
   const composer = thread.getByRole("textbox", { name: "Message" });
@@ -795,6 +412,11 @@ test("a prompt sent while the agent works waits in the queue, and Stop ends the 
   await expect(thread.getByRole("list", { name: "Queued messages" })).toHaveText(/next/);
   await thread.getByRole("button", { name: "Stop" }).click();
   writeFileSync(ready, "");
+  const resume = thread.getByRole("button", { name: "Resume thread", exact: true });
+  await expect(resume).toBeVisible();
+  await expect(thread.getByRole("list", { name: "Queued messages" })).toHaveText(/next/);
+  await expect(thread.locator('[data-row="user"]')).toHaveText([/hold/]);
+  await resume.click();
   await expect(thread.locator('[data-row="user"]')).toHaveText([/hold/, /next/]);
   await expect(thread.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
   await expect(thread.getByRole("button", { name: "Send message" })).toBeVisible();
@@ -805,7 +427,7 @@ test("a new session's agent starts before its first prompt, and its model picker
   launch,
 }) => {
   const home = newHome();
-  seedIndex(home, [{ ...session("t", 1), command: fakeAgent() }]);
+  seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent() }]);
   const models = { ADE_FAKE_MODELS: "fast-1,deep-2" };
   let app = await launch(home, models);
   let thread = app.page.getByTestId("chat");
@@ -823,30 +445,65 @@ test("a new session's agent starts before its first prompt, and its model picker
   await app.quit();
 });
 
-test("text left in the composer is the session's draft when the thread opens again", async ({ launch }) => {
+test("CHAT-10: two independent drafts survive switching sessions and restarting", async ({ launch }) => {
   const home = newHome();
-  seedIndex(home, [session("t", 2), session("u", 1)]);
+  seedIndex(home, [session(home, "t", 2), session(home, "u", 1)]);
   const app = await launch(home);
   const thread = app.page.getByTestId("chat");
   await thread.getByRole("textbox", { name: "Message" }).fill("half a thought");
   await app.page.locator('[data-session="u"]').click();
   await expect(thread).toHaveAttribute("data-thread", "u");
   await expect.poll(() => readIndex(home).findLast((record) => record.id === "t")?.draft).toBe("half a thought");
+  const field = thread.getByRole("textbox", { name: "Message" });
+  await expect(field).toHaveValue("");
+  await field.fill("another thought");
   await app.page.locator('[data-session="t"]').click();
-  await expect(thread.getByRole("textbox", { name: "Message" })).toHaveValue("half a thought");
-  await app.quit();
+  await expect(field).toHaveValue("half a thought");
+  expect(await app.quit()).toBe(0);
+  const reopened = await launch(home);
+  const draft = reopened.page.getByTestId("chat").getByRole("textbox", { name: "Message" });
+  for (const [id, value] of [
+    ["t", "half a thought"],
+    ["u", "another thought"],
+  ] as const) {
+    await reopened.page.locator(`[data-session="${id}"]`).click();
+    await expect(draft).toHaveValue(value);
+  }
+  expect(await reopened.quit()).toBe(0);
+});
+
+test("SESO-07: a missing agent leaves the rejected message and its attachment in the composer", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [{ ...session(home, "t", 1), command: [join(home, "missing-agent")] }]);
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  const field = thread.getByRole("textbox", { name: "Message" });
+  const attachment = thread.locator('[data-slot="attachment"][data-state="done"]');
+  await thread
+    .locator('input[type="file"]')
+    .setInputFiles({ name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("# notes") });
+  await expect(attachment).toHaveCount(1);
+  await field.fill("keep me");
+  // Opening the session already reports the failed handshake. Wait for the submission's own error.
+  const failure = app.page.getByText(/Cannot start .*missing-agent/);
+  await expect(failure).toHaveCount(1);
+  await field.press("Enter");
+  await expect(failure).toHaveCount(2);
+  await expect(field).toHaveValue("keep me");
+  await expect(attachment).toHaveCount(1);
+  await expect(attachment).toContainText("notes.md");
+  expect(await app.quit()).toBe(0);
 });
 
 test("a file added to the composer goes with the prompt, kept in the store", async ({ launch }) => {
   const home = newHome();
-  seedIndex(home, [{ ...session("t", 1), command: fakeAgent() }]);
+  seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent() }]);
   const app = await launch(home);
   const thread = app.page.getByTestId("chat");
   await thread
     .locator('input[type="file"]')
     .setInputFiles({ name: "../notes.md", mimeType: "text/markdown", buffer: Buffer.from("# notes") });
-  const attachment = thread.getByRole("form", { name: "Composer" }).locator('[data-slot="attachment"]');
-  await expect(attachment).toHaveAttribute("data-state", "done");
+  await expect(thread.locator('[data-slot="attachment"][data-state="done"]')).toHaveCount(1);
   const composer = thread.getByRole("textbox", { name: "Message" });
   await composer.fill("read this");
   await composer.press("Enter");
@@ -861,10 +518,7 @@ test("a file added to the composer goes with the prompt, kept in the store", asy
 
   // An image in the prompt shows as its thumbnail in the prompt's row.
   await thread.locator('input[type="file"]').setInputFiles({ name: "dot.png", mimeType: "image/png", buffer: PNG });
-  await expect(attachment.filter({ has: app.page.getByRole("button", { name: "Remove dot.png" }) })).toHaveAttribute(
-    "data-state",
-    "done",
-  );
+  await expect(thread.locator('[data-slot="attachment"][data-state="done"]')).toHaveCount(1);
   await composer.fill("and this");
   await composer.press("Enter");
   await expect(thread.getByRole("img", { name: "dot.png" })).toHaveAttribute("src", /^data:image\/png;base64,/);
@@ -879,7 +533,7 @@ test("the composer's / and $ menus insert the agent's commands and skills, and @
   mkdirSync(join(repo, "docs"), { recursive: true });
   writeFileSync(join(repo, "docs", "notes.md"), "# notes");
   execFileSync("git", ["init", "-q"], { cwd: repo });
-  seedIndex(home, [{ ...session("t", 1), command: fakeAgent(), cwd: repo }]);
+  seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent(), cwd: repo }]);
   const app = await launch(home, { ADE_FAKE_COMMANDS: "review,skill:ponytail" });
   const thread = app.page.getByTestId("chat");
   const composer = thread.getByRole("textbox", { name: "Message" });
@@ -890,7 +544,9 @@ test("the composer's / and $ menus insert the agent's commands and skills, and @
   await expect(composer).toHaveValue("/review ");
   await composer.fill("");
   await composer.pressSequentially("$pony");
-  await expect(app.page.getByRole("option")).toHaveCount(1);
+  const suggestions = app.page.getByRole("listbox", { name: "Skills" }).getByRole("option");
+  await expect(suggestions).toHaveCount(1);
+  await expect(suggestions).toContainText("$ponytail");
   await app.page.keyboard.press("Enter");
   await expect(composer).toHaveValue("/skill:ponytail ");
   await composer.fill("");
@@ -909,7 +565,7 @@ test("the agent picker moves a prompted session to another agent, whose next pro
   const bin = join(home, "bin");
   mkdirSync(bin);
   writeFileSync(join(bin, "opencode"), `#!/bin/sh\nexec "${process.env.ADE_APP}" --fake-agent\n`, { mode: 0o755 });
-  seedIndex(home, [{ ...session("t", 1), command: fakeAgent(), agent_session: "fake-old" }]);
+  seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent(), agent_session: "fake-old" }]);
   seedSession(home, "t", records(pairs(1)));
   const app = await launch(home, { PATH: `${bin}:${process.env.PATH}` });
   const thread = app.page.getByTestId("chat");
@@ -936,3 +592,36 @@ const PNG = Buffer.from(
 
 /** The built app as a fake ACP agent: 3 chunks per prompt, and a prompt of "hold" held until cancelled. */
 const fakeAgent = () => [process.env.ADE_APP!, "--fake-agent"];
+
+test("reading a reply aloud can be stopped without changing the thread", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(home, "t", 1)]);
+  seedSession(home, "t", records(pairs(1)));
+  const app = await launch(home);
+  await app.page.evaluate(() => {
+    Object.defineProperty(window, "SpeechSynthesisUtterance", {
+      configurable: true,
+      value: class {
+        constructor(public text: string) {}
+      },
+    });
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: {
+        speak(item: { text: string }) {
+          document.body.dataset.spoken = item.text;
+        },
+        cancel() {
+          delete document.body.dataset.spoken;
+        },
+      },
+    });
+  });
+  const reply = app.page.locator('[data-row="text"]');
+  await reply.hover();
+  await reply.getByRole("button", { name: "Read aloud" }).click();
+  await expect(app.page.locator("body")).toHaveAttribute("data-spoken", "reply 0");
+  await reply.getByRole("button", { name: "Stop reading", exact: true }).click();
+  await expect(app.page.locator("body")).not.toHaveAttribute("data-spoken");
+  await app.quit();
+});

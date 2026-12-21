@@ -4,6 +4,18 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# The Tauri release job already built and signed its package. Measure those exact files.
+if [ "${1:-}" = --tauri ]; then
+    if [ "$#" -ne 3 ]; then
+        echo "usage: scripts/size.sh --tauri <archive> <installed directory>" >&2
+        exit 2
+    fi
+    bytes=$(wc -c < "$2")
+    kib=$(du -sk "$3" | cut -f1)
+    awk -v bytes="$bytes" -v kib="$kib" -v archive="$(basename "$2")" -v installed="$(basename "$3")" 'BEGIN { printf "download_mb %.1f %s\ninstalled_mb %.1f %s\n", bytes / 1048576, archive, kib / 1024, installed }'
+    exit
+fi
+
 max_crates=${ADE_MAX_CRATES:-540}
 
 # libghostty-vt-sys builds with $ZIG when set; the pinned Ghostty commit needs the Zig named in Cargo.toml.

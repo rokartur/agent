@@ -1,16 +1,23 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { expect, newHome, readIndex, seedIndex, test } from "./app";
+import type { Page } from "@playwright/test";
+import { expect, invoke, newHome, readIndex, seedIndex, test } from "./app";
 
-const session = (id: string, updated: number, more: Record<string, unknown> = {}) => ({
+const session = (cwd: string, id: string, updated: number, more: Record<string, unknown> = {}) => ({
   id,
   title: id.toUpperCase(),
-  cwd: process.cwd(),
+  cwd,
   updated,
   command: [],
   ...more,
 });
+
+/** One of ADE's own list switches. They take no room in T3 Code's sidebar: pointing at its footer shows them. */
+async function sidebarSwitch(page: Page, name: string) {
+  await page.locator(".sidebar-tools").hover();
+  await page.getByRole("button", { name }).click();
+}
 
 /** Each session's last record in the index: its section and whether it is archived. */
 const filed = (home: string) => {
@@ -25,14 +32,15 @@ const filed = (home: string) => {
 test("three picked sessions archive with one action and one undo restores all three", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, [
-    session("a", 4, { section: "pinned" }),
-    session("b", 3, { section: "settled" }),
-    session("c", 2),
-    session("d", 1),
+    session(home, "a", 4, { section: "pinned" }),
+    session(home, "b", 3, { section: "settled" }),
+    session(home, "c", 2),
+    session(home, "d", 1),
   ]);
   const app = await launch(home);
   const before = filed(home);
-  await app.page.getByRole("button", { name: "Group by project" }).click();
+  await expect(app.page.locator('[data-session="a"]')).toBeVisible();
+  await sidebarSwitch(app.page, "Group by project");
   const row = (id: string) => app.page.locator(`[data-session="${id}"]`);
   await expect(row("b")).toBeVisible();
   await row("a").click({ modifiers: ["ControlOrMeta"] });
@@ -57,11 +65,13 @@ test("three picked sessions archive with one action and one undo restores all th
 test("a click on a row shows its session in the chat, and the chips filter the list", async ({ launch }) => {
   const home = newHome();
   const codex = ["/opt/bin/codex", "app-server"];
+  const project = join(home, "other-project");
+  mkdirSync(project);
   seedIndex(home, [
-    session("a", 1, { command: codex }),
-    session("b", 2),
-    session("c", 3, { command: codex }),
-    session("d", 0, { command: codex, unread: true }),
+    session(project, "a", 1, { command: codex }),
+    session(home, "b", 2),
+    session(home, "c", 3, { command: codex }),
+    session(home, "d", 0, { command: codex, unread: true }),
   ]);
   const app = await launch(home);
   const row = (id: string) => app.page.locator(`[data-session="${id}"]`);
@@ -69,11 +79,19 @@ test("a click on a row shows its session in the chat, and the chips filter the l
   await row("a").click();
   await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
   await expect(row("a")).toHaveAttribute("aria-current", "true");
-  // A plain click on a row or a tab opens no context menu.
-  await app.page.locator('[data-tab="chat"]').click();
+  // A row opens the conversation. The inline chat title has its own actions menu.
+  await expect(app.page.getByRole("menu")).toHaveCount(0);
+  await app.page.getByRole("button", { name: "Thread actions for A", exact: true }).click();
+  await expect(app.page.getByRole("menu")).toBeVisible();
+  await app.page.keyboard.press("Escape");
   await expect(app.page.getByRole("menu")).toHaveCount(0);
 
-  await app.page.getByRole("button", { name: "Filters" }).click();
+  await sidebarSwitch(app.page, "Filters");
+  await app.page.getByRole("combobox", { name: "Project", exact: true }).selectOption(project);
+  await expect(app.page.locator("[data-session]")).toHaveCount(1);
+  await expect(row("a")).toBeVisible();
+  await app.page.getByRole("button", { name: "Clear filters", exact: true }).click();
+  await expect(app.page.locator("[data-session]")).toHaveCount(4);
   await app.page.getByRole("combobox", { name: "Agent" }).selectOption("codex");
   await expect(app.page.locator("[data-session]")).toHaveCount(3);
   await app.page.getByRole("combobox", { name: "Status" }).selectOption("Done");
@@ -86,16 +104,16 @@ test("New session in a project's menu makes a session in its folder and shows it
   launch,
 }) => {
   const home = newHome();
-  seedIndex(home, [session("a", 1)]);
+  seedIndex(home, [session(home, "a", 1)]);
   const app = await launch(home);
-  await app.page.getByRole("button", { name: "Group by project" }).click();
-  await app.page.getByLabel(`${basename(process.cwd())} project`).click({ button: "right" });
+  await sidebarSwitch(app.page, "Group by project");
+  await app.page.getByLabel(`${basename(home)} project`).click({ button: "right" });
   await app.page.getByRole("menuitem", { name: "New session", exact: true }).click();
   const chat = app.page.getByTestId("chat");
   await expect(chat).not.toHaveAttribute("data-thread", "a");
   await expect.poll(() => readIndex(home).length).toBeGreaterThan(1);
   const made = readIndex(home).find((record) => record.kind === undefined && record.id !== "a");
-  expect(made).toMatchObject({ cwd: process.cwd(), command: [] });
+  expect(made).toMatchObject({ cwd: home, command: ["agent", "serve"] });
   await expect(chat).toHaveAttribute("data-thread", made!.id as string);
   await expect(chat.getByRole("textbox", { name: "Message" })).toHaveValue("");
   await app.quit();
@@ -111,9 +129,9 @@ test("New session in a worktree runs the approved setup script in a worktree of 
   writeFileSync(join(repo, "agent.json"), JSON.stringify({ scripts: { setup: "echo made > made.txt" } }));
   git("add", ".");
   git("commit", "-q", "-m", "init");
-  seedIndex(home, [session("a", 1, { cwd: repo })]);
+  seedIndex(home, [session(home, "a", 1, { cwd: repo })]);
   const app = await launch(home);
-  await app.page.getByRole("button", { name: "Group by project" }).click();
+  await sidebarSwitch(app.page, "Group by project");
   const chat = app.page.getByTestId("chat");
   const setup = app.page.getByRole("dialog", { name: "Run the worktree setup script?" });
   const ask = async () => {
@@ -144,4 +162,74 @@ test("New session in a worktree runs the approved setup script in a worktree of 
   expect(made.project).toBe(repo);
   expect(existsSync(join(made.cwd as string, "made.txt"))).toBe(true);
   await app.quit();
+});
+
+test("starting without a project gives each new chat its own folder", async ({ launch }) => {
+  const home = newHome();
+  const app = await launch(home);
+  await app.page.getByRole("button", { name: "Start without a project" }).click();
+  const chat = app.page.getByTestId("chat");
+  await expect(chat.getByRole("textbox", { name: "Message" })).toBeVisible();
+  const first = await chat.getAttribute("data-thread");
+  await app.page.getByTitle("New session", { exact: true }).click();
+  await expect(chat).not.toHaveAttribute("data-thread", first!);
+  const second = await chat.getAttribute("data-thread");
+  for (const id of [first, second]) {
+    const folder = join(home, ".agents", "app", "scratch", id!);
+    expect(existsSync(folder)).toBe(true);
+    expect(readIndex(home)).toContainEqual(expect.objectContaining({ id, cwd: folder }));
+  }
+  await app.quit();
+});
+
+test("failed setup keeps stdout, stderr, exit code and the unsent draft after restart", async ({ launch }) => {
+  const home = newHome();
+  const repo = join(home, "work");
+  mkdirSync(repo);
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+      cwd: repo,
+      env: { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: "1" },
+    });
+  git("init", "-q", "-b", "main");
+  writeFileSync(
+    join(repo, "agent.json"),
+    JSON.stringify({
+      scripts: { setup: "printf '%09000d\\n' 0; echo before-output; echo details-on-stderr >&2; exit 17" },
+    }),
+  );
+  git("add", ".");
+  git("commit", "-q", "-m", "init");
+  seedIndex(home, [session(repo, "original", 1)]);
+  const first = await launch(home);
+  await sidebarSwitch(first.page, "Group by project");
+  await first.page.getByLabel("work project", { exact: true }).click({ button: "right" });
+  await first.page.getByRole("menuitem", { name: "New session in a worktree" }).click();
+  await first.page.getByRole("button", { name: "Run setup" }).click();
+  const thread = first.page.getByTestId("chat");
+  await expect(thread).not.toHaveAttribute("data-thread", "original");
+  const id = await thread.getAttribute("data-thread");
+  const message = thread.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("Keep the pending task");
+  const log = thread.getByRole("region", { name: "Worktree setup" });
+  await expect(log).toContainText("Earlier setup output omitted.");
+  await expect(log).toContainText("before-output");
+  await expect(log).toContainText("details-on-stderr");
+  await expect(log).toContainText(/exit.*17/i);
+  await expect.poll(() => readIndex(home).findLast((record) => record.id === id)?.draft).toBe("Keep the pending task");
+  await first.quit();
+  const next = await launch(home);
+  const resumed = next.page.getByTestId("chat");
+  await expect(resumed).toHaveAttribute("data-thread", id!);
+  const restoredLog = resumed.getByRole("region", { name: "Worktree setup" });
+  await expect(restoredLog).toContainText("Earlier setup output omitted.");
+  await expect(restoredLog).toContainText("before-output");
+  await expect(restoredLog).toContainText("details-on-stderr");
+  await expect(restoredLog).toContainText(/exit.*17/i);
+  await expect(restoredLog.getByRole("button", { name: "Continue without setup" })).toBeVisible();
+  await expect(
+    invoke(next.page, "send_prompt", { id, text: "Keep the pending task", attachments: [] }),
+  ).rejects.toThrow(/Setup failed.*draft is unchanged/);
+  await expect(resumed.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("Keep the pending task");
+  await next.quit();
 });

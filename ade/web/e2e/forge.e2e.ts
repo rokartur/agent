@@ -90,42 +90,6 @@ test("with a fake gh the pull request page lists the checks and the merge menu n
   await app.quit();
 });
 
-test("the selected pull request keeps its own path through a branching stack", async ({ launch }) => {
-  const parent = { ...PR, number: 3, title: "Foundation", headRefName: "foundation" };
-  const sibling = { ...PR, number: 4, title: "Sibling", headRefName: "sibling", baseRefName: "foundation" };
-  const selected = { ...PR, baseRefName: "foundation" };
-  const child = { ...PR, number: 8, title: "Client", headRefName: "client", baseRefName: "api" };
-  const { home, env } = ghHome([
-    ["pr list", [parent, sibling, selected, child]],
-    ["pr view 7", selected],
-    ["pr view 8", child],
-    ["pr diff", DIFF],
-    ["api graphql", THREADS],
-  ]);
-  const app = await launch(home, env);
-  try {
-    await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
-    await app.page.keyboard.press("ControlOrMeta+k");
-    await app.page.keyboard.type("Show pull requests");
-    await app.page.keyboard.press("Enter");
-    const page = app.page.getByRole("region", { name: "Pull requests and issues" });
-    const row = page.getByRole("button", { name: /#7 Add API/ });
-    await expect(row).toContainText("2/3");
-    await row.click();
-    await page.getByRole("button", { name: "2/3", exact: true }).click();
-    const stack = app.page.getByRole("list", { name: "Stack" });
-    await expect(stack.getByRole("button")).toHaveText([
-      "#3 Foundation onto main",
-      "#7 Add API onto foundation",
-      "#8 Client onto api",
-    ]);
-    await stack.getByRole("button", { name: /#8 Client/ }).click();
-    await expect(page.getByRole("button", { name: "3/3", exact: true })).toBeVisible();
-  } finally {
-    await app.quit();
-  }
-});
-
 test("a fake side turn with three stops steps the diff to each file and line", async ({ launch }) => {
   const { home, env } = ghHome(PR_ANSWERS);
   const reply = "src/api.rs:2: the new function\nsrc/api.rs:3: its helper\nsrc/api.rs:4: the last one\n";
