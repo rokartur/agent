@@ -83,29 +83,51 @@ const sampler = setInterval(() => {
   if (streaming) peakRssMb = Math.max(peakRssMb, tree(app.pid).rssMb);
 }, 250);
 
-let buffer = "";
-for await (const chunk of app.stdout.pipeThrough(new TextDecoderStream())) {
-  buffer += chunk;
-  const lines = buffer.split("\n");
-  buffer = lines.pop() ?? "";
-  for (const line of lines) {
-    if (!line.startsWith("{")) continue;
-    const message = JSON.parse(line);
-    if (message.report) report = message.report;
-    if (!message.mark) continue;
-    marks.set(message.mark, message.at);
-    samples.set(message.mark, tree(app.pid));
-    if (message.mark === "ready" && slowFrameMs) await slowFrames(slowFrameMs);
-    if (message.mark === "stream_start") streaming = true;
-    if (message.mark === "stream_end") streaming = false;
+// A locked display can stop requestAnimationFrame entirely. Never treat a
+// missing sample as a fast frame or leave the benchmark running indefinitely.
+let timedOut = false;
+const deadline = setTimeout(() => {
+  timedOut = true;
+  app.kill("SIGKILL");
+}, 120_000);
+try {
+  let buffer = "";
+  for await (const chunk of app.stdout.pipeThrough(new TextDecoderStream())) {
+    buffer += chunk;
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      if (!line.startsWith("{")) continue;
+      const message = JSON.parse(line);
+      if (message.report) report = message.report;
+      if (!message.mark) continue;
+      marks.set(message.mark, message.at);
+      samples.set(message.mark, tree(app.pid));
+      if (message.mark === "ready" && slowFrameMs) await slowFrames(slowFrameMs);
+      if (message.mark === "stream_start") streaming = true;
+      if (message.mark === "stream_end") streaming = false;
+    }
   }
+  await app.exited;
+  if (timedOut) throw new Error("Benchmark timed out after 120 seconds. Check that the display is unlocked.");
+  if (app.exitCode !== 0) throw new Error("Benchmark process failed: " + (app.signalCode ?? app.exitCode));
+} finally {
+  clearTimeout(deadline);
+  clearInterval(sampler);
+  if (app.exitCode === null && app.signalCode === null) app.kill("SIGKILL");
 }
-await app.exited;
-clearInterval(sampler);
 if (report.error) throw new Error(`the bench page failed: ${report.error}`);
+const p95 = bench === "streams" ? report.frame_p95_ms : report.flood_frame_p95_ms;
+if (typeof p95 !== "number" || !Number.isFinite(p95) || p95 <= 0) {
+  throw new Error("No usable frame samples. Check that the display is unlocked.");
+}
 // CEF's helpers outlive the browser process; a launch before they exit finds the profile locked and aborts.
 const helpers = new Set([...samples.values()].flatMap((sample) => [...sample.cpu.keys()]));
-while (processes().some((proc) => helpers.has(proc.pid))) await Bun.sleep(250);
+const drainUntil = performance.now() + 30_000;
+while (processes().some((proc) => helpers.has(proc.pid))) {
+  if (performance.now() > drainUntil) throw new Error("Benchmark helpers are still running after 30 seconds.");
+  await Bun.sleep(250);
+}
 
 /** The sample at mark `name`; a bench page that never reached it ends the run here. */
 function sample(name: string) {
