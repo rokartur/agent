@@ -408,6 +408,27 @@ fn shift_tab_steps_the_model_picker_through_provider_tabs() {
 }
 
 #[test]
+fn settings_model_row_saves_default_model_while_model_picks_stay_session_only() {
+    let home = std::env::temp_dir().join(format!("agent-settings-default-model-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let model = |provider: &str, id: &str| Model { provider: provider.into(), id: id.into(), ..Model::default() };
+    let cache = home.join(".agents/cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join("models.json"), models::to_cache(&[model("anthropic", "opus"), model("usagefleet", "usagefleet/claude/opus")])).unwrap();
+    assert!(app.client.load_cached_catalog("opus"));
+    app.update_settings(|s| s.default_model = "opus".into());
+    app.open_models(Setting::Model, "usagefleet", ModelsBack::Close);
+    app.models_key(KeyCode::Enter.into());
+    assert_eq!((app.settings.model.as_str(), settings::load(&home).unwrap().default_model.as_str()), ("usagefleet/claude/opus", "opus"));
+    app.open_models(Setting::Model, "usagefleet", ModelsBack::Settings);
+    app.models_key(KeyCode::Enter.into());
+    let mut saved = settings::load(&home).unwrap();
+    std::fs::remove_dir_all(&home).ok();
+    saved.reset_to_defaults();
+    assert_eq!(saved.model, "usagefleet/claude/opus");
+}
+
+#[test]
 fn effort_follows_the_model_in_the_picker_completion_and_model_list() {
     let home = std::env::temp_dir().join(format!("agent-579-model-{}", std::process::id()));
     let mut app = test_app(&home);

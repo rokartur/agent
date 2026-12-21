@@ -694,6 +694,7 @@ impl App {
     pub(super) fn models_key(&mut self, key: KeyEvent) {
         let Some(Panel::Models { row, query, index, back, effort, provider }) = self.panel.as_mut() else { return };
         let row = *row;
+        let from_settings = matches!(back, ModelsBack::Settings);
         let back = match back {
             ModelsBack::Close => None,
             ModelsBack::Settings => Some(Panel::Settings { row, query: None, focus: SettingsFocus::List }),
@@ -727,7 +728,12 @@ impl App {
             KeyCode::Enter => {
                 let Some(model) = matches.get(*index) else { return };
                 let id = model.map_or(String::new(), |m| m.id.clone());
-                if let Some(level) = *effort {
+                let effort = *effort;
+                // A set default_model overrides `model` at start, so /settings edits it; /model stays session only.
+                if from_settings && row == Setting::Model && !self.settings.default_model.is_empty() {
+                    self.update_settings(|s| s.default_model = id.clone());
+                }
+                if let Some(level) = effort {
                     self.pick_effort(Efforts::new(*model, level).current, false, Some(id));
                 } else {
                     self.update_settings(|s| *model_setting(s, row) = id);
