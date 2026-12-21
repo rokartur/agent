@@ -146,7 +146,8 @@ jobs:
               sudo chown root:root dist/tauri/ADE/chrome-sandbox
               sudo chmod 4755 dist/tauri/ADE/chrome-sandbox
               exe=$PWD/dist/tauri/ADE/ade-tauri
-              display=(xvfb-run -a -s "-screen 0 1280x800x24")
+              # Keep Xvfb ready when the last CEF client exits just as the next test opens its window.
+              display=(xvfb-run -a -s "-screen 0 1280x800x24 -noreset")
               export HOME=$(mktemp -d)
               ;;
           esac
