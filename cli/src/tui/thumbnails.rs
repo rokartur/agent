@@ -37,6 +37,19 @@ pub struct KittyPlacement {
     pub png_base64: String,
 }
 
+/// The largest cell box within `max_cols` x `max_rows` that keeps the image's aspect ratio:
+/// Kitty scales the image to fill both `c` and `r`, so a box of the wrong shape stretches it.
+/// shortcut: assumes cells twice as tall as wide, query the cell size (CSI 16 t) if a font breaks that.
+pub fn fit_cells(dimensions: Option<(u32, u32)>, max_cols: usize, max_rows: usize) -> (usize, usize) {
+    let Some((width, height)) = dimensions.filter(|&(w, h)| w > 0 && h > 0) else { return (max_cols, max_rows) };
+    let cols_for_full_height = max_rows as f64 * 2.0 * width as f64 / height as f64;
+    if cols_for_full_height <= max_cols as f64 {
+        return ((cols_for_full_height.round() as usize).max(1), max_rows);
+    }
+    let rows = max_cols as f64 * height as f64 / (2.0 * width as f64);
+    (max_cols, (rows.round() as usize).max(1))
+}
+
 /// Whether the terminal supports inline Kitty graphics thumbnails and the user has not opted out.
 pub fn supports_kitty_graphics(env: impl Fn(&str) -> Option<String>, is_windows: bool) -> bool {
     if let Some(opt) = env("AGENT_IMAGE_THUMBNAILS") {
@@ -189,6 +202,16 @@ mod tests {
     fn env_from(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let map: Vec<(String, String)> = pairs.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect();
         move |name: &str| map.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
+    }
+
+    #[test]
+    fn fit_cells_keeps_aspect_ratio_inside_the_box() {
+        // 1700x550 screenshot in a 60x14 box: width-bound, 60 cols at 2:1 cells is 60*550/3400 = 9.7 rows.
+        assert_eq!(fit_cells(Some((1700, 550)), 60, 14), (60, 10));
+        // Square image: height-bound, 14 rows need 28 cols.
+        assert_eq!(fit_cells(Some((500, 500)), 60, 14), (28, 14));
+        assert_eq!(fit_cells(None, 60, 14), (60, 14));
+        assert_eq!(fit_cells(Some((4000, 10)), 4, 1), (4, 1));
     }
 
     #[test]

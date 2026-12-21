@@ -275,7 +275,8 @@ impl App {
             {
                 let col = (line_width(line) + 1).min(content_width.saturating_sub(4));
                 if col + 4 <= content_width {
-                    self.kitty_placements.push(thumbnails::KittyPlacement { id: asset.id, row: r, col, cols: 4, rows: 1, png_base64: b64.clone() });
+                    let (cols, thumb_rows) = thumbnails::fit_cells(asset.dimensions, 4, 1);
+                    self.kitty_placements.push(thumbnails::KittyPlacement { id: asset.id, row: r, col, cols, rows: thumb_rows, png_base64: b64.clone() });
                 }
             }
         }
@@ -284,8 +285,7 @@ impl App {
             && let Some(b64) = &asset.png_base64
         {
             let preview_top = self.layout.panel_top + 2;
-            let preview_rows = self.layout.panel_lines.len().saturating_sub(3);
-            let preview_cols = width.saturating_sub(6).min(preview_rows * 4);
+            let (preview_cols, preview_rows) = thumbnails::fit_cells(asset.dimensions, width.saturating_sub(6), self.layout.panel_lines.len().saturating_sub(3));
             if preview_rows > 0 && preview_cols > 0 && preview_top + preview_rows <= height {
                 self.kitty_placements.push(thumbnails::KittyPlacement {
                     id: asset.id.saturating_add(100_000),
