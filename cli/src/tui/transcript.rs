@@ -329,8 +329,8 @@ fn output_lines(output: &str, style: Style, is_diff: bool, limit: usize, width: 
             MUTED
         } else {
             match line.chars().next() {
-                Some('+') if is_diff => OK.on_rgb(0x1b4d2e),
-                Some('-') if is_diff => ERROR.on_rgb(0x5c1f28),
+                Some('+') if is_diff => OK.on(22),
+                Some('-') if is_diff => ERROR.on(52),
                 _ => style,
             }
         };

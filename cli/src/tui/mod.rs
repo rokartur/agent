@@ -128,23 +128,23 @@ const EDGE_SCROLL: Duration = Duration::from_millis(40);
 const PERMISSION_SETTLE: Duration = Duration::from_millis(400);
 const AUTO_DENIALS: usize = 5;
 
-const CLAUDE: Style = Style::rgb(0xbdbdbd);
-const CLAUDE_SHIMMER: Style = Style::rgb(0xffffff);
-const PERMISSION: Style = Style::rgb(0xffffff);
-const AUTO_ACCEPT: Style = Style::rgb(0xd0d0d0);
-const PLAN_MODE: Style = Style::rgb(0xd0d0d0);
-const BASH_BORDER: Style = Style::rgb(0x9e9e9e);
-const PROMPT_BORDER: Style = Style::rgb(0x767676);
-const BG_PILL: Style = Style::rgb(0xd0d0d0);
+const CLAUDE: Style = MUTED;
+const CLAUDE_SHIMMER: Style = BRIGHT;
+const PERMISSION: Style = BRIGHT;
+const AUTO_ACCEPT: Style = Style::fg(183);
+const PLAN_MODE: Style = Style::fg(183);
+const BASH_BORDER: Style = Style::rgb(0xff5fb4);
+const PROMPT_BORDER: Style = DIM;
+const BG_PILL: Style = Style::fg(45);
 const WARN: Style = Style::rgb(0xffb340);
 const FOOTER_SEPARATOR: &str = " · ";
-const SYSTEM: Style = Style::rgb(0xffffff);
+const SYSTEM: Style = Style::rgb(0x58a6ff);
 const OK: Style = Style::rgb(0x3fdc6a);
 const ERROR: Style = Style::rgb(0xff5c57);
 const TOOL_NAME: Style = Style::rgb(0xffffff).bold();
-const TOOL_ARGS: Style = Style::rgb(0x9e9e9e);
-const NOTICE_TEXT: Style = Style::rgb(0xd0d0d0);
-const PROMPT_BG: render::Color = render::Color::Rgb(0x373737);
+const TOOL_ARGS: Style = Style::rgb(0x6c6c6c);
+const NOTICE_TEXT: Style = Style::rgb(0xbbbbbb);
+const PROMPT_BG: render::Color = render::Color::Ansi(237);
 const PROMPT_LEAD: Style = Style::rgb(0xffffff).bold();
 
 enum Msg {

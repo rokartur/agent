@@ -237,7 +237,7 @@ impl App {
         }
         let jump_row = rows.len().saturating_sub(1);
         if let (true, Some(row)) = (self.scroll > 0, rows.get_mut(jump_row)) {
-            *row = overlay_center(row, vec![span(jump_pill(), BRIGHT.on_rgb(0x373737))], content_width);
+            *row = overlay_center(row, vec![span(jump_pill(), BRIGHT.on(240))], content_width);
         }
         for (row, glyph) in scrollbar(total, visible, self.scroll).into_iter().enumerate() {
             let pad = content_width.saturating_sub(line_width(&rows[row]));
@@ -796,9 +796,9 @@ pub(super) fn permission_lines(request: &Request, selected: usize, note: Option<
         let lead = if index == 0 { prefix } else { "  " };
         let style = if request.kind == Kind::Edit && index > 0 {
             if line.starts_with('+') {
-                OK.on_rgb(0x1b4d2e)
+                OK.on(22)
             } else if line.starts_with('-') {
-                ERROR.on_rgb(0x5c1f28)
+                ERROR.on(52)
             } else if line.starts_with("@@") || line.starts_with('…') {
                 MUTED
             } else {

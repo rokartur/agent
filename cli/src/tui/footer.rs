@@ -75,7 +75,7 @@ impl App {
         if show("git") {
             let mut branch_row = Vec::new();
             match (&self.git.main, &self.git.branch) {
-                (Some(main), branch) => branch_row.push(vec![span(format!("{} → {}", branch.as_deref().unwrap_or("detached"), main.branch), WARN)]),
+                (Some(main), branch) => branch_row.push(vec![span(format!("{} → {}", branch.as_deref().unwrap_or("detached"), main.branch), Style::fg(222))]),
                 (None, Some(branch)) => branch_row.push(vec![span(branch, MUTED)]),
                 (None, None) => {}
             }
@@ -110,7 +110,7 @@ impl App {
             let level = self.efforts().current;
             let mut effort = vec![span(format!("{} {level}", effort_glyph(level)), effort_style(level))];
             if self.ultracode {
-                effort.push(span(" ✦ Ultracode", AUTO_ACCEPT.bold()));
+                effort.push(span(" ✦ Ultracode", Style::rgb(0x54aaff).bold()));
             }
             // Fast tiers bill up to 6x, so the corner names the one in use.
             if self.settings.speed != "standard" {
@@ -358,12 +358,10 @@ pub(super) fn effort_glyph(level: &str) -> &'static str {
 }
 
 pub(super) fn effort_style(level: &str) -> Style {
-    match level {
-        "off" | "minimal" | "low" => MUTED,
-        "medium" => PERMISSION,
-        "high" => AUTO_ACCEPT,
-        _ => CLAUDE.bold(),
-    }
+    let index = THINKING_LEVELS.iter().position(|l| *l == level).unwrap_or(0) as u32;
+    let (darkest, last) = (0x76, THINKING_LEVELS.len() as u32 - 1);
+    let gray = darkest + index * (0xff - darkest) / last;
+    Style::rgb(gray * 0x010101)
 }
 
 fn joined(parts: Vec<Line>, separator: Span) -> Line {
@@ -430,7 +428,7 @@ pub(super) fn background_line(shells: usize, agents: usize, sessions: usize, sch
             if index > 0 {
                 row.push(span(" · ", DIM));
             }
-            row.push(span(count, if focus == Some(index) { Style { reverse: true, ..BG_PILL } } else { BG_PILL }));
+            row.push(span(count, if focus == Some(index) { Style::fg(16).on(45) } else { BG_PILL }));
         }
         row.push(span(if focus.is_some() { " · Enter to view" } else { " · ↓ to view" }, DIM));
     }

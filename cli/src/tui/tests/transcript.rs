@@ -334,7 +334,7 @@ fn edit_diff_colors_added_green_removed_red_context_gray() {
     let result = (" AAAA│keep\n-BBBB│old\n+CCCC│new".to_string(), false);
     let lines = render_tool("ReplaceLines", &json!({"file_path": "a.rs"}), Some(&result), 40, true, Path::new("/repo"));
     let colors: Vec<Style> = lines[1..].iter().map(|line| line[1].style).collect();
-    assert_eq!(colors, [TOOL_ARGS, ERROR.on_rgb(0x5c1f28), OK.on_rgb(0x1b4d2e)]);
+    assert_eq!(colors, [TOOL_ARGS, ERROR.on(52), OK.on(22)]);
 }
 
 #[test]

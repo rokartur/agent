@@ -33,9 +33,9 @@ pub(super) fn syntax_theme() -> SyntaxTheme {
     SyntaxTheme { name, theme, exact }
 }
 
-/// Vivid dark diff backgrounds (`palette.rs` maps them to crisp light-mode counterparts).
-const ADDED_BG: Color = Color::Rgb(0x1b4d2e);
-const REMOVED_BG: Color = Color::Rgb(0x5c1f28);
+/// 256-color backgrounds of added and removed lines.
+const ADDED_BG: Color = Color::Ansi(22);
+const REMOVED_BG: Color = Color::Ansi(52);
 /// Longer diffs, lockfiles mostly, show uncolored: highlighting them would hold the UI thread for a visible moment.
 pub(super) const HIGHLIGHTED_LINES: usize = 5000;
 

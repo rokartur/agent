@@ -366,7 +366,7 @@ impl App {
                 piece.style.fg = BRIGHT.fg;
             }
         }
-        let accent = PERMISSION.bold();
+        let accent = Style::rgb(0x9caaff).bold();
         let search = match (focus == SettingsFocus::Search, query) {
             (true, Some(input)) if !input.is_empty() => {
                 let field = input.field(None);

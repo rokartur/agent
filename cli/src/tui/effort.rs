@@ -129,6 +129,14 @@ impl App {
         let selected = Efforts::new(model.as_ref(), level).current;
         let tick = (opened.elapsed().as_millis() / 80) as usize;
         let color = std::env::var_os("NO_COLOR").is_none();
+        let accent = match selected {
+            "off" => BRIGHT,
+            "minimal" => Style::rgb(0xff9966),
+            "low" => Style::rgb(0xffbc36),
+            "medium" => Style::rgb(0x34d77b),
+            "high" => BRIGHT,
+            _ => Style::rgb(0x45aaff),
+        };
         let highlight = |label: &str, style: Style, animated: bool| -> Line {
             if !color {
                 return vec![span(label, PLAIN.bold())];
@@ -154,7 +162,7 @@ impl App {
             lines.extend([title, center(context)]);
         }
         let mut toggle = if ultracode { highlight("Ultracode", BRIGHT, true) } else { vec![span("Ultracode", BRIGHT.bold())] };
-        toggle.push(if ultracode { span("  on", BRIGHT.bold()) } else { span("  off", MUTED) });
+        toggle.push(if ultracode { span("  on", Style::rgb(0x45aaff).bold()) } else { span("  off", MUTED) });
         let mut labels = Line::new();
         let mut pointer = 0;
         // Keep full level names at 40 columns. On smaller screens scroll the scale around the selection.
@@ -171,7 +179,7 @@ impl App {
             }
             if value == selected {
                 pointer = line_width(&labels) + (value.len() - 1) / 2;
-                labels.extend(highlight(value, BRIGHT, value == "max"));
+                labels.extend(highlight(value, accent, value == "max"));
             } else {
                 labels.push(span(value, MUTED));
             }

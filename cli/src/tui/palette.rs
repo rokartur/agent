@@ -63,26 +63,10 @@ pub fn color_code(color: Color, background: bool, palette: Palette) -> Option<St
 
 fn recolor(rgb: u32, theme: Theme) -> u32 {
     match theme {
-        Theme::Light => light_color(rgb),
+        Theme::Light => mirror(rgb),
         Theme::DarkDaltonized => daltonize(rgb),
-        Theme::LightDaltonized => light_color(daltonize(rgb)),
+        Theme::LightDaltonized => mirror(daltonize(rgb)),
         Theme::Dark | Theme::Ansi | Theme::NoColor => rgb,
-    }
-}
-
-/// Vivid light-mode counterparts for semantic tokens; other colors flip lightness while keeping hue.
-fn light_color(rgb: u32) -> u32 {
-    match rgb {
-        0x767676 => 0x8c959f, // promptBorder
-        0x9e9e9e => 0x57606a, // muted
-        0x6e6e6e => 0x8c959f, // dim
-        0x3fdc6a => 0x1a7f37, // vivid green ok
-        0xff5c57 => 0xcf222e, // vivid red error
-        0xffb340 => 0xbf8700, // vivid amber warn
-        0x373737 => 0xf0f2f5, // userMessageBackground
-        0x1b4d2e => 0xccefd7, // diffAdded
-        0x5c1f28 => 0xffd7db, // diffRemoved
-        _ => mirror(rgb),
     }
 }
 

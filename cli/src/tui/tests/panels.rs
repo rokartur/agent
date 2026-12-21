@@ -234,9 +234,9 @@ fn heatmap_draws_codexs_year_of_weeks() {
     assert!(texts[2].starts_with("Mon ") && texts[6].starts_with("Fri "));
     assert!(texts[1..8].iter().all(|row| row.chars().count() == 4 + 26), "{texts:?}");
     let shade = |weekday: usize, week: usize| lines[1 + weekday][1 + week].clone();
-    assert_eq!(shade(today, 25).style, Style::rgb(0xffffff));
+    assert_eq!(shade(today, 25).style, Style::rgb(0xed805c));
     let (yesterday, week) = if today == 0 { (6, 24) } else { (today - 1, 25) };
-    assert_eq!(shade(yesterday, week).style, Style::rgb(0x7a7a7a), "40 of 100 is the second shade");
+    assert_eq!(shade(yesterday, week).style, Style::rgb(0x884331), "40 of 100 is the second shade");
     assert_eq!((shade(today, 0).text.as_str(), shade(today, 0).style), ("·", DIM));
     if today < 6 {
         assert_eq!(shade(today + 1, 25).text, " ", "future days stay blank");

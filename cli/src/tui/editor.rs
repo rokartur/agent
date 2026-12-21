@@ -2,8 +2,8 @@ use super::render::{CURSOR, Line, PLAIN, Style, select, span, split_link, width 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use unicode_segmentation::UnicodeSegmentation;
 
-const PROMPT: Style = Style::rgb(0xffffff).bold();
-const SHELL_PROMPT: Style = Style::rgb(0x9e9e9e).bold();
+const PROMPT: Style = Style::rgb(0x58a6ff).bold();
+const SHELL_PROMPT: Style = Style::rgb(0xff5fb4).bold();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum VimMode {

@@ -591,7 +591,7 @@ pub(super) fn last_days(days: &usage::Days, count: u64, now_ms: u64) -> Vec<(u64
 
 /// Codex's token activity grid: up to 52 weeks of tokens per day, Sunday rows on top, shaded by the share of the busiest day.
 pub(super) fn activity_grid(days: &usage::Days, width: usize, now_ms: u64) -> Vec<Line> {
-    let shades = [DIM, Style::rgb(0x4a4a4a), Style::rgb(0x7a7a7a), Style::rgb(0xb0b0b0), Style::rgb(0xffffff)];
+    let shades = [DIM, Style::rgb(0x542a20), Style::rgb(0x884331), Style::rgb(0xb55b40), Style::rgb(0xed805c)];
     let weeks = width.saturating_sub(4).clamp(1, 52);
     let today = crate::process::local_time(now_ms / 1000).tm_wday as usize;
     let cells = last_days(days, ((weeks - 1) * 7 + today + 1) as u64, now_ms);
@@ -645,7 +645,7 @@ pub(super) fn limit_bar(percent: f64, cells: usize) -> Span {
         bar.push(EIGHTHS[((filled - full as f64) * EIGHTHS.len() as f64) as usize]);
         bar.push_str(&" ".repeat(cells - full - 1));
     }
-    span(bar, Style::rgb(0xd0d0d0).on(238))
+    span(bar, Style::rgb(0xb1b9f9).on(60))
 }
 
 /// Claude Code's reset time: "5pm (Europe/Warsaw)" within a day, "Oct 9, 2:30pm (Europe/Warsaw)" further out.

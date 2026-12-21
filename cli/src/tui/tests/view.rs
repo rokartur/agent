@@ -151,7 +151,7 @@ fn background_line_shows_shells_agents_sessions_and_viewed_on_one_row() {
     assert_eq!(text(&background_line(0, 0, 0, 2, None, None)), "  2 scheduled · ↓ to view");
     let focused = background_line(2, 13, 0, 0, None, Some(1));
     assert_eq!(focused[1].style, BG_PILL);
-    assert_eq!(focused[3].style, Style { reverse: true, ..BG_PILL });
+    assert_eq!(focused[3].style, Style::fg(16).on(45));
 }
 
 #[test]
