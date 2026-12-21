@@ -120,7 +120,7 @@ export type BrowserTabProps = {
 };
 
 /** What a native view must not cover: the window's popups and dialogs. */
-const OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+const OVERLAY = '[role="dialog"]:not([data-panels]), [role="alertdialog"], [role="menu"], [role="listbox"]';
 const NOTICE_MS = 4_000;
 /** How long a page that was started again has to show itself before the tab says it stopped working. */
 const RECOVERY_SETTLE_MS = 5_000;
@@ -566,7 +566,9 @@ export function BrowserTab({
       (element) => element.getClientRects().length > 0,
     );
     const next = placement();
-    const rect = hidden || obscured ? null : (next?.bounds ?? null);
+    // On narrow windows the dock itself is a dialog. Only tabs behind its sheet are inert.
+    const behindSheet = stage.current?.closest("[data-tab-content][inert]");
+    const rect = hidden || behindSheet || obscured ? null : (next?.bounds ?? null);
     // A page without a place keeps the size it was last laid out at.
     const emulation = next ? next.emulation : (JSON.parse(emulated.current) as BrowserViewport | null);
     const [where, size] = [JSON.stringify(rect), JSON.stringify(emulation)];

@@ -111,7 +111,9 @@ test("the shortcut starts and ends voice input from the draft, and Send while re
   await draft.press("ControlOrMeta+Shift+D");
   await expect(voice).toHaveAttribute("data-voice", "recording");
   await draft.press("Enter");
-  await expect(thread.locator('[data-row="user"]')).toHaveText([new RegExp(`^\\s*Sent with ${WORDS}\\s*$`)]);
+  const sent = thread.locator('[data-row="user"]');
+  await expect(sent).toHaveCount(1);
+  await expect(sent.getByText(`Sent with ${WORDS}`, { exact: true })).toBeVisible();
   await expect(draft).toHaveValue("");
   await expect(voice).toHaveAttribute("data-voice", "idle");
   await quit();

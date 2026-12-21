@@ -423,6 +423,18 @@ test("CHAT-19: Stop during cold launch holds the next prompt until Resume", asyn
   await app.quit();
 });
 
+// A narrow composer folds the agent and model buttons into More composer controls.
+async function showWidePickers(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1640,
+    height: 920,
+    deviceScaleFactor: 1,
+    mobile: false,
+    dontSetVisibleSize: true,
+  });
+}
+
 test("a new session's agent starts before its first prompt, and its model picker sets the model and keeps it", async ({
   launch,
 }) => {
@@ -430,6 +442,7 @@ test("a new session's agent starts before its first prompt, and its model picker
   seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent() }]);
   const models = { ADE_FAKE_MODELS: "fast-1,deep-2" };
   let app = await launch(home, models);
+  await showWidePickers(app.page);
   let thread = app.page.getByTestId("chat");
   await thread.getByRole("button", { name: "Model: fast-1" }).click();
   await app.page.getByRole("menuitemradio", { name: "deep-2" }).click();
@@ -440,6 +453,7 @@ test("a new session's agent starts before its first prompt, and its model picker
   await app.quit();
 
   app = await launch(home, models);
+  await showWidePickers(app.page);
   thread = app.page.getByTestId("chat");
   await expect(thread.getByRole("button", { name: "Model: fast-1" })).toBeVisible();
   await app.quit();
@@ -568,6 +582,7 @@ test("the agent picker moves a prompted session to another agent, whose next pro
   seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent(), agent_session: "fake-old" }]);
   seedSession(home, "t", records(pairs(1)));
   const app = await launch(home, { PATH: `${bin}:${process.env.PATH}` });
+  await showWidePickers(app.page);
   const thread = app.page.getByTestId("chat");
   await thread.getByRole("button", { name: /^Agent: / }).click();
   await app.page.getByRole("menuitemradio", { name: "OpenCode" }).click();
