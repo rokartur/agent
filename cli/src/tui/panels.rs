@@ -37,6 +37,8 @@ pub(super) enum Panel {
         index: usize,
         back: ModelsBack,
         effort: Option<&'static str>,
+        /// The provider tab; empty lists all of them.
+        provider: String,
     },
     /// /voice settings' model browser: the whisper.cpp catalog with installed and downloading models; `confirm` arms a delete.
     VoiceModels {
@@ -439,7 +441,7 @@ impl App {
             Panel::SettingChoices { row, index, options, .. } => options.render(*row, *index, width, height),
             Panel::SettingsInfo(info) => self.settings_info(info, width, height),
             Panel::Effort { level, ultracode, opened } => self.effort_panel(level, *ultracode, *opened, width),
-            Panel::Models { row, query, index, effort, .. } => self.models_panel(row, query, index, *effort, width),
+            Panel::Models { row, query, index, effort, provider, .. } => self.models_panel(row, query, index, *effort, provider, width),
             Panel::VoiceModels { query, index, confirm } => self.voice_models_panel(query, index, confirm, width),
             Panel::ContextWindows { tab, query, index } => self.context_windows_panel(tab, query, index, width),
             Panel::Headroom { row, input } => self.headroom_panel(row, input, width),

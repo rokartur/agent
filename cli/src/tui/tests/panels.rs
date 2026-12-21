@@ -131,7 +131,7 @@ fn model_search_matches_provider_account_or_id_ignoring_case() {
     let model = |provider: &str, id: &str, accounts: &[&str]| Model { provider: provider.into(), id: id.into(), accounts: accounts.iter().map(|a| a.to_string()).collect(), ..Model::default() };
     let catalog = [model("anthropic", "claude-haiku-5-5", &["work"]), model("openai-codex", "gpt-6-luna", &["pro", "plus"]), model("openai-codex", "gpt-6-sol", &["pro"])];
     let mut settings = settings::load(Path::new("/nonexistent")).unwrap();
-    let ids = |settings: &Settings, row, query| matching_models(&catalog, settings, row, query).iter().map(|m| m.map_or("auto", |m| m.id.as_str()).to_string()).collect::<Vec<_>>();
+    let ids = |settings: &Settings, row, query| matching_models(&catalog, settings, row, "", query).iter().map(|m| m.map_or("auto", |m| m.id.as_str()).to_string()).collect::<Vec<_>>();
     assert_eq!(ids(&settings, Setting::Model, "HAIKU"), ["claude-haiku-5-5"]);
     assert_eq!(ids(&settings, Setting::Model, "codex"), ["gpt-6-luna", "gpt-6-sol"]);
     assert_eq!(ids(&settings, Setting::Model, "plus"), ["gpt-6-luna"]);
@@ -381,6 +381,30 @@ fn effort_picker_cancels_previews_and_can_save_a_session_pick() {
     app.submit("/clear".into(), false);
     assert_eq!(app.settings.thinking, "medium");
     std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn shift_tab_steps_the_model_picker_through_provider_tabs() {
+    let home = std::env::temp_dir().join(format!("agent-model-tabs-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let model = |provider: &str, id: &str| Model { provider: provider.into(), id: id.into(), ..Model::default() };
+    let cache = home.join(".agents/cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join("models.json"), models::to_cache(&[model("usagefleet", "usagefleet/claude/opus"), model("anthropic", "opus")])).unwrap();
+    assert!(app.client.load_cached_catalog("opus"));
+    app.open_models(Setting::Model, "", ModelsBack::Close);
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        app.models_key(KeyCode::BackTab.into());
+        let Some(panel) = &app.panel else { panic!() };
+        let lines: Vec<String> = app.render_panel(panel, 120, 40).iter().map(text).collect();
+        seen.push((lines[1].clone(), lines.iter().filter(|line| line.contains("opus")).count()));
+    }
+    app.models_key(KeyCode::BackTab.into());
+    app.models_key(KeyCode::Enter.into());
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!(seen, [("  Model  All   anthropic   usagefleet".into(), 1), ("  Model  All  anthropic   usagefleet ".into(), 1), ("  Model   All   anthropic  usagefleet".into(), 2)]);
+    assert_eq!(app.settings.model, "opus");
 }
 
 #[test]

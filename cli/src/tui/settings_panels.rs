@@ -692,7 +692,7 @@ impl App {
     }
 
     pub(super) fn models_key(&mut self, key: KeyEvent) {
-        let Some(Panel::Models { row, query, index, back, effort }) = self.panel.as_mut() else { return };
+        let Some(Panel::Models { row, query, index, back, effort, provider }) = self.panel.as_mut() else { return };
         let row = *row;
         let back = match back {
             ModelsBack::Close => None,
@@ -700,7 +700,7 @@ impl App {
             ModelsBack::PlanFresh => Some(Panel::PlanFresh { index: 0 }),
         };
         let catalog = self.client.catalog();
-        let matches = matching_models(&catalog, &self.settings, row, &query.text());
+        let matches = matching_models(&catalog, &self.settings, row, provider, &query.text());
         if row == Setting::Model && matches!(key.code, KeyCode::Left | KeyCode::Right) && key.modifiers.is_empty() {
             if let Some(Some(model)) = matches.get(*index) {
                 let choices = Efforts::new(Some(model), effort.unwrap_or(&self.settings.thinking));
@@ -710,6 +710,13 @@ impl App {
         }
         match key.code {
             KeyCode::Esc => self.panel = back,
+            KeyCode::BackTab => {
+                let tabs = model_providers(&catalog, &self.settings);
+                let at = tabs.iter().position(|tab| tab == provider).map_or(0, |at| at + 1);
+                *provider = tabs.get(at % (tabs.len() + 1)).map_or(String::new(), |tab| tab.to_string());
+                *effort = None;
+                *index = 0;
+            }
             KeyCode::Up | KeyCode::Down => {
                 let next = if key.code == KeyCode::Up { index.saturating_sub(1) } else { (*index + 1).min(matches.len().saturating_sub(1)) };
                 if next != *index {
@@ -730,13 +737,13 @@ impl App {
             KeyCode::Tab => {
                 let Some(Some(model)) = matches.get(*index) else { return };
                 let key = model_key(model);
-                let query = query.text();
+                let (query, provider) = (query.text(), provider.clone());
                 self.update_settings(|s| match s.pinned_models.iter().position(|pinned| *pinned == key) {
                     Some(at) => _ = s.pinned_models.remove(at),
                     None => s.pinned_models.push(key.clone()),
                 });
                 let catalog = self.client.catalog();
-                let matches = matching_models(&catalog, &self.settings, row, &query);
+                let matches = matching_models(&catalog, &self.settings, row, &provider, &query);
                 let Some(Panel::Models { index, .. }) = self.panel.as_mut() else { return };
                 *index = matches.iter().position(|m| m.is_some_and(|m| model_key(m) == key)).unwrap_or(0);
             }
@@ -749,8 +756,11 @@ impl App {
         }
     }
 
-    pub(super) fn models_panel(&self, row: &Setting, query: &Editor, index: &usize, effort: Option<&str>, width: usize) -> Vec<Line> {
-        let rows: Vec<list::Row> = matching_models(&self.client.catalog(), &self.settings, *row, &query.text())
+    pub(super) fn models_panel(&self, row: &Setting, query: &Editor, index: &usize, effort: Option<&str>, provider: &str, width: usize) -> Vec<Line> {
+        let catalog = self.client.catalog();
+        let providers = model_providers(&catalog, &self.settings);
+        let tabs: Vec<&str> = std::iter::once("All").chain(providers.iter().copied()).collect();
+        let rows: Vec<list::Row> = matching_models(&catalog, &self.settings, *row, provider, &query.text())
             .into_iter()
             .enumerate()
             .map(|(i, m)| match m {
@@ -764,16 +774,16 @@ impl App {
             .collect();
         let view = list::List {
             title: row.name().into(),
-            tabs: &[],
-            tab: 0,
+            tabs: &tabs,
+            tab: providers.iter().position(|tab| *tab == provider).map_or(0, |at| at + 1),
             search: Some(query.field(None)),
             rows: &rows,
             selected: *index,
             empty: "No matching models.",
             hint: if *row == Setting::Model {
-                "type to search     ↑↓ navigate     ←→ effort     tab pin     enter select     esc back"
+                "type to search     ↑↓ navigate     ←→ effort     tab pin     shift+tab provider     enter select     esc back"
             } else {
-                "type to search     ↑↓ navigate     tab pin     enter select     esc back"
+                "type to search     ↑↓ navigate     tab pin     shift+tab provider     enter select     esc back"
             },
         };
         view.render(width, PANEL_ROWS)
@@ -782,8 +792,8 @@ impl App {
     /// The model picker for settings `row`, on the current model when it matches `query`.
     pub(super) fn open_models(&mut self, row: Setting, query: &str, back: ModelsBack) {
         let current = model_setting(&mut self.settings, row).clone();
-        let index = matching_models(&self.client.catalog(), &self.settings, row, query).iter().position(|m| m.map_or("", |m| &m.id) == current).unwrap_or(0);
-        self.panel = Some(Panel::Models { row, query: Editor::from_text(query), index, back, effort: None });
+        let index = matching_models(&self.client.catalog(), &self.settings, row, "", query).iter().position(|m| m.map_or("", |m| &m.id) == current).unwrap_or(0);
+        self.panel = Some(Panel::Models { row, query: Editor::from_text(query), index, back, effort: None, provider: String::new() });
     }
 
     pub(super) fn open_context_windows(&mut self) {
@@ -1102,7 +1112,7 @@ pub(super) fn context_window_targets<'a>(catalog: &'a [Model], settings: &Settin
     if tab == 0 {
         return settings.sort_providers(&models::PROVIDERS).into_iter().map(|provider| (provider.to_string(), None)).collect();
     }
-    matching_models(catalog, settings, Setting::Model, query).into_iter().flatten().map(|model| (model_key(model), Some(model))).collect()
+    matching_models(catalog, settings, Setting::Model, "", query).into_iter().flatten().map(|model| (model_key(model), Some(model))).collect()
 }
 
 /// Where the window in effect for `model` comes from.
@@ -1118,12 +1128,26 @@ pub(super) fn window_source(settings: &Settings, model: &Model) -> &'static str 
 
 /// Picker rows for settings `row` whose provider or id matches `query` (see `list::search`): pinned models first, each part grouped in provider order.
 /// `None` is "auto", offered for every model setting but the main one.
-pub(super) fn matching_models<'a>(catalog: &'a [Model], settings: &Settings, row: Setting, query: &str) -> Vec<Option<&'a Model>> {
+pub(super) fn matching_models<'a>(catalog: &'a [Model], settings: &Settings, row: Setting, provider: &str, query: &str) -> Vec<Option<&'a Model>> {
     let auto = (row != Setting::Model && list::search_rank("auto", query).is_some()).then_some(None);
     let providers = settings.sort_providers(&models::PROVIDERS);
     let mut matches = list::search(catalog, query, |m| format!("{} {}", model_owners(m), m.id));
+    matches.retain(|m| provider.is_empty() || m.provider == provider);
     matches.sort_by_key(|m| (!settings.pinned_models.contains(&model_key(m)), providers.iter().position(|provider| *provider == m.provider).unwrap_or(usize::MAX)));
     auto.into_iter().chain(matches.into_iter().map(Some)).collect()
+}
+
+/// The providers with a model in `catalog`, in the /settings provider order.
+fn model_providers<'a>(catalog: &'a [Model], settings: &Settings) -> Vec<&'a str> {
+    let order = settings.sort_providers(&models::PROVIDERS);
+    let mut providers: Vec<&str> = Vec::new();
+    for model in catalog {
+        if !providers.contains(&model.provider.as_str()) {
+            providers.push(&model.provider);
+        }
+    }
+    providers.sort_by_key(|provider| order.iter().position(|listed| listed == provider).unwrap_or(usize::MAX));
+    providers
 }
 
 /// "openai-codex · pro, plus": the provider and the accounts whose model list has the model.
