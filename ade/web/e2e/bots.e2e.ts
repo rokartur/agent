@@ -943,6 +943,35 @@ test("a bot asked with @name in a session reads it, works beside it and answers 
   await quit();
 });
 
+test("a bot whose session is taken back while its model is chosen does not choose it for the next agent", async ({
+  launch,
+}) => {
+  const { home, env, said } = botsHome({ bots: [{ id: "ana", name: "Ana", role: "Reads changes", model: "late" }] }, [
+    { id: "mine", title: "Mine", cwd: newHome(), updated: NOW, command: ["agent", "acp"] },
+  ]);
+  const late = join(home, "late");
+  const { page, quit } = await launch(home, { ...env, BOT_AGENT_LATE: late });
+  const change = (what: Record<string, unknown>) =>
+    invoke(page, "bots_change", { change: what }) as Promise<{ made: string }>;
+  const { made: handoff } = await change({ type: "attach", session: "mine", bot: "ana" });
+  const { made: job } = await change({
+    type: "start",
+    job: { bot: "ana", title: "Reads", prompt: "%%say Hello", session: "mine" },
+    attachments: [],
+  });
+  // The agent is up and does not offer the model yet: for two seconds the bot looks for it.
+  await expect.poll(() => said().filter((entry) => entry.opened).length, { intervals: [50], timeout: 30_000 }).toBe(1);
+  await change({ type: "cancel", job });
+  await change({ type: "hand_back", session: "mine", handoff });
+  // The next agent is up in time, and it does offer the model.
+  writeFileSync(late, "");
+  await invoke(page, "warm_session", { id: "mine" });
+  await page.waitForTimeout(4_000);
+  expect((await view(page)).sessions.filter((one) => one.id === "mine")).toEqual([]);
+  expect(said().filter((entry) => entry.option || entry.prompt)).toEqual([]);
+  await quit();
+});
+
 test("a new bot of a project starts from a role, a wish or the repository, with the agent's own models", async ({
   launch,
 }) => {
