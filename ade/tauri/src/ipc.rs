@@ -52,13 +52,20 @@ pub struct Sessions {
     shown: Mutex<HashMap<(String, String), String>>,
 }
 
+/// The prompt this app sends to a session, until its turn ends.
+struct Sending {
+    cancel: async_channel::Sender<()>,
+    /// The bot's job or the scheduled run it is of; empty for the user's own.
+    work: String,
+}
+
 /// A session's agent and its intake: everything the agent and the app say goes through `events`, and one thread
 /// stores it as records, so each record's seq follows the last.
 struct Live {
     root: std::path::PathBuf,
     events: async_channel::Sender<Event>,
     agent: Mutex<Option<Arc<Agent>>>,
-    cancel: Mutex<Option<async_channel::Sender<()>>>,
+    sending: Mutex<Option<Sending>>,
     /// Closed once the agent being started is up or failed: a second caller waits on it rather than starting another.
     starting: Mutex<Option<async_channel::Receiver<()>>>,
     /// The CLI permits a single background job per client. Opening a linked
@@ -86,7 +93,7 @@ pub struct SetupAsk {
 
 impl Sessions {
     pub(crate) fn save_private_draft(&self, id: &str, paths: &[String]) -> Result<(), String> {
-        let sending = self.live.lock().unwrap().get(id).is_some_and(|session| session.cancel.lock().unwrap().is_some());
+        let sending = self.live.lock().unwrap().get(id).is_some_and(|session| session.sending.lock().unwrap().is_some());
         self.uploads.retain(id, paths, sending)
     }
 
@@ -529,9 +536,18 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: 
     send_as(app, id, text, attachments, None).await
 }
 
+/// `send_prompt` for the scheduled run `run`: not sent once the run ended.
+pub(crate) async fn send_run(app: AppHandle, id: String, text: String, run: String) -> Result<String, String> {
+    send(app, id, text, Vec::new(), None, run).await
+}
+
 /// `send_prompt` for the user, or for the bot `author`: what a bot writes brings along only the sessions that bot may
 /// read, and the prompt of a job is not sent once the job ended.
-pub(crate) async fn send_as(app: AppHandle, id: String, text: String, mut attachments: Vec<String>, author: Option<crate::bots::Author>) -> Result<String, String> {
+pub(crate) async fn send_as(app: AppHandle, id: String, text: String, attachments: Vec<String>, author: Option<crate::bots::Author>) -> Result<String, String> {
+    send(app, id, text, attachments, author, String::new()).await
+}
+
+async fn send(app: AppHandle, id: String, text: String, mut attachments: Vec<String>, author: Option<crate::bots::Author>, run: String) -> Result<String, String> {
     let (cancel, stopped) = async_channel::bounded(1);
     let (meta, launch, live, history, mentions, brief, local) = {
         let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
@@ -552,15 +568,17 @@ pub(crate) async fn send_as(app: AppHandle, id: String, text: String, mut attach
             String::new()
         };
         {
-            let mut active = live.cancel.lock().unwrap();
+            let mut active = live.sending.lock().unwrap();
             if active.is_some() {
                 return Err("The previous message is still being sent. Your draft is unchanged.".into());
             }
-            *active = Some(cancel);
+            let work = author.as_ref().and_then(|author| author.job.clone()).unwrap_or_else(|| run.clone());
+            *active = Some(Sending { cancel, work });
         }
-        // A cancel either ended the job before this look, or comes after it and finds the channel above.
-        if let Some(error) = author.as_ref().and_then(|author| author.refused(&store.root, &meta.bot)) {
-            live.cancel.lock().unwrap().take();
+        // A cancel either ended the job or the run before this look, or comes after it and finds the channel above.
+        let ended = || (!run.is_empty() && app.state::<crate::automations::Automations>().run_ended(&run)).then(|| "The run ended before its message was sent.".to_string());
+        if let Some(error) = author.as_ref().and_then(|author| author.refused(&store.root, &meta.bot)).or_else(ended) {
+            live.sending.lock().unwrap().take();
             return Err(error);
         }
         // Waiting for a cold ACP handshake counts as work, even before we know it is safe to
@@ -667,7 +685,7 @@ pub(crate) async fn send_as(app: AppHandle, id: String, text: String, mut attach
         let draft = saved.as_ref().map_or(&[][..], |session| session.draft_attachments.as_slice());
         app.state::<Sessions>().uploads.sent(&id, &attachments, draft);
     }
-    live.cancel.lock().unwrap().take();
+    live.sending.lock().unwrap().take();
     result
 }
 
@@ -1184,10 +1202,17 @@ pub fn cancel_turn(sessions: State<Sessions>, id: String) -> Result<(), String> 
         };
         answer_with(&live, request, answer)?;
     }
-    if let Some(cancel) = live.cancel.lock().unwrap().as_ref() {
-        let _ = cancel.try_send(());
+    if let Some(sending) = live.sending.lock().unwrap().as_ref() {
+        let _ = sending.cancel.try_send(());
     }
     Ok(())
+}
+
+/// Cancels session `id`'s turn for the end of some work, unless this app sent the turn for something else: the user may
+/// have started their own there. `mine`: whether a job or a run, or the user by an empty id, is that work.
+pub(crate) fn cancel_work(sessions: State<Sessions>, id: &str, mine: impl Fn(&str) -> bool) -> Result<(), String> {
+    let other = sessions.live.lock().unwrap().get(id).is_some_and(|live| live.sending.lock().unwrap().as_ref().is_some_and(|sending| !mine(&sending.work)));
+    if other { Ok(()) } else { cancel_turn(sessions, id.to_string()) }
 }
 
 /// Answers the permission request or question `request` of an `Event::Permission` or `Event::Question`.
@@ -1328,7 +1353,7 @@ fn live(app: &AppHandle, store: &Store, id: &str) -> Result<Arc<Live>, String> {
         root: store.root.clone(),
         events,
         agent: Mutex::new(None),
-        cancel: Mutex::new(None),
+        sending: Mutex::new(None),
         starting: Mutex::new(None),
         file_requests: tauri::async_runtime::Mutex::new(()),
         refused: Mutex::new(setup_refusal(meta.extra.get("setup_status").and_then(Value::as_str))),

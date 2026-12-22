@@ -567,6 +567,8 @@ export type Import_Deserialize = {
 	/**  The agent that reads it; empty for the default one. */
 	command?: string[],
 	applied?: Applied_Deserialize | null,
+	/**  The scheduled tasks an undo left because the user changed them: theirs now, whatever comes after. */
+	kept?: string[],
 	created?: number,
 	updated?: number,
 };
@@ -594,6 +596,8 @@ export type Import_Serialize = {
 	/**  The agent that reads it; empty for the default one. */
 	command: string[],
 	applied: Applied_Serialize | null,
+	/**  The scheduled tasks an undo left because the user changed them: theirs now, whatever comes after. */
+	kept: string[],
 	created: number,
 	updated: number,
 };

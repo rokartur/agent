@@ -411,6 +411,16 @@ fn untouched(routine: &Routine, task: &Task) -> bool {
     draft(routine, &task.bot, &task.project, String::new(), None, true).is_ok_and(|draft| (&draft.title, &draft.prompt, &draft.trigger) == (&task.title, &task.prompt, &task.trigger))
 }
 
+/// Whether undoing `import` deletes the task: the import made it and the user did not change it. `address`: of its webhook.
+fn takes_back(import: &Import, task: &Task, address: &str) -> bool {
+    let placed = import.applied.iter().filter(|applied| !applied.undone).flat_map(|applied| applied.tasks.values()).find(|placed| placed.task == task.id);
+    match placed {
+        Some(placed) => settings_of(task, address) == placed.wrote,
+        // Made, and Agent ended before it wrote that down.
+        None => !import.kept.contains(&task.id) && import.all_routines().iter().any(|routine| task.source.ends_with(&format!("/{}", routine.id)) && untouched(routine, task)),
+    }
+}
+
 /// Writes the chosen items to `bot`, or to a new one, and returns its id. Its routines become tasks, switched off
 /// unless `enable`: nothing of the source runs twice before the user stopped it there.
 pub fn apply(app: &AppHandle, id: &str, bot: &str, chosen: &[String], enable: bool) -> Result<String, String> {
@@ -432,14 +442,23 @@ pub fn apply(app: &AppHandle, id: &str, bot: &str, chosen: &[String], enable: bo
         let automations = app.state::<Automations>();
         let mut failed = Vec::new();
         for routine in routines {
-            let applied = import.applied.as_mut().expect("apply sets it");
+            let applied = import.applied.as_ref().expect("apply sets it");
             let source = format!("{}/{}", import.id, routine.id);
             // Or the one an earlier try made and had no time to write down.
-            let known = applied.tasks.get(&routine.id).and_then(|placed| automations.task(&placed.task)).or_else(|| automations.task_from(&source, &bot).filter(|task| untouched(&routine, task)));
+            let known = applied
+                .tasks
+                .get(&routine.id)
+                .and_then(|placed| automations.task(&placed.task))
+                .or_else(|| automations.task_from(&source, &bot).filter(|task| !import.kept.contains(&task.id) && untouched(&routine, task)));
             let saved = draft(&routine, &bot, &project, source, known.as_ref(), enable).and_then(|draft| automations.save(app, draft));
             match saved {
                 Ok(task) => {
-                    applied.tasks.insert(routine.id.clone(), Placed { wrote: settings_of(&task, &automations.address(&task.id)), task: task.id, from: routine.text() });
+                    import
+                        .applied
+                        .as_mut()
+                        .expect("apply sets it")
+                        .tasks
+                        .insert(routine.id.clone(), Placed { wrote: settings_of(&task, &automations.address(&task.id)), task: task.id, from: routine.text() });
                     plan::save(&bots.root, import)?;
                 }
                 Err(error) => failed.push(format!("{}: {error}", routine.name)),
@@ -460,21 +479,17 @@ pub fn undo(app: &AppHandle, id: &str) -> Result<(), String> {
     change(app, id, |import, _| {
         // The tasks first: a routine must not stay active when a later step fails.
         let automations = app.state::<Automations>();
-        let routines = import.all_routines();
-        let mut kept = false;
+        let mut kept = Vec::new();
         for task in automations.tasks_of(&import.id, &import.bot) {
-            let placed = import.applied.iter().filter(|applied| !applied.undone).flat_map(|applied| applied.tasks.values()).find(|placed| placed.task == task.id);
-            let mine = match placed {
-                Some(placed) => settings_of(&task, &automations.address(&task.id)) == placed.wrote,
-                // Made, and Agent ended before it wrote that down.
-                None => routines.iter().any(|routine| task.source.ends_with(&format!("/{}", routine.id)) && untouched(routine, &task)),
-            };
-            if mine {
+            if takes_back(import, &task, &automations.address(&task.id)) {
                 automations.delete(app, &task.id)?;
+            } else {
+                kept.push(task.id);
             }
-            kept |= !mine;
         }
-        bots.change(app, |file| import.undo(file, kept, now_ms())).map(drop)
+        bots.change(app, |file| import.undo(file, !kept.is_empty(), now_ms()))?;
+        import.kept = kept;
+        Ok(())
     })
 }
 
@@ -551,5 +566,24 @@ mod tests {
         assert_eq!((made.enabled, made.time_zone.as_str(), made.bot.as_str()), (Some(false), "Europe/Warsaw", "bot"));
         assert_eq!(made.trigger, Trigger::Cron { cron: "0 8 * * 1-5".into() });
         assert!(draft(&Routine::default(), "bot", "", String::new(), None, false).is_err());
+    }
+
+    #[test]
+    fn a_task_an_undo_left_to_the_user_is_not_taken_by_the_next_one() {
+        let routine =
+            Routine { id: "r".into(), name: "Digest".into(), when: When::Cron, schedule: "0 8 * * 1-5".into(), time_zone: "Europe/Warsaw".into(), steps: "Write it".into(), ..Routine::default() };
+        let mut import = Import { id: "i".into(), bot: "bot".into(), routines: vec![routine.clone()], ..Import::default() };
+        let root = tempfile::tempdir().unwrap();
+        let engine = crate::automations::engine::Engine::open(root.path());
+        let mut task = engine.save_task(draft(&routine, "bot", "", "i/r".into(), None, false).unwrap(), 1).unwrap();
+        assert!(takes_back(&import, &task, ""), "made, but not written down");
+        let wrote = settings_of(&task, "");
+        import.applied = Some(ade_core::bots::plan::Applied { tasks: HashMap::from([("r".into(), Placed { task: task.id.clone(), wrote, ..Placed::default() })]), ..Default::default() });
+        assert!(takes_back(&import, &task, ""));
+        task.time_zone = "Asia/Tokyo".into();
+        assert!(!takes_back(&import, &task, ""), "the user changed it");
+        import.applied.as_mut().unwrap().tasks.clear();
+        import.kept = vec![task.id.clone()];
+        assert!(!takes_back(&import, &task, ""), "still the user's after the undo");
     }
 }

@@ -201,10 +201,18 @@ pub fn holds(app: &AppHandle, session: &str) -> bool {
     state(app).load().is_ok_and(|bots| bots.job_of(session).is_some())
 }
 
+/// Whether the bot has as many jobs at work as it may.
+pub fn full(app: &AppHandle, bot: &str) -> bool {
+    state(app).load().is_ok_and(|bots| bots.full(bot))
+}
+
 /// Makes a scheduled run a job of `bot`, whose id is the run's, and starts it. Asked twice with one run, it starts one.
 pub fn run_task(app: &AppHandle, run: &str, bot: &str, session: &str, project: &str, title: &str, prompt: &str) -> Result<String, String> {
     let bots = state(app);
-    if bots.load()?.job(run).is_err() {
+    let file = bots.load()?;
+    if file.job(run).is_err() {
+        // Before the job is kept: one left in the queue would start later, after its run failed.
+        file.writable()?;
         let job = Job { id: run.into(), bot: bot.into(), title: title.into(), prompt: prompt.into(), session: session.into(), project: project.into(), ..Job::default() };
         bots.change(app, |bots| bots.add_job(job, now_ms()))?;
     }
@@ -598,9 +606,10 @@ fn attach(app: &AppHandle, bots: &core::Bots, session: &str, bot: &str) -> Resul
     Ok(())
 }
 
+/// Stops the turns of jobs in `sessions`. One the user started there meanwhile goes on.
 fn stop(app: &AppHandle, sessions: &[String]) {
     for session in sessions.iter().filter(|session| !session.is_empty()) {
-        if let Err(error) = ipc::cancel_turn(app.state::<Sessions>(), session.clone()) {
+        if let Err(error) = ipc::cancel_work(app.state::<Sessions>(), session, |work| !work.is_empty()) {
             report(&error);
         }
     }

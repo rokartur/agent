@@ -113,10 +113,9 @@ pub fn begin(app: &AppHandle, id: &str) -> Result<String, String> {
     if job.state != JobState::Queued {
         return if job.session.is_empty() { Err("The job ended before it started.".into()) } else { Ok(job.session.clone()) };
     }
-    file.writable()?;
-    // A scheduled run is on time or not at all, so it does not queue behind `at_once` and never waits for tomorrow.
-    let opened = if file.spent(&job.bot, now_ms()) { Err("The bot used up what it may use in 24 hours.".into()) } else { open(app, &file, job) };
-    match opened {
+    // The schedule waits for a place among the bot's jobs before it asks, but not until tomorrow for its tokens.
+    let spent = || if file.spent(&job.bot, now_ms()) { Err("The bot used up what it may use in 24 hours.".to_string()) } else { Ok(()) };
+    match file.writable().and_then(|()| spent()).and_then(|()| open(app, &file, job)) {
         Ok(session) => Ok(session),
         Err(error) => {
             finish(app, &bots, id, JobState::Failed, &error, Used::default())?;

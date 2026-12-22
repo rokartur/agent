@@ -39,6 +39,8 @@ pub struct Import {
     /// The agent that reads it; empty for the default one.
     pub command: Vec<String>,
     pub applied: Option<Applied>,
+    /// The scheduled tasks an undo left because the user changed them: theirs now, whatever comes after.
+    pub kept: Vec<String>,
     pub created: u64,
     pub updated: u64,
 }

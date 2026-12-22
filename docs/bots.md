@@ -37,7 +37,7 @@ A name is enough to make a bot. These settings are under **More options** in its
 | --- | --- |
 | Model, Thinking, Permissions | The agent's own choices, listed by the agent. New sessions of the bot start with them. Full access runs every command without asking |
 | New work in a worktree of its own | Work in a repository stays apart from your checkout and from other bots |
-| Jobs at once | More jobs wait in the queue |
+| Jobs at once | More jobs wait in the queue, scheduled runs too |
 | Tokens in 24 hours | The next job waits once the bot's jobs used them. A scheduled run is reported as failed. Direct conversations do not count |
 | Dollars in 24 hours | The same, by what the agent says its requests cost. An agent that names no price is not held back |
 | System notifications | For everything, only when it needs you or fails, or none. They come while no Agent window is in front, and a click opens the session |

@@ -9,7 +9,7 @@
 //! only (ADR 0002).
 
 mod crypto;
-mod engine;
+pub(crate) mod engine;
 mod listener;
 pub(crate) mod model;
 mod schedule;
@@ -126,6 +126,11 @@ impl Automations {
         if self.inner.engine.takes_end(run, &ended) {
             self.report(app, ended);
         }
+    }
+
+    /// Whether the run is over, or gone with its task.
+    pub(crate) fn run_ended(&self, run: &str) -> bool {
+        self.inner.engine.run_ended(run)
     }
 
     /// The task as it is now.

@@ -81,7 +81,10 @@ pub trait Host: Send + Sync {
     /// Starts the turn and returns at once; how it ends arrives as `SessionEvent::TurnEnded`. It must not start the
     /// session in a looser permission mode than the user's settings give a session they start themselves.
     fn launch(&self, launch: &Launch) -> Result<Launched, String>;
-    fn stop(&self, run: &str, session: &str) -> Result<(), String>;
+    /// Stops what the run does in the session. `queued`: its prompt still waits there behind another turn, which goes on.
+    fn stop(&self, run: &str, session: &str, queued: bool) -> Result<(), String>;
+    /// Whether `bot` has as many jobs at work as it may, so that its run waits.
+    fn full(&self, bot: &str) -> bool;
     /// Moves a session whose run ended without a reply to Settled, unless it is pinned, snoozed or working.
     fn settle(&self, session: &str) -> Result<(), String>;
     /// Answers `question` of `session` with one of its choices; None withdraws it.
@@ -494,8 +497,8 @@ impl Engine {
         self.state.lock().unwrap().data.tasks.iter().filter(of).cloned().collect()
     }
 
-    /// Returns the runs whose sessions must stop.
-    fn drop_task(data: &mut Data, task: &str, now: u64, why: &str) -> Vec<(String, String)> {
+    /// Returns the runs whose sessions must stop, with whether they still wait in them.
+    fn drop_task(data: &mut Data, task: &str, now: u64, why: &str) -> Vec<(String, String, bool)> {
         data.tasks.retain(|saved| saved.id != task);
         data.secrets.remove(task);
         data.memory.seen.remove(task);
@@ -503,7 +506,7 @@ impl Engine {
         let mut sessions = Vec::new();
         for run in data.runs.iter_mut().filter(|run| run.task == task && !run.status.ended()) {
             if active(run) {
-                sessions.extend(run.session.clone().map(|session| (run.id.clone(), session)));
+                sessions.extend(run.session.clone().map(|session| (run.id.clone(), session, run.status == RunStatus::Queued)));
             }
             (run.status, run.ended_at, run.error) = (RunStatus::Cancelled, Some(now), Some(why.to_string()));
         }
@@ -519,8 +522,8 @@ impl Engine {
             Ok(Self::drop_task(data, task, now, "The task was deleted."))
         })?;
         self.files.forget_deliveries(task);
-        for (run, session) in sessions {
-            let _ = host.stop(&run, &session);
+        for (run, session, queued) in sessions {
+            let _ = host.stop(&run, &session, queued);
         }
         Ok(())
     }
@@ -626,6 +629,11 @@ impl Engine {
         let mut runs: Vec<Run> = state.data.runs.iter().filter(|run| task.is_none_or(|task| run.task == task) && (!workflows_only || run.workflow.is_some())).cloned().collect();
         runs.reverse();
         runs
+    }
+
+    /// Whether the run is over, or gone with its task.
+    pub fn run_ended(&self, run: &str) -> bool {
+        !self.state.lock().unwrap().data.runs.iter().any(|saved| saved.id == run && !saved.status.ended())
     }
 
     /// The run was handed to a session and has not ended: its turn is still worth following.
@@ -990,6 +998,10 @@ impl Engine {
             }
             let limit = task.and_then(|task| task.concurrency).unwrap_or(u32::MAX);
             let decision = if busy.get(&run.task).copied().unwrap_or(0) >= limit { Decision::Wait } else { Self::decide(host, &run, task, &settings) };
+            let decision = match decision {
+                Decision::Launch(launch) if !launch.bot.is_empty() && host.full(&launch.bot) => Decision::Wait,
+                decision => decision,
+            };
             let outcome = match &decision {
                 Decision::Launch(launch) => Some(host.launch(launch)),
                 _ => None,
@@ -1055,7 +1067,7 @@ impl Engine {
                 Ok(())
             })?;
             if let Some(launched) = late {
-                host.stop(&run.id, &launched.session)?;
+                host.stop(&run.id, &launched.session, launched.queued)?;
             }
             let early = self.state.lock().unwrap().early.remove(&run.id);
             if let Some(ended) = early {
@@ -1208,12 +1220,12 @@ impl Engine {
             if run.status.ended() {
                 return Err("The run already ended.".to_string());
             }
-            let session = run.session.clone().filter(|_| active(run));
+            let session = run.session.clone().filter(|_| active(run)).map(|session| (session, run.status == RunStatus::Queued));
             (run.status, run.ended_at, run.reason) = (RunStatus::Cancelled, Some(now), reason.map(str::trim).filter(|reason| !reason.is_empty()).map(String::from));
             Ok(session)
         })?;
         match session {
-            Some(session) => host.stop(id, &session).map_err(|error| format!("The run is cancelled, but its session did not stop: {error}")),
+            Some((session, queued)) => host.stop(id, &session, queued).map_err(|error| format!("The run is cancelled, but its session did not stop: {error}")),
             None => Ok(()),
         }
     }

@@ -914,13 +914,22 @@ impl Bots {
         let mut next: Vec<Job> = Vec::new();
         for job in self.jobs.iter().filter(|job| job.state == JobState::Queued && active(&job.bot) && job.after.iter().all(done) && free(job)) {
             let limit = self.bot(&job.bot).map_or(0, |bot| bot.at_once as usize);
-            let running = self.jobs.iter().filter(|other| other.bot == job.bot && matches!(other.state, JobState::Working | JobState::Waiting)).count();
-            let full = limit > 0 && running + next.iter().filter(|other| other.bot == job.bot).count() >= limit;
+            let full = limit > 0 && self.at_work(&job.bot) + next.iter().filter(|other| other.bot == job.bot).count() >= limit;
             if !full && !self.spent(&job.bot, now) && (job.session.is_empty() || !next.iter().any(|other| other.session == job.session)) {
                 next.push(job.clone());
             }
         }
         next
+    }
+
+    /// Whether the bot has as many jobs at work as it may.
+    pub fn full(&self, bot: &str) -> bool {
+        let limit = self.bot(bot).map_or(0, |bot| bot.at_once as usize);
+        limit > 0 && self.at_work(bot) >= limit
+    }
+
+    fn at_work(&self, bot: &str) -> usize {
+        self.jobs.iter().filter(|job| job.bot == bot && matches!(job.state, JobState::Working | JobState::Waiting)).count()
     }
 
     /// Whether the bot's jobs used up its tokens or its money for the last 24 hours. What runs goes on; the next one
@@ -1765,9 +1774,10 @@ mod tests {
         bots.started("a", "s1", 0, 1).unwrap();
         bots.waiting("a", true, 1).unwrap();
         bots.started("b", "s2", 0, 1).unwrap();
-        assert!(bots.ready(1).is_empty(), "a job that asks the user still counts");
+        assert!(bots.ready(1).is_empty() && bots.full("dan"), "a job that asks the user still counts");
         bots.finish("b", JobState::Done, "ok", 0, 2).unwrap();
         assert_eq!(ids(bots.ready(2)), ["c"]);
+        assert!(!bots.full("dan"));
     }
 
     #[test]

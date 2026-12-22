@@ -1,7 +1,7 @@
 //! The engine against a host that only records what it is asked, with the clock moved by hand and the files in a
 //! scratch folder. No listener, no timer and no agent runs here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -20,6 +20,7 @@ struct FakeHost {
     fail: Mutex<Option<String>>,
     stopped: Mutex<Vec<String>>,
     settled: Mutex<Vec<String>>,
+    full: Mutex<HashSet<String>>,
     answers: Mutex<Vec<RecordedAnswer>>,
 }
 
@@ -52,9 +53,13 @@ impl Host for FakeHost {
         Ok(Launched { session, queued })
     }
 
-    fn stop(&self, _run: &str, session: &str) -> Result<(), String> {
-        self.stopped.lock().unwrap().push(session.into());
+    fn stop(&self, _run: &str, session: &str, queued: bool) -> Result<(), String> {
+        self.stopped.lock().unwrap().push(if queued { format!("{session}, queued") } else { session.into() });
         Ok(())
+    }
+
+    fn full(&self, bot: &str) -> bool {
+        self.full.lock().unwrap().contains(bot)
     }
 
     fn settle(&self, session: &str) -> Result<(), String> {
@@ -630,8 +635,12 @@ impl Host for SlowHost<'_> {
         self.0.host.launch(launch)
     }
 
-    fn stop(&self, run: &str, session: &str) -> Result<(), String> {
-        self.0.host.stop(run, session)
+    fn stop(&self, run: &str, session: &str, queued: bool) -> Result<(), String> {
+        self.0.host.stop(run, session, queued)
+    }
+
+    fn full(&self, bot: &str) -> bool {
+        self.0.host.full(bot)
     }
 
     fn settle(&self, session: &str) -> Result<(), String> {
@@ -650,6 +659,33 @@ fn a_task_deleted_while_its_run_starts_leaves_nothing_at_work() {
     lab.engine.tick(&SlowHost(&lab, task.id), T0 + MINUTE).unwrap();
     assert_eq!(*lab.host.stopped.lock().unwrap(), ["s1"]);
     assert_eq!(lab.runs()[0].status, RunStatus::Cancelled);
+}
+
+#[test]
+fn a_run_that_waits_behind_another_turn_is_cancelled_without_stopping_that_turn() {
+    let lab = Lab::new("behind");
+    let task = lab.save(TaskDraft { thread_mode: ThreadMode::Continue, thread: Some("served".into()), ..draft("Serve", every(10)) }, T0);
+    lab.host.set("served", SessionState::Busy { serve: true });
+    lab.tick(T0 + 10 * MINUTE);
+    let run = lab.runs()[0].id.clone();
+    lab.engine.cancel(&lab.host, &run, None, T0 + 11 * MINUTE).unwrap();
+    assert!(lab.engine.run_ended(&run));
+    lab.engine.tick(&SlowHost(&lab, task.id), T0 + 20 * MINUTE).unwrap();
+    assert_eq!(*lab.host.stopped.lock().unwrap(), ["served, queued", "served, queued"]);
+}
+
+#[test]
+fn a_bots_run_waits_for_a_place_among_its_jobs() {
+    let lab = Lab::new("full");
+    lab.host.full.lock().unwrap().insert("b1".into());
+    let full = lab.save(TaskDraft { bot: "b1".into(), ..draft("Digest", every(10)) }, T0);
+    lab.save(TaskDraft { bot: "b2".into(), ..draft("Other", every(10)) }, T0);
+    lab.tick(T0 + 10 * MINUTE);
+    assert_eq!(lab.host.launches().iter().map(|launch| launch.bot.clone()).collect::<Vec<_>>(), ["b2"]);
+    assert_eq!(lab.task(&full.id).unwrap().task.last_status, TaskStatus::Queued);
+    lab.host.full.lock().unwrap().clear();
+    lab.tick(T0 + 11 * MINUTE);
+    assert_eq!(lab.host.launches().len(), 2);
 }
 
 #[test]
