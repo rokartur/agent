@@ -325,7 +325,7 @@ fn new_vt(cols: u16, rows: u16, scrollback_lines: usize) -> Result<Vt<'static>, 
     vt.set_scrollback_max_lines(Some(scrollback_lines + 512))
         // The byte limit defaults to one page, a few hundred lines; the line limit is the one that counts.
         .and_then(|vt| vt.set_scrollback_max_bytes(Some(usize::MAX)))
-        .and_then(|vt| vt.set_terminfo_name("xterm-256color"))
+        .and_then(|vt| vt.set_terminfo_name(b"xterm-256color".as_slice()))
         .map_err(|error| format!("{error:?}"))?;
     Ok(vt)
 }

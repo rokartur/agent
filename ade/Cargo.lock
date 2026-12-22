@@ -5783,7 +5783,7 @@ dependencies = [
 [[package]]
 name = "libghostty-vt"
 version = "0.2.1"
-source = "git+https://github.com/Uzaaft/libghostty-rs?rev=89a9fb1ff115026ec3c0c52953f9fe8ba520b96c#89a9fb1ff115026ec3c0c52953f9fe8ba520b96c"
+source = "git+https://github.com/Uzaaft/libghostty-rs?rev=2ebb50de3415da4fe3c473f3a10951347a268c87#2ebb50de3415da4fe3c473f3a10951347a268c87"
 dependencies = [
  "bitflags 2.13.2",
  "int-enum",
@@ -5793,7 +5793,14 @@ dependencies = [
 [[package]]
 name = "libghostty-vt-sys"
 version = "0.2.1"
-source = "git+https://github.com/Uzaaft/libghostty-rs?rev=89a9fb1ff115026ec3c0c52953f9fe8ba520b96c#89a9fb1ff115026ec3c0c52953f9fe8ba520b96c"
+source = "git+https://github.com/Uzaaft/libghostty-rs?rev=2ebb50de3415da4fe3c473f3a10951347a268c87#2ebb50de3415da4fe3c473f3a10951347a268c87"
+dependencies = [
+ "flate2",
+ "pkg-config",
+ "sha2 0.10.9",
+ "tar",
+ "ureq",
+]
 
 [[package]]
 name = "libloading"

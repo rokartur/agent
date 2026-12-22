@@ -994,7 +994,7 @@ Build choices, from the measurement:
 
 - Zig `ReleaseSmall`: 0.70 MB and 245 to 283 MB/s. `ReleaseFast` costs 0.36 MB more for 362 to 448 MB/s. A PTY does not come near either number, so `ReleaseSmall` ships. The crate picks it from `opt-level = "s"` by itself.
 - `default-features = false`: no kitty graphics.
-- Pin by git revision. The crates.io release 0.2.2 pins a Ghostty commit that demands Zig 0.15.2 and fails with Zig 0.17.1 (measured). Revision `89a9fb1` builds with Zig 0.17.1, which the MacBook and the Studio both have.
+- Pin by git revision. The crates.io release 0.2.2 pins a Ghostty commit that demands Zig 0.15.2 and fails with Zig 0.17.1 (measured). Revision `2ebb50d` builds with Zig 0.17.1, which the MacBook and the Studio both have.
 - The build script downloads the Ghostty source. CI sets `GHOSTTY_SOURCE_DIR` to a fetched checkout so the build needs no network.
 
 The same element serves three uses: the `terminal` adapter, a shell in a session's worktree, and the output of ACP `terminal/*` commands.
