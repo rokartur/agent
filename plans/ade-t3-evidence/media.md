@@ -217,13 +217,13 @@ dostałem, więc zachowanie w zbudowanej aplikacji jest nieudowodnione.
 
 | ID | Kryterium | Brzeg | Testy |
 |---|---|---|---|
-| AN-01 | Narzędzia Draw (D), Arrow (A), Text (T), Erase (E); kolory: akcent, `#ef4444`, `#f59e0b`, `#22c55e`, biały, czarny. | litery wpisywane w etykiecie są tekstem, nie skrótem | J `annotate.test.ts`, `annotate-dialog.test.tsx`; E `annotate` (1.) |
+| AN-01 | Narzędzia Draw (D), Arrow (A), Rectangle (R), Text (T), Erase (E); kolory: akcent, `#ef4444`, `#f59e0b`, `#22c55e`, biały, czarny. | litery wpisywane w etykiecie są tekstem, nie skrótem | J `annotate.test.ts`, `annotate-dialog.test.tsx`; E `annotate` (1.) |
 | AN-02 | Kreska wygładzana krzywymi; grubość 4 px CSS w pikselach obrazu; ląduje pod wskaźnikiem. | pojedyncze kliknięcie → kropka; punkty poza obrazem przycinane | J; E `annotate` (1.) |
 | AN-03 | Strzałka z grotem `min(4,5×grubość, 0,65×długość)`. | krótsza niż 4 px odrzucana | J; E `annotate` (1.) |
 | AN-04 | Tekst: klik stawia etykietę, Enter zatwierdza, `Esc` porzuca samą etykietę. | pusta etykieta nie powstaje; klik obok zatwierdza bieżącą | E `annotate` (1.) |
 | AN-05 | Gumka usuwa jeden element pod wskaźnikiem. | nic pod wskaźnikiem → bez zmian | J; E `annotate` (1.) |
 | AN-06 | Undo przyciskiem i `Mod+Z`, także po gumce; Done spłaszcza w naturalnym rozmiarze. | Done bez zmian zamyka bez nowego pliku | J; E `annotate` (1., 2.) |
-| AN-07 | JPEG/WebP zachowują typ (0,92), reszta PNG; kopia zastępuje oryginał w szkicu, o ile mieści się w limitach. | Cancel i `Esc` zostawiają szkic; błąd zapisu → komunikat, oryginał zostaje | J; E `annotate` (1., 2.) |
+| AN-07 | [CHAT-33](chat559.md#adnotacje-obrazów) wymaga zapisu PNG również dla JPEG/WebP; kopia zastępuje oryginał w szkicu, o ile mieści się w limitach. | Cancel i `Esc` zostawiają szkic; błąd zapisu → komunikat, oryginał zostaje | J; E `annotate` (1., 2.) |
 | AN-08 | Klawisze działają wszędzie w oknie: zaraz po otwarciu, po kliknięciu w obraz i po zakończeniu etykiety; Enter to Done, chyba że fokus jest na przycisku. Kilka obrazów → wybór; obraz nie do odczytania → komunikat, narzędzia i klawisze wyłączone. | bez obrazu Enter niczego nie dołącza i nie zamyka | E `annotate` (1., 2.); `browser` SHOT-02 (główny wątek) |
 
 ### F. Zrzuty i nagrania okien i urządzeń (T3-080, T3-137/138, T3-010)

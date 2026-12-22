@@ -1,0 +1,10 @@
+# Dyktowanie wiadomości i komentarzy
+
+Wiersze: CMD-20, VOX-16
+Data: 2026-12-22
+Rewizja: ADE 0.1.138, Agent 0.1.142, Studio macOS ARM64. SHA-256 CrewApp559.app `3af22652d2a53b3e543f85030b3c94340123837d3517f23046fe3fc82fc50f44`, CLI displaycli559 `7b20cf4ad16f116e13c483892df3746f433b65b33a837871504eee5f5fc6f9d6`.
+Test: W ade/web uruchomiono `bunx playwright test e2e/dictation.e2e.ts e2e/voice.e2e.ts e2e/voice-command.e2e.ts e2e/voice-settings.e2e.ts e2e/file-comments.e2e.ts`, a następnie `bunx vitest run src/{media-prefs,voice,settings-sections,internationalization}.test.ts src/{dictation,voice-settings}.test.tsx`. W ade/tauri sprawdzono testy speech w speechcheck559.log.
+Wynik: 18/18 E2E, 106/106 Vitest i 593/593 wybrane próby Rust. Skrót Mod+Shift+D przetestowano w trybach Auto, Hold i Toggle. Auto rozróżnia naciśnięcie i przytrzymanie po 300 ms jak w T3 Code w useDictationShortcut.ts. Sprawdzono pomijanie powtórzeń, puszczenie modyfikatora, wstawianie w miejscu kursora, anulowanie, wysyłanie, brak silnika, odmowę mikrofonu, ustawienia i pobieranie modelu. Pięciominutowy limit testowano z kontrolowanym zegarem.
+
+- Komenda `/voice` oddaje tekst po Enter i odrzuca nagranie po Esc lub Ctrl+C. Zwykłe wysłanie podczas nagrywania czeka na wynik. Test komentarza zaznaczonego fragmentu Markdown potwierdza, że Escape zachowuje ręczną część tekstu, a kolejne nagranie dodaje słowa. Komentarz do cytatu kieruje kursor pod cytat w tym samym edytorze. W formularzu recenzji PR i na diffie użyto wspólnych kontrolek CommentVoice i DiffVoice. Ścieżki PR i cytatu sprawdzono w kodzie.
+- Podstawiony silnik dyktowania oddawał wynik częściowy i końcowy w podpisanej aplikacji. Test `a_recording_becomes_text_through_the_server` sprawdził ścieżkę Whisper przez lokalne gniazdo i WAV. Ponowny start odrzucił wcześniejszy wynik. W speech/apple.rs potwierdzono `setShouldReportPartialResults(true)` i emisję `DictationEvent::Partial`. Rzeczywistej usługi Apple Speech i mikrofonu użytkownika nie uruchamiano. Próby z rzeczywistym modelem Whisper i nagranym plikiem opisano w settings-device559.md.

@@ -1,0 +1,9 @@
+# Głosy systemowe i synchronizacja słów
+
+VOX-10 i VOX-11, Studio, 2026-12-22, potwierdzenie częściowe.
+
+* Ustawienia głosu wyświetlają wybór systemowy i lokalne głosy dostępne w Web Speech API. Wybrany identyfikator pozostaje na urządzeniu. Usunięty głos jest oznaczony jako niedostępny. Próba czytania z takim wyborem kończy się błędem przed wywołaniem syntezatora, nawet gdy głos sieciowy ma ten sam identyfikator.
+* Jeśli syntezator nie zgłasza słów, po 120 ms włącza się estymacja czasu z użyciem segmentacji Unicode. Pierwsze zgłoszenie granicy słowa przez syntezator zatrzymuje estymację. Zatrzymanie lub anulowanie mowy czyści licznik. Testy obejmują arabski tekst z emoji, japońskie segmenty, pauzę przed rozpoczęciem oraz wznowienie bez dodatkowego licznika.
+* Vitest 130/130, w tym ustawienia, tłumaczenia, odczyt, kontrolki i zrzuty, win559/vox1013-unit.log. tsc i oxlint bez błędów.
+* Pozostają dostawcy chmurowi i ich zarządzanie kluczami oraz osobne modele Kokoro, Qwen3-TTS, Piper, Kitten i Pocket z importem plików. Estymacja i zdarzenia systemowe nie obejmują pobieranego modułu Word timing. Nie wykonano płatnych wywołań ani odczytu danych użytkownika.
+* CEF 7/7 na podpisanej Policy559.app (SHA-256 ade-tauri `faee0cdb0761d1adf5ac61842a73b715052adc2bfeff4cd1c3e44e48e11e4af1`, win559/vox1013-policy.log). W ade/web/e2e/voice.e2e.ts kontrolowany syntezator oferował głos sieciowy i lokalny. Lista pominęła sieciowy. Syntezator dostał wybrany identyfikator urządzenia, a pasek dotarł do drugiego arabskiego słowa mimo braku zdarzeń granic. Po otrzymaniu rzeczywistego indeksu z kontrolowanego syntezatora pasek wrócił do pierwszego słowa. Po usunięciu głosu ustawienia wyświetliły ostrzeżenie i umożliwiły powrót do domyślnego. Próba nie odtwarzała dźwięku. Pozostałe testy potwierdziły obsługę paska, zaznaczeń i przewijania oraz brak regresji VOX-12/13/15.

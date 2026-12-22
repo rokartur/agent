@@ -1,0 +1,21 @@
+# Aplikacja mobilna w przeglądarce na Studio
+
+Wiersze: MOB-02, MOB-04, MOB-05, MOB-08
+Data: 2026-12-21
+Rewizja: 47a0e73e3d5a7aff5300cc8f85ab097d640c947d z lokalnymi zmianami w `ade/web/src/` (mobile-prs, forge-detail, mobile-app, mobile-home, mobile-settings, mobile-prefs, mobile-pairing, mobile-pairing.test i mobile-keys.test) i `ade/web/e2e/{mobile-host,mobile.e2e}.ts`.
+Test: Na Mac Studio w `ade/web`, z HOME `/tmp/ade-622-mobile622-home`, uruchomiono `bun run build`, `bun run e2e:mobile`, `bun run test src/mobile-` i `bun run typecheck`.
+Wynik: Playwright 28/28 w 42,9 s, Vitest 163/163 w 13 plikach. TypeScript, oxlint i oxfmt dla zmian bez błędów.
+
+ADE 0.1.138. Archiwum `mobile622-final.tar` katalogu `dist` w testowym HOME ma SHA-256 `05614335e5e4821f44fe1fa2bf4ffe1cc823cf97aaa211946b1e326c72ade37a`. Logi `final3.log`, `unit3.log` i `type3.log` są w tym samym katalogu. [Testy](../../ade/web/e2e/mobile.e2e.ts) uruchamiają zbudowany klient w Chromium z profilem Pixel 7. [Serwer testowy](../../ade/web/e2e/mobile-host.ts) symuluje odpowiedzi komputera. Rzeczywiste są interakcje w przeglądarce, pamięć urządzenia, żądania HTTP i przerwy w łączności. Zakres obejmuje zachowanie klienta webowego.
+
+- **MOB-02.** Po odłączeniu sieci i zatrzymaniu serwera wpisano szkic z plikiem `retry.txt`. Po automatycznym zapisie i przeładowaniu pozostały tekst i plik. Po wysłaniu offline i kolejnym przeładowaniu wiadomość czekała w kolejce. Po powrocie sieci do sesji beta trafiła raz z jednym plikiem. W osobnej próbie upload 2,5 MiB po przerwaniu drugiej części ruszył od 1 MiB. [Test izolacji](../../ade/web/src/mobile-ipc.test.ts) potwierdził, że po zmianie identyfikatora komputera druga maszyna nie dostała wiadomości, a kolejka pierwszej pozostała.
+- **MOB-04.** Klient pomijał kartę Guide, bo widok szczegółów nie dostawał ustawień. Teraz pokazuje ją przy uprawnieniu do operacji i dostępnej metodzie `forge_guide`. Dodano oddzielne ostrzeżenie o wieku przewodnika. Otworzono PR 42, napisano przewodnik i wybrano jego punkt. Po przeładowaniu offline nadal były dostępne opis, punkt `cache.ts:1` i dodana linia `savedResult`. Serwer dostał tylko jedno wywołanie przewodnika. Lista, szczegóły i przewodnik pokazały „Offline copy”. „Work on it” z projektu bez sesji utworzyło sesję w jego katalogu, połączyło ją z PR i przygotowało szkic.
+- **MOB-05.** Długie naciśnięcie otworzyło Paste i Select Text. Sprawdzono skrót do drugiej rozmowy (mapowanie cyfr 1–9 w Vitest), paletę z filtrem „>”, Return, Shift+Return, Ctrl+Return i zmianę ustawienia. W Settings → Connection zapisano po jednym adresie następnego komputera na dwóch osobno sparowanych stronach. Cmd/Ctrl+Shift+H w New session przeniósł widok na drugi adres i z powrotem. Nie powstała sesja, a nowy adres nie zawierał identyfikatora starej rozmowy. Przy niewysłanej pierwszej wiadomości anulowanie przejścia zostawiło tekst w polu. Adresy ustawia się ręcznie, bo każda strona ma własną pamięć. Test nie obejmuje skrótów przechwytywanych przez system ani fizycznej klawiatury iPada.
+- **MOB-08.** Dodano listę z rozmowy na ekran Home. Zmiana pozycji „Changelog” offline przetrwała przeładowanie, po powrocie sieci dotarła do serwera i zniknęła z kolejki. Po usunięciu widżetu przez serwer zniknął on także po przeładowaniu, a rozmowa oznaczyła usunięcie. Subscription usage pokazał 72% i 31%, po czym dał się usunąć. [Testy modelu](../../ade/web/src/mobile-widgets.test.ts) sprawdziły pomijanie nieistniejącej pozycji. Układ Home pozostaje lokalny dla urządzenia.
+
+## Pozostałe próby częściowe
+
+- MOB-01. Parowanie przez odnośnik, cofnięcie dostępu i instrukcje certyfikatu objęto testami. Próba HTTPS na porcie obsługującym tylko HTTP pokazała błąd połączenia i kroki instalacji CA w Androidzie. Brakuje rzeczywistego Tailscale i Androida z własnym CA.
+- MOB-03. Działa odbiór formularza udostępniania i symulowanego przeciągnięcia. Po zmniejszeniu wysokości widoku o 200 pikseli Return wstawił nową linię bez wysłania. Brakuje natywnego Material You i próby klawiatury ekranowej na Androidzie.
+- MOB-06. Sprawdzono ostatni projekt, usuwanie starych wpisów i brak danych rozmowy w logu awarii. Brakuje próby odczytu w tle na urządzeniu.
+- MOB-07. Karta i dopasowanie tapnięć po zmianie elementu przeszły próby. Ten przebieg nie uruchamiał narzędzi agenta w CLI.

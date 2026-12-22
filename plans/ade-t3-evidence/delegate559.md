@@ -1,0 +1,17 @@
+# Delegowanie zadań i ograniczenia sesji potomnych
+
+Wiersze: AUTO-01
+
+Data: 2026-12-22
+
+Rewizja: ADE 0.1.138 i Agent 0.1.142, baza 31d2733e ze zmianami roboczymi. Odniesienie T3 Code 3f4e5a2, docs/user/subagents.md. Studio macOS ARM64. SHA-256 programu ADE w Generators559.app `1cf0cf593aa6d642ce436c2043d7fe2200890adef0bc82cfb50049b5aa242572`, w Delegated559.app `4ba594564d81f9e235d88af23aae41ac52151154fbd7721f62eb70fd0b689674`, w Guard559.app `9058cdef632f9123b696b829c58f549cddcac9149b3cff7572b245a6802f6313`. CLI delegateB559 `322323b8dfc4f7aed813e9876be3e3936574c7a7a4201e4da19216489118732c`.
+
+Test: Logi na Studio pod /tmp/ade-622-47a0. Playwright ade/web/e2e/serve-tasks.e2e.ts na Generators559 z rzeczywistym CLI i lokalnym modelem testowym, 3/3 w 18,8 s (chat559/delegateTestB559/log). Playwright ade/web/e2e/child-sessions.e2e.ts na Delegated559, 2/2 w 12,9 s (diff17/pj66.log). Po dodaniu ponownej kontroli na początku tury i zabezpieczeniu zatrzymania przy równoczesnej odpowiedzi na pytanie o uprawnienia, Guard559 zaliczył ponownie oba scenariusze w 9,5 s (diff17/pj67.log). CLI 1039 zaliczone, 4 pominięte, ACP 129/129, Clippy i rustfmt bez błędów (delegateB559/window.log, acp.log, clippy.log i fmt.log). Test Rust delegated_permissions_are_bounded_by_parent_snapshot_live_mode_and_policy (genTests559.log). Vitest internationalization 14/14 oraz TypeScript (diff17/tcDelegate4.log, tcDelegate6.log).
+
+Wynik: Model próbujący ustawić pełny dostęp w parametrach delegate_task otrzymał odmowę. Nie uruchomiono drugiego procesu sesji. Prawidłowa delegacja czekała na jednorazową zgodę użytkownika. Po połączeniu z dzieckiem odczytano tryb ask rodzica. Dziecko nie otrzymało narzędzi StartSession ani delegate_task. Osobna próba StartSession sprawdziła izolację w podanym drzewie Git.
+
+W panelu Subagents wybrano innego dostawcę ACP (lokalny proces Wharf), model smart i osobne drzewo robocze. Zmiana dostawcy wyczyściła poprzedni wybór modelu. Proces zapisał nazwę modelu, tryb ask, wiadomość i katalog. Git potwierdził wspólny HEAD przy różnych katalogach. Nie skopiowano pliku nieśledzonego ani nie wykonano skryptu konfiguracji. Dziecko odrzuciło zmianę trybu na pełny dostęp nawet z flagą potwierdzenia. Zmiana trybu rodzica na plan przerwała aktywną turę potomną, co potwierdza odebranie session/cancel. Kolejna wiadomość w ask została odrzucona. Próba użycia modelu spoza listy również zatrzymała się przed wysłaniem wiadomości. Wątek potomny otworzył własne pole wiadomości.
+
+Zakres: Wszystkie próby wykonano na fikcyjnych danych, bez zewnętrznych kont i bez sparowanego fizycznego komputera. Tryb sesji CLI sprawdzono przy uruchomieniu, a zmianę limitu podczas pracy w lokalnych dzieciach ACP. Wybór innego dostawcy w panelu i wywołanie narzędzia przez model to osobne ścieżki.
+
+Ponowna próba na Studio z Guard559.app (`9058cdef632f9123b696b829c58f549cddcac9149b3cff7572b245a6802f6313`) i CLI (`f7f2af58dcdcf958f0e38248946f480eacf78e9ad899f623ec23c34b601bdf53`). W `chat559/launchCapE559/log` przeszły 4/4 scenariusze `serve-tasks.e2e.ts -g 'AUTO-01|StartSession isolates|/back returns'` w 35 s. Po przyłączeniu osobnego klienta bez własnego ograniczenia sesja odrzuciła próbę podniesienia trybu przez `/permissions auto`. W katalogu Studio `/tmp/ade-622-47a0/launchCap559` zestaw binarny przeszedł 1039 testów (4 pominięte), ACP 129. Przeszły też Clippy dla wszystkich celów z ostrzeżeniami jako błędami i kontrola formatowania.
