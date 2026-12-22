@@ -270,7 +270,7 @@ The binary is 2.4 times the macOS one: it links wgpu and naga, Wayland and X11 t
 
 The exe is a third smaller than the Linux binary: gpui draws through Direct3D 11 (`gpui-fast-d3d11`) with precompiled shaders, so neither wgpu nor naga is linked. The release asset `Agent-windows-x86_64.zip` adds `VERSION` and the 64-byte `ade.sig` to this zip (`scripts/package-windows.sh`).
 
-One start run, to `GetProcessTimes`' creation time, on a GitHub runner, which has no GPU; like Xvfb on Linux it says the window opens, not how fast. The exe needs `ade.exe.manifest` linked in: without Common Controls 6 the loader stops at `comctl32!TaskDialogIndirect` (`STATUS_ENTRYPOINT_NOT_FOUND`, exit 127 in bash).
+One start run, to `GetProcessTimes`' creation time, on a GitHub runner, which has no GPU; like Xvfb on Linux it says the window opens, not how fast. The exe needs a manifest, which gpui-fast links in since 0.1.24: without Common Controls 6 the loader stops at `comctl32!TaskDialogIndirect` (`STATUS_ENTRYPOINT_NOT_FOUND`, exit 127 in bash).
 
 ### M14, measured 2026-12-11
 
