@@ -1011,20 +1011,31 @@ mod tests {
     }
 
     #[test]
-    fn a_handoff_is_not_undone_while_the_recorder_holds_an_unsaved_turn() {
-        let folder = tempfile::tempdir().unwrap();
-        let mut store = Store::open(folder.path()).unwrap();
-        let mut meta = SessionMeta { id: "s".into(), ..SessionMeta::default() };
-        hand(&mut meta, &Bot { id: "a".into(), account: "work".into(), ..Bot::default() }, "1");
-        store.save_session(meta.clone()).unwrap();
-        let sessions = Sessions::with_a_turn_in_the_recorders_hand(folder.path(), &meta);
-        let back = |store: &mut Store| move_held(&core::Bots::default(), store, &sessions, "s", |_, meta| hand_back(meta, "1", |_, _| Ok(())));
-        // As long as it is not saved, also when saving it failed.
-        assert!(back(&mut store).unwrap_err().contains("not saved"));
-        assert_eq!(store.session("s").unwrap().bot, "a");
-        sessions.turn_saved("s");
-        assert_eq!(back(&mut store).unwrap().as_deref(), Some(""), "back on its own account");
-        assert_eq!(store.session("s").unwrap().bot, "");
+    fn a_handoff_is_not_undone_while_a_turn_the_recorder_took_is_not_saved() {
+        let undone = |breaks: bool| {
+            let folder = tempfile::tempdir().unwrap();
+            let mut store = Store::open(folder.path()).unwrap();
+            let mut meta = SessionMeta { id: "s".into(), ..SessionMeta::default() };
+            hand(&mut meta, &Bot { id: "a".into(), account: "work".into(), ..Bot::default() }, "1");
+            store.save_session(meta.clone()).unwrap();
+            let (log, _) = store.open_session("s").unwrap();
+            let (sessions, batch) = Sessions::with_a_turn_in_the_recorders_hand(folder.path(), &meta);
+            assert_eq!(batch.len(), 4, "the channel is empty");
+            let back = |store: &mut Store| move_held(&core::Bots::default(), store, &sessions, "s", |_, meta| hand_back(meta, "1", |_, _| Ok(())));
+            assert!(back(&mut store).unwrap_err().contains("not saved"));
+            if breaks {
+                // The log refuses to go on in a file that something else wrote to.
+                use std::io::Write as _;
+                std::fs::OpenOptions::new().append(true).open(store.session_log("s")).unwrap().write_all(b"x").unwrap();
+            }
+            assert_eq!(sessions.save_batch("s", &log, &batch).is_err(), breaks);
+            let undone = back(&mut store);
+            let kept = ade_core::store::try_read_records(&store.session_log("s"));
+            assert!(breaks || kept.unwrap() == batch, "the whole turn is in the log");
+            (undone.map_err(|error| error.contains("not saved")), store.session("s").unwrap().bot)
+        };
+        assert_eq!(undone(false), (Ok(Some(String::new())), String::new()), "back with its own account");
+        assert_eq!(undone(true), (Err(true), "a".into()), "what only the window shows is not dropped");
     }
 
     #[test]

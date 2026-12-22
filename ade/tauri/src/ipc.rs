@@ -159,9 +159,16 @@ impl Ends {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 
-    fn recorded(&self, records: &[Record]) {
+    /// Writes a batch the recorder took from the channel, and waits for the disk with `confirm`. An end that was not
+    /// saved is still waited for: its session stays where it is, with what the window shows of it.
+    fn save(&self, log: &Log, records: &[Record], confirm: bool) -> Result<(), String> {
+        log.append_queued(records)?;
+        if confirm {
+            log.sync()?;
+        }
         let ended = records.iter().filter(|record| matches!(record.event, Event::TurnEnd { .. })).count();
         self.0.fetch_sub(ended, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
     }
 
     fn waiting(&self) -> bool {
@@ -299,20 +306,28 @@ impl Sessions {
         self.live.lock().unwrap().get(id).is_some_and(|live| live.ends.waiting() || !live.events.is_empty() || live.state.lock().unwrap().turn.open)
     }
 
-    /// A session whose turn has ended and whose recorder took the whole turn from the channel, but did not save it yet.
+    /// The session `meta` after a turn that ended, with the batch its recorder took from the channel and did not save.
     #[cfg(test)]
-    pub fn with_a_turn_in_the_recorders_hand(root: &Path, meta: &SessionMeta) -> Self {
-        let live = Live::new(root, meta, async_channel::unbounded().0, SessionState::new(Vec::new(), false, String::new()), peers::Inbox::new(meta, &[]));
+    pub fn with_a_turn_in_the_recorders_hand(root: &Path, meta: &SessionMeta) -> (Self, Vec<Record>) {
+        let (events, received) = async_channel::unbounded();
+        let live = Live::new(root, meta, events, SessionState::new(Vec::new(), false, String::new()), peers::Inbox::new(meta, &[]));
+        for event in [Event::User { text: "Go".into(), attachments: Vec::new() }, Event::TurnStart, Event::AgentText { text: "Done".into() }] {
+            live.events.send_blocking(event).unwrap();
+        }
         live.ends.sent();
+        live.events.send_blocking(Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }).unwrap();
+        let batch = (0..).zip(std::iter::from_fn(|| received.try_recv().ok())).map(|(seq, event)| Record { seq, at: 0, event }).collect();
+        // Kept open, as the recorder keeps it.
+        std::mem::forget(received);
         let sessions = Self::default();
         sessions.live.lock().unwrap().insert(meta.id.clone(), Arc::new(live));
-        sessions
+        (sessions, batch)
     }
 
-    /// The recorder saved that turn.
+    /// Saves the batch as the recorder does.
     #[cfg(test)]
-    pub fn turn_saved(&self, id: &str) {
-        self.live.lock().unwrap()[id].ends.recorded(&[Record { seq: 0, at: 0, event: Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None } }]);
+    pub fn save_batch(&self, id: &str, log: &Log, batch: &[Record]) -> Result<(), String> {
+        self.live.lock().unwrap()[id].ends.save(log, batch, true)
     }
 
     /// Keep a CLI transcript in its live mirror. The bell needs only its most recent reply.
@@ -3035,16 +3050,9 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
             }
             (effects, state.latest.readable)
         };
-        let save = || -> Result<(), String> {
-            if let Some(log) = log {
-                log.append_queued(&records)?;
-                if effects.contains(&Effect::Running(false)) || records.iter().any(|r| peers::coordination(&r.event)) {
-                    log.sync()?;
-                }
-            }
-            Ok(())
-        };
-        let saved = save();
+        let confirm = effects.contains(&Effect::Running(false)) || records.iter().any(|r| peers::coordination(&r.event));
+        // A served session keeps no log here, and its turns' ends are its server's.
+        let saved = log.map_or(Ok(()), |log| live.ends.save(log, &records, confirm));
         let checkpoint = records
             .iter()
             .any(|r| matches!(&r.event,Event::TurnEnd{stop_reason,..} if stop_reason=="end_turn"))
@@ -3054,11 +3062,6 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
             })
             .flatten();
         let indexed = update_meta(&mut store, id, &records, &effects, readable, checkpoint);
-        // A served session's ends are its server's: none is counted, as none can be lost here. One that was not saved
-        // keeps the session where it is, with what the window still shows of it.
-        if log.is_some() && saved.is_ok() {
-            live.ends.recorded(&records);
-        }
         if saved.is_ok() && indexed.is_ok() {
             children::enforce(app, &store, id, &records);
             peers::recorded(app, &mut store, id, &live, &records);
@@ -3221,26 +3224,6 @@ fn coalesce(updates: &async_channel::Receiver<Update>, channel: &Channel<Vec<Upd
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_turn_waits_to_be_recorded_also_when_the_recorder_has_taken_it_from_the_channel() {
-        let (events, received) = async_channel::unbounded();
-        let ends = Ends::default();
-        let end = || Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None };
-        for event in [Event::User { text: "Go".into(), attachments: Vec::new() }, Event::TurnStart] {
-            events.send_blocking(event).unwrap();
-        }
-        assert!(!ends.waiting(), "until its end the turn itself says that it runs");
-        ends.sent();
-        events.send_blocking(end()).unwrap();
-        let batch: Vec<_> = std::iter::from_fn(|| received.try_recv().ok()).map(|event| Record { seq: 0, at: 0, event }).collect();
-        assert!(events.is_empty() && ends.waiting());
-        ends.sent();
-        ends.recorded(&batch);
-        assert!(ends.waiting(), "the next one's");
-        ends.recorded(&[Record { seq: 0, at: 0, event: end() }]);
-        assert!(!ends.waiting());
-    }
 
     #[test]
     fn host_pressure_omits_inactive_private_hidden_or_nonlocal_sessions() {
