@@ -687,7 +687,6 @@ export function FolderHeader(props: {
     <div className="sb-folder" data-project={props.project} data-drop={props.target ? "true" : undefined}>
       <button
         type="button"
-        aria-label={`${props.label} project`}
         aria-expanded={!props.collapsed}
         className="sb-folder-toggle"
         onClick={props.onToggle}
@@ -703,7 +702,9 @@ export function FolderHeader(props: {
         }}
       >
         <ProjectMark label={props.label} icon={props.icon} scratch={props.monogram === null} />
+        {/* Named by what it shows, so the folded folder's status is heard too; an aria-label would hide it. */}
         <span className="sb-folder-name">{props.label}</span>
+        <span className="sr-only"> project</span>
         {props.pinned && (
           <span role="img" aria-label="Pinned" className="sb-folder-pin">
             <Icon name="pin" className="size-3" />

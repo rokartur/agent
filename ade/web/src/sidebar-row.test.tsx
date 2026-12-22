@@ -318,11 +318,10 @@ describe("headings", () => {
         onNewThread={noop}
       />,
     );
-    expect(markup).toContain('aria-label="repo project"');
+    expect(markup).toContain('<span class="sb-folder-name">repo</span><span class="sr-only"> project</span>');
     expect(markup).toContain('aria-expanded="true"');
     expect(markup).toContain('aria-label="Pinned"');
     expect(buttons(markup)).toContain("New thread in repo");
-    // Drawn by the style sheet: the button is named by its label alone.
     expect(markup).toContain('data-count="3"');
   });
 

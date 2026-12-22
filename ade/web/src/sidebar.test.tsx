@@ -227,8 +227,8 @@ describe("the sidebar", () => {
       prefs: { boringSidebarEnabled: true },
       current: "a",
     });
-    expect(markup).toContain('aria-label="repo project"');
-    expect(markup).toContain('aria-label="site project"');
+    expect(markup).toContain('<span class="sb-folder-name">repo</span><span class="sr-only"> project</span>');
+    expect(markup).toContain('<span class="sb-folder-name">site</span><span class="sr-only"> project</span>');
     expect(count(markup, 'data-testid="sidebar-row-folder"')).toBe(2);
   });
 

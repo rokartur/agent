@@ -208,6 +208,7 @@ test("the panel is the reference at 295 px, in one list with the sessions, pins 
     expect(bad.flatMap(({ id, nodes }) => nodes.map((node) => `${colorScheme} ${id}: ${node.html}`))).toEqual([]);
   }
 
+  await expect(threads.getByRole("button", { name: /^lighthouse project/ })).toHaveAttribute("aria-expanded", "true");
   // One list: below come the projects, each with its bots first and then its sessions, and the pins as before.
   const order = async () => {
     const seen = await threads
