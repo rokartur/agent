@@ -1,15 +1,18 @@
 //! Whether the user of an attached terminal asked their computer to hold animations still.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
 /// Attaching waits at most this long for the system's answer.
 const SYSTEM_TIMEOUT: Duration = Duration::from_millis(100);
+/// Whether a read of the system's setting has not ended yet.
+static READING: AtomicBool = AtomicBool::new(false);
 
 /// The preference of the computer this terminal runs on: `REDUCE_MOTION`, then `PREFERS_REDUCED_MOTION`, then the
 /// system's own setting. Over ssh this computer's setting is not the one of the person watching, so it does not count.
 pub fn preferred() -> bool {
-    preferred_by(|name| std::env::var(name).ok(), || within(SYSTEM_TIMEOUT, system))
+    preferred_by(|name| std::env::var(name).ok(), || within(SYSTEM_TIMEOUT, &READING, system))
 }
 
 fn preferred_by(env: impl Fn(&str) -> Option<String>, system: impl FnOnce() -> bool) -> bool {
@@ -28,9 +31,20 @@ pub fn flag(value: &str) -> Option<bool> {
 }
 
 /// What `read` answers, or false once `limit` passes: a home on a dead network mount must not hold up the session.
-fn within(limit: Duration, read: impl FnOnce() -> bool + Send + 'static) -> bool {
+/// While such a read hangs in `reading`, a reconnect starts no second one.
+fn within(limit: Duration, reading: &'static AtomicBool, read: impl FnOnce() -> bool + Send + 'static) -> bool {
+    if reading.swap(true, Ordering::Relaxed) {
+        return false;
+    }
     let (answer, answered) = mpsc::channel();
-    let reader = std::thread::Builder::new().spawn(move || answer.send(read()));
+    let reader = std::thread::Builder::new().spawn(move || {
+        let still = read();
+        reading.store(false, Ordering::Relaxed);
+        answer.send(still)
+    });
+    if reader.is_err() {
+        reading.store(false, Ordering::Relaxed);
+    }
     reader.is_ok() && answered.recv_timeout(limit).unwrap_or(false)
 }
 
@@ -163,9 +177,11 @@ mod tests {
 
     #[test]
     fn a_system_that_does_not_answer_in_time_asks_for_nothing() {
-        assert!(within(Duration::from_secs(5), || true));
+        static READING: AtomicBool = AtomicBool::new(false);
+        assert!(within(Duration::from_secs(5), &READING, || true));
         let (hold, held) = mpsc::channel::<()>();
-        assert!(!within(Duration::from_millis(10), move || held.recv().is_err()));
+        assert!(!within(Duration::from_millis(10), &READING, move || held.recv().is_err()));
+        assert!(!within(Duration::from_secs(5), &READING, || true), "the first read still hangs");
         drop(hold);
     }
 
