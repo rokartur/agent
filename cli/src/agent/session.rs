@@ -606,6 +606,7 @@ impl Session {
             }
             let Ok(file) = lock_file(&path) else { continue };
             if file.try_lock().is_ok() {
+                crate::move_thread::keep_receipt(&path);
                 // A file that cannot be removed now is tried again at the next start.
                 if std::fs::remove_file(&path).is_err() {
                     continue;
@@ -656,6 +657,7 @@ impl Session {
         let file = lock_file(&path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
         match file.try_lock() {
             Ok(()) => {
+                crate::move_thread::keep_receipt(&path);
                 std::fs::remove_file(&path).map_err(|e| format!("Cannot delete {}: {e}", path.display()))?;
                 let _ = std::fs::remove_dir_all(path.with_extension(""));
                 #[cfg(windows)]

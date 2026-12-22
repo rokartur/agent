@@ -513,11 +513,24 @@ impl Move {
     }
 }
 
+/// Notes that an arrived session is about to be deleted. Its receipt outlives it: the computer that sent the thread may
+/// have missed the answer, and must not take a deleted copy for one that never came.
+pub(crate) fn keep_receipt(session: &Path) {
+    if let Ok(mut status) = state(session)
+        && status["ticket"].is_string()
+        && status["device"].is_string()
+    {
+        status["deleted"] = json!(true);
+        let _ = write_state(session, &status, false);
+    }
+}
+
 /// A source may ask only about the exact transfer its device initiated.
 pub(crate) fn receipt(home: &Path, device: &str, request: &Value) -> Result<Value, String> {
     let (id, ticket) = identity(request)?;
     let session = home.join(format!(".agents/sessions/{id}.jsonl"));
-    if !session.exists() {
+    // A receipt without its session or this mark is what a crash before publication leaves.
+    if !session.exists() && state(&session)?["deleted"] != true {
         // A writer may have accepted the bytes but not yet made them visible.
         // Taking the same lock closes the race with a late final commit.
         let _reservation = Incoming::reserve(home, id)?;

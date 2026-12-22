@@ -216,7 +216,9 @@ mod platform {
     fn folder(path: &Path) -> Option<File> {
         // FILE_SHARE_READ | FILE_SHARE_WRITE, without FILE_SHARE_DELETE, pins
         // each directory until the replacement (including ACL merge) ends.
-        let file = File::options().read(true).share_mode(3).custom_flags(NO_FOLLOW | DIRECTORY).open(path).ok()?;
+        // FILE_TRAVERSE | FILE_READ_ATTRIBUTES: a parent need not be listable,
+        // and a handle for attributes alone would pin nothing.
+        let file = File::options().access_mode(0x20 | 0x80).share_mode(3).custom_flags(NO_FOLLOW | DIRECTORY).open(path).ok()?;
         let meta = file.metadata().ok()?;
         (meta.is_dir() && meta.file_attributes() & REPARSE == 0).then_some(file)
     }

@@ -317,9 +317,11 @@ fn open(cwd: &Path, name: &str) -> Option<File> {
         }
     }
     // Without FILE_SHARE_DELETE each open directory stays in place, so none becomes a junction before the file opens.
+    // FILE_TRAVERSE | FILE_READ_ATTRIBUTES: a folder the user may pass through but not list still opens, and Windows
+    // ignores the share mode of a handle that asks for attributes alone.
     let mut parents = Vec::new();
     for dir in path.parent()?.ancestors() {
-        let dir = File::options().read(true).share_mode(3).custom_flags(0x0220_0000).open(dir).ok()?;
+        let dir = File::options().access_mode(0x20 | 0x80).share_mode(3).custom_flags(0x0220_0000).open(dir).ok()?;
         let meta = dir.metadata().ok()?;
         if !meta.is_dir() || meta.file_attributes() & 0x400 != 0 {
             return None;

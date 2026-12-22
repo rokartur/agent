@@ -311,15 +311,15 @@ mod tests {
     fn a_variable_that_starts_a_cwd_can_be_an_absolute_path() {
         let root = std::env::temp_dir().join(format!("agent-mcp-cwd-variable-{}", std::process::id()));
         let (home, cwd) = (root.join("home"), root.join("project"));
-        write(
-            home.join(".agents/mcp.json"),
-            r#"{"mcpServers": {"near": {"command": "t", "cwd": "${ADE_UNSET_FIXTURE_710:-tools}/x"}, "far": {"command": "t", "cwd": "${ADE_UNSET_FIXTURE_710:-/opt}/x"}}}"#,
-        );
+        let elsewhere = root.join("elsewhere");
+        let far = format!("${{ADE_UNSET_FIXTURE_710:-{}}}/x", elsewhere.display());
+        let servers = serde_json::json!({"near": {"command": "t", "cwd": "${ADE_UNSET_FIXTURE_710:-tools}/x"}, "far": {"command": "t", "cwd": far}});
+        write(home.join(".agents/mcp.json"), &serde_json::json!({"mcpServers": servers}).to_string());
         let (servers, error) = load(&home, &cwd);
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(error, None);
         let folders: Vec<_> = servers.iter().map(|server| if let Launch::Stdio { cwd, .. } = &server.launch { cwd.clone() } else { PathBuf::new() }).collect();
-        assert_eq!(folders, [PathBuf::from("/opt/x"), home.join("tools/x")]);
+        assert_eq!(folders, [elsewhere.join("x"), home.join("tools/x")]);
     }
 
     #[test]

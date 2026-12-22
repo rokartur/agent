@@ -9,7 +9,7 @@ use crate::agent::Session;
 mod checkout;
 mod handoff;
 mod scratch;
-pub(crate) use handoff::{Move, Receive, metadata, prepare, receipt, state};
+pub(crate) use handoff::{Move, Receive, keep_receipt, metadata, prepare, receipt, state};
 pub(crate) use scratch::belongs as scratch_folder;
 
 pub(crate) fn public_state(session: Option<&Path>) -> serde_json::Value {

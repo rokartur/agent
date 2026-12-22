@@ -1738,6 +1738,10 @@ exec /usr/bin/env -i HOME="$home" PATH="$home:/usr/bin:/bin" SHELL=/bin/sh AGENT
         let listed = window_sessions(&home, LOCAL).unwrap();
         assert_eq!(listed[0]["maxMode"], "ask");
         assert!(!listed.to_string().contains("ticket"));
+        crate::agent::Session::delete(session.parent().unwrap(), session.file_stem().unwrap().to_str().unwrap()).unwrap();
+        assert!(!session.exists());
+        assert_eq!(ask(json!({"handoff_receipt":request})).2["received"], true, "a deleted thread did arrive");
+        assert!(crate::move_thread::receipt(&home, "another-device", &request).is_err());
         std::fs::remove_dir_all(&home).unwrap();
     }
 
