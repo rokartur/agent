@@ -271,7 +271,8 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev libxdo-dev xvfb libnss3 libgbm1 libasound2t64 libxss1 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64
+          # xclip fills the primary selection, and xdg-utils and desktop-file-utils open links, for the tests of both.
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libxdo-dev xvfb xclip xdg-utils desktop-file-utils libnss3 libgbm1 libasound2t64 libxss1 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64
       - run: echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
         env:
           PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
@@ -289,6 +290,8 @@ jobs:
               # Keep Xvfb ready when the last CEF client exits just as the next test opens its window.
               display=(xvfb-run -a -s "-screen 0 1280x800x24 -noreset")
               export HOME=$(mktemp -d)
+              # This display is the tests' own, so primary-paste.e2e.ts may take its selection.
+              export ADE_TEST_ISOLATED_X11=1
               ;;
           esac
           cd web
