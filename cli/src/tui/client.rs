@@ -70,7 +70,7 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
     let size = terminal::size().map_err(|e| format!("Cannot read the terminal size: {e}"))?;
     // The key reader and the answers to the server's requests both write lines.
     let sender = Arc::new(Mutex::new(sender));
-    writeln!(sender.lock().unwrap(), "{}", wire::hello(size, place, light_background(), measure_ambiguous_wide())).map_err(|e| format!("Cannot reach the session: {e}"))?;
+    writeln!(sender.lock().unwrap(), "{}", wire::hello(size, place, light_background(), measure_ambiguous_wide(), super::motion::preferred())).map_err(|e| format!("Cannot reach the session: {e}"))?;
     // Stops with the session, so after /env or a reconnect the next reader is the only one taking keys from the terminal.
     let stop = Arc::new(AtomicBool::new(false));
     let paused = Arc::new(AtomicBool::new(false));

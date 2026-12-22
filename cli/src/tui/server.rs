@@ -55,6 +55,8 @@ pub struct Client {
     pub light: Option<bool>,
     /// Whether this terminal renders East-Asian-ambiguous glyphs (•, ✓, ❯) two columns wide.
     pub ambiguous_wide: bool,
+    /// Whether this terminal's computer asks for still animations; false from a client too old to say.
+    pub reduce_motion: bool,
     /// Whether an OSC 22 hand pointer cursor is currently active on this terminal.
     pointer_active: bool,
     /// Active Kitty graphics protocol thumbnail placements on this terminal.
@@ -136,6 +138,16 @@ impl Watcher {
 impl Client {
     pub fn env(&self, name: &str) -> Option<String> {
         self.env.get(name).cloned()
+    }
+
+    /// Whether this terminal needs still animations: its AGENT_REDUCE_MOTION, else the `reduce_motion` setting, which
+    /// at `auto` leaves it to the terminal's computer.
+    pub fn reduced_motion(&self, setting: &str) -> bool {
+        self.env("AGENT_REDUCE_MOTION").and_then(|value| super::motion::flag(&value)).unwrap_or(match setting {
+            "on" => true,
+            "off" => false,
+            _ => self.reduce_motion,
+        })
     }
 
     pub fn queue(&mut self, sequence: &str) {
@@ -231,6 +243,7 @@ impl Client {
             place: wire::place(&json!({})),
             light: None,
             ambiguous_wide: false,
+            reduce_motion: false,
             pointer_active: false,
             kitty: super::thumbnails::KittyState::default(),
             env: HashMap::new(),
@@ -419,6 +432,7 @@ fn serve_client(id: u64, generation: u64, stream: crate::local_socket::Stream, e
         place: wire::place(&hello),
         light: hello["light"].as_bool(),
         ambiguous_wide: hello["ambiguous_wide"] == true,
+        reduce_motion: hello["reduce_motion"] == true,
         pointer_active: false,
         kitty: super::thumbnails::KittyState::default(),
         env,
@@ -584,6 +598,47 @@ mod tests {
         assert!(accepted(&json!({"protocol":wire::PROTOCOL,"capabilities":["events"],"max_mode":"ask"})).is_err());
         assert!(accepted(&json!({"protocol":wire::PROTOCOL,"size":[80,24],"max_mode":"ask"})).is_err());
         assert_eq!(accepted(&json!({"protocol":wire::PROTOCOL,"capabilities":["events","session_controls","mode_limit"],"max_mode":"ask"})), Ok(None));
+    }
+
+    #[test]
+    fn a_terminal_variable_decides_on_motion_before_the_setting_and_the_system() {
+        let client = |variable: Option<&str>, system: bool| {
+            let (mut client, _) = Client::fake(1);
+            client.env.extend(variable.map(|value| ("AGENT_REDUCE_MOTION".to_string(), value.to_string())));
+            client.reduce_motion = system;
+            client
+        };
+        let settings = ["auto", "on", "off"];
+        assert_eq!(settings.map(|setting| client(None, false).reduced_motion(setting)), [false, true, false]);
+        assert_eq!(settings.map(|setting| client(None, true).reduced_motion(setting)), [true, true, false]);
+        assert_eq!(settings.map(|setting| client(Some("1"), false).reduced_motion(setting)), [true; 3]);
+        assert_eq!(settings.map(|setting| client(Some("0"), true).reduced_motion(setting)), [false; 3]);
+        assert_eq!(settings.map(|setting| client(Some(""), true).reduced_motion(setting)), [true, true, false]);
+    }
+
+    #[test]
+    fn a_hello_says_whether_to_reduce_motion_and_an_older_one_asks_for_nothing() {
+        let attached = |more: Value| {
+            let path = std::env::temp_dir().join(format!("agent-motion-{}.sock", std::process::id()));
+            let _ = std::fs::remove_file(&path);
+            let listener = crate::local_socket::bind(&path).unwrap();
+            let mut socket = crate::local_socket::connect(&path).unwrap();
+            let stream = listener.incoming().next().unwrap().unwrap();
+            let (events, inbox) = mpsc::channel();
+            let serving = std::thread::spawn(move || serve_client(7, 42, stream, &events));
+            let mut hello = json!({"protocol": wire::PROTOCOL, "size": [80, 24], "env": {}});
+            hello.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            writeln!(socket, "{hello}").unwrap();
+            let Ok(Msg::Attached(client)) = inbox.recv_timeout(Duration::from_secs(5)) else { panic!("no terminal attached") };
+            let reduced = client.reduced_motion("auto");
+            socket.shutdown(std::net::Shutdown::Both).unwrap();
+            serving.join().unwrap();
+            let _ = std::fs::remove_file(&path);
+            reduced
+        };
+        assert!(!attached(json!({})));
+        assert!(attached(json!({"reduce_motion": true})));
+        assert!(!attached(json!({"reduce_motion": true, "env": {"AGENT_REDUCE_MOTION": "0"}})));
     }
 
     #[test]

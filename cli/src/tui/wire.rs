@@ -84,9 +84,10 @@ const BUTTONS: [(&str, MouseButton); 3] = [("left", MouseButton::Left), ("right"
 /// environments it can move to with /env, named as its own settings name them.
 /// `light`: whether the terminal's background is light, left out when it cannot tell.
 /// `ambiguous_wide`: whether the terminal draws East-Asian-ambiguous glyphs like `•` two cells wide.
-pub fn hello(size: (u16, u16), place: &Place, light: Option<bool>, ambiguous_wide: bool) -> Value {
+/// `reduce_motion`: whether the terminal's computer asks for still animations.
+pub fn hello(size: (u16, u16), place: &Place, light: Option<bool>, ambiguous_wide: bool, reduce_motion: bool) -> Value {
     let env: serde_json::Map<String, Value> = super::notify::TERMINAL_VARS.iter().filter_map(|name| Some((name.to_string(), Value::String(std::env::var(name).ok()?)))).collect();
-    json!({"protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION"), "size": [size.0, size.1], "env": env, "environment": place.environment, "environments": place.environments, "saved": place.saved, "light": light, "ambiguous_wide": ambiguous_wide})
+    json!({"protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION"), "size": [size.0, size.1], "env": env, "environment": place.environment, "environments": place.environments, "saved": place.saved, "light": light, "ambiguous_wide": ambiguous_wide, "reduce_motion": reduce_motion})
 }
 
 /// The place a hello or a `{"place": ..}` answer carries; a client older than `saved` offers nothing to remove.

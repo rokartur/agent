@@ -97,7 +97,7 @@ impl App {
             bottom.push(recording_line(recording.started.elapsed()));
         } else if let Some(started) = self.transcribing {
             bottom.push(Vec::new());
-            bottom.push(shimmer_line(TRANSCRIBING, (started.elapsed().as_millis() / 80) as usize, &self.settings.working_animation));
+            bottom.push(self.status_line(TRANSCRIBING, started));
         }
         let todos = todo_lines(&self.todos.lock().unwrap());
         let has_todos = !todos.is_empty();
@@ -136,7 +136,8 @@ impl App {
             }
         }
         // shortcut: about 4 chars per token for the request still streaming; tool inputs are not counted until its usage arrives.
-        self.shown_output = count_toward(self.shown_output, self.prompt_usage.output + self.streamed_chars as u64 / 4);
+        let output = self.prompt_usage.output + self.streamed_chars as u64 / 4;
+        self.shown_output = if self.reduced_motion() { output } else { count_toward(self.shown_output, output) };
         // "turn" draws this status in the transcript, as the row the turn folds to.
         let live = if !show_composer || self.settings.group_tools == "turn" { None } else { self.live_status(working_label(self.entries.last().map(|e| &e.item))) };
         if let Some((mut status, stats)) = live {
@@ -352,6 +353,7 @@ impl App {
         let expanded = self.expanded;
         let thinking = expanded && self.settings.expand_thinking;
         let spinner = self.working.map(|started| crate::spinner::FRAMES[(started.elapsed().as_millis() / ANIMATION_TICK.as_millis()) as usize % crate::spinner::FRAMES.len()]);
+        let still = self.reduced_motion();
         let mut chunks: Vec<Vec<Line>> = Vec::new();
         let mut count = 0;
         let mut prompts = Vec::new();
@@ -405,7 +407,7 @@ impl App {
                 _ => None,
             };
             let last = index == self.entries.len() - 1;
-            let done_for = matches!(self.entries[index].item, Item::Done { .. }).then(|| self.turn_ended.filter(|_| last).map_or(DONE_FLASH, |ended| ended.elapsed()));
+            let done_for = matches!(self.entries[index].item, Item::Done { .. }).then(|| self.turn_ended.filter(|_| last && !still).map_or(DONE_FLASH, |ended| ended.elapsed()));
             let lines = match folded_into[index] {
                 Some(run) if runs[run][0] != index => continue,
                 Some(run) => {
@@ -446,7 +448,7 @@ impl App {
                 let mut lines = lines.to_vec();
                 // Rows are cached, so the running tool's dot pulses in Claude terracotta on every frame.
                 if let (Some(started), Some(_)) = (running, spinner) {
-                    let pulse = ((started.map_or(0, |at| at.elapsed().as_millis()) / 400) % 2) == 0;
+                    let pulse = still || ((started.map_or(0, |at| at.elapsed().as_millis()) / 400) % 2) == 0;
                     lines[0][0] = span(CIRCLE, if pulse { CLAUDE } else { DIM });
                     lines[0].extend(running_seconds(started));
                 }
@@ -937,12 +939,17 @@ impl App {
         Some((asset, png_base64))
     }
 
-    /// While working: `label` shimmering, and its `12s · ↓ 3k tokens`.
+    /// `label` shimmering beside the working animation since `started`, or still when a terminal needs that.
+    fn status_line(&self, label: &str, started: Instant) -> Line {
+        let animation = &self.settings.working_animation;
+        if self.reduced_motion() { still_line(label, animation) } else { shimmer_line(label, (started.elapsed().as_millis() / 80) as usize, animation) }
+    }
+
+    /// While working: the status line for `label`, and its `12s · ↓ 3k tokens`.
     fn live_status(&self, label: &str) -> Option<(Line, String)> {
         let started = self.working?;
-        let tick = (started.elapsed().as_millis() / 80) as usize;
-        // Without the margin shimmer_line leads with, so the status lines up with the transcript.
-        let status = shimmer_line(label, tick, &self.settings.working_animation).split_off(1);
+        // Without the margin the line leads with, so the status lines up with the transcript.
+        let status = self.status_line(label, started).split_off(1);
         Some((status, format!("{} · ↓ {} tokens", duration(started.elapsed()), tokens(self.shown_output))))
     }
 
@@ -974,7 +981,7 @@ pub(super) fn working_label(last: Option<&Item>) -> &'static str {
 /// `tick` counts 80 ms steps; `animation` is one of WORKING_ANIMATIONS.
 /// `"flower"` matches Claude Code's signature terracotta pulsing asterisk and warm peach shimmer wave.
 pub(super) fn shimmer_line(label: &str, tick: usize, animation: &str) -> Line {
-    let label_with_dots = if animation == "flower" && !label.ends_with('…') { format!("{label}…") } else { label.to_string() };
+    let label_with_dots = with_dots(label, animation);
     let len = label_with_dots.chars().count();
     let head = (tick % (len + 10)) as isize - 3;
     let level = |column: usize| match (column as isize - head).unsigned_abs() {
@@ -995,6 +1002,15 @@ pub(super) fn shimmer_line(label: &str, tick: usize, animation: &str) -> Line {
         line.push(span(letter.to_string(), style));
     }
     line
+}
+
+/// `shimmer_line` for reduced motion: the glyph the animation rests on in a done row, and a steady label.
+pub(super) fn still_line(label: &str, animation: &str) -> Line {
+    vec![span(" ", PLAIN), done_mark(animation, DONE_FLASH), span(" ", PLAIN), span(with_dots(label, animation), MUTED)]
+}
+
+fn with_dots(label: &str, animation: &str) -> String {
+    if animation == "flower" && !label.ends_with('…') { format!("{label}…") } else { label.to_string() }
 }
 
 /// The glyphs before the working label; `head` is where the shimmer band is, which lights the star.

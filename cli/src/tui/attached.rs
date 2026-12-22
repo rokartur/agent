@@ -168,6 +168,12 @@ impl App {
         }
     }
 
+    /// Every terminal draws the same frame, so one that needs animations still holds them still for all: motion can make
+    /// its user ill, and the others only lose decoration.
+    pub(super) fn reduced_motion(&self) -> bool {
+        self.clients.iter().any(|client| client.reduced_motion(&self.settings.reduce_motion))
+    }
+
     pub(super) fn invalidate_screens(&mut self) {
         for client in &mut self.clients {
             client.invalidate();

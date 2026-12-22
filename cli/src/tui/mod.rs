@@ -21,6 +21,7 @@ mod list;
 mod login;
 mod markdown;
 mod memory;
+mod motion;
 mod notify;
 mod palette;
 mod panels;
@@ -921,21 +922,7 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
             app.stream.resolve();
         }
         app.draw();
-        let mut wait = if app.edge_drag.is_some() {
-            EDGE_SCROLL
-        } else if app.working.is_some()
-            || app.hint.is_some()
-            || app.transcribing.is_some()
-            || (matches!(app.panel, Some(Panel::Effort { level: "max", .. } | Panel::Effort { ultracode: true, .. })) && std::env::var_os("NO_COLOR").is_none())
-            || app.turn_ended.is_some_and(|ended| ended.elapsed() < DONE_FLASH)
-            || (matches!(app.panel, Some(Panel::Tasks { .. } | Panel::Terminal { .. })) && (app.subagents.lock().unwrap().running() > 0 || app.terminals.lock().unwrap().running() > 0))
-        {
-            ANIMATION_TICK
-        } else {
-            // A recording, a terminal, subagent or workflow that ends while idle, and a message from another session
-            // queue work with nothing else to wake this loop.
-            Duration::from_secs(1)
-        };
+        let mut wait = app.next_frame();
         let unattended = app.clients.is_empty() && !app.stream.watching() && app.working.is_none() && !app.background_running();
         unattended_since = if unattended { unattended_since.or(Some(Instant::now())) } else { None };
         let unload_after = Duration::from_secs(app.settings.unload_idle_sessions_after_minutes.saturating_mul(60));
@@ -1024,6 +1011,41 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
 }
 
 impl App {
+    /// How long the event loop waits for a message before it draws again.
+    fn next_frame(&self) -> Duration {
+        // A recording, a terminal, subagent or workflow that ends while idle, and a message from another session
+        // queue work with nothing else to wake the loop.
+        const IDLE: Duration = Duration::from_secs(1);
+        if self.edge_drag.is_some() {
+            return EDGE_SCROLL;
+        }
+        let watching = matches!(self.panel, Some(Panel::Tasks { .. } | Panel::Terminal { .. })) && (self.subagents.lock().unwrap().running() > 0 || self.terminals.lock().unwrap().running() > 0);
+        if !self.reduced_motion() {
+            let animated = self.working.is_some()
+                || self.hint.is_some()
+                || self.transcribing.is_some()
+                || (matches!(self.panel, Some(Panel::Effort { level: "max", .. } | Panel::Effort { ultracode: true, .. })) && std::env::var_os("NO_COLOR").is_none())
+                || self.turn_ended.is_some_and(|ended| ended.elapsed() < DONE_FLASH)
+                || watching;
+            return if animated { ANIMATION_TICK } else { IDLE };
+        }
+        // Held still, only the seconds of a turn and its tools, output on the screen and a hint running out change by themselves.
+        let mut wait = if watching || (self.working.is_some() && self.viewed.is_some()) { RUN_VIEW_REFRESH } else { IDLE };
+        let tools = self.entries.iter().filter_map(|entry| match entry.item {
+            Item::Tool { result: None, started, .. } => started,
+            _ => None,
+        });
+        // Each count has its own next second: one shared tick would now and then show a second twice and skip the next.
+        for started in self.working.into_iter().chain(tools.filter(|_| self.working.is_some())) {
+            wait = wait.min(IDLE - Duration::from_nanos(started.elapsed().subsec_nanos().into()));
+        }
+        if let Some((_, at)) = &self.hint {
+            // Past the lifetime by a moment: the loop drops the hint only then.
+            wait = wait.min(HINT_LIFETIME.saturating_sub(at.elapsed()) + Duration::from_millis(1));
+        }
+        wait
+    }
+
     fn new(agent: &Agent, setup: Setup, commands: Sender<Command>, events: Sender<Msg>) -> App {
         let Setup { home, settings, startup_errors, plugin_updates, missing_cwd, placed, .. } = setup;
         let full_access_in_cycle = settings.permission_mode == Mode::FullAccess;

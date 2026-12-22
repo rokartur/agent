@@ -37,6 +37,7 @@ impl App {
 
     /// The open terminal's output filling the screen, reread when its logs grow.
     pub(super) fn terminal_view(&mut self, width: usize, height: usize) -> Vec<Line> {
+        let still = self.reduced_motion();
         let Some(Panel::Terminal { index, scroll, loaded, lines }) = self.panel.as_mut() else { unreachable!("frame checks the panel") };
         let terminal = self.terminals.lock().unwrap().list[*index].clone();
         let size = terminal.log_size();
@@ -48,6 +49,7 @@ impl App {
         let frames = crate::spinner::FRAMES;
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
         let mark = match status {
+            TerminalStatus::Running if still => span("●", MUTED),
             TerminalStatus::Running => span(frames[(now.as_millis() / ANIMATION_TICK.as_millis()) as usize % frames.len()], MUTED),
             TerminalStatus::Done => span("✓", OK),
             TerminalStatus::Failed => span("✗", ERROR),

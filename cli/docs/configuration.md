@@ -88,6 +88,15 @@ In Stats press Down, then Left or Right to switch between Overview and Models. P
 ## Theme
 
 Open `/theme` to pick the TUI's colors. `auto` asks each attached terminal for its background when it attaches and again when it regains focus, falling back to `COLORFGBG`, then dark. `light` and `dark` force one, `dark-daltonized` and `light-daltonized` show added and removed lines, ok and error as blue and orange instead of green and red, and `ansi` uses only the 16 colors of the Linux console and conhost. A set `NO_COLOR` turns colors off. Syntax theme picks the colors of code blocks and diffs: `auto` adapts OneHalfDark to the theme, a named one shows as its author made it.
+
+## Reduced motion
+
+With **Reduce motion** in `/config` (`reduce_motion`) at `on`, the working glyph, its label, the running tool's dot, the done row's flash and the effort slider hold still and the token count jumps to its value. Elapsed time, counts and tool output keep updating, and a working session redraws when a second passes instead of every 80 ms. `off` always animates.
+
+`auto`, the default, asks the computer of each terminal once as it attaches: `REDUCE_MOTION=1` or `PREFERS_REDUCED_MOTION=1` if set, then the system setting. That is Reduce motion on macOS, Animation effects on Windows, and on Linux GNOME's `enable-animations`, `gtk-enable-animations` in the GTK `settings.ini` or KDE's animation speed, all read from their files. Over ssh only the variables count, since the system setting there is not that of the computer in front of you. After changing the system setting, attach again.
+
+`AGENT_REDUCE_MOTION=1` or `0` overrides both the setting and the system for the terminal it is set in. All terminals attached to a session draw the same frame, so it holds still while any one of them needs that.
+
 ## Reasoning effort
 
 Open `/effort` or `/thinking` to see the current level and the model's default when available. Move with the arrow keys or `h j k l`, or press a row number. Enter saves the level in `~/.agents/settings.json`, except for `max` selected on the slider, which lasts for this session only. Press `s` to use it only until `/clear` or exit. Esc and Ctrl+C cancel. Press Tab in the slider to toggle Ultracode, then confirm with Enter or `s`. This asks the agent to run a dynamic workflow for each new ordinary prompt until you turn it off, clear the session or exit. Workflows can launch multiple subagents and use more tokens.
