@@ -1,6 +1,6 @@
 //! An owner-requested preview lives for one window only. Rust owns the ephemeral listener; the browser never
 //! supplies an SSH destination or a bind address. Dropping the entry tears down all of its connections.
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Read};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, mpsc};
@@ -52,11 +52,13 @@ fn connect(socket: TcpStream, command: &mut Command) -> io::Result<Connection> {
     let mut connection = Connection { child, socket };
     let mut input = connection.child.stdin.take().expect("piped input");
     let mut output = connection.child.stdout.take().expect("piped output");
+    // `dyn Read` keeps std off splice, which on Linux holds the pipe's lock while it waits for the browser's next bytes:
+    // ssh could not read the request that already arrived.
     std::thread::Builder::new().spawn(move || {
-        let _ = io::copy(&mut request, &mut input);
+        let _ = io::copy(&mut request as &mut dyn Read, &mut input);
     })?;
     std::thread::Builder::new().spawn(move || {
-        let _ = io::copy(&mut output, &mut response);
+        let _ = io::copy(&mut output as &mut dyn Read, &mut response);
         let _ = response.shutdown(Shutdown::Both);
     })?;
     Ok(connection)
