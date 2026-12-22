@@ -78,6 +78,19 @@ impl Bots {
         Ok(result)
     }
 
+    /// Notes the user's move of a session, which is done by now: a log that cannot be written must not say otherwise, or
+    /// nothing could undo it, and every window still hears of the move.
+    fn note_move(&self, app: &AppHandle, action: Action) {
+        let noted = self.change(app, |bots| {
+            bots.note(action);
+            Ok(())
+        });
+        if let Err(error) = noted {
+            report(&error);
+            self.changed(app);
+        }
+    }
+
     fn changed(&self, app: &AppHandle) {
         let revision = self.revision.fetch_add(1, Ordering::Relaxed) + 1;
         let _ = app.emit(EVENT, revision);
@@ -572,12 +585,7 @@ fn apply(app: &AppHandle, change: BotChange) -> Result<String, String> {
             all.writable()?;
             attach(app, &all, &session, &bot, &made)?;
             let what = if bot.is_empty() { "Taken from its bot" } else { "Given to the bot" };
-            // The session has moved by now: a log that cannot be written must not say otherwise, or nothing could undo it.
-            bots.change(app, |bots| {
-                bots.note(Action { bot, session, ..user("session_attach", what.into()) });
-                Ok(())
-            })
-            .unwrap_or_else(|error| report(&error));
+            bots.note_move(app, Action { bot, session, ..user("session_attach", what.into()) });
             return Ok(made);
         }
         BotChange::HandBack { session, handoff } => {
@@ -586,13 +594,9 @@ fn apply(app: &AppHandle, change: BotChange) -> Result<String, String> {
             let mut bot = String::new();
             move_session(app, &all, &session, |meta| {
                 bot.clone_from(&meta.bot);
-                hand_back(meta, &handoff, |bot| all.bot(bot).is_ok())
+                hand_back(meta, &handoff, |bot, meta| all.bot(bot).and_then(|_| can_have_bot(meta)))
             })?;
-            bots.change(app, |bots| {
-                bots.note(Action { bot, session, ..user("session_attach", "The handoff was undone".into()) });
-                Ok(())
-            })
-            .unwrap_or_else(|error| report(&error));
+            bots.note_move(app, Action { bot, session, ..user("session_attach", "The handoff was undone".into()) });
         }
         BotChange::Approve { approval, yes } => return tools::decide(app, &approval, yes).map(|()| approval),
         BotChange::Take { bot, on } => bots.change(app, |bots| {
@@ -614,14 +618,18 @@ fn attach(app: &AppHandle, bots: &core::Bots, session: &str, bot: &str, handoff:
             return Ok(());
         }
         let bot = bots.bot(bot)?;
-        if meta.private {
-            return Err("A private conversation is not kept, so no bot can have it.".into());
-        }
-        check_command(&Bot { command: ipc::command_of(meta), ..Bot::default() })
-            .map_err(|_| "This session's agent cannot take the bots' tools. Start a session with \"agent acp\" for the bot instead.".to_string())?;
+        can_have_bot(meta)?;
         hand(meta, bot, handoff);
         Ok(())
     })
+}
+
+fn can_have_bot(meta: &SessionMeta) -> Result<(), String> {
+    if meta.private {
+        return Err("A private conversation is not kept, so no bot can have it.".into());
+    }
+    check_command(&Bot { command: ipc::command_of(meta), ..Bot::default() })
+        .map_err(|_| "This session's agent cannot take the bots' tools. Start a session with \"agent acp\" for the bot instead.".to_string())
 }
 
 /// The last handoff of a session, which `hand_back` can undo: its id, the bot and account before it, and the account it left.
@@ -630,26 +638,39 @@ const HANDOFF: &str = "bot_handoff";
 /// Puts the session under `bot`, one without an id for none, and on its account when it has one.
 fn hand(meta: &mut SessionMeta, bot: &Bot, handoff: &str) {
     let account = if bot.account.is_empty() { meta.account.clone() } else { bot.account.clone() };
-    let before = std::mem::replace(&mut meta.account, account.clone());
+    let before = meta.account.clone();
+    use_account(meta, &account);
     let had = std::mem::replace(&mut meta.bot, bot.id.clone());
     meta.extra.insert(HANDOFF.into(), serde_json::json!({ "id": handoff, "bot": had, "account": before, "left": account }));
 }
 
-fn hand_back(meta: &mut SessionMeta, handoff: &str, exists: impl Fn(&str) -> bool) -> Result<(), String> {
+/// An agent's session belongs to the account it was made on: on another one the next prompt starts a new session and
+/// carries the history.
+fn use_account(meta: &mut SessionMeta, account: &str) {
+    if meta.account != account {
+        meta.account = account.into();
+        meta.handoff |= !meta.agent_session.is_empty();
+        meta.agent_session.clear();
+    }
+}
+
+/// `allowed` says whether the bot of before can have the session as it is now.
+fn hand_back(meta: &mut SessionMeta, handoff: &str, allowed: impl Fn(&str, &SessionMeta) -> Result<(), String>) -> Result<(), String> {
     let last = meta.extra.get(HANDOFF).cloned().unwrap_or_default();
     let of = |key: &str| last.get(key).and_then(Value::as_str).unwrap_or_default();
     if handoff.is_empty() || of("id") != handoff {
         return Err("The session has changed hands since. Nothing was undone.".into());
     }
-    if !of("bot").is_empty() && !exists(of("bot")) {
-        return Err("The bot that had the session no longer exists.".into());
+    if !of("bot").is_empty() {
+        allowed(of("bot"), meta)?;
     }
     meta.bot = of("bot").into();
     // An account chosen after the handoff is the user's own.
     if meta.account == of("left") {
-        meta.account = of("account").into();
+        use_account(meta, of("account"));
     }
-    meta.extra.remove(HANDOFF);
+    // Emptied, not removed: the store brings a missing field back.
+    meta.extra.insert(HANDOFF.into(), Value::Null);
     Ok(())
 }
 
@@ -665,7 +686,8 @@ fn move_session(app: &AppHandle, bots: &core::Bots, session: &str, change: impl 
         return Err("Wait for the turn to end first.".into());
     }
     change(&mut meta)?;
-    meta.extra.remove(BRIEFED);
+    // Emptied, not removed: the store brings a missing field back.
+    meta.extra.insert(BRIEFED.into(), Value::Null);
     store.save_session(meta)?;
     drop(store);
     app.state::<Sessions>().forget(session);
@@ -900,23 +922,49 @@ mod tests {
         let mut meta = SessionMeta { account: "mine".into(), ..SessionMeta::default() };
         hand(&mut meta, &bot("a", "work"), "1");
         assert_eq!((meta.bot.as_str(), meta.account.as_str()), ("a", "work"));
-        hand_back(&mut meta, "1", |_| true).unwrap();
+        hand_back(&mut meta, "1", |_, _| Ok(())).unwrap();
         assert_eq!((meta.bot.as_str(), meta.account.as_str()), ("", "mine"));
-        assert!(hand_back(&mut meta, "1", |_| true).is_err(), "once");
+        assert!(hand_back(&mut meta, "1", |_, _| Ok(())).is_err(), "once");
 
         hand(&mut meta, &bot("a", ""), "2");
         assert_eq!(meta.account, "mine", "a bot without an account keeps the session's");
         hand(&mut meta, &bot("b", "work"), "3");
-        assert!(hand_back(&mut meta, "2", |_| true).is_err(), "a newer handoff stands");
-        assert!(hand_back(&mut meta, "3", |_| false).is_err(), "its bot is gone");
+        assert!(hand_back(&mut meta, "2", |_, _| Ok(())).is_err(), "a newer handoff stands");
+        assert!(hand_back(&mut meta, "3", |_, _| Err("gone".into())).is_err(), "its bot cannot have it");
         assert_eq!((meta.bot.as_str(), meta.account.as_str()), ("b", "work"));
-        hand_back(&mut meta, "3", |_| true).unwrap();
+        hand_back(&mut meta, "3", |_, _| Ok(())).unwrap();
         assert_eq!((meta.bot.as_str(), meta.account.as_str()), ("a", "mine"));
 
         hand(&mut meta, &bot("b", "work"), "4");
         meta.account = "other".into();
-        hand_back(&mut meta, "4", |_| true).unwrap();
+        hand_back(&mut meta, "4", |_, _| Ok(())).unwrap();
         assert_eq!(meta.account, "other", "an account chosen since stays");
+    }
+
+    #[test]
+    fn an_undone_handoff_stays_undone_in_the_store_and_carries_the_history_to_the_other_account() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(folder.path()).unwrap();
+        let mut meta = SessionMeta { id: "s".into(), account: "mine".into(), agent_session: "of mine".into(), ..SessionMeta::default() };
+        hand(&mut meta, &Bot { id: "a".into(), account: "work".into(), ..Bot::default() }, "1");
+        assert!(meta.agent_session.is_empty() && meta.handoff, "the other account does not know the agent's session");
+        (meta.agent_session, meta.handoff) = ("of work".into(), false);
+        store.save_session(meta).unwrap();
+        let mut meta = store.session("s").unwrap();
+        hand_back(&mut meta, "1", |_, _| Ok(())).unwrap();
+        assert!(meta.agent_session.is_empty() && meta.handoff);
+        store.save_session(meta).unwrap();
+        drop(store);
+        let mut meta = Store::open(folder.path()).unwrap().session("s").unwrap();
+        assert_eq!((meta.bot.as_str(), meta.account.as_str()), ("", "mine"));
+        assert!(hand_back(&mut meta, "1", |_, _| Ok(())).is_err(), "once");
+    }
+
+    #[test]
+    fn a_session_whose_agent_was_switched_goes_to_no_bot() {
+        let with = |command: &[&str]| can_have_bot(&SessionMeta { command: command.iter().map(|part| part.to_string()).collect(), ..SessionMeta::default() });
+        assert!(with(&["agent", "acp"]).is_ok() && with(&["codex", "app-server"]).is_err());
+        assert!(can_have_bot(&SessionMeta { private: true, ..SessionMeta::default() }).is_err());
     }
 
     #[test]
