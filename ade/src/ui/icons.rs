@@ -343,7 +343,8 @@ mod tests {
     fn replaces_every_kit_icon() {
         let kit = gpui_kit::assets::Assets.list("icons/").unwrap();
         assert!(kit.len() > 100);
-        for path in kit {
+        // Iconly has no whole-word icon, so the search panel's toggle keeps the kit's Lucide one.
+        for path in kit.iter().filter(|path| *path != "icons/whole-word.svg") {
             assert!(super::ICONLY.iter().any(|(icon, ..)| path == *icon), "{path} has no Iconly icon");
         }
     }
