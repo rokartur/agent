@@ -24,7 +24,7 @@ Różnice wobec T3 Code, celowe:
 - **„Network access” nie otwiera portu w sieci.** T3 Code wiąże wtedy interfejs sieciowy (`t3 serve --lan`). ADE zostaje na 127.0.0.1 i wymaga drogi zrobionej przez właściciela. Wynika to z ograniczeń zadania i z ADR 0009.
 - **Restart.** W T3 Code zmiana „Network access” restartuje serwer aplikacji. W ADE serwer dostępu startuje, zatrzymuje się albo przenosi na nowy port bez restartu aplikacji. Okno potwierdzenia mówi o tym przed zmianą i wymienia urządzenia, które zostaną rozłączone.
 - **Zakresy.** Nazwy są z T3 Code (`packages/contracts/src/auth.ts`), ale istnieją tylko cztery, które moduł egzekwuje. Pozostałych czternastu z T3 Code (`settings:write`, `providers:manage`, `environment:maintain`, `preview:operate`, `terminal:read`, `terminal:operate`, `filesystem:write`, `review:write`, `source-control:write`, `access:read`, `access:write`, `relay:*`) nie ma, bo tabela nie zawiera metod, które by je wymagały. Presety w oknie to „Standard” i „Read only”.
-- **Bez CLI hosta.** `t3 pair`, `t3 auth pairing/session` i link `t3code://pair` nie mają odpowiednika. Parowanie robi się w ustawieniach, link jest zwykłym `http(s)://…/pair#token=…`.
+- **Tworzenie dostępu.** `t3 pair` i link `t3code://pair` nie mają odpowiednika. Parowanie robi się w ustawieniach, link jest zwykłym `http(s)://…/pair#token=…`.
 - **Bez T3 Connect.** Nic nie przechodzi przez serwer pośredni.
 
 ## Pliki
@@ -169,7 +169,7 @@ Wynik: Na Studio w nav20 po odwołaniu połączenie zakończyło się i kolejne 
 - Wiersz pokazuje nazwę, zakresy słowami okna parowania, adres parowania, ostatnie użycie albo „Connected now”, termin ponownego parowania i rodzaj klienta, jeśli parował moduł (`agent`, `link`).
 - Brzeg „odwołany klient traci dostęp od razu”: `client_access_revoke` usuwa urządzenie i kończy jego strumienie w tym samym wywołaniu. Strumień dostaje `revoked` i `bye {"reason":"revoked"}`, następne żądanie 401 `revoked`. Pliki, które urządzenie zaczęło wysyłać, są usuwane.
 - „Revoke all” odwołuje wszystkie urządzenia i kasuje oczekujące linki, po potwierdzeniu.
-- `t3 auth pairing/session` w CLI nie ma odpowiednika.
+- Na Unixie uruchomiony Agent udostępnia [listę i odwoływanie dostępów z CLI](owner559.md).
 
 ## Transport dla MOB-01…MOB-08
 

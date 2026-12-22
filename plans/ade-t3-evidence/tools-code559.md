@@ -1,0 +1,10 @@
+# Skrypty Code i Workflow w oknie
+
+Wiersze: TOOL-10, TOOL-30
+Data: 2026-12-22
+Rewizja: Studio macOS ARM64, roboczy Agent 0.1.142, SHA-256 f95260b5f2b28c2be4ad843913f4b4ea468415eae97b1bc8372d27f03c1282e6. ADE 0.1.138, program PrStart559 2db3b1a0a74f4c997d8dfd8368f7bc67418fab89d647916f3e1dc7c1d4d6f09b oraz DeviceApp559 58d160fd8df6f63478aaf5cecff77bf67e86efa375ad15e77c78d67b073579e0.
+Test: cargo test -j 2 --locked --bin agent -- --test-threads=4 w cli oraz bun run e2e w ade/web dla serve-events.e2e.ts z filtrem TOOL-30 lub EVT-02 Code i serve-workflows.e2e.ts z filtrem /workflows shows lub /workflows saves. Dzienniki Studio /tmp/ade-622-47a0/flowtools559/window.log i chat559/{codebgB559,wfB559}/log.
+Wynik: 1021 testów CLI zaliczonych, 4 pominięte. W oknie 2/2 dla Code i 2/2 dla Workflow z lokalnym serwerem modelu.
+
+- Workflow. Wstrzymanie, zakończenie jednego dziecka i całego zadania, zapis komendy do projektu i profilu, wznowienie bez powtarzania ukończonego kroku. Test a_resumed_run_replays_saved_agents_through_the_script sprawdził pipeline, log, args, fazy i odpowiedzi ze schematem. Test workflow_parallel_isolates_failed_steps_and_rejects_nondeterminism sprawdził pojedynczą wiadomość końcową, brak meta, parallel, błędy zegara i generatora losowego. Testy schematów sprawdzają walidację, a limit pięciu prób sprawdzono w kodzie i asercją stałej. [Uruchamianie po nazwie](dynamic-extra622.md) obejmuje zapisane skrypty prywatne i projektowe.
+- Code. Po jawnym potwierdzeniu trybu full access w izolowanym katalogu test sprawdził identyfikator procesu, jedną zwrotną wiadomość oraz obecność logu i wyniku obliczenia. W drugim scenariuszu dwa zagnieżdżone odczyty pokazały powodzenie i błąd, po ponownym otwarciu nie powstała druga karta. Pierwsze uruchomienie nie odebrało odpowiedzi po otwarciu i nie potwierdziło trybu dla skryptu. Powtórkę wykonano z potwierdzeniem w UI. Testy agent::code sprawdziły brak API hosta, importów i timerów, zgody, cytowanie argumentów, współbieżność i zatrzymanie obliczeń. Limity 8 poleceń, 600 sekund i 2 godzin odczytano z code.rs. Próba czasu użyła krótszego terminu.

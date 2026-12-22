@@ -1,9 +1,9 @@
 # Dowód: nieinteraktywne CLI na testowym HOME
 
-- Data: 2026-12-20 20:20 UTC
-- Program: `/private/tmp/ade-t3-6517.S7fUck/agent-cli/src/cli/target/debug/agent` (0.1.142, SHA-256 `5ed86f8ee95ba591dd994293233c76173e75b6a15e4e6aa1ec12bf991bd6f0df`)
-- Rewizja: `5361bbe1eeb0cf8ae40b970baa53fee3ff6428af` ze zmianami roboczymi. Kopia na Studio bez katalogu Git. SHA-256 spisu 201 plików CLI `f8745a60860540c99ac6585f96c539c9a6254a59ee8a927b7e2442844a1b38d1` według `cli-contracts.md`.
-- HOME testowy: `/tmp/ade-t3-6517.S7fUck/agent-cli/capture38/home-cli` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
+- Data: 2026-12-22 15:16 UTC
+- Program: `/private/tmp/ade-prs-1222/cli/target/debug/agent` (sha256 `a8fd78a2bf0230f0…`)
+- Rewizja: `44df77bfb7828c3e83edb6316b5f7b0cffe46d4d` + 2 zmienionych lub nieśledzonych ścieżek w drzewie roboczym
+- HOME testowy: `/var/folders/v9/cn3kpgj53gg90zf8bdhj6n4h0000gn/T/parity-capture-rrhyb3d1/home-cli` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
 - Przechwycone przez `python3 ade/scripts/parity.py --capture`; kontrola porównuje sekcję `agent --help` z USAGE w `cli/src/main.rs`.
 
 ## agent --help
@@ -11,7 +11,7 @@
 Kod wyjścia: 0
 
 ```text
-agent v0.1.142
+agent v0.1.159
 Fast, native coding agent for the terminal.
 
 agent starts an interactive session by default. Use `agent -p <message>` to run one noninteractive request.
@@ -53,7 +53,7 @@ Flags:
   --model <id>                Model id, e.g. claude-opus-5-5
   --thinking, --effort <level> off, minimal, low, medium, high, xhigh, max
   -p, --print                 Run the message, print the answer and exit
-  --json                      Like --print, then print one JSON summary
+  --json                      Non-interactive: suppress streamed text and print one JSON summary
   --headless                  Run the message, print JSONL events (tool, session, usage, done, error)
   -c, --continue              Continue the latest session in this directory
   -r, --resume [id]           Open a session by id or id prefix, or pick one from the list
@@ -101,7 +101,7 @@ Kod wyjścia: 0
 stdout:
 
 ```text
-agent 0.1.142
+agent 0.1.159
 ```
 
 ## agent --bogus
@@ -561,8 +561,8 @@ error: Usage: agent service install [--on <host>]|status|restart|uninstall|prote
 .agents/modes
 .agents/modes/ponytail.md
 .agents/sessions
-.agents/sessions/2ed382b8.jsonl
-.agents/sessions/a5141e87.jsonl
-.agents/sessions/a5598864.jsonl
-.agents/sessions/a56cc927.jsonl
+.agents/sessions/3500e1e5.jsonl
+.agents/sessions/3959eabf.jsonl
+.agents/sessions/b42db3f2.jsonl
+.agents/sessions/b4f8a1fd.jsonl
 ```

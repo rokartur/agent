@@ -1,0 +1,14 @@
+# Odczyt plików, polecenia, wyniki i obrazy
+
+Wiersze: TOOL-01, TOOL-02, TOOL-11, TOOL-19, TOOL-27, TOOL-29
+Data: 2026-12-22
+Rewizja: Studio macOS ARM64, roboczy Agent 0.1.142, SHA-256 programu f95260b5f2b28c2be4ad843913f4b4ea468415eae97b1bc8372d27f03c1282e6.
+Test: W katalogu cli uruchomiono cargo build -j 2 --locked i cargo test -j 2 --locked --bin agent -- --test-threads=4. Dzienniki Studio /tmp/ade-622-47a0/readtools559/build.log i window.log.
+Wynik: 1020 zaliczonych, 0 błędów, 4 pominięte. Pominięto próby z płatnym modelem, recenzentem, wideo i mową. Te próby nie stanowią dowodu dla poniższych wierszy.
+
+- TOOL-01. Test read_pages_anchored_rows_and_returns_the_image_as_a_block sprawdził stronę 2000 z 2001 wierszy, cztery litery kotwicy, przejście według podanego offsetu, błąd katalogu i brakującego pliku oraz blok obrazu PNG. Testy hashline obejmują zakresy wielu plików i ograniczanie rozmiaru. Testy pdf sprawdzają rozpoznanie pliku, podział tekstu i limit stron. Test permission_rules_deny_in_full_access_ask_past_a_grant_and_allow_without_asking sprawdził odmowę Read(.env*) bez pytania.
+- TOOL-02. Test bash_moves_only_after_approval_and_worktree_exit_protects_local_changes sprawdził katalog przed odmową i po zgodzie na cd. Reguła allow dla cargo test przepuściła opcję, a polecenie z drugim poleceniem po średniku wymagało zgody. Testy tools::tests obejmują wyjście błędu, odcięte wejście, timeout, granice wierszy i bajtów oraz plik pełnego wyniku. Zobacz również [rzeczywisty proces w tle](tools-life559.md) i test a_background_bash_call_runs_async_and_its_exit_is_the_late_result_a_wait_receives.
+- TOOL-11. Bez listy identyfikatorów i z timeout równym 0 agent zwrócił sa-1 running. Test a_run_finishing_during_bg_wait_is_returned_once_not_as_a_follow_up sprawdził jednokrotny odbiór. Ostatnie oczekiwanie ograniczono do czasu pozostałego do terminu.
+- TOOL-19. Testy tools::page potwierdziły nagłówek CSP z domyślną blokadą zasobów, obrazami data: i połączeniami tylko do własnego serwera, wymaganie adresu z losowym identyfikatorem i przyjmowanie odpowiedzi tylko dla aktywnej strony. Sprawdzono wykres, formularz, makiety i wybór B. [Próba w oknie](events559.md) objęła wysłanie formularza i zamknięcie oczekiwania.
+- TOOL-27. Testy get_search_content_pages_a_fetched_url oraz get_search_content_slices_search_results_under_the_cap sprawdziły offset, limit i kolejną stronę obu typów. Test stored_pages_accept_each_find_mode_and_reject_unknown_ids przeszedł dla exact, case-insensitive, fuzzy oraz błędu nieznanego responseId.
+- TOOL-29. Testy api::images z lokalnym serwerem sprawdziły wybór modelu, edycję z danymi obrazu, brak konta i odrzucenie żądania. Test image_generate_writes_the_png_and_attaches_it porównał zapisane bajty i typ załącznika wyniku. Nie wykonano płatnego wywołania.
