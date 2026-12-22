@@ -11,7 +11,6 @@ mod computer;
 mod engine;
 mod importer;
 pub mod mcp;
-pub mod openbot;
 mod tools;
 
 use std::collections::{HashMap, HashSet};
@@ -346,10 +345,6 @@ pub struct Changed {
 /// A bot's agent must take the MCP server over ACP on this computer.
 fn check_command(bot: &Bot) -> Result<(), String> {
     let command = if bot.command.is_empty() { default_command() } else { bot.command.clone() };
-    // It has no use for the tools: it works in OpenBot, by OpenBot's rules.
-    if ade_core::agents::is_openbot(&command) {
-        return Ok(());
-    }
     if ade_core::agents::attaches(&command) || ade_core::agents::speaks_codex(&command) || !ade_core::agents::abilities(&command).side_turns {
         return Err("A bot needs an agent that speaks ACP on this computer, such as \"agent acp\". This one cannot take the bots' tools.".into());
     }
@@ -728,17 +723,6 @@ pub fn bots_import_prompt() -> String {
     core::import::EXPORT_PROMPT.into()
 }
 
-/// The connection to the OpenBot app and the agents it shares now.
-#[tauri::command]
-pub async fn bots_openbot(app: AppHandle) -> Result<openbot::OpenBot, String> {
-    work(app, |app| openbot::view(&state(app).root)).await
-}
-
-#[tauri::command]
-pub async fn bots_openbot_save(app: AppHandle, connection: openbot::Connection) -> Result<openbot::OpenBot, String> {
-    work(app, move |app| openbot::save(&state(app).root, connection).and_then(|()| openbot::view(&state(app).root))).await
-}
-
 /// The bot's own browser tab, by which its page places it in the window: opened at `url`, or empty when it has none
 /// and `url` is empty.
 #[tauri::command]
@@ -760,7 +744,6 @@ mod tests {
                 .register::<View>()
                 .register::<BotChange>()
                 .register::<Changed>()
-                .register::<openbot::OpenBot>()
                 .register::<Action>()
                 .register::<Packages>()
                 .register::<PlanView>()

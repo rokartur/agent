@@ -319,8 +319,6 @@
     "allow-bots-import-undo",
     "allow-bots-import-history",
     "allow-bots-import-prompt",
-    "allow-bots-openbot",
-    "allow-bots-openbot-save",
     "allow-bots-browser",
     "allow-automations-view",
     "allow-automation-task-save",

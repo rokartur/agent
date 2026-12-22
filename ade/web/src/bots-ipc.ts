@@ -15,7 +15,6 @@ import type {
   Bot_Serialize,
   Changed_Serialize,
   Completeness,
-  Connection_Serialize,
   Conversation_Serialize,
   Finding_Serialize,
   Found_Serialize,
@@ -28,7 +27,6 @@ import type {
   Memory_Serialize,
   Message_Serialize,
   Offer_Serialize,
-  OpenBot_Serialize,
   Packages_Serialize,
   PlanView_Serialize,
   Room_Serialize,
@@ -52,8 +50,6 @@ export type Job = Job_Serialize;
 export type Memory = Memory_Serialize;
 export type Message = Message_Serialize;
 export type Offer = Offer_Serialize;
-export type OpenBot = OpenBot_Serialize;
-export type OpenBotConnection = Connection_Serialize;
 export type PlanView = PlanView_Serialize;
 export type Room = Room_Serialize;
 export type Routine = Routine_Serialize;
@@ -91,13 +87,6 @@ export const importUndo = (id: string) => invoke<BotsView>("bots_import_undo", {
 export const importHistory = (id: string, conversation: string) =>
   invoke<Conversation_Serialize>("bots_import_history", { id, conversation });
 export const importPrompt = () => invoke<string>("bots_import_prompt");
-
-/** The connection to the OpenBot app, and the agents its key reaches now. */
-export const openBot = () => invoke<OpenBot>("bots_openbot");
-export const openBotSave = (connection: OpenBotConnection) => invoke<OpenBot>("bots_openbot_save", { connection });
-/** The command line of an OpenBot agent, as `ade_core::agents::OPENBOT` reads it. */
-export const openBotCommand = (agent: string) => ["openbot", agent];
-export const isOpenBot = (command: string[]) => command[0] === "openbot";
 
 /** The id of the bot's browser tab, or "" while it has none. A `url` opens there. */
 export const botsBrowser = (bot: string, url: string) => invoke<string>("bots_browser", { bot, url });

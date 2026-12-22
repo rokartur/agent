@@ -1,4 +1,4 @@
-// Settings → Labs → Bots: the panel's switch, the read-only mode of every bot, and the way to OpenBot and the
+// Settings → Labs → Bots: the panel's switch, the read-only mode of every bot, and the way to the
 // import. The switch only changes what this device shows: the bots, their sessions and pins stay.
 import { Button } from "@rokartur/ui/button";
 import { Switch } from "@rokartur/ui/switch";
@@ -54,18 +54,13 @@ export function BotsLabs() {
             }
           />
           <SettingsRow
-            id="bots-sources"
-            title={t("OpenBot and import")}
-            description={t("Add the agents of OpenBot, or bring a bot over from Grok Bot.")}
+            id="bots-import"
+            title={t("Import from Grok Bot")}
+            description={t("Bring a bot over with its conversations, memory and routines.")}
             control={
-              <div className="flex gap-2">
-                <Button size="sm" variant="secondary" onClick={() => openBots({ page: "openbot" })}>
-                  OpenBot
-                </Button>
-                <Button size="sm" variant="secondary" onClick={() => openBots({ page: "import", id: "" })}>
-                  {t("Import")}
-                </Button>
-              </div>
+              <Button size="sm" variant="secondary" onClick={() => openBots({ page: "import", id: "" })}>
+                {t("Import")}
+              </Button>
             }
           />
         </>

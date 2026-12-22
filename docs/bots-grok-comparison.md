@@ -38,28 +38,12 @@ At 295 px the panel has the measures of the [reference picture](https://pbs.twim
 - The figures are drawn from 16 shapes and are not the ones in the picture.
 - The Agent header stands above the panel.
 
-## Next to OpenBot
-
-[OpenBot](https://github.com/openbot-hub/openbot), an open source app for lasting agents, was compared by its public repository on 21 December 2026. It was not run. Its license is PolyForm Noncommercial, so none of its code is here; Agent talks to it through its documented MCP server.
-
-| | OpenBot | Agent |
-| --- | --- | --- |
-| Model and thinking level for each bot | Yes | Yes, from the agent's own list, and the permission mode |
-| Limits | Tasks at once, a daily budget in dollars | Jobs at once, tokens and dollars in 24 hours, tokens for one order |
-| Notifications for each bot | Yes | Yes |
-| Start from a description or a template | Yes, with a marketplace | Yes, and from the project's repository. No marketplace |
-| Projects | One workspace for each agent | Many bots in a project, or a bot without one. A worktree for each job |
-| Ordinary sessions | Not found | `@bot` in any session, with the answer back in it. Sessions can be handed over and taken back |
-| Diff, issues, review and CI | No diff or review page found | In the same window, with a yes for one commit before a merge |
-| Meetings | Joins the call | No |
-| Agents of the other app | Not found | An OpenBot agent can be a bot here: e2e "an agent of OpenBot" |
-
 ## All deviations
 
 - **Nothing runs while the computer is off or asleep, or after you quit Agent.** Grok's routines run in the cloud.
 - **No cloud computer.** A bot has its own browser profile and device on this Mac, and its sessions run under your user account. Grok's pages describe one computer that an account's bots share.
 - Work on another computer goes through linked environments, not through a bot that lives there.
-- Bots run on ACP agents on this computer, or on agents of the OpenBot app.
+- Bots run on ACP agents on this computer.
 - **No Slack, Teams, email, outside calendar or meetings** (#706). They were built, tested on recorded answers only, and taken out again before the first release.
 - Auto-merge is refused to bots, because it would merge a commit nobody had approved.
 - Cost in dollars is shown only for agents that price their requests.
@@ -67,7 +51,6 @@ At 295 px the panel has the measures of the [reference picture](https://pbs.twim
 ## Not verified
 
 - Grok Bot's own behaviour, step by step, in the app.
-- The real OpenBot app.
 - A real pull request through real CI, and a live model reading a long private export.
 - A system notification on the screen. The tests stop where Agent hands it to the system.
 - Windows and Linux. A physical phone as a bot's device is left for later.

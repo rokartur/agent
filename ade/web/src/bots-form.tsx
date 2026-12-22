@@ -9,7 +9,7 @@ import { useState } from "react";
 import { errorText, folderName } from "./automations-model";
 import { Figure } from "./bots-figure";
 import { avatarOf, COLOR_NAMES, DRAWING_NAMES, FIGURE_COLORS, figureOf } from "./bots-figures";
-import { botsDraft, botsOptions, botsShared, isOpenBot, NEW_BOT, type Bot } from "./bots-ipc";
+import { botsDraft, botsOptions, botsShared, NEW_BOT, type Bot } from "./bots-ipc";
 import { groupNames } from "./bots-model";
 import { Choice, Notices, PageHead, type PageProps } from "./bots-parts";
 import { TEMPLATES } from "./bots-templates";
@@ -360,144 +360,137 @@ export function BotForm({ id, project = "", view, go, acts }: PageProps & { id: 
             </Button>
           </div>
         </fieldset>
-        <fieldset>
-          <legend>Agent</legend>
-          <Choice
-            label="Agent"
-            value={command === "[]" ? "" : command}
-            options={[
-              ["", "Agent"],
-              ...(found.data ?? []).map((one) => [JSON.stringify(one.command), one.name] as [string, string]),
-              // One the user added from OpenBot stands beside the agents of this computer.
-              ...(isOpenBot(bot.command) ? [[command, "OpenBot"] as [string, string]] : []),
-            ]}
-            onChange={(next) =>
-              // Another agent has other models and modes.
-              set({ command: next ? (JSON.parse(next) as string[]) : [], model: "", effort: "", mode: "" })
-            }
-          />
-          {isOpenBot(bot.command) ? (
+        {/* A bot works without a look in here. */}
+        <details>
+          <summary>More options</summary>
+          <fieldset>
+            <legend>Agent</legend>
+            <Choice
+              label="Agent"
+              value={command === "[]" ? "" : command}
+              options={[
+                ["", "Agent"],
+                ...(found.data ?? []).map((one) => [JSON.stringify(one.command), one.name] as [string, string]),
+              ]}
+              onChange={(next) =>
+                // Another agent has other models and modes.
+                set({ command: next ? (JSON.parse(next) as string[]) : [], model: "", effort: "", mode: "" })
+              }
+            />
+            <p className="bots-quiet">A bot needs an agent that speaks ACP on this computer.</p>
+            <Pickers key={command} bot={bot} set={set} />
+            <Input
+              label="Agent account"
+              description="The account its sessions sign in with. A clone starts without it."
+              value={bot.account}
+              onChange={(event) => set({ account: event.target.value })}
+            />
+            <Input
+              label="Skills"
+              description="Names, separated by commas, it should use when they fit."
+              value={skills}
+              onChange={(event) => setSkills(event.target.value)}
+            />
+          </fieldset>
+          <fieldset>
+            <legend>Work</legend>
+            <Switch
+              label="New work in a worktree of its own"
+              checked={bot.worktree}
+              onCheckedChange={(worktree) => set({ worktree: !!worktree })}
+            />
             <p className="bots-quiet">
-              It works in the OpenBot app, in its own folder and with the model, tools and rights set there. The rights,
-              limits and tools below hold only for what Agent does around it.
+              In a project with a repository. What it does stays apart from your checkout and from other bots.
             </p>
-          ) : (
-            <>
-              <p className="bots-quiet">A bot needs an agent that speaks ACP on this computer.</p>
-              <Pickers key={command} bot={bot} set={set} />
-            </>
-          )}
-          <Input
-            label="Agent account"
-            description="The account its sessions sign in with. A clone starts without it."
-            value={bot.account}
-            onChange={(event) => set({ account: event.target.value })}
-          />
-          <Input
-            label="Skills"
-            description="Names, separated by commas, it should use when they fit."
-            value={skills}
-            onChange={(event) => setSkills(event.target.value)}
-          />
-        </fieldset>
-        <fieldset>
-          <legend>Work</legend>
-          <Switch
-            label="New work in a worktree of its own"
-            checked={bot.worktree}
-            onCheckedChange={(worktree) => set({ worktree: !!worktree })}
-          />
-          <p className="bots-quiet">
-            In a project with a repository. What it does stays apart from your checkout and from other bots.
-          </p>
-          <Limit
-            label="Jobs at once"
-            description="More wait in the queue."
-            value={bot.at_once}
-            onChange={(at_once) => set({ at_once: Math.min(at_once, 99) })}
-          />
-          <Limit
-            label="Tokens in 24 hours"
-            description="Once its jobs used them, the next one waits. A scheduled run is reported as failed."
-            value={bot.daily_tokens}
-            onChange={(daily_tokens) => set({ daily_tokens })}
-          />
-          <Limit
-            label="Dollars in 24 hours"
-            description="Counts what the agent prices its requests at. One that names no price is not held back by it."
-            value={bot.daily_cost ?? 0}
-            onChange={(daily_cost) => set({ daily_cost })}
-          />
-          <Choice
-            label="System notifications"
-            value={bot.notify}
-            options={[
-              ["all", "When it needs you and when a job ends"],
-              ["needed", "Only when it needs you or fails"],
-              ["none", "None"],
-            ]}
-            onChange={(notify) => set({ notify: notify as Bot["notify"] })}
-          />
-        </fieldset>
-        <fieldset>
-          <legend>Access</legend>
-          <Choice
-            label="What its tools may do"
-            value={bot.access}
-            options={[
-              ["none", "Nothing: talk and work in its own session"],
-              ["read", "Read only"],
-              ["operate", "Read and change"],
-            ]}
-            onChange={(access) => set({ access: access as Bot["access"] })}
-          />
-          {bot.access !== "none" && (
-            <div role="group" aria-label="Tools" className="bots-checks">
-              {GROUPS.map(([group, label]) => (
-                <Checkbox
-                  key={group}
-                  label={label}
-                  checked={!bot.tools.length || bot.tools.includes(group)}
-                  onCheckedChange={(on) => {
-                    const all = GROUPS.map(([one]) => one);
-                    const now = bot.tools.length ? bot.tools : all;
-                    const next = on === true ? [...now, group] : now.filter((one) => one !== group);
-                    // An empty list means every group, so the last one cannot be taken this way.
-                    if (next.length) set({ tools: next.length === all.length ? [] : next });
-                  }}
-                />
-              ))}
-            </div>
-          )}
-          <p className="bots-quiet">
-            Merging, an approving review and anything the host asks to confirm always wait for you in the Inbox, for one
-            commit.
-          </p>
-        </fieldset>
-        <fieldset>
-          <legend>Computer</legend>
-          <Choice
-            label="Device"
-            value={bot.computer.device ? `${bot.computer.host}\n${bot.computer.device}` : ""}
-            options={[
-              ["", devices.data?.enabled ? "None" : "None. Turn devices on in Settings → Devices"],
-              ...(devices.data?.devices ?? []).map((device) => {
-                const host = devices.data?.hosts.find((one) => one.id === device.host);
-                return [`${device.host}\n${device.id}`, `${device.name}, ${host?.label ?? "this computer"}`] as [
-                  string,
-                  string,
-                ];
-              }),
-            ]}
-            onChange={(next) => {
-              const [host = "", device = ""] = next.split("\n");
-              set({ computer: { ...bot.computer, host, device } });
-            }}
-          />
-          <p className="bots-quiet">
-            Its browser is always its own, with sign-ins no other bot and no tab of yours sees.
-          </p>
-        </fieldset>
+            <Limit
+              label="Jobs at once"
+              description="More wait in the queue."
+              value={bot.at_once}
+              onChange={(at_once) => set({ at_once: Math.min(at_once, 99) })}
+            />
+            <Limit
+              label="Tokens in 24 hours"
+              description="Once its jobs used them, the next one waits. A scheduled run is reported as failed."
+              value={bot.daily_tokens}
+              onChange={(daily_tokens) => set({ daily_tokens })}
+            />
+            <Limit
+              label="Dollars in 24 hours"
+              description="Counts what the agent prices its requests at. One that names no price is not held back by it."
+              value={bot.daily_cost ?? 0}
+              onChange={(daily_cost) => set({ daily_cost })}
+            />
+            <Choice
+              label="System notifications"
+              value={bot.notify}
+              options={[
+                ["all", "When it needs you and when a job ends"],
+                ["needed", "Only when it needs you or fails"],
+                ["none", "None"],
+              ]}
+              onChange={(notify) => set({ notify: notify as Bot["notify"] })}
+            />
+          </fieldset>
+          <fieldset>
+            <legend>Access</legend>
+            <Choice
+              label="What its tools may do"
+              value={bot.access}
+              options={[
+                ["none", "Nothing: talk and work in its own session"],
+                ["read", "Read only"],
+                ["operate", "Read and change"],
+              ]}
+              onChange={(access) => set({ access: access as Bot["access"] })}
+            />
+            {bot.access !== "none" && (
+              <div role="group" aria-label="Tools" className="bots-checks">
+                {GROUPS.map(([group, label]) => (
+                  <Checkbox
+                    key={group}
+                    label={label}
+                    checked={!bot.tools.length || bot.tools.includes(group)}
+                    onCheckedChange={(on) => {
+                      const all = GROUPS.map(([one]) => one);
+                      const now = bot.tools.length ? bot.tools : all;
+                      const next = on === true ? [...now, group] : now.filter((one) => one !== group);
+                      // An empty list means every group, so the last one cannot be taken this way.
+                      if (next.length) set({ tools: next.length === all.length ? [] : next });
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+            <p className="bots-quiet">
+              Merging, an approving review and anything the host asks to confirm always wait for you in the Inbox, for
+              one commit.
+            </p>
+          </fieldset>
+          <fieldset>
+            <legend>Computer</legend>
+            <Choice
+              label="Device"
+              value={bot.computer.device ? `${bot.computer.host}\n${bot.computer.device}` : ""}
+              options={[
+                ["", devices.data?.enabled ? "None" : "None. Turn devices on in Settings → Devices"],
+                ...(devices.data?.devices ?? []).map((device) => {
+                  const host = devices.data?.hosts.find((one) => one.id === device.host);
+                  return [`${device.host}\n${device.id}`, `${device.name}, ${host?.label ?? "this computer"}`] as [
+                    string,
+                    string,
+                  ];
+                }),
+              ]}
+              onChange={(next) => {
+                const [host = "", device = ""] = next.split("\n");
+                set({ computer: { ...bot.computer, host, device } });
+              }}
+            />
+            <p className="bots-quiet">
+              Its browser is always its own, with sign-ins no other bot and no tab of yours sees.
+            </p>
+          </fieldset>
+        </details>
         <div className="flex justify-end gap-2">
           <Button
             type="button"

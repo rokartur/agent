@@ -28,7 +28,7 @@ A new bot starts from an empty form, or from one of these:
 
 ## How it works
 
-These settings are in the bot's form:
+A name is enough to make a bot. These settings are under **More options** in its form:
 
 | Setting | What it does |
 | --- | --- |
@@ -50,17 +50,6 @@ Active work says why a job waits.
 - **Read-only bots** in Settings → Labs stops all bots from starting work or changing anything, by tool or by button.
 
 Bots run on agents that speak ACP on this computer. The default is Agent's own CLI, `agent acp`.
-
-### Agents of OpenBot
-
-An agent you keep in the [OpenBot](https://github.com/openbot-hub/openbot) app can be a bot here. It takes sessions, jobs and routines, and stands on a captain's team.
-
-1. In OpenBot, turn on its MCP server and make a key under **Server Settings → MCP access**. Allow it to list agents and to start, follow and stop tasks, and choose the agents it reaches.
-2. Keep the key in the keychain or 1Password.
-3. Open **Settings → Labs → OpenBot and import → OpenBot**, enter the reference to the key, and connect.
-4. Choose **Add as a bot** beside an agent.
-
-The work runs in OpenBot, in that agent's own folder and with the model, tools and rights it has there. It gets none of the bots' tools here, so it cannot be a captain and does not see your sessions. When OpenBot asks you something, the session here says so and goes on after you answer there. Pictures are not sent.
 
 ## Conversations
 

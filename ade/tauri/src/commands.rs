@@ -337,8 +337,6 @@ macro_rules! all {
             bots::bots_import_undo,
             bots::bots_import_history,
             bots::bots_import_prompt,
-            bots::bots_openbot,
-            bots::bots_openbot_save,
             bots::bots_browser,
             forge::forge_query,
             forge::unlink_session,

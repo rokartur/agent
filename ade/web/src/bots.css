@@ -547,6 +547,16 @@ div.bots-subhead {
 .bots-form {
   gap: 20px;
 }
+.bots-form details[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.bots-form summary {
+  width: fit-content;
+  cursor: pointer;
+  font-weight: 600;
+}
 .bots-form fieldset {
   display: flex;
   max-width: 40rem;

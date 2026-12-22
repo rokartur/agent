@@ -413,20 +413,6 @@ export type Computer_Serialize = {
 	taken: boolean,
 };
 
-export type Connection = Connection_Serialize | Connection_Deserialize;
-
-export type Connection_Deserialize = {
-	address?: string,
-	/**  `keychain:<service>` or `op://...`; empty while nothing is connected. */
-	secret?: string,
-};
-
-export type Connection_Serialize = {
-	address: string,
-	/**  `keychain:<service>` or `op://...`; empty while nothing is connected. */
-	secret: string,
-};
-
 export type Conversation = Conversation_Serialize | Conversation_Deserialize;
 
 export type Conversation_Deserialize = {
@@ -874,25 +860,6 @@ export type Offer_Serialize = {
 	known: string,
 };
 
-/**  The connection and what it reaches now. */
-export type OpenBot = OpenBot_Serialize | OpenBot_Deserialize;
-
-/**  The connection and what it reaches now. */
-export type OpenBot_Deserialize = {
-	connection: Connection_Deserialize,
-	agents: Shared_Deserialize[],
-	/**  Why no agent is listed. */
-	problem: string,
-};
-
-/**  The connection and what it reaches now. */
-export type OpenBot_Serialize = {
-	connection: Connection_Serialize,
-	agents: Shared_Serialize[],
-	/**  Why no agent is listed. */
-	problem: string,
-};
-
 export type Origin = 
 /**  The user said it. */
 "user" | 
@@ -1055,24 +1022,6 @@ export type Scope = "private" |
 "project";
 
 export type Section = "profile" | "rule" | "open" | "summary" | "procedure" | "routine";
-
-export type Shared = Shared_Serialize | Shared_Deserialize;
-
-export type Shared_Deserialize = {
-	id?: string,
-	name?: string,
-	title?: string,
-	description?: string,
-	busy?: boolean,
-};
-
-export type Shared_Serialize = {
-	id: string,
-	name: string,
-	title: string,
-	description: string,
-	busy: boolean,
-};
 
 /**  Where a memory comes from: a record of a session, or a message of an imported conversation. */
 export type Source = Source_Serialize | Source_Deserialize;

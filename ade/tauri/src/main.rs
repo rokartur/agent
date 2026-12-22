@@ -145,10 +145,6 @@ fn main() {
     if args.get(1).is_some_and(|argument| argument == bots::mcp::FLAG) {
         return bots::mcp::run();
     }
-    if args.get(1).is_some_and(|argument| argument == bots::openbot::FLAG) {
-        let home = std::env::home_dir().expect("a home directory");
-        return bots::openbot::run(&home.join(".agents").join("app"), args.get(2).map_or("", String::as_str));
-    }
     if arg("--fake-agent") {
         return ade_core::fake::run();
     }

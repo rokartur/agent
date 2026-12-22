@@ -8,7 +8,6 @@ import { ImportPage } from "./bots-import";
 import { InboxPage, WorkPage } from "./bots-inbox";
 import { useBots } from "./bots-ipc";
 import type { BotPlace } from "./bots-model";
-import { OpenBotPage } from "./bots-openbot";
 import { useActs, type PageProps } from "./bots-parts";
 import { RoomPage } from "./bots-room";
 import { IconButton } from "./icon";
@@ -86,7 +85,5 @@ function Page({ place, ...rest }: Omit<PageProps, "acts"> & { place: BotPlace })
       return <RoomPage {...props} id={place.id} />;
     case "import":
       return <ImportPage {...props} id={place.id} />;
-    case "openbot":
-      return <OpenBotPage {...props} />;
   }
 }

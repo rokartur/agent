@@ -105,24 +105,6 @@ pub fn launch(settings: &Settings, command: &[String], account: Option<&str>, ac
     (line, launch)
 }
 
-/// An agent of the OpenBot app: `openbot <agent id>`. This app itself is its adapter.
-pub const OPENBOT: &str = "openbot";
-pub const OPENBOT_FLAG: &str = "--openbot-agent";
-
-pub fn is_openbot(command: &[String]) -> bool {
-    matches!(command, [name, _] if name == OPENBOT)
-}
-
-/// The command line that really runs for one this app is the adapter of. The app may have moved since the command was
-/// saved, so only its name is.
-fn own_adapter(command: &[String]) -> Result<Option<Vec<String>>, String> {
-    if !is_openbot(command) {
-        return Ok(None);
-    }
-    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    Ok(Some(vec![exe.to_string_lossy().into_owned(), OPENBOT_FLAG.into(), command[1].clone()]))
-}
-
 /// `env` with each secret reference read: `keychain:<service>` from the login Keychain, `op://...` from 1Password.
 /// An error names the variable, never a value.
 pub fn secrets(env: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
@@ -172,12 +154,7 @@ pub fn abilities(command: &[String]) -> Abilities {
     let tui = tui_of(command);
     // A session server replays on every start, and a second one for a side turn would be a whole new session.
     let served = attaches(command);
-    Abilities {
-        in_terminal: tui.is_some(),
-        replays: tui.is_none() && !speaks_codex(command) && !served, // A task of its own in OpenBot for every title would cost the user and fill the app there.
-        side_turns: tui.is_none() && !served && !is_openbot(command),
-        chat: tui.and_then(terminal::chat_command),
-    }
+    Abilities { in_terminal: tui.is_some(), replays: tui.is_none() && !speaks_codex(command) && !served, side_turns: tui.is_none() && !served, chat: tui.and_then(terminal::chat_command) }
 }
 
 /// The name of the agent's program, as the sidebar shows and filters it.
@@ -441,13 +418,6 @@ pub(crate) mod tests {
     use super::*;
 
     #[cfg(unix)]
-    #[test]
-    fn an_openbot_agent_runs_through_this_app() {
-        let line = own_adapter(&["openbot".into(), "agent-1".into()]).unwrap().unwrap();
-        assert_eq!(line[1..], ["--openbot-agent", "agent-1"]);
-        assert!(own_adapter(&["agent".into(), "acp".into()]).unwrap().is_none() && own_adapter(&["openbot".into()]).unwrap().is_none());
-    }
-
     #[test]
     fn the_login_shell_environment_is_what_follows_the_marker() {
         let shell = std::env::temp_dir().join(format!("ade-m12-login-shell-{}", std::process::id()));

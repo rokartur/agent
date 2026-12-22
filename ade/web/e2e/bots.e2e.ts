@@ -290,6 +290,7 @@ test("two conversations of a bot are one profile's after a restart, and a clone 
   await form.getByLabel("Name", { exact: true }).fill("Ana");
   await form.getByLabel("Role").fill("Keeps the notes");
   await form.getByLabel("Instructions").fill("Write short sentences.");
+  await form.getByText("More options").click();
   await form.getByLabel("Agent account").fill("someone");
   await shot(page, "bot-form");
   await form.getByRole("button", { name: "Make the bot" }).click();
@@ -793,6 +794,9 @@ test("a new bot of a project starts from a role, a wish or the repository, with 
   await form.getByRole("button", { name: /^Reviewer/ }).click();
   await expect(form.getByLabel("Name")).toHaveValue("Reviewer");
   await expect(form.getByLabel("Instructions")).toHaveValue(/Order by severity/);
+  await expect(form.getByLabel("Jobs at once"), "a simple form first").toBeHidden();
+  await shot(page, "bot-form-simple");
+  await form.getByText("More options").click();
   await expect(form.getByRole("combobox", { name: "Thinking" }), "this model has no levels").toHaveCount(0);
   await pick("Model", "Deep");
   await pick("Thinking", "High");
@@ -827,6 +831,7 @@ test("a new bot of a project starts from a role, a wish or the repository, with 
     .getByRole("button", { name: /^Reviewer/ })
     .click();
   await expect(form.getByLabel("Instructions")).toHaveValue(/Order by severity/);
+  await form.getByText("More options").click();
   await expect(form.getByRole("combobox", { name: "Permissions" })).toContainText("The agent's own");
 
   // An agent writes the profile from a wish; nothing is made until the user says so.
@@ -1145,65 +1150,4 @@ test("bots go on once the window is closed, a second launch brings it back, and 
     .toBe("done");
   expect(windowsOf(hidden.process.pid!)).toBe(0);
   await hidden.quit();
-});
-
-test("an agent of OpenBot becomes a bot here, and its task runs there", async ({ launch }) => {
-  const calls: { tool: string; input: Record<string, string> }[] = [];
-  let waits = 0;
-  const answerOf = (tool: string) => {
-    if (tool === "list_agents")
-      return { agents: [{ id: "agent-7", name: "Kustosz", title: "Keeps the notes", description: "", busy: false }] };
-    if (tool === "wait_for_task")
-      return ++waits % 2 ? { state: "running", answer: null } : { state: "completed", answer: "Three notes are old." };
-    return { taskRef: "task-1", receipt: `receipt-${calls.length}`, state: "queued" };
-  };
-  const server = createServer((request, response) => {
-    let body = "";
-    request.on("data", (part: Buffer) => (body += part.toString()));
-    request.on("end", () => {
-      if (request.headers.authorization !== "Bearer key-of-the-test") return void response.writeHead(401).end();
-      const { id, method, params } = JSON.parse(body) as {
-        id?: number;
-        method: string;
-        params: { name: string; arguments: Record<string, string> };
-      };
-      if (id === undefined) return void response.writeHead(202).end();
-      if (method === "tools/call") calls.push({ tool: params.name, input: params.arguments });
-      const result = method === "tools/call" ? { structuredContent: answerOf(params.name) } : { capabilities: {} };
-      response.setHeader("content-type", "text/event-stream");
-      response.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id, result })}\n\n`);
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  const { home, bin, env } = botsHome();
-  // The keychain of this home: the key itself is never typed into Agent.
-  writeFileSync(join(bin, "security"), "#!/bin/sh\necho key-of-the-test\n");
-  chmodSync(join(bin, "security"), 0o755);
-  const { page, quit } = await launch(home, env);
-  await showBots(page);
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent("bots:open", { detail: { page: "openbot" } })));
-  const card = page.getByRole("form", { name: "OpenBot" });
-  await card.getByRole("textbox", { name: "Address" }).fill(`http://127.0.0.1:${port}/mcp`);
-  await card.getByRole("textbox", { name: "Key" }).fill("keychain:openbot");
-  await card.getByRole("button", { name: "Connect" }).click();
-  await expect(card.getByText("Connected")).toBeVisible();
-  await shot(page, "openbot");
-  await card.getByRole("button", { name: "Add Kustosz" }).click();
-  await expect(page.getByText("It works in the OpenBot app")).toBeVisible();
-  await shot(page, "openbot-bot");
-  const [bot] = (await view(page)).bots;
-  expect(bot).toMatchObject({ name: "Kustosz", role: "Keeps the notes", command: ["openbot", "agent-7"] });
-  const job = (title: string, prompt: string) =>
-    invoke(page, "bots_change", { change: { type: "start", job: { bot: bot!.id, title, prompt } } });
-  await job("Look", "Which notes are old?");
-  await expect
-    .poll(async () => (await view(page)).jobs.find((one) => one.title === "Look"), { timeout: 45_000 })
-    .toMatchObject({ state: "done", report: "Three notes are old." });
-  const begun = calls.find((call) => call.tool === "start_task")!;
-  expect(begun.input).toMatchObject({ agentId: "agent-7" });
-  expect(begun.input.text).toContain("Which notes are old?");
-  expect(readFileSync(join(home, ".agents", "app", "bots", "openbot.json"), "utf8")).not.toContain("key-of-the-test");
-  await quit();
-  server.close();
 });

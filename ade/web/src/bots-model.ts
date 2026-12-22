@@ -12,8 +12,7 @@ export type BotPlace =
   /** An empty id makes a new bot, in `project` when it is given. */
   | { page: "edit"; id: string; project?: string }
   | { page: "room"; id: string }
-  | { page: "import"; id: string }
-  | { page: "openbot" };
+  | { page: "import"; id: string };
 export type BotTab = "chats" | "work" | "memory" | "routines" | "computer" | "activity";
 
 // The most urgent first: a question or an error stands before running work, and that before a result.
