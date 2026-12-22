@@ -116,6 +116,18 @@ test("CHAT-78 CHAT-79: all seventeen items, drag order, restore defaults and ret
     "pace",
   ];
   expect(await ids()).toEqual(initial);
+  // The popup may still settle under the pointer, which then picks up the row above.
+  let top = NaN;
+  await expect
+    .poll(
+      async () => {
+        const last = top;
+        top = (await options.nth(3).boundingBox())!.y;
+        return top === last;
+      },
+      { intervals: [200] },
+    )
+    .toBe(true);
   await options.nth(3).dragTo(options.first(), { timeout: 4000 });
   await expect.poll(ids).toEqual(["scripts", "environment", "workspace", "openIn", ...initial.slice(4)]);
   await page.getByRole("checkbox", { name: "Environment", exact: true }).click();
