@@ -172,6 +172,7 @@ function installApp(seeded: AppSeed) {
       limit: 3,
       report: { resumed: [], skipped: [] },
     },
+    stay: { enabled: app.device.run_in_background === true, locked: false, at_login: app.device.at_login === true },
   });
 
   const scopeOf = (project: unknown) => (project ? app.project : app.device);
@@ -291,6 +292,14 @@ function installApp(seeded: AppSeed) {
     },
     background_set_resume: ({ enabled }) => {
       app.device.resume_on_start = enabled;
+      return background();
+    },
+    background_set_stay: ({ enabled }) => {
+      app.device.run_in_background = enabled;
+      return background();
+    },
+    background_set_login: ({ enabled }) => {
+      app.device.at_login = enabled;
       return background();
     },
     background_schedule: () => ({

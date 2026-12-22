@@ -78,7 +78,7 @@
   "Read-only bots": "Bots de solo lectura",
   "Bots start no work and change nothing until you turn this off.": "Los bots no empiezan ningún trabajo ni cambian nada hasta que lo desactives.",
   "Bot channels and import": "Canales e importación de bots",
-  "Take orders from Slack, Teams, email, a calendar and meetings, or bring a bot over from Grok Bot.": "Recibe encargos de Slack, Teams, el correo, un calendario y reuniones, o trae un bot de Grok Bot.",
+  "Take orders from Slack, Teams, email, a calendar and meetings, add the agents of OpenBot, or bring a bot over from Grok Bot.": "Recibe encargos de Slack, Teams, el correo, un calendario y reuniones, añade los agentes de OpenBot o trae un bot de Grok Bot.",
   "Channels": "Canales",
   "Import": "Importar",
   "captains team inbox calendar active work grok import slack teams channels read-only": "capitanes equipo bandeja calendario trabajo activo grok importar slack teams canales solo lectura",

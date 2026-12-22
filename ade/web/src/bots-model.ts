@@ -126,10 +126,12 @@ export const HEIGHT: Record<PanelItem["kind"], number> = {
 /** How many tiles of at least 78 px with 11 px between them fit the panel: three of 82 px at 295 px. */
 export const columns = (width: number) => Math.max(2, Math.floor((width - 27 + 11) / (78 + 11)));
 
-/** The bots the panel's filter lets through. */
-export function shownBots(view: BotsView, filter: PanelFilter, of = byBot(view)): Bot[] {
+const NEWS: readonly BotStatus[] = ["asks", "failed", "unread"];
+/** The bots the panel's filter lets through; with `unread`, only those with something new for the user. */
+export function shownBots(view: BotsView, filter: PanelFilter, of = byBot(view), unread = false): Bot[] {
   return view.bots.filter(
     (bot) =>
+      (!unread || NEWS.includes(statusOf(bot, of.get(bot.id)))) &&
       (bot.state === "archived") === (filter.status === "archived") &&
       (!filter.role || bot.captain === (filter.role === "captains")) &&
       (!filter.group || bot.group === filter.group) &&
@@ -159,10 +161,12 @@ export type PanelInput = {
   /** The sidebar lists the projects, each with its bots; otherwise the panel does, under a heading for each. */
   projects: boolean;
   width: number;
+  /** Only the bots with something new. */
+  unread?: boolean;
 };
 
-export function panelItems({ view, filter, work, collapsed, projects, width }: PanelInput): PanelItem[] {
-  const shown = shownBots(view, filter);
+export function panelItems({ view, filter, work, collapsed, projects, width, unread }: PanelInput): PanelItem[] {
+  const shown = shownBots(view, filter, undefined, unread);
   const items: PanelItem[] = [
     { kind: "nav", key: "nav:inbox", page: "inbox", count: inbox(view).length },
     { kind: "nav", key: "nav:work", page: "work", count: activeWork(view, work).length },
@@ -194,7 +198,7 @@ export function panelItems({ view, filter, work, collapsed, projects, width }: P
     items.push({
       kind: "note",
       key: "note:bots",
-      text: filtering(filter) ? "No bots match the filter" : "No bots yet",
+      text: unread ? "No bot has anything new" : filtering(filter) ? "No bots match the filter" : "No bots yet",
     });
   return items;
 }
@@ -365,6 +369,8 @@ export type WorkEntry = {
   parts: { done: number; all: number };
   /** With the parts' tokens for a job the user started. */
   tokens: number;
+  /** In dollars, as far as the agents price their requests; with the parts' too. */
+  cost: number;
   depth: number;
   at: number;
 };
@@ -375,8 +381,8 @@ export function activeWork(view: BotsView, filter: WorkFilter = ALL_WORK, now = 
   const parts = new Map<string, Job[]>();
   for (const job of view.jobs) if (job.parent) parts.set(job.parent, [...(parts.get(job.parent) ?? []), job]);
   const bots = new Map(view.bots.map((bot) => [bot.id, bot]));
-  const tokens = (job: Job): number =>
-    job.tokens + (parts.get(job.id) ?? []).reduce((sum, part) => sum + tokens(part), 0);
+  const whole = (job: Job, of: "tokens" | "cost"): number =>
+    (job[of] ?? 0) + (parts.get(job.id) ?? []).reduce((sum, part) => sum + whole(part, of), 0);
   const entries: WorkEntry[] = [];
   const add = (job: Job, depth: number) => {
     const below = parts.get(job.id) ?? [];
@@ -391,7 +397,8 @@ export function activeWork(view: BotsView, filter: WorkFilter = ALL_WORK, now = 
         project: job.project || (bots.get(job.bot)?.project ?? ""),
         why: whyQueued(job, jobs, bots.get(job.bot), view.read_only, now),
         parts: { done: below.filter((part) => ended(part.state)).length, all: below.length },
-        tokens: tokens(job),
+        tokens: whole(job, "tokens"),
+        cost: whole(job, "cost"),
         depth,
         at: job.updated,
       });
@@ -413,6 +420,7 @@ export function activeWork(view: BotsView, filter: WorkFilter = ALL_WORK, now = 
         why: "",
         parts: { done: 0, all: 0 },
         tokens: 0,
+        cost: 0,
         depth: 0,
         at: session.updated,
       });
@@ -434,14 +442,22 @@ function whyQueued(job: Job, jobs: Map<string, Job>, bot: Bot | undefined, readO
   if (before.length) return `Waits for ${before.map((one) => one.title).join(", ")}.`;
   // The limits `Bots::ready` holds a job back by.
   const own = bot ? [...jobs.values()].filter((one) => one.bot === bot.id) : [];
-  const spent = own.filter((one) => one.updated + DAY > now).reduce((sum, one) => sum + one.tokens, 0);
-  if (bot?.daily_tokens && spent >= bot.daily_tokens)
-    return `${bot.name} used its ${amount(bot.daily_tokens)} tokens for 24 hours. It starts once older work is a day old.`;
+  const today = own.filter((one) => one.updated + DAY > now);
+  const limit =
+    bot?.daily_tokens && today.reduce((sum, one) => sum + one.tokens, 0) >= bot.daily_tokens
+      ? `${amount(bot.daily_tokens)} tokens`
+      : bot?.daily_cost && today.reduce((sum, one) => sum + (one.cost ?? 0), 0) >= bot.daily_cost
+        ? dollars(bot.daily_cost)
+        : "";
+  if (limit) return `${bot!.name} used its ${limit} for 24 hours. It starts once older work is a day old.`;
   const running = own.filter((one) => one.state === "working" || one.state === "waiting").length;
   if (bot?.at_once && running >= bot.at_once)
     return `${bot.name} does ${bot.at_once === 1 ? "one job" : `${bot.at_once} jobs`} at once.`;
   return "Starts when the bot is free.";
 }
+
+/** "$1.24"; a cost under a cent says so. */
+export const dollars = (cost: number) => (cost > 0 && cost < 0.01 ? "under $0.01" : `$${cost.toFixed(2)}`);
 
 /** 1 234 as "1.2k", 1 234 567 as "1.2M". */
 export function amount(count: number): string {

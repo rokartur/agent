@@ -189,6 +189,13 @@
   font-size: 13px;
 }
 
+.bots-seen {
+  padding: 4px 14px 6px 18px;
+}
+/* The kit's muted grey is too faint on its own pill in the light theme. */
+.bots-seen button:not([aria-pressed="true"], :hover) {
+  color: var(--text-secondary);
+}
 .bots-group {
   display: flex;
   align-items: center;
@@ -204,6 +211,10 @@
   white-space: nowrap;
   font-size: 12px;
   letter-spacing: 0.1em;
+}
+/* Beside a group's count the mark stands in the row, not at a figure's corner. */
+.bots-group > .bots-mark {
+  position: static;
 }
 .bots-line {
   height: 1px;

@@ -6,10 +6,10 @@ Turn bots on in **Settings → Labs → Bots**. Turning them off hides the panel
 
 ## The sidebar
 
-Bots and sessions share one list.
+Bots and sessions share one list. **Unread** above it leaves only the sessions and bots with something new, and counts them.
 
 - **Inbox**, **Active work** and **Calendar** come first.
-- **Captains** are the tiles below them, whatever project they belong to. Bots without a project follow, under their group.
+- **Captains** are the tiles below them, whatever project they belong to. Bots without a project follow, under their group. A group shows how many bots it has and whether one of them works or needs you.
 - Next come the search, your group conversations and the projects. Each project lists its bots first, then its sessions. A session that belongs to a bot carries the bot's figure.
 
 A blue dot marks an unread result and a green bubble marks work. A question or an error takes the place of either. Search finds sessions by their title and by the name of their bot.
@@ -36,6 +36,7 @@ These settings are in the bot's form:
 | New work in a worktree of its own | Work in a repository stays apart from your checkout and from other bots |
 | Jobs at once | More jobs wait in the queue |
 | Tokens in 24 hours | The next job waits once the bot's jobs used them. A scheduled run is reported as failed. Direct conversations do not count |
+| Dollars in 24 hours | The same, by what the agent says its requests cost. An agent that names no price is not held back |
 | System notifications | For everything, only when it needs you or fails, or none. They come while no Agent window is in front, and a click opens the session |
 
 Active work says why a job waits.
@@ -49,6 +50,17 @@ Active work says why a job waits.
 - **Read-only bots** in Settings → Labs stops all bots from starting work or changing anything, by tool or by button.
 
 Bots run on agents that speak ACP on this computer. The default is Agent's own CLI, `agent acp`.
+
+### Agents of OpenBot
+
+An agent you keep in the [OpenBot](https://github.com/openbot-hub/openbot) app can be a bot here. It takes sessions, jobs and routines, and stands on a captain's team.
+
+1. In OpenBot, turn on its MCP server and make a key under **Server Settings → MCP access**. Allow it to list agents and to start, follow and stop tasks, and choose the agents it reaches.
+2. Keep the key in the keychain or 1Password.
+3. Open **Settings → Labs → Bot channels and import → Channels**, enter the reference to the key under **OpenBot**, and connect.
+4. Choose **Add as a bot** beside an agent.
+
+The work runs in OpenBot, in that agent's own folder and with the model, tools and rights it has there. It gets none of the bots' tools here, so it cannot be a captain and does not see your sessions. When OpenBot asks you something, the session here says so and goes on after you answer there. Pictures are not sent.
 
 ## Conversations
 
@@ -76,7 +88,16 @@ A captain splits an order among the bots in its team, waits for them and returns
 
 The **Calendar** shows a week of runs in the time zone you choose. For each routine you can change the time zone, postpone or skip the next run, pause it, or run it now.
 
-Routines run on this computer while Agent is open. For each one, choose what happens to a time missed while it was closed: run once when Agent opens, or leave the run out. The rest of the scheduler is in Settings → Scheduled tasks, webhooks included.
+Routines run on this computer while Agent runs. For each one, choose what happens to a time missed while it did not: run once when Agent starts, or leave the run out. The rest of the scheduler is in Settings → Scheduled tasks, webhooks included.
+
+### Without the window
+
+Two switches in **Settings → Background activity** keep bots, scheduled tasks and channels at work:
+
+- **Keep working after the window closes** hides the window instead of ending Agent. Open Agent again to bring it back. Quitting still ends the work.
+- **Start Agent at login** starts it without its window when you log in.
+
+Nothing runs while the computer sleeps or is off. For that, keep the bot on another computer that stays on.
 
 ## Issues and pull requests
 
@@ -92,17 +113,17 @@ A bot has no virtual machine. Its sessions run under your user account, with the
 
 ## Channels
 
-Open **Settings → Labs → Bot channels and import**. Agent reads each channel every 30 seconds while it is open.
+Open **Settings → Labs → Bot channels and import**. Agent reads each channel every 30 seconds while it runs.
 
 | Channel | What it needs | Limits |
 | --- | --- | --- |
-| Slack | A token with `channels:history` (`groups:history` for a private channel) and `chat:write`, and the app in the channel | Replies inside a thread are not read |
-| Microsoft Teams | A token with `ChannelMessage.Read.All` and `ChannelMessage.Send` | Replies inside a thread are not read |
+| Slack | A token with `channels:history` (`groups:history` for a private channel) and `chat:write`, and the app in the channel | It reads replies in threads that began in the last week, in up to 30 of them at a time |
+| Microsoft Teams | A token with `ChannelMessage.Read.All` and `ChannelMessage.Send` | It reads up to 200 replies under a message |
 | Email | IMAP and SMTP hosts and a password | Only senders that pass DMARC count. A message it takes is marked as read |
-| Calendar | The calendar's ICS address | Read only. Repeating events are left out |
+| Calendar | The calendar's ICS address | Read only. Each time a repeating event comes is an order of its own. A rule it cannot read is named on the card |
 | Meetings (Meet, Zoom, Teams) | A folder where the meeting app saves transcripts | The bot does not join the call. Ask everyone in the meeting before you record it |
 
-Only people on the channel's list can give orders. Secrets are references to the keychain or 1Password, never the value. When a service refuses the sign-in, the channel stops until you save it again. **Test** on the channel's card checks the sign-in. To check the whole way, write a message from an account on the list and wait for the answer in the same channel.
+A reply in the thread of an order goes on in the same session, and needs no word of its own. Only people on the channel's list can give orders. Secrets are references to the keychain or 1Password, never the value. When a service refuses the sign-in, the channel stops until you save it again. **Test** on the channel's card checks the sign-in. To check the whole way, write a message from an account on the list and wait for the answer in the same channel.
 
 ## Import from Grok Bot
 

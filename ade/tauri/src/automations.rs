@@ -3,9 +3,10 @@
 //! else. A run is a turn of an ordinary session, started through `automations/session_host.rs`, so the session's own
 //! settings, permission mode and policy govern it.
 //!
-//! Nothing here reaches outside the app: there is no job in launchd, cron or any other scheduler, so tasks run only
-//! while Agent is open, and a time that passed while it was closed is caught up or skipped when it opens. The
-//! webhook listener is off until the user turns it on, and then listens on 127.0.0.1 only (ADR 0002).
+//! Nothing here reaches outside the app: no task is in launchd, cron or any other scheduler, so tasks run only
+//! while Agent runs, with its window or without (`background::stay`), and a time that passed while it did not is caught
+//! up or skipped when it starts. The webhook listener is off until the user turns it on, and then listens on 127.0.0.1
+//! only (ADR 0002).
 
 mod crypto;
 mod engine;

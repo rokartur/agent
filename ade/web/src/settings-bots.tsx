@@ -57,7 +57,7 @@ export function BotsLabs() {
             id="bots-sources"
             title={t("Bot channels and import")}
             description={t(
-              "Take orders from Slack, Teams, email, a calendar and meetings, or bring a bot over from Grok Bot.",
+              "Take orders from Slack, Teams, email, a calendar and meetings, add the agents of OpenBot, or bring a bot over from Grok Bot.",
             )}
             control={
               <div className="flex gap-2">

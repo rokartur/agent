@@ -78,7 +78,7 @@
   "Read-only bots": "只读机器人",
   "Bots start no work and change nothing until you turn this off.": "在您关闭此选项之前，机器人不会开始工作，也不会更改任何内容。",
   "Bot channels and import": "机器人频道与导入",
-  "Take orders from Slack, Teams, email, a calendar and meetings, or bring a bot over from Grok Bot.": "接收来自 Slack、Teams、电子邮件、日历和会议的任务，或从 Grok Bot 迁移机器人。",
+  "Take orders from Slack, Teams, email, a calendar and meetings, add the agents of OpenBot, or bring a bot over from Grok Bot.": "接收来自 Slack、Teams、电子邮件、日历和会议的任务，添加 OpenBot 的智能体，或从 Grok Bot 迁移机器人。",
   "Channels": "频道",
   "Import": "导入",
   "captains team inbox calendar active work grok import slack teams channels read-only": "队长 团队 收件箱 日历 工作 grok 导入 slack teams 频道 只读",

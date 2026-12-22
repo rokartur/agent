@@ -78,7 +78,7 @@
   "Read-only bots": "읽기 전용 봇",
   "Bots start no work and change nothing until you turn this off.": "끌 때까지 봇이 작업을 시작하거나 아무것도 변경하지 않습니다.",
   "Bot channels and import": "봇 채널 및 가져오기",
-  "Take orders from Slack, Teams, email, a calendar and meetings, or bring a bot over from Grok Bot.": "Slack, Teams, 이메일, 캘린더, 회의에서 요청을 받거나 Grok Bot에서 봇을 가져옵니다.",
+  "Take orders from Slack, Teams, email, a calendar and meetings, add the agents of OpenBot, or bring a bot over from Grok Bot.": "Slack, Teams, 이메일, 캘린더, 회의에서 요청을 받거나, OpenBot의 에이전트를 추가하거나, Grok Bot에서 봇을 가져옵니다.",
   "Channels": "채널",
   "Import": "가져오기",
   "captains team inbox calendar active work grok import slack teams channels read-only": "캡틴 팀 받은 편지함 캘린더 작업 grok 가져오기 slack teams 채널 읽기 전용",

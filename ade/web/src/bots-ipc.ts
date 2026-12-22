@@ -18,6 +18,7 @@ import type {
   ChannelView_Serialize,
   Channel_Serialize,
   Completeness,
+  Connection_Serialize,
   Conversation_Serialize,
   Finding_Serialize,
   Found_Serialize,
@@ -30,6 +31,7 @@ import type {
   Memory_Serialize,
   Message_Serialize,
   Offer_Serialize,
+  OpenBot_Serialize,
   Packages_Serialize,
   PlanView_Serialize,
   Room_Serialize,
@@ -55,6 +57,8 @@ export type Job = Job_Serialize;
 export type Memory = Memory_Serialize;
 export type Message = Message_Serialize;
 export type Offer = Offer_Serialize;
+export type OpenBot = OpenBot_Serialize;
+export type OpenBotConnection = Connection_Serialize;
 export type PlanView = PlanView_Serialize;
 export type Room = Room_Serialize;
 export type Routine = Routine_Serialize;
@@ -96,6 +100,13 @@ export const importPrompt = () => invoke<string>("bots_import_prompt");
 export const channelSave = (channel: Channel) => invoke<BotsView>("bots_channel_save", { channel });
 export const channelRemove = (id: string) => invoke<BotsView>("bots_channel_remove", { id });
 export const channelTest = (id: string) => invoke<string>("bots_channel_test", { id });
+
+/** The connection to the OpenBot app, and the agents its key reaches now. */
+export const openBot = () => invoke<OpenBot>("bots_openbot");
+export const openBotSave = (connection: OpenBotConnection) => invoke<OpenBot>("bots_openbot_save", { connection });
+/** The command line of an OpenBot agent, as `ade_core::agents::OPENBOT` reads it. */
+export const openBotCommand = (agent: string) => ["openbot", agent];
+export const isOpenBot = (command: string[]) => command[0] === "openbot";
 
 /** The id of the bot's browser tab, or "" while it has none. A `url` opens there. */
 export const botsBrowser = (bot: string, url: string) => invoke<string>("bots_browser", { bot, url });
@@ -152,6 +163,7 @@ export const NEW_BOT: Bot = {
   worktree: false,
   at_once: 0,
   daily_tokens: 0,
+  daily_cost: 0,
   notify: "all",
   skills: [],
   tools: [],
@@ -173,6 +185,7 @@ export const NEW_JOB: Job = {
   state: "queued",
   report: "",
   tokens: 0,
+  cost: 0,
   budget: 0,
   links: [],
   about: "",

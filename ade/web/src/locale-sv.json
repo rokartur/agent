@@ -78,7 +78,7 @@
   "Read-only bots": "Skrivskyddade botar",
   "Bots start no work and change nothing until you turn this off.": "Botar påbörjar inget arbete och ändrar ingenting förrän du stänger av det här.",
   "Bot channels and import": "Botkanaler och import",
-  "Take orders from Slack, Teams, email, a calendar and meetings, or bring a bot over from Grok Bot.": "Ta emot uppdrag från Slack, Teams, e-post, en kalender och möten, eller flytta över en bot från Grok Bot.",
+  "Take orders from Slack, Teams, email, a calendar and meetings, add the agents of OpenBot, or bring a bot over from Grok Bot.": "Ta emot uppdrag från Slack, Teams, e-post, en kalender och möten, lägg till agenterna från OpenBot eller flytta över en bot från Grok Bot.",
   "Channels": "Kanaler",
   "Import": "Importera",
   "captains team inbox calendar active work grok import slack teams channels read-only": "kaptener team inkorg kalender pågående arbete grok import slack teams kanaler skrivskyddad",

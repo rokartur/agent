@@ -11,6 +11,7 @@ import {
   activeWork,
   ALL_WORK,
   amount,
+  dollars,
   INBOX_LABEL,
   inbox,
   JOB_LABEL,
@@ -449,6 +450,7 @@ function Work({ entry, view, now, go, openSession, acts }: PageProps & { entry: 
         {[
           entry.parts.all > 0 && `${entry.parts.done} of ${entry.parts.all} parts ended`,
           job && `${amount(entry.tokens)} tokens${job.budget && !job.parent ? ` of ${amount(job.budget)}` : ""}`,
+          entry.cost > 0 && dollars(entry.cost),
           job && job.resumed > 0 && `resumed ${job.resumed} times after a restart`,
           job?.no_merge && "nothing may be merged",
           !job && "a turn in a conversation",

@@ -574,6 +574,9 @@ pub struct Settings {
     /// The computer stays awake while a turn runs.
     #[serde(default = "default_true")]
     pub keep_awake: bool,
+    /// Closing the window hides it, and jobs, routines and channels go on.
+    #[serde(default)]
+    pub run_in_background: bool,
     /// The thread details card over the chat's top right.
     #[serde(default = "default_true")]
     pub thread_details: bool,

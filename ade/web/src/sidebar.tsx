@@ -4,6 +4,7 @@
 // `sidebar-list.tsx` draws the list and `sidebar-row.tsx` a row; this file holds the state and runs the actions.
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from "react";
@@ -131,13 +132,13 @@ const mac = typeof navigator !== "undefined" && navigator.userAgent.includes("Ma
 /** The list core gives first: sorted by attention, nothing folded, no search. */
 export const INITIAL_VIEW: View = { by_project: false, folded: [], crew_shown: [], query: "" };
 
-/** What core lists: by project for Group by project and the boring sidebar, else by attention. */
 /** The bots a search names, so their sessions are found by it; none without a search. */
 const botsNamed = (bots: readonly { id: string; name: string }[] | undefined, query = "") => {
   const words = query.trim().toLowerCase();
   return words && bots ? bots.filter((bot) => bot.name.toLowerCase().includes(words)).map((bot) => bot.id) : [];
 };
 
+/** What core lists: by project for Group by project and the boring sidebar, else by attention. */
 export function coreView(view: View, boring: boolean): View {
   return { ...view, by_project: !!view.by_project || boring };
 }
@@ -282,6 +283,17 @@ function folderInfosOf(groups: SidebarGroup[]): FolderInfo[] {
   );
 }
 
+const isUnread = (row: Row, infos: ReadonlyMap<string, SessionView>) =>
+  row.status === "needs_you" || (infos.get(row.id)?.unread ?? row.status === "done");
+
+/** The sessions with something new. The open one stays: reading it must not take it from under the pointer. */
+function unreadGroups(groups: SidebarGroup[], infos: SessionView[], current: string | undefined): SidebarGroup[] {
+  const byId = new Map(infos.map((info) => [info.id, info]));
+  return groups
+    .map((group) => ({ ...group, rows: group.rows.filter((row) => row.id === current || isUnread(row, byId)) }))
+    .filter((group) => group.rows.length > 0);
+}
+
 function useNow(interval: number) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -304,11 +316,14 @@ export function Sidebar(props: Props) {
     setView({ ...view, by_project: botsOn });
   }
   const byProject = !!view.by_project;
+  const [onlyNew, setOnlyNew] = useState(false);
+  const unread = botsOn && onlyNew;
   const bots = useBotsInList({
     enabled: botsOn,
     place: props.botPlace ?? null,
     go: (place) => props.openBots?.(place),
     openSession: (id) => openRow(id),
+    unread,
   });
   const inProjects = useMemo(() => projectBots(bots.shown, view.query), [bots.shown, view.query]);
   const named = botsNamed(bots.view?.bots, view.query);
@@ -375,9 +390,9 @@ export function Sidebar(props: Props) {
     () => allGroups.reduce((count, group) => count + group.rows.filter((row) => isRunning(row.status)).length, 0),
     [allGroups],
   );
-  const filtering = !!view.query || hasFilter(view);
+  const filtering = !!view.query || hasFilter(view) || unread;
   const searching = !!view.query?.trim();
-  const groups = useMemo(
+  const everyGroup = useMemo(
     () =>
       keptGroups(allGroups, {
         pristineScratch: !!pristineScratch && !filtering,
@@ -388,6 +403,15 @@ export function Sidebar(props: Props) {
         infos,
       }),
     [allGroups, pristineScratch, filtering, current, picked, prefs.projectScope, prefs.hiddenEnvironments, infos],
+  );
+  const groups = useMemo(
+    () => (unread ? unreadGroups(everyGroup, infos, current) : everyGroup),
+    [unread, everyGroup, infos, current],
+  );
+  /** How many rows Unread lists: sessions, and bots with something new. */
+  const news = useMemo(
+    () => unreadGroups(everyGroup, infos, undefined).reduce((sum, group) => sum + group.rows.length, bots.news),
+    [everyGroup, infos, bots.news],
   );
 
   const rows = useMemo(() => threadRows(groups, infos), [groups, infos]);
@@ -1339,15 +1363,17 @@ export function Sidebar(props: Props) {
   // T3 Code's words for a search that finds nothing; ADE's chips say what they narrowed.
   const emptyText = view.query?.trim()
     ? "No threads found"
-    : filtering
-      ? "No matching sessions"
-      : empty
-        ? "No projects yet"
-        : prefs.hiddenEnvironments.length && !anyRows
-          ? "No threads in the selected environments"
-          : scopedLabels.length
-            ? `No threads in ${scopedLabels.join(", ")} yet`
-            : "No threads yet";
+    : unread
+      ? "Nothing unread"
+      : filtering
+        ? "No matching sessions"
+        : empty
+          ? "No projects yet"
+          : prefs.hiddenEnvironments.length && !anyRows
+            ? "No threads in the selected environments"
+            : scopedLabels.length
+              ? `No threads in ${scopedLabels.join(", ")} yet`
+              : "No threads yet";
 
   // The search, the chips and the notices: over the list, or scrolling with it under the bots.
   const tools = (
@@ -1539,9 +1565,22 @@ export function Sidebar(props: Props) {
           botsOn
             ? (scroll) => (
                 <>
+                  <div className="bots-seen">
+                    <SegmentedControlRoot
+                      label="Which sessions and bots"
+                      options={[
+                        { value: "all", label: "All" },
+                        { value: "unread", label: news ? `Unread (${news})` : "Unread" },
+                      ]}
+                      value={unread ? "unread" : "all"}
+                      onValueChange={(next) => setOnlyNew(next === "unread")}
+                    >
+                      <SegmentedControlList />
+                    </SegmentedControlRoot>
+                  </div>
                   <BotsPanel bots={bots} width={panel.width} scroll={scroll} projects={byProject} />
                   {tools}
-                  <BotRooms bots={bots} query={view.query ?? ""} now={now} />
+                  {!unread && <BotRooms bots={bots} query={view.query ?? ""} now={now} />}
                 </>
               )
             : undefined

@@ -105,6 +105,9 @@ pub struct Bot {
     pub at_once: u32,
     /// The tokens its jobs may use in 24 hours before the next one waits; 0 for no limit.
     pub daily_tokens: u64,
+    /// The dollars its jobs may cost in 24 hours before the next one waits; 0 for no limit. It counts only what an
+    /// agent prices.
+    pub daily_cost: f64,
     pub notify: Notify,
     /// The skills it is told to use when they fit.
     pub skills: Vec<String>,
@@ -265,6 +268,8 @@ pub struct Job {
     /// The result, or why it did not get to one.
     pub report: String,
     pub tokens: u64,
+    /// In dollars, as far as its agent prices its requests.
+    pub cost: f64,
     /// A root's token limit for itself and all jobs below it.
     pub budget: u64,
     pub links: Vec<Link>,
@@ -398,6 +403,27 @@ pub struct Bots {
     pub extra: Map<String, Value>,
 }
 
+impl Job {
+    fn add(&mut self, used: Used) {
+        self.tokens += used.tokens;
+        self.cost += used.cost;
+    }
+}
+
+/// What a job used up.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Used {
+    pub tokens: u64,
+    /// In dollars.
+    pub cost: f64,
+}
+
+impl From<u64> for Used {
+    fn from(tokens: u64) -> Used {
+        Used { tokens, cost: 0. }
+    }
+}
+
 /// What a job's session has done since the job began, by its records alone.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Progress {
@@ -409,7 +435,7 @@ pub enum Progress {
     Ended {
         state: JobState,
         report: String,
-        tokens: u64,
+        used: Used,
         /// The app closed during the turn: the job can go on.
         cut: bool,
     },
@@ -417,8 +443,19 @@ pub enum Progress {
 
 pub fn progress(records: &[Record], from: u64) -> Progress {
     let mut now = Progress::Unsent;
-    let (mut open, mut report, mut error, mut tokens): (Vec<&Value>, String, String, u64) = (Vec::new(), String::new(), String::new(), 0);
-    for record in records.iter().filter(|record| record.seq >= from) {
+    let (mut open, mut report, mut error, mut used): (Vec<&Value>, String, String, Used) = (Vec::new(), String::new(), String::new(), Used::default());
+    // An agent says what the session cost so far, and may count from zero again after a restart.
+    let mut priced = 0.;
+    for record in records {
+        if let Event::Usage { cost: Some(cost), .. } = record.event {
+            if record.seq >= from {
+                used.cost += if cost < priced { cost } else { cost - priced };
+            }
+            priced = cost;
+        }
+        if record.seq < from {
+            continue;
+        }
         match &record.event {
             Event::User { .. } => {
                 now = Progress::Working;
@@ -431,8 +468,8 @@ pub fn progress(records: &[Record], from: u64) -> Progress {
             Event::Error { text } => error.clone_from(text),
             Event::Question { request, .. } | Event::Permission { request, .. } => open.push(request),
             Event::Answered { request, .. } => open.retain(|asked| *asked != request),
-            Event::TurnEnd { stop_reason, tokens: used } if now != Progress::Unsent => {
-                tokens += used.as_ref().map_or(0, |used| used.read() + used.output);
+            Event::TurnEnd { stop_reason, tokens } if now != Progress::Unsent => {
+                used.tokens += tokens.as_ref().map_or(0, |tokens| tokens.read() + tokens.output);
                 let state = match stop_reason.as_str() {
                     "cancelled" | "canceled" => JobState::Cancelled,
                     "error" | "aborted" => JobState::Failed,
@@ -444,7 +481,7 @@ pub fn progress(records: &[Record], from: u64) -> Progress {
                     _ if error.is_empty() => "The turn did not finish. Open the session to see why.".into(),
                     _ => error.clone(),
                 };
-                now = Progress::Ended { state, report, tokens, cut: stop_reason == "aborted" };
+                now = Progress::Ended { state, report, used, cut: stop_reason == "aborted" };
             }
             _ => {}
         }
@@ -830,10 +867,13 @@ impl Bots {
         next
     }
 
-    /// Whether the bot's jobs used up its tokens for the last 24 hours. What runs goes on; the next one waits.
+    /// Whether the bot's jobs used up its tokens or its money for the last 24 hours. What runs goes on; the next one
+    /// waits.
     pub fn spent(&self, bot: &str, now: u64) -> bool {
-        let limit = self.bot(bot).map_or(0, |bot| bot.daily_tokens);
-        limit > 0 && self.jobs.iter().filter(|job| job.bot == bot && job.updated + DAY > now).map(|job| job.tokens).sum::<u64>() >= limit
+        let Ok(limits) = self.bot(bot) else { return false };
+        let of_the_day = || self.jobs.iter().filter(|job| job.bot == bot && job.updated + DAY > now);
+        (limits.daily_tokens > 0 && of_the_day().map(|job| job.tokens).sum::<u64>() >= limits.daily_tokens)
+            || (limits.daily_cost > 0. && of_the_day().map(|job| job.cost).sum::<f64>() >= limits.daily_cost)
     }
 
     /// The job goes on in `session`, whose next record is `seq`. False when it had started, so a second start does
@@ -856,11 +896,11 @@ impl Bots {
         Ok(true)
     }
 
-    /// The job's session is to be sent `text` as its record `seq`; what it used up to there is `tokens`.
-    pub fn send(&mut self, id: &str, text: &str, seq: u64, tokens: u64, now: u64) -> Result<(), String> {
+    /// The job's session is to be sent `text` as its record `seq`; what it used up to there is `used`.
+    pub fn send(&mut self, id: &str, text: &str, seq: u64, used: impl Into<Used>, now: u64) -> Result<(), String> {
         let job = self.job_mut(id)?;
         (job.next, job.seq, job.updated) = (text.into(), seq, now);
-        job.tokens += tokens;
+        job.add(used.into());
         Ok(())
     }
 
@@ -906,12 +946,12 @@ impl Bots {
     }
 
     /// Ends the job once; a later word about it changes nothing. A request over its limit stops with all its jobs.
-    pub fn finish(&mut self, id: &str, state: JobState, report: &str, tokens: u64, now: u64) -> Result<(), String> {
+    pub fn finish(&mut self, id: &str, state: JobState, report: &str, used: impl Into<Used>, now: u64) -> Result<(), String> {
         let job = self.job_mut(id)?;
         if job.state.ended() {
             return Ok(());
         }
-        job.tokens += tokens;
+        job.add(used.into());
         end(job, state, report, now);
         let (room, message) = (job.room.clone(), Message { id: job.id.clone(), author: job.bot.clone(), text: job.report.clone(), attachments: Vec::new(), at: now });
         if let Some(room) = self.rooms.iter_mut().find(|other| other.id == room) {
@@ -1464,9 +1504,23 @@ mod tests {
         assert_eq!(progress(&all[..5], 3), Progress::Working);
         assert_eq!(progress(&all[..6], 3), Progress::Waiting);
         assert_eq!(progress(&all[..7], 3), Progress::Working);
-        assert_eq!(progress(&all, 3), Progress::Ended { state: JobState::Done, report: "Done.".into(), tokens: 7, cut: false });
+        assert_eq!(progress(&all, 3), Progress::Ended { state: JobState::Done, report: "Done.".into(), used: 7.into(), cut: false });
         let failed = records(vec![user("x"), Event::Error { text: "No quota".into() }, ended("error")]);
-        assert_eq!(progress(&failed, 0), Progress::Ended { state: JobState::Failed, report: "No quota".into(), tokens: 7, cut: false });
+        assert_eq!(progress(&failed, 0), Progress::Ended { state: JobState::Failed, report: "No quota".into(), used: 7.into(), cut: false });
+    }
+
+    #[test]
+    fn a_job_costs_what_the_session_cost_since_it_began() {
+        let costs = |cost: f64| Event::Usage { used: 0, size: 0, cost: Some(cost) };
+        let cost_from = |all: &[Record], from: u64| match progress(all, from) {
+            Progress::Ended { used, .. } => used.cost,
+            other => panic!("{other:?}"),
+        };
+        let mut events = vec![user("old"), costs(1.), ended("end_turn"), user("new"), costs(1.25), costs(1.5), ended("end_turn")];
+        assert_eq!(cost_from(&records(events.clone()), 3), 0.5);
+        // The agent started again and counts from zero.
+        events.extend([costs(0.25), ended("end_turn")]);
+        assert_eq!(cost_from(&records(events), 3), 0.75);
     }
 
     #[test]
@@ -1665,6 +1719,10 @@ mod tests {
         assert!(bots.ready(20).is_empty());
         assert_eq!(bots.job("b").unwrap().state, JobState::Queued, "it waits, it does not fail");
         assert_eq!(bots.ready(10 + DAY).len(), 1);
+        bots.save(Bot { daily_cost: 2., ..bot("dan") }, 21).unwrap();
+        assert_eq!(bots.ready(22).len(), 1, "it cost nothing yet");
+        bots.job_mut("a").unwrap().cost = 2.;
+        assert!(bots.ready(22).is_empty());
     }
 
     #[test]

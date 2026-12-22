@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { delimiter, join, resolve } from "node:path";
 import { avatarOf } from "../src/bots-figures";
-import { expect, invoke, newHome, readIndex, seedIndex, test } from "./app";
+import { expect, invoke, launchAgain, newHome, readIndex, seedIndex, test } from "./app";
 import { paintedTheme } from "./theme";
 
 const NOW = Date.now();
@@ -898,7 +898,9 @@ test("a bot reads and fills a page in its own browser, waits while the user has 
 }) => {
   const site = createServer((_request, response) => {
     response.setHeader("content-type", "text/html");
-    response.end("<title>Form</title><h1>Orders</h1><input aria-label=Name oninput='document.title=this.value'>");
+    response.end(
+      "<title>Form</title><h1>Orders</h1><input aria-label=Name oninput='document.title=this.value'><button style='position:absolute;left:240px;top:180px;width:60px;height:20px' onclick='document.title=`Pressed`'>Press</button>",
+    );
   });
   await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
   const { port } = site.address() as AddressInfo;
@@ -952,6 +954,12 @@ test("a bot reads and fills a page in its own browser, waits while the user has 
   await job("one", "Fill", '%%browser_read\n%%browser_type {"element":1,"text":"Ana"}\n%%browser_read');
   await finished("Fill");
   expect(said().findLast((entry) => entry.tool === "browser_read")!.result, "it typed into the field").toContain("Ana");
+  // The user made the page larger to read it: a click still lands on what the bot named.
+  const tab = (await invoke(page, "bots_browser", { bot: "one", url: "" })) as string;
+  await invoke(page, "browser_action", { id: tab, action: { kind: "zoom", scale: 1.5 } });
+  await job("one", "Press", '%%browser_read\n%%browser_click {"element":2}');
+  await finished("Press");
+  expect(said().findLast((entry) => entry.tool === "browser_click")!.result).toContain("Pressed");
   await quit();
   site.close();
 });
@@ -1046,4 +1054,155 @@ test("a bot from a Grok Bot export takes an issue through delegation and review 
   // From the issue to the bot's session and back.
   await page.keyboard.press("Escape");
   await quit();
+});
+
+test("Unread lists only what is new, and a job shows what it cost", async ({ launch }) => {
+  const { home, env } = botsHome(
+    { bots: [...TEAM, { id: "docs", name: "docs", role: "Writes the notes" }], jobs: [done("j1", "scout", HOUR)] },
+    [
+      { id: "new", title: "It answered", updated: NOW - HOUR, unread: true, command: ["fake"] },
+      { id: "old", title: "Read long ago", updated: NOW - 2 * HOUR, command: ["fake"] },
+    ],
+  );
+  const { page, quit } = await launch(home, env);
+  await showBots(page);
+  const threads = page.getByRole("complementary", { name: "Sessions" });
+  const panel = panelOf(page);
+  const which = threads.getByRole("group", { name: "Which sessions and bots" });
+  await expect(panel.getByRole("button", { name: "Partnerships, 2 bots" })).toContainText("2");
+  await which.getByRole("button", { name: /^Unread \(2\)/ }).click();
+  await expect(panel.getByRole("button", { name: /scout/ })).toBeVisible();
+  await expect(panel.getByRole("button", { name: /marketing/ })).toHaveCount(0);
+  await expect(threads.locator('[data-session="new"]')).toBeVisible();
+  await expect(threads.locator('[data-session="old"]')).toHaveCount(0);
+  await page.waitForTimeout(500);
+  await shot(page, "panel-unread");
+  await which.getByRole("button", { name: "All" }).click();
+  await expect(threads.locator('[data-session="old"]')).toBeVisible();
+
+  await invoke(page, "bots_change", {
+    change: { type: "start", job: { bot: "docs", title: "Priced", prompt: "%%cost 0.42\n%%say Done." } },
+  });
+  await expect
+    .poll(async () => (await view(page)).jobs.find((job) => job.title === "Priced"))
+    .toMatchObject({
+      state: "done",
+      cost: 0.42,
+    });
+  await panel.getByRole("button", { name: /docs/ }).click();
+  const docs = page.getByRole("region", { name: "docs", exact: true });
+  await docs.getByRole("button", { name: "Work" }).click();
+  await expect(docs.getByRole("article", { name: "Priced" })).toContainText("$0.42");
+  await quit();
+});
+
+/** How many windows of process `pid` are on the screen. */
+function windowsOf(pid: number) {
+  const script = `ObjC.import("CoreGraphics");
+    const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0)));
+    all.filter((one) => one.kCGWindowOwnerPID === ${pid} && one.kCGWindowLayer === 0 && one.kCGWindowBounds.Width > 300).length`;
+  return Number(execFileSync("osascript", ["-l", "JavaScript", "-e", script], { encoding: "utf8" }));
+}
+
+test("bots go on once the window is closed, a second launch brings it back, and login can start it", async ({
+  launch,
+}) => {
+  test.skip(process.platform !== "darwin", "asks macOS for the windows on the screen");
+  const { home, env } = botsHome({ bots: [{ id: "one", name: "Clerk" }] });
+  const { page, process: app, quit } = await launch(home, env);
+  await showBots(page);
+  const shown = () => windowsOf(app.pid!);
+  await expect.poll(shown).toBe(1);
+  const item = join(home, "Library", "LaunchAgents", "com.rokartur.agent.window.plist");
+  await invoke(page, "background_set_stay", { enabled: true });
+  expect(await invoke(page, "background_set_login", { enabled: true })).toMatchObject({
+    stay: { enabled: true, at_login: true },
+  });
+  if (process.platform === "darwin") expect(readFileSync(item, "utf8")).toContain("--background");
+  expect(await invoke(page, "background_set_login", { enabled: false })).toMatchObject({ stay: { at_login: false } });
+  expect(existsSync(item)).toBe(false);
+
+  await invoke(page, "bots_change", {
+    change: { type: "start", job: { bot: "one", title: "Long", prompt: "%%wait 3000\n%%say It went on." } },
+  });
+  await invoke(page, "desktop_menu_action", { action: "close-window" });
+  await expect.poll(shown).toBe(0);
+  await expect
+    .poll(async () => (await view(page)).jobs[0], { timeout: 30_000 })
+    .toMatchObject({ state: "done", report: "It went on." });
+  expect(shown()).toBe(0);
+  expect(await launchAgain(home, [])).toBe(0);
+  await expect.poll(shown).toBe(1);
+  await quit();
+
+  const hidden = await launch(home, env, { args: ["--background"] });
+  await invoke(hidden.page, "bots_change", {
+    change: { type: "start", job: { bot: "one", title: "Unseen", prompt: "%%say Nobody looked." } },
+  });
+  await expect
+    .poll(async () => (await view(hidden.page)).jobs.find((job) => job.title === "Unseen")?.state, { timeout: 30_000 })
+    .toBe("done");
+  expect(windowsOf(hidden.process.pid!)).toBe(0);
+  await hidden.quit();
+});
+
+test("an agent of OpenBot becomes a bot here, and its task runs there", async ({ launch }) => {
+  const calls: { tool: string; input: Record<string, string> }[] = [];
+  let waits = 0;
+  const answerOf = (tool: string) => {
+    if (tool === "list_agents")
+      return { agents: [{ id: "agent-7", name: "Kustosz", title: "Keeps the notes", description: "", busy: false }] };
+    if (tool === "wait_for_task")
+      return ++waits % 2 ? { state: "running", answer: null } : { state: "completed", answer: "Three notes are old." };
+    return { taskRef: "task-1", receipt: `receipt-${calls.length}`, state: "queued" };
+  };
+  const server = createServer((request, response) => {
+    let body = "";
+    request.on("data", (part: Buffer) => (body += part.toString()));
+    request.on("end", () => {
+      if (request.headers.authorization !== "Bearer key-of-the-test") return void response.writeHead(401).end();
+      const { id, method, params } = JSON.parse(body) as {
+        id?: number;
+        method: string;
+        params: { name: string; arguments: Record<string, string> };
+      };
+      if (id === undefined) return void response.writeHead(202).end();
+      if (method === "tools/call") calls.push({ tool: params.name, input: params.arguments });
+      const result = method === "tools/call" ? { structuredContent: answerOf(params.name) } : { capabilities: {} };
+      response.setHeader("content-type", "text/event-stream");
+      response.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id, result })}\n\n`);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  const { home, bin, env } = botsHome();
+  // The keychain of this home: the key itself is never typed into Agent.
+  writeFileSync(join(bin, "security"), "#!/bin/sh\necho key-of-the-test\n");
+  chmodSync(join(bin, "security"), 0o755);
+  const { page, quit } = await launch(home, env);
+  await showBots(page);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("bots:open", { detail: { page: "channels" } })));
+  const card = page.getByRole("form", { name: "OpenBot" });
+  await card.getByRole("textbox", { name: "Address" }).fill(`http://127.0.0.1:${port}/mcp`);
+  await card.getByRole("textbox", { name: "Key" }).fill("keychain:openbot");
+  await card.getByRole("button", { name: "Connect" }).click();
+  await expect(card.getByText("Connected")).toBeVisible();
+  await shot(page, "openbot");
+  await card.getByRole("button", { name: "Add Kustosz" }).click();
+  await expect(page.getByText("It works in the OpenBot app")).toBeVisible();
+  await shot(page, "openbot-bot");
+  const [bot] = (await view(page)).bots;
+  expect(bot).toMatchObject({ name: "Kustosz", role: "Keeps the notes", command: ["openbot", "agent-7"] });
+  const job = (title: string, prompt: string) =>
+    invoke(page, "bots_change", { change: { type: "start", job: { bot: bot!.id, title, prompt } } });
+  await job("Look", "Which notes are old?");
+  await expect
+    .poll(async () => (await view(page)).jobs.find((one) => one.title === "Look"), { timeout: 45_000 })
+    .toMatchObject({ state: "done", report: "Three notes are old." });
+  const begun = calls.find((call) => call.tool === "start_task")!;
+  expect(begun.input).toMatchObject({ agentId: "agent-7" });
+  expect(begun.input.text).toContain("Which notes are old?");
+  expect(readFileSync(join(home, ".agents", "app", "bots", "openbot.json"), "utf8")).not.toContain("key-of-the-test");
+  await quit();
+  server.close();
 });

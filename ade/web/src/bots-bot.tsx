@@ -13,7 +13,7 @@ import { BotComputer } from "./bots-computer";
 import { Figure } from "./bots-figure";
 import { Links, Resume } from "./bots-inbox";
 import { botsLog, NEW_JOB, newMemory, type Bot, type Job, type Memory } from "./bots-ipc";
-import { amount, byBot, ended, JOB_LABEL, jobTone, STATUS_LABEL, statusOf, type BotTab } from "./bots-model";
+import { amount, byBot, dollars, ended, JOB_LABEL, jobTone, STATUS_LABEL, statusOf, type BotTab } from "./bots-model";
 import { Choice, Empty, Notices, Text, type PageProps } from "./bots-parts";
 import { Icon } from "./icon";
 
@@ -238,7 +238,9 @@ function Jobs({ bot, view, now, openSession, acts }: PageProps & { bot: Bot }) {
                   <span className="bots-quiet">part of {view.jobs.find((one) => one.id === job.parent)?.title}</span>
                 )}
                 <span className="flex-1" />
-                <span className="bots-quiet">{amount(job.tokens)} tokens</span>
+                <span className="bots-quiet">
+                  {amount(job.tokens)} tokens{job.cost ? `, ${dollars(job.cost)}` : ""}
+                </span>
                 <time className="bots-quiet">{relativeTime(job.updated, now)}</time>
               </header>
               <h2>{job.title}</h2>

@@ -78,7 +78,7 @@
   "Read-only bots": "読み取り専用のボット",
   "Bots start no work and change nothing until you turn this off.": "オフにするまで、ボットは作業を開始せず、何も変更しません。",
   "Bot channels and import": "ボットのチャンネルとインポート",
-  "Take orders from Slack, Teams, email, a calendar and meetings, or bring a bot over from Grok Bot.": "Slack、Teams、メール、カレンダー、会議から依頼を受け取ったり、Grok Bot からボットを移行したりできます。",
+  "Take orders from Slack, Teams, email, a calendar and meetings, add the agents of OpenBot, or bring a bot over from Grok Bot.": "Slack、Teams、メール、カレンダー、会議から依頼を受け取ったり、OpenBot のエージェントを追加したり、Grok Bot からボットを移行したりできます。",
   "Channels": "チャンネル",
   "Import": "インポート",
   "captains team inbox calendar active work grok import slack teams channels read-only": "キャプテン チーム 受信トレイ カレンダー 作業 grok インポート slack teams チャンネル 読み取り専用",

@@ -144,6 +144,15 @@ describe("the panel", () => {
     expect(keys({ filter: { ...NO_FILTER, status: "working" } })).toContain("note:bots");
   });
 
+  test("Unread keeps the bots with a question, an error or a new result, and says when there is none", () => {
+    expect(keys({ unread: true }).at(-1)).toBe("note:bots");
+    const busy = {
+      ...team,
+      jobs: [job("a", "web", { state: "done", unread: true }), job("b", "lone", { state: "working" })],
+    };
+    expect(keys({ view: busy, unread: true }).slice(4)).toEqual(["group:Site", "web"]);
+  });
+
   test("a long list of teams makes one row for each bot and group", () => {
     const bots = Array.from({ length: 300 }, (_, at) => bot(`b${at}`, { group: `Team ${at % 60}` }));
     const items = panelItems(input({ view: view({ bots }) }));

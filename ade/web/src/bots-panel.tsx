@@ -67,11 +67,14 @@ export function useBotsInList({
   place,
   go,
   openSession,
+  unread,
 }: {
   enabled: boolean;
   place: BotPlace | null;
   go: (place: BotPlace) => void;
   openSession: (id: string) => void;
+  /** Lists only the bots with something new. */
+  unread: boolean;
 }) {
   const bots = useBots(enabled);
   const view = enabled ? bots.data : undefined;
@@ -80,7 +83,7 @@ export function useBotsInList({
   const menu = useSidebarMenu();
   const [error, setError] = useState("");
   const of = useMemo(() => (view ? byBot(view) : new Map<string, Belongings>()), [view]);
-  const shown = useMemo(() => (view ? shownBots(view, filter, of) : []), [view, filter, of]);
+  const shown = useMemo(() => (view ? shownBots(view, filter, of, unread) : []), [view, filter, of, unread]);
   const bySession = useMemo(() => {
     const byId = new Map(view?.bots.map((bot) => [bot.id, bot]));
     return new Map(view?.sessions.map((session) => [session.id, byId.get(session.bot)]));
@@ -228,6 +231,8 @@ export function useBotsInList({
     retry: () => void bots.refetch(),
     of,
     shown,
+    unread,
+    news: useMemo(() => (view ? shownBots(view, filter, of, true).length : 0), [view, filter, of]),
     place,
     go,
     run,
@@ -322,13 +327,14 @@ export function Panel({ bots, view, width, scroll, projects }: Props & { view: B
   const client = useQueryClient();
   const now = useNow();
   const inner = useRef<HTMLDivElement>(null);
-  const { of, place, go, run, botProps, target } = bots;
+  const { of, place, go, run, botProps, target, unread } = bots;
   /** The row or tile the arrow keys are on; the only one Tab stops at. */
   const [at, setAt] = useState<string>("nav:inbox");
   const focus = useRef<string | null>(null);
   const items = useMemo(
-    () => panelItems({ view, filter: prefs.filter, work: prefs.work, collapsed: prefs.collapsed, projects, width }),
-    [view, prefs, projects, width],
+    () =>
+      panelItems({ view, filter: prefs.filter, work: prefs.work, collapsed: prefs.collapsed, projects, width, unread }),
+    [view, prefs, projects, width, unread],
   );
   const stops = useMemo(() => items.flatMap(stopsOf), [items]);
   const stop = stops.some((one) => one.key === at) ? at : (stops[0]?.key ?? "");
@@ -511,7 +517,9 @@ export function Panel({ bots, view, width, scroll, projects }: Props & { view: B
                   {...rowProps(item.key)}
                   onClick={() => fold(item.key, !item.collapsed)}
                 >
-                  <span className="bots-group-name">{item.name}</span>
+                  <span className="bots-group-name">{item.name}</span>{" "}
+                  <span className="bots-time">{item.bots.length}</span>
+                  {!item.collapsed && <Worst statuses={item.bots.map((bot) => statusOf(bot, of.get(bot.id)))} />}
                   <span className="bots-line" />
                   {item.collapsed && <Miniatures list={item.bots} of={of} />}
                   <Icon name="chevron-right" className="bots-chevron size-3.5" />
@@ -519,7 +527,7 @@ export function Panel({ bots, view, width, scroll, projects }: Props & { view: B
               ) : (
                 <p className="bots-note">
                   {item.text}
-                  {!filtering(prefs.filter) && (
+                  {!unread && !filtering(prefs.filter) && (
                     <button type="button" className="sb-text-button" onClick={() => go({ page: "import", id: "" })}>
                       Import from Grok Bot
                     </button>

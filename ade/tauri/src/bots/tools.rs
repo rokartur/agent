@@ -167,6 +167,14 @@ const TOOLS: &[Tool] = &[
         &[SESSION, ("to", "active|pinned|snoozed|settled|archived", "Where it goes.", true)],
     ),
     tool(
+        "session_group",
+        "sessions",
+        true,
+        "Group a session",
+        "Put a session in one of the sidebar's groups, which is made when it does not exist.",
+        &[SESSION, ("group", "string", "The group's name; empty takes the session out of its group.", true)],
+    ),
+    tool(
         "session_hand_over",
         "sessions",
         true,
@@ -521,6 +529,12 @@ impl Call<'_> {
                 }
                 crate::sidebar::file_sessions(self.store(), vec![session.id], section, section.is_none())?;
                 Ok(done(json!({ "message": format!("Moved to {to}.") }), format!("{} → {to}", session.title)))
+            }
+            "session_group" => {
+                let session = self.reach(file, true)?;
+                let group = self.text("group");
+                crate::sidebar::views::join_group(&mut self.store().lock().unwrap(), &session.id, &group)?;
+                Ok(done(json!({ "message": "Moved." }), format!("{} → {}", session.title, if group.is_empty() { "no group" } else { &group })))
             }
             "session_hand_over" => {
                 let session = self.reach(file, true)?;

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use ade_core::bots::{Bot, BotState, Bots as File, Job, JobState, Link, Notify, Progress, progress};
+use ade_core::bots::{Bot, BotState, Bots as File, Job, JobState, Link, Notify, Progress, Used, progress};
 use ade_core::event::Record;
 use ade_core::store::{SessionMeta, Store, now_ms};
 use tauri::{AppHandle, Manager as _};
@@ -91,7 +91,7 @@ fn step(app: &AppHandle, bots: &Bots) -> Result<bool, String> {
     }
     for job in &ready {
         if let Err(error) = open(app, &file, job) {
-            finish(app, bots, &job.id, JobState::Failed, &error, 0)?;
+            finish(app, bots, &job.id, JobState::Failed, &error, Used::default())?;
         }
     }
     for job in file.jobs.iter().filter(|job| matches!(job.state, JobState::Working | JobState::Waiting)) {
@@ -115,11 +115,11 @@ pub fn begin(app: &AppHandle, id: &str) -> Result<String, String> {
     }
     file.writable()?;
     // A scheduled run is on time or not at all, so it does not queue behind `at_once` and never waits for tomorrow.
-    let opened = if file.spent(&job.bot, now_ms()) { Err("The bot used up its tokens for the last 24 hours.".into()) } else { open(app, &file, job) };
+    let opened = if file.spent(&job.bot, now_ms()) { Err("The bot used up what it may use in 24 hours.".into()) } else { open(app, &file, job) };
     match opened {
         Ok(session) => Ok(session),
         Err(error) => {
-            finish(app, &bots, id, JobState::Failed, &error, 0)?;
+            finish(app, &bots, id, JobState::Failed, &error, Used::default())?;
             Err(error)
         }
     }
@@ -254,7 +254,7 @@ fn send(app: &AppHandle, bots: &Bots, bot: &Bot, job: &Job) {
                 let unsent = records(&app, &session).is_none_or(|records| progress(&records, seq) == Progress::Unsent);
                 if unsent
                     && !running(&app, &session)
-                    && let Err(error) = finish(&app, &bots, &id, JobState::Failed, &error, 0)
+                    && let Err(error) = finish(&app, &bots, &id, JobState::Failed, &error, Used::default())
                 {
                     report(&error);
                 }
@@ -269,7 +269,7 @@ fn send(app: &AppHandle, bots: &Bots, bot: &Bot, job: &Job) {
 fn follow(app: &AppHandle, bots: &Bots, file: &File, job: &Job) -> Result<(), String> {
     let now = now_ms();
     let Some(records) = records(app, &job.session) else {
-        return finish(app, bots, &job.id, JobState::Failed, "Its session was deleted.", 0);
+        return finish(app, bots, &job.id, JobState::Failed, "Its session was deleted.", Used::default());
     };
     let sending = bots.sending.lock().unwrap().contains(&job.id);
     let busy = sending || running(app, &job.session);
@@ -293,13 +293,13 @@ fn follow(app: &AppHandle, bots: &Bots, file: &File, job: &Job) -> Result<(), St
         _ if lost => cut(app, bots, job, &records),
         Progress::Unsent if busy || file.read_only => Ok(()),
         // Sent and gone: the conversation was rewound past it.
-        Progress::Unsent if job.next.is_empty() => finish(app, bots, &job.id, JobState::Cancelled, "The conversation was taken back to before this job.", 0),
+        Progress::Unsent if job.next.is_empty() => finish(app, bots, &job.id, JobState::Cancelled, "The conversation was taken back to before this job.", Used::default()),
         Progress::Unsent => {
             match file.bot(&job.bot) {
                 Ok(bot) if bot.state == BotState::Active => send(app, bots, bot, job),
                 // A paused bot goes on once it is resumed.
                 Ok(_) => {}
-                Err(error) => return finish(app, bots, &job.id, JobState::Failed, &error, 0),
+                Err(error) => return finish(app, bots, &job.id, JobState::Failed, &error, Used::default()),
             }
             Ok(())
         }
@@ -316,16 +316,16 @@ fn follow(app: &AppHandle, bots: &Bots, file: &File, job: &Job) -> Result<(), St
         }
         Progress::Ended { .. } if busy => Ok(()),
         Progress::Ended { cut: true, .. } => cut(app, bots, job, &records),
-        Progress::Ended { state: JobState::Done, report, tokens, .. } => {
+        Progress::Ended { state: JobState::Done, report, used, .. } => {
             if job.state == JobState::Waiting {
                 bots.change(app, |bots| bots.waiting(&job.id, false, now))?;
             }
             if bots.load()?.held(&job.id) || watched(app, &job.session) {
                 return Ok(());
             }
-            finish(app, bots, &job.id, JobState::Done, &report, tokens)
+            finish(app, bots, &job.id, JobState::Done, &report, used)
         }
-        Progress::Ended { state, report, tokens, .. } => finish(app, bots, &job.id, state, &report, tokens),
+        Progress::Ended { state, report, used, .. } => finish(app, bots, &job.id, state, &report, used),
     }
 }
 
@@ -349,11 +349,11 @@ fn cut(app: &AppHandle, bots: &Bots, job: &Job, records: &[Record]) -> Result<()
 }
 
 /// Ends the job, stops what is over its request's limit, and tells the schedule when the job is one of its runs.
-fn finish(app: &AppHandle, bots: &Bots, id: &str, state: JobState, text: &str, tokens: u64) -> Result<(), String> {
+fn finish(app: &AppHandle, bots: &Bots, id: &str, state: JobState, text: &str, used: Used) -> Result<(), String> {
     let text = ade_core::log::redact(text);
     let (ended, sessions) = bots.change(app, |bots| {
         let open: Vec<(String, String)> = bots.jobs.iter().filter(|job| !job.state.ended()).map(|job| (job.id.clone(), job.session.clone())).collect();
-        bots.finish(id, state, &text, tokens, now_ms())?;
+        bots.finish(id, state, &text, used, now_ms())?;
         // Nobody waits any more for what a failed captain handed on.
         if state != JobState::Done {
             bots.cancel(id, now_ms())?;
@@ -388,7 +388,7 @@ fn tell_task(app: &AppHandle, file: &File, id: &str) {
 /// Gives the captains their parts' reports and every job the user's decisions, once each and between turns.
 fn tell(app: &AppHandle, bots: &Bots) -> Result<(), String> {
     let file = bots.load()?;
-    let mut news: Vec<(String, String, u64, u64)> = Vec::new();
+    let mut news: Vec<(String, String, u64, Used)> = Vec::new();
     let mut looked = file.clone();
     let reports = looked.reports();
     for job in file.jobs.iter().filter(|job| matches!(job.state, JobState::Working | JobState::Waiting) && job.next.is_empty()) {
@@ -399,20 +399,20 @@ fn tell(app: &AppHandle, bots: &Bots) -> Result<(), String> {
             continue;
         }
         let Some(records) = records(app, &job.session) else { continue };
-        let Progress::Ended { tokens, cut: false, .. } = progress(&records, job.seq) else { continue };
-        news.push((job.id.clone(), text.join("\n\n"), after(&records), tokens));
+        let Progress::Ended { used, cut: false, .. } = progress(&records, job.seq) else { continue };
+        news.push((job.id.clone(), text.join("\n\n"), after(&records), used));
     }
     if news.is_empty() {
         return Ok(());
     }
     bots.change(app, |bots| {
         // Marked and queued in one write: a restart in between tells it neither twice nor never.
-        for (id, text, seq, tokens) in news {
+        for (id, text, seq, used) in news {
             if let Some(captain) = bots.jobs.iter_mut().find(|job| job.id == id) {
                 captain.reported |= reports.iter().any(|(told, _)| *told == id);
             }
             bots.verdicts(&id);
-            bots.send(&id, &text, seq, tokens, now_ms())?;
+            bots.send(&id, &text, seq, used, now_ms())?;
         }
         Ok(())
     })

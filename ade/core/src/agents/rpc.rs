@@ -29,7 +29,8 @@ impl Rpc {
     /// Starts `command` in `cwd` with `env` over the app's environment; the caller reads the returned stdout and
     /// passes each message to `route`.
     pub fn spawn(command: &[String], cwd: &str, env: &[(String, String)]) -> Result<(Rpc, ChildStdout), String> {
-        let (program, args) = command.split_first().ok_or("The agent command is empty.")?;
+        let own = super::own_adapter(command)?;
+        let (program, args) = own.as_deref().unwrap_or(command).split_first().ok_or("The agent command is empty.")?;
         let env = super::secrets(env)?;
         #[cfg(target_os = "macos")]
         crate::prepare_spawn();

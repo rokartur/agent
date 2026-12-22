@@ -207,6 +207,7 @@ impl Page<'_> {
     }
 
     fn click(&self, at: &Value) -> Result<(), String> {
+        // Both sides count in the page's own pixels, so the user's zoom changes nothing.
         for (kind, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
             let button = if kind == "mouseMoved" { "none" } else { "left" };
             self.cdp("Input.dispatchMouseEvent", json!({ "type": kind, "x": at["x"], "y": at["y"], "button": button, "buttons": buttons, "clickCount": u8::from(kind != "mouseMoved") }))?;

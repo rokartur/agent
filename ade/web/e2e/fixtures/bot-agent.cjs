@@ -5,6 +5,7 @@
 //   %%ask <question>        asks for a permission and waits for the user's answer
 //   %%wait <ms>             works for a while
 //   %%say <text>            says it
+//   %%cost <dollars>        prices the session so far
 //   %%fail <text>           fails the turn
 //   %%later <line>          runs the line when a pull request watch wakes the session
 // A prompt without such a line gets "Read: <its last line>". It reads an old conversation as `analysis.rs`'s test
@@ -102,6 +103,14 @@ async function turn(sessionId, text) {
       for (let left = Number(rest); left > 0 && !cancelled.has(sessionId); left -= 50)
         await new Promise((resolve) => setTimeout(resolve, 50));
     } else if (name === "later") appendFileSync(later(sessionId), `%%${rest}\n`);
+    else if (name === "cost")
+      send({
+        method: "session/update",
+        params: {
+          sessionId,
+          update: { sessionUpdate: "usage_update", used: 0, size: 0, cost: { amount: Number(rest), currency: "USD" } },
+        },
+      });
     else if (name === "say") say(sessionId, `${rest}\n\n`);
     else if (name === "fail") throw new Error(rest);
     else if (name === "ask") {

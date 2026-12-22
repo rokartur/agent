@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 
-use super::{activity, resume};
+use super::{activity, resume, stay};
 
 /// The keep awake switch and what it does now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
@@ -36,6 +36,7 @@ pub struct BackgroundState {
     pub activity: activity::View,
     pub awake: Awake,
     pub resume: Resume,
+    pub stay: stay::Stay,
 }
 
 #[cfg(test)]

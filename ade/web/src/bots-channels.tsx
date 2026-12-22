@@ -7,6 +7,7 @@ import { Switch } from "@rokartur/ui/switch";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useState } from "react";
 import { channelRemove, channelSave, channelTest, NEW_CHANNEL, type Channel, type ChannelKind } from "./bots-ipc";
+import { OpenBotCard } from "./bots-openbot";
 import { BotName, botOptions, Choice, Empty, Notices, PageHead, type PageProps } from "./bots-parts";
 
 type Words = {
@@ -25,7 +26,7 @@ export const CHANNELS: Record<ChannelKind, Words> = {
     target: "Channel id, such as C0123ABCD",
     secret: "Bot token",
     allow: "Slack user ids, such as U0123ABCD",
-    note: "The token needs channels:history (groups:history for a private channel) and chat:write, and the app must be in the channel. Replies inside a thread are not read.",
+    note: "The token needs channels:history (groups:history for a private channel) and chat:write, and the app must be in the channel. A reply under an order goes on in the same session.",
   },
   teams: {
     label: "Microsoft Teams",
@@ -33,7 +34,7 @@ export const CHANNELS: Record<ChannelKind, Words> = {
     account: "Tenant/client id, when the secret is a refresh token",
     secret: "Access or refresh token of Microsoft Graph",
     allow: "Entra user ids",
-    note: "The token needs ChannelMessage.Read.All and ChannelMessage.Send. Replies inside a thread are not read.",
+    note: "The token needs ChannelMessage.Read.All and ChannelMessage.Send. A reply under an order goes on in the same session.",
   },
   email: {
     label: "Email",
@@ -48,7 +49,7 @@ export const CHANNELS: Record<ChannelKind, Words> = {
     label: "Calendar",
     target: "",
     secret: "Private address of the calendar (.ics)",
-    note: "Read only. A new event with the word becomes a job; repeating events are left out.",
+    note: "Read only. A new event with the word becomes a job, and so does each time a repeating one comes.",
   },
   meetings: {
     label: "Meetings (Meet, Zoom, Teams)",
@@ -57,14 +58,15 @@ export const CHANNELS: Record<ChannelKind, Words> = {
   },
 };
 
-export function ChannelsPage({ view, go, acts }: PageProps) {
+export function ChannelsPage(props: PageProps) {
+  const { view, go, acts } = props;
   const [form, setForm] = useState<Channel | null>(null);
   const names: [string, string][] = view.channels.map(({ channel }) => [channel.id, channel.name]);
   return (
     <section aria-label="Channels" className="bots-page">
       <PageHead
         title="Channels"
-        note="Read every 30 seconds while Agent is open. Only people on the list can give orders; everything else is ignored."
+        note="Read every 30 seconds while Agent runs; Settings → Background activity keeps it running without its window. Only people on the list can give orders; everything else is ignored."
       >
         <Button size="sm" onClick={() => setForm({ ...NEW_CHANNEL })}>
           New channel
@@ -153,6 +155,7 @@ export function ChannelsPage({ view, go, acts }: PageProps) {
             </li>
           ))}
         </ul>
+        <OpenBotCard {...props} />
       </div>
     </section>
   );

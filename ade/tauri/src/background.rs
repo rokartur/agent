@@ -2,15 +2,16 @@
 //! profile that says how often the window probes and when it holds off, the switch that keeps the computer awake
 //! while agents work, and the sessions a start resumes after a quit, a crash or an update cut their turn off.
 //!
-//! Nothing here installs or changes anything on the computer: `agent service` and `agent service protect` are the
-//! CLI's and run only when the user types them. The lock and the battery are read, never set, and only when a probe
-//! or the settings page asks for the schedule. A private session is kept in memory only, so a start never lists one,
-//! and what a start did is kept in memory as well.
+//! The one thing this installs is the login item, when the user turns it on (`stay`): `agent service` and
+//! `agent service protect` are the CLI's and run only when the user types them. The lock and the battery are read,
+//! never set, and only when a probe or the settings page asks for the schedule. A private session is kept in memory
+//! only, so a start never lists one, and what a start did is kept in memory as well.
 
 mod activity;
 mod power;
 mod resume;
 mod state;
+pub mod stay;
 #[cfg(test)]
 mod tests;
 
@@ -65,6 +66,7 @@ fn state(store: &Store, report: resume::Report) -> BackgroundState {
         activity: activity::view(&stored(store), store.locked(&[activity::KEY])),
         awake: Awake { enabled: settings.keep_awake, held: store.awake(), running: u32::try_from(store.running().len()).unwrap_or(u32::MAX), locked: store.locked(&["keep_awake"]) },
         resume: Resume { enabled: settings.resume_on_start, locked: store.locked(&["resume_on_start"]), limit: resume::LIMIT as u32, report },
+        stay: stay::state(store),
     }
 }
 
@@ -142,6 +144,23 @@ pub fn background_set_resume(app: AppHandle, enabled: bool) -> Result<Background
     apply(&app, |store| switch(store, |settings| settings.resume_on_start = enabled))
 }
 
+#[tauri::command]
+pub fn background_set_stay(app: AppHandle, enabled: bool) -> Result<BackgroundState, String> {
+    apply(&app, |store| switch(store, |settings| settings.run_in_background = enabled))
+}
+
+/// Starts Agent at login, without its window, or no longer. The setting is the login item itself.
+#[tauri::command]
+pub async fn background_set_login(app: AppHandle, enabled: bool) -> Result<BackgroundState, String> {
+    tauri::async_runtime::spawn_blocking(move || stay::set_at_login(enabled)).await.map_err(|error| error.to_string())??;
+    Ok(publish(&app))
+}
+
+/// Whether the main window only hides when it closes.
+pub fn stays(app: &AppHandle) -> bool {
+    app.state::<Mutex<Store>>().lock().unwrap().settings(None).run_in_background
+}
+
 /// The schedule in effect, for the page's own probes and for the settings page, which shows a pause. This is the one
 /// command that may run `pmset` and `ioreg`, so it works off the main thread.
 #[tauri::command]
@@ -158,6 +177,7 @@ pub fn start(app: &AppHandle) {
     if !background.begin() {
         return;
     }
+    let _ = std::thread::Builder::new().name("ade-login-item".into()).spawn(stay::refresh);
     let (resumed, report) = plan(&mut app.state::<Mutex<Store>>().lock().unwrap());
     *background.report.lock().unwrap() = report;
     for id in resumed {

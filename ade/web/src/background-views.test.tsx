@@ -3,7 +3,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 import { KeepAwakeFace } from "./background-awake";
-import type { Awake, BackgroundState, Resume, Schedule, Values, View } from "./background-bindings";
+import type { Awake, BackgroundState, Resume, Schedule, Stay, Values, View } from "./background-bindings";
 import {
   BACKGROUND_ACTIVITY_ROW,
   BACKGROUND_SECTION,
@@ -11,6 +11,8 @@ import {
   BackgroundSettingsFace,
   CONTINUE_THREADS_ROW,
   KEEP_AWAKE_ROW,
+  LOGIN_ROW,
+  STAY_ROW,
   type BackgroundFailure,
 } from "./background-settings";
 
@@ -38,7 +40,7 @@ const balanced: Values = {
 };
 const own: Values = { ...balanced, git_fetch_seconds: 45, health_check_seconds: 0, pause_on_battery: true };
 const state = (
-  patch: { activity?: Partial<View>; awake?: Partial<Awake>; resume?: Partial<Resume> } = {},
+  patch: { activity?: Partial<View>; awake?: Partial<Awake>; resume?: Partial<Resume>; stay?: Partial<Stay> } = {},
 ): BackgroundState => ({
   activity: {
     profile: "balanced",
@@ -51,6 +53,7 @@ const state = (
   },
   awake: { enabled: true, held: false, running: 0, locked: false, ...patch.awake },
   resume: { enabled: false, locked: false, limit: 3, report: { resumed: [], skipped: [] }, ...patch.resume },
+  stay: { enabled: false, locked: false, at_login: false, ...patch.stay },
 });
 const running: Schedule = {
   git_fetch_seconds: 30,
@@ -80,6 +83,8 @@ const face = (
       onReset={nothing}
       onKeepAwake={nothing}
       onResume={nothing}
+      onStay={nothing}
+      onLogin={nothing}
     />,
   );
 
@@ -100,6 +105,8 @@ describe("Settings → Background activity (OPS-03)", () => {
       "Git fetch interval",
       "Keep awake while agents work",
       "Continue threads after restarts",
+      "Keep working after the window closes",
+      "Start Agent at login",
     ]);
     for (const row of rows) expect(html, row.id).toContain(`id="${row.targetId ?? row.id}"`);
   });
@@ -128,7 +135,7 @@ describe("Settings → Background activity (OPS-03)", () => {
     // The default has nothing to reset and no values to edit.
     expect(html).not.toContain("Reset background activity to default");
     expect(html).not.toContain('type="number"');
-    expect(count(html, 'role="switch"')).toBe(2);
+    expect(count(html, 'role="switch"')).toBe(4);
 
     const paused = face(state(), {
       schedule: { ...running, git_fetch_seconds: 0, health_check_seconds: 0, paused: "locked" },
@@ -159,7 +166,7 @@ describe("Settings → Background activity (OPS-03)", () => {
     expect(switchNamed(html, "Pause when the computer is locked")).toContain('aria-checked="true"');
     expect(switchNamed(html, "Pause in low power mode")).toContain('aria-checked="true"');
     expect(switchNamed(html, "Pause on battery")).toContain('aria-checked="true"');
-    expect(count(html, 'role="switch"')).toBe(5);
+    expect(count(html, 'role="switch"')).toBe(7);
     // Nothing is marked wrong before a value was refused.
     expect(html).not.toContain("aria-invalid");
     expect(html).not.toContain("Not saved");
@@ -322,4 +329,17 @@ describe("continue threads after restarts (OPS-05)", () => {
     expect(row).toContain('aria-disabled="true"');
     expect(row).toContain("The machine&#x27;s policy sets this, so it cannot be changed here.");
   });
+});
+
+test("Agent can go on without its window and start at login; a policy locks only the first", () => {
+  const off = face(state());
+  expect(switchNamed(off, "Keep working after the window closes")).toContain('aria-checked="false"');
+  expect(switchNamed(off, "Start Agent at login")).toContain('aria-checked="false"');
+  const on = face(state({ stay: { enabled: true, locked: true, at_login: true } }), {
+    failure: { row: "login", text: "The login item could not be written." },
+  });
+  expect(switchNamed(on, "Start Agent at login")).toContain('aria-checked="true"');
+  const [stay, login] = [on.indexOf(`id="${STAY_ROW}"`), on.indexOf(`id="${LOGIN_ROW}"`)];
+  expect(on.slice(stay, login)).toContain("policy");
+  expect(on.slice(login)).toContain("The login item could not be written.");
 });

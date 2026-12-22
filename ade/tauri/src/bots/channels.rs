@@ -8,7 +8,8 @@
 //! Inbox, where it is anyway, and never sends it twice. When the other side refuses the sign-in the channel stops
 //! until the user saves it again.
 
-mod source;
+mod calendar;
+pub mod source;
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -25,6 +26,8 @@ use source::{Real, Trouble, Wire};
 
 /// Between two looks at every channel.
 const EVERY: Duration = Duration::from_secs(30);
+/// How many of its own messages a channel remembers.
+const WROTE: usize = 200;
 /// Work from one channel in one hour; more waits for the next.
 const HOURLY: usize = 30;
 
@@ -84,7 +87,7 @@ pub struct Channel {
 
 /// What came in, in the order it was written.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Incoming {
+pub(in crate::bots) struct Incoming {
     id: String,
     from: String,
     title: String,
@@ -113,6 +116,8 @@ struct Status {
     pending: Vec<Pending>,
     /// When each piece of work of the last hour began.
     begun: Vec<u64>,
+    /// The messages Agent wrote here, newest last: an account that is the user's own writes under the user's name.
+    wrote: Vec<String>,
     /// The last look that worked.
     seen: u64,
     problem: String,
@@ -276,14 +281,23 @@ pub fn test(app: &AppHandle, id: &str) -> Result<String, String> {
 
 /// Whether the message is an order: from somebody on the list, with the word when there is one.
 fn is_order(channel: &Channel, message: &Incoming) -> bool {
-    let known = match channel.kind {
+    let word = channel.word.trim().to_lowercase();
+    allowed(channel, message) && (word.is_empty() || format!("{}\n{}", message.title, message.text).to_lowercase().contains(&word))
+}
+
+/// The session a message goes on in: the one of the order its thread began with.
+fn earlier(file: &File, channel: &Channel, message: &Incoming) -> Option<String> {
+    let first = file.job(&job_id(&channel.id, &message.thread)).ok().filter(|_| message.thread != message.id)?;
+    (first.bot == channel.bot && !first.session.is_empty()).then(|| first.session.clone())
+}
+
+fn allowed(channel: &Channel, message: &Incoming) -> bool {
+    match channel.kind {
         ChannelKind::Meetings => true,
         // An event of the user's own calendar without an organizer is the user's.
         ChannelKind::Calendar => message.from.is_empty() || channel.allow.iter().any(|from| from.eq_ignore_ascii_case(&message.from)),
         _ => !message.from.is_empty() && channel.allow.iter().any(|from| from.eq_ignore_ascii_case(&message.from)),
-    };
-    let word = channel.word.trim().to_lowercase();
-    known && (word.is_empty() || format!("{}\n{}", message.title, message.text).to_lowercase().contains(&word))
+    }
 }
 
 fn job_id(channel: &str, message: &str) -> String {
@@ -368,13 +382,17 @@ fn look(wire: &dyn Wire, bots: &Bots, channel: &Channel, start: &dyn Fn(Job) -> 
     let mut late = String::new();
     let mut begun: Vec<u64> = before.begun.iter().copied().filter(|at| at + 3_600_000 > now).collect();
     if let Ok(news) = fetched {
-        for message in &news.messages {
-            if is_order(channel, message) {
+        // What was just sent is among them.
+        let wrote = load(&bots.root)?.status(&channel.id).wrote.clone();
+        for message in news.messages.iter().filter(|message| !wrote.contains(&message.id)) {
+            // An answer in a thread the bot works on needs no word.
+            let session = earlier(&file, channel, message);
+            if is_order(channel, message) || (session.is_some() && allowed(channel, message)) {
                 if begun.len() >= HOURLY {
                     late = format!("More than {HOURLY} requests came in an hour. The rest waits.");
                     break;
                 }
-                let job = job_of(channel, message);
+                let job = Job { session: session.unwrap_or_default(), ..job_of(channel, message) };
                 let known = file.job(&job.id).is_ok();
                 let due = Pending { job: job.id.clone(), thread: message.thread.clone(), to: message.from.clone(), title: message.title.clone() };
                 if !known && let Err(error) = start(job) {
@@ -437,7 +455,14 @@ fn send_due(wire: &dyn Wire, bots: &Bots, channel: &Channel, file: &File) -> Res
         let text = redact(&text).replace("ade://session/", "session ");
         let here = to.id == channel.id;
         let due = if here { due.clone() } else { Pending { title: job.title.clone(), ..Pending::default() } };
-        source::send(wire, to, &due.thread, &due.to, &due.title, &text)?;
+        let id = source::send(wire, to, &due.thread, &due.to, &due.title, &text)?;
+        change(bots, |kept| {
+            let wrote = &mut kept.status(&to.id).wrote;
+            wrote.extend(Some(id).filter(|id| !id.is_empty()));
+            wrote.drain(..wrote.len().saturating_sub(WROTE));
+            Ok(())
+        })
+        .map_err(other)?;
         sent = true;
     }
     Ok(sent)
@@ -480,7 +505,7 @@ mod tests {
         let bots = Bots::open(root);
         change(&bots, |kept| {
             kept.channels.push(slack());
-            kept.status("s").cursor = "1.0".into();
+            kept.status("s").cursor = "1000000001.000000".into();
             Ok(())
         })
         .unwrap();
@@ -492,13 +517,13 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let bots = bots(folder.path());
         let history = json!({"ok": true, "messages": [
-            {"ts": "4.0", "bot_id": "B1", "text": "a bot"}, {"ts": "3.0", "user": "U2", "text": "a stranger"}, {"ts": "2.0", "user": "U1", "text": "Fix the login"}]});
+            {"ts": "1000000004.000000", "bot_id": "B1", "text": "a bot"}, {"ts": "1000000003.000000", "user": "U2", "text": "a stranger"}, {"ts": "1000000002.000000", "user": "U1", "text": "Fix the login"}]});
         let wire = fake(vec![("conversations.history", Ok(history.to_string())), ("chat.postMessage", Ok(json!({"ok": true}).to_string()))]);
         let start = |job: Job| core::change(folder.path(), |bots| bots.add_job(job, 1));
         assert!(look(&wire, &bots, &slack(), &start).unwrap());
         // The place in the channel is lost, as in a crash before it was saved: the same message comes again.
         change(&bots, |kept| {
-            kept.status("s").cursor = "1.0".into();
+            kept.status("s").cursor = "1000000001.000000".into();
             Ok(())
         })
         .unwrap();
@@ -515,8 +540,39 @@ mod tests {
         look(&wire, &bots, &slack(), &start).unwrap();
         let posts: Vec<String> = wire.asked.borrow().iter().filter(|config| config.contains("chat.postMessage")).cloned().collect();
         assert_eq!(posts.len(), 1);
-        assert!(posts[0].contains("Fixed") && posts[0].contains("2.0"), "in the thread of the order");
-        assert_eq!(load(folder.path()).unwrap().status("s").cursor, "4.0");
+        assert!(posts[0].contains("Fixed") && posts[0].contains("1000000002.000000"), "in the thread of the order");
+        assert_eq!(load(folder.path()).unwrap().status("s").cursor, "1000000004.000000");
+    }
+
+    #[test]
+    fn an_answer_in_the_thread_goes_on_in_the_same_session_and_the_bots_own_words_start_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let bots = bots(folder.path());
+        let start = |job: Job| core::change(folder.path(), |bots| bots.add_job(job, 1));
+        let channel = Channel { word: "@Ana".into(), ..slack() };
+        let first = "1000000002.000000";
+        let order = json!({"ok": true, "messages": [{"ts": first, "user": "U1", "text": "@Ana fix the login"}]});
+        // The token is the user's own: Slack says U1 wrote what Agent sent.
+        let wire = fake(vec![("conversations.history", Ok(order.to_string())), ("chat.postMessage", Ok(json!({"ok": true, "ts": "1000000005.000000"}).to_string()))]);
+        look(&wire, &bots, &channel, &start).unwrap();
+        core::change(folder.path(), |bots| {
+            let id = bots.jobs[0].id.clone();
+            bots.started(&id, "s1", 0, 2)?;
+            bots.finish(&id, JobState::Done, "Fixed @Ana", 0, 3)
+        })
+        .unwrap();
+        let history = json!({"ok": true, "messages": [{"ts": first, "user": "U1", "text": "@Ana fix the login", "latest_reply": "1000000006.000000"}]});
+        let thread = |ts: &str, text: &str| json!({"ts": ts, "thread_ts": first, "user": "U1", "text": text});
+        let replies = json!({"ok": true, "messages": [thread("1000000005.000000", "Fixed @Ana"), thread("1000000006.000000", "and the logout too")]});
+        let wire = fake(vec![
+            ("conversations.history", Ok(history.to_string())),
+            ("conversations.replies", Ok(replies.to_string())),
+            ("chat.postMessage", Ok(json!({"ok": true, "ts": "1000000005.000000"}).to_string())),
+        ]);
+        look(&wire, &bots, &channel, &start).unwrap();
+        let jobs = bots.load().unwrap().jobs;
+        assert_eq!(jobs.len(), 2);
+        assert!(jobs[1].prompt.contains("and the logout too") && jobs[1].session == "s1");
     }
 
     #[test]
@@ -536,10 +592,10 @@ mod tests {
     fn a_paused_bot_leaves_the_message_for_later() {
         let folder = tempfile::tempdir().unwrap();
         let bots = bots(folder.path());
-        let wire = fake(vec![("conversations.history", Ok(json!({"ok": true, "messages": [{"ts": "2.0", "user": "U1", "text": "Do it"}]}).to_string()))]);
+        let wire = fake(vec![("conversations.history", Ok(json!({"ok": true, "messages": [{"ts": "1000000002.000000", "user": "U1", "text": "Do it"}]}).to_string()))]);
         look(&wire, &bots, &slack(), &|_| Err("Ana is not active.".into())).unwrap();
         let status = load(folder.path()).unwrap().status("s").clone();
-        assert_eq!((status.cursor.as_str(), status.problem.as_str()), ("1.0", "Ana is not active."));
+        assert_eq!((status.cursor.as_str(), status.problem.as_str()), ("1000000001.000000", "Ana is not active."));
         core::change(folder.path(), |bots| {
             bots.read_only = true;
             Ok(())

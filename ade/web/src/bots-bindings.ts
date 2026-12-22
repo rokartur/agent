@@ -286,6 +286,11 @@ export type Bot_Deserialize = {
 	at_once?: number,
 	/**  The tokens its jobs may use in 24 hours before the next one waits; 0 for no limit. */
 	daily_tokens?: number,
+	/**
+	 *  The dollars its jobs may cost in 24 hours before the next one waits; 0 for no limit. It counts only what an
+	 *  agent prices.
+	 */
+	daily_cost?: number | null,
 	notify?: Notify,
 	/**  The skills it is told to use when they fit. */
 	skills?: string[],
@@ -332,6 +337,11 @@ export type Bot_Serialize = {
 	at_once: number,
 	/**  The tokens its jobs may use in 24 hours before the next one waits; 0 for no limit. */
 	daily_tokens: number,
+	/**
+	 *  The dollars its jobs may cost in 24 hours before the next one waits; 0 for no limit. It counts only what an
+	 *  agent prices.
+	 */
+	daily_cost: number | null,
 	notify: Notify,
 	/**  The skills it is told to use when they fit. */
 	skills: string[],
@@ -483,6 +493,20 @@ export type Computer_Serialize = {
 	device: string,
 	/**  The user took over: the bot's computer tools do nothing until it is handed back. */
 	taken: boolean,
+};
+
+export type Connection = Connection_Serialize | Connection_Deserialize;
+
+export type Connection_Deserialize = {
+	address?: string,
+	/**  `keychain:<service>` or `op://...`; empty while nothing is connected. */
+	secret?: string,
+};
+
+export type Connection_Serialize = {
+	address: string,
+	/**  `keychain:<service>` or `op://...`; empty while nothing is connected. */
+	secret: string,
 };
 
 export type Conversation = Conversation_Serialize | Conversation_Deserialize;
@@ -739,6 +763,8 @@ export type Job_Deserialize = {
 	/**  The result, or why it did not get to one. */
 	report?: string,
 	tokens?: number,
+	/**  In dollars, as far as its agent prices its requests. */
+	cost?: number | null,
 	/**  A root's token limit for itself and all jobs below it. */
 	budget?: number,
 	links?: Link[],
@@ -783,6 +809,8 @@ export type Job_Serialize = {
 	/**  The result, or why it did not get to one. */
 	report: string,
 	tokens: number,
+	/**  In dollars, as far as its agent prices its requests. */
+	cost: number | null,
 	/**  A root's token limit for itself and all jobs below it. */
 	budget: number,
 	links: Link[],
@@ -926,6 +954,25 @@ export type Offer_Serialize = {
 	formats: string[],
 	/**  The import that holds this bot or one of these conversations already. */
 	known: string,
+};
+
+/**  The connection and what it reaches now. */
+export type OpenBot = OpenBot_Serialize | OpenBot_Deserialize;
+
+/**  The connection and what it reaches now. */
+export type OpenBot_Deserialize = {
+	connection: Connection_Deserialize,
+	agents: Shared_Deserialize[],
+	/**  Why no agent is listed. */
+	problem: string,
+};
+
+/**  The connection and what it reaches now. */
+export type OpenBot_Serialize = {
+	connection: Connection_Serialize,
+	agents: Shared_Serialize[],
+	/**  Why no agent is listed. */
+	problem: string,
 };
 
 export type Origin = 
@@ -1090,6 +1137,24 @@ export type Scope = "private" |
 "project";
 
 export type Section = "profile" | "rule" | "open" | "summary" | "procedure" | "routine";
+
+export type Shared = Shared_Serialize | Shared_Deserialize;
+
+export type Shared_Deserialize = {
+	id?: string,
+	name?: string,
+	title?: string,
+	description?: string,
+	busy?: boolean,
+};
+
+export type Shared_Serialize = {
+	id: string,
+	name: string,
+	title: string,
+	description: string,
+	busy: boolean,
+};
 
 /**  Where a memory comes from: a record of a session, or a message of an imported conversation. */
 export type Source = Source_Serialize | Source_Deserialize;

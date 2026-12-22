@@ -9,7 +9,7 @@ import { useState } from "react";
 import { errorText, folderName } from "./automations-model";
 import { Figure } from "./bots-figure";
 import { avatarOf, COLOR_NAMES, DRAWING_NAMES, FIGURE_COLORS, figureOf } from "./bots-figures";
-import { botsDraft, botsOptions, botsShared, NEW_BOT, type Bot } from "./bots-ipc";
+import { botsDraft, botsOptions, botsShared, isOpenBot, NEW_BOT, type Bot } from "./bots-ipc";
 import { groupNames } from "./bots-model";
 import { Choice, Notices, PageHead, type PageProps } from "./bots-parts";
 import { TEMPLATES } from "./bots-templates";
@@ -368,14 +368,25 @@ export function BotForm({ id, project = "", view, go, acts }: PageProps & { id: 
             options={[
               ["", "Agent"],
               ...(found.data ?? []).map((one) => [JSON.stringify(one.command), one.name] as [string, string]),
+              // One the user added from OpenBot stands beside the agents of this computer.
+              ...(isOpenBot(bot.command) ? [[command, "OpenBot"] as [string, string]] : []),
             ]}
             onChange={(next) =>
               // Another agent has other models and modes.
               set({ command: next ? (JSON.parse(next) as string[]) : [], model: "", effort: "", mode: "" })
             }
           />
-          <p className="bots-quiet">A bot needs an agent that speaks ACP on this computer.</p>
-          <Pickers key={command} bot={bot} set={set} />
+          {isOpenBot(bot.command) ? (
+            <p className="bots-quiet">
+              It works in the OpenBot app, in its own folder and with the model, tools and rights set there. The rights,
+              limits and tools below hold only for what Agent does around it.
+            </p>
+          ) : (
+            <>
+              <p className="bots-quiet">A bot needs an agent that speaks ACP on this computer.</p>
+              <Pickers key={command} bot={bot} set={set} />
+            </>
+          )}
           <Input
             label="Agent account"
             description="The account its sessions sign in with. A clone starts without it."
@@ -410,6 +421,12 @@ export function BotForm({ id, project = "", view, go, acts }: PageProps & { id: 
             description="Once its jobs used them, the next one waits. A scheduled run is reported as failed."
             value={bot.daily_tokens}
             onChange={(daily_tokens) => set({ daily_tokens })}
+          />
+          <Limit
+            label="Dollars in 24 hours"
+            description="Counts what the agent prices its requests at. One that names no price is not held back by it."
+            value={bot.daily_cost ?? 0}
+            onChange={(daily_cost) => set({ daily_cost })}
           />
           <Choice
             label="System notifications"

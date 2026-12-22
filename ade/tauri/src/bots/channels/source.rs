@@ -12,10 +12,14 @@ use crate::forge::{curl, secret};
 
 /// Pages of one look. What is beyond comes with the next one.
 const PAGES: usize = 10;
+/// Slack threads one look reads.
+const THREADS: usize = 30;
+/// How many seconds before the last look a Slack message may be whose thread is still followed: a week.
+const THREADS_OF: u64 = 7 * 24 * 60 * 60;
+/// A look goes up to this long ago, so that nothing written while it runs falls between two of its requests.
+const HOLD: u64 = 2_000;
 /// Emails one look opens.
 const EMAILS: usize = 20;
-/// An event starts its work this long before it begins.
-const LEAD: u64 = 60_000;
 /// A transcript that was written to in this time is not whole yet.
 const SETTLED: u64 = 60_000;
 
@@ -136,14 +140,15 @@ pub fn fetch(wire: &dyn Wire, channel: &Channel, cursor: &str, now: u64) -> Resu
         ChannelKind::Email => email(wire, channel, cursor),
         ChannelKind::Calendar => {
             let address = wire.secret(&channel.secret)?.replacen("webcal://", "https://", 1);
-            Ok(calendar(&http(wire, &address, None, None)?, cursor, now))
+            Ok(super::calendar::read(&http(wire, &address, None, None)?, cursor, now))
         }
         ChannelKind::Meetings => meetings(Path::new(&channel.target), cursor, now),
     }
 }
 
-/// Answers in `thread`, or starts a message of its own without one.
-pub fn send(wire: &dyn Wire, channel: &Channel, thread: &str, to: &str, title: &str, text: &str) -> Result<(), Trouble> {
+/// Answers in `thread`, or starts a message of its own without one. Returns the new message's id, where there is one:
+/// a token of the user's own account writes as the user, and what it wrote must not come back as an order.
+pub fn send(wire: &dyn Wire, channel: &Channel, thread: &str, to: &str, title: &str, text: &str) -> Result<String, Trouble> {
     match channel.kind {
         ChannelKind::Slack => {
             let token = wire.secret(&channel.secret)?;
@@ -151,14 +156,16 @@ pub fn send(wire: &dyn Wire, channel: &Channel, thread: &str, to: &str, title: &
             if !thread.is_empty() {
                 body["thread_ts"] = json!(thread);
             }
-            slack_answer(&http(wire, "https://slack.com/api/chat.postMessage", Some(&token), Some(("application/json; charset=utf-8", body.to_string())))?).map(drop)
+            slack_answer(&http(wire, "https://slack.com/api/chat.postMessage", Some(&token), Some(("application/json; charset=utf-8", body.to_string())))?)
+                .map(|answer| answer["ts"].as_str().unwrap_or_default().into())
         }
         ChannelKind::Teams => {
             let token = graph_token(wire, channel)?;
             let base = graph_messages(channel);
             let url = if thread.is_empty() { base } else { format!("{base}/{}/replies", encoded(thread)) };
             let body = json!({ "body": { "contentType": "text", "content": text } });
-            http(wire, &url, Some(&token), Some(("application/json", body.to_string()))).map(drop)
+            http(wire, &url, Some(&token), Some(("application/json", body.to_string())))
+                .map(|answer| parsed(&answer).ok().and_then(|answer| Some(answer["id"].as_str()?.to_string())).unwrap_or_default())
         }
         ChannelKind::Email => {
             let to = if to.is_empty() { channel.allow.first().map(String::as_str).unwrap_or_default() } else { to };
@@ -172,7 +179,7 @@ pub fn send(wire: &dyn Wire, channel: &Channel, thread: &str, to: &str, title: &
                 quoted(&channel.account),
                 quoted(to)
             );
-            wire.call(&config, Some(mail.as_bytes())).map(drop)
+            wire.call(&config, Some(mail.as_bytes())).map(|_| String::new())
         }
         ChannelKind::Calendar | ChannelKind::Meetings => Err(Trouble::Other("Nothing can be sent there.".into())),
     }
@@ -188,35 +195,79 @@ fn slack_answer(text: &str) -> Result<Value, Trouble> {
     Err(if access.contains(&error.as_str()) { Trouble::Access(format!("Slack says {error}.")) } else { Trouble::Other(format!("Slack says {error}.")) })
 }
 
+/// What people wrote in the channel and in its threads. One place in time serves both, so a look goes no further than
+/// `HOLD` before now: what is written while it reads the threads is left to the next one.
 fn slack(wire: &dyn Wire, channel: &Channel, cursor: &str, now: u64) -> Result<News, Trouble> {
     let token = wire.secret(&channel.secret)?;
-    let oldest = if cursor.is_empty() { format!("{}.000000", now / 1000) } else { cursor.to_string() };
-    let mut news = News { cursor: oldest.clone(), note: " Answers inside threads are not read.".into(), ..News::default() };
+    let stamp = |at: u64| format!("{}.{:03}000", at / 1000, at % 1000);
+    let oldest = if cursor.is_empty() { stamp(now) } else { cursor.to_string() };
+    let mut news = News { cursor: oldest.clone(), ..News::default() };
+    if cursor.is_empty() {
+        // Still asks once, so that a wrong token or channel shows at once.
+        slack_page(wire, &token, &format!("conversations.history?channel={}&oldest={oldest}&limit=1", encoded(&channel.target)), "")?;
+        return Ok(news);
+    }
+    let latest = stamp(now.saturating_sub(HOLD));
+    // An old message whose thread went on is found by its `latest_reply`.
+    let since = oldest.split('.').next().and_then(|seconds| seconds.parse::<u64>().ok()).unwrap_or(0).saturating_sub(THREADS_OF);
+    let mut threads: Vec<String> = Vec::new();
+    let take = |news: &mut News, message: &Value| {
+        let text = |key: &str| message[key].as_str().unwrap_or_default().to_string();
+        let ts = text("ts");
+        // A `ts` is seconds and six digits after the point: as text it sorts by time.
+        if ts.as_str() <= oldest.as_str() || ts.as_str() > latest.as_str() || news.messages.iter().any(|known| known.id == ts) {
+            return;
+        }
+        if ts.as_str() > news.cursor.as_str() {
+            news.cursor.clone_from(&ts);
+        }
+        // Bots, this one's own answers among them, joins and edits are no orders.
+        if !message["bot_id"].is_null() || !message["subtype"].is_null() {
+            return;
+        }
+        let thread = if text("thread_ts").is_empty() { ts.clone() } else { text("thread_ts") };
+        news.messages.push(Incoming { id: ts.clone(), from: text("user"), title: String::new(), text: unescaped(&text("text")), cursor: ts, thread });
+    };
     let mut page = String::new();
     for _ in 0..PAGES {
-        let url = format!("https://slack.com/api/conversations.history?channel={}&oldest={}&limit=200&cursor={}", encoded(&channel.target), encoded(&oldest), encoded(&page));
-        let answer = slack_answer(&http(wire, &url, Some(&token), None)?)?;
+        let answer = slack_page(wire, &token, &format!("conversations.history?channel={}&oldest={since}&limit=200", encoded(&channel.target)), &page)?;
         for message in answer["messages"].as_array().into_iter().flatten() {
-            let text = |key: &str| message[key].as_str().unwrap_or_default().to_string();
-            let ts = text("ts");
-            // A `ts` is seconds and six digits after the point: as text it sorts by time.
-            if ts.as_str() > news.cursor.as_str() {
-                news.cursor.clone_from(&ts);
+            take(&mut news, message);
+            if message["latest_reply"].as_str().is_some_and(|last| last > oldest.as_str()) {
+                threads.extend(message["ts"].as_str().map(String::from));
             }
-            // Bots, this one's own answers among them, joins and edits are no orders.
-            if ts.as_str() <= oldest.as_str() || !message["bot_id"].is_null() || !message["subtype"].is_null() {
-                continue;
-            }
-            let thread = if text("thread_ts").is_empty() { ts.clone() } else { text("thread_ts") };
-            news.messages.push(Incoming { id: ts.clone(), from: text("user"), title: String::new(), text: unescaped(&text("text")), cursor: ts, thread });
         }
-        page = answer["response_metadata"]["next_cursor"].as_str().unwrap_or_default().to_string();
+        page = next_page(&answer);
         if page.is_empty() {
             break;
         }
     }
+    if threads.len() > THREADS {
+        news.note = format!(" Left out: {} threads, because more than {THREADS} went on since the last look.", threads.len() - THREADS);
+    }
+    for thread in threads.iter().take(THREADS) {
+        let mut page = String::new();
+        for _ in 0..PAGES {
+            let answer = slack_page(wire, &token, &format!("conversations.replies?channel={}&ts={}&oldest={}&limit=200", encoded(&channel.target), encoded(thread), encoded(&oldest)), &page)?;
+            for message in answer["messages"].as_array().into_iter().flatten() {
+                take(&mut news, message);
+            }
+            page = next_page(&answer);
+            if page.is_empty() {
+                break;
+            }
+        }
+    }
     news.messages.sort_by(|a, b| a.cursor.cmp(&b.cursor));
     Ok(news)
+}
+
+fn slack_page(wire: &dyn Wire, token: &str, request: &str, page: &str) -> Result<Value, Trouble> {
+    slack_answer(&http(wire, &format!("https://slack.com/api/{request}&cursor={}", encoded(page)), Some(token), None)?)
+}
+
+fn next_page(answer: &Value) -> String {
+    answer["response_metadata"]["next_cursor"].as_str().unwrap_or_default().to_string()
 }
 
 fn graph_messages(channel: &Channel) -> String {
@@ -241,43 +292,64 @@ fn graph_token(wire: &dyn Wire, channel: &Channel) -> Result<String, Trouble> {
 
 fn teams(wire: &dyn Wire, channel: &Channel, cursor: &str, now: u64) -> Result<News, Trouble> {
     let token = graph_token(wire, channel)?;
-    let since = if cursor.is_empty() { jiff::Timestamp::from_millisecond(now as i64).map(|at| at.to_string()).unwrap_or_default() } else { cursor.to_string() };
+    let stamp = |at: u64| jiff::Timestamp::from_millisecond(at as i64).map(|at| at.to_string()).unwrap_or_default();
+    let since = if cursor.is_empty() { stamp(now) } else { cursor.to_string() };
     let time = |text: &str| text.parse::<jiff::Timestamp>().ok();
-    let from = time(&since);
-    let mut news = News { cursor: since.clone(), note: " Answers inside a post are not read.".into(), ..News::default() };
-    let mut url = format!("{}?$top=50", graph_messages(channel));
-    for _ in 0..PAGES {
-        let answer = parsed(&http(wire, &url, Some(&token), None)?)?;
-        let mut older = false;
-        for message in answer["value"].as_array().into_iter().flatten() {
-            let made = message["createdDateTime"].as_str().unwrap_or_default().to_string();
-            if time(&made) <= from {
-                older = true;
-                continue;
-            }
-            if time(&made) > time(&news.cursor) {
-                news.cursor.clone_from(&made);
-            }
-            let sender = &message["from"]["user"];
-            if message["messageType"].as_str().is_some_and(|kind| kind != "message") || sender["id"].is_null() || !message["deletedDateTime"].is_null() {
-                continue;
-            }
-            let id = message["id"].as_str().unwrap_or_default().to_string();
-            let body = message["body"]["content"].as_str().unwrap_or_default();
-            let text = if message["body"]["contentType"] == "html" { plain(body) } else { body.to_string() };
-            news.messages.push(Incoming {
-                id: id.clone(),
-                from: sender["id"].as_str().unwrap_or_default().into(),
-                title: message["subject"].as_str().unwrap_or_default().into(),
-                text,
-                cursor: made,
-                thread: id,
-            });
+    let (from, until) = (time(&since), time(&stamp(now.saturating_sub(HOLD))));
+    let mut news = News { cursor: since.clone(), ..News::default() };
+    let take = |news: &mut News, message: &Value, post: &str| {
+        let made = message["createdDateTime"].as_str().unwrap_or_default().to_string();
+        if time(&made) <= from || time(&made) > until {
+            return;
         }
-        match answer["@odata.nextLink"].as_str() {
-            // Graph lists the newest first: a page with an older one is the last that matters. Another host is not followed.
-            Some(next) if !older && next.starts_with("https://graph.microsoft.com/") => url = next.into(),
-            _ => break,
+        if time(&made) > time(&news.cursor) {
+            news.cursor.clone_from(&made);
+        }
+        let sender = &message["from"]["user"];
+        if message["messageType"].as_str().is_some_and(|kind| kind != "message") || sender["id"].is_null() || !message["deletedDateTime"].is_null() {
+            return;
+        }
+        let body = message["body"]["content"].as_str().unwrap_or_default();
+        let text = if message["body"]["contentType"] == "html" { plain(body) } else { body.to_string() };
+        news.messages.push(Incoming {
+            id: message["id"].as_str().unwrap_or_default().into(),
+            from: sender["id"].as_str().unwrap_or_default().into(),
+            title: message["subject"].as_str().unwrap_or_default().into(),
+            text,
+            cursor: made,
+            thread: post.into(),
+        });
+    };
+    let base = graph_messages(channel);
+    let same_host = |next: &Value| next.as_str().filter(|next| next.starts_with("https://graph.microsoft.com/")).map(String::from);
+    let mut url = Some(format!("{base}?$top=50&$expand=replies"));
+    for _ in 0..PAGES {
+        let Some(at) = url.take() else { break };
+        let answer = parsed(&http(wire, &at, Some(&token), None)?)?;
+        let mut older = false;
+        for post in answer["value"].as_array().into_iter().flatten() {
+            let id = post["id"].as_str().unwrap_or_default();
+            take(&mut news, post, id);
+            let replies: Vec<&Value> = post["replies"].as_array().into_iter().flatten().collect();
+            let moved =
+                std::iter::once(post).chain(replies.iter().copied()).flat_map(|message| [&message["createdDateTime"], &message["lastModifiedDateTime"]]).filter_map(|at| time(at.as_str()?)).max();
+            // Graph sorts by the last change in a post and its replies: after one without news come only such.
+            older |= moved <= from;
+            for reply in replies {
+                take(&mut news, reply, id);
+            }
+            let mut more = same_host(&post["replies@odata.nextLink"]).filter(|_| moved > from);
+            for _ in 0..PAGES {
+                let Some(at) = more.take() else { break };
+                let answer = parsed(&http(wire, &at, Some(&token), None)?)?;
+                for reply in answer["value"].as_array().into_iter().flatten() {
+                    take(&mut news, reply, id);
+                }
+                more = same_host(&answer["@odata.nextLink"]);
+            }
+        }
+        if !older {
+            url = same_host(&answer["@odata.nextLink"]);
         }
     }
     news.messages.sort_by_key(|message| time(&message.cursor));
@@ -485,52 +557,6 @@ fn letter(from: &str, to: &str, subject: &str, thread: &str, text: &str) -> Resu
     ))
 }
 
-/// The events of an iCalendar file that start between the last look and a minute from now.
-fn calendar(text: &str, cursor: &str, now: u64) -> News {
-    let until = now + LEAD;
-    let from = cursor.parse::<u64>().unwrap_or(until);
-    let mut news = News { cursor: until.to_string(), ..News::default() };
-    let whole = text.replace("\r\n", "\n").replace("\n ", "").replace("\n\t", "");
-    let mut repeating = 0;
-    for event in whole.split("BEGIN:VEVENT").skip(1) {
-        let event = event.split("END:VEVENT").next().unwrap_or_default();
-        // The alarms inside an event have descriptions of their own.
-        let event = event.split("BEGIN:VALARM").next().unwrap_or_default();
-        let field = |name: &str| {
-            event.lines().find_map(|line| {
-                let (key, value) = line.split_once(':')?;
-                let (key, options) = key.split_once(';').unwrap_or((key, ""));
-                (key == name).then(|| (options.to_string(), value.trim().to_string()))
-            })
-        };
-        let text = |name: &str| field(name).map(|(_, value)| value.replace("\\n", "\n").replace("\\N", "\n").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")).unwrap_or_default();
-        if field("RRULE").is_some() {
-            repeating += 1;
-            continue;
-        }
-        let Some(start) = field("DTSTART").and_then(|(options, value)| starts(&options, &value)) else { continue };
-        if start <= from || start > until || text("STATUS") == "CANCELLED" {
-            continue;
-        }
-        let organizer = field("ORGANIZER").map(|(_, value)| value.to_lowercase().trim_start_matches("mailto:").to_string()).unwrap_or_default();
-        news.messages.push(Incoming { id: format!("{} {start}", text("UID")), from: organizer, title: text("SUMMARY"), text: text("DESCRIPTION"), cursor: start.to_string(), thread: String::new() });
-    }
-    news.messages.sort_by_key(|message| message.cursor.parse::<u64>().unwrap_or(0));
-    if repeating > 0 {
-        news.note = format!(" Left out: {repeating} repeating events. Make those a schedule in the Calendar here.");
-    }
-    news
-}
-
-fn starts(options: &str, value: &str) -> Option<u64> {
-    let zone = options.split(';').find_map(|option| option.strip_prefix("TZID=")).map(|zone| zone.trim_matches('"'));
-    let time = value.trim_end_matches('Z');
-    // An event without a time is a whole day, which nothing is due at.
-    let at = jiff::civil::DateTime::strptime("%Y%m%dT%H%M%S", time).ok()?;
-    let zone = if value.ends_with('Z') { jiff::tz::TimeZone::UTC } else { zone.map_or(Some(jiff::tz::TimeZone::system()), |zone| jiff::tz::TimeZone::get(zone).ok())? };
-    u64::try_from(at.to_zoned_datetime(zone).ok()?.timestamp().as_millisecond()).ok()
-}
-
 /// The transcripts that were finished since the last look.
 fn meetings(folder: &Path, cursor: &str, now: u64) -> Result<News, Trouble> {
     let since = cursor.parse::<u64>().unwrap_or(now);
@@ -605,19 +631,6 @@ mod tests {
     }
 
     #[test]
-    fn a_calendar_gives_each_event_once_and_names_what_it_leaves_out() {
-        let at = |time: &str| starts("", time).unwrap();
-        let file = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\nDTSTART;TZID=Europe/Warsaw:20260601T100000\r\nSUMMARY:Report\\, weekly\r\nDESCRIPTION:Write\r\n  it\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:2\r\nRRULE:FREQ=DAILY\r\nDTSTART:20260601T080000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:3\r\nDTSTART;VALUE=DATE:20260601\r\nEND:VEVENT\r\nEND:VCALENDAR";
-        let start = at("20260601T080000Z");
-        let first = calendar(file, "", start - 3_600_000);
-        assert!(first.messages.is_empty(), "the first look only marks the place");
-        let due = calendar(file, &first.cursor, start);
-        assert_eq!((due.messages.len(), due.messages[0].title.as_str(), due.messages[0].text.as_str()), (1, "Report, weekly", "Write it"));
-        assert!(due.note.contains("1 repeating"));
-        assert!(calendar(file, &due.cursor, start + 60_000).messages.is_empty());
-    }
-
-    #[test]
     fn a_transcript_is_read_once_it_is_finished() {
         let folder = tempfile::tempdir().unwrap();
         std::fs::create_dir(folder.path().join("2026-06-01 Weekly")).unwrap();
@@ -666,11 +679,24 @@ mod tests {
         let channel = Channel { kind: ChannelKind::Teams, account: "tenant/client".into(), target: "t/c".into(), ..Channel::default() };
         let page = json!({"value": [
             {"id": "3", "messageType": "message", "createdDateTime": "2026-06-01T08:00:02Z", "from": {"application": {"id": "bot"}}, "body": {"contentType": "text", "content": "mine"}},
-            {"id": "2", "messageType": "message", "createdDateTime": "2026-06-01T08:00:01Z", "from": {"user": {"id": "u1"}}, "body": {"contentType": "html", "content": "<p>Do it</p>"}},
+            {"id": "2", "messageType": "message", "createdDateTime": "2026-06-01T08:00:01Z", "from": {"user": {"id": "u1"}}, "body": {"contentType": "html", "content": "<p>Do it</p>"},
+             "replies": [{"id": "5", "messageType": "message", "createdDateTime": "2026-06-01T08:00:04Z", "from": {"user": {"id": "u1"}}, "body": {"contentType": "text", "content": "and this"}}]},
             {"id": "1", "messageType": "message", "createdDateTime": "2026-06-01T07:00:00Z", "from": {"user": {"id": "u1"}}, "body": {"contentType": "text", "content": "old"}}]});
-        let wire = Script(vec![("refresh_token=s3cret", json!({"access_token": "a"}).to_string()), ("teams/t/channels/c/messages", page.to_string())].into());
-        let news = fetch(&wire, &channel, "2026-06-01T08:00:00Z", 0).unwrap();
-        assert_eq!((news.messages.len(), news.messages[0].text.as_str(), news.messages[0].thread.as_str()), (1, "Do it", "2"));
-        assert_eq!(news.cursor, "2026-06-01T08:00:02Z");
+        let wire = Script(vec![("refresh_token=s3cret", json!({"access_token": "a"}).to_string()), ("messages?$top=50&$expand=replies", page.to_string())].into());
+        let now = ade_core::store::now_ms();
+        let news = fetch(&wire, &channel, "2026-06-01T08:00:00Z", now).unwrap();
+        assert_eq!(news.messages.iter().map(|message| (message.text.as_str(), message.thread.as_str())).collect::<Vec<_>>(), [("Do it", "2"), ("and this", "2")]);
+        assert_eq!(news.cursor, "2026-06-01T08:00:04Z");
+    }
+
+    #[test]
+    fn slack_reads_an_old_thread_that_went_on_and_leaves_the_present_second() {
+        let channel = Channel { kind: ChannelKind::Slack, target: "C1".into(), ..Channel::default() };
+        let history = json!({"ok": true, "messages": [{"ts": "2000099.500000", "user": "U1", "text": "just now"}, {"ts": "2000050.000000", "user": "U1", "text": "new"}, {"ts": "1999000.000000", "user": "U1", "text": "old", "latest_reply": "2000060.000000"}, {"ts": "1998000.000000", "user": "U1", "text": "quiet", "latest_reply": "1998001.000000"}]});
+        let replies = json!({"ok": true, "messages": [{"ts": "1999000.000000", "thread_ts": "1999000.000000", "user": "U1", "text": "old"}, {"ts": "2000060.000000", "thread_ts": "1999000.000000", "user": "U1", "text": "go on"}]});
+        let wire = Script(vec![("oldest=1395200&", history.to_string()), ("conversations.replies?channel=C1&ts=1999000.000000&oldest=2000000.000000", replies.to_string())].into());
+        let news = fetch(&wire, &channel, "2000000.000000", 2_000_100_000).unwrap();
+        assert_eq!(news.messages.iter().map(|message| (message.text.as_str(), message.thread.as_str())).collect::<Vec<_>>(), [("new", "2000050.000000"), ("go on", "1999000.000000")]);
+        assert_eq!(news.cursor, "2000060.000000");
     }
 }
