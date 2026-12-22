@@ -209,6 +209,7 @@ export function Order({
   bot,
   text,
   locked,
+  sending,
   onText,
   onSend,
   ...field
@@ -217,6 +218,7 @@ export function Order({
   text: string;
   /** Bots are read-only, or this one is paused. */
   locked: boolean;
+  sending: boolean;
   onText: (text: string) => void;
   onSend: () => void;
 } & Omit<ComponentProps<"input">, "onChange">) {
@@ -226,18 +228,19 @@ export function Order({
       style={tint(bot)}
       onSubmit={(event) => {
         event.preventDefault();
-        if (text.trim() && !locked) onSend();
+        if (text.trim() && !locked && !sending) onSend();
       }}
     >
       <input
         aria-label={`Give ${bot.name} a job`}
         placeholder={locked ? "Takes no work now" : `Give ${bot.name} a job…`}
         value={text}
-        disabled={locked}
+        // Not `disabled`: the arrow keys stop here, and the field says why it takes nothing.
+        readOnly={locked || sending}
         onChange={(event) => onText(event.target.value)}
         {...field}
       />
-      <button type="submit" aria-label="Start the job" disabled={!text.trim() || locked}>
+      <button type="submit" aria-label="Start the job" disabled={!text.trim() || locked || sending}>
         <Icon name="arrow-up" className="size-3.5" />
       </button>
     </form>

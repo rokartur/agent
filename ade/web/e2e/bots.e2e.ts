@@ -268,7 +268,7 @@ test("faces show who works, open a card, unfold their conversations and take a j
         { id: "ship", name: "ship", role: "Cuts every release", avatar: avatarOf("ghost", "green") },
         { id: "review", name: "review", role: "Reads every PR", avatar: avatarOf("star", "violet") },
         { id: "posts", name: "posts", role: "Writes the changelog", avatar: avatarOf("cloud", "orange") },
-        { id: "support", name: "support", role: "Answers users", avatar: avatarOf("bear", "amber") },
+        { id: "support", name: "support", role: "Answers users", avatar: avatarOf("bear", "amber"), account: "work" },
       ],
       jobs: [done("j1", "posts", HOUR)],
     },
@@ -299,12 +299,20 @@ test("faces show who works, open a card, unfold their conversations and take a j
   await order.fill("%%wait 60000");
   await order.press("ArrowLeft");
   await expect(order, "the arrows are the text's").toBeFocused();
-  await order.press("Enter");
+  await order.evaluate(async (field: HTMLInputElement) => {
+    field.form!.requestSubmit();
+    await new Promise((next) => setTimeout(next));
+    field.form!.requestSubmit();
+  });
   await expect(order).toHaveValue("");
   await expect(face("bugs").getByRole("img", { name: "Working" })).toBeVisible();
   expect((await view(page)).jobs.find((job) => job.bot === "bugs")).toMatchObject({ no_merge: true });
   await expect(panel.getByRole("button", { name: "Conversations of bugs, 3" })).toBeVisible();
   await expect(panel.getByRole("button", { name: "Active work, 1" })).toBeVisible();
+  expect(
+    (await view(page)).jobs.filter((job) => job.bot === "bugs"),
+    "sent twice, taken once",
+  ).toHaveLength(1);
   await page.mouse.move(700, 500);
   await page.waitForTimeout(600);
   await shot(page, "faces-unfolded");
@@ -351,9 +359,12 @@ test("faces show who works, open a card, unfold their conversations and take a j
   await expect(panel.getByRole("button", { name: "Conversations of support, 1" })).toBeVisible();
   const owner = login.getByRole("img", { name: "support" });
   await expect(owner, "its row in the project carries the bot").toBeVisible();
+  const kept = () => readIndex(home).findLast((record) => record.id === "login")?.account ?? "";
+  expect(kept(), "it works on the bot's account").toBe("work");
   await threads.getByRole("button", { name: "Undo" }).click();
   await expect.poll(async () => (await view(page)).sessions.find((one) => one.id === "login")).toBeUndefined();
   await expect(owner).toHaveCount(0);
+  expect(kept(), "and on its own again").toBe("");
   await quit();
 });
 
@@ -418,6 +429,13 @@ test("keys and the menu reach every bot; read-only stops work and leaves the rea
 
   await invoke(page, "bots_change", { change: { type: "read_only", on: true } });
   await expect(page.getByText("Bots are read-only", { exact: true })).toBeVisible();
+  await panel.locator('[data-over-bot="otto"]').click();
+  await panel.getByRole("button", { name: /^otto/ }).focus();
+  await page.keyboard.press("ArrowDown");
+  const order = panel.getByRole("textbox", { name: "Give otto a job" });
+  await expect(order, "the keys do not get stuck before a field that takes nothing").toBeFocused();
+  await page.keyboard.type("x");
+  await expect(order).toHaveValue("");
   await panel.getByRole("button", { name: /^otto/ }).click();
   const otto = page.getByRole("region", { name: "otto", exact: true });
   await expect(otto.getByRole("button", { name: "New conversation", exact: true }).first()).toBeDisabled();

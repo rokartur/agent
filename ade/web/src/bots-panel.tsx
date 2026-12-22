@@ -118,10 +118,11 @@ export function useBotsInList({
   };
   const save = (bot: Bot, patch: Partial<Bot>) => run(changeBots(client, { type: "save", bot: { ...bot, ...patch } }));
   const give = async (session: string, bot: Bot, face: Element | null) => {
-    const before = bySession.get(session)?.id ?? "";
-    if (!(await run(changeBots(client, { type: "attach", session, bot: bot.id })))) return;
+    let handoff = "";
+    const work = changeBots(client, { type: "attach", session, bot: bot.id }).then((made) => (handoff = made));
+    if (!(await run(work))) return;
     react(face, "catch");
-    onGiven(bot, () => changeBots(client, { type: "attach", session, bot: before }));
+    onGiven(bot, () => changeBots(client, { type: "hand_back", session, handoff }));
   };
 
   const menuFor = (bot: Bot, anchor: MenuAnchor) => {
@@ -407,6 +408,8 @@ export function Panel({ bots, view, width, scroll, projects, query, open, seen }
   const [unfolded, setUnfolded] = useState("");
   /** What is typed for a bot and not sent yet. */
   const [orders, setOrders] = useState<Record<string, string>>({});
+  /** The bots whose order is on its way: its text stands still, and it is not sent twice. */
+  const [sending, setSending] = useState<readonly string[]>([]);
   /** The row the arrow keys are on; the only one Tab stops at. */
   const [at, setAt] = useState("");
   const focus = useRef<string | null>(null);
@@ -504,11 +507,14 @@ export function Panel({ bots, view, width, scroll, projects, query, open, seen }
     return bot?.project ? `project:${bot.project}` : `group:${bot?.group ?? ""}`;
   };
   const order = async (bot: Bot) => {
+    if (sending.includes(bot.id)) return;
     const prompt = orders[bot.id] ?? "";
     // As on the bot's page, nothing is merged for it unless that is said there.
     const job = { ...NEW_JOB, bot: bot.id, prompt, no_merge: true };
-    if (await run(changeBots(client, { type: "start", job, attachments: [] })))
-      setOrders((typed) => ({ ...typed, [bot.id]: "" }));
+    setSending((ids) => [...ids, bot.id]);
+    const started = await run(changeBots(client, { type: "start", job, attachments: [] }));
+    setSending((ids) => ids.filter((id) => id !== bot.id));
+    if (started) setOrders((typed) => ({ ...typed, [bot.id]: "" }));
   };
   const draw = (item: PanelItem) => {
     switch (item.kind) {
@@ -548,7 +554,8 @@ export function Panel({ bots, view, width, scroll, projects, query, open, seen }
             bot={item.bot}
             text={orders[item.bot.id] ?? ""}
             locked={view.read_only || item.bot.state !== "active"}
-            onText={(text) => setOrders({ ...orders, [item.bot.id]: text })}
+            sending={sending.includes(item.bot.id)}
+            onText={(text) => setOrders((typed) => ({ ...typed, [item.bot.id]: text }))}
             onSend={() => void order(item.bot)}
             {...rowProps(item.key)}
           />

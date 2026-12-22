@@ -224,8 +224,10 @@ attachments?: string[] } | { type: "accept"; job: string; yes: boolean } | { typ
 { type: "share"; bot: string } | 
 /**  A conversation with the bot alone, in its own folder or `project`. */
 { type: "open"; bot: string; project: string } | 
-/**  Gives a session to a bot, or takes it from one with an empty `bot`. Its history stays. */
-{ type: "attach"; session: string; bot: string } | { type: "approve"; approval: string; yes: boolean } | 
+/**  Gives a session to a bot, or takes it from one with an empty `bot`. Its history stays. Makes the id of this handoff. */
+{ type: "attach"; session: string; bot: string } | 
+/**  Undoes that handoff: the session's bot and account are again those of before it. Refused after a newer one. */
+{ type: "hand_back"; session: string; handoff: string } | { type: "approve"; approval: string; yes: boolean } | 
 /**  The user takes the bot's browser and device over, or hands them back. */
 { type: "take"; bot: string; on: boolean };
 
@@ -246,8 +248,10 @@ attachments: string[] } | { type: "accept"; job: string; yes: boolean } | { type
 { type: "share"; bot: string } | 
 /**  A conversation with the bot alone, in its own folder or `project`. */
 { type: "open"; bot: string; project: string } | 
-/**  Gives a session to a bot, or takes it from one with an empty `bot`. Its history stays. */
-{ type: "attach"; session: string; bot: string } | { type: "approve"; approval: string; yes: boolean } | 
+/**  Gives a session to a bot, or takes it from one with an empty `bot`. Its history stays. Makes the id of this handoff. */
+{ type: "attach"; session: string; bot: string } | 
+/**  Undoes that handoff: the session's bot and account are again those of before it. Refused after a newer one. */
+{ type: "hand_back"; session: string; handoff: string } | { type: "approve"; approval: string; yes: boolean } | 
 /**  The user takes the bot's browser and device over, or hands them back. */
 { type: "take"; bot: string; on: boolean };
 
