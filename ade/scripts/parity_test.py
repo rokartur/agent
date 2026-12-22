@@ -300,7 +300,7 @@ class Keys(Repo):
 
     def test_key_binding(self):
         anchor = "            KeyCode::Char('l') if ctrl =>"
-        self.assertUnassigned([("cli/src/tui/input.rs", anchor, "            KeyCode::Char('y') if ctrl => self.invalidate_screens(),\n" + anchor)], "key:Ctrl+Y")
+        self.assertUnassigned([("cli/src/tui/input.rs", anchor, "            KeyCode::Char('t') if ctrl => self.invalidate_screens(),\n" + anchor)], "key:Ctrl+T")
 
 
 class PanelKeys(Repo):

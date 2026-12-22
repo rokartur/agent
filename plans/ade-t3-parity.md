@@ -63,7 +63,7 @@ Blok odnawia `parity.py --summary`; kontrola zgłasza błąd, gdy jest nieaktual
 | Sekcja | Wiersze | do sprawdzenia | zweryfikowane | wyłączone ze względu na T3 Connect | zablokowane |
 |---|---|---|---|---|---|
 | Sesja w oknie (ADR 0006: strumień zdarzeń i sterowanie sesją) | 15 | 0 | 15 | 0 | 0 |
-| Komendy kompozytora (`/`) | 88 | 27 | 61 | 0 | 0 |
+| Komendy kompozytora (`/`) | 93 | 32 | 61 | 0 | 0 |
 | Dynamiczne wejścia kompozytora | 15 | 4 | 11 | 0 | 0 |
 | Klawisze | 42 | 12 | 30 | 0 | 0 |
 | Klawisze w panelach | 33 | 7 | 26 | 0 | 0 |
@@ -108,7 +108,7 @@ Blok odnawia `parity.py --summary`; kontrola zgłasza błąd, gdy jest nieaktual
 | Wyłączone ze względu na T3 Connect | 13 | 0 | 0 | 13 | 0 |
 | Geometria okna (zarezerwowane WIN-101..WIN-106) | 10 | 0 | 10 | 0 | 0 |
 | Sesja w oknie (zarezerwowane SES-14..SES-23, GIT-02..GIT-04, PRV-12, PRV-13) | 26 | 0 | 26 | 0 | 0 |
-| razem | 1001 | 131 | 845 | 13 | 12 |
+| razem | 1006 | 136 | 845 | 13 | 12 |
 <!-- /parity:summary -->
 
 ## Otwarte różnice
@@ -293,6 +293,11 @@ Komendy z `MidTurn::Waits` (`cmd-waits:`) wpisane w trakcie tury czekają w kole
 | CMD-86 | CLI: `cmd:agents` | `/agents` pokazuje własnych subagentów z `.agents/agents` i `.claude/agents`, tworzy ich i edytuje. | Kompozytor, komendy `/` | do sprawdzenia | do uzupełnienia |
 | CMD-87 | CLI: `cmdarg:fast {on,off}` | `/fast on` i `/fast off` ustawiają szybkość wprost. Brzegowe: tylko modele, które ją oferują. | Kompozytor, szybkość | do sprawdzenia | do uzupełnienia |
 | CMD-88 | CLI: `panel:ExternalImports`, `panelkey:panels.external_imports_key {Enter,Esc,N,Y}`, `setting:{external_imports,external_imports.*}` | Gdy AGENTS.md lub CLAUDE.md projektu wczytuje przez `@ścieżka` pliki spoza projektu, CLI raz na projekt pokazuje ich listę i pyta o zgodę: `y` lub Enter zezwala, `n` lub Esc odmawia; odpowiedź trafia do `external_imports`. Brzegowe: pytanie o zaufanie idzie pierwsze; klawisz naciśnięty zaraz po otwarciu nic nie robi; bez odpowiedzi pliki nie są wczytywane. | Projekty → zaufanie projektu | do sprawdzenia | do uzupełnienia |
+| CMD-89 | ADE: `TauriCmd.bots_view`, `TauriCmd.bots_change`, `TauriCmd.bots_options`, `TauriCmd.bots_shared`, `TauriCmd.bots_draft`, `TauriCmd.bots_log`, `TauriCmd.bots_act`, `TauriCmd.bots_browser`, `Opened.Thread`, `ade/web/e2e/bots.e2e.ts` | Boty (Labs): lista i strona bota, zadania, decyzje, dziennik i przeglądarka bota; kliknięcie powiadomienia bota otwiera jego sesję. Brzegowe: wyłączone w Labs nie są widoczne. Funkcja ADE bez odpowiednika w T3 Code. | Panel boczny → Boty | do sprawdzenia | do uzupełnienia |
+| CMD-90 | ADE: `TauriCmd.bots_import_local`, `TauriCmd.bots_import_read`, `TauriCmd.bots_import_take`, `TauriCmd.bots_import_run`, `TauriCmd.bots_import_routine`, `TauriCmd.bots_import_plan`, `TauriCmd.bots_import_apply`, `TauriCmd.bots_import_undo`, `TauriCmd.bots_import_history`, `TauriCmd.bots_import_prompt` | Import bota z plików Grok Bota: przegląd, wybór, zastosowanie i cofnięcie. Brzegowe: niepełny eksport jest oznaczony; ponowny import dodaje tylko nowe wiadomości. | Boty → Import | do sprawdzenia | do uzupełnienia |
+| CMD-91 | ADE: `TauriCmd.automations_upcoming`, `TauriCmd.automation_task_postpone`, `TauriCmd.automation_task_skip` | Kalendarz zadań: najbliższe uruchomienia, przesunięcie i pominięcie jednego z nich. Brzegowe: przesunięcie w przeszłość jest odrzucane, a harmonogram idzie dalej. | Zaplanowane zadania | do sprawdzenia | do uzupełnienia |
+| CMD-92 | ADE: `TauriCmd.background_set_stay`, `TauriCmd.background_set_login`, `Settings.run_in_background` | Agent pracuje dalej po zamknięciu okna i może startować po zalogowaniu bez okna. Brzegowe: przy wyłączonym przełączniku zamknięcie okna działa jak dawniej; stan startu po zalogowaniu czytany jest z samego elementu logowania. | Ustawienia → Praca w tle | do sprawdzenia | do uzupełnienia |
+| CMD-93 | ADE: `TauriCmd.hidden_projects`, `TauriCmd.review_line_counts`, `ade/web/e2e/diff-patch.e2e.ts`, `ade/web/e2e/phones-hidden.e2e.ts`, `ade/web/e2e/serve-harness.e2e.ts`, `ade/web/e2e/spaces-and-models.e2e.ts`, `ade/web/e2e/thread-links.e2e.ts` | Lista ukrytych projektów, liczby zmienionych linii w przeglądzie oraz zestawy testów okna dla łatek, ukrytych telefonów, jednego wyboru modelu, przestrzeni i linków do wątków. Brzegowe: katalog, którego nie ma albo który nie jest repozytorium Git, nie ma liczb. | Panel boczny i przegląd zmian | do sprawdzenia | do uzupełnienia |
 
 ## Dynamiczne wejścia kompozytora
 
