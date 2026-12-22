@@ -380,7 +380,17 @@ impl Session {
         let id = resolve_id(dir, id)?;
         let path = dir.join(format!("{id}.jsonl"));
         let file = lock_file(&path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
-        match file.try_lock() {
+        let mut locked = file.try_lock();
+        if crate::handover::pending() {
+            // A child the old server forked right before its exec still holds the lock until its own exec.
+            // A copy here would move the windows to another session.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while matches!(locked, Err(TryLockError::WouldBlock)) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+                locked = file.try_lock();
+            }
+        }
+        match locked {
             Ok(()) => {
                 // Read under the journal lock. A stale message count could
                 // remove a file accepted just before the old process closed.
