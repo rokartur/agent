@@ -559,7 +559,7 @@ impl Call<'_> {
                 if !to.is_empty() && !self.bot.team.contains(&to) {
                     return Err(format!("{to} is not on your team."));
                 }
-                attach(self.app, file, &session.id, &to, &ipc::new_id())?;
+                attach(self.app, &session.id, &to, &ipc::new_id())?;
                 Ok(done(json!({ "message": "Handed over. Its history stays." }), format!("{} → {}", session.title, if to.is_empty() { "the user" } else { &to })))
             }
             "issue_list" => self.host_list(ForgeKind::Issues),

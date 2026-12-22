@@ -305,6 +305,7 @@ pub fn switch_agent(app: AppHandle, id: String, command: Vec<String>) -> Result<
     meta.command = command.clone();
     meta.agent_session.clear();
     meta.handoff |= prompted;
+    crate::bots::account_chosen(&mut meta);
     store.save_session(meta)?;
     sessions.forget(&id);
     Ok(())

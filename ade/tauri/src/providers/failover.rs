@@ -103,6 +103,7 @@ pub(super) fn switch_account(app: &AppHandle, id: &str, account: &str) -> Result
     meta.account = account.to_string();
     meta.agent_session.clear();
     meta.handoff |= prompted;
+    crate::bots::account_chosen(&mut meta);
     store.save_session(meta)?;
     sessions.forget(id);
     Ok(())

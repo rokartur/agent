@@ -366,7 +366,8 @@ export function Sidebar(props: Props) {
       setUndo({
         key: Date.now() + Math.random(),
         summary: `Gave it to ${bot.name}`,
-        message: `Gave the thread to ${bot.name}.`,
+        // Its history goes to that login with the next message.
+        message: `Gave the thread to ${bot.name}.${bot.account ? ` It goes on under the account ${bot.account}.` : ""}`,
         undo: async () => {
           await back();
           await refresh();
