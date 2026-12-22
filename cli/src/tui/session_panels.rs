@@ -168,8 +168,16 @@ impl App {
 
     pub(super) fn history_panel(&self, history: &HistoryPanel, width: usize) -> Vec<Line> {
         let HistoryPanel { tab, query, index, .. } = history;
-        let rows: Vec<list::Row> =
-            history.matches(&self.cwd, &self.session_id).iter().map(|prompt| list::Row { left: prompt.split_whitespace().collect::<Vec<_>>().join(" "), right: Vec::new() }).collect();
+        // The list puts 4 columns on each side of a row; one row wider than that would stack them all in two lines.
+        let room = width.saturating_sub(8);
+        let rows: Vec<list::Row> = history
+            .matches(&self.cwd, &self.session_id)
+            .iter()
+            .map(|prompt| {
+                let prompt = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+                list::Row { left: render::truncate(&vec![span(prompt, PLAIN)], room).into_iter().map(|cut| cut.text).collect(), right: Vec::new() }
+            })
+            .collect();
         let view = list::List {
             title: "History".into(),
             tabs: &history::SCOPES,

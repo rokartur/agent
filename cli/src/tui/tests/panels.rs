@@ -8,6 +8,15 @@ fn step_wraps_and_starts_over_from_an_unlisted_value() {
 }
 
 #[test]
+fn a_long_history_prompt_is_cut_so_every_prompt_takes_one_row() {
+    let app = test_app(&std::env::temp_dir());
+    let entry = |prompt: &str| history::Entry { prompt: prompt.into(), cwd: PathBuf::new(), session: String::new() };
+    let history = HistoryPanel { entries: vec![entry("i push"), entry(&"long prompt ".repeat(9))], tab: 0, query: Editor::new(), index: 0 };
+    let lines: Vec<String> = app.history_panel(&history, 30).iter().map(|line| line.iter().map(|s| s.text.as_str()).collect::<String>().trim_end().to_string()).collect();
+    assert_eq!(lines[lines.iter().position(|line| line == "  → i push").unwrap() + 1..][..2], ["    long prompt long prom…", ""]);
+}
+
+#[test]
 fn plugin_rows_keep_the_status_when_a_narrow_terminal_cuts_the_description() {
     let home = std::env::temp_dir().join(format!("agent-tui-plugins-{}", std::process::id()));
     let app = test_app(&home);
