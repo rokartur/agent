@@ -6,7 +6,7 @@ export type AuthFlow = AuthFlow_Serialize | AuthFlow_Deserialize;
 /**  A sign-in the welcome page started with the agent's own CLI. */
 export type AuthFlow_Deserialize = {
   id: string;
-  /**  The provider's id: `claudeAgent` or `codex`. */
+  /**  The provider's id: `claudeAgent`, `codex` or `antigravity`. */
   provider: string;
   method: string;
   /**  Every way this provider signs in here. */
@@ -20,7 +20,7 @@ export type AuthFlow_Deserialize = {
 /**  A sign-in the welcome page started with the agent's own CLI. */
 export type AuthFlow_Serialize = {
   id: string;
-  /**  The provider's id: `claudeAgent` or `codex`. */
+  /**  The provider's id: `claudeAgent`, `codex` or `antigravity`. */
   provider: string;
   method: string;
   /**  Every way this provider signs in here. */

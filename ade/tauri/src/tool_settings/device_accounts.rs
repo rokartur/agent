@@ -8,12 +8,16 @@ pub struct DeviceAccount {
     provider: String,
     name: String,
     pool: bool,
+    /// An API key, not a subscription.
+    key: bool,
     server: String,
 }
 #[derive(Serialize, specta::Type)]
 pub struct DeviceAccounts {
-    accounts: Vec<DeviceAccount>,
+    pub(super) accounts: Vec<DeviceAccount>,
     methods: Vec<DeviceLogin>,
+    /// The providers `DeviceAccountEdit::Key` takes.
+    keys: Vec<&'static str>,
 }
 #[derive(Serialize, specta::Type)]
 pub struct DeviceLogin {
@@ -24,10 +28,83 @@ pub struct DeviceLogin {
 #[derive(Deserialize, specta::Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DeviceAccountEdit {
-    Login { plugin: String, method: String, server: String, name: String, token: String, replace: bool },
-    Rotate { name: String, server: String, token: String },
-    Remove { provider: String, name: String },
+    Login {
+        plugin: String,
+        method: String,
+        server: String,
+        name: String,
+        token: String,
+        replace: bool,
+    },
+    Rotate {
+        name: String,
+        server: String,
+        token: String,
+    },
+    Remove {
+        provider: String,
+        name: String,
+    },
+    /// Saves an API key of a provider in `KEYS`.
+    Key {
+        provider: String,
+        name: String,
+        key: String,
+        replace: bool,
+    },
+    /// Swaps the account with the one before (`up`) or after it: a provider's first account goes first.
+    Move {
+        provider: String,
+        name: String,
+        up: bool,
+    },
 }
+
+/// The providers Agent CLI takes a saved API key for: Anthropic, OpenRouter and its `PRESETS` that need a key.
+const KEYS: [&str; 42] = [
+    "anthropic",
+    "openrouter",
+    "openai",
+    "groq",
+    "cerebras",
+    "mistral",
+    "xai",
+    "meta",
+    "deepseek",
+    "together",
+    "fireworks",
+    "deepinfra",
+    "novita",
+    "perplexity",
+    "huggingface",
+    "nvidia",
+    "baseten",
+    "nebius",
+    "scaleway",
+    "stackit",
+    "chutes",
+    "cortecs",
+    "fpt",
+    "firmware",
+    "302ai",
+    "conifer",
+    "celeris",
+    "orcarouter",
+    "vercel-ai-gateway",
+    "opencode",
+    "opencode-go",
+    "moonshotai",
+    "moonshotai-cn",
+    "kimi-coding",
+    "zai",
+    "zai-coding-cn",
+    "minimax",
+    "minimax-cn",
+    "alibaba-coding-plan",
+    "qwen-token-plan",
+    "xiaomi",
+    "ant-ling",
+];
 
 fn public(value: &str) -> bool {
     !value.trim().is_empty() && !value.contains(char::is_control) && ade_core::log::redact(value) == value
@@ -116,6 +193,33 @@ pub(super) fn edit(home: &Path, change: Option<DeviceAccountEdit>) -> Result<Dev
                     }
                     old["token"] = json!(token_value(&token)?);
                 }
+                DeviceAccountEdit::Key { provider, name, key, replace } => {
+                    if !KEYS.contains(&provider.as_str()) {
+                        return Err("Choose a provider that takes an API key.".into());
+                    }
+                    let name = name.trim();
+                    if !public(name) {
+                        return Err("Enter an account name.".into());
+                    }
+                    let key = token_value(&key).map_err(|_| "Enter an API key without spaces.")?;
+                    let list = accounts.entry(provider).or_insert_with(|| json!([])).as_array_mut().ok_or("The account list is invalid.")?;
+                    let new = json!({"name":name,"type":"api_key","key":key});
+                    match list.iter_mut().find(|row| row["name"] == name) {
+                        // Never write a key over a subscription, which only a new sign-in brings back.
+                        Some(old) if old["type"] != "api_key" => return Err(format!("{name} is a subscription of this provider. Name the key differently.")),
+                        Some(_) if !replace => return Err("This account exists. Confirm replacement before saving.".into()),
+                        Some(old) => *old = new,
+                        None => list.push(new),
+                    }
+                }
+                DeviceAccountEdit::Move { provider, name, up } => {
+                    let list = accounts.get_mut(&provider).and_then(Value::as_array_mut).ok_or("Unknown provider.")?;
+                    let at = list.iter().position(|row| row["name"] == name).ok_or("The account no longer exists.")?;
+                    let to = if up { at.checked_sub(1) } else { Some(at + 1).filter(|to| *to < list.len()) };
+                    if let Some(to) = to {
+                        list.swap(at, to);
+                    }
+                }
                 DeviceAccountEdit::Remove { provider, name } => {
                     let list = accounts.get_mut(&provider).and_then(Value::as_array_mut).ok_or("Unknown provider.")?;
                     let index = list.iter().position(|row| row["name"] == name).ok_or("The account no longer exists.")?;
@@ -138,16 +242,49 @@ pub(super) fn edit(home: &Path, change: Option<DeviceAccountEdit>) -> Result<Dev
             if let Some(name) = item["name"].as_str().filter(|name| public(name)) {
                 let pool = provider == "usagefleet" && item["type"] == "usagefleet";
                 let server = if pool { item["url"].as_str().and_then(server_url).unwrap_or_default() } else { "" };
-                accounts.push(DeviceAccount { provider: provider.clone(), name: name.into(), pool, server: server.into() });
+                accounts.push(DeviceAccount { provider: provider.clone(), name: name.into(), pool, key: item["type"] == "api_key", server: server.into() });
             }
         }
     }
-    Ok(DeviceAccounts { accounts, methods })
+    Ok(DeviceAccounts { accounts, methods, keys: KEYS.to_vec() })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn api_keys_save_several_to_a_provider_move_and_never_return() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(".agents/accounts.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"anthropic":[{"name":"claude","type":"oauth","access":"a","refresh":"r","expires":1}]}"#).unwrap();
+        let save = |provider: &str, name: &str, key: &str, replace| edit(home.path(), Some(DeviceAccountEdit::Key { provider: provider.into(), name: name.into(), key: key.into(), replace }));
+        save("openai", "home", "private-one", false).unwrap();
+        save("openai", " work ", "private-two\n", false).unwrap();
+        assert!(save("openai", "work", "private-three", false).is_err());
+        save("openai", "work", "private-three", true).unwrap();
+        for (provider, name, key) in [("codex", "x", "k"), ("openai", "", "k"), ("openai", "x", " "), ("openai", "x", "a b"), ("anthropic", "claude", "k")] {
+            assert!(save(provider, name, key, true).is_err(), "{provider} {name}");
+        }
+        let shift = |name: &str, up| edit(home.path(), Some(DeviceAccountEdit::Move { provider: "openai".into(), name: name.into(), up })).unwrap();
+        shift("home", true);
+        let view = shift("work", true);
+        let rows: Vec<_> = view.accounts.iter().map(|a| (a.provider.as_str(), a.name.as_str(), a.key)).collect();
+        assert_eq!(rows, [("anthropic", "claude", false), ("openai", "work", true), ("openai", "home", true)]);
+        assert!(!serde_json::to_string(&view).unwrap().contains("private-"));
+        assert_eq!(files::read(&path).unwrap()["openai"][0], json!({"name":"work","type":"api_key","key":"private-three"}));
+        assert_eq!(files::read(&path).unwrap()["anthropic"][0]["refresh"], "r");
+    }
+
+    #[test]
+    fn keys_are_the_providers_the_cli_takes_a_key_for() {
+        let models = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cli/src/api/models.rs");
+        let source = std::fs::read_to_string(models).unwrap();
+        let presets: Vec<&str> =
+            source.lines().filter_map(|line| line.trim().strip_prefix("Preset { name: \"")).filter(|line| !line.contains("api_key_env: \"\"")).map(|line| line.split('"').next().unwrap()).collect();
+        assert_eq!(KEYS[2..], presets);
+    }
     #[test]
     fn pool_credentials_never_return_with_the_account_list() {
         let home = tempfile::tempdir().unwrap();

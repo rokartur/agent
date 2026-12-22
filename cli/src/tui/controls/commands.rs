@@ -67,7 +67,10 @@ impl App {
             "clear" | "clone" | "import" | "move" => self.window_session_action(client, name, args),
             "btw" => self.window_side_question(client, args),
             "account" if args.starts_with("--") => {
-                self.ready_for_change()?;
+                // Reading the accounts again is safe during a turn: each request picks its account anew.
+                if args != "--sync" {
+                    self.ready_for_change()?;
+                }
                 if self.stream.thread_limit().is_some() || self.stream.mode_limit(client).is_some_and(|limit| limit != Limit::FullAccess) {
                     return Err("Manage accounts on the trusted device.".into());
                 }

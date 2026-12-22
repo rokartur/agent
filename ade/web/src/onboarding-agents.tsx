@@ -1,5 +1,5 @@
-// The welcome page's agents (WIN-31..35), after T3 Code's AgentsSection and WelcomeAgentSetup: Claude Code, Codex and
-// Antigravity first, the other agents on this computer, then Add more agents. Set up prepares the agents in
+// The welcome page's agents (WIN-31..35), after T3 Code's AgentsSection and WelcomeAgentSetup: Agent and Antigravity.
+// With `providers.showAll` the other agents on this computer and Add more agents follow. Set up prepares the agents in
 // order; the page opens the first queued agent that still needs work and walks it through numbered steps. Installs and
 // sign-ins run in Rust (`ade/tauri/src/onboarding`); the page asks after them while they run.
 import { Button } from "@rokartur/ui/button";
@@ -42,7 +42,14 @@ import {
   type SetupStep,
 } from "./onboarding-model";
 import { ProviderMark } from "./provider-detail";
-import { authText, rowStatus, type ProviderStatus, type ProvidersView, type TerminalCommand } from "./providers";
+import {
+  authText,
+  offeredProviders,
+  rowStatus,
+  type ProviderStatus,
+  type ProvidersView,
+  type TerminalCommand,
+} from "./providers";
 import { providerAuthCommand, providerChange, providerStatus, providersView } from "./providers-ipc";
 
 const ProviderAuthTerminal = lazy(async () => ({
@@ -60,6 +67,10 @@ const FRESH_MS = 5 * 60_000;
 const POLL_MS = 400;
 /** How long Set up waits for the agent's status to show a finished step before it stops. */
 const STEP_SETTLE_MS = 45_000;
+/** Agent downloads Antigravity itself, so it has no command to show. */
+const installCommand = (agent: Agent) => (agent.entry.id === "antigravity" ? "" : agent.entry.install.trim());
+const DOWNLOADS = "Downloads the official CLI from Google, which needs 1.25 GiB of free space";
+
 /** Installer output shown under a failed install. */
 const OUTPUT_LINES = 12;
 
@@ -73,9 +84,11 @@ export type Notify = (notice: {
 /** Every agent with what settings, `PATH` and its last check say: shared by the page, to enable Start, and the section. */
 export function useWelcomeAgents() {
   const view = useQuery({ queryKey: PROVIDERS_KEY, queryFn: providersView });
+  // Conversations of the agents no longer offered can still be brought in.
   const entries = view.data?.providers ?? [];
+  const offered = offeredProviders(view.data);
   const checks = useQueries({
-    queries: entries.map((entry) => ({
+    queries: offered.map((entry) => ({
       queryKey: statusKey(entry.id, entry.default_account),
       queryFn: () => providerStatus(entry.id, entry.default_account),
       enabled: entry.enabled && entry.path !== null,
@@ -83,7 +96,7 @@ export function useWelcomeAgents() {
       retry: false,
     })),
   });
-  const agents: Agent[] = entries.map((entry, index) => {
+  const agents: Agent[] = offered.map((entry, index) => {
     const check = checks[index];
     const runnable = entry.enabled && entry.path !== null;
     return {
@@ -93,7 +106,14 @@ export function useWelcomeAgents() {
     };
   });
   const groups = groupAgents(agents);
-  return { view, entries, agents, ...groups, checking: view.isPending || groups.checking };
+  return {
+    view,
+    entries,
+    agents,
+    all: offered.length === entries.length,
+    ...groups,
+    checking: view.isPending || groups.checking,
+  };
 }
 
 /** The agent `id` as the query cache holds it now: Set up reads the latest, since a step can finish minutes later. */
@@ -548,7 +568,7 @@ export function AgentsSection({
   readonly notify: Notify;
 }) {
   const client = useQueryClient();
-  const { checking, readyCount, firstClass, found, available } = agents;
+  const { all, checking, readyCount, firstClass, found, available } = agents;
   const [terminal, setTerminal] = useState<{ id: string; command: TerminalCommand } | null>(null);
   const [moreOpen, setMoreOpen] = useState<boolean | null>(null);
   const [adding, setAdding] = useState(false);
@@ -695,24 +715,29 @@ export function AgentsSection({
               Checking this computer…
             </p>
           ) : null}
-          <button
-            type="button"
-            aria-expanded={showMore}
-            onClick={() => setMoreOpen(!showMore)}
-            className="group flex min-h-10 w-full items-center gap-3 rounded-md text-left"
-          >
-            <RowIcon>
-              <Icon name="plus" className="size-4" />
-            </RowIcon>
-            <span
-              className={cn("text-sm group-hover:text-foreground", listsAgents ? "text-secondary" : "text-foreground")}
+          {all ? (
+            <button
+              type="button"
+              aria-expanded={showMore}
+              onClick={() => setMoreOpen(!showMore)}
+              className="group flex min-h-10 w-full items-center gap-3 rounded-md text-left"
             >
-              {listsAgents ? "Add more agents" : "Set up an agent"}
-            </span>
-            {showMore ? null : <AgentMarks agents={available} />}
-            <Icon name="chevron-down" className={cn("ml-auto size-4 text-secondary", showMore && "rotate-180")} />
-          </button>
-          {showMore ? (
+              <RowIcon>
+                <Icon name="plus" className="size-4" />
+              </RowIcon>
+              <span
+                className={cn(
+                  "text-sm group-hover:text-foreground",
+                  listsAgents ? "text-secondary" : "text-foreground",
+                )}
+              >
+                {listsAgents ? "Add more agents" : "Set up an agent"}
+              </span>
+              {showMore ? null : <AgentMarks agents={available} />}
+              <Icon name="chevron-down" className={cn("ml-auto size-4 text-secondary", showMore && "rotate-180")} />
+            </button>
+          ) : null}
+          {all && showMore ? (
             <div>
               <div className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
                 {available.map((agent) => (
@@ -898,7 +923,9 @@ export function SetupAgentRow({
           size="sm"
           variant={primary ? "primary" : "secondary"}
           aria-label={`Set up ${agent.entry.name}`}
-          title={phase === "install" ? `Runs ${agent.entry.install}` : undefined}
+          title={
+            phase === "install" ? (installCommand(agent) ? `Runs ${installCommand(agent)}` : DOWNLOADS) : undefined
+          }
           disabled={!canSetUp}
           onClick={() => setup.start([id])}
         >
@@ -1192,7 +1219,7 @@ function StepBody({
       const preparing = setup.preparing.has(id);
       const startError = setup.installErrors.get(id) ?? null;
       const failed = startError !== null || install?.phase === "failed";
-      const command = agent.entry.install.trim();
+      const command = installCommand(agent);
       const output = failed ? (install?.output ?? []).slice(-OUTPUT_LINES) : [];
       return (
         <>
@@ -1206,10 +1233,12 @@ function StepBody({
               {running
                 ? "Installing…"
                 : preparing
-                  ? "Starting the official installer…"
+                  ? "Starting the install…"
                   : install?.phase === "cancelled"
                     ? "Install stopped."
-                    : "Installs with the official installer."}
+                    : command
+                      ? "Installs with the official installer."
+                      : `${DOWNLOADS}.`}
             </StepText>
           )}
           {running && install && install.output.length > 0 ? (
@@ -1227,7 +1256,11 @@ function StepBody({
           ) : null}
           <StepActions>
             {!running && !preparing ? (
-              <Button size="sm" disabled={!canSetUp || !command} onClick={() => setup.retryInstall(id)}>
+              <Button
+                size="sm"
+                disabled={!canSetUp || !agent.entry.install.trim()}
+                onClick={() => setup.retryInstall(id)}
+              >
                 {failed ? "Retry" : "Install"}
               </Button>
             ) : null}

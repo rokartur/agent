@@ -71,7 +71,7 @@ import {
   getCloneDirectoryPath,
   resolveProjectPathForDispatch,
 } from "./project-sources-model";
-import { providerAgents } from "./providers";
+import { offeredProviders, providerAgents } from "./providers";
 import { providersView } from "./providers-ipc";
 
 /** The query the Environments page reads (`ENVIRONMENTS_QUERY` in environment-page.tsx), named here so the shell does
@@ -264,10 +264,8 @@ export function LinkQuestionBody({
 /** The agents a link's `provider` may name: the enabled, installed ones, as the composer's picker lists them. */
 async function startableAgents(client: QueryClient, project: string) {
   try {
-    return providerAgents(
-      await client.fetchQuery({ queryKey: ["providers"], queryFn: providersView, staleTime: 30_000 }),
-      project,
-    );
+    const view = await client.fetchQuery({ queryKey: ["providers"], queryFn: providersView, staleTime: 30_000 });
+    return providerAgents({ ...view, providers: offeredProviders(view) }, project);
   } catch {
     // An installation that only finds agents on PATH.
     return agentsOnPath();

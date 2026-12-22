@@ -1283,3 +1283,48 @@ fn plugin_cli_validates_the_manifest_then_copies_updates_lists_and_removes_it() 
     command(&["remove", "usagefleet"], 0);
     assert!(!path.exists());
 }
+
+#[test]
+fn an_antigravity_turn_out_of_quota_continues_on_the_next_account_in_its_own_profile() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = temporary_repository("antigravity-accounts");
+    let api = fake_api(vec![]);
+    let bin = home.dir.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let agy = bin.join("agy");
+    // Its profile's name decides what it answers; `log` gets each prompt with the environment it ran in.
+    fs::write(
+        &agy,
+        r#"#!/bin/sh
+who=$(basename "$GEMINI_HOME")
+while read -r line; do
+    id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+    say() { printf '{"jsonrpc":"2.0","id":%s,%s}\n' "$id" "$1"; }
+    case "$line" in
+        *'"session/new"'*) say '"result":{"sessionId":"s","configOptions":[{"id":"model","options":[{"value":"gem","name":"Gem"}]}]}' ;;
+        *'"session/prompt"'*)
+            echo "$who key=$GEMINI_API_KEY args=$*" >> "$HOME/log"
+            if [ "$who" = spent ]; then say '"error":{"code":-32000,"message":"RESOURCE_EXHAUSTED: quota exceeded"}'; continue; fi
+            printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"from %s"}}}}\n' "$who"
+            say '"result":{"stopReason":"end_turn"}' ;;
+        *) say '"result":{}' ;;
+    esac
+done
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&agy, fs::Permissions::from_mode(0o700)).unwrap();
+    let profile = |name: &str| json!({"name":name,"home":home.dir.join(name),"personal":true});
+    fs::create_dir_all(home.dir.join(".agents")).unwrap();
+    fs::write(home.dir.join(".agents/antigravity.json"), json!({"accounts": [profile("spent"), profile("fresh")]}).to_string()).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let ask = || capture(local_agent(&home, &api).env("PATH", &path).env("GEMINI_API_KEY", "ambient").args(["-p", "--model", "antigravity/gem", "hi"]), "", 0);
+    let (out, notices) = ask();
+    assert!(out.contains("from fresh"), "{out} {notices}");
+    let log = fs::read_to_string(home.dir.join("log")).unwrap();
+    let ran: Vec<&str> = log.lines().map(|line| line.split(' ').next().unwrap()).collect();
+    assert_eq!(ran, ["spent", "fresh"], "{log}");
+    // The ambient key would have billed another account.
+    assert!(log.lines().all(|line| line.contains("key= ") && line.contains("args=acp --gemini-dir ")), "{log}");
+}

@@ -84,6 +84,9 @@ pub struct ProviderEntry {
     pub t3: Option<String>,
     /// Added on this page as a local ACP command.
     pub custom: bool,
+    /// The window offers it: Agent and Antigravity. The others stay listed for the threads they began and for
+    /// `providers.showAll`, which offers every one.
+    pub offered: bool,
     pub run: RunPath,
     /// The command line a session of the provider starts with, as `start_session` and `switch_agent` take it: the
     /// agent's settings and account apply when it starts.
@@ -474,6 +477,7 @@ pub async fn provider_status(app: AppHandle, id: String, account: String, refres
     let key = (id.clone(), account.clone());
     let probes = app.state::<Probes>();
     let refresh = refresh || load_models;
+    let unproven = |app: &AppHandle| (id == "antigravity").then(|| antigravity_auth::unproven(&app.state::<Mutex<Store>>().lock().unwrap(), &account)).flatten();
     let started = loop {
         if let Some(status) = probes.statuses.lock().unwrap().get(&key).filter(|status| !refresh && store::now_ms().saturating_sub(status.checked_at) < FRESH_MS) {
             return Ok(status.clone());
@@ -495,7 +499,9 @@ pub async fn provider_status(app: AppHandle, id: String, account: String, refres
             // that came back without models does not answer `load_models`: the loop starts a probe that loads them.
             Err(waiting) => {
                 let _ = waiting.recv().await;
-                if let Some(status) = probes.statuses.lock().unwrap().get(&key).filter(|status| !load_models || !status.models.is_empty()) {
+                // Models it loaded while a sign-in is still unproven came from the sign-in before that one.
+                let outdated = load_models && unproven(&app).is_some();
+                if let Some(status) = probes.statuses.lock().unwrap().get(&key).filter(|status| !load_models || !status.models.is_empty() && !outdated) {
                     return Ok(status.clone());
                 }
             }
@@ -503,6 +509,7 @@ pub async fn provider_status(app: AppHandle, id: String, account: String, refres
     };
     let checks = maintenance::checks(&app.state::<Mutex<Store>>().lock().unwrap());
     let update = if checks && refresh && id.starts_with("custom:") { registry::refresh(&app, &id).await.err() } else { None };
+    let sign_in = unproven(&app);
     let target = {
         let store = app.state::<Mutex<Store>>();
         let store = store.lock().unwrap();
@@ -517,6 +524,15 @@ pub async fn provider_status(app: AppHandle, id: String, account: String, refres
         if status.health == Health::Ready {
             status.health = Health::Warning
         }
+    }
+    if id == "antigravity" {
+        // A sign-in that finished since the last check joins Agent CLI's accounts.
+        let store = app.state::<Mutex<Store>>();
+        let store = store.lock().unwrap();
+        if status.as_ref().is_ok_and(|status| status.steps.iter().any(|step| step.name == "Models" && step.ok)) {
+            antigravity_auth::verified(&store, &account, sign_in.as_deref());
+        }
+        antigravity_auth::sync(&store);
     }
     if let Ok(status) = &status {
         probes.statuses.lock().unwrap().insert(key.clone(), status.clone());
@@ -537,6 +553,7 @@ pub fn provider_change(store: State<Mutex<Store>>, probes: State<Probes>, change
     if let Some(id) = forgotten {
         probes.statuses.lock().unwrap().retain(|(probed, _), _| *probed != id);
     }
+    antigravity_auth::sync(&store);
     Ok(catalog::view(&store))
 }
 
@@ -556,6 +573,10 @@ pub fn provider_auth_command(
     let command = accounts::auth_command(&store, &id, &account, action, method.as_deref())?;
     if id == "cursor" {
         sessions.stop_grok(&store, &account)?;
+    }
+    if id == "antigravity" {
+        // The first sign-in makes the profile: Agent's threads run on it from now on too.
+        antigravity_auth::sync(&store);
     }
     // The login changes under the probe: the next status asks again.
     probes.statuses.lock().unwrap().remove(&(id, account));

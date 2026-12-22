@@ -35,6 +35,20 @@ impl Installs {
     }
 
     fn start_with(&self, id: &str, line: &str, redact: fn(&str) -> String, limit: Duration) -> InstallState {
+        let command = line.to_string();
+        self.begin(id, line, move |run| execute(run, &command, redact, limit))
+    }
+
+    /// Installs provider `id` with `work` instead of a shell line, or answers with the install already running for it.
+    /// `work` can ask whether the page stopped it; `about` says what it does.
+    pub fn start_task(&self, id: &str, about: &str, work: impl FnOnce(&dyn Fn() -> bool) -> Result<(), String> + Send + 'static) -> InstallState {
+        self.begin(id, about, move |run| match work(&|| run.stop.load(Ordering::SeqCst)) {
+            Ok(()) => finish(run, InstallPhase::Succeeded, None, String::new()),
+            Err(message) => finish(run, InstallPhase::Failed, None, message),
+        })
+    }
+
+    fn begin(&self, id: &str, command: &str, work: impl FnOnce(&Arc<Run>) + Send + 'static) -> InstallState {
         let mut runs = self.runs.lock().unwrap();
         if let Some(run) = runs.get(id) {
             let state = run.state.lock().unwrap().clone();
@@ -45,7 +59,7 @@ impl Installs {
         let state = InstallState {
             id: id.to_string(),
             phase: InstallPhase::Running,
-            command: line.to_string(),
+            command: command.to_string(),
             output: Vec::new(),
             exit_code: None,
             message: String::new(),
@@ -54,8 +68,7 @@ impl Installs {
         };
         let run = Arc::new(Run { state: Mutex::new(state.clone()), stop: AtomicBool::new(false) });
         runs.insert(id.to_string(), run.clone());
-        let line = line.to_string();
-        std::thread::spawn(move || execute(&run, &line, redact, limit));
+        std::thread::spawn(move || work(&run));
         state
     }
 
@@ -199,6 +212,27 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn a_task_ends_as_it_answers_and_learns_that_it_was_stopped() {
+        let installs = Installs::default();
+        installs.start_task("good", "Downloads it", |_| Ok(()));
+        assert_eq!(settled(&installs, "good").phase, InstallPhase::Succeeded);
+        installs.start_task("bad", "Downloads it", |_| Err("No connection.".into()));
+        let bad = settled(&installs, "bad");
+        assert_eq!((bad.phase, bad.message.as_str()), (InstallPhase::Failed, "No connection."));
+        let (send, receive) = std::sync::mpsc::channel();
+        installs.start_task("stopped", "Downloads it", move |stopped| {
+            while !stopped() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            send.send(()).unwrap();
+            Ok(())
+        });
+        installs.cancel("stopped");
+        receive.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(settled(&installs, "stopped").phase, InstallPhase::Cancelled);
     }
 
     #[test]

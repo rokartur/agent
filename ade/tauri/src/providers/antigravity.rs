@@ -93,21 +93,34 @@ pub(crate) fn offer(store: &Store, env: &mut Vec<(String, String)>) {
     }
 }
 
-fn get(url: &str, dest: &Path, max: u64) -> Result<(), String> {
+fn get(url: &str, dest: &Path, max: u64, stopped: &dyn Fn() -> bool) -> Result<(), String> {
     let curl = tools::tool(if cfg!(windows) { "curl.exe" } else { "curl" })?;
-    let output = curl
+    let mut child = curl
         .sealed()
         .args(["-q", "--fail", "--silent", "--proto", "=https", "--connect-timeout", "10", "--max-time", "300", "--max-filesize", &max.to_string(), "--output"])
         .arg(dest)
         .arg(url)
         .stdin(Stdio::null())
-        .status()
+        .spawn()
         .map_err(|e| e.to_string())?;
-    if !output.success() || !dest.metadata().is_ok_and(|m| m.len() > 0 && m.len() <= max) {
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        if stopped() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(STOPPED.into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    if !status.success() || !dest.metadata().is_ok_and(|m| m.len() > 0 && m.len() <= max) {
         return Err("Could not download the official Antigravity release. Check the connection and available space.".into());
     }
     Ok(())
 }
+
+const STOPPED: &str = "Installation stopped.";
 
 fn hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -157,13 +170,13 @@ fn extract(archive: &Path, dest: &Path) -> Result<(), String> {
     file.set_permissions(fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())
 }
 
-fn stage(root: &Path) -> Result<tempfile::TempDir, String> {
+fn stage(root: &Path, stopped: &dyn Fn() -> bool) -> Result<tempfile::TempDir, String> {
     let canonical = root.canonicalize().map_err(|e| e.to_string())?;
     let disks = sysinfo::Disks::new_with_refreshed_list();
     if disks.list().iter().filter(|d| canonical.starts_with(d.mount_point())).max_by_key(|d| d.mount_point().components().count()).is_some_and(|d| d.available_space() < MAX) {
         return Err("Free at least 1.25 GiB to install Antigravity.".into());
     }
-    stage_release(root, get)
+    stage_release(root, |url, dest, max| get(url, dest, max, stopped))
 }
 
 fn stage_release(root: &Path, fetch: impl Fn(&str, &Path, u64) -> Result<(), String>) -> Result<tempfile::TempDir, String> {
@@ -208,6 +221,38 @@ fn remove(store: &Store) -> Result<(), String> {
     // Never recursively delete an existing directory, even with a receipt.
     fs::remove_file(dir.join(BIN)).and_then(|_| fs::remove_file(dir.join("version"))).and_then(|_| fs::remove_dir(dir)).map_err(|e| e.to_string())
 }
+
+fn busy() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    BUSY.try_lock().map_err(|_| "An Antigravity installation is already in progress.".into())
+}
+
+/// Installs the runtime for the welcome page, where Set up is the user's consent. `stopped` ends the download, and is
+/// read once more before it becomes the runtime.
+pub(crate) fn install(app: &AppHandle, stopped: impl Fn() -> bool) -> Result<(), String> {
+    let _busy = busy()?;
+    download(app, stopped)
+}
+
+/// Downloads, verifies and places the runtime. The caller holds `BUSY`.
+fn download(app: &AppHandle, stopped: impl Fn() -> bool) -> Result<(), String> {
+    let state = app.state::<Mutex<Store>>();
+    let root = {
+        let store = state.lock().unwrap();
+        allowed(&store, false)?;
+        store.root.clone()
+    };
+    let staged = stage(&root, &stopped)?;
+    let store = state.lock().unwrap();
+    allowed(&store, false)?;
+    if stopped() {
+        return Err(STOPPED.into());
+    }
+    fs::rename(staged.path().join("ready"), store.root.join(DIR)).map_err(|e| e.to_string())?;
+    drop(store);
+    app.state::<Probes>().statuses.lock().unwrap().retain(|(id, _), _| id != ID);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn provider_antigravity_runtime(app: AppHandle, action: String, confirmed: bool) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -216,21 +261,13 @@ pub async fn provider_antigravity_runtime(app: AppHandle, action: String, confir
             if !confirmed || !matches!(action.as_str(), "install" | "remove") {
                 return Err("Confirm the Antigravity runtime change.".into());
             }
-            let _busy = BUSY.try_lock().map_err(|_| "An Antigravity installation is already in progress.")?;
+            let _busy = busy()?;
             if action == "remove" {
-                remove(&state.lock().unwrap())?
+                remove(&state.lock().unwrap())?;
+                app.state::<Probes>().statuses.lock().unwrap().retain(|(id, _), _| id != ID);
             } else {
-                let root = {
-                    let store = state.lock().unwrap();
-                    allowed(&store, false)?;
-                    store.root.clone()
-                };
-                let staged = stage(&root)?;
-                let store = state.lock().unwrap();
-                allowed(&store, false)?;
-                fs::rename(staged.path().join("ready"), store.root.join(DIR)).map_err(|e| e.to_string())?;
+                download(&app, || false)?;
             }
-            app.state::<Probes>().statuses.lock().unwrap().retain(|(id, _), _| id != ID);
         }
         let store = state.lock().unwrap();
         Ok(json!({"version":installed(&store.root),"pathAvailable":catalog::locate("agy").is_some()}))

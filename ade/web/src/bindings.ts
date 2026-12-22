@@ -817,14 +817,22 @@ export type DeviceAccount = {
 	provider: string,
 	name: string,
 	pool: boolean,
+	/**  An API key, not a subscription. */
+	key: boolean,
 	server: string,
 };
 
-export type DeviceAccountEdit = { type: "login"; plugin: string; method: string; server: string; name: string; token: string; replace: boolean } | { type: "rotate"; name: string; server: string; token: string } | { type: "remove"; provider: string; name: string };
+export type DeviceAccountEdit = { type: "login"; plugin: string; method: string; server: string; name: string; token: string; replace: boolean } | { type: "rotate"; name: string; server: string; token: string } | { type: "remove"; provider: string; name: string } | 
+/**  Saves an API key of a provider in `KEYS`. */
+{ type: "key"; provider: string; name: string; key: string; replace: boolean } | 
+/**  Swaps the account with the one before (`up`) or after it: a provider's first account goes first. */
+{ type: "move"; provider: string; name: string; up: boolean };
 
 export type DeviceAccounts = {
 	accounts: DeviceAccount[],
 	methods: DeviceLogin[],
+	/**  The providers `DeviceAccountEdit::Key` takes. */
+	keys: string[],
 };
 
 export type DeviceKind = "simulator" | "android";
@@ -3641,6 +3649,11 @@ export type ProviderEntry_Deserialize = {
 	t3?: string | null,
 	/**  Added on this page as a local ACP command. */
 	custom: boolean,
+	/**
+	 *  The window offers it: Agent and Antigravity. The others stay listed for the threads they began and for
+	 *  `providers.showAll`, which offers every one.
+	 */
+	offered: boolean,
 	run: RunPath,
 	/**
 	 *  The command line a session of the provider starts with, as `start_session` and `switch_agent` take it: the
@@ -3683,6 +3696,11 @@ export type ProviderEntry_Serialize = {
 	t3: string | null,
 	/**  Added on this page as a local ACP command. */
 	custom: boolean,
+	/**
+	 *  The window offers it: Agent and Antigravity. The others stay listed for the threads they began and for
+	 *  `providers.showAll`, which offers every one.
+	 */
+	offered: boolean,
 	run: RunPath,
 	/**
 	 *  The command line a session of the provider starts with, as `start_session` and `switch_agent` take it: the

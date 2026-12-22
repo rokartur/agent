@@ -13,24 +13,6 @@ const Terminal = lazy(async () => ({ default: (await import("./provider-auth-ter
 const load = (change: DeviceAccountEdit | null) => invoke<DeviceAccounts>("device_accounts", { change });
 export type AccountMode = "/login" | "/logout" | "/usagefleet";
 
-export function DeviceAccountButtons({ locked }: { locked: boolean }) {
-  const [mode, open] = useState<AccountMode>();
-  return (
-    <div className="flex flex-wrap gap-2 px-3 sm:px-4">
-      <Button size="sm" variant="secondary" disabled={locked} onClick={() => open("/login")}>
-        Add CLI account
-      </Button>
-      <Button size="sm" variant="secondary" disabled={locked} onClick={() => open("/logout")}>
-        Remove CLI account
-      </Button>
-      <Button size="sm" variant="secondary" disabled={locked} onClick={() => open("/usagefleet")}>
-        UsageFleet
-      </Button>
-      {mode && <DeviceAccountDialog mode={mode} close={() => open(undefined)} />}
-    </div>
-  );
-}
-
 export default function DeviceAccountDialog({
   mode,
   session,

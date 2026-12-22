@@ -16,13 +16,31 @@ See `PROVIDERS` and `PRESETS` in `api/models.rs` for the live built-in provider 
 
 ## Accounts
 
-`~/.agents/accounts.json` (`api/accounts.rs`): every saved account in priority order per provider, with its secret. `/account` lists them in that order and Shift+↑↓ moves the selected one (`Client::move_account`). Writes go through a 0600 temp file and a rename, under `<path>.lock`, so two agent processes saving at once keep each other's accounts. Only OpenRouter falls back to an environment key (`OPENROUTER_API_KEY`) when no key is saved. Its models appear only with a key. Anthropic uses accounts saved through `/login`.
+`~/.agents/accounts.json` (`api/accounts.rs`): every saved account in priority order per provider, with its secret. `/account` lists them in that order and Shift+↑↓ moves the selected one (`Client::move_account`). Writes go through a 0600 temp file and a rename, under `<path>.lock`, so two agent processes saving at once keep each other's accounts. OpenRouter and the custom providers fall back to their environment key when no key is saved. OpenRouter's models appear only with a key. Anthropic uses accounts saved through `/login`.
+
+An API key saved under a `PRESETS` name, such as `"openai": [{"name": "work", "type": "api_key", "key": "…"}]`, turns that provider on without a `custom_providers` entry. `/login` and ADE's Settings → Providers write these. Several keys of one provider fail over in order like other accounts (not with `accounts.switch_at_percent` at 0), and each lists its own models. A `custom_providers` entry of the same name keeps its own `base_url`, and the saved keys go there.
 
 OAuth accounts report subscription windows (5h, 7d) in percent; `/usage` and `/account` show them. API keys have none.
 
 An OpenAI API key (`/login`, API key, OpenAI) is an `openai-codex` account, so failover moves a turn from a ChatGPT subscription over its limit to the key. It sends the same Responses body to `{OPENAI_BASE_URL}/responses` (default `https://api.openai.com/v1`) with the key as Bearer, and images to `/images/generations` and `/images/edits`. OpenAI's `GET /models` lists embedding, audio and image models and no sizes, so the catalog keeps only the ids a ChatGPT login lists or OpenRouter lists with tool calling as `openai/<id>`, at OpenRouter's sizes; the key's list fails to load when OpenRouter's does.
 
 A usagefleet pool (`Secret::Pool`, `"type": "usagefleet"` with `url` and `token`) is a `usagefleet` account, its models `usagefleet/<provider>/<id>`. Its catalog is the server's OpenAI model list, which names only the providers with an account in the pool; Claude models then take their context window from the Anthropic list (`anthropic-version`). Claude requests go to `{url}/api/v1/pool/v1/messages`, GPT and Grok ones to `{url}/api/v1/pool/v1/responses` as Codex or xAI Responses bodies, all with the device token as `x-api-key`. The server spreads them over the subscriptions connected to it and answers with the windows of all of them together plus `x-usagefleet-pool-accounts`, so two subscriptions at 40% read "80% of 200%". `x-session-id` keeps one agent process on the subscription that holds its prompt cache. Such an account sends no gzip and no message threads, and skips headroom and `ANTHROPIC_BASE_URL`.
+
+### Antigravity
+
+Antigravity's models run through Google's `agy acp` (`api/antigravity.rs`), never through its API. ADE writes the accounts to `~/.agents/antigravity.json`; without that file the CLI uses the sign-in `agy` already has. They are in a file of their own because an older CLI refuses an `accounts.json` with an entry type it does not know.
+
+```json
+{"enabled": true, "accounts": [{"name": "work", "home": "/path/to/profile"}, {"name": "agy"}]}
+```
+
+- `home` is the account's own profile folder. An entry without it is the sign-in of `agy` itself.
+- `key` is a `keychain:<service>` or `op://…` reference, never a key. The CLI reads it when it starts `agy` and gives it to that process only.
+- `"enabled": false` hides Antigravity's models.
+
+The CLI reads the file again before each Antigravity request, so a removed account or a turned-off provider counts from the next one. Without any account left, requests use the sign-in of `agy` itself; only `"enabled": false` stops them, as does a file that cannot be read.
+
+A turn that runs out of quota before it streamed or ran anything continues on the next account. Otherwise the account counts as limited for `AGY_LIMITED_FOR` and the next message goes to another one. With `accounts.switch_at_percent` at 0 requests stay on the pinned or first account.
 
 ## Choosing an account, failover
 

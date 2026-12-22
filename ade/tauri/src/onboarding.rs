@@ -60,7 +60,7 @@ fn harness() -> bool {
 }
 
 /// A variable only the test harness sets: outside it, a user's environment never changes the welcome page.
-fn harness_var(name: &str) -> Option<String> {
+pub(crate) fn harness_var(name: &str) -> Option<String> {
     if harness() { std::env::var(name).ok() } else { None }
 }
 
@@ -314,7 +314,13 @@ pub fn onboarding_install_start(app: AppHandle, id: String) -> Result<InstallSta
     if entry.install.trim().is_empty() {
         return Err(format!("Agent has no install command for {}. Install it as its site says, then check again.", entry.name));
     }
-    Ok(app.state::<Onboarding>().installs.start(&id, &entry.install, ade_core::log::redact))
+    let onboarding = app.state::<Onboarding>();
+    // Antigravity has no install line: Agent downloads the official release itself, as Settings → Providers does.
+    if id == "antigravity" {
+        let handle = app.clone();
+        return Ok(onboarding.installs.start_task(&id, "Downloads the official CLI from Google", move |stopped| crate::providers::antigravity::install(&handle, stopped)));
+    }
+    Ok(onboarding.installs.start(&id, &entry.install, ade_core::log::redact))
 }
 
 #[tauri::command]
@@ -327,6 +333,18 @@ pub fn onboarding_install_cancel(app: AppHandle, id: String) -> Option<InstallSt
     app.state::<Onboarding>().installs.cancel(&id)
 }
 
+/// Starts one Antigravity session after its sign-in, as T3 Code does: Google can accept an account that Antigravity
+/// then refuses.
+fn antigravity_answers(app: &AppHandle, account: &str) -> Result<(), String> {
+    crate::providers::antigravity_auth::unverified(&app.state::<Mutex<Store>>().lock().unwrap(), account)?;
+    let status = tauri::async_runtime::block_on(crate::providers::provider_status(app.clone(), auth::ANTIGRAVITY.into(), account.into(), true, true))?;
+    match status.steps.iter().find(|step| step.name == "Models") {
+        Some(step) if step.ok => Ok(()),
+        Some(failed) => Err(format!("Antigravity authenticated, but could not initialize a session or load models: {}", failed.detail)),
+        None => Err("Antigravity authenticated, but its access was not checked. Turn on Provider update checks in Settings → Providers, then sign in again.".into()),
+    }
+}
+
 /// Starts signing provider `id` in with `method` (its first way when None), under the account new sessions use.
 #[tauri::command]
 pub fn onboarding_auth_start(app: AppHandle, id: String, method: Option<String>) -> Result<AuthFlow, String> {
@@ -334,7 +352,11 @@ pub fn onboarding_auth_start(app: AppHandle, id: String, method: Option<String>)
     let command = crate::providers::provider_auth_command(app.state(), app.state(), app.state(), id.clone(), entry.default_account.clone(), crate::providers::AuthAction::Login, None)?;
     let home = std::env::home_dir().ok_or("Agent cannot find your home folder. Sign in from Settings → Providers instead.")?;
     let launch = view::launch(&command.command, &home).ok_or_else(|| format!("{} signs in from a terminal here: use Open terminal.", entry.name))?;
-    app.state::<Onboarding>().flows.start(&id, method.as_deref(), launch)
+    let handle = app.clone();
+    let account = entry.default_account.clone();
+    let (marking, marked) = (app.clone(), account.clone());
+    let sending = move || crate::providers::antigravity_auth::unverified(&marking.state::<Mutex<Store>>().lock().unwrap(), &marked);
+    app.state::<Onboarding>().flows.start_checked(&id, method.as_deref(), launch, sending, move || antigravity_answers(&handle, &account))
 }
 
 #[tauri::command]

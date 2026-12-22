@@ -54,7 +54,7 @@ case "$*" in
 esac
 exit 2`;
 
-type Fake = "codex" | "npm" | "claude" | "claude-agent-acp" | "gh";
+type Fake = "agent" | "agy" | "codex" | "npm" | "claude" | "claude-agent-acp" | "gh";
 
 /** A home with `fakes` first on PATH, and the launch environment for it. */
 function setUp(fakes: Partial<Record<Fake, string>>, home = newHome()) {
@@ -113,8 +113,10 @@ test("WIN-26, WIN-30, WIN-31: a clean install opens the welcome page; Start with
   await expect(welcome(app.page).getByRole("heading", { level: 1 })).toHaveText(
     "Set up your agents. Install, sign in, paste a code.",
   );
-  // Claude Code, Codex and Antigravity lead, in that order; none of them is installed, so none reads Ready.
-  const rows = ["Claude Code", "Codex", "Antigravity"].map((name) => agents(app.page).getByText(name, { exact: true }));
+  // Agent, Antigravity, Claude Code and Codex lead, in that order; none of them is installed, so none reads Ready.
+  const rows = ["agent serve", "Antigravity", "Claude Code", "Codex"].map((name) =>
+    agents(app.page).getByText(name, { exact: true }),
+  );
   const tops: number[] = [];
   for (const row of rows) tops.push((await row.first().boundingBox())!.y);
   expect(tops).toEqual([...tops].sort((a, b) => a - b));
@@ -591,8 +593,20 @@ test("WIN-35 Set up all runs one installer at a time and a failure does not bloc
 case "$*" in *claude*) sleep 1;; esac
 echo "end $*" >> "$ADE_TEST_DIR/order"
 exit 1`,
+    // Agent and Antigravity are set up already: their installers would reach the network.
+    agent: `[ "$1" = --version ] && echo "agent 9.9.9" && exit 0; exit 1`,
+    agy: `[ "$1" = --version ] && echo "agy 9.9.9" && exit 0; exit 1`,
   });
+  const profile = join(fake.home, ".agents", "app", "accounts", "Antigravity", ".default", "antigravity-acp");
+  mkdirSync(profile, { recursive: true });
+  writeFileSync(join(profile, "antigravity-oauth-token"), "fixture");
+  writeFileSync(
+    join(fake.home, ".agents", "accounts.json"),
+    JSON.stringify({ openai: [{ name: "openai", type: "api_key", key: "fixture" }] }),
+    { mode: 0o600 },
+  );
   const app = await launch(fake.home, fake.env);
+  await expect(agents(app.page).getByText("Ready", { exact: true })).toHaveCount(3);
   await welcome(app.page).getByRole("button", { name: "Set up all", exact: true }).click();
   const first = CLAUDE_INSTALL.replace(/^npm /, "");
   const second = "install -g @openai/codex";
@@ -600,7 +614,7 @@ exit 1`,
     .poll(() => fake.lines("order"), { timeout: 25000 })
     .toEqual([`start ${first}`, `end ${first}`, `start ${second}`, `end ${second}`]);
   await expect(agents(app.page).getByRole("alert").first()).toContainText("The installer exited with code 1");
-  await welcome(app.page).getByRole("button", { name: "Start without an agent" }).click();
+  await welcome(app.page).getByRole("button", { name: "Start", exact: true }).click();
   await expectHome(app.page);
   expect(await invoke(app.page, "sessions")).toEqual([]);
   expect(fake.opened()).toEqual([]);

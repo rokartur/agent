@@ -10,10 +10,19 @@ impl Client {
 
     /// The live catalog and one error per list that failed, saved to the cache when complete; the catalog in use stays as it is.
     pub fn fetch_catalog(&self) -> (Vec<Model>, Vec<String>) {
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
+        // An account removed in the app must not start agy once more to list its models.
+        self.load_antigravity(&mut state);
         let show_router = state.accounts.iter().any(|a| a.provider == "openrouter");
-        let accounts: Vec<Account> = state.accounts.iter().filter(|a| a.provider != "openrouter").cloned().collect();
         let mut custom_providers = state.custom_providers.clone();
+        // A saved key is enough to use a preset; `custom_providers` need not name it.
+        for account in &state.accounts {
+            if !custom_providers.iter().any(|p| p.name == account.provider) {
+                custom_providers.extend(crate::settings::preset(&account.provider));
+            }
+        }
+        let (keys, accounts): (Vec<Account>, Vec<Account>) = state.accounts.iter().filter(|a| a.provider != "openrouter").cloned().partition(|a| custom_providers.iter().any(|p| p.name == a.provider));
+        let agy_off = state.agy_off;
         drop(state);
         // Native catalogs lack prices. Keep the public rates without offering unconfigured routes.
         let need_rates = accounts.iter().any(|a| matches!(a.provider.as_str(), "anthropic" | "openai-codex" | accounts::POOL));
@@ -25,10 +34,12 @@ impl Client {
         let (openrouter, agy, muse, listed, custom_listed) = std::thread::scope(|scope| {
             let openrouter = (show_router || need_rates).then(|| scope.spawn(|| fetch_models(models_agent().get(format!("{}/v1/models", self.openrouter_base)), models::parse_openrouter)));
             // Installed agy lists its models without /login: it signs in itself. Unit tests must not reach the developer's agy.
-            let agy = scope.spawn(|| (crate::process::installed(antigravity::PROGRAM) && !cfg!(test)).then(antigravity::models));
+            // With accounts saved for it, each lists its own below.
+            let own_agy = !agy_off && !accounts.iter().any(|a| a.provider == antigravity::PROVIDER) && crate::process::installed(antigravity::PROGRAM) && !cfg!(test);
+            let agy = scope.spawn(move || own_agy.then(|| antigravity::models(&antigravity::Profile::default())));
             let muse = scope.spawn(|| (crate::process::installed(muse::PROGRAM) && !cfg!(test)).then(muse::models));
             let lists: Vec<_> = accounts.iter().map(|account| scope.spawn(|| self.list_models(account))).collect();
-            let custom_lists: Vec<_> = custom_providers.iter().map(|provider| scope.spawn(|| custom_models(provider))).collect();
+            let custom_lists: Vec<_> = custom_providers.iter().map(|provider| scope.spawn(|| listed_by_keys(provider, &keys))).collect();
             (
                 openrouter.map(|task| task.join().expect("model list thread")).unwrap_or_else(|| Ok(Vec::new())),
                 agy.join().expect("model list thread"),
@@ -69,7 +80,8 @@ impl Client {
                 Err(error) => errors.push(format!("{}: {error}", key(account))),
             }
         }
-        for (provider, list) in custom_providers.iter().zip(custom_listed) {
+        for (provider, (list, failed)) in custom_providers.iter().zip(custom_listed) {
+            errors.extend(failed);
             match list {
                 Ok(mut models) => {
                     // A provider named like an OpenRouter vendor (deepseek, openai) lists the same ids; the direct one wins,
@@ -118,7 +130,7 @@ impl Client {
         let mut agy = None;
         let mut muse = None;
         catalog.retain(|m| match m.provider.as_str() {
-            antigravity::PROVIDER => *agy.get_or_insert_with(|| crate::process::installed(antigravity::PROGRAM)),
+            antigravity::PROVIDER => !state.agy_off && *agy.get_or_insert_with(|| crate::process::installed(antigravity::PROGRAM)),
             muse::PROVIDER => *muse.get_or_insert_with(|| crate::process::installed(muse::PROGRAM)),
             "openrouter" => state.accounts.iter().any(|a| a.provider == "openrouter"),
             "anthropic" => !m.accounts.iter().any(|name| name == "env") || state.accounts.iter().any(|a| a.provider == "anthropic" && a.name == "env"),
@@ -147,6 +159,12 @@ impl Client {
         // A removed sign-in (google-antigravity, google-gemini-cli) has no refresh either, so this comes first.
         if account.is_oauth() && !["anthropic", "openai-codex", copilot::PROVIDER, xai::PROVIDER].contains(&account.provider.as_str()) {
             return Err(format!("{} accounts are no longer supported. Remove this account with /logout.", account.provider));
+        }
+        if let Secret::Agy(profile) = &account.secret {
+            return antigravity::models(profile);
+        }
+        if let (Secret::ApiKey(key), Some(custom)) = (&account.secret, self.custom_provider(&account.provider)) {
+            return custom_models(&custom, key);
         }
         let account = self.fresh(account.clone())?;
         let http = models_agent();
@@ -186,7 +204,7 @@ impl Client {
             (Secret::ApiKey(key), "openai-codex") => {
                 return fetch_models(http.get(format!("{}/models", self.openai_base)).header("authorization", format!("Bearer {key}")), models::parse_openai_api);
             }
-            (Secret::ApiKey(_), provider) => return Err(format!("{provider} accounts need /login, not an API key.")),
+            (Secret::ApiKey(_) | Secret::Agy(_), provider) => return Err(format!("{provider} accounts need /login, not an API key.")),
             (Secret::OAuth(_), provider) => return Err(format!("{provider} accounts are no longer supported. Remove this account with /logout.")),
         };
         let parse = if account.provider == "anthropic" { models::parse_anthropic } else { models::parse_codex };
@@ -194,14 +212,34 @@ impl Client {
     }
 }
 
+/// The provider's models with each saved key that lists them, plus one error per key that failed; without a saved key
+/// the one in its variable lists them.
+fn listed_by_keys(provider: &CustomProvider, keys: &[Account]) -> (Result<Vec<Model>, String>, Vec<String>) {
+    let mut keys = keys.iter().filter(|account| account.provider == provider.name).peekable();
+    if keys.peek().is_none() {
+        // Models named in settings need no key to be listed.
+        let key = if provider.models.is_empty() { custom_key(&provider.api_key_env) } else { Ok(String::new()) };
+        return (key.and_then(|key| custom_models(provider, &key)), Vec::new());
+    }
+    let mut models = Vec::new();
+    let mut errors = Vec::new();
+    for account in keys {
+        let Secret::ApiKey(key) = &account.secret else { continue };
+        match custom_models(provider, key) {
+            Ok(listed) => models::merge(&mut models, listed, &account.name),
+            Err(error) => errors.push(format!("{}: {error}", super::key(account))),
+        }
+    }
+    (Ok(models), errors)
+}
+
 /// The models `custom_providers` lists, or the server's `GET /models` when it lists none.
-fn custom_models(provider: &CustomProvider) -> Result<Vec<Model>, String> {
+fn custom_models(provider: &CustomProvider, key: &str) -> Result<Vec<Model>, String> {
     if provider.models.is_empty() {
-        let key = custom_key(&provider.api_key_env)?;
         let request = match provider.api {
             CustomApi::OpenAi | CustomApi::Responses if key.is_empty() => models_agent().get(format!("{}/models", provider.base_url)),
             CustomApi::OpenAi | CustomApi::Responses => models_agent().get(format!("{}/models", provider.base_url)).header("authorization", format!("Bearer {key}")),
-            CustomApi::Anthropic => models_agent().get(format!("{}/v1/models", provider.base_url)).header("anthropic-version", "2023-06-01").header("x-api-key", &key),
+            CustomApi::Anthropic => models_agent().get(format!("{}/v1/models", provider.base_url)).header("anthropic-version", "2023-06-01").header("x-api-key", key),
         };
         if provider.name == meta::PRESET {
             return fetch_models(request, meta::parse_models);

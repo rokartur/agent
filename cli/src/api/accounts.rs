@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -20,6 +21,8 @@ pub enum Secret {
         url: String,
         token: String,
     },
+    /// An Antigravity sign-in `agy` keeps itself, one of `antigravity_path`; never in `accounts.json`.
+    Agy(super::antigravity::Profile),
 }
 
 impl std::fmt::Debug for Secret {
@@ -28,6 +31,7 @@ impl std::fmt::Debug for Secret {
             Secret::ApiKey(_) => f.write_str("ApiKey(..)"),
             Secret::OAuth(tokens) => f.debug_tuple("OAuth").field(tokens).finish(),
             Secret::Pool { url, .. } => f.debug_struct("Pool").field("url", url).finish_non_exhaustive(),
+            Secret::Agy(profile) => f.debug_tuple("Agy").field(profile).finish(),
         }
     }
 }
@@ -41,11 +45,20 @@ impl Account {
         matches!(self.secret, Secret::Pool { .. })
     }
 
+    /// Bills a plan, not a key: `/account` lists it under subscriptions.
+    pub fn is_subscription(&self) -> bool {
+        match &self.secret {
+            Secret::ApiKey(_) => false,
+            Secret::OAuth(_) | Secret::Pool { .. } => true,
+            Secret::Agy(profile) => profile.key.is_empty(),
+        }
+    }
+
     /// The Claude account uuid, ChatGPT account id or Google's Cloud Code Assist project; API keys have none.
     pub fn account_id(&self) -> Option<&str> {
         match &self.secret {
             Secret::OAuth(tokens) => tokens.account_id.as_deref(),
-            Secret::ApiKey(_) | Secret::Pool { .. } => None,
+            Secret::ApiKey(_) | Secret::Pool { .. } | Secret::Agy(_) => None,
         }
     }
 }
@@ -93,12 +106,39 @@ pub fn load(home: &Path) -> Result<Vec<Account>, String> {
     Ok(accounts)
 }
 
+/// The Antigravity accounts the desktop app keeps, in priority order:
+/// `{"enabled", "accounts": [{"name", "home"?, "personal"?, "vertex"?, "key"?}]}`. A file
+/// apart from `accounts.json`, since versions before it refuse a whole `accounts.json` with an entry they do not know.
+pub fn antigravity_path(home: &Path) -> PathBuf {
+    home.join(".agents/antigravity.json")
+}
+
+/// Reads `antigravity_path`: the accounts, or None when the app turned Antigravity off. Without the file
+/// turns run on agy's own sign-in; one that cannot be read may say off, so it counts as that.
+pub fn antigravity(home: &Path) -> Option<Vec<Account>> {
+    let file = match std::fs::read_to_string(antigravity_path(home)) {
+        Ok(text) => serde_json::from_str::<Value>(&text).ok()?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Value::Null,
+        Err(_) => return None,
+    };
+    let account = |entry: &Value| {
+        let name = entry["name"].as_str().filter(|name| !name.is_empty())?;
+        let text = |key: &str| entry[key].as_str().unwrap_or_default();
+        // A key itself never belongs in this file, only where to read it.
+        let key = Some(text("key")).filter(|key| key.is_empty() || key.starts_with("keychain:") || key.starts_with("op://"))?;
+        let profile = super::antigravity::Profile { home: text("home").into(), personal: entry["personal"] == true, vertex: entry["vertex"] == true, key: key.into() };
+        Some(Account { provider: super::antigravity::PROVIDER.into(), name: name.into(), secret: Secret::Agy(profile) })
+    };
+    (file["enabled"] != false).then(|| file["accounts"].as_array().into_iter().flatten().filter_map(account).collect())
+}
+
 fn save(home: &Path, accounts: &[Account]) -> Result<(), String> {
     let mut file = json!({});
     for account in accounts {
         let entry = match &account.secret {
             Secret::ApiKey(key) => json!({"name": account.name, "type": "api_key", "key": key}),
             Secret::Pool { url, token } => json!({"name": account.name, "type": "usagefleet", "url": url, "token": token}),
+            Secret::Agy(_) => continue,
             Secret::OAuth(t) => json!({"name": account.name, "type": "oauth", "access": t.access, "refresh": t.refresh, "expires": t.expires, "accountId": t.account_id}),
         };
         match file[&account.provider].as_array_mut() {
@@ -164,7 +204,7 @@ pub struct Usage {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
-    pub title: &'static str,
+    pub title: Cow<'static, str>,
     /// Percent used.
     pub used: f64,
     /// Unix milliseconds.
@@ -177,16 +217,43 @@ impl Usage {
     pub fn rate_limit(&self) -> Value {
         let mut windows = serde_json::Map::new();
         for window in &self.windows {
-            let name = match window.title {
-                "Current session" => "five_hour",
-                "Current week" | "Current week (all models)" => "seven_day",
-                "Current week (Sonnet only)" => "seven_day_sonnet",
-                "Current month" => "month",
-                other => other,
+            let name: Cow<str> = match &*window.title {
+                "Current session" => "five_hour".into(),
+                "Current week" | "Current week (all models)" => "seven_day".into(),
+                "Current week (Sonnet only)" => "seven_day_sonnet".into(),
+                "Current month" => "month".into(),
+                // A week of one model's own: "Current week (Fable)" is `seven_day_fable`.
+                other => scope_of(other).map_or(other.into(), |model| format!("seven_day_{}", model.to_lowercase().replace(' ', "_")).into()),
             };
             windows.insert(name.into(), json!({"utilization": window.used / 100.0, "resetsAt": window.resets_at.unwrap_or(0) / 1000}));
         }
         json!({"status": "allowed", "unifiedWindows": windows})
+    }
+
+    /// What to keep once these windows arrive, fetched while `known` were known before and are `now`. A reply meanwhile is
+    /// newer: its windows stay, and of the ones of a single model those it changed; the rest come from the fetch, except
+    /// those that reset while it ran.
+    pub fn after(mut self, known: Option<&Usage>, now: Option<&Usage>, now_ms: u64) -> Usage {
+        self.windows.retain(|w| scope_of(&w.title).is_none() || w.resets_at.is_none_or(|at| at > now_ms));
+        let Some(now) = now.filter(|now| Some(*now) != known) else { return self };
+        let mut usage = now.clone();
+        usage.windows.retain(|w| scope_of(&w.title).is_none() || !known.is_some_and(|known| known.windows.contains(w)));
+        for window in self.windows.into_iter().filter(|w| scope_of(&w.title).is_some()) {
+            if !usage.windows.iter().any(|w| w.title == window.title) {
+                usage.windows.push(window);
+            }
+        }
+        usage
+    }
+
+    /// Replies carry no window of a single model, so a reply's windows keep the ones `/api/oauth/usage` gave until they
+    /// reset. `overage` is the reply's percent for the first of them (`7d_oi`), when it sends one.
+    pub fn keep_scoped(&mut self, known: &Usage, overage: Option<f64>, now_ms: u64) {
+        let scoped = known.windows.iter().filter(|w| scope_of(&w.title).is_some() && w.resets_at.is_none_or(|at| at > now_ms));
+        for (index, window) in scoped.enumerate() {
+            let used = overage.filter(|_| index == 0).unwrap_or(window.used);
+            self.windows.push(Window { used, ..window.clone() });
+        }
     }
 
     pub fn peak(&self) -> f64 {
@@ -199,9 +266,28 @@ impl Usage {
     }
 }
 
-/// `GET /api/oauth/usage`: `five_hour`, `seven_day` and `seven_day_sonnet` with `utilization` in percent and ISO `resets_at`.
+/// The model of a "Current week (Fable)" title, the weekly window of one model.
+fn scope_of(title: &str) -> Option<&str> {
+    title.strip_prefix("Current week (")?.strip_suffix(')').filter(|scope| !matches!(*scope, "all models" | "Sonnet only"))
+}
+
+/// `GET /api/oauth/usage`: `five_hour`, `seven_day` and `seven_day_sonnet` with `utilization` in percent and ISO `resets_at`,
+/// and in `limits` a `weekly_scoped` entry for each model with a week of its own.
 fn parse_claude_usage(data: &Value) -> Option<Usage> {
-    claude_usage(|key| (data[key]["utilization"].as_f64(), data[key]["resets_at"].as_str().and_then(iso_ms)))
+    let mut usage = claude_usage(|key| (data[key]["utilization"].as_f64(), data[key]["resets_at"].as_str().and_then(iso_ms)))?;
+    for limit in data["limits"].as_array().into_iter().flatten().filter(|limit| limit["kind"] == "weekly_scoped") {
+        if let (Some(model), Some(used)) = (limit["scope"]["model"]["display_name"].as_str(), limit["percent"].as_f64()) {
+            let title = format!("Current week ({model})");
+            usage.windows.push(Window { title: title.into(), used, resets_at: limit["resets_at"].as_str().and_then(iso_ms) });
+        }
+    }
+    Some(usage)
+}
+
+/// The percent used of the week of the models a plan includes beyond its own, which Claude Code calls `7d_oi`.
+pub fn overage_header(headers: &ureq::http::HeaderMap) -> Option<f64> {
+    let used = headers.get("anthropic-ratelimit-unified-7d_oi-utilization")?.to_str().ok()?.parse::<f64>().ok()?;
+    Some(used * 100.0)
 }
 
 /// Every Messages reply on a subscription carries `anthropic-ratelimit-unified-{5h,7d}-utilization` (a 0-1 fraction)
@@ -237,7 +323,7 @@ fn claude_usage(window: impl Fn(&str) -> (Option<f64>, Option<u64>)) -> Option<U
 }
 
 fn window_of(title: &'static str, (used, resets_at): (Option<f64>, Option<u64>)) -> Option<Window> {
-    Some(Window { title, used: used?, resets_at })
+    Some(Window { title: title.into(), used: used?, resets_at })
 }
 
 /// `GET /wham/usage`: `rate_limit.primary_window` (5h) and `secondary_window` (7d) with `used_percent` and unix `reset_at`.
@@ -411,15 +497,43 @@ mod tests {
 
     #[test]
     fn parses_both_usage_endpoints() {
-        let claude = json!({"five_hour": {"utilization": 26.0, "resets_at": "2026-09-27T05:30:00.000Z"}, "seven_day": {"utilization": 40.5, "resets_at": "2026-10-01T00:00:00+00:00"}, "seven_day_sonnet": {"utilization": 3.0, "resets_at": null}, "seven_day_opus": null});
+        let claude = json!({"five_hour": {"utilization": 26.0, "resets_at": "2026-09-27T05:30:00.000Z"}, "seven_day": {"utilization": 40.5, "resets_at": "2026-10-01T00:00:00+00:00"}, "seven_day_sonnet": {"utilization": 3.0, "resets_at": null}, "seven_day_opus": null,
+            "limits": [{"kind": "session", "percent": 26, "scope": null}, {"kind": "weekly_scoped", "percent": 12, "resets_at": "2026-10-01T00:00:00Z", "scope": {"model": {"id": null, "display_name": "Fable"}}}]});
         let windows = vec![
-            Window { title: "Current session", used: 26.0, resets_at: Some(1_790_487_000_000) },
-            Window { title: "Current week (all models)", used: 40.5, resets_at: Some(1_790_812_800_000) },
-            Window { title: "Current week (Sonnet only)", used: 3.0, resets_at: None },
+            Window { title: "Current session".into(), used: 26.0, resets_at: Some(1_790_487_000_000) },
+            Window { title: "Current week (all models)".into(), used: 40.5, resets_at: Some(1_790_812_800_000) },
+            Window { title: "Current week (Sonnet only)".into(), used: 3.0, resets_at: None },
+            Window { title: "Current week (Fable)".into(), used: 12.0, resets_at: Some(1_790_812_800_000) },
         ];
         assert_eq!(parse_claude_usage(&claude), Some(Usage { five_hour: Some(26.0), seven_day: 40.5, resets_at: Some(1_790_812_800_000), windows, accounts: 1 }));
+        let known = parse_claude_usage(&claude).unwrap();
+        assert_eq!(known.rate_limit()["unifiedWindows"]["seven_day_fable"], json!({"utilization": 0.12, "resetsAt": 1_790_812_800}));
+        // A reply's windows keep Fable's, with the reply's percent when it sends one, until it resets.
+        let kept = |overage, now| {
+            let mut reply = usage(30.0, 41.0).unwrap();
+            reply.keep_scoped(&known, overage, now);
+            reply.windows.into_iter().map(|w| (w.title.into_owned(), w.used)).collect::<Vec<_>>()
+        };
+        assert_eq!(kept(None, 0), [("Current week (Fable)".to_string(), 12.0)]);
+        assert_eq!(kept(Some(15.0), 0), [("Current week (Fable)".to_string(), 15.0)]);
+        assert_eq!(kept(None, 1_790_812_800_000), []);
+        // A fetch replaces what was known before it, but not what a reply changed meanwhile.
+        let read = |global: f64, fable: f64| {
+            let mut read = usage(30.0, global).unwrap();
+            read.keep_scoped(&known, Some(fable), 0);
+            read
+        };
+        let seen = |usage: Usage| (usage.seven_day, usage.windows.iter().map(|w| w.used).collect::<Vec<_>>());
+        let before = read(40.0, 10.0);
+        assert_eq!(seen(read(41.0, 12.0).after(Some(&before), Some(&before), 0)), (41.0, vec![12.0]));
+        assert_eq!(seen(read(41.0, 12.0).after(Some(&before), Some(&read(43.0, 10.0)), 0)), (43.0, vec![12.0]), "the reply only kept Fable's");
+        assert_eq!(seen(read(41.0, 12.0).after(Some(&before), Some(&read(43.0, 15.0)), 0)), (43.0, vec![15.0]), "the reply brought Fable's too");
+        assert_eq!(seen(read(41.0, 12.0).after(None, None, 0)), (41.0, vec![12.0]));
+        let reset = 1_790_812_800_000;
+        assert_eq!(seen(read(41.0, 12.0).after(None, None, reset)), (41.0, vec![]), "Fable's week reset while the fetch ran");
+        assert_eq!(seen(read(41.0, 12.0).after(Some(&before), usage(30.0, 43.0).as_ref(), reset)), (43.0, vec![]));
         let ultra = json!({"five_hour": null, "seven_day": {"utilization": 41.0, "resets_at": "2026-10-01T00:00:00Z"}});
-        let windows = vec![Window { title: "Current week (all models)", used: 41.0, resets_at: Some(1_790_812_800_000) }];
+        let windows = vec![Window { title: "Current week (all models)".into(), used: 41.0, resets_at: Some(1_790_812_800_000) }];
         assert_eq!(parse_claude_usage(&ultra), Some(Usage { five_hour: None, seven_day: 41.0, resets_at: Some(1_790_812_800_000), windows, accounts: 1 }));
         assert_eq!(iso_ms("1970-01-02T00:00:01Z"), Some(86_401_000));
         let codex = json!({"rate_limit": {"allowed": true, "primary_window": {"used_percent": 93, "reset_at": 1790000000, "limit_window_seconds": 18000}, "secondary_window": null}});
@@ -429,7 +543,7 @@ mod tests {
                 five_hour: Some(93.0),
                 seven_day: 0.0,
                 resets_at: Some(1_790_000_000_000),
-                windows: vec![Window { title: "Current session", used: 93.0, resets_at: Some(1_790_000_000_000) }],
+                windows: vec![Window { title: "Current session".into(), used: 93.0, resets_at: Some(1_790_000_000_000) }],
                 accounts: 1,
             })
         );
@@ -444,7 +558,7 @@ mod tests {
         {
             headers.insert(name, value.parse().unwrap());
         }
-        let windows = vec![Window { title: "Current week (all models)", used: 91.0, resets_at: Some(1_797_249_600_000) }];
+        let windows = vec![Window { title: "Current week (all models)".into(), used: 91.0, resets_at: Some(1_797_249_600_000) }];
         assert_eq!(parse_claude_headers(&headers), Some(Usage { five_hour: None, seven_day: 91.0, resets_at: Some(1_797_249_600_000), windows, accounts: 1 }));
 
         headers.insert("anthropic-ratelimit-unified-5h-utilization", "0.26".parse().unwrap());

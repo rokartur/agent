@@ -61,6 +61,7 @@ impl Client {
                 .header("originator", "pi"),
             Secret::ApiKey(key) => image_http().post(format!("{}/images/{endpoint}", self.openai_base)).header("authorization", format!("Bearer {key}")),
             Secret::Pool { .. } => unreachable!("a usagefleet pool is its own provider, never {CODEX}"),
+            Secret::Agy(_) => unreachable!("an Antigravity account is its own provider, never {CODEX}"),
         };
         let call = call.header("content-type", "application/json");
         let mut response = call.send(body.to_string()).map_err(|e| format!("Image request failed: {e}."))?;

@@ -479,6 +479,38 @@ fn a_claude_subscription_takes_its_usage_from_the_reply_headers_without_polling(
     assert!(lines.iter().all(|line| line.starts_with("POST /v1/messages")), "{lines:?}");
 }
 
+#[test]
+fn an_open_window_asks_once_for_the_week_of_one_model() {
+    let reply = r#"{"five_hour": null, "seven_day": {"utilization": 3.0, "resets_at": null}, "limits": [{"kind": "weekly_scoped", "percent": 0, "resets_at": null, "scope": {"model": {"display_name": "Fable"}}}]}"#;
+    let home = std::env::temp_dir().join(format!("agent-usage-scoped-{}", std::process::id()));
+    let mut client = Client::new(&home).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    client.anthropic_base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        use std::io::{BufRead, Write};
+        let mut stream = listener.accept().unwrap().0;
+        let lines = BufReader::new(stream.try_clone().unwrap()).lines().map(Result::unwrap).take_while(|line| !line.is_empty()).collect::<Vec<_>>();
+        assert!(lines[0].starts_with("GET /api/oauth/usage "), "{lines:?}");
+        write!(stream, "HTTP/1.1 200 X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+    });
+    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None };
+    client.reload(vec![Account { provider: "anthropic".into(), name: "max".into(), secret: Secret::OAuth(tokens) }]);
+    let model = |provider: &str, id: &str| Model { provider: provider.into(), id: id.into(), ..Model::default() };
+    *client.catalog.write().unwrap() = vec![model("anthropic", "claude"), model("xai", "grok")].into();
+    let ask = |id: &str| {
+        let (done, fetched) = std::sync::mpsc::channel();
+        client.refresh_scoped_usage(id, move || done.send(()).unwrap());
+        // Without a fetch the callback is dropped, so this ends at once.
+        fetched.recv_timeout(Duration::from_secs(10)).is_ok()
+    };
+    let asked = [ask("grok"), ask("claude"), ask("claude")];
+    std::fs::remove_dir_all(&home).ok();
+
+    assert_eq!(asked, [false, true, false]);
+    let windows: Vec<_> = client.model_usage("claude").unwrap().windows.into_iter().map(|w| (w.title.into_owned(), w.used)).collect();
+    assert_eq!(windows, [("Current week (all models)".to_string(), 3.0), ("Current week (Fable)".to_string(), 0.0)]);
+}
+
 const PONG: &str = concat!("data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"usage\":{}}}\n\n", "data: {\"type\":\"message_stop\"}\n\n");
 
 #[test]
@@ -1517,4 +1549,151 @@ fn turning_provider_search_off_keeps_the_query_local() {
     assert_eq!(client.send(&req, &AtomicBool::new(false), &mut |_| {}).err().unwrap(), LOCAL_SEARCH);
     assert!(requests.try_recv().is_err());
     std::fs::remove_dir_all(home).ok();
+}
+
+const CHAT_PONG: &str = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"pong\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+
+#[test]
+fn saved_keys_of_a_custom_provider_come_before_its_variable_and_take_over_at_a_limit() {
+    let home = std::env::temp_dir().join(format!("agent-custom-keys-{}", std::process::id()));
+    let client = Client::new(&home).unwrap();
+    let (base, requests) = mock_provider(&[(429, r#"{"error":{"type":"rate_limit"}}"#), (200, CHAT_PONG)]);
+    // The variable is not set, so only the saved keys can answer.
+    let deepseek = CustomProvider { name: "deepseek".into(), base_url: format!("{base}/v1"), api_key_env: "AGENT_TEST_UNSET_KEY".into(), api: CustomApi::OpenAi, models: Vec::new() };
+    client.state.lock().unwrap().custom_providers = vec![deepseek];
+    let account = |name: &str| Account { provider: "deepseek".into(), name: name.into(), secret: Secret::ApiKey(name.into()) };
+    client.reload(vec![account("home"), account("work")]);
+    let errors = client.load_catalog();
+    let model = client.catalog().iter().find(|m| m.provider == "deepseek").cloned().unwrap();
+    assert!(!errors.iter().any(|e| e.contains("deepseek")), "{errors:?}");
+    assert_eq!(model.accounts, ["home", "work"]);
+
+    let mut notices = Vec::new();
+    let reply = client.send(&plain_request(&model.id, "Be brief.", "ping", 10), &AtomicBool::new(false), &mut |delta| {
+        if let Delta::Notice(text) = delta {
+            notices.push(text.to_string());
+        }
+    });
+    std::fs::remove_dir_all(&home).ok();
+
+    assert_eq!(reply.unwrap().message["content"][0]["text"], "pong");
+    assert_eq!(requests.try_iter().count(), 2);
+    assert_eq!(notices, ["Switched to work: home hit a rate limit"]);
+    assert_eq!(client.accounts().iter().map(|a| (a.name.as_str(), a.current)).collect::<Vec<_>>(), [("home", false), ("work", true)]);
+}
+
+#[test]
+fn models_named_in_settings_are_listed_without_the_key() {
+    let home = std::env::temp_dir().join(format!("agent-static-models-{}", std::process::id()));
+    let client = Client::new(&home).unwrap();
+    let models = vec![crate::settings::CustomModel { id: "m".into(), context_window: 1000, max_tokens: 100 }];
+    client.state.lock().unwrap().custom_providers =
+        vec![CustomProvider { name: "gate".into(), base_url: "http://127.0.0.1:1".into(), api_key_env: "AGENT_TEST_UNSET_KEY".into(), api: CustomApi::OpenAi, models }];
+    let errors = client.load_catalog();
+    std::fs::remove_dir_all(&home).ok();
+    assert!(client.catalog().iter().any(|m| m.id == "gate/m"), "{errors:?}");
+}
+
+#[test]
+fn a_saved_key_alone_turns_a_preset_on() {
+    let home = std::env::temp_dir().join(format!("agent-preset-key-{}", std::process::id()));
+    let client = Client::new(&home).unwrap();
+    assert!(client.custom_provider("groq").is_none());
+    client.reload(vec![Account { provider: "groq".into(), name: "groq".into(), secret: Secret::ApiKey("k".into()) }]);
+    let groq = client.custom_provider("groq").unwrap();
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!((groq.base_url.as_str(), groq.api), ("https://api.groq.com/openai/v1", CustomApi::OpenAi));
+    assert!(client.custom_provider("no-such-preset").is_none());
+}
+
+#[test]
+fn antigravity_accounts_come_from_their_own_file_and_never_reach_accounts_json() {
+    let home = std::env::temp_dir().join(format!("agent-agy-file-{}", std::process::id()));
+    std::fs::create_dir_all(home.join(".agents")).unwrap();
+    // The third would hold a key itself and the last has no name: both are left out.
+    let file = json!({"accounts": [{"name": "Work", "home": "/profiles/work", "personal": true}, {"name": "Key", "home": "/profiles/key", "key": "keychain:gemini"}, {"name": "raw", "key": "AIza"}, {"home": "/x"}, {"name": "agy"}]});
+    std::fs::write(accounts::antigravity_path(&home), file.to_string()).unwrap();
+    let client = Client::new(&home).unwrap();
+    client.add(Account { provider: "groq".into(), name: "groq".into(), secret: Secret::ApiKey("k".into()) }).unwrap();
+    let rows: Vec<_> = client.accounts().into_iter().map(|a| (a.provider, a.name, a.oauth)).collect();
+    let saved = std::fs::read_to_string(accounts::path(&home)).unwrap();
+    std::fs::write(accounts::antigravity_path(&home), json!({"enabled": false, "accounts": file["accounts"]}).to_string()).unwrap();
+    // The next request already heeds the app's switch, without a sync.
+    let gem = Model { id: "antigravity/gem".into(), provider: "antigravity".into(), ..Model::default() };
+    let refused = client.choose(&gem, false, &mut |_| {}).err().unwrap();
+    let off = client.accounts();
+    let unmovable = [client.remove("antigravity", "Work"), client.move_account("antigravity", "Work", false)];
+    std::fs::remove_dir_all(&home).ok();
+    assert!(refused.contains("turned off"), "{refused}");
+    assert!(unmovable.iter().all(|result| result.as_ref().unwrap_err().contains("Settings → Providers")), "{unmovable:?}");
+    assert_eq!(off.iter().map(|a| a.provider.as_str()).collect::<Vec<_>>(), ["groq"]);
+
+    let row = |provider: &str, name: &str, oauth| (provider.to_string(), name.to_string(), oauth);
+    assert_eq!(rows, [row("antigravity", "Work", true), row("antigravity", "agy", true), row("groq", "groq", false), row("antigravity", "Key", false)]);
+    assert!(!saved.contains("antigravity"), "{saved}");
+}
+
+#[test]
+fn an_antigravity_account_removed_in_the_app_gets_no_further_request() {
+    let home = std::env::temp_dir().join(format!("agent-agy-removed-{}", std::process::id()));
+    std::fs::create_dir_all(home.join(".agents")).unwrap();
+    let write = |names: &[&str]| {
+        let accounts: Vec<_> = names.iter().map(|name| json!({"name": name, "home": format!("/profiles/{name}")})).collect();
+        std::fs::write(accounts::antigravity_path(&home), json!({"enabled": true, "accounts": accounts}).to_string()).unwrap();
+    };
+    write(&["work", "home"]);
+    let client = Client::new(&home).unwrap();
+    let gem = Model { id: "antigravity/gem".into(), provider: "antigravity".into(), ..Model::default() };
+    let next = || match client.choose(&gem, false, &mut |_| {}) {
+        Ok(Choice::Use(account)) => account.name,
+        _ => panic!("expected an account"),
+    };
+    let before = next();
+    client.state.lock().unwrap().limited.insert("antigravity/work".into(), Instant::now() + LIMITED_FOR);
+    write(&["home"]);
+    let after = next();
+    // Another profile under the name of the limited one starts without its limit, whichever path reads the file.
+    client.reload_saved().unwrap();
+    let limited = client.state.lock().unwrap().limited.len();
+    std::fs::write(accounts::antigravity_path(&home), "{").unwrap();
+    let broken = client.choose(&gem, false, &mut |_| {}).is_err();
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!((before.as_str(), after.as_str(), limited), ("work", "home", 0));
+    assert!(broken, "a file that cannot be read may say Antigravity is off");
+}
+
+#[test]
+fn a_limit_of_a_replaced_login_does_not_count_for_the_new_one() {
+    let home = std::env::temp_dir().join(format!("agent-replaced-login-{}", std::process::id()));
+    let client = Client::new(&home).unwrap();
+    std::fs::remove_dir_all(&home).ok();
+    let keyed = |key: &str| Account { provider: "groq".into(), name: "work".into(), secret: Secret::ApiKey(key.into()) };
+    let signed = |access: &str, id: &str| {
+        let tokens = oauth::Tokens { access: access.into(), refresh: "r".into(), expires: u64::MAX, account_id: Some(id.into()) };
+        Account { provider: "anthropic".into(), name: "max".into(), secret: Secret::OAuth(tokens) }
+    };
+    let limited = || client.state.lock().unwrap().limited.len();
+    client.reload(vec![keyed("new"), signed("fresh", "uuid-b")]);
+    client.limit(&keyed("old"), LIMITED_FOR);
+    client.limit(&signed("a", "uuid-a"), LIMITED_FOR);
+    assert_eq!(limited(), 0);
+    client.limit(&keyed("new"), LIMITED_FOR);
+    // Tokens refreshed during the request are the same login.
+    client.limit(&signed("stale", "uuid-b"), LIMITED_FOR);
+    assert_eq!(limited(), 2);
+    // Nor does a check that begins once the login is another one leave the new one "Checking".
+    let begins = |account: &Account| checking(&mut client.state.lock().unwrap(), account);
+    assert!(!begins(&keyed("old")));
+    assert!(client.state.lock().unwrap().checks.is_empty());
+    assert!(begins(&keyed("new")));
+}
+
+#[test]
+fn only_a_spent_plan_moves_an_antigravity_turn() {
+    for error in ["agy session/prompt: RESOURCE_EXHAUSTED: Quota exceeded for model", "HTTP 429", "You hit the rate limit, try again in 3h"] {
+        assert!(antigravity::out_of_quota(error), "{error}");
+    }
+    for error in ["`agy acp` exited.", "agy session/new: Authentication required"] {
+        assert!(!antigravity::out_of_quota(error), "{error}");
+    }
 }

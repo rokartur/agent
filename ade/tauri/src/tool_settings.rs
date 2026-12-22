@@ -397,6 +397,30 @@ pub async fn provider_routing(store: tauri::State<'_, std::sync::Mutex<ade_core:
     Ok(view)
 }
 
+/// Whether the app shares Antigravity accounts with Agent CLI; turned off, its file still lists them.
+fn antigravity_shared(home: &std::path::Path) -> bool {
+    files::read(&home.join(".agents/antigravity.json")).is_ok_and(|file| file["enabled"] == true && file["accounts"].as_array().is_some_and(|list| !list.is_empty()))
+}
+
+/// Whether Agent CLI has an account to run on: a saved one, or, when it has none, a provider that takes its key from
+/// the environment, which only the CLI can check.
+pub(crate) fn saved_sign_in() -> crate::providers::Auth {
+    use crate::providers::{Auth, AuthState};
+    let Ok(home) = home() else { return Auth::default() };
+    // Unreadable is not empty: the account may well be there.
+    let Ok(view) = device_accounts::edit(&home, None) else { return Auth::default() };
+    let accounts = view.accounts.len();
+    let elsewhere = || {
+        let custom = files::read(&settings_path(&home)).is_ok_and(|settings| settings["custom_providers"].as_array().is_some_and(|list| !list.is_empty()));
+        custom || std::env::var_os("OPENROUTER_API_KEY").is_some_and(|key| !key.is_empty()) || antigravity_shared(&home)
+    };
+    match accounts {
+        0 if elsewhere() => Auth::default(),
+        0 => Auth { state: AuthState::SignedOut, ..Auth::default() },
+        count => Auth { state: AuthState::SignedIn, method: format!("{count} saved {}", if count == 1 { "account" } else { "accounts" }), ..Auth::default() },
+    }
+}
+
 #[tauri::command]
 pub async fn device_accounts(store: tauri::State<'_, std::sync::Mutex<ade_core::store::Store>>, change: Option<DeviceAccountEdit>) -> Result<DeviceAccounts, String> {
     {

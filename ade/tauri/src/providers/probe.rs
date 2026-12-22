@@ -125,6 +125,8 @@ struct Probe {
     env: Vec<(String, String)>,
     /// How many secret references `env` leaves out.
     references: usize,
+    /// The agent tells of its sign-in only once a session starts, and none has yet.
+    unchecked: bool,
     /// The model `fx status` names as fx's default.
     fx_default: String,
 }
@@ -134,7 +136,7 @@ impl Probe {
         let env: Vec<(String, String)> = target.env.iter().filter(|(_, value)| config::reference(value).is_none()).cloned().collect();
         let references = target.env.len() - env.len();
         let status = ProviderStatus { id: target.provider.id.clone(), account: target.account.clone(), checked_at: store::now_ms(), ..ProviderStatus::default() };
-        Probe { target, status, installed: false, cli: None, foreign: false, env, references, fx_default: String::new() }
+        Probe { target, status, installed: false, cli: None, foreign: false, env, references, unchecked: false, fx_default: String::new() }
     }
 
     /// The steps that run commands and wait for them: `PATH`, the version, the sign-in and the CLI's models.
@@ -247,6 +249,17 @@ impl Probe {
         if self.cli.is_none() || self.foreign {
             return;
         }
+        if let Some(Ok(method)) = &self.target.antigravity_auth
+            && let root = self.target.env.iter().find(|(name, _)| name == "GEMINI_HOME").map(|(_, root)| PathBuf::from(root))
+            && (super::antigravity_auth::personal(method) || root.as_ref().is_some_and(|root| super::antigravity_auth::refused(root, method)))
+        {
+            // As in T3 Code: without a sign-in in the profile, the account is not checked rather than signed out.
+            if super::antigravity_auth::personal(method) && root.is_some_and(|root| super::antigravity_auth::signed_in(&root)) {
+                return self.signed(Ok(Auth { state: AuthState::SignedIn, method: "Google account".into(), ..Auth::default() }), "");
+            }
+            self.unchecked = true;
+            return;
+        }
         let mut help = String::new();
         let read = match self.target.provider.sign_in {
             SignIn::Claude => self.run(&["auth", "status", "--json"]).and_then(|ran| claude_auth(&ran)),
@@ -259,6 +272,7 @@ impl Probe {
                 (self.fx_default, help) = (fx.model, fx.help);
                 fx.auth
             }),
+            SignIn::Saved => Ok(crate::tool_settings::saved_sign_in()),
             SignIn::Codex | SignIn::Unknown => return,
         };
         self.signed(read, &help);
@@ -388,6 +402,10 @@ impl Probe {
 
     /// The status with its health and the line the list shows.
     fn finish(mut self) -> ProviderStatus {
+        // A session that answered is the check the account was waiting for.
+        if self.unchecked && self.status.steps.iter().any(|step| step.name == "Models" && step.ok) {
+            self.status.auth = Auth { state: AuthState::SignedIn, method: "Google account".into(), ..Auth::default() };
+        }
         let failed = self.status.steps.iter().find(|step| !step.ok).map(|step| step.detail.clone());
         let broken = self.status.steps.iter().any(|step| !step.ok && matches!(step.name.as_str(), "Account" | "Version" | "Start"));
         let auth = &self.status.auth;
@@ -400,6 +418,7 @@ impl Probe {
             (AuthState::SignedIn, failed) => (if failed.is_some() { Health::Warning } else { Health::Ready }, signed_in_as(auth)),
             (AuthState::SignedOut, _) => (Health::Warning, "Not signed in".to_string()),
             (AuthState::Unknown, Some(failed)) => (Health::Warning, failed),
+            (AuthState::Unknown, None) if self.unchecked => (Health::Warning, "Antigravity is installed. Google account access is not checked yet.".to_string()),
             (AuthState::Unknown, None) if self.status.version.is_empty() => (Health::Ready, "Installed".to_string()),
             (AuthState::Unknown, None) => (Health::Ready, format!("Installed · {}", self.status.version)),
         };

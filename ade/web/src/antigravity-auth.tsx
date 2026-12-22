@@ -5,15 +5,18 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import type { AuthAction } from "./providers";
+import { SecretSource } from "./secret-provider";
 
 type UsageWindow = { family: string; kind: string; used: number; reset: string | null };
-type Profile = { globalMcp: boolean; method: string; project: string; location: string };
+type Profile = { globalMcp: boolean; method: string; project: string; location: string; key: string };
 type Props = {
   account: string;
   enabled: boolean;
   installed: boolean;
   locked: boolean;
   onAuth: (action: AuthAction) => void;
+  /** The connection was written: the open thread reads the accounts again. */
+  onSaved?: () => void;
 };
 const methods = [
   { value: "oauth-personal", label: "Google" },
@@ -21,7 +24,7 @@ const methods = [
   { value: "gemini-api-key", label: "Gemini API key" },
   { value: "agent-platform", label: "Vertex AI" },
 ];
-export function AntigravityAuth({ account, enabled, installed, locked, onAuth }: Props) {
+export function AntigravityAuth({ account, enabled, installed, locked, onAuth, onSaved }: Props) {
   const client = useQueryClient();
   const queryKey = ["antigravity-auth", account];
   const read = (value?: Profile) => invoke<Profile>("provider_antigravity_auth", { account, value });
@@ -32,6 +35,7 @@ export function AntigravityAuth({ account, enabled, installed, locked, onAuth }:
     onSuccess: (value) => {
       client.setQueryData(queryKey, value);
       setDraft(undefined);
+      onSaved?.();
       void client.invalidateQueries({ queryKey: ["provider-status", "antigravity", account] });
     },
   });
@@ -53,7 +57,7 @@ export function AntigravityAuth({ account, enabled, installed, locked, onAuth }:
           label="Sign-in method"
           options={methods}
           value={form.method}
-          onValueChange={(method) => edit({ method, project: "", location: "" })}
+          onValueChange={(method) => edit({ method, project: "", location: "", key: "" })}
         >
           <SelectControl>
             <SelectTrigger className="w-auto gap-1 px-2" aria-label="Antigravity sign-in method" />
@@ -75,12 +79,23 @@ export function AntigravityAuth({ account, enabled, installed, locked, onAuth }:
           </>
         )}
         {!google && (
-          <p className="text-xs text-muted-foreground">
-            {vertex
-              ? "Supply a project and location for Application Default Credentials, or leave both empty and set GOOGLE_API_KEY"
-              : "Set GEMINI_API_KEY"}{" "}
-            as a Keychain or 1Password reference in Environment. Keys are read when a session starts.
-          </p>
+          <>
+            <Input
+              label="API key reference"
+              value={form.key}
+              placeholder="keychain:gemini-work"
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => edit({ key: event.target.value.trim() })}
+            />
+            <SecretSource value={form.key} set={(key) => edit({ key })} onlyReferences />
+            <p className="text-xs text-muted-foreground">
+              {vertex && "For Application Default Credentials, give a project and location and no key. "}
+              Give keychain:&lt;service&gt; or op://&lt;vault&gt;/&lt;item&gt;/&lt;field&gt;, never the key itself. An
+              empty field uses {vertex ? "GOOGLE_API_KEY" : "GEMINI_API_KEY"} from Environment. Keys are read when a
+              session starts.
+            </p>
+          </>
         )}
         <label className="flex items-start gap-2 text-sm">
           <input

@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
@@ -19,6 +19,81 @@ const CONTEXT_WINDOW: u64 = 1_048_576;
 const MAX_TOKENS: u64 = 65_536;
 /// agy's thinking levels, lowest first; `set_thinking` takes the highest the model offers up to the effort.
 const LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+
+/// One sign-in of agy: a config directory of its own, or agy's own one when `home` is empty.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Profile {
+    pub home: String,
+    /// A Google account, whose tokens agy then keeps in `home`, not in the system's one keychain entry.
+    pub personal: bool,
+    /// `key` is a Vertex AI key, not a Gemini API one.
+    pub vertex: bool,
+    /// Where the API key is, `keychain:<service>` or `op://...`; empty for a Google sign-in. Read when agy starts and
+    /// given to that process only, so no tool of this agent sees it.
+    pub key: String,
+}
+
+/// What would point a profile's agy at another account or directory.
+const FOREIGN_ENV: [&str; 14] = [
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GOOGLE_CLOUD_PROJECT",
+    "GOOGLE_CLOUD_LOCATION",
+    "GOOGLE_CLOUD_QUOTA_PROJECT",
+    "GOOGLE_GENAI_USE_VERTEXAI",
+    "GCLOUD_PROJECT",
+    "CLOUDSDK_CORE_PROJECT",
+    "AGY_ACP_CCPA_PROJECT",
+    "AGY_ACP_ENABLE_OAUTH",
+    "GEMINI_HOME",
+    "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+    "SSH_CONNECTION",
+];
+
+impl Profile {
+    /// `agy acp` on this sign-in.
+    fn command(&self) -> Result<Command, String> {
+        let mut command = crate::process::command(PROGRAM);
+        command.arg("acp");
+        if self.home.is_empty() && self.key.is_empty() {
+            return Ok(command);
+        }
+        for name in FOREIGN_ENV {
+            command.env_remove(name);
+        }
+        if !self.home.is_empty() {
+            command.args(["--gemini-dir", &self.home, "--app-data-dir", "antigravity-acp"]);
+            command.env("GEMINI_HOME", &self.home).env("AGY_ACP_FORCE_FILE_STORAGE", "1").env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+        }
+        if self.personal {
+            // Older agy versions keep the tokens in files only on a remote host, which SSH_CONNECTION tells them.
+            command.env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1").env("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 0");
+        }
+        if !self.key.is_empty() {
+            command.env(if self.vertex { "GOOGLE_API_KEY" } else { "GEMINI_API_KEY" }, read_key(&self.key)?);
+        }
+        Ok(command)
+    }
+}
+
+/// The key a `keychain:<service>` or `op://...` reference names. An error never repeats what the program printed.
+fn read_key(reference: &str) -> Result<String, String> {
+    let (program, args) = match reference.strip_prefix("keychain:") {
+        Some(service) => ("security", ["find-generic-password", "-s", service, "-w"].to_vec()),
+        None => ("op", ["read", "--no-newline", reference].to_vec()),
+    };
+    let failed = || format!("Cannot read the Antigravity API key with `{program}`.");
+    let output = crate::process::command(program).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|_| failed())?;
+    let key = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if output.status.success() && !key.is_empty() { Ok(key) } else { Err(failed()) }
+}
+
+/// Whether agy's error says the account's plan or key has nothing left for now, so another account may.
+pub(super) fn out_of_quota(error: &str) -> bool {
+    let error = error.to_lowercase();
+    ["quota", "resource_exhausted", "resource exhausted", "rate limit", "ratelimit", "too many requests", "429"].iter().any(|sign| error.contains(sign))
+}
 
 /// One `agy acp` process and the ACP sessions it holds for this agent's conversations.
 pub struct Agy {
@@ -40,8 +115,8 @@ impl Drop for Agy {
 }
 
 /// The models agy offers this account, from a throwaway session; none before `agy` is signed in, like a stopped Ollama.
-pub fn models() -> Result<Vec<Model>, String> {
-    let mut agy = Agy::spawn()?;
+pub fn models(profile: &Profile) -> Result<Vec<Model>, String> {
+    let mut agy = Agy::spawn(profile)?;
     let never = AtomicBool::new(false);
     let created = match agy.call("session/new", json!({"cwd": std::env::temp_dir(), "mcpServers": []}), &never, &mut |_| None) {
         Err(error) if error.contains("Authentication required") => return Ok(Vec::new()),
@@ -78,9 +153,9 @@ fn config_option<'a>(result: &'a Value, id: &str) -> &'a Value {
 }
 
 impl Agy {
-    pub fn spawn() -> Result<Agy, String> {
-        let mut child = crate::process::command(PROGRAM)
-            .arg("acp")
+    pub fn spawn(profile: &Profile) -> Result<Agy, String> {
+        let mut child = profile
+            .command()?
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -374,6 +449,15 @@ fn reply(result: &Value, text: String, context_tokens: u64) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profile_without_a_folder_still_uses_its_key() {
+        // No such reference: reading it is what fails, so the key was asked for.
+        let keyed = Profile { key: "op://agent-test/no-such-item/key".into(), ..Profile::default() };
+        assert!(keyed.command().unwrap_err().contains("API key"));
+        let own = Profile::default().command().unwrap();
+        assert_eq!((own.get_args().collect::<Vec<_>>(), own.get_envs().any(|(name, _)| name == "GEMINI_HOME")), (vec![std::ffi::OsStr::new("acp")], false));
+    }
 
     fn user(text: &str) -> Value {
         json!({"role": "user", "content": [{"type": "text", "text": text}]})

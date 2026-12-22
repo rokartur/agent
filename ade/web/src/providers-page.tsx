@@ -22,7 +22,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type R
 import { useBackgroundRepeat } from "./background-probe";
 import { Icon } from "./icon";
 import { sessionAction } from "./ipc";
-import { DeviceAccountButtons } from "./device-accounts";
+import { AgentAccounts } from "./agent-accounts";
 import { AgentPreferences } from "./agent-preferences";
 import { ProviderSessions } from "./provider-sessions";
 import { ProviderModelOptions } from "./provider-model-options";
@@ -38,6 +38,7 @@ import {
   commandLines,
   HEALTH,
   moveIndex,
+  offeredProviders,
   rowStatus,
   sessionLink,
   shownAccount,
@@ -116,7 +117,9 @@ export function ProvidersPage({
   const now = useNow();
   const maintenance = useProviderMaintenance();
   const view = useQuery({ queryKey: ["providers"], queryFn: providersView });
-  const providers = view.data?.providers ?? [];
+  const providers = offeredProviders(view.data);
+  // `providers.showAll` offers every agent, and local ACP commands with them.
+  const all = !!view.data && providers.length === view.data.providers.length;
   const [picked, setPicked] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
@@ -225,6 +228,11 @@ export function ProvidersPage({
     { target: region },
   );
 
+  /** The open thread's CLI reads the accounts again; a thread that starts later reads them itself. */
+  const syncThread = () => {
+    if (session && sessionLink(linked.data)?.slashCommands)
+      void sessionAction(session, "command", "/account --sync").catch(() => undefined);
+  };
   /** Makes `made` and returns why it was refused, empty once it is written. */
   const apply = async (made: ProviderChange) => {
     try {
@@ -235,6 +243,7 @@ export function ProvidersPage({
     // The window forgot the provider's statuses, and a session's accounts may have changed.
     if ("id" in made) void client.invalidateQueries({ queryKey: ["provider-status", made.id] });
     void client.invalidateQueries({ queryKey: ["session-limits"] });
+    if ("id" in made && made.id === "antigravity") syncThread();
     return "";
   };
   const change = async (made: ProviderChange) => {
@@ -308,7 +317,10 @@ export function ProvidersPage({
     // The CLI may have signed in or out: check again rather than show what was.
     if (ended) {
       void client.invalidateQueries({ queryKey: ["providers"] });
-      void check(ended.id, ended.account);
+      // The check writes the account file the thread then reads.
+      void check(ended.id, ended.account).then(() => {
+        if (ended.id === "antigravity") syncThread();
+      });
     }
   };
   const switchSession = async (to: string) => {
@@ -393,7 +405,7 @@ export function ProvidersPage({
             locked={view.data.providers_locked}
             onSelect={setPicked}
             onToggle={(entry, enabled) => void change({ type: "enable", id: entry.id, enabled })}
-            onAdd={() => setAdding(true)}
+            onAdd={all ? () => setAdding(true) : undefined}
           />
           <ProviderDetail
             key={selected.id}
@@ -450,6 +462,16 @@ export function ProvidersPage({
                 onRefresh={() => check(selected.id, account, true)}
               />
             )}
+            {selected.id === "agent-serve" && (
+              <AgentAccounts
+                locked={view.data.providers_locked || view.data.agents_locked}
+                installed={runnable}
+                onChanged={() => {
+                  void check(selected.id, account);
+                  syncThread();
+                }}
+              />
+            )}
             {selected.id === "antigravity" && (
               <AntigravityRuntime
                 enabled={selected.enabled}
@@ -464,6 +486,7 @@ export function ProvidersPage({
                 installed={selected.path !== null}
                 locked={view.data.providers_locked || view.data.agents_locked}
                 onAuth={(action) => void auth(action, null)}
+                onSaved={syncThread}
               />
             )}
             {selected.id === "cursor" && selected.enabled && (
@@ -555,7 +578,6 @@ export function ProvidersPage({
       {view.data && (
         <FailoverSettings view={view.data} onChange={(policy) => void change({ type: "failover", policy })} />
       )}
-      {view.data && <DeviceAccountButtons locked={view.data.providers_locked || view.data.agents_locked} />}
       {view.data && <AgentPreferences locked={view.data.providers_locked || view.data.agents_locked} />}
       {signIn && (
         <Suspense fallback={null}>
@@ -587,7 +609,8 @@ export interface ProviderListProps {
   locked: boolean;
   onSelect: (id: string) => void;
   onToggle: (entry: ProviderEntry, enabled: boolean) => void;
-  onAdd: () => void;
+  /** Absent where only the window's own agents are offered. */
+  onAdd?: () => void;
 }
 
 /** The providers, one row each with its state as a word and a dot; arrows, Home and End move between them. */
@@ -660,15 +683,17 @@ export function ProviderList({ providers, statuses, selected, locked, onSelect, 
           ))
         )}
       </div>
-      <button
-        type="button"
-        disabled={locked}
-        onClick={onAdd}
-        className="flex min-h-12 w-full items-center gap-3 px-3 text-left text-sm text-secondary outline-none hover:bg-foreground/[0.04] focus-visible:bg-foreground/[0.06] disabled:opacity-50 sm:px-4"
-      >
-        <Icon name="plus" />
-        Add provider
-      </button>
+      {onAdd && (
+        <button
+          type="button"
+          disabled={locked}
+          onClick={onAdd}
+          className="flex min-h-12 w-full items-center gap-3 px-3 text-left text-sm text-secondary outline-none hover:bg-foreground/[0.04] focus-visible:bg-foreground/[0.06] disabled:opacity-50 sm:px-4"
+        >
+          <Icon name="plus" />
+          Add provider
+        </button>
+      )}
     </div>
   );
 }
@@ -761,7 +786,10 @@ export function FailoverSettings({
   const policy = view.failover;
   const locked = view.providers_locked;
   const fallbacks: SelectOption[] = view.providers
-    .filter((entry) => entry.enabled && entry.run !== "terminal")
+    // One picked before stays, so the page shows what a limit really does.
+    .filter(
+      (entry) => entry.enabled && entry.run !== "terminal" && (entry.offered !== false || entry.id === policy.fallback),
+    )
     .map((entry) => ({ value: entry.id, label: entry.name }));
   const mode = MODES.find((option) => option.value === policy.mode)?.label ?? policy.mode;
   const whenAll = ALL_LIMITED.find((option) => option.value === policy.when_all_limited)?.label ?? "";

@@ -181,7 +181,7 @@ fn account_rows_group_subscriptions_and_api_keys_in_shared_columns() {
         pinned: name == "rokartur",
         status: AccountStatus::Unchecked,
     };
-    let windows = vec![crate::api::accounts::Window { title: "Current session", used: 21.0, resets_at: None }];
+    let windows = vec![crate::api::accounts::Window { title: "Current session".into(), used: 21.0, resets_at: None }];
     let claudescom = account("claudescom", true, Some("uuid-1"), Some((Some(21.0), 73.0)));
     let accounts = [
         AccountView { status: AccountStatus::Working, usage: claudescom.usage.clone().map(|u| crate::api::accounts::Usage { windows, ..u }), ..claudescom },
@@ -223,7 +223,7 @@ fn account_rows_group_subscriptions_and_api_keys_in_shared_columns() {
 #[test]
 fn limits_draw_claude_codes_bars_and_reset_times() {
     use crate::api::accounts::{Usage, Window};
-    let windows = vec![Window { title: "Current session", used: 29.6, resets_at: None }, Window { title: "Current week (all models)", used: 100.0, resets_at: None }];
+    let windows = vec![Window { title: "Current session".into(), used: 29.6, resets_at: None }, Window { title: "Current week (all models)".into(), used: 100.0, resets_at: None }];
     let usage = Usage { five_hour: Some(29.6), seven_day: 100.0, resets_at: None, windows, accounts: 1 };
     let claude = AccountView { provider: "anthropic".into(), name: "a".into(), oauth: true, account_id: None, usage: Some(usage), current: true, pinned: false, status: AccountStatus::Working };
     let lines: Vec<String> = limits_body(std::slice::from_ref(&claude), 100, 0).iter().map(text).collect();

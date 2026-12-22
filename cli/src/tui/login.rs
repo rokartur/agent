@@ -1,4 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -9,7 +10,7 @@ use crate::api::AccountView;
 use crate::api::accounts::{Account, Secret};
 use crate::api::device::Device;
 use crate::api::oauth::{self, Pending, Tokens};
-use crate::api::{copilot, xai};
+use crate::api::{copilot, models, xai};
 use crate::plugins::Provider;
 
 const KINDS: [&str; 2] = ["Account (subscription)", "API key"];
@@ -21,6 +22,8 @@ enum Method {
     AnthropicKey,
     OpenAiKey,
     OpenRouterKey,
+    /// A key for one of `models::PRESETS`.
+    PresetKey(&'static str),
     Codex,
     Copilot,
     Grok,
@@ -29,8 +32,8 @@ enum Method {
 }
 
 impl Method {
-    fn label(&self) -> &str {
-        match self {
+    fn label(&self) -> Cow<'_, str> {
+        let label = match self {
             Method::ClaudeMax => "Claude Pro/Max",
             Method::AnthropicKey => "Anthropic API key",
             Method::OpenAiKey => "OpenAI API key (Codex models)",
@@ -39,11 +42,13 @@ impl Method {
             Method::Copilot => "GitHub Copilot",
             Method::Grok => "Grok (SuperGrok or X Premium+)",
             Method::Pool(provider) => &provider.name,
-        }
+            Method::PresetKey(name) => return format!("{name} API key").into(),
+        };
+        label.into()
     }
 
     fn is_api_key(&self) -> bool {
-        matches!(self, Method::AnthropicKey | Method::OpenAiKey | Method::OpenRouterKey)
+        matches!(self, Method::AnthropicKey | Method::OpenAiKey | Method::OpenRouterKey | Method::PresetKey(_))
     }
 }
 
@@ -248,6 +253,10 @@ impl Login {
                 *self = Login::ApiKey { provider: "openrouter", title: method.label().into(), input: Editor::new(), pool_url: None };
                 Action::None
             }
+            Method::PresetKey(provider) => {
+                *self = Login::ApiKey { provider, title: method.label().into(), input: Editor::new(), pool_url: None };
+                Action::None
+            }
             Method::Pool(provider) => {
                 *self = Login::PoolUrl { input: Editor::from_text(&provider.url) };
                 Action::None
@@ -352,7 +361,8 @@ impl Login {
 
 /// Methods of the chosen kind whose label matches the search query, see `list::search`.
 fn methods(api: bool, query: &Editor, providers: &[Provider]) -> Vec<Method> {
-    let all = METHODS.into_iter().chain(providers.iter().cloned().map(Method::Pool));
+    let presets = models::PRESETS.iter().filter(|preset| !preset.api_key_env.is_empty()).map(|preset| Method::PresetKey(preset.name));
+    let all = METHODS.into_iter().chain(presets).chain(providers.iter().cloned().map(Method::Pool));
     let kind = all.filter(|method| method.is_api_key() == api);
     list::search(kind, query.text().trim(), |method| method.label().to_string())
 }
@@ -438,6 +448,19 @@ mod tests {
         let Action::Save(account) = login.key(KeyCode::Enter.into()) else { panic!("expected a save") };
         assert_eq!((account.provider.as_str(), account.name.as_str()), ("openai-codex", "api"));
         assert!(matches!(account.secret, Secret::ApiKey(key) if key == "sk-proj-1"));
+    }
+
+    #[test]
+    fn a_preset_key_is_saved_under_the_presets_name() {
+        let mut login = Login::Kind { index: 1, providers: Vec::new() };
+        login.key(KeyCode::Enter.into());
+        login.paste("deepseek");
+        login.key(KeyCode::Enter.into());
+        login.paste("sk-deep");
+        login.key(KeyCode::Enter.into());
+        let Action::Save(account) = login.key(KeyCode::Enter.into()) else { panic!("expected a save") };
+        assert_eq!((account.provider.as_str(), account.name.as_str()), ("deepseek", "deepseek"));
+        assert!(!methods(true, &Editor::new(), &[]).contains(&Method::PresetKey("ollama")));
     }
 
     #[test]

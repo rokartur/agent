@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useState, useEffect } from "react";
 import { sendPrompt, cancelTurn, type ConfigOption } from "./ipc";
 import { onEveryRecord } from "./live";
+import { offeredProviders } from "./providers";
 import { providersView } from "./providers-ipc";
 import { useTranslation } from "./internationalization";
 
@@ -114,13 +115,22 @@ export function ChildSessions({
               }}
             >
               <option value="">{t("Same provider")}</option>
-              {providers.data?.providers
-                .filter((p) => p.enabled && p.path && (p.run === "acp" || p.run === "codex"))
-                .map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
+              {offeredProviders(providers.data)
+                // A subagent runs a process of its own: Agent over ACP, not a second view of its session server.
+                .map((p) => ({
+                  name: p.name,
+                  runs: p.run === "agent_serve" ? providers.data?.providers.find((other) => other.id === "agent") : p,
+                }))
+                .map(
+                  ({ name, runs }) =>
+                    runs?.enabled &&
+                    runs.path &&
+                    runs.run !== "terminal" && (
+                      <option key={runs.id} value={runs.id}>
+                        {name}
+                      </option>
+                    ),
+                )}
             </select>
           </label>
           <label>

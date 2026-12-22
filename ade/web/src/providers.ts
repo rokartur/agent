@@ -31,6 +31,8 @@ export interface ProviderEntry {
   /** T3's driver for the same provider, when T3 has one. */
   t3: string | null;
   custom: boolean;
+  /** The window offers it: Agent and Antigravity, or every one with `providers.showAll`. Older hosts do not say. */
+  offered?: boolean;
   run: RunPath;
   /** What `start_session` and `switch_agent` take: the agent's settings and account apply at its start. */
   command: string[];
@@ -209,6 +211,13 @@ export interface FailoverOutcome {
   /** The stopped prompt, sent once more only when the user confirms it: its turn acted, or a new draft waits. */
   confirm: Resend | null;
   limits: SessionLimits;
+}
+
+/** The providers the window offers, Agent first. The rest of `view` is there for the threads they began. */
+export function offeredProviders(view: ProvidersView | undefined) {
+  if (!view || view.providers.every((entry) => entry.offered !== false)) return view?.providers ?? [];
+  const offered = view.providers.filter((entry) => entry.offered !== false);
+  return offered.sort((a, b) => Number(b.id === "agent-serve") - Number(a.id === "agent-serve"));
 }
 
 /** The agents a session can start, in the same shape as `agents_on_path`: on, installed, any way the window runs
@@ -536,6 +545,7 @@ export function brandOf(id: string): string | undefined {
     cursor: "cursor",
     opencode: "opencode",
     gemini: "geminicli",
+    antigravity: "gemini",
     qwen: "qwen",
     vibe: "mistral",
     agent: "agent",
