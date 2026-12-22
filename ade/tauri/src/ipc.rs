@@ -1334,12 +1334,13 @@ async fn send_checked(app: AppHandle, id: String, mut text: String, mut attachme
             blocks.splice(offset..offset + attachments.len(), antigravity::attachments(&attachments, acp.prompt_capabilities())?);
         }
         // ACP enqueues the initial Config before returning from startup. The
-        // recorder may still be applying it when the first crew prompt arrives.
-        if peer.is_some() && meta.extra.contains_key("crew_task") && live.state.lock().unwrap().options.is_empty() {
-            let crew = live.clone();
+        // recorder may still be applying it when the first prompt of a crew or a subagent arrives, whose mode is checked
+        // below.
+        if ((peer.is_some() && meta.extra.contains_key("crew_task")) || children::delegated(&meta)) && live.state.lock().unwrap().options.is_empty() {
+            let child = live.clone();
             tauri::async_runtime::spawn_blocking(move || {
-                let state = crew.state.lock().unwrap();
-                drop(crew.config_ready.wait_timeout_while(state, Duration::from_secs(3), |s| s.options.is_empty()).unwrap());
+                let state = child.state.lock().unwrap();
+                drop(child.config_ready.wait_timeout_while(state, Duration::from_secs(3), |s| s.options.is_empty()).unwrap());
             })
             .await
             .map_err(|error| error.to_string())?;
