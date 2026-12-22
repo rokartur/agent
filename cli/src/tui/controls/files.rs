@@ -316,6 +316,16 @@ fn open(cwd: &Path, name: &str) -> Option<File> {
             return None;
         }
     }
+    // Without FILE_SHARE_DELETE each open directory stays in place, so none becomes a junction before the file opens.
+    let mut parents = Vec::new();
+    for dir in path.parent()?.ancestors() {
+        let dir = File::options().read(true).share_mode(3).custom_flags(0x0220_0000).open(dir).ok()?;
+        let meta = dir.metadata().ok()?;
+        if !meta.is_dir() || meta.file_attributes() & 0x400 != 0 {
+            return None;
+        }
+        parents.push(dir);
+    }
     if crate::process::canonicalize(&path).ok()? != path {
         return None;
     }

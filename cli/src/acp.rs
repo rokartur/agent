@@ -642,10 +642,12 @@ fn replay(messages: &[Value], agent: &Agent, session_id: &str) {
 pub(crate) fn result_text(content: &Value) -> String {
     match content {
         Value::String(text) => text.clone(),
-        // The first block already names the attachments. Their private text
+        // The answer's text already names the attachments. Their private text
         // or host path belongs to the provider, not the shared event stream.
-        blocks if crate::agent::answer_files::has_attachments(blocks) => blocks[0]["text"].as_str().unwrap_or_default().into(),
-        blocks => blocks.as_array().into_iter().flatten().filter_map(|block| block["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        blocks => {
+            let shown = blocks.as_array().into_iter().flatten().enumerate().filter(|(index, block)| *index == 0 || !crate::agent::answer_files::is_attachment(block));
+            shown.filter_map(|(_, block)| block["text"].as_str()).collect::<Vec<_>>().join("\n")
+        }
     }
 }
 

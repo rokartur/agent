@@ -10,6 +10,9 @@ impl App {
             if action != "create" && !self.settings.skill_profiles.contains_key(&name) {
                 return Err("That profile no longer exists. Reopen Skill Profiles.".into());
             }
+            if action == "create" && value.is_empty() {
+                return Ok(json!({"text":"Add a name between the last quotes in your draft.","draft":profile_command("create", "", "")}));
+            }
             if action != "open" {
                 self.ready_for_change()?;
             }

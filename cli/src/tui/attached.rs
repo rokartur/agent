@@ -263,7 +263,8 @@ impl App {
         let now_ms = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64);
         let since = if state == last.state && last.since > 0 { last.since } else { now_ms };
         let shown = Shown { state, detail, unseen, added: self.git.added, removed: self.git.removed, since };
-        if last.state == State::Background && state == State::Ready {
+        // The work can also end after the turn's last line named it and before a card showed it.
+        if (last.state == State::Background || self.stream.background) && state == State::Ready {
             self.stream.background_finished();
         }
         if shown != *last {

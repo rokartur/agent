@@ -21,6 +21,8 @@ const BAD_IMAGE: &str = "Attach a valid PNG, JPEG, GIF or WebP image with its co
 const BAD_ANSWER: &str = "Review the answer and its files on each question, then submit it again.";
 const EXPIRED: &str = "This upload is no longer available on this connection. Attach the file again.";
 const PRIVATE: &str = "Private sessions accept images and up to 1 MiB of UTF-8 text across all answers. Remove the file or choose a smaller text file.";
+const PRIVATE_IMAGE: &str = "Private sessions accept images up to 3.75 MiB. Attach a smaller image.";
+const INLINE_IMAGE: usize = (5 << 20) / 4 * 3;
 const NO_MEMORY: &str = "Not enough memory to attach this file. Remove a file and try again.";
 
 pub(super) struct Uploads {
@@ -116,6 +118,10 @@ impl Upload {
     }
 
     fn describe(&mut self, question: usize, blocks: &mut Vec<Value>, available: &mut usize) -> Result<(), String> {
+        // The provider refuses a larger one, and the history would send it again with every request.
+        if self.info.image && self.info.size > INLINE_IMAGE && matches!(self.storage, Storage::Memory(_)) {
+            return Err(PRIVATE_IMAGE.into());
+        }
         blocks.push(self.storage.description(question, self.info.image)?);
         if !self.info.image {
             return Ok(());
@@ -124,7 +130,7 @@ impl Upload {
         // would exceed the provider's inline payload. Private images never go
         // through a resizer that stages input in a temporary directory.
         let saved = matches!(self.storage, Storage::File { .. });
-        if saved && (self.info.size > (5 << 20) / 4 * 3 || self.info.size > *available) {
+        if saved && (self.info.size > INLINE_IMAGE || self.info.size > *available) {
             return Ok(());
         }
         let bytes = self.storage.read(self.info.size)?;

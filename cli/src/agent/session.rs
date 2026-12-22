@@ -298,7 +298,7 @@ impl Agent {
         self.pending_title = None;
         self.nested_instructions.clear();
         self.memory_notes.clear();
-        self.instructions.lock().unwrap().restore(saved.nested_sources.into_iter().map(|(_, row)| row).collect());
+        self.instructions.lock().unwrap().restore(saved.nested_sources);
         self.extra_dirs = saved.extra_dirs;
         self.message_thread = api::MessageThread::default();
         self.estimate_context_tokens();

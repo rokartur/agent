@@ -151,7 +151,18 @@ pub(super) fn masked(text: &str) -> String {
     if text.contains("PRIVATE KEY-----") {
         return "[secret]".into();
     }
-    text.lines().map(|line| if sensitive(line) || mentions_credential(line) { "[secret]" } else { line }).collect::<Vec<_>>().join("\n")
+    // A label at the end of its line names the value on the next one.
+    let mut labelled = false;
+    let mask = |line| {
+        if str::trim(line).is_empty() {
+            return line;
+        }
+        let named = sensitive(line) || mentions_credential(line);
+        let hidden = named || labelled;
+        labelled = named && line.trim_end().ends_with([':', '=', '|', '>']);
+        if hidden { "[secret]" } else { line }
+    };
+    text.lines().map(mask).collect::<Vec<_>>().join("\n")
 }
 
 impl App {
@@ -169,5 +180,16 @@ impl App {
             || BUILTIN_COMMANDS.iter().any(|(command, _, _)| *command == name)
             || ["skill:", "prompt:", "profile:"].iter().any(|prefix| name.starts_with(prefix))
             || self.saved_workflows.iter().any(|saved| saved.meta.name == name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_label_at_the_end_of_a_line_hides_the_value_on_the_next_one() {
+        assert_eq!(masked("Host: a\nPassword:\n\nshort-pass\nDone"), "Host: a\n[secret]\n\n[secret]\nDone");
+        assert_eq!(masked("password=short-pass\nDone"), "[secret]\nDone");
     }
 }

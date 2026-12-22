@@ -55,6 +55,8 @@ pub struct Source {
 pub struct Instructions {
     pub sources: Vec<Source>,
     pub nested: Vec<Source>,
+    /// Nested rows by the message they went out with, so a rewind drops the ones it removes.
+    delivered: Vec<(usize, Source)>,
     pub available: Vec<(String, PathBuf)>,
     approved: HashSet<(PathBuf, PathBuf)>,
     // Calls in one model response run sequentially, but their results arrive together.
@@ -111,10 +113,23 @@ impl Instructions {
         self.restore(Vec::new());
     }
 
-    pub fn restore(&mut self, rows: Vec<Source>) {
+    pub fn restore(&mut self, rows: Vec<(usize, Source)>) {
         self.batch_start = None;
-        self.nested = rows;
+        self.nested = rows.iter().map(|(_, row)| row.clone()).collect();
+        self.delivered = rows;
         self.keep_latest_sources();
+    }
+
+    /// Notes that `rows` go out with message `at`.
+    pub fn deliver(&mut self, at: usize, rows: &[Source]) {
+        self.delivered.extend(rows.iter().map(|row| (at, row.clone())));
+    }
+
+    /// Keeps the rows of the first `messages` messages, as a resume does.
+    pub fn rewind(&mut self, messages: usize) {
+        let mut rows = std::mem::take(&mut self.delivered);
+        rows.retain(|(at, _)| *at < messages);
+        self.restore(rows);
     }
 
     // A retry can replace a pending import with a successful one. Keep the entire
@@ -136,7 +151,9 @@ impl Instructions {
         let retry = self.nested.iter().filter_map(Source::pending_import).any(|(parent, path)| self.approved.contains(&(parent.into(), path.into())));
         let reset = retry || source_changed || self.excludes != settings.instruction_excludes || self.claude_excludes != settings.claude_md_excludes;
         if reset {
-            self.restore(Vec::new());
+            // `delivered` stays: it follows the messages, which are still there.
+            self.batch_start = None;
+            self.nested.clear();
         }
         reset
     }

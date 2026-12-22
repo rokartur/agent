@@ -53,6 +53,8 @@ pub struct Stream {
     typing_window: Option<u64>,
     /// The window can review the scope during a turn, but may confirm only after it succeeds.
     proposal: Option<u64>,
+    /// The last turn ended with background work, and no line has said since that it stopped.
+    pub(super) background: bool,
     /// Picker state is transient. A reconnect receives the current snapshot, never a history of past options.
     controls: [Value; 2],
     /// Last live snapshot for changed-value detection only. Never sequenced.
@@ -82,6 +84,7 @@ impl Stream {
             watchers: Vec::new(),
             proposal: None,
             typing_window: None,
+            background: false,
             controls: Default::default(),
             plugin_status: None,
             last_mode_epoch: 0,
@@ -473,6 +476,7 @@ impl Stream {
             line["elapsedMs"] = json!(took.as_millis());
             line["sessionMs"] = json!(session.as_millis());
         }
+        self.background = background;
         if background {
             line["background"] = json!(true);
         }
@@ -481,6 +485,7 @@ impl Stream {
 
     /// The last job may have been stopped without starting another turn.
     pub fn background_finished(&mut self) {
+        self.background = false;
         self.push(json!({"background": false}));
     }
 

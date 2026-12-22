@@ -250,6 +250,10 @@ impl Agent {
                 return Some(reason);
             }
         }
+        // Before the hooks: one that allows the call skips `check_permission`, and must not lift this limit.
+        if let Some(reason) = self.limited(name) {
+            return Some(reason);
+        }
         let mut allowed = false;
         let hooks = self.hook_config();
         if hooks.has_active("PreToolUse") {
@@ -339,13 +343,18 @@ impl Agent {
         let _ = skill_usage::record(&self.agent_dir, &skill.name, skill_usage::By::Agent, &self.cwd);
     }
 
+    /// Why a thread moved here with limits may not use `tool`.
+    fn limited(&self, tool: &str) -> Option<String> {
+        let refused = matches!(tool, "StartSession" | "delegate_task" | "Agent" | "SendMessage" | "ListAgents" | "TaskStop" | "Workflow" | "EnterWorktree" | "ExitWorktree")
+            && self.session.path.as_deref().is_some_and(|path| crate::move_thread::constrained(path).unwrap_or(true));
+        refused.then(|| "A limited thread cannot delegate, use host links or manage other sessions. Its owner can review /move normal in a trusted window.".into())
+    }
+
     /// None when the call may run; otherwise the tool result that explains the refusal.
     /// A user's "No" also stops the turn, like Esc; a "No" that says what to do instead keeps it going.
     pub(super) fn check_permission(&mut self, call: Option<&str>, tool: &str, input: &Value, edited_files: &[PathBuf], emit: &mut dyn FnMut(Event)) -> Option<String> {
-        if matches!(tool, "StartSession" | "delegate_task" | "Agent" | "SendMessage" | "ListAgents" | "TaskStop" | "Workflow" | "EnterWorktree" | "ExitWorktree")
-            && self.session.path.as_deref().is_some_and(|path| crate::move_thread::constrained(path).unwrap_or(true))
-        {
-            return Some("A limited thread cannot delegate, use host links or manage other sessions. Its owner can review /move normal in a trusted window.".into());
+        if let Some(reason) = self.limited(tool) {
+            return Some(reason);
         }
         // A script file is checked as the text it holds now, like an inline script: a path alone would show no code and cover every later content.
         let resolved;

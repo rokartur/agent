@@ -109,7 +109,14 @@ fn a_lost_handoff_receipt_is_recovered_after_restart_without_sending_the_convers
     owner.send(&json!({"id":1,"prompt":[{"type":"text","text":"MyHiddenContext secret_source","_meta":{"adeContext":true}},text("Visible words")]}));
     owner.until(|line| line["turn"] == "end");
     assert!(refused(&mut owner, stale["choices"][0]["command"].as_str().unwrap()).contains("expired"));
-    let original = fs::read(home.dir.join(format!(".agents/sessions/{id}.jsonl"))).unwrap();
+    let journal = home.dir.join(format!(".agents/sessions/{id}.jsonl"));
+    // The turn's time is written after its last line reached the windows.
+    let start = std::time::Instant::now();
+    while !fs::read_to_string(&journal).unwrap().contains(r#""type":"spent""#) {
+        assert!(start.elapsed() < WAIT, "the turn's time was not saved");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let original = fs::read(&journal).unwrap();
     let offer = owner.control(json!({"method":"command","id":7,"text":MOVE,"handoff":{"addProject":true,"project":"/example/added"}}));
     let choice = &offer.last().unwrap()["control"]["result"]["choices"][0];
     assert_eq!(choice["label"], "Add project and move");

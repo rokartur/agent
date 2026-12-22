@@ -812,8 +812,15 @@ impl App {
         if !self.editor.is_empty() {
             return;
         }
-        self.editor.set(&point.text);
-        self.images = image_slots(&point.text, point.images);
+        let mut text = point.text;
+        // A window sends its images without tags; the editor drops an image it has no tag for.
+        if !text.contains("[Image #") {
+            for n in 1..=point.images.len() {
+                text.push_str(&format!(" [Image #{n}]"));
+            }
+        }
+        self.editor.set(&text);
+        self.images = image_slots(&text, point.images);
     }
 
     pub(super) fn stop_recording(&mut self) {

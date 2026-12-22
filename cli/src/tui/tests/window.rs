@@ -1294,6 +1294,11 @@ fn window_settings_tabs_share_terminal_reports_without_changing_the_open_panel()
         }
         assert!(run(app, "/settings --info models 3")["error"].is_string());
         assert!(run(app, "/settings --cycle Model")["error"].is_string());
+        let mode = *app.permission_mode.lock().unwrap();
+        assert!(run(app, "/settings --cycle Permission mode")["error"].is_string());
+        assert_eq!(*app.permission_mode.lock().unwrap(), mode);
+        let new = run(app, r#"/settings --profiles ["create","",""]"#);
+        assert_eq!(new["result"]["draft"], r#"/settings --profiles ["create","",""]"#, "{new}");
         let before = app.settings.auto_compact;
         run(app, "/settings --cycle Auto-compact");
         assert_ne!(before, app.settings.auto_compact);

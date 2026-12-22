@@ -923,6 +923,39 @@ fn a_before_tool_hook_that_fails_refuses_the_call_in_every_mode() {
 
 #[cfg(unix)]
 #[test]
+fn a_hook_that_allows_a_call_does_not_lift_the_limits_of_a_moved_thread() {
+    let home = crate::process::canonicalize(std::env::temp_dir()).unwrap().join(format!("agent-limited-hook-{}", std::process::id()));
+    let cwd = home.join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(home.join(".agents")).unwrap();
+    let allow = r#"echo '{"hookSpecificOutput":{"permissionDecision":"allow"}}'"#;
+    let hooks = json!({"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":allow}]}]}});
+    std::fs::write(home.join(".agents/settings.json"), hooks.to_string()).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let path = session.path.as_ref().unwrap().clone();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    *agent.permission_mode.lock().unwrap() = Mode::FullAccess;
+    let refusal = |agent: &mut Agent| agent.refusal("1", "StartSession", &json!({"prompt":"x","title":"y"}), &[], &mut |_| {});
+    let free = refusal(&mut agent);
+    std::fs::write(path.with_extension("move"), "not json").unwrap();
+    let limited = refusal(&mut agent);
+    drop(agent);
+    std::fs::remove_dir_all(&home).unwrap();
+    assert_eq!(free, None);
+    assert!(limited.unwrap().starts_with("A limited thread"));
+}
+
+#[test]
+fn a_script_result_carries_attachments_to_the_model_and_hides_them_from_windows() {
+    let file = answer_files::Storage::Memory(b"private words".to_vec()).description(0, false).unwrap();
+    let content = json!([{"type":"text","text":"script value"}, {"type":"image","source":{}}, file, {"type":"text","text":"frame"}]);
+    assert!(answer_files::has_attachments(&content));
+    assert_eq!(crate::acp::result_text(&content), "script value\nframe");
+}
+
+#[cfg(unix)]
+#[test]
 fn a_deny_rule_refuses_before_the_hooks_run_and_an_allow_rule_does_not_skip_them() {
     let home = crate::process::canonicalize(std::env::temp_dir()).unwrap().join(format!("agent-deny-before-hook-{}", std::process::id()));
     let cwd = home.join("project");
@@ -1310,6 +1343,7 @@ fn a_pending_or_moved_session_cannot_restore_files_before_the_journal_refuses_a_
     for state in [json!({"pending":{"host":"demo"}}), json!({"moved":{"host":"demo","session":"abc"}})] {
         std::fs::write(path.with_extension("move"), state.to_string()).unwrap();
         assert!(agent.rewind(0).unwrap_err().contains("read-only"));
+        assert!(agent.restore_files_only(0).unwrap_err().contains("read-only"));
         assert_eq!(std::fs::read(&file).unwrap(), b"edited");
     }
     std::fs::remove_file(path.with_extension("move")).unwrap();
@@ -2044,6 +2078,14 @@ fn nested_import_approval_reloads_before_retry_and_sources_resume_without_grants
     assert!(!resumed.history.messages.iter().any(|message| message.to_string().contains("instruction_sources")));
     agent.session.append(&json!({"type":"rewind","index":1})).unwrap();
     let before = Session::history(&path).unwrap();
+    {
+        // A rewind in the open session keeps the rows a resume keeps.
+        let mut trace = agent.instructions.lock().unwrap();
+        trace.rewind(1);
+        assert_eq!(trace.nested.last().unwrap().status, prompt::SourceStatus::Pending);
+        trace.rewind(0);
+        assert!(trace.nested.is_empty());
+    }
     assert_eq!(before.nested_sources.last().unwrap().1.status, prompt::SourceStatus::Pending);
     agent.session.append(&json!({"type":"rewind","index":0})).unwrap();
     assert!(Session::history(&path).unwrap().nested_sources.is_empty());

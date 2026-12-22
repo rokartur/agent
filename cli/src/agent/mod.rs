@@ -55,6 +55,7 @@ use crate::tools::rtk::Rtk;
 use crate::tools::todo::Todos;
 use permissions::{Decision, Grants, Mode, Request, Step, Verdict};
 use snapshots::Snapshots;
+pub(crate) use snapshots::store_name;
 use subagent::{Launch, Runs};
 
 /// The result of a tool call or wait that Esc stopped.
@@ -1170,10 +1171,11 @@ impl Agent {
             entry["steered"] = json!(indices);
         }
         let mut trace = self.instructions.lock().unwrap();
-        let added = trace.finish_batch();
+        let added = trace.finish_batch().to_vec();
         let notices: Vec<_> = added.iter().filter_map(prompt::Source::skipped_notice).collect();
         if !added.is_empty() {
             entry["instruction_sources"] = Value::Array(added.iter().map(prompt::Source::entry).collect());
+            trace.deliver(self.history.messages.len(), &added);
             trace.keep_latest_sources();
         }
         drop(trace);

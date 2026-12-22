@@ -34,7 +34,8 @@ use Action::{Reply, Worker};
 
 /// A custom provider, including a local server, can list models without an account.
 pub(super) fn usable(model: &Model) -> bool {
-    !model.accounts.is_empty() || !models::PROVIDERS.contains(&model.provider.as_str())
+    // OpenRouter's list names no accounts; the catalog has it only while an account is set up.
+    !model.accounts.is_empty() || model.provider == "openrouter" || !models::PROVIDERS.contains(&model.provider.as_str())
 }
 
 /// Descriptions from manifests and project files reach all subscribers, including /help.

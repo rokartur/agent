@@ -29,7 +29,7 @@ To run the listener without the service, for example to watch its output, run `a
 
 ### Configure the listener
 
-Put one literal `KEY=VALUE` per line in `~/.agents/service.env` and run `agent service restart`. The service reads the file without expanding shell expressions. It ignores changes to `HOME`, `PATH` and `AGENT_SERVICE_UNIT`. Run `agent service status` to see which names it accepted and which lines it skipped. A listener you start in a terminal uses your shell environment.
+Put one literal `KEY=VALUE` per line in `~/.agents/service.env` and run `agent service restart`. The service reads the file without expanding shell expressions. Quote a value that holds a space followed by `#`, which starts a comment, or that begins with a quote. Single quotes keep the text as written: `PASSWORD='abc #1'`. Double quotes accept `\n`, `\"` and `\\`. It ignores changes to `HOME`, `PATH` and `AGENT_SERVICE_UNIT`. Run `agent service status` to see which names it accepted and which lines it skipped. A listener you start in a terminal uses your shell environment.
 
 On Linux, an absolute `XDG_CONFIG_HOME` moves the user unit to `$XDG_CONFIG_HOME/systemd/user/agent-tailnet.service`. Otherwise it lives under `~/.config/systemd/user`. If status reports `linger-disabled`, the service may stop at logout. Follow the advice shown by `status` and check again.
 
@@ -47,7 +47,7 @@ The desktop file viewer opens remote files read-only by default. To allow edits,
 agent connect --workspace-write grant --session a12b34cd --server 12345
 ```
 
-This grants `filesystem:write` to **all eligible desktop windows of this session** in this process and project. Only grant it while you trust every computer on your account. Reopen the file after granting access. The editor can replace existing, permitted UTF-8 files up to 1 MiB. It asks before loading more than 256 KiB. Private files, links, credentials, denied edits, edits that require a tool prompt or hook, private sessions, planning and managed sessions stay read-only. These controls do not grant any access to a paired web client or external MCP application.
+This grants `filesystem:write` to **all eligible desktop windows of this session** in this process and project. Only grant it while you trust every computer on your account. Reopen the file after granting access. The editor can replace existing, permitted UTF-8 files up to 1 MiB. It asks before loading more than 256 KiB. Private files, links, files that look like credentials, denied edits, edits that require a tool prompt or hook, private sessions, planning and managed sessions stay read-only. The credential check goes by the file name and recognizable text, so it can miss a plain password in an ordinary file. These controls do not grant any access to a paired web client or external MCP application.
 
 To withdraw access, run this command on the same host with the same identifiers.
 

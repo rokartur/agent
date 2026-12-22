@@ -1007,10 +1007,12 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
             app.start(command);
         }
         while app.working.is_none() && app.pending_control.is_none() && !app.queued_commands.is_empty() {
-            let (text, images, _) = app.queued_commands.pop_front().expect("checked non-empty above");
+            let (text, images, client) = app.queued_commands.pop_front().expect("checked non-empty above");
             // Images pasted into the editor meanwhile belong to the next prompt, so they sit out this one.
             let pasted = std::mem::replace(&mut app.images, images);
+            app.prompted_by = client;
             app.submit(text, false);
+            app.prompted_by = None;
             app.images = pasted;
         }
         app.release_turn_limit();

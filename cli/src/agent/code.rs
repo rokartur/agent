@@ -185,7 +185,8 @@ impl Agent {
         if is_error {
             ran[number - 1].push_str(FAILED);
         }
-        blocks.extend(content.as_array().into_iter().flatten().filter(|block| block["type"] != "text").cloned());
+        // The script gets an answer's text; where its attachments are goes to the model alone.
+        blocks.extend(content.as_array().into_iter().flatten().filter(|block| block["type"] != "text" || super::answer_files::is_attachment(block)).cloned());
         Ok(if is_error { Err(output) } else { Ok(output) })
     }
 

@@ -155,6 +155,9 @@ fn the_model_picker_without_accounts_keeps_only_custom_models() {
     assert_eq!(models.len(), 1);
     assert_eq!(models[0].unwrap().id, "local/test");
     assert!(picker_models(&catalog, &settings, Setting::Model, "", "anthropic").is_empty());
+    // OpenRouter's models never name an account; the catalog leaves them out while none is set up.
+    let router = [Model { provider: "openrouter".into(), id: "x/free".into(), ..Model::default() }];
+    assert_eq!(picker_models(&router, &settings, Setting::Model, "", "").len(), 1);
 }
 
 #[test]

@@ -35,7 +35,8 @@ impl App {
         if let Some(name) = args.strip_prefix("--cycle ") {
             use Setting::*;
             let row = find(name)?;
-            if matches!(row, Model | FallbackModel | ReviewerModel | SubagentModel | SmallModel | ContextWindow | VoiceModel | HeadroomProxy | HeadroomToken | HeadroomUrl) {
+            // PermissionMode has its own panel, which holds the change to the window's limit.
+            if matches!(row, PermissionMode | Model | FallbackModel | ReviewerModel | SubagentModel | SmallModel | ContextWindow | VoiceModel | HeadroomProxy | HeadroomToken | HeadroomUrl) {
                 return Err("Choose a value in the dedicated panel.".into());
             }
             self.ready_for_change()?;

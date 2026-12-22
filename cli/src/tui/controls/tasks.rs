@@ -237,7 +237,7 @@ impl App {
         let slot = self.goal.lock().unwrap();
         let Some(goal) = slot.as_ref() else { return json!({"text":"No goal. Set one with /goal <objective>."}) };
         let choices = ["pause", "resume", "done", "stop"].into_iter().map(|action| choice(action, format!("/goal {action}"))).collect();
-        panel(goal.summary(), choices)
+        panel(privacy::masked(&goal.summary()), choices)
     }
 }
 

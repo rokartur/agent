@@ -971,6 +971,9 @@ fn an_aborted_skill_prompt_comes_back_as_typed_not_expanded() {
     let mut app = test_app(&home);
     std::fs::remove_dir_all(&home).ok();
     app.push(Item::User("/skill:ci-speed a to?".into()));
+    let image = json!({"type":"image"});
+    app.restore_draft(RewindPoint { at: 0, text: "look".into(), images: vec![image.clone()] });
+    assert_eq!((app.editor.take().as_str(), std::mem::take(&mut app.images)), ("look [Image #1]", vec![image]));
     app.take_back(RewindPoint { at: 0, text: "<skill name=\"ci-speed\">body</skill>\n\na to?".into(), images: Vec::new() });
     assert_eq!(app.editor.text(), "/skill:ci-speed a to?");
     assert!(!app.entries.iter().any(|entry| matches!(entry.item, Item::User(_))));

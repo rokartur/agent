@@ -172,7 +172,13 @@ impl Storage {
 }
 
 pub(crate) fn has_attachments(blocks: &Value) -> bool {
-    blocks[0]["text"].as_str().is_some_and(|s| s.starts_with("User has answered your questions:")) && blocks[1]["text"].as_str().is_some_and(|s| s.starts_with(LABEL))
+    // A script's result holds them after its own value and whatever else its calls returned.
+    blocks.as_array().is_some_and(|blocks| blocks.iter().skip(1).any(is_attachment))
+}
+
+/// The block that names one attachment, with its path or its private text.
+pub(crate) fn is_attachment(block: &Value) -> bool {
+    block["text"].as_str().is_some_and(|s| s.starts_with(LABEL))
 }
 
 fn generated(name: &str) -> Option<usize> {

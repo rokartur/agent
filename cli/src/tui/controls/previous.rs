@@ -113,11 +113,14 @@ fn read(path: &Path, home: &Path, settings: &Settings) -> Result<Value, String> 
 fn changes(home: &Path, cwd: &Path, settings: &Settings, archive: Option<&str>, history: &agent::History) -> Value {
     const PARTIAL: &str = "Some earlier changes are unavailable, private or too large to display.";
     let unavailable = || json!({"text":PARTIAL,"truncated":true});
-    let Some(name) = archive.filter(|name| name.starts_with('-') && !name.contains(['/', '\\', ':'])) else { return unavailable() };
+    let Some(name) = archive.filter(|name| !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', ':'])) else { return unavailable() };
     let dir = home.join(".agents/snapshots").join(name);
     if !dir.symlink_metadata().is_ok_and(|info| info.is_dir()) {
         return unavailable();
     }
+    // Git names files from the top of the checkout, which the session may have started below.
+    let real = crate::process::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    let Some(root) = real.ancestors().find(|dir| agent::store_name(dir) == name) else { return unavailable() };
     let Ok(fresh) = settings::load_in(home, cwd, settings.trusts(cwd)) else {
         return unavailable();
     };
@@ -149,7 +152,8 @@ fn changes(home: &Path, cwd: &Path, settings: &Settings, archive: Option<&str>, 
             return unavailable();
         };
         for path in paths.split_terminator('\0') {
-            if !files::safe_name(path) || ![settings, &fresh].iter().all(|rules| files::allowed(rules, cwd, path)) {
+            let file = root.join(path);
+            if !files::safe_name(path) || !file.to_str().is_some_and(|file| [settings, &fresh].iter().all(|rules| files::allowed(rules, cwd, file))) {
                 truncated = true;
                 continue;
             }
