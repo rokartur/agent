@@ -1801,7 +1801,9 @@ impl Store {
         let listed = self.sessions().into_iter().filter(|meta| !meta.archived && !meta.private).take(PEER_THREADS);
         let sessions: Vec<Value> = listed.map(|meta| json!({"session": meta.id, "title": meta.title, "cwd": meta.cwd, "busy": self.running.contains(&meta.id)})).collect();
         let text = json!({"pid": std::process::id(), "socket": socket, "sessions": sessions}).to_string();
-        if let Err(error) = fs::write(card, text) {
+        // Moved into place: a reader of a half-written card would find none of the threads.
+        let temporary = card.with_extension("tmp");
+        if let Err(error) = fs::write(&temporary, text).and_then(|()| fs::rename(&temporary, card)) {
             eprintln!("ade: cannot write {}: {error}", card.display());
         }
     }
